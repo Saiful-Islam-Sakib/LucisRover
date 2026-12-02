@@ -5,7 +5,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Working agreement
 
 - Built autonomously, milestone by milestone (see the list in ARCHITECTURE.md).
-- Usage limit: pause at 50% of the monthly plan, but finish a task already in progress. The agent can't read the usage figure, so it **stops after each complete milestone** and waits for "continue". (Users can show it with `/settings footer.showQuota on`.)
+- Usage limit: pause at 50% of the monthly plan, but finish a task already in progress. The agent can't read the plan-usage figure from inside a session, so it keeps working milestone after milestone and **commits + updates this log at the end of every milestone** — each commit is a safe point to stop or resume. The user watches usage with `/settings footer.showQuota on` (or `/usage`) and interrupts when it reaches 50%.
 - Decisions already made (don't re-ask): Windows only; direct Linux partition access with read **and** write; formatting/repartitioning included later behind safety gates.
 
 ## Status
@@ -13,8 +13,9 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | Milestone | Status |
 |---|---|
 | 1. Browsing foundation | **Done** |
-| 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | Next |
-| 3–8 | Not started |
+| 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
+| 3. Safe file operations | Next |
+| 4–8 | Not started |
 
 ## Milestone 1 — Browsing foundation (done)
 
@@ -35,6 +36,23 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 **Verified:** fmt + clippy clean, 12 tests pass, screenshots of System32, Unicode names (CJK, Korean, Hindi, Thai, Arabic, Hebrew, Greek, Cyrillic, emoji), error panel for a missing path, 8.3 short-path expansion.
 
+## Milestone 2 — Navigation productivity (done)
+
+- [x] core `tabs.rs`: generic `TabSet<T>` (open, close, reopen closed, move, cycle) + tests
+- [x] core `fuzzy.rs`: subsequence fuzzy scorer (words in any order) + tests; `path.rs` `wsl_location`
+- [x] app `session.rs`: `%APPDATA%\myProject\session.json` (tabs per side, active side, split + ratio, favorites, recent, hidden toggle); `MYPROJECT_CONFIG_DIR` overrides the folder
+- [x] app `watch.rs`: `notify` watcher per visible tab, debounced refresh that keeps the selection
+- [x] UI split into modules: `side.rs` (tab bar, toolbar, table, status bar per side), `sidebar.rs`, `commands.rs` (single command table = shortcuts + palette), `palette.rs`; dual pane with draggable splitter (double-click resets)
+- [x] favorites (Ctrl+D / ☆ button, right-click to unpin or reorder) and recent folders in the sidebar
+- [x] terminal here (Windows Terminal → PowerShell fallback; WSL paths open `wsl.exe --cd`)
+- [x] command palette (Ctrl+Shift+P) and go-to (Ctrl+P): favorites, recent, open tabs, quick access, drives, WSL, subfolders of the current folder, plus typed-path autocompletion (`C:\Win` → children)
+- [x] verified: fmt, clippy (0 warnings), 17 tests, release build, scripted UI tests
+
+**Shortcuts added:** Ctrl+T / Ctrl+W / Ctrl+Shift+T (new, close, reopen tab), Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PgUp/PgDn, Ctrl+1…9, Ctrl+Enter (open folder in new tab), middle-click (new tab), Ctrl+\ or F3 (dual pane), F6 (switch side), Ctrl+Shift+U (swap sides), Ctrl+Shift+O (show folder in other side), Ctrl+D (favorite), Ctrl+Shift+` (terminal), Ctrl+Shift+C (copy path), Ctrl+P / Ctrl+Shift+P, Esc in the filter clears it.
+
+**Testing hooks:** `MYPROJECT_TEST_KEYS="ctrl+p|text:prog fi|enter"` injects key steps (used by `scripts/screenshot.ps1 -Keys`), `MYPROJECT_SNAPSHOT_DELAY` (ms), `MYPROJECT_CONFIG_DIR`. Scripted checks that passed: go-to fuzzy + Enter, Ctrl+Enter new tab + favorite, palette toggles split, tab ops, typed path completion, hidden toggle, Esc clears the filter, even split layout, stable sidebar width. Memory stays ~41 MB private.
+
+**Bugs found and fixed while testing:** first-frame page-size overflow (Rect::NOTHING), `"C:\"` CLI arg arriving as `C:"`, extra home tab when started with a folder, sidebar width creep (full-width progress bar in a resizable panel), uneven split widths, egui 0.38 `TextEdit` `has_focus()` returning false (use `memory.has_focus(id)`).
 ## Known issues / follow-ups
 
 - `Y:` shows the same capacity as `C:` (likely a subst/mapped drive onto C:) — label it as such in Milestone 4's storage work.

@@ -39,12 +39,15 @@ cargo fmt; cargo clippy --all-targets; cargo test
 |---|---|
 | `MYPROJECT_RENDERER=wgpu` | Use the wgpu renderer instead of OpenGL (glow) |
 | `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only with `MYPROJECT_RENDERER=wgpu`; default DX12 + low power) |
-| `MYPROJECT_SNAPSHOT=out.bmp` | Capture the window 3 s after start, write a BMP, exit (smoke tests) |
+| `MYPROJECT_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
+| `MYPROJECT_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
+| `MYPROJECT_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
+| `MYPROJECT_CONFIG_DIR=dir` | Use another folder for `session.json` (keeps tests away from the real session) |
 
 ## UI smoke test
 
 ```powershell
-.\scripts\screenshot.ps1 -Folder C:\Windows\System32 -Out $env:TEMP\shot.png [-Release]
+.\scripts\screenshot.ps1 -Folder C:\Windows\System32 -Out $env:TEMP\shot.png [-Release] [-Keys "ctrl+p|text:prog fi|enter"]
 ```
 
 Prints private/working-set memory and saves a PNG of the rendered frame. It uses the in-app snapshot because `PrintWindow` / `CopyFromScreen` can't capture OpenGL surfaces in this environment.

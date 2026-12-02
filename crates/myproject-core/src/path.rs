@@ -133,6 +133,21 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// For a path inside a WSL distro (`\\wsl.localhost\Ubuntu\home\me` or `\\wsl$\...`),
+/// returns the distro name and the Linux path (`/home/me`).
+pub fn wsl_location(path: &Path) -> Option<(String, String)> {
+    let s = display_path(path);
+    let lower = s.to_ascii_lowercase();
+    let rest = [r"\\wsl.localhost\", r"\\wsl$\"]
+        .iter()
+        .find(|p| lower.starts_with(*p))
+        .map(|p| &s[p.len()..])?;
+    let mut parts = rest.split('\\').filter(|p| !p.is_empty());
+    let distro = parts.next()?.to_owned();
+    let linux: Vec<&str> = parts.collect();
+    Some((distro, format!("/{}", linux.join("/"))))
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -180,5 +195,21 @@ mod tests {
         let crumbs = breadcrumbs(Path::new(r"\\wsl.localhost\Ubuntu\home"));
         assert_eq!(crumbs[0].0, r"\\wsl.localhost\Ubuntu");
         assert_eq!(crumbs[1].1, PathBuf::from(r"\\wsl.localhost\Ubuntu\home"));
+    }
+
+    #[test]
+    fn wsl_paths() {
+        let w = |s: &str| wsl_location(Path::new(s));
+        assert_eq!(
+            w(r"\\wsl.localhost\Ubuntu\home\me"),
+            Some(("Ubuntu".into(), "/home/me".into()))
+        );
+        assert_eq!(w(r"\\WSL$\Debian\"), Some(("Debian".into(), "/".into())));
+        assert_eq!(
+            w(r"\\?\UNC\wsl.localhost\Arch\etc"),
+            Some(("Arch".into(), "/etc".into()))
+        );
+        assert_eq!(w(r"C:\wsl.localhost\x"), None);
+        assert_eq!(w(r"\\wsl.localhost\"), None);
     }
 }

@@ -1,151 +1,294 @@
+//! Application state and coordination: sides (panes) holding tabs, session persistence,
+//! keyboard dispatch and commands. Rendering lives in `side.rs`, `sidebar.rs` and `palette.rs`.
+
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender},
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Event, Key, Label, Layout, Modifiers, Panel, PointerButton,
-    ProgressBar, RichText, ScrollArea, Sense, TextEdit, Ui, ViewportCommand,
+    self, CentralPanel, CursorIcon, Event, Key, Modifiers, Panel, PointerButton, Rect, Sense, Ui,
+    UiBuilder, ViewportCommand,
 };
-use egui_extras::{Column, TableBuilder};
 use myproject_core::{
-    format::format_size,
     pane::{LoadState, Pane},
-    path::{breadcrumbs, display_path, resolve_input},
-    sort::SortKey,
+    path::display_path,
+    tabs::TabSet,
 };
 
-use crate::win::{self, DriveInfo};
+use crate::{
+    commands::{COMMANDS, Cmd},
+    palette::{Palette, PaletteMode},
+    session::{self, Session, SideState},
+    sidebar::Places,
+    watch::FolderWatch,
+    win,
+};
 
-const ROW_HEIGHT: f32 = 22.0;
-const NOTICE_TIME: Duration = Duration::from_secs(6);
+pub(crate) const ROW_HEIGHT: f32 = 22.0;
+pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
 const MAX_OPEN_AT_ONCE: usize = 32;
+const MAX_CLOSED: usize = 25;
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
-struct Places {
-    quick: Vec<(&'static str, PathBuf)>,
-    drives: Vec<DriveInfo>,
-    wsl: Vec<PathBuf>,
-}
-
-enum Msg {
+pub(crate) enum Msg {
     Places(Places),
     Notice(String),
+    Completion(String, crate::palette::Completion),
 }
 
-enum RowAction {
-    Click { pos: usize, ctrl: bool, shift: bool },
-    Activate(usize),
-    Secondary(usize),
+/// One tab: a folder view plus its change watcher.
+pub(crate) struct Tab {
+    /// Stable id so each tab keeps its own scroll position.
+    pub id: u64,
+    pub pane: Pane,
+    pub watch: FolderWatch,
+    /// Restored tabs load lazily the first time they're shown.
+    pending: Option<PathBuf>,
+    seen: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy)]
-enum MenuCmd {
-    Open,
-    CopyPath,
-    CopyName,
-    Reveal,
+impl Tab {
+    pub fn path(&self) -> Option<&Path> {
+        self.pane.current().or(self.pending.as_deref())
+    }
+
+    pub fn title(&self) -> String {
+        match self.path() {
+            Some(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| display_path(p).trim_end_matches('\\').to_owned()),
+            None => "New tab".into(),
+        }
+    }
+}
+
+/// One side of the window (left or right in dual-pane mode).
+pub(crate) struct Side {
+    pub tabs: TabSet<Tab>,
+    /// `Some` while the address bar is in text-edit mode.
+    pub address: Option<String>,
+    pub focus_address: bool,
+    pub focus_filter: bool,
+    pub filter_had_focus: bool,
+    pub rect: Rect,
 }
 
 pub struct App {
-    ctx: egui::Context,
-    pane: Pane,
-    places: Option<Places>,
-    tx: Sender<Msg>,
+    pub(crate) ctx: egui::Context,
+    pub(crate) sides: [Side; 2],
+    pub(crate) split: bool,
+    /// Left pane's share of the width in dual-pane mode.
+    split_ratio: f32,
+    pub(crate) active: usize,
+    pub(crate) places: Option<Places>,
+    pub(crate) favorites: Vec<PathBuf>,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) show_hidden: bool,
+    pub(crate) notice: Option<(String, Instant)>,
+    pub(crate) palette: Option<Palette>,
+    pub(crate) fonts: crate::fonts::Fonts,
+    pub(crate) tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    /// `Some` while the address bar is in text-edit mode.
-    address: Option<String>,
-    focus_address: bool,
-    focus_filter: bool,
-    notice: Option<(String, Instant)>,
+    closed: Vec<PathBuf>,
+    next_tab_id: u64,
     type_ahead: (String, Instant),
     title: String,
     snapshot: Option<crate::snapshot::Snapshot>,
-    fonts: crate::fonts::Fonts,
+    saved_json: String,
+    last_save: Instant,
+    save_error_shown: bool,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: PathBuf) -> Self {
+    /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
         let ctx = cc.egui_ctx.clone();
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
-        let wake_ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
-        let mut app = Self {
-            pane: Pane::new(move || wake_ctx.request_repaint()),
-            places: None,
-            tx,
-            rx,
+        let saved = Session::load();
+        let placeholder = |ctx: &egui::Context| Side {
+            tabs: TabSet::new(Tab {
+                id: 0,
+                pane: Pane::new({
+                    let c = ctx.clone();
+                    move || c.request_repaint()
+                }),
+                watch: FolderWatch::new(),
+                pending: None,
+                seen: None,
+            }),
             address: None,
             focus_address: false,
             focus_filter: false,
+            filter_had_focus: false,
+            rect: Rect::NOTHING,
+        };
+        let mut app = Self {
+            sides: [placeholder(&ctx), placeholder(&ctx)],
+            split: saved.split,
+            split_ratio: if (0.1..=0.9).contains(&saved.split_ratio) {
+                saved.split_ratio
+            } else {
+                0.5
+            },
+            active: if saved.split {
+                saved.active_side.min(1)
+            } else {
+                0
+            },
+            places: None,
+            favorites: saved.favorites.clone(),
+            recent: saved.recent.clone(),
+            show_hidden: saved.show_hidden,
             notice: None,
+            palette: None,
+            fonts: crate::fonts::Fonts::install(&ctx),
+            tx,
+            rx,
+            closed: Vec::new(),
+            next_tab_id: 1,
             type_ahead: (String::new(), Instant::now()),
             title: String::new(),
             snapshot: crate::snapshot::Snapshot::from_env(),
-            fonts: crate::fonts::Fonts::install(&ctx),
+            saved_json: saved.to_json(),
+            last_save: Instant::now(),
+            save_error_shown: false,
             ctx,
         };
-        app.pane.navigate(start);
+        let fresh = saved.sides.is_empty();
+        for i in 0..2 {
+            let state = saved.sides.get(i).cloned().unwrap_or_default();
+            let tabs: Vec<Tab> = state
+                .tabs
+                .into_iter()
+                .map(|p| app.make_tab(p, true))
+                .collect();
+            let first = match (&open, fresh && i == 0) {
+                (Some(p), true) => p.clone(),
+                _ => home.clone(),
+            };
+            let tabs = TabSet::from_vec(tabs, state.active)
+                .unwrap_or_else(|| TabSet::new(app.make_tab(first, true)));
+            app.sides[i].tabs = tabs;
+        }
+        // A folder from the command line goes to the active side, reusing a tab already showing it.
+        if let Some(p) = open
+            && !fresh
+        {
+            let s = app.active;
+            let existing = app.sides[s]
+                .tabs
+                .iter()
+                .position(|t| t.path() == Some(p.as_path()));
+            match existing {
+                Some(i) => {
+                    app.sides[s].tabs.activate(i);
+                }
+                None => app.open_tab(s, p, true),
+            }
+        }
         app.load_places();
         app
     }
 
-    fn load_places(&self) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let quick = [
-                ("🏠 Home", dirs::home_dir()),
-                ("🖥 Desktop", dirs::desktop_dir()),
-                ("📄 Documents", dirs::document_dir()),
-                ("⬇ Downloads", dirs::download_dir()),
-                ("🖼 Pictures", dirs::picture_dir()),
-                ("🎵 Music", dirs::audio_dir()),
-                ("🎞 Videos", dirs::video_dir()),
-            ]
-            .into_iter()
-            .filter_map(|(l, p)| p.map(|p| (l, p)))
-            .collect();
-            let places = Places {
-                quick,
-                drives: win::drives(),
-                wsl: win::wsl_distros(),
-            };
-            if tx.send(Msg::Places(places)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+    pub(crate) fn make_tab(&mut self, path: PathBuf, lazy: bool) -> Tab {
+        let c = self.ctx.clone();
+        let mut pane = Pane::new(move || c.request_repaint());
+        pane.set_show_hidden(self.show_hidden);
+        let pending = if lazy {
+            Some(path)
+        } else {
+            pane.navigate(path);
+            None
+        };
+        self.next_tab_id += 1;
+        Tab {
+            id: self.next_tab_id,
+            pane,
+            watch: FolderWatch::new(),
+            pending,
+            seen: None,
+        }
     }
 
-    fn notify(&mut self, text: impl Into<String>) {
+    // ---- accessors ------------------------------------------------------------
+
+    pub(crate) fn pane(&self, side: usize) -> &Pane {
+        &self.sides[side].tabs.active().pane
+    }
+
+    pub(crate) fn pane_mut(&mut self, side: usize) -> &mut Pane {
+        &mut self.sides[side].tabs.active_mut().pane
+    }
+
+    pub(crate) fn current(&self, side: usize) -> Option<PathBuf> {
+        self.sides[side].tabs.active().path().map(Path::to_path_buf)
+    }
+
+    fn visible_sides(&self) -> std::ops::Range<usize> {
+        0..if self.split { 2 } else { 1 }
+    }
+
+    pub(crate) fn notify(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), Instant::now()));
     }
 
-    fn drain_messages(&mut self) {
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                Msg::Places(p) => self.places = Some(p),
-                Msg::Notice(n) => self.notify(n),
+    // ---- tabs and navigation --------------------------------------------------
+
+    pub(crate) fn navigate(&mut self, side: usize, path: PathBuf) {
+        self.sides[side].address = None;
+        self.pane_mut(side).navigate(path);
+    }
+
+    /// Opens `path` in a new tab next to the active one.
+    pub(crate) fn open_tab(&mut self, side: usize, path: PathBuf, activate: bool) {
+        let tab = self.make_tab(path, false);
+        self.sides[side].tabs.insert_after_active(tab, activate);
+    }
+
+    pub(crate) fn close_tab(&mut self, side: usize, index: usize) {
+        if let Some(tab) = self.sides[side].tabs.close(index) {
+            if let Some(p) = tab.path() {
+                self.closed.push(p.to_path_buf());
+                if self.closed.len() > MAX_CLOSED {
+                    self.closed.remove(0);
+                }
             }
+        } else if self.split {
+            // Closing the last tab of a side closes dual-pane mode, like closing a split editor.
+            self.split = false;
+            if side == 0 {
+                self.sides.swap(0, 1);
+            }
+            self.active = 0;
         }
     }
 
-    fn navigate(&mut self, path: PathBuf) {
-        self.address = None;
-        self.pane.navigate(path);
+    /// Moves a tab within or between sides (drag and drop).
+    pub(crate) fn move_tab(&mut self, from: (usize, usize), to: (usize, usize)) {
+        if from.0 == to.0 {
+            self.sides[from.0].tabs.move_tab(from.1, to.1);
+        } else if let Some(tab) = self.sides[from.0].tabs.close(from.1) {
+            self.sides[to.0].tabs.insert(to.1, tab, true);
+            self.active = to.0;
+        }
     }
 
     /// Enter / double-click: open the folder under the cursor, or open the selected files.
-    fn activate(&mut self) {
-        if let Some(e) = self.pane.cursor_entry()
+    pub(crate) fn activate(&mut self, side: usize) {
+        if let Some(e) = self.pane(side).cursor_entry()
             && e.is_dir
         {
             let p = e.path.clone();
-            self.navigate(p);
+            self.navigate(side, p);
             return;
         }
         let files: Vec<PathBuf> = self
-            .pane
+            .pane(side)
             .selected_entries()
             .filter(|e| !e.is_dir)
             .map(|e| e.path.clone())
@@ -159,7 +302,7 @@ impl App {
         self.open_files(files);
     }
 
-    fn open_files(&self, files: Vec<PathBuf>) {
+    pub(crate) fn open_files(&self, files: Vec<PathBuf>) {
         if files.is_empty() {
             return;
         }
@@ -178,84 +321,288 @@ impl App {
         });
     }
 
-    fn run_menu(&mut self, cmd: MenuCmd) {
-        let selected: Vec<_> = self
-            .pane
-            .selected_entries()
-            .map(|e| (e.path.clone(), e.display_name.clone()))
-            .collect();
+    pub(crate) fn is_favorite(&self, path: Option<&Path>) -> bool {
+        path.is_some_and(|p| self.favorites.iter().any(|f| f == p))
+    }
+
+    pub(crate) fn toggle_favorite(&mut self, path: PathBuf) {
+        if let Some(i) = self.favorites.iter().position(|f| *f == path) {
+            self.favorites.remove(i);
+        } else {
+            self.favorites.push(path);
+        }
+    }
+
+    pub(crate) fn set_show_hidden(&mut self, show: bool) {
+        self.show_hidden = show;
+        for side in &mut self.sides {
+            for tab in side.tabs.iter_mut() {
+                tab.pane.set_show_hidden(show);
+            }
+        }
+    }
+
+    pub(crate) fn begin_address_edit(&mut self, side: usize) {
+        let text = self
+            .current(side)
+            .map(|p| display_path(&p))
+            .unwrap_or_default();
+        self.sides[side].address = Some(text);
+        self.sides[side].focus_address = true;
+    }
+
+    // ---- commands -------------------------------------------------------------
+
+    pub(crate) fn run(&mut self, cmd: Cmd) {
+        let s = self.active;
         match cmd {
-            MenuCmd::Open => self.activate(),
-            MenuCmd::CopyPath => {
-                let text: Vec<_> = selected.iter().map(|(p, _)| display_path(p)).collect();
-                self.ctx.copy_text(text.join("\r\n"));
+            Cmd::Back => self.pane_mut(s).back(1),
+            Cmd::Forward => self.pane_mut(s).forward(1),
+            Cmd::Up => self.pane_mut(s).up(),
+            Cmd::Refresh => self.pane_mut(s).refresh(),
+            Cmd::EditAddress => self.begin_address_edit(s),
+            Cmd::Filter => self.sides[s].focus_filter = true,
+            Cmd::ToggleHidden => self.set_show_hidden(!self.show_hidden),
+            Cmd::NewTab => {
+                let p = self.current(s).or_else(dirs::home_dir);
+                if let Some(p) = p {
+                    self.open_tab(s, p, true);
+                }
             }
-            MenuCmd::CopyName => {
-                let text: Vec<_> = selected.iter().map(|(_, n)| n.clone()).collect();
-                self.ctx.copy_text(text.join("\r\n"));
+            Cmd::CloseTab => {
+                let i = self.sides[s].tabs.active_index();
+                self.close_tab(s, i);
             }
-            MenuCmd::Reveal => {
-                if let Some((p, _)) = selected.first()
-                    && let Err(e) = win::reveal_in_explorer(p)
+            Cmd::ReopenTab => match self.closed.pop() {
+                Some(p) => self.open_tab(s, p, true),
+                None => self.notify("No recently closed tabs."),
+            },
+            Cmd::NextTab => self.sides[s].tabs.cycle(1),
+            Cmd::PrevTab => self.sides[s].tabs.cycle(-1),
+            Cmd::OpenInNewTab => {
+                let dirs: Vec<PathBuf> = self
+                    .pane(s)
+                    .selected_entries()
+                    .filter(|e| e.is_dir)
+                    .map(|e| e.path.clone())
+                    .take(MAX_OPEN_AT_ONCE)
+                    .collect();
+                for p in dirs.into_iter().rev() {
+                    self.open_tab(s, p, false);
+                }
+            }
+            Cmd::ToggleSplit => {
+                self.split = !self.split;
+                self.active = if self.split { 1 } else { 0 };
+            }
+            Cmd::SwitchSide => {
+                if self.split {
+                    self.active = 1 - self.active;
+                } else {
+                    self.split = true;
+                    self.active = 1;
+                }
+            }
+            Cmd::ShowInOtherSide => {
+                if let Some(p) = self.current(s) {
+                    self.split = true;
+                    self.navigate(1 - s, p);
+                }
+            }
+            Cmd::SwapSides => {
+                if self.split {
+                    self.sides.swap(0, 1);
+                    self.active = 1 - self.active;
+                }
+            }
+            Cmd::ToggleFavorite => {
+                if let Some(p) = self.current(s) {
+                    self.toggle_favorite(p);
+                }
+            }
+            Cmd::Terminal => {
+                if let Some(dir) = self.current(s) {
+                    let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                    thread::spawn(move || {
+                        if let Err(e) = win::open_terminal(&dir) {
+                            let _ = tx.send(Msg::Notice(e));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+            }
+            Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
+            Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
+            Cmd::CopyPath | Cmd::CopyName => {
+                let text: Vec<String> = self
+                    .pane(s)
+                    .selected_entries()
+                    .map(|e| {
+                        if cmd == Cmd::CopyPath {
+                            display_path(&e.path)
+                        } else {
+                            e.display_name.clone()
+                        }
+                    })
+                    .collect();
+                if text.is_empty() {
+                    self.notify("Select something to copy first.");
+                } else {
+                    self.ctx.copy_text(text.join("\r\n"));
+                }
+            }
+            Cmd::Reveal => {
+                let target = self
+                    .pane(s)
+                    .selected_entries()
+                    .next()
+                    .map(|e| e.path.clone())
+                    .or_else(|| self.current(s));
+                if let Some(p) = target
+                    && let Err(e) = win::reveal_in_explorer(&p)
                 {
                     self.notify(format!("Couldn't start Explorer: {e}"));
+                }
+            }
+            Cmd::RescanDrives => {
+                self.places = None;
+                self.load_places();
+            }
+        }
+    }
+
+    // ---- per-frame work ---------------------------------------------------------
+
+    fn drain_messages(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Places(p) => self.places = Some(p),
+                Msg::Notice(n) => self.notify(n),
+                Msg::Completion(q, c) => {
+                    if let Some(p) = &mut self.palette {
+                        p.set_completion(&q, c);
+                    }
                 }
             }
         }
     }
 
-    fn submit_address(&mut self, text: &str) {
-        match resolve_input(text, self.pane.current()) {
-            Ok(p) => self.navigate(p),
-            Err(e) => self.notify(e),
+    /// Polls listings, starts lazy tabs, follows folder changes, and records recent folders.
+    fn update_tabs(&mut self) {
+        let ctx = self.ctx.clone();
+        let visible = self.visible_sides();
+        for (si, side) in self.sides.iter_mut().enumerate() {
+            let active = side.tabs.active_index();
+            for (ti, tab) in side.tabs.iter_mut().enumerate() {
+                let shown = visible.contains(&si) && ti == active;
+                if shown && let Some(p) = tab.pending.take() {
+                    tab.pane.navigate(p);
+                }
+                tab.pane.poll();
+                if tab.pending.is_none() {
+                    tab.watch.follow(tab.pane.current(), &ctx);
+                }
+                // Hidden tabs keep the change flag and refresh once they're shown again.
+                if shown
+                    && !matches!(tab.pane.state(), LoadState::Loading)
+                    && tab.watch.take_due(&ctx)
+                {
+                    tab.pane.refresh();
+                }
+                let cur = tab.pane.current();
+                if cur.is_some() && cur != tab.seen.as_deref() {
+                    let cur = cur.map(Path::to_path_buf);
+                    if matches!(tab.pane.state(), LoadState::Ready { .. })
+                        && let Some(p) = &cur
+                    {
+                        session::push_recent(&mut self.recent, p);
+                        tab.seen = cur;
+                    }
+                }
+            }
         }
     }
 
-    // ---- keyboard -----------------------------------------------------------
+    /// Clicking anywhere in a pane makes it the active one (uses last frame's layout).
+    fn activate_side_under_pointer(&mut self, ctx: &egui::Context) {
+        if !self.split {
+            return;
+        }
+        let pos = ctx.input(|i| {
+            (i.pointer.any_pressed() || i.pointer.button_pressed(PointerButton::Extra1))
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        if let Some(pos) = pos
+            && let Some(s) = (0..2).find(|&s| self.sides[s].rect.contains(pos))
+        {
+            self.active = s;
+        }
+    }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let typing = ctx.egui_wants_keyboard_input();
-        let mut nav: Option<fn(&mut Self)> = None;
+        let mut fired = Vec::new();
+        let mut tab_index = None;
         ctx.input_mut(|i| {
-            if i.consume_key(Modifiers::ALT, Key::ArrowLeft)
-                || i.pointer.button_pressed(PointerButton::Extra1)
-            {
-                nav = Some(|s| s.pane.back(1));
-            } else if i.consume_key(Modifiers::ALT, Key::ArrowRight)
-                || i.pointer.button_pressed(PointerButton::Extra2)
-            {
-                nav = Some(|s| s.pane.forward(1));
-            } else if i.consume_key(Modifiers::ALT, Key::ArrowUp) {
-                nav = Some(|s| s.pane.up());
-            } else if i.consume_key(Modifiers::NONE, Key::F5)
-                || i.consume_key(Modifiers::COMMAND, Key::R)
-            {
-                nav = Some(|s| s.pane.refresh());
-            } else if i.consume_key(Modifiers::COMMAND, Key::L)
-                || i.consume_key(Modifiers::ALT, Key::D)
-            {
-                nav = Some(|s| s.begin_address_edit());
-            } else if i.consume_key(Modifiers::COMMAND, Key::F) {
-                nav = Some(|s| s.focus_filter = true);
-            } else if i.consume_key(Modifiers::COMMAND, Key::H) {
-                nav = Some(|s| s.pane.set_show_hidden(!s.pane.show_hidden()));
+            for info in COMMANDS {
+                if (info.global || !typing) && info.keys.iter().any(|k| i.consume_shortcut(k)) {
+                    fired.push(info.cmd);
+                }
+            }
+            if i.pointer.button_pressed(PointerButton::Extra1) {
+                fired.push(Cmd::Back);
+            } else if i.pointer.button_pressed(PointerButton::Extra2) {
+                fired.push(Cmd::Forward);
+            }
+            const DIGITS: [Key; 9] = [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
+            ];
+            for (n, key) in DIGITS.into_iter().enumerate() {
+                if i.consume_key(Modifiers::COMMAND, key) {
+                    tab_index = Some(n);
+                }
             }
         });
-        if let Some(f) = nav {
-            f(self);
-            return;
+        for cmd in fired {
+            self.run(cmd);
+        }
+        if let Some(n) = tab_index {
+            let tabs = &mut self.sides[self.active].tabs;
+            // Ctrl+9 is always the last tab, as in browsers.
+            let i = if n == 8 { tabs.len() - 1 } else { n };
+            tabs.activate(i);
         }
         if typing {
             return;
         }
+        self.list_keys(ctx);
+    }
 
-        let page = ((ctx.content_rect().height() / ROW_HEIGHT) as isize - 4).max(1);
+    /// Keys for moving through the file list; only while no text field has focus.
+    fn list_keys(&mut self, ctx: &egui::Context) {
+        let s = self.active;
+        let height = self.sides[s].rect.height();
+        let rows = if height.is_finite() {
+            (height / ROW_HEIGHT) as isize
+        } else {
+            0
+        };
+        let page = rows.saturating_sub(6).max(1);
         let mut activate = false;
         let mut text = String::new();
+        let p = &mut self.sides[s].tabs.active_mut().pane;
         ctx.input_mut(|i| {
             let m = i.modifiers;
             let (shift, ctrl) = (m.shift, m.command);
-            let p = &mut self.pane;
             if i.key_pressed(Key::ArrowDown) {
                 p.move_cursor(1, shift, ctrl);
             } else if i.key_pressed(Key::ArrowUp) {
@@ -283,14 +630,16 @@ impl App {
                     p.set_filter(String::new());
                 }
             }
-            for e in &i.events {
-                if let Event::Text(t) = e {
-                    text.push_str(t);
+            if !m.command && !m.alt {
+                for e in &i.events {
+                    if let Event::Text(t) = e {
+                        text.push_str(t);
+                    }
                 }
             }
         });
         if activate {
-            self.activate();
+            self.activate(s);
         }
         if !text.is_empty() && !(self.type_ahead.0.is_empty() && text.trim().is_empty()) {
             if self.type_ahead.1.elapsed() > Duration::from_millis(900) {
@@ -299,513 +648,14 @@ impl App {
             self.type_ahead.0.push_str(&text.to_lowercase());
             self.type_ahead.1 = Instant::now();
             let prefix = self.type_ahead.0.clone();
-            self.pane.select_by_prefix(&prefix);
-        }
-    }
-
-    fn begin_address_edit(&mut self) {
-        self.address = Some(self.pane.current().map(display_path).unwrap_or_default());
-        self.focus_address = true;
-    }
-
-    // ---- panels -------------------------------------------------------------
-
-    fn toolbar(&mut self, ui: &mut Ui) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let h = self.pane.history();
-            let mut jump_back = None;
-            let mut jump_fwd = None;
-            let back = ui
-                .add_enabled(h.can_go_back(), Button::new("⬅"))
-                .on_hover_text("Back (Alt+←). Right-click for history");
-            back.context_menu(|ui| {
-                for (i, p) in h.back_entries().enumerate().take(20) {
-                    if ui.button(display_path(p)).clicked() {
-                        jump_back = Some(i + 1);
-                    }
-                }
-            });
-            let fwd = ui
-                .add_enabled(h.can_go_forward(), Button::new("➡"))
-                .on_hover_text("Forward (Alt+→). Right-click for history");
-            fwd.context_menu(|ui| {
-                for (i, p) in h.forward_entries().enumerate().take(20) {
-                    if ui.button(display_path(p)).clicked() {
-                        jump_fwd = Some(i + 1);
-                    }
-                }
-            });
-            let up = ui
-                .add_enabled(self.pane.can_go_up(), Button::new("⬆"))
-                .on_hover_text("Up (Alt+↑)");
-            let refresh = ui.button("⟳").on_hover_text("Refresh (F5)");
-            if back.clicked() {
-                self.pane.back(1);
-            } else if let Some(n) = jump_back {
-                self.pane.back(n);
-            } else if fwd.clicked() {
-                self.pane.forward(1);
-            } else if let Some(n) = jump_fwd {
-                self.pane.forward(n);
-            } else if up.clicked() {
-                self.pane.up();
-            } else if refresh.clicked() {
-                self.pane.refresh();
-            }
-
-            let filter_width = 220.0;
-            let address_width =
-                (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2.0)
-                    .max(100.0);
-            self.address_bar(ui, address_width);
-
-            let mut filter = self.pane.filter().to_owned();
-            let resp = ui.add(
-                TextEdit::singleline(&mut filter)
-                    .id_salt("filter")
-                    .hint_text("🔍 Filter (Ctrl+F), *.txt")
-                    .desired_width(filter_width),
-            );
-            if std::mem::take(&mut self.focus_filter) {
-                resp.request_focus();
-            }
-            if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                filter.clear();
-            }
-            if resp.lost_focus()
-                && ui.input(|i| i.key_pressed(Key::Enter))
-                && self.pane.cursor_pos().is_none()
-                && !self.pane.is_empty()
-            {
-                self.pane.cursor_to(0, false, false);
-            }
-            self.pane.set_filter(filter);
-        });
-        ui.add_space(4.0);
-    }
-
-    fn address_bar(&mut self, ui: &mut Ui, width: f32) {
-        let height = ui.spacing().interact_size.y;
-        if let Some(text) = &mut self.address {
-            let resp = ui.add(
-                TextEdit::singleline(text)
-                    .id_salt("address")
-                    .desired_width(width),
-            );
-            if std::mem::take(&mut self.focus_address) {
-                resp.request_focus();
-            }
-            if resp.lost_focus() {
-                let text = self.address.take().unwrap_or_default();
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    self.submit_address(&text);
-                }
-            }
-            return;
-        }
-        let crumbs = self.pane.current().map(breadcrumbs).unwrap_or_default();
-        let mut target = None;
-        let mut edit = false;
-        let (rect, bg) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
-        ui.painter()
-            .rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        child.set_clip_rect(rect);
-        // Laid out right-to-left so the deepest folders stay visible when the path is long.
-        for (i, (label, path)) in crumbs.iter().enumerate().rev() {
-            if child
-                .add(Button::new(label).frame(false))
-                .on_hover_text(display_path(path))
-                .clicked()
-            {
-                target = Some(path.clone());
-            }
-            if i > 0 {
-                child.label(RichText::new("›").weak());
-            }
-        }
-        if bg.clicked() {
-            edit = true;
-        }
-        bg.on_hover_text("Click to type a path (Ctrl+L)");
-        if let Some(t) = target {
-            self.navigate(t);
-        } else if edit {
-            self.begin_address_edit();
-        }
-    }
-
-    fn sidebar(&mut self, ui: &mut Ui) {
-        let current = self.pane.current().map(Path::to_path_buf);
-        let mut target = None;
-        let mut reload = false;
-        ScrollArea::vertical().show(ui, |ui| {
-            let Some(places) = &self.places else {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Loading locations…");
-                });
-                return;
-            };
-            ui.add_space(4.0);
-            ui.label(RichText::new("Quick access").strong());
-            for (label, path) in &places.quick {
-                if ui
-                    .selectable_label(current.as_ref() == Some(path), *label)
-                    .clicked()
-                {
-                    target = Some(path.clone());
-                }
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Drives").strong());
-                if ui
-                    .small_button("⟳")
-                    .on_hover_text("Rescan drives")
-                    .clicked()
-                {
-                    reload = true;
-                }
-            });
-            for d in &places.drives {
-                let resp = ui.selectable_label(
-                    current.as_ref() == Some(&d.root),
-                    format!("💾 {}", d.title()),
-                );
-                let tip = if d.filesystem.is_empty() {
-                    "Not ready or unrecognized filesystem".to_owned()
-                } else {
-                    d.filesystem.clone()
-                };
-                if resp.on_hover_text(tip).clicked() {
-                    target = Some(d.root.clone());
-                }
-                if let Some((free, total)) = d.space.filter(|s| s.1 > 0) {
-                    let used = 1.0 - free as f32 / total as f32;
-                    ui.add(
-                        ProgressBar::new(used)
-                            .desired_height(6.0)
-                            .fill(if used > 0.9 {
-                                egui::Color32::from_rgb(200, 60, 60)
-                            } else {
-                                ui.visuals().selection.bg_fill
-                            }),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "{} free of {}",
-                            format_size(free),
-                            format_size(total)
-                        ))
-                        .small()
-                        .weak(),
-                    );
-                }
-            }
-            if !places.wsl.is_empty() {
-                ui.add_space(8.0);
-                ui.label(RichText::new("Linux (WSL)").strong());
-                for p in &places.wsl {
-                    let name = p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if ui
-                        .selectable_label(current.as_ref() == Some(p), format!("🐧 {name}"))
-                        .clicked()
-                    {
-                        target = Some(p.clone());
-                    }
-                }
-            }
-        });
-        if reload {
-            self.places = None;
-            self.load_places();
-        }
-        if let Some(t) = target {
-            self.navigate(t);
-        }
-    }
-
-    fn status_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let (n, total) = (self.pane.len(), self.pane.total());
-            if self.pane.filter().is_empty() {
-                ui.label(format!("{n} items"));
-                if total > n {
-                    ui.label(
-                        RichText::new(format!("({} hidden — Ctrl+H to show)", total - n)).weak(),
-                    );
-                }
-            } else {
-                ui.label(format!("{n} of {total} items match"));
-            }
-            let (sel, bytes) = self.pane.selection_summary();
-            if sel > 0 {
-                ui.separator();
-                ui.label(if bytes > 0 {
-                    format!("{sel} selected, {}", format_size(bytes))
-                } else {
-                    format!("{sel} selected")
-                });
-            }
-            match self.pane.state() {
-                LoadState::Loading => {
-                    ui.separator();
-                    ui.spinner();
-                    ui.label(format!("Loading… {total}"));
-                }
-                LoadState::Ready { elapsed, skipped } => {
-                    ui.separator();
-                    ui.label(RichText::new(format!("Listed in {} ms", elapsed.as_millis())).weak());
-                    if *skipped > 0 {
-                        ui.label(
-                            RichText::new(format!("⚠ {skipped} items couldn't be read"))
-                                .color(ui.visuals().warn_fg_color),
-                        );
-                    }
-                }
-                _ => {}
-            }
-            if let Some((text, at)) = &self.notice {
-                if at.elapsed() < NOTICE_TIME {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(text).color(ui.visuals().warn_fg_color));
-                    });
-                    ui.ctx().request_repaint_after(NOTICE_TIME);
-                } else {
-                    self.notice = None;
-                }
-            }
-        });
-    }
-
-    fn content(&mut self, ui: &mut Ui) {
-        if let LoadState::Failed(err) = self.pane.state() {
-            let err = err.clone();
-            let mut action = None;
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.25);
-                ui.label(RichText::new("⚠").size(40.0));
-                ui.label(RichText::new(err.summary()).heading());
-                ui.label(RichText::new(display_path(&err.path)).monospace());
-                ui.label(RichText::new(&err.detail).weak());
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
-                    if ui.button("Retry").clicked() {
-                        action = Some(0);
-                    }
-                    if ui
-                        .add_enabled(self.pane.history().can_go_back(), Button::new("Go back"))
-                        .clicked()
-                    {
-                        action = Some(1);
-                    }
-                    if err.kind == myproject_core::error::FsErrorKind::NotADirectory
-                        && ui.button("Open file").clicked()
-                    {
-                        action = Some(2);
-                    }
-                });
-            });
-            match action {
-                Some(0) => self.pane.refresh(),
-                Some(1) => self.pane.back(1),
-                Some(2) => self.open_files(vec![err.path.clone()]),
-                _ => {}
-            }
-            return;
-        }
-
-        let loading = matches!(self.pane.state(), LoadState::Loading);
-        if self.pane.is_empty() {
-            ui.centered_and_justified(|ui| {
-                if loading {
-                    ui.spinner();
-                } else if !self.pane.filter().is_empty() {
-                    ui.label(
-                        RichText::new(format!("No items match \"{}\".", self.pane.filter())).weak(),
-                    );
-                } else if self.pane.total() > 0 {
-                    ui.label(
-                        RichText::new("Only hidden items here. Press Ctrl+H to show them.").weak(),
-                    );
-                } else {
-                    ui.label(RichText::new("This folder is empty.").weak());
-                }
-            });
-            return;
-        }
-        self.table(ui);
-    }
-
-    fn table(&mut self, ui: &mut Ui) {
-        let scroll_to = self.pane.take_scroll_request();
-        let sort = self.pane.sort();
-        let mut new_sort = None;
-        let mut action = None;
-        let mut menu = None;
-        let mut non_ascii = String::new();
-        let pane = &self.pane;
-
-        let mut tb = TableBuilder::new(ui)
-            .striped(true)
-            .sense(Sense::click())
-            .auto_shrink(false)
-            .cell_layout(Layout::left_to_right(Align::Center))
-            .column(
-                Column::initial(380.0)
-                    .at_least(120.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                Column::initial(150.0)
-                    .at_least(80.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                Column::initial(130.0)
-                    .at_least(60.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(Column::remainder().at_least(80.0));
-        if let Some(p) = scroll_to {
-            tb = tb.scroll_to_row(p, None);
-        }
-        tb.header(24.0, |mut h| {
-            for (label, key) in [
-                ("Name", SortKey::Name),
-                ("Date modified", SortKey::Modified),
-                ("Type", SortKey::Type),
-                ("Size", SortKey::Size),
-            ] {
-                h.col(|ui| {
-                    let arrow = match (sort.key == key, sort.ascending) {
-                        (true, true) => " ▲",
-                        (true, false) => " ▼",
-                        _ => "",
-                    };
-                    if ui
-                        .add(
-                            Button::new(RichText::new(format!("{label}{arrow}")).strong())
-                                .frame(false),
-                        )
-                        .clicked()
-                    {
-                        new_sort = Some(sort.toggled(key));
-                    }
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(ROW_HEIGHT, pane.len(), |mut row| {
-                let pos = row.index();
-                let e = pane.entry(pos);
-                if !e.display_name.is_ascii() {
-                    non_ascii.push_str(&e.display_name);
-                }
-                row.set_selected(pane.is_selected(pos));
-                let weak = e.hidden || e.system;
-                let style = |t: String| {
-                    if weak {
-                        RichText::new(t).weak()
-                    } else {
-                        RichText::new(t)
-                    }
-                };
-                row.col(|ui| {
-                    let icon = if e.is_dir { "📁" } else { "📄" };
-                    let link = if e.is_link { " ↗" } else { "" };
-                    let focus = if pane.cursor_pos() == Some(pos) {
-                        "▸"
-                    } else {
-                        " "
-                    };
-                    ui.add(
-                        Label::new(style(format!("{focus}{icon} {}{link}", e.display_name)))
-                            .truncate(),
-                    );
-                });
-                row.col(|ui| {
-                    ui.label(style(e.modified.map(format_time).unwrap_or_default()));
-                });
-                row.col(|ui| {
-                    ui.add(Label::new(style(e.type_label())).truncate());
-                });
-                row.col(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        ui.label(style(e.size.map(format_size).unwrap_or_default()));
-                    });
-                });
-                let r = row.response();
-                if r.double_clicked() {
-                    action = Some(RowAction::Activate(pos));
-                } else if r.clicked() {
-                    let m = r.ctx.input(|i| i.modifiers);
-                    action = Some(RowAction::Click {
-                        pos,
-                        ctrl: m.command,
-                        shift: m.shift,
-                    });
-                } else if r.secondary_clicked() {
-                    action = Some(RowAction::Secondary(pos));
-                }
-                r.context_menu(|ui| {
-                    for (label, cmd) in [
-                        ("Open", MenuCmd::Open),
-                        ("Copy path", MenuCmd::CopyPath),
-                        ("Copy name", MenuCmd::CopyName),
-                        ("Show in Windows Explorer", MenuCmd::Reveal),
-                    ] {
-                        if ui.button(label).clicked() {
-                            menu = Some(cmd);
-                        }
-                    }
-                });
-            });
-        });
-
-        if let Some(s) = new_sort {
-            self.pane.set_sort(s);
-        }
-        if !non_ascii.is_empty() {
-            self.fonts.ensure(&self.ctx, &non_ascii);
-        }
-        match action {
-            Some(RowAction::Click { pos, ctrl, shift }) => self.pane.click(pos, ctrl, shift),
-            Some(RowAction::Activate(pos)) => {
-                self.pane.click(pos, false, false);
-                self.activate();
-            }
-            Some(RowAction::Secondary(pos)) => self.pane.ensure_selected(pos),
-            None => {}
-        }
-        if let Some(cmd) = menu {
-            self.run_menu(cmd);
+            self.pane_mut(s).select_by_prefix(&prefix);
         }
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = match self.pane.current() {
-            Some(p) => {
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| display_path(p));
-                format!("{name} — myProject")
-            }
+        let tab = self.sides[self.active].tabs.active();
+        let title = match tab.path() {
+            Some(_) => format!("{} — myProject", tab.title()),
             None => "myProject".to_owned(),
         };
         if title != self.title {
@@ -813,35 +663,136 @@ impl App {
             self.title = title;
         }
     }
-}
 
-fn format_time(t: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(t)
-        .format("%Y-%m-%d %H:%M")
-        .to_string()
+    // ---- session ----------------------------------------------------------------
+
+    fn session(&self) -> Session {
+        Session {
+            version: Session::VERSION,
+            sides: self
+                .sides
+                .iter()
+                .map(|s| SideState {
+                    tabs: s
+                        .tabs
+                        .iter()
+                        .filter_map(|t| t.path().map(Path::to_path_buf))
+                        .collect(),
+                    active: s.tabs.active_index(),
+                })
+                .collect(),
+            split: self.split,
+            split_ratio: self.split_ratio,
+            active_side: self.active,
+            favorites: self.favorites.clone(),
+            recent: self.recent.clone(),
+            show_hidden: self.show_hidden,
+        }
+    }
+
+    fn save_session(&mut self, force: bool) {
+        if !force && self.last_save.elapsed() < SAVE_INTERVAL {
+            return;
+        }
+        self.last_save = Instant::now();
+        let json = self.session().to_json();
+        if json == self.saved_json {
+            return;
+        }
+        match Session::save_json(&json) {
+            Ok(()) => self.saved_json = json,
+            Err(e) if !self.save_error_shown => {
+                self.save_error_shown = true;
+                self.notify(format!("Couldn't save tabs and favorites: {e}"));
+            }
+            Err(_) => {}
+        }
+    }
+    /// Two sides with a draggable splitter between them (double-click resets to half).
+    fn split_layout(&mut self, ui: &mut Ui) {
+        const GAP: f32 = 8.0;
+        let full = ui.available_rect_before_wrap();
+        let min = (full.width() / 2.0 - GAP).min(260.0);
+        let x = (full.left() + full.width() * self.split_ratio)
+            .clamp(full.left() + min, full.right() - min);
+        let handle = Rect::from_x_y_ranges(x - GAP / 2.0..=x + GAP / 2.0, full.y_range());
+        let resp = ui.interact(
+            handle,
+            ui.scope_id().with("splitter"),
+            Sense::click_and_drag(),
+        );
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        if resp.dragged()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            self.split_ratio = ((p.x - full.left()) / full.width()).clamp(0.1, 0.9);
+        }
+        if resp.double_clicked() {
+            self.split_ratio = 0.5;
+        }
+        let stroke = if resp.hovered() || resp.dragged() {
+            ui.visuals().widgets.hovered.fg_stroke
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        ui.painter().vline(x, full.y_range(), stroke);
+        let rects = [
+            Rect::from_x_y_ranges(full.left()..=x - GAP / 2.0, full.y_range()),
+            Rect::from_x_y_ranges(x + GAP / 2.0..=full.right(), full.y_range()),
+        ];
+        for (s, r) in rects.into_iter().enumerate() {
+            let mut child = ui.new_child(UiBuilder::new().max_rect(r).id_salt(("side-ui", s)));
+            child.set_clip_rect(r.intersect(ui.clip_rect()));
+            self.side(&mut child, s);
+        }
+        ui.allocate_rect(full, Sense::hover());
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(s) = &mut self.snapshot {
+            s.inject(&ctx);
+        }
         self.drain_messages();
-        self.pane.poll();
-        self.handle_keys(&ctx);
+        self.update_tabs();
+        self.activate_side_under_pointer(&ctx);
+        if self.palette.is_some() {
+            self.palette_keys(&ctx);
+        } else {
+            self.handle_keys(&ctx);
+        }
         self.update_title(&ctx);
 
-        Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
-        Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         Panel::left("places")
             .resizable(true)
             .default_size(230.0)
             .show(ui, |ui| self.sidebar(ui));
-        CentralPanel::default().show(ui, |ui| self.content(ui));
+        CentralPanel::default().show(ui, |ui| {
+            if self.split {
+                self.split_layout(ui);
+            } else {
+                self.side(ui, 0);
+            }
+        });
+        self.palette_window(&ctx);
 
-        if matches!(self.pane.state(), LoadState::Loading) {
+        let loading = self
+            .visible_sides()
+            .any(|s| matches!(self.pane(s).state(), LoadState::Loading));
+        if loading {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
+        self.save_session(false);
         if let Some(s) = &mut self.snapshot {
             s.tick(&ctx);
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_session(true);
     }
 }

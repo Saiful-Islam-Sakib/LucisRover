@@ -1,0 +1,199 @@
+//! Every user action, its label, and its default shortcuts. The keymap, menus and command palette
+//! all read from [`COMMANDS`], so a shortcut shown in the UI is always the one that works.
+
+use egui::{Key, KeyboardShortcut, Modifiers};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    EditAddress,
+    Filter,
+    ToggleHidden,
+    NewTab,
+    CloseTab,
+    ReopenTab,
+    NextTab,
+    PrevTab,
+    OpenInNewTab,
+    ToggleSplit,
+    SwitchSide,
+    ShowInOtherSide,
+    SwapSides,
+    ToggleFavorite,
+    Terminal,
+    CommandPalette,
+    GoTo,
+    CopyPath,
+    CopyName,
+    Reveal,
+    RescanDrives,
+}
+
+pub struct CmdInfo {
+    pub cmd: Cmd,
+    pub label: &'static str,
+    pub keys: &'static [KeyboardShortcut],
+    /// Fires even while a text field has focus.
+    pub global: bool,
+}
+
+const fn k(m: Modifiers, key: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(m, key)
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+const ALT: Modifiers = Modifiers::ALT;
+const CTRL: Modifiers = Modifiers::COMMAND;
+const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+
+const fn c(
+    cmd: Cmd,
+    label: &'static str,
+    keys: &'static [KeyboardShortcut],
+    global: bool,
+) -> CmdInfo {
+    CmdInfo {
+        cmd,
+        label,
+        keys,
+        global,
+    }
+}
+
+/// egui ignores extra Shift/Alt when matching, so shortcuts with more modifiers come first.
+pub const COMMANDS: &[CmdInfo] = &[
+    c(
+        Cmd::CommandPalette,
+        "Command palette",
+        &[k(CTRL_SHIFT, Key::P)],
+        true,
+    ),
+    c(
+        Cmd::ReopenTab,
+        "Reopen closed tab",
+        &[k(CTRL_SHIFT, Key::T)],
+        true,
+    ),
+    c(
+        Cmd::PrevTab,
+        "Previous tab",
+        &[k(CTRL_SHIFT, Key::Tab), k(CTRL, Key::PageUp)],
+        true,
+    ),
+    c(
+        Cmd::CopyPath,
+        "Copy path of selected items",
+        &[k(CTRL_SHIFT, Key::C)],
+        false,
+    ),
+    c(
+        Cmd::Terminal,
+        "Open terminal here",
+        &[k(CTRL_SHIFT, Key::Backtick)],
+        true,
+    ),
+    c(
+        Cmd::SwapSides,
+        "Swap left and right panes",
+        &[k(CTRL_SHIFT, Key::U)],
+        true,
+    ),
+    c(
+        Cmd::ShowInOtherSide,
+        "Show this folder in the other pane",
+        &[k(CTRL_SHIFT, Key::O)],
+        true,
+    ),
+    c(
+        Cmd::Back,
+        "Back",
+        &[k(ALT, Key::ArrowLeft), k(NONE, Key::BrowserBack)],
+        true,
+    ),
+    c(
+        Cmd::Forward,
+        "Forward",
+        &[k(ALT, Key::ArrowRight), k(NONE, Key::BrowserForward)],
+        true,
+    ),
+    c(
+        Cmd::Up,
+        "Up to parent folder",
+        &[k(ALT, Key::ArrowUp)],
+        true,
+    ),
+    c(
+        Cmd::EditAddress,
+        "Edit address",
+        &[k(CTRL, Key::L), k(ALT, Key::D)],
+        true,
+    ),
+    c(
+        Cmd::Refresh,
+        "Refresh",
+        &[k(NONE, Key::F5), k(CTRL, Key::R)],
+        true,
+    ),
+    c(Cmd::Filter, "Filter this folder", &[k(CTRL, Key::F)], true),
+    c(
+        Cmd::ToggleHidden,
+        "Show or hide hidden files",
+        &[k(CTRL, Key::H)],
+        true,
+    ),
+    c(Cmd::NewTab, "New tab", &[k(CTRL, Key::T)], true),
+    c(Cmd::CloseTab, "Close tab", &[k(CTRL, Key::W)], true),
+    c(
+        Cmd::NextTab,
+        "Next tab",
+        &[k(CTRL, Key::Tab), k(CTRL, Key::PageDown)],
+        true,
+    ),
+    c(
+        Cmd::OpenInNewTab,
+        "Open selected folder in a new tab",
+        &[k(CTRL, Key::Enter)],
+        false,
+    ),
+    c(
+        Cmd::ToggleSplit,
+        "Toggle dual pane",
+        &[k(CTRL, Key::Backslash), k(NONE, Key::F3)],
+        true,
+    ),
+    c(
+        Cmd::SwitchSide,
+        "Switch to the other pane",
+        &[k(NONE, Key::F6)],
+        true,
+    ),
+    c(
+        Cmd::ToggleFavorite,
+        "Pin or unpin this folder in Favorites",
+        &[k(CTRL, Key::D)],
+        true,
+    ),
+    c(Cmd::GoTo, "Go to folder…", &[k(CTRL, Key::P)], true),
+    c(Cmd::CopyName, "Copy name of selected items", &[], false),
+    c(Cmd::Reveal, "Show in Windows Explorer", &[], false),
+    c(Cmd::RescanDrives, "Rescan drives", &[], false),
+];
+
+pub fn info(cmd: Cmd) -> &'static CmdInfo {
+    COMMANDS
+        .iter()
+        .find(|i| i.cmd == cmd)
+        .expect("every command is listed")
+}
+
+/// Human-readable first shortcut, e.g. "Ctrl+Shift+P".
+pub fn shortcut_text(ctx: &egui::Context, cmd: Cmd) -> String {
+    info(cmd)
+        .keys
+        .first()
+        .map(|s| ctx.format_shortcut(s))
+        .unwrap_or_default()
+}

@@ -1,8 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod commands;
 mod fonts;
+mod palette;
+mod session;
+mod side;
+mod sidebar;
 mod snapshot;
+mod watch;
 mod win;
 
 use std::path::PathBuf;
@@ -11,17 +17,26 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     win::suppress_critical_error_dialogs();
-    let start = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .map(|p| {
-            if p.is_absolute() {
-                p
-            } else {
-                std::env::current_dir().unwrap_or_default().join(p)
+    // `myproject "C:\"` arrives as `C:"` (the backslash escapes the quote); quotes can't be
+    // part of a Windows path, so strip them.
+    let open = std::env::args_os().nth(1).map(|a| match a.to_str() {
+        Some(s) => {
+            let mut s = s.trim_matches('"').to_owned();
+            if s.len() == 2 && s.ends_with(':') {
+                s.push('\\');
             }
+            PathBuf::from(s)
+        }
+        None => PathBuf::from(a),
+    });
+    let open = open.map(|p| {
+        win::long_path(if p.is_absolute() {
+            p
+        } else {
+            std::env::current_dir().unwrap_or_default().join(p)
         })
-        .or_else(dirs::home_dir)
+    });
+    let home = dirs::home_dir()
         .map(win::long_path)
         .unwrap_or_else(|| PathBuf::from(r"C:\"));
     let options = eframe::NativeOptions {
@@ -36,7 +51,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "myProject",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
     )
 }
 

@@ -188,3 +188,54 @@ pub fn wsl_distros() -> Vec<PathBuf> {
     v.sort();
     v
 }
+
+const CREATE_NEW_CONSOLE: u32 = 0x10;
+
+/// Opens a terminal in `dir`: Windows Terminal if installed, otherwise PowerShell.
+/// Folders inside a WSL distro open a Linux shell there instead.
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    use myproject_core::path::{display_path, wsl_location};
+    let shell: Vec<String> = match wsl_location(dir) {
+        // Long option names so Windows Terminal doesn't mistake `-d` for its own option.
+        Some((distro, linux)) => vec![
+            "wsl.exe".into(),
+            "--distribution".into(),
+            distro,
+            "--cd".into(),
+            linux,
+        ],
+        None => Vec::new(),
+    };
+    let mut text = display_path(dir);
+    // `wt -d "C:\"` would read `\"` as an escaped quote; `C:\.` is the same folder.
+    if text.ends_with('\\') {
+        text.push('.');
+    }
+    let mut wt = Command::new("wt.exe");
+    // Windows Terminal treats `;` as a command separator unless escaped.
+    if shell.is_empty() {
+        wt.arg("-d").arg(text.replace(';', r"\;"));
+    } else {
+        wt.args(shell.iter().map(|a| a.replace(';', r"\;")));
+    }
+    if wt.spawn().is_ok() {
+        return Ok(());
+    }
+    let mut fallback = if shell.is_empty() {
+        let mut c = Command::new("powershell.exe");
+        c.arg("-NoExit").arg("-Command").arg(format!(
+            "Set-Location -LiteralPath '{}'",
+            text.replace('\'', "''")
+        ));
+        c
+    } else {
+        let mut c = Command::new(&shell[0]);
+        c.args(&shell[1..]);
+        c
+    };
+    fallback
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't start a terminal: {e}"))
+}
