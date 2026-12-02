@@ -15,7 +15,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | 1. Browsing foundation | **Done** |
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
 | 3. Safe file operations | **Done** |
-| 4–8 | Not started |
+| 4. Storage dashboard & Windows mounts | In progress |
+| 5–8 | Not started |
 
 ## Milestone 1 — Browsing foundation (done)
 
@@ -67,6 +68,17 @@ Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp fol
 **Shortcuts added:** F2, Ctrl+Shift+N, Del, Shift+Del, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z (Ctrl+Insert / Shift+Insert also copy/paste). Duplicate and Copy/Move to other pane are in the palette and the context menu.
 
 **Bugs found and fixed while testing:** first new folder was "New folder (2)" (numbering started at 2), 8.3 short paths from other apps' clipboard data shown in the panel, "1 files"/"1 items"/"already exist" grammar.
+## Milestone 4 — Storage dashboard & Windows mounts (in progress)
+
+Design: new crate `crates/myproject-storage` (platform-neutral: model + filesystem detection from raw superblock bytes, tested with synthetic images). Windows enumeration lives in the app (`winstorage.rs`) and works **unelevated**: disks/partitions via `\\.\PhysicalDriveN` opened with zero access + IOCTL_STORAGE_QUERY_PROPERTY / IOCTL_DISK_GET_DRIVE_GEOMETRY_EX / IOCTL_DISK_GET_DRIVE_LAYOUT_EX (all FILE_ANY_ACCESS); volumes via FindFirstVolumeW + GetVolumePathNamesForVolumeNameW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS; health/media type via WMI `MSFT_PhysicalDisk`; `subst` via QueryDosDeviceW. Reading raw sectors (to identify Linux filesystems precisely) needs admin, so unelevated the partition type GUID/MBR id is used ("Linux filesystem"), and the elevated helper refines it later. Privileged actions (drive letters, folder mount points; M5: wsl --mount) go through `crates/myproject-helper`, started on demand with UAC and talking JSON lines over a named pipe the app creates.
+
+- [x] (a) storage crate: model types, filesystem detection (ext2/3/4, Btrfs, XFS, swap, LUKS, LVM, NTFS, FAT12/16/32, exFAT, ReFS, ISO 9660, UDF), GPT/MBR partition type names, tests
+- [ ] (b) Windows enumeration (`winstorage.rs`): disks, partitions, volumes, mount points, bus/removable/media type, health, subst and network drives; fixes the `Y:` capacity issue
+- [ ] (c) UI: storage dashboard window (disk list, partition bar, details, actions) + sidebar device kinds, `subst` labels, ⏏ eject button
+- [ ] (d) actions: safe eject (CM_Request_Device_EjectW, veto reason, programs running from the drive, our own watchers released first), mount ISO/VHD(X) (shell `mount` verb), detach images
+- [ ] (e) elevated helper + named-pipe protocol: assign/remove drive letter, add/remove folder mount point
+- [ ] (f) verify, update this log, commit
+
 ## Known issues / follow-ups
 
 - `Y:` shows the same capacity as `C:` (likely a subst/mapped drive onto C:) — label it as such in Milestone 4's storage work.

@@ -1,0 +1,373 @@
+//! Snapshot of the machine's storage: physical/virtual disks, their partitions, mounted
+//! volumes and drive-letter mappings.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{FsInfo, FsKind, parttype::PartType};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BusKind {
+    Usb,
+    Sata,
+    Ata,
+    Nvme,
+    Scsi,
+    Sas,
+    Raid,
+    Sd,
+    Mmc,
+    /// VHD/VHDX/ISO attached by Windows.
+    FileBacked,
+    Virtual,
+    Spaces,
+    Other,
+}
+
+impl BusKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            BusKind::Usb => "USB",
+            BusKind::Sata => "SATA",
+            BusKind::Ata => "ATA",
+            BusKind::Nvme => "NVMe",
+            BusKind::Scsi => "SCSI",
+            BusKind::Sas => "SAS",
+            BusKind::Raid => "RAID",
+            BusKind::Sd => "SD card",
+            BusKind::Mmc => "MMC",
+            BusKind::FileBacked => "Disk image",
+            BusKind::Virtual => "Virtual",
+            BusKind::Spaces => "Storage Spaces",
+            BusKind::Other => "Other",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaKind {
+    Hdd,
+    Ssd,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Health {
+    Healthy,
+    Warning,
+    Unhealthy,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartitionStyle {
+    Mbr,
+    Gpt,
+    /// Uninitialised, or a filesystem written straight onto the disk ("superfloppy").
+    Raw,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Partition {
+    /// 1-based number as Windows counts it (`\\?\GLOBALROOT\Device\HarddiskN\PartitionM`).
+    pub number: u32,
+    pub offset: u64,
+    pub length: u64,
+    pub ptype: PartType,
+    /// GPT partition name (often empty).
+    pub name: String,
+    /// Filesystem found by reading the partition's first sectors (needs admin, so often `None`).
+    pub probed: Option<FsInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Disk {
+    pub number: u32,
+    pub model: String,
+    pub serial: String,
+    pub bus: BusKind,
+    pub media: MediaKind,
+    pub removable: bool,
+    pub size: u64,
+    pub sector_size: u32,
+    pub style: PartitionStyle,
+    /// Byte range partitions may occupy (excludes MBR/GPT structures).
+    pub usable: (u64, u64),
+    pub partitions: Vec<Partition>,
+    pub health: Health,
+    /// Backing file for attached VHD/VHDX/ISO images.
+    pub image: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DriveType {
+    Fixed,
+    Removable,
+    Optical,
+    Network,
+    Ram,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Extent {
+    pub disk: u32,
+    pub offset: u64,
+    pub length: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Volume {
+    /// `\\?\Volume{GUID}\`
+    pub path: String,
+    /// Drive letters (`D:\`) and folder mount points (`C:\mnt\data\`).
+    pub mount_points: Vec<String>,
+    pub label: String,
+    pub fs: Option<FsKind>,
+    /// `(free, total)` bytes, when mounted and readable.
+    pub space: Option<(u64, u64)>,
+    pub extents: Vec<Extent>,
+    pub drive_type: DriveType,
+}
+
+impl Volume {
+    pub fn letter(&self) -> Option<char> {
+        self.mount_points.iter().find_map(|m| {
+            let b = m.as_bytes();
+            (b.len() <= 3 && b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+                .then(|| (b[0] as char).to_ascii_uppercase())
+        })
+    }
+
+    /// Folder mount points (everything that isn't a bare drive root).
+    pub fn folder_mounts(&self) -> impl Iterator<Item = &str> {
+        self.mount_points
+            .iter()
+            .map(String::as_str)
+            .filter(|m| m.len() > 3)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MappingKind {
+    /// `subst X: C:\some\folder`
+    Subst,
+    /// Mapped network share.
+    Network,
+}
+
+/// A drive letter that points at a folder or share instead of a volume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mapping {
+    pub letter: char,
+    pub target: String,
+    pub kind: MappingKind,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub disks: Vec<Disk>,
+    pub volumes: Vec<Volume>,
+    pub mappings: Vec<Mapping>,
+}
+
+/// A slice of a disk's partition bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Segment {
+    Partition(usize),
+    Free { offset: u64, length: u64 },
+}
+
+/// Gaps up to this size are alignment padding, not usable free space.
+const MIN_FREE: u64 = 1 << 20;
+
+impl Disk {
+    /// Partitions (by index into `partitions`) and unallocated gaps, in disk order.
+    /// MBR extended containers are skipped; their logical partitions are listed instead.
+    pub fn segments(&self) -> Vec<Segment> {
+        let mut parts: Vec<usize> = (0..self.partitions.len())
+            .filter(|&i| {
+                let p = &self.partitions[i];
+                p.length > 0 && !p.ptype.is_extended()
+            })
+            .collect();
+        parts.sort_by_key(|&i| self.partitions[i].offset);
+        let (start, end) = self.usable;
+        let mut out = Vec::new();
+        let mut cursor = start;
+        let gap = |from: u64, to: u64, out: &mut Vec<Segment>| {
+            if to > from && to - from > MIN_FREE {
+                out.push(Segment::Free {
+                    offset: from,
+                    length: to - from,
+                });
+            }
+        };
+        for i in parts {
+            let p = &self.partitions[i];
+            gap(cursor, p.offset, &mut out);
+            out.push(Segment::Partition(i));
+            cursor = cursor.max(p.offset + p.length);
+        }
+        gap(cursor, end, &mut out);
+        out
+    }
+
+    pub fn unallocated(&self) -> u64 {
+        self.segments()
+            .iter()
+            .map(|s| match s {
+                Segment::Free { length, .. } => *length,
+                Segment::Partition(_) => 0,
+            })
+            .sum()
+    }
+
+    pub fn title(&self) -> String {
+        let model = if self.model.is_empty() {
+            "Disk"
+        } else {
+            self.model.as_str()
+        };
+        format!("Disk {} — {model}", self.number)
+    }
+}
+
+impl Snapshot {
+    /// The volume that lives on `disk`'s `part` (matched by extent).
+    pub fn volume_of(&self, disk: &Disk, part: &Partition) -> Option<&Volume> {
+        self.volumes.iter().find(|v| {
+            v.extents.iter().any(|e| {
+                e.disk == disk.number && e.offset == part.offset && e.length == part.length
+            })
+        })
+    }
+
+    /// Disk and partition backing a drive letter (first extent for spanned volumes).
+    pub fn locate(&self, letter: char) -> Option<(&Disk, Option<&Partition>, &Volume)> {
+        let v = self.volumes.iter().find(|v| v.letter() == Some(letter))?;
+        let e = v.extents.first()?;
+        let d = self.disks.iter().find(|d| d.number == e.disk)?;
+        let p = d.partitions.iter().find(|p| p.offset == e.offset);
+        Some((d, p, v))
+    }
+
+    pub fn mapping(&self, letter: char) -> Option<&Mapping> {
+        self.mappings.iter().find(|m| m.letter == letter)
+    }
+
+    /// Best description of a partition's content: the probed filesystem, then the mounted
+    /// volume's filesystem, then the partition type.
+    pub fn describe(&self, disk: &Disk, part: &Partition) -> String {
+        if let Some(fs) = &part.probed {
+            return fs.kind.name().to_string();
+        }
+        if let Some(fs) = self.volume_of(disk, part).and_then(|v| v.fs.as_ref()) {
+            return fs.name().to_string();
+        }
+        part.ptype.name()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parttype::{GPT_BASIC_DATA, GPT_EFI_SYSTEM, GPT_LINUX_FS};
+
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+
+    fn part(number: u32, offset: u64, length: u64, ptype: PartType) -> Partition {
+        Partition {
+            number,
+            offset,
+            length,
+            ptype,
+            name: String::new(),
+            probed: None,
+        }
+    }
+
+    fn disk(parts: Vec<Partition>) -> Disk {
+        Disk {
+            number: 1,
+            model: "Test SSD".into(),
+            serial: String::new(),
+            bus: BusKind::Nvme,
+            media: MediaKind::Ssd,
+            removable: false,
+            size: 100 * GIB,
+            sector_size: 512,
+            style: PartitionStyle::Gpt,
+            usable: (17 * 1024, 100 * GIB - 17 * 1024),
+            partitions: parts,
+            health: Health::Healthy,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn segments_find_gaps() {
+        let d = disk(vec![
+            part(2, 101 * MIB, 40 * GIB, PartType::Gpt(GPT_BASIC_DATA)),
+            part(1, MIB, 100 * MIB, PartType::Gpt(GPT_EFI_SYSTEM)),
+            part(3, 50 * GIB, 10 * GIB, PartType::Gpt(GPT_LINUX_FS)),
+        ]);
+        let s = d.segments();
+        // Leading 1 MiB alignment gap is under the threshold (1 MiB − 17 KiB).
+        assert_eq!(s[0], Segment::Partition(1));
+        assert_eq!(s[1], Segment::Partition(0));
+        assert_eq!(
+            s[2],
+            Segment::Free {
+                offset: 101 * MIB + 40 * GIB,
+                length: 10 * GIB - 101 * MIB
+            }
+        );
+        assert_eq!(s[3], Segment::Partition(2));
+        assert!(matches!(s[4], Segment::Free { offset, .. } if offset == 60 * GIB));
+        assert_eq!(s.len(), 5);
+        assert_eq!(d.unallocated(), 10 * GIB - 101 * MIB + 40 * GIB - 17 * 1024);
+    }
+
+    #[test]
+    fn extended_container_is_skipped() {
+        let mut d = disk(vec![
+            part(1, MIB, 10 * GIB, PartType::Mbr(0x07)),
+            part(0, 10 * GIB + MIB, 20 * GIB, PartType::Mbr(0x0F)),
+            part(5, 10 * GIB + 2 * MIB, 20 * GIB - MIB, PartType::Mbr(0x83)),
+        ]);
+        d.style = PartitionStyle::Mbr;
+        d.usable = (512, 30 * GIB + MIB);
+        let s = d.segments();
+        assert_eq!(s, vec![Segment::Partition(0), Segment::Partition(2)]);
+    }
+
+    #[test]
+    fn locate_by_letter() {
+        let d = disk(vec![part(2, MIB, 40 * GIB, PartType::Gpt(GPT_BASIC_DATA))]);
+        let v = Volume {
+            path: r"\\?\Volume{x}\".into(),
+            mount_points: vec![r"C:\mnt\d\".into(), r"D:\".into()],
+            label: "Data".into(),
+            fs: Some(FsKind::Ntfs),
+            space: None,
+            extents: vec![Extent {
+                disk: 1,
+                offset: MIB,
+                length: 40 * GIB,
+            }],
+            drive_type: DriveType::Fixed,
+        };
+        assert_eq!(v.letter(), Some('D'));
+        assert_eq!(v.folder_mounts().collect::<Vec<_>>(), vec![r"C:\mnt\d\"]);
+        let snap = Snapshot {
+            disks: vec![d],
+            volumes: vec![v],
+            mappings: vec![],
+        };
+        let (d, p, _) = snap.locate('D').unwrap();
+        assert_eq!(p.unwrap().number, 2);
+        assert_eq!(snap.describe(d, p.unwrap()), "NTFS");
+        assert!(snap.locate('E').is_none());
+    }
+}
