@@ -1,0 +1,81 @@
+use std::{ffi::OsString, fs, io, path::PathBuf, time::SystemTime};
+
+/// One item in a directory listing. `name`/`path` are lossless; `display_name` is for rendering only.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub name: OsString,
+    pub display_name: String,
+    /// Lowercased display name used for sorting and filtering.
+    pub sort_name: String,
+    /// Lowercased extension without the dot; empty for folders.
+    pub extension: String,
+    pub path: PathBuf,
+    /// True for folders and for links/junctions that point at folders.
+    pub is_dir: bool,
+    /// Symlink, junction or other name-surrogate reparse point.
+    pub is_link: bool,
+    pub hidden: bool,
+    pub system: bool,
+    pub readonly: bool,
+    /// `None` for folders.
+    pub size: Option<u64>,
+    pub modified: Option<SystemTime>,
+}
+
+impl Entry {
+    /// Builds an entry without following links (cheap on Windows: data comes from the directory enumeration).
+    pub fn from_dir_entry(de: &fs::DirEntry) -> io::Result<Self> {
+        let md = de.metadata()?;
+        let name = de.file_name();
+        let is_link = md.file_type().is_symlink();
+        let (is_dir, hidden, system) = attributes(&md, &name);
+        let display_name = name.to_string_lossy().into_owned();
+        let extension = if is_dir {
+            String::new()
+        } else {
+            std::path::Path::new(&name)
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        Ok(Self {
+            sort_name: display_name.to_lowercase(),
+            display_name,
+            extension,
+            path: de.path(),
+            is_dir,
+            is_link,
+            hidden,
+            system,
+            readonly: md.permissions().readonly(),
+            size: (!is_dir).then(|| md.len()),
+            modified: md.modified().ok(),
+            name,
+        })
+    }
+
+    /// Explorer-like type description, e.g. "File folder" or "TXT File".
+    pub fn type_label(&self) -> String {
+        match (self.is_dir, self.extension.is_empty()) {
+            (true, _) => "File folder".to_owned(),
+            (false, true) => "File".to_owned(),
+            (false, false) => format!("{} File", self.extension.to_uppercase()),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn attributes(md: &fs::Metadata, _name: &std::ffi::OsStr) -> (bool, bool, bool) {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const DIRECTORY: u32 = 0x10;
+    let a = md.file_attributes();
+    (a & DIRECTORY != 0, a & HIDDEN != 0, a & SYSTEM != 0)
+}
+
+#[cfg(not(windows))]
+fn attributes(md: &fs::Metadata, name: &std::ffi::OsStr) -> (bool, bool, bool) {
+    let hidden = name.as_encoded_bytes().first() == Some(&b'.');
+    (md.is_dir(), hidden, false)
+}
