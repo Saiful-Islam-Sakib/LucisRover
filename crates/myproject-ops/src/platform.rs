@@ -1,0 +1,166 @@
+use crate::step::Ticket;
+use std::{
+    fs, io,
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+};
+
+/// OS services the planner and executor need. The default methods are portable fallbacks;
+/// the app supplies a Windows implementation (CopyFileEx, Recycle Bin, Restart Manager).
+pub trait Platform {
+    /// Identifies the volume holding `path`. Equal ids mean a rename can move between them.
+    fn volume_id(&self, path: &Path) -> Option<String> {
+        match path.components().next()? {
+            Component::Prefix(p) => Some(p.as_os_str().to_string_lossy().to_lowercase()),
+            _ => None,
+        }
+    }
+
+    fn free_space(&self, _path: &Path) -> Option<u64> {
+        None
+    }
+
+    /// Copies one file with its timestamps and attributes. `progress(copied)` returns false to cancel;
+    /// a cancelled copy removes the partial file and fails with `ErrorKind::Interrupted`.
+    fn copy_file(
+        &self,
+        src: &Path,
+        dst: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> io::Result<u64> {
+        copy_file_chunked(src, dst, progress)
+    }
+
+    /// Whether items at `path` can go to a Recycle Bin (false on drives without one).
+    fn can_trash(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn trash(&self, _paths: &[PathBuf]) -> io::Result<Vec<Ticket>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this drive has no Recycle Bin",
+        ))
+    }
+
+    /// Restores one recycled item to `dst` (normally `ticket.original`).
+    fn restore(&self, _ticket: &Ticket, _dst: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "restoring from the Recycle Bin isn't supported here",
+        ))
+    }
+
+    /// Programs that have `path` open, e.g. "WINWORD.EXE (Microsoft Word, PID 4242)".
+    fn lock_holders(&self, _path: &Path) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// Portable platform used by tests and as a fallback.
+pub struct StdPlatform;
+
+impl Platform for StdPlatform {}
+
+const CHUNK: usize = 1 << 20;
+
+pub fn copy_file_chunked(
+    src: &Path,
+    dst: &Path,
+    progress: &mut dyn FnMut(u64) -> bool,
+) -> io::Result<u64> {
+    let mut input = fs::File::open(src)?;
+    let meta = input.metadata()?;
+    let mut output = fs::File::create(dst)?;
+    let mut buf = vec![0u8; CHUNK];
+    let mut copied = 0u64;
+    let result = (|| {
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buf[..n])?;
+            copied += n as u64;
+            if !progress(copied) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+            }
+        }
+        output.set_modified(meta.modified()?)?;
+        Ok(copied)
+    })();
+    drop(output);
+    match result {
+        Ok(n) => {
+            fs::set_permissions(dst, meta.permissions())?;
+            Ok(n)
+        }
+        Err(e) => {
+            let _ = fs::remove_file(dst);
+            Err(e)
+        }
+    }
+}
+
+/// Deletes a file, link or whole folder tree permanently, clearing read-only flags as needed.
+pub fn remove_all(path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if is_dir_link(&meta) {
+        return fs::remove_dir(path);
+    }
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_all(&entry?.path())?;
+        }
+        retry_writable(path, |p| fs::remove_dir(p))
+    } else {
+        retry_writable(path, |p| fs::remove_file(p))
+    }
+}
+
+fn retry_writable(path: &Path, f: fn(&Path) -> io::Result<()>) -> io::Result<()> {
+    match f(path) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let mut perms = fs::symlink_metadata(path)?.permissions();
+            if !perms.readonly() {
+                return Err(e);
+            }
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            fs::set_permissions(path, perms)?;
+            f(path)
+        }
+        r => r,
+    }
+}
+
+/// True for directory symlinks and junctions (removed with `remove_dir`, never recursed into).
+pub fn is_dir_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        meta.file_type().is_symlink_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+/// Recreates the link at `src` (not its target) at `dst`.
+pub fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
+    let target = fs::read_link(src)?;
+    #[cfg(windows)]
+    {
+        if is_dir_link(&fs::symlink_metadata(src)?) {
+            std::os::windows::fs::symlink_dir(target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(target, dst)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, dst)
+    }
+}

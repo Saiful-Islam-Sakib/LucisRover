@@ -14,6 +14,10 @@ pub enum FsErrorKind {
     PathTooLong,
     InvalidName,
     UnsupportedFilesystem,
+    InUse,
+    DiskFull,
+    AlreadyExists,
+    Cancelled,
     Other,
 }
 
@@ -58,7 +62,32 @@ impl FsError {
             FsErrorKind::UnsupportedFilesystem => {
                 "Windows doesn't recognize this volume's filesystem (it may be a Linux or unformatted partition)."
             }
+            FsErrorKind::InUse => "The item is open in another program.",
+            FsErrorKind::DiskFull => "There isn't enough free space on the drive.",
+            FsErrorKind::AlreadyExists => "An item with this name already exists.",
+            FsErrorKind::Cancelled => "The operation was cancelled.",
             FsErrorKind::Other => "The location couldn't be opened.",
+        }
+    }
+
+    /// Short reason for a failed file operation, e.g. "it's open in another program".
+    pub fn reason(&self) -> &'static str {
+        match self.kind {
+            FsErrorKind::NotFound => "it no longer exists",
+            FsErrorKind::PermissionDenied => {
+                "access is denied (it may be read-only, protected or in use)"
+            }
+            FsErrorKind::NotADirectory => "a file is in the way where a folder is needed",
+            FsErrorKind::DeviceNotReady => "the drive isn't ready",
+            FsErrorKind::NetworkUnavailable => "the network location can't be reached",
+            FsErrorKind::PathTooLong => "the path is too long for the target",
+            FsErrorKind::InvalidName => "the name isn't valid on the target drive",
+            FsErrorKind::UnsupportedFilesystem => "Windows can't write to this filesystem",
+            FsErrorKind::InUse => "it's open in another program",
+            FsErrorKind::DiskFull => "the target drive is full",
+            FsErrorKind::AlreadyExists => "an item with that name already exists",
+            FsErrorKind::Cancelled => "it was cancelled",
+            FsErrorKind::Other => "of an unexpected error",
         }
     }
 }
@@ -81,6 +110,10 @@ fn classify(err: &io::Error) -> FsErrorKind {
             206 => return FsErrorKind::PathTooLong,
             123 | 161 => return FsErrorKind::InvalidName,
             1005 => return FsErrorKind::UnsupportedFilesystem,
+            32 | 33 => return FsErrorKind::InUse,
+            39 | 112 => return FsErrorKind::DiskFull,
+            80 | 183 => return FsErrorKind::AlreadyExists,
+            1223 | 1235 => return FsErrorKind::Cancelled,
             _ => {}
         }
     }
@@ -89,6 +122,9 @@ fn classify(err: &io::Error) -> FsErrorKind {
         io::ErrorKind::PermissionDenied => FsErrorKind::PermissionDenied,
         io::ErrorKind::NotADirectory => FsErrorKind::NotADirectory,
         io::ErrorKind::InvalidFilename => FsErrorKind::InvalidName,
+        io::ErrorKind::AlreadyExists => FsErrorKind::AlreadyExists,
+        io::ErrorKind::StorageFull => FsErrorKind::DiskFull,
+        io::ErrorKind::Interrupted => FsErrorKind::Cancelled,
         _ => FsErrorKind::Other,
     }
 }
@@ -105,5 +141,8 @@ mod tests {
         assert_eq!(k(267), FsErrorKind::NotADirectory);
         assert_eq!(k(1005), FsErrorKind::UnsupportedFilesystem);
         assert_eq!(k(53), FsErrorKind::NetworkUnavailable);
+        assert_eq!(k(32), FsErrorKind::InUse);
+        assert_eq!(k(112), FsErrorKind::DiskFull);
+        assert_eq!(k(183), FsErrorKind::AlreadyExists);
     }
 }
