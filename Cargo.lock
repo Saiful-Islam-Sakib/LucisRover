@@ -1905,6 +1905,7 @@ dependencies = [
  "myproject-core",
  "myproject-ops",
  "notify",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "windows 0.101.0",

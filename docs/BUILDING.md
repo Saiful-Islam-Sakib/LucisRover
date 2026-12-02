@@ -42,7 +42,7 @@ cargo fmt; cargo clippy --all-targets; cargo test
 | `MYPROJECT_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
 | `MYPROJECT_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
 | `MYPROJECT_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
-| `MYPROJECT_CONFIG_DIR=dir` | Use another folder for `session.json` (keeps tests away from the real session) |
+| `MYPROJECT_CONFIG_DIR=dir` | Use another folder for `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
 
 ## UI smoke test
 
@@ -51,3 +51,11 @@ cargo fmt; cargo clippy --all-targets; cargo test
 ```
 
 Prints private/working-set memory and saves a PNG of the rendered frame. It uses the in-app snapshot because `PrintWindow` / `CopyFromScreen` can't capture OpenGL surfaces in this environment.
+
+Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) with real `WM_KEYDOWN` messages, start the app and run:
+
+```powershell
+python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
+```
+
+The real Recycle Bin test is ignored by default: `cargo test -p myproject winops -- --include-ignored`. If the snapshot run ends in `TIMEOUT`, a job was still running (the app asks before quitting); the BMP is still written.

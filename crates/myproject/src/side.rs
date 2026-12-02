@@ -258,6 +258,12 @@ impl App {
                     "Open terminal here ({})",
                     shortcut_text(ui.ctx(), Cmd::Terminal)
                 ));
+            let new_folder = ui
+                .add_enabled(cur.is_some(), Button::new("+📁"))
+                .on_hover_text(format!(
+                    "New folder ({})",
+                    shortcut_text(ui.ctx(), Cmd::NewFolder)
+                ));
             let pane = self.pane_mut(s);
             if back.clicked() {
                 pane.back(1);
@@ -271,6 +277,10 @@ impl App {
                 pane.up();
             } else if refresh.clicked() {
                 pane.refresh();
+            }
+            if new_folder.clicked() {
+                self.active = s;
+                self.run(Cmd::NewFolder);
             }
             if star.clicked() || term.clicked() {
                 self.active = s;
@@ -391,7 +401,11 @@ impl App {
         ui.horizontal(|ui| {
             let (n, total) = (pane.len(), pane.total());
             if pane.filter().is_empty() {
-                ui.label(format!("{n} items"));
+                ui.label(if n == 1 {
+                    "1 item".to_owned()
+                } else {
+                    format!("{n} items")
+                });
                 if total > n {
                     ui.label(
                         RichText::new(format!("({} hidden — Ctrl+H to show)", total - n)).weak(),
@@ -511,7 +525,17 @@ impl App {
 
     fn table(&mut self, ui: &mut Ui, s: usize) {
         let scroll_to = self.pane_mut(s).take_scroll_request();
-        let pane = self.pane(s);
+        // A rename whose item is no longer listed here (navigated away, deleted) is dropped.
+        if let Some(r) = &self.sides[s].rename
+            && self.pane(s).find(&r.path).is_none()
+            && !matches!(self.pane(s).state(), LoadState::Loading)
+        {
+            self.sides[s].rename = None;
+        }
+        let side = &mut self.sides[s];
+        let pane = &side.tabs.active().pane;
+        let rename = &mut side.rename;
+        let mut rename_result = None;
         let sort = pane.sort();
         let mut new_sort = None;
         let mut action = None;
@@ -589,6 +613,11 @@ impl App {
                     }
                 };
                 row.col(|ui| {
+                    if let Some(r) = rename.as_mut().filter(|r| r.path == e.path) {
+                        rename_result =
+                            crate::ops_ui::rename_field(ui, r, egui::Id::unique(("rename", s)));
+                        return;
+                    }
                     let icon = if e.is_dir { "📁" } else { "📄" };
                     let link = if e.is_link { " ↗" } else { "" };
                     let focus = if pane.cursor_pos() == Some(pos) {
@@ -646,6 +675,27 @@ impl App {
                         }
                     }
                     ui.separator();
+                    for (label, cmd) in [
+                        ("Cut", Cmd::CutItems),
+                        ("Copy", Cmd::CopyItems),
+                        ("Paste", Cmd::Paste),
+                        ("Duplicate", Cmd::Duplicate),
+                        ("Rename", Cmd::Rename),
+                        ("Delete", Cmd::Trash),
+                        ("Delete permanently", Cmd::DeletePermanently),
+                    ] {
+                        if item(ui, label, Some(cmd)) {
+                            menu = Some(Some(cmd));
+                        }
+                    }
+                    ui.separator();
+                    if item(ui, "Copy to other pane", None) {
+                        menu = Some(Some(Cmd::CopyToOther));
+                    }
+                    if item(ui, "Move to other pane", None) {
+                        menu = Some(Some(Cmd::MoveToOther));
+                    }
+                    ui.separator();
                     if item(ui, "Copy path", Some(Cmd::CopyPath)) {
                         menu = Some(Some(Cmd::CopyPath));
                     }
@@ -665,6 +715,13 @@ impl App {
             });
         });
 
+        match rename_result {
+            Some(crate::ops_ui::RenameResult::Commit) => {
+                self.commit_rename(s);
+            }
+            Some(crate::ops_ui::RenameResult::Cancel) => self.sides[s].rename = None,
+            None => {}
+        }
         if !non_ascii.is_empty() {
             self.fonts.ensure(&self.ctx, &non_ascii);
         }
@@ -717,7 +774,7 @@ impl App {
     }
 }
 
-fn format_time(t: SystemTime) -> String {
+pub(crate) fn format_time(t: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(t)
         .format("%Y-%m-%d %H:%M")
         .to_string()

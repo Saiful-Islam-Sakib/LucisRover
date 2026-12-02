@@ -347,10 +347,10 @@ fn find_tickets(paths: &[PathBuf], since: SystemTime) -> Vec<Ticket> {
                 let Some((original, _)) = read_info_file(&item.path()) else {
                     continue;
                 };
-                if let Some(i) = paths.iter().position(|p| same_path(p, &original)) {
-                    if best[i].as_ref().is_none_or(|(t, _)| modified > *t) {
-                        best[i] = Some((modified, item.path()));
-                    }
+                if let Some(i) = paths.iter().position(|p| same_path(p, &original))
+                    && best[i].as_ref().is_none_or(|(t, _)| modified > *t)
+                {
+                    best[i] = Some((modified, item.path()));
                 }
             }
         }
@@ -382,7 +382,9 @@ fn read_info_file(path: &Path) -> Option<(PathBuf, i64)> {
         _ => return None,
     };
     let wide: Vec<u16> = name_bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .take_while(|&c| c != 0)
         .collect();

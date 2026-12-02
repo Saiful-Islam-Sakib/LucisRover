@@ -133,9 +133,26 @@ impl Pane {
         }
     }
 
+    /// Reloads and then selects `paths` (e.g. the items a copy just created), cursor on the first.
+    pub fn refresh_selecting(&mut self, paths: &[PathBuf]) {
+        let Some(p) = self.current().map(Path::to_path_buf) else {
+            return;
+        };
+        self.load(p, true, None);
+        self.pending_select = paths.iter().cloned().collect();
+        self.pending_cursor = paths.first().cloned();
+    }
+
+    /// Position of the visible item with this path.
+    pub fn find(&self, path: &Path) -> Option<usize> {
+        self.view.iter().position(|&i| self.entries[i].path == path)
+    }
+
     fn load(&mut self, path: PathBuf, keep: bool, select: Option<PathBuf>) {
         self.request = self.lister.request(path);
-        if keep && !matches!(self.state, LoadState::Failed(_)) {
+        if keep && self.replace_on_batch {
+            // An earlier refresh hasn't delivered anything yet; keep what it meant to re-select.
+        } else if keep && !matches!(self.state, LoadState::Failed(_)) {
             self.pending_select = self.selected_entries().map(|e| e.path.clone()).collect();
             self.pending_cursor = self.cursor.map(|i| self.entries[i].path.clone());
             self.replace_on_batch = true;
@@ -494,6 +511,18 @@ mod tests {
         p.navigate(t.0.clone());
         wait(&mut p);
         assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+
+        // After an operation the new items are selected, even if another refresh overlaps.
+        fs::write(t.0.join("new.txt"), "x").unwrap();
+        p.refresh_selecting(&[t.0.join("new.txt")]);
+        p.refresh();
+        wait(&mut p);
+        assert_eq!(sel(&p), ["new.txt"]);
+        assert_eq!(p.cursor_pos(), p.find(&t.0.join("new.txt")));
+        fs::remove_file(t.0.join("new.txt")).unwrap();
+        p.refresh();
+        wait(&mut p);
+        p.clear_selection();
 
         p.click(1, false, false);
         p.click(3, false, true);

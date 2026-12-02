@@ -3,6 +3,9 @@
 mod app;
 mod commands;
 mod fonts;
+mod jobs;
+mod keyhook;
+mod ops_ui;
 mod palette;
 mod session;
 mod side;

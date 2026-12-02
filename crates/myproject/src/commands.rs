@@ -30,6 +30,17 @@ pub enum Cmd {
     CopyName,
     Reveal,
     RescanDrives,
+    CopyItems,
+    CutItems,
+    Paste,
+    Trash,
+    DeletePermanently,
+    Rename,
+    NewFolder,
+    Undo,
+    Duplicate,
+    CopyToOther,
+    MoveToOther,
 }
 
 pub struct CmdInfo {
@@ -46,6 +57,7 @@ const fn k(m: Modifiers, key: Key) -> KeyboardShortcut {
 
 const NONE: Modifiers = Modifiers::NONE;
 const ALT: Modifiers = Modifiers::ALT;
+const SHIFT: Modifiers = Modifiers::SHIFT;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
 
@@ -177,6 +189,37 @@ pub const COMMANDS: &[CmdInfo] = &[
         true,
     ),
     c(Cmd::GoTo, "Go to folder…", &[k(CTRL, Key::P)], true),
+    c(
+        Cmd::NewFolder,
+        "New folder",
+        &[k(CTRL_SHIFT, Key::N)],
+        false,
+    ),
+    c(
+        Cmd::DeletePermanently,
+        "Delete permanently",
+        &[k(SHIFT, Key::Delete)],
+        false,
+    ),
+    c(
+        Cmd::Trash,
+        "Move to Recycle Bin",
+        &[k(NONE, Key::Delete)],
+        false,
+    ),
+    c(Cmd::Rename, "Rename", &[k(NONE, Key::F2)], false),
+    c(Cmd::CopyItems, "Copy", &[k(CTRL, Key::C)], false),
+    c(Cmd::CutItems, "Cut", &[k(CTRL, Key::X)], false),
+    c(Cmd::Paste, "Paste", &[k(CTRL, Key::V)], false),
+    c(
+        Cmd::Undo,
+        "Undo last file operation",
+        &[k(CTRL, Key::Z)],
+        false,
+    ),
+    c(Cmd::Duplicate, "Duplicate", &[], false),
+    c(Cmd::CopyToOther, "Copy to the other pane", &[], false),
+    c(Cmd::MoveToOther, "Move to the other pane", &[], false),
     c(Cmd::CopyName, "Copy name of selected items", &[], false),
     c(Cmd::Reveal, "Show in Windows Explorer", &[], false),
     c(Cmd::RescanDrives, "Rescan drives", &[], false),

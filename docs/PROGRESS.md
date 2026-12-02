@@ -14,7 +14,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 |---|---|
 | 1. Browsing foundation | **Done** |
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
-| 3. Safe file operations | In progress (a, b done) |
+| 3. Safe file operations | **Done** |
 | 4–8 | Not started |
 
 ## Milestone 1 — Browsing foundation (done)
@@ -53,20 +53,26 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 **Testing hooks:** `MYPROJECT_TEST_KEYS="ctrl+p|text:prog fi|enter"` injects key steps (used by `scripts/screenshot.ps1 -Keys`), `MYPROJECT_SNAPSHOT_DELAY` (ms), `MYPROJECT_CONFIG_DIR`. Scripted checks that passed: go-to fuzzy + Enter, Ctrl+Enter new tab + favorite, palette toggles split, tab ops, typed path completion, hidden toggle, Esc clears the filter, even split layout, stable sidebar width. Memory stays ~41 MB private.
 
 **Bugs found and fixed while testing:** first-frame page-size overflow (Rect::NOTHING), `"C:\"` CLI arg arriving as `C:"`, extra home tab when started with a folder, sidebar width creep (full-width progress bar in a resizable panel), uneven split widths, egui 0.38 `TextEdit` `has_focus()` returning false (use `memory.has_focus(id)`).
-## Milestone 3 — Safe file operations (in progress)
+## Milestone 3 — Safe file operations (done)
 
 Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp folders). Every operation is a list of primitive `Step`s (MkDir, Copy, Move, Link, RemoveDirIfEmpty, Trash, Restore, Delete). The planner builds them (dry run), the executor runs them on a worker thread and records the inverse steps, the journal keeps those for undo. OS services come through the `Platform` trait (Windows impl in the app).
 
 - [x] (a) ops crate: `plan.rs` (dry run: totals, conflicts, free space, into-itself, "X - Copy" when duplicating in place, same-drive move = renames with folder merge), `exec.rs` (progress, pause/cancel via `Control`, conflict policies Ask/Skip/Overwrite/KeepBoth/ReplaceOlder, retry/skip/skip-all/cancel on errors, cross-drive move = copy + delete, XXH3 verify, overwritten files go to the Recycle Bin so undo restores them, undo compaction), `journal.rs`, `names.rs` (Windows name rules, unique names), `verify.rs`; core `FsErrorKind` gained InUse/DiskFull/AlreadyExists/Cancelled + `reason()`. 17 tests.
 - [x] (b) Windows platform in the app (`crates/myproject/src/winops.rs`; paths are expanded from 8.3 short names before recycling because `$I` files store long names; real Recycle Bin test is `#[ignore]`, run with `cargo test -p myproject winops -- --include-ignored`): CopyFileExW with progress/cancel, Recycle Bin (SHFileOperationW; tickets = `$I` files in `$Recycle.Bin\<SID>`; restore = rename `$R`→original), "has Recycle Bin" check (fixed drives only), Restart Manager lock holders, free space, volume ids (GetVolumePathNameW), CF_HDROP clipboard with Preferred DropEffect (Explorer interop)
-- [ ] (c) UI: F2 rename, Ctrl+Shift+N new folder, Del → Recycle Bin, Shift+Del permanent (confirm), Ctrl+C/X/V, copy/move to other pane, preview dialog when conflicts/space issues, conflict + error dialogs (with lock holders), transfer queue panel (per-drive serialization, pause/cancel), toast with Undo, Ctrl+Z, files dropped from Explorer, journal persisted to `journal.json`
-- [ ] (d) verify, update this log, commit
+- [x] (c) UI (`jobs.rs` = job model/queue/commands, `ops_ui.rs` = transfer panel + dialogs + toast + drop overlay + inline rename field, `keyhook.rs`): F2 inline rename (stem pre-selected, invalid names rejected in place), Ctrl+Shift+N / toolbar `+📁` new folder (named inline), Del → Recycle Bin, Shift+Del permanent (confirm; also when the drive has no Recycle Bin), Ctrl+C/X/V with real CF_HDROP (works with Explorer both ways), Duplicate, Copy/Move to the other pane, files dropped from Explorer (Ctrl = copy, Shift = move, else Explorer's same-drive rule), review dialog when there are conflicts/problems/not enough space (policy radios, verify checkbox, Enter = Start), conflict dialog (sizes, dates, "(newer)", apply to all), error dialog (Try again / Skip / Skip all / Cancel, names the programs holding a file), transfer panel (progress, speed, ETA, pause/resume, cancel, "Start now" for queued jobs; one running job per volume, different volumes in parallel), toast with Undo, Ctrl+Z (undoes the latest journal entry), journal persisted to `journal.json`, closing while jobs run asks first; results are selected after each operation. Context menu gained Cut/Copy/Paste/Duplicate/Rename/Delete/Delete permanently/Copy or Move to other pane.
+- [x] (d) verified: fmt + clippy clean, 37 tests + 1 ignored (real Recycle Bin), release build, scripted UI runs (new folder + name, F2, Ctrl+C/V duplicate, Del, Ctrl+Z restore, Shift+Del dialog, paste from a .NET-set clipboard → review → conflict dialog, 3 GB copy → transfer panel at ~845 MB/s, cut + paste into a subfolder), and real Win32 key messages through `scripts/sendkeys.py` (Down, Ctrl+C → Explorer-readable clipboard, Ctrl+V of a files-only clipboard, Ctrl+Z, Shift+Del).
+
+**Why `keyhook.rs`:** egui-winit 0.38 turns Ctrl+C/X/V into Copy/Cut/Paste events (dropping the key), maps Shift+Del to Cut, and sends nothing for Ctrl+V when the clipboard holds only files. A window subclass records those chords and `raw_input_hook` turns them back into key events (only when no text field wants the keyboard).
+
+**Shortcuts added:** F2, Ctrl+Shift+N, Del, Shift+Del, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z (Ctrl+Insert / Shift+Insert also copy/paste). Duplicate and Copy/Move to other pane are in the palette and the context menu.
+
+**Bugs found and fixed while testing:** first new folder was "New folder (2)" (numbering started at 2), 8.3 short paths from other apps' clipboard data shown in the panel, "1 files"/"1 items"/"already exist" grammar.
 ## Known issues / follow-ups
 
 - `Y:` shows the same capacity as `C:` (likely a subst/mapped drive onto C:) — label it as such in Milestone 4's storage work.
-- Keyboard and mouse interactions were verified by code review and unit tests, not by automated UI input tests.
+- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no drag *out* to Explorer yet (drops *in* work); no redo; rename/new folder run on the UI thread (could stall on a slow network share); the drop target side is the last hovered pane.
+- Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - File icons are generic glyphs; real shell icons (SHGetFileInfo, cached per extension) are planned with the `winshell` work.
-- No folder watching yet (Milestone 2); press F5 to refresh.
 
 ## How to resume
 

@@ -37,6 +37,7 @@ pub(crate) enum Msg {
     Places(Places),
     Notice(String),
     Completion(String, crate::palette::Completion),
+    Job(u64, crate::jobs::JobEvent),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -75,6 +76,8 @@ pub(crate) struct Side {
     pub focus_filter: bool,
     pub filter_had_focus: bool,
     pub rect: Rect,
+    /// The inline rename (or new-folder name) field, if open.
+    pub rename: Option<crate::jobs::Rename>,
 }
 
 pub struct App {
@@ -101,12 +104,14 @@ pub struct App {
     saved_json: String,
     last_save: Instant,
     save_error_shown: bool,
+    pub(crate) ops: crate::jobs::Ops,
 }
 
 impl App {
     /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
         let ctx = cc.egui_ctx.clone();
+        crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let (tx, rx) = mpsc::channel();
         let saved = Session::load();
@@ -126,6 +131,7 @@ impl App {
             focus_filter: false,
             filter_had_focus: false,
             rect: Rect::NOTHING,
+            rename: None,
         };
         let mut app = Self {
             sides: [placeholder(&ctx), placeholder(&ctx)],
@@ -157,6 +163,7 @@ impl App {
             saved_json: saved.to_json(),
             last_save: Instant::now(),
             save_error_shown: false,
+            ops: crate::jobs::Ops::load(),
             ctx,
         };
         let fresh = saved.sides.is_empty();
@@ -464,6 +471,17 @@ impl App {
                     self.notify(format!("Couldn't start Explorer: {e}"));
                 }
             }
+            Cmd::CopyItems => self.clipboard_put(s, false),
+            Cmd::CutItems => self.clipboard_put(s, true),
+            Cmd::Paste => self.paste(s),
+            Cmd::Trash => self.trash_selected(s, false),
+            Cmd::DeletePermanently => self.trash_selected(s, true),
+            Cmd::Rename => self.begin_rename(s),
+            Cmd::NewFolder => self.new_folder(s),
+            Cmd::Undo => self.undo_last(),
+            Cmd::Duplicate => self.duplicate(s),
+            Cmd::CopyToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Copy),
+            Cmd::MoveToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Move),
             Cmd::RescanDrives => {
                 self.places = None;
                 self.load_places();
@@ -483,6 +501,7 @@ impl App {
                         p.set_completion(&q, c);
                     }
                 }
+                Msg::Job(id, ev) => self.job_event(id, ev),
             }
         }
     }
@@ -760,7 +779,12 @@ impl eframe::App for App {
         self.drain_messages();
         self.update_tabs();
         self.activate_side_under_pointer(&ctx);
-        if self.palette.is_some() {
+        self.check_close(&ctx);
+        self.handle_drops(&ctx);
+        self.pump_queue();
+        if self.ops.modal_open() {
+            // Dialogs own the keyboard.
+        } else if self.palette.is_some() {
             self.palette_keys(&ctx);
         } else {
             self.handle_keys(&ctx);
@@ -771,6 +795,9 @@ impl eframe::App for App {
             .resizable(true)
             .default_size(230.0)
             .show(ui, |ui| self.sidebar(ui));
+        if self.ops.active().next().is_some() {
+            Panel::bottom("transfers").show(ui, |ui| self.transfers_panel(ui));
+        }
         CentralPanel::default().show(ui, |ui| {
             if self.split {
                 self.split_layout(ui);
@@ -779,6 +806,9 @@ impl eframe::App for App {
             }
         });
         self.palette_window(&ctx);
+        self.ops_dialogs(&ctx);
+        self.toast(&ctx);
+        self.drop_overlay(&ctx);
 
         let loading = self
             .visible_sides()
@@ -790,6 +820,10 @@ impl eframe::App for App {
         if let Some(s) = &mut self.snapshot {
             s.tick(&ctx);
         }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::keyhook::inject(ctx, raw);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

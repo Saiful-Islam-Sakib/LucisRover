@@ -51,14 +51,27 @@ impl Session {
         dirs::config_dir().map(|d| d.join("myProject"))
     }
 
-    fn file() -> Option<PathBuf> {
-        Self::dir().map(|d| d.join("session.json"))
+    /// Reads a file from the settings folder.
+    pub fn read_config(name: &str) -> Option<String> {
+        Self::dir().and_then(|d| fs::read_to_string(d.join(name)).ok())
+    }
+
+    /// Writes a file in the settings folder atomically (temp file + rename), so a crash never
+    /// leaves it half-written.
+    pub fn write_config(name: &str, contents: &str) -> std::io::Result<()> {
+        let Some(dir) = Self::dir() else {
+            return Ok(());
+        };
+        fs::create_dir_all(&dir)?;
+        let file = dir.join(name);
+        let tmp = dir.join(format!("{name}.tmp"));
+        fs::write(&tmp, contents)?;
+        fs::rename(&tmp, &file)
     }
 
     /// Loads the saved session; a missing or unreadable file gives the default session.
     pub fn load() -> Self {
-        Self::file()
-            .and_then(|f| fs::read_to_string(f).ok())
+        Self::read_config("session.json")
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
@@ -77,17 +90,9 @@ impl Session {
         serde_json::to_string_pretty(&s).unwrap_or_default()
     }
 
-    /// Writes JSON atomically (temp file + rename) so a crash never leaves a half-written file.
+    /// Saves the session JSON.
     pub fn save_json(json: &str) -> std::io::Result<()> {
-        let Some(file) = Self::file() else {
-            return Ok(());
-        };
-        if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let tmp = file.with_extension("json.tmp");
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, &file)
+        Self::write_config("session.json", json)
     }
 }
 
