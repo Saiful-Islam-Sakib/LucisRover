@@ -8,7 +8,11 @@ pub fn resolve_input(input: &str, cwd: Option<&Path>) -> Result<PathBuf, String>
     resolve_input_with(input, cwd, |k| std::env::var(k).ok())
 }
 
-pub fn resolve_input_with(input: &str, cwd: Option<&Path>, env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+pub fn resolve_input_with(
+    input: &str,
+    cwd: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<PathBuf, String> {
     let mut s = input.trim();
     if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
         s = &s[1..s.len() - 1];
@@ -18,7 +22,9 @@ pub fn resolve_input_with(input: &str, cwd: Option<&Path>, env: impl Fn(&str) ->
     }
     let mut s = expand_env(s, &env);
     if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
-        let home = env("USERPROFILE").or_else(|| env("HOME")).ok_or("Home folder is unknown.")?;
+        let home = env("USERPROFILE")
+            .or_else(|| env("HOME"))
+            .ok_or("Home folder is unknown.")?;
         s = format!("{home}{}", &s[1..]);
     }
     if cfg!(windows) {
@@ -140,7 +146,10 @@ mod tests {
     }
 
     fn r(input: &str) -> String {
-        resolve_input_with(input, Some(Path::new(r"C:\work\proj")), env).unwrap().to_string_lossy().into_owned()
+        resolve_input_with(input, Some(Path::new(r"C:\work\proj")), env)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[test]
@@ -160,7 +169,10 @@ mod tests {
     #[test]
     fn display_and_crumbs() {
         assert_eq!(display_path(Path::new(r"\\?\C:\a")), r"C:\a");
-        assert_eq!(display_path(Path::new(r"\\?\UNC\srv\share\a")), r"\\srv\share\a");
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\srv\share\a")),
+            r"\\srv\share\a"
+        );
         let crumbs = breadcrumbs(Path::new(r"C:\Users\me"));
         let labels: Vec<_> = crumbs.iter().map(|c| c.0.as_str()).collect();
         assert_eq!(labels, ["C:", "Users", "me"]);

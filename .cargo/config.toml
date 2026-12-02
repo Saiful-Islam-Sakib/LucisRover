@@ -1,0 +1,4 @@
+# Link with Rust's bundled MinGW runtime (msvcrt). A UCRT MinGW on PATH is only used for dlltool/as.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]
+

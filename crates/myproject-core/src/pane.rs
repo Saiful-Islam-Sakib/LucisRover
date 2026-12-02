@@ -1,0 +1,565 @@
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use crate::{
+    entry::Entry,
+    error::FsError,
+    filter,
+    history::History,
+    listing::{ListEvent, Lister, RequestId},
+    sort::{SortSpec, compare},
+};
+
+const NONE: usize = usize::MAX;
+
+#[derive(Debug, Clone)]
+pub enum LoadState {
+    Idle,
+    Loading,
+    Ready { elapsed: Duration, skipped: usize },
+    Failed(FsError),
+}
+
+/// One folder view: location history, listing, filter/sort, and selection.
+///
+/// Positions (`pos`) in the public API index the visible, sorted view.
+pub struct Pane {
+    lister: Lister,
+    history: History,
+    request: RequestId,
+    state: LoadState,
+    entries: Vec<Entry>,
+    selected: Vec<bool>,
+    view: Vec<usize>,
+    view_pos: Vec<usize>,
+    view_dirty: bool,
+    last_rebuild: Option<Instant>,
+    sort: SortSpec,
+    show_hidden: bool,
+    filter: String,
+    cursor: Option<usize>,
+    anchor: Option<usize>,
+    replace_on_batch: bool,
+    pending_select: HashSet<PathBuf>,
+    pending_cursor: Option<PathBuf>,
+    scroll_request: bool,
+}
+
+impl Pane {
+    /// `wake` is called from worker threads when new results are ready.
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            lister: Lister::new(wake),
+            history: History::default(),
+            request: 0,
+            state: LoadState::Idle,
+            entries: Vec::new(),
+            selected: Vec::new(),
+            view: Vec::new(),
+            view_pos: Vec::new(),
+            view_dirty: false,
+            last_rebuild: None,
+            sort: SortSpec::default(),
+            show_hidden: false,
+            filter: String::new(),
+            cursor: None,
+            anchor: None,
+            replace_on_batch: false,
+            pending_select: HashSet::new(),
+            pending_cursor: None,
+            scroll_request: false,
+        }
+    }
+
+    // ---- navigation -------------------------------------------------------
+
+    pub fn current(&self) -> Option<&Path> {
+        self.history.current()
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    pub fn state(&self) -> &LoadState {
+        &self.state
+    }
+
+    pub fn navigate(&mut self, path: PathBuf) {
+        if self.history.navigate(path.clone()) {
+            self.load(path, false, None);
+        } else {
+            self.refresh();
+        }
+    }
+
+    /// Goes back `steps` entries; re-selects the folder we came from when it's a child of the target.
+    pub fn back(&mut self, steps: usize) {
+        let from = self.current().map(Path::to_path_buf);
+        if let Some(p) = self.history.go_back_by(steps).map(Path::to_path_buf) {
+            self.load(p, false, from);
+        }
+    }
+
+    pub fn forward(&mut self, steps: usize) {
+        let from = self.current().map(Path::to_path_buf);
+        if let Some(p) = self.history.go_forward_by(steps).map(Path::to_path_buf) {
+            self.load(p, false, from);
+        }
+    }
+
+    pub fn can_go_up(&self) -> bool {
+        self.current().and_then(Path::parent).is_some()
+    }
+
+    pub fn up(&mut self) {
+        let Some(cur) = self.current().map(Path::to_path_buf) else {
+            return;
+        };
+        if let Some(parent) = cur.parent().map(Path::to_path_buf)
+            && self.history.navigate(parent.clone())
+        {
+            self.load(parent, false, Some(cur));
+        }
+    }
+
+    /// Reloads the current folder, keeping the old items on screen and the selection where possible.
+    pub fn refresh(&mut self) {
+        if let Some(p) = self.current().map(Path::to_path_buf) {
+            self.load(p, true, None);
+        }
+    }
+
+    fn load(&mut self, path: PathBuf, keep: bool, select: Option<PathBuf>) {
+        self.request = self.lister.request(path);
+        if keep && !matches!(self.state, LoadState::Failed(_)) {
+            self.pending_select = self.selected_entries().map(|e| e.path.clone()).collect();
+            self.pending_cursor = self.cursor.map(|i| self.entries[i].path.clone());
+            self.replace_on_batch = true;
+        } else {
+            self.clear_entries();
+            self.filter.clear();
+            self.pending_select = select.iter().cloned().collect();
+            self.pending_cursor = select;
+            self.replace_on_batch = false;
+        }
+        self.state = LoadState::Loading;
+    }
+
+    fn clear_entries(&mut self) {
+        self.entries.clear();
+        self.selected.clear();
+        self.view.clear();
+        self.view_pos.clear();
+        self.cursor = None;
+        self.anchor = None;
+        self.view_dirty = false;
+    }
+
+    /// Applies finished background work. Returns true if anything changed.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(ev) = self.lister.try_recv() {
+            if ev.id() == self.request {
+                self.apply(ev);
+                changed = true;
+            }
+        }
+        self.update_view();
+        changed
+    }
+
+    fn apply(&mut self, ev: ListEvent) {
+        match ev {
+            ListEvent::Batch { entries, .. } => {
+                if std::mem::take(&mut self.replace_on_batch) {
+                    self.clear_entries();
+                }
+                for e in entries {
+                    let idx = self.entries.len();
+                    self.selected.push(self.pending_select.contains(&e.path));
+                    if self.pending_cursor.as_ref() == Some(&e.path) {
+                        self.cursor = Some(idx);
+                        self.anchor = Some(idx);
+                    }
+                    self.entries.push(e);
+                }
+                self.view_dirty = true;
+            }
+            ListEvent::Done {
+                skipped, elapsed, ..
+            } => {
+                if std::mem::take(&mut self.replace_on_batch) {
+                    self.clear_entries();
+                }
+                self.pending_select.clear();
+                self.pending_cursor = None;
+                self.state = LoadState::Ready { elapsed, skipped };
+                self.rebuild_view();
+                self.scroll_request = self.cursor.is_some();
+            }
+            ListEvent::Failed { error, .. } => {
+                self.clear_entries();
+                self.replace_on_batch = false;
+                self.state = LoadState::Failed(error);
+            }
+        }
+    }
+
+    /// Rebuilds the sorted view if needed; throttled while a large folder is still streaming in.
+    pub fn update_view(&mut self) {
+        if !self.view_dirty {
+            return;
+        }
+        let throttled = matches!(self.state, LoadState::Loading)
+            && self
+                .last_rebuild
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(150));
+        if !throttled {
+            self.rebuild_view();
+        }
+    }
+
+    fn rebuild_view(&mut self) {
+        let filter = self.filter.to_lowercase();
+        let entries = &self.entries;
+        self.view = (0..entries.len())
+            .filter(|&i| {
+                let e = &entries[i];
+                (self.show_hidden || !e.hidden) && filter::matches(&e.sort_name, &filter)
+            })
+            .collect();
+        let sort = self.sort;
+        self.view
+            .sort_unstable_by(|&a, &b| compare(&entries[a], &entries[b], sort));
+        self.view_pos = vec![NONE; entries.len()];
+        for (pos, &i) in self.view.iter().enumerate() {
+            self.view_pos[i] = pos;
+        }
+        // Items that are no longer visible must not stay selected, so actions never touch unseen files.
+        for (i, sel) in self.selected.iter_mut().enumerate() {
+            if self.view_pos[i] == NONE {
+                *sel = false;
+            }
+        }
+        if self.cursor.is_some_and(|c| self.view_pos[c] == NONE) {
+            self.cursor = None;
+        }
+        if self.anchor.is_some_and(|a| self.view_pos[a] == NONE) {
+            self.anchor = None;
+        }
+        self.view_dirty = false;
+        self.last_rebuild = Some(Instant::now());
+    }
+
+    // ---- view settings ----------------------------------------------------
+
+    pub fn sort(&self) -> SortSpec {
+        self.sort
+    }
+
+    pub fn set_sort(&mut self, sort: SortSpec) {
+        self.sort = sort;
+        self.rebuild_view();
+        self.scroll_request = self.cursor.is_some();
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: String) {
+        if filter != self.filter {
+            self.filter = filter;
+            self.rebuild_view();
+        }
+    }
+
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+
+    pub fn set_show_hidden(&mut self, show: bool) {
+        self.show_hidden = show;
+        self.rebuild_view();
+    }
+
+    // ---- view access ------------------------------------------------------
+
+    pub fn len(&self) -> usize {
+        self.view.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.view.is_empty()
+    }
+
+    /// All loaded items, including hidden and filtered-out ones.
+    pub fn total(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn entry(&self, pos: usize) -> &Entry {
+        &self.entries[self.view[pos]]
+    }
+
+    pub fn is_selected(&self, pos: usize) -> bool {
+        self.selected[self.view[pos]]
+    }
+
+    pub fn cursor_pos(&self) -> Option<usize> {
+        self.cursor.map(|i| self.view_pos[i]).filter(|&p| p != NONE)
+    }
+
+    pub fn cursor_entry(&self) -> Option<&Entry> {
+        self.cursor_pos().map(|p| self.entry(p))
+    }
+
+    /// Selected items in view order.
+    pub fn selected_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.view
+            .iter()
+            .filter(|&&i| self.selected[i])
+            .map(|&i| &self.entries[i])
+    }
+
+    /// (number selected, total bytes of selected files)
+    pub fn selection_summary(&self) -> (usize, u64) {
+        self.selected_entries()
+            .fold((0, 0), |(n, b), e| (n + 1, b + e.size.unwrap_or(0)))
+    }
+
+    /// Returns the cursor position once after it moved programmatically, so the UI can scroll to it.
+    pub fn take_scroll_request(&mut self) -> Option<usize> {
+        std::mem::take(&mut self.scroll_request)
+            .then(|| self.cursor_pos())
+            .flatten()
+    }
+
+    // ---- selection --------------------------------------------------------
+
+    pub fn click(&mut self, pos: usize, ctrl: bool, shift: bool) {
+        if pos >= self.view.len() {
+            return;
+        }
+        let idx = self.view[pos];
+        if shift {
+            let anchor_pos = self
+                .anchor
+                .map(|a| self.view_pos[a])
+                .filter(|&p| p != NONE)
+                .unwrap_or(pos);
+            if !ctrl {
+                self.selected.fill(false);
+            }
+            let (lo, hi) = (anchor_pos.min(pos), anchor_pos.max(pos));
+            for p in lo..=hi {
+                self.selected[self.view[p]] = true;
+            }
+            if self.anchor.is_none() {
+                self.anchor = Some(idx);
+            }
+        } else if ctrl {
+            self.selected[idx] = !self.selected[idx];
+            self.anchor = Some(idx);
+        } else {
+            self.selected.fill(false);
+            self.selected[idx] = true;
+            self.anchor = Some(idx);
+        }
+        self.cursor = Some(idx);
+    }
+
+    /// Selects `pos` alone unless it's already part of the selection (right-click behaviour).
+    pub fn ensure_selected(&mut self, pos: usize) {
+        if pos < self.view.len() && !self.is_selected(pos) {
+            self.click(pos, false, false);
+        }
+    }
+
+    /// Keyboard movement. `ctrl` moves the cursor without changing the selection.
+    pub fn move_cursor(&mut self, delta: isize, shift: bool, ctrl: bool) {
+        if self.view.is_empty() {
+            return;
+        }
+        let last = self.view.len() as isize - 1;
+        let target = match self.cursor_pos() {
+            None if delta >= 0 => 0,
+            None => last,
+            Some(c) => (c as isize + delta).clamp(0, last),
+        };
+        self.cursor_to(target as usize, shift, ctrl);
+    }
+
+    pub fn cursor_to(&mut self, pos: usize, shift: bool, ctrl: bool) {
+        if pos >= self.view.len() {
+            return;
+        }
+        if ctrl && !shift {
+            self.cursor = Some(self.view[pos]);
+        } else {
+            self.click(pos, false, shift);
+        }
+        self.scroll_request = true;
+    }
+
+    pub fn toggle_at_cursor(&mut self) {
+        if let Some(p) = self.cursor_pos() {
+            self.click(p, true, false);
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        for &i in &self.view {
+            self.selected[i] = true;
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected.fill(false);
+    }
+
+    /// Type-to-select: jumps to the next item whose name starts with `prefix` (lowercase).
+    pub fn select_by_prefix(&mut self, prefix: &str) -> bool {
+        let n = self.view.len();
+        if n == 0 || prefix.is_empty() {
+            return false;
+        }
+        // A single key cycles through matches; a longer prefix refines the current match.
+        let start = match self.cursor_pos() {
+            Some(c) if prefix.chars().count() == 1 => c + 1,
+            Some(c) => c,
+            None => 0,
+        };
+        let found = (0..n)
+            .map(|k| (start + k) % n)
+            .find(|&p| self.entry(p).sort_name.starts_with(prefix));
+        if let Some(p) = found {
+            self.cursor_to(p, false, false);
+        }
+        found.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn wait(p: &mut Pane) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while matches!(p.state(), LoadState::Loading) {
+            assert!(Instant::now() < deadline, "timed out");
+            p.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn names(p: &Pane) -> Vec<String> {
+        (0..p.len())
+            .map(|i| p.entry(i).display_name.clone())
+            .collect()
+    }
+
+    fn sel(p: &Pane) -> Vec<String> {
+        p.selected_entries()
+            .map(|e| e.display_name.clone())
+            .collect()
+    }
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture(tag: &str) -> TempDir {
+        let d = std::env::temp_dir().join(format!("mp-pane-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("dir").join("child")).unwrap();
+        for n in ["a1.txt", "a2.txt", "a10.txt", "b.rs"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        TempDir(d)
+    }
+
+    #[test]
+    fn navigation_selection_and_refresh() {
+        let t = fixture("nav");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+
+        p.click(1, false, false);
+        p.click(3, false, true);
+        assert_eq!(sel(&p), ["a1.txt", "a2.txt", "a10.txt"]);
+        p.click(2, true, false);
+        assert_eq!(sel(&p), ["a1.txt", "a10.txt"]);
+
+        // Filtering hides and deselects non-matching items.
+        p.set_filter("*.txt".into());
+        assert_eq!(p.len(), 3);
+        p.set_filter("b".into());
+        assert_eq!(sel(&p), Vec::<String>::new());
+        p.set_filter(String::new());
+
+        // Refresh keeps selection and picks up new files.
+        p.click(4, false, false);
+        fs::write(t.0.join("c.md"), "x").unwrap();
+        p.refresh();
+        wait(&mut p);
+        assert_eq!(p.len(), 6);
+        assert_eq!(sel(&p), ["b.rs"]);
+
+        // Into a child and back up re-selects the folder we came from.
+        p.navigate(t.0.join("dir"));
+        wait(&mut p);
+        assert_eq!(names(&p), ["child"]);
+        p.up();
+        wait(&mut p);
+        assert_eq!(p.cursor_entry().unwrap().display_name, "dir");
+        p.back(1);
+        wait(&mut p);
+        assert_eq!(p.current(), Some(t.0.join("dir").as_path()));
+    }
+
+    #[test]
+    fn keyboard_and_type_ahead() {
+        let t = fixture("keys");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        p.move_cursor(1, false, false);
+        assert_eq!(p.cursor_pos(), Some(0));
+        p.move_cursor(2, true, false);
+        assert_eq!(sel(&p), ["dir", "a1.txt", "a2.txt"]);
+        p.move_cursor(100, false, true);
+        assert_eq!(p.cursor_pos(), Some(4));
+        assert_eq!(p.selection_summary().0, 3);
+        assert!(p.select_by_prefix("a"));
+        assert_eq!(p.cursor_entry().unwrap().display_name, "a1.txt");
+        assert!(p.select_by_prefix("a"));
+        assert_eq!(p.cursor_entry().unwrap().display_name, "a2.txt");
+        assert!(p.select_by_prefix("a1"));
+        assert_eq!(p.cursor_entry().unwrap().display_name, "a10.txt");
+        assert!(!p.select_by_prefix("zz"));
+        p.select_all();
+        assert_eq!(p.selection_summary().0, 5);
+    }
+
+    #[test]
+    fn failed_listing_reports_error() {
+        let mut p = Pane::new(|| {});
+        p.navigate(std::env::temp_dir().join("mp-definitely-missing-folder"));
+        wait(&mut p);
+        assert!(
+            matches!(p.state(), LoadState::Failed(e) if e.kind == crate::error::FsErrorKind::NotFound)
+        );
+        assert!(p.is_empty());
+    }
+}

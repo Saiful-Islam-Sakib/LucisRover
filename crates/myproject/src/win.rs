@@ -1,0 +1,190 @@
+//! Thin wrappers over Win32 APIs used by the UI.
+
+use std::{
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use windows::{
+    Win32::{
+        Storage::FileSystem::{
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW,
+            GetVolumeInformationW,
+        },
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
+            Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
+        },
+        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    },
+    core::{PCWSTR, w},
+};
+
+fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+    s.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Expands 8.3 short names (`SAIFUL~1`) to long names. Returns the input if it can't.
+pub fn long_path(path: PathBuf) -> PathBuf {
+    let input = wide(path.as_os_str());
+    let mut buf = vec![0u16; 512];
+    loop {
+        let n = unsafe { GetLongPathNameW(PCWSTR(input.as_ptr()), Some(&mut buf)) } as usize;
+        if n == 0 {
+            return path;
+        }
+        if n < buf.len() {
+            return PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+        }
+        buf.resize(n, 0);
+    }
+}
+
+/// Stops Windows from showing modal "There is no disk in the drive" dialogs when we probe drives.
+pub fn suppress_critical_error_dialogs() {
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
+/// Opens a file with its default application. Blocking; call from a worker thread.
+pub fn shell_open(path: &Path) -> Result<(), String> {
+    let file = wide(path.as_os_str());
+    let dir = path.parent().map(|p| wide(p.as_os_str()));
+    let code = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        ShellExecuteW(
+            None,
+            w!("open"),
+            PCWSTR(file.as_ptr()),
+            PCWSTR::null(),
+            dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            SW_SHOWNORMAL,
+        )
+    }
+    .0 as isize;
+    match code {
+        c if c > 32 => Ok(()),
+        2 | 3 => Err("The file no longer exists.".into()),
+        5 => Err("Access denied.".into()),
+        31 => Err("No application is associated with this file type.".into()),
+        c => Err(format!("Windows couldn't open the file (code {c}).")),
+    }
+}
+
+/// Opens Windows Explorer with the item selected — an escape hatch for features we don't have yet.
+pub fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
+    Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map(|_| ())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Network,
+    Optical,
+    Ram,
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub struct DriveInfo {
+    pub root: PathBuf,
+    pub letter: char,
+    pub label: String,
+    pub filesystem: String,
+    pub kind: DriveKind,
+    /// (free, total) in bytes, when the volume is mounted and readable.
+    pub space: Option<(u64, u64)>,
+}
+
+impl DriveInfo {
+    pub fn title(&self) -> String {
+        let name = if !self.label.is_empty() {
+            self.label.as_str()
+        } else {
+            match self.kind {
+                DriveKind::Fixed => "Local Disk",
+                DriveKind::Removable => "Removable Disk",
+                DriveKind::Network => "Network Drive",
+                DriveKind::Optical => "DVD Drive",
+                DriveKind::Ram => "RAM Disk",
+                DriveKind::Unknown => "Drive",
+            }
+        };
+        format!("{name} ({}:)", self.letter)
+    }
+}
+
+/// Enumerates drive letters. May be slow for disconnected network drives; call from a worker thread.
+pub fn drives() -> Vec<DriveInfo> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| {
+            let letter = (b'A' + i) as char;
+            let root = PathBuf::from(format!("{letter}:\\"));
+            let root_w = wide(root.as_os_str());
+            let kind = match unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) } {
+                2 => DriveKind::Removable,
+                3 => DriveKind::Fixed,
+                4 => DriveKind::Network,
+                5 => DriveKind::Optical,
+                6 => DriveKind::Ram,
+                _ => DriveKind::Unknown,
+            };
+            let mut label = [0u16; 261];
+            let mut fs = [0u16; 261];
+            let ok = unsafe {
+                GetVolumeInformationW(
+                    PCWSTR(root_w.as_ptr()),
+                    Some(&mut label),
+                    None,
+                    None,
+                    None,
+                    Some(&mut fs),
+                )
+                .is_ok()
+            };
+            let text = |b: &[u16]| {
+                String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
+            };
+            let (mut free, mut total) = (0u64, 0u64);
+            let space = unsafe {
+                GetDiskFreeSpaceExW(
+                    PCWSTR(root_w.as_ptr()),
+                    Some(&mut free),
+                    Some(&mut total),
+                    None,
+                )
+            }
+            .ok()
+            .map(|_| (free, total));
+            DriveInfo {
+                root,
+                letter,
+                label: if ok { text(&label) } else { String::new() },
+                filesystem: if ok { text(&fs) } else { String::new() },
+                kind,
+                space,
+            }
+        })
+        .collect()
+}
+
+/// Installed WSL distributions, exposed by Windows under `\\wsl.localhost`.
+pub fn wsl_distros() -> Vec<PathBuf> {
+    let Ok(iter) = std::fs::read_dir(r"\\wsl.localhost\") else {
+        return Vec::new();
+    };
+    let mut v: Vec<_> = iter.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    v.sort();
+    v
+}

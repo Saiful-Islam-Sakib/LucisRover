@@ -48,7 +48,7 @@ impl Entry {
             hidden,
             system,
             readonly: md.permissions().readonly(),
-            size: (!is_dir).then(|| md.len()),
+            size: (!is_dir).then_some(md.len()),
             modified: md.modified().ok(),
             name,
         })

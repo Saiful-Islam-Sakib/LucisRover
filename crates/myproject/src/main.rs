@@ -1,3 +1,67 @@
-fn main() {
-    println!("Hello, world!");
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod fonts;
+mod snapshot;
+mod win;
+
+use std::path::PathBuf;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    win::suppress_critical_error_dialogs();
+    let start = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .map(|p| {
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().unwrap_or_default().join(p)
+            }
+        })
+        .or_else(dirs::home_dir)
+        .map(win::long_path)
+        .unwrap_or_else(|| PathBuf::from(r"C:\"));
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("myProject")
+            .with_inner_size([1200.0, 760.0])
+            .with_min_inner_size([640.0, 400.0]),
+        renderer: renderer(),
+        wgpu_options: renderer_config(),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "myProject",
+        options,
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+    )
+}
+
+/// OpenGL (glow) by default: on Direct3D 12 the driver alone commits ~290 MB of private memory,
+/// versus ~30 MB with OpenGL. `MYPROJECT_RENDERER=wgpu` switches to the wgpu renderer.
+fn renderer() -> eframe::Renderer {
+    match std::env::var("MYPROJECT_RENDERER").as_deref() {
+        Ok("wgpu") => eframe::Renderer::Wgpu,
+        _ => eframe::Renderer::Glow,
+    }
+}
+
+/// wgpu fallback: prefers Direct3D 12 on the integrated GPU: some Intel Vulkan drivers crash during device creation,
+/// and a file manager doesn't need the discrete GPU. `WGPU_BACKEND` / `WGPU_POWER_PREF` still override.
+fn renderer_config() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    if wgpu::Backends::from_env().is_none() {
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    }
+    if wgpu::PowerPreference::from_env().is_none() {
+        setup.power_preference = wgpu::PowerPreference::LowPower;
+    }
+    WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(setup),
+        ..Default::default()
+    }
 }

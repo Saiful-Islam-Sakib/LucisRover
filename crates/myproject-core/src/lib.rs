@@ -2,9 +2,10 @@
 
 pub mod entry;
 pub mod error;
+pub mod filter;
 pub mod format;
 pub mod history;
 pub mod listing;
+pub mod pane;
 pub mod path;
 pub mod sort;
-

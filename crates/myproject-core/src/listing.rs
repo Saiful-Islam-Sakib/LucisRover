@@ -16,10 +16,20 @@ pub type RequestId = u64;
 
 #[derive(Debug)]
 pub enum ListEvent {
-    Batch { id: RequestId, entries: Vec<Entry> },
+    Batch {
+        id: RequestId,
+        entries: Vec<Entry>,
+    },
     /// `skipped` counts entries whose metadata couldn't be read.
-    Done { id: RequestId, skipped: usize, elapsed: Duration },
-    Failed { id: RequestId, error: FsError },
+    Done {
+        id: RequestId,
+        skipped: usize,
+        elapsed: Duration,
+    },
+    Failed {
+        id: RequestId,
+        error: FsError,
+    },
 }
 
 impl ListEvent {
@@ -45,7 +55,12 @@ impl Lister {
     /// `wake` is called whenever events are available (e.g. to request a UI repaint).
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
-        Self { tx, rx, latest: Arc::new(AtomicU64::new(0)), wake: Arc::new(wake) }
+        Self {
+            tx,
+            rx,
+            latest: Arc::new(AtomicU64::new(0)),
+            wake: Arc::new(wake),
+        }
     }
 
     pub fn request(&self, path: PathBuf) -> RequestId {
@@ -68,7 +83,13 @@ impl Lister {
     }
 }
 
-fn list(id: RequestId, path: PathBuf, tx: &Sender<ListEvent>, latest: &AtomicU64, wake: &(dyn Fn() + Send + Sync)) {
+fn list(
+    id: RequestId,
+    path: PathBuf,
+    tx: &Sender<ListEvent>,
+    latest: &AtomicU64,
+    wake: &(dyn Fn() + Send + Sync),
+) {
     let start = Instant::now();
     let alive = || latest.load(Ordering::SeqCst) == id;
     let send = |ev| {
@@ -80,7 +101,10 @@ fn list(id: RequestId, path: PathBuf, tx: &Sender<ListEvent>, latest: &AtomicU64
         Ok(it) => it,
         Err(e) => {
             if alive() {
-                send(ListEvent::Failed { id, error: FsError::from_io(&path, &e) });
+                send(ListEvent::Failed {
+                    id,
+                    error: FsError::from_io(&path, &e),
+                });
             }
             return;
         }
@@ -99,8 +123,13 @@ fn list(id: RequestId, path: PathBuf, tx: &Sender<ListEvent>, latest: &AtomicU64
         }
         // Flush the first batch early so something appears immediately, then in larger chunks.
         let limit = if first { 256 } else { 8192 };
-        if batch.len() >= limit || (!batch.is_empty() && last_flush.elapsed() > Duration::from_millis(50)) {
-            send(ListEvent::Batch { id, entries: std::mem::take(&mut batch) });
+        if batch.len() >= limit
+            || (!batch.is_empty() && last_flush.elapsed() > Duration::from_millis(50))
+        {
+            send(ListEvent::Batch {
+                id,
+                entries: std::mem::take(&mut batch),
+            });
             last_flush = Instant::now();
             first = false;
         }
@@ -109,7 +138,11 @@ fn list(id: RequestId, path: PathBuf, tx: &Sender<ListEvent>, latest: &AtomicU64
         if !batch.is_empty() {
             send(ListEvent::Batch { id, entries: batch });
         }
-        send(ListEvent::Done { id, skipped, elapsed: start.elapsed() });
+        send(ListEvent::Done {
+            id,
+            skipped,
+            elapsed: start.elapsed(),
+        });
     }
 }
 

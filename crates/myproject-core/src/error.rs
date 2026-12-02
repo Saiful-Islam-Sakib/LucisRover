@@ -36,14 +36,28 @@ impl FsError {
     /// One-line explanation shown to the user.
     pub fn summary(&self) -> &'static str {
         match self.kind {
-            FsErrorKind::NotFound => "This location doesn't exist (it may have been moved, renamed or deleted).",
-            FsErrorKind::PermissionDenied => "Access denied. Your account doesn't have permission to open this location.",
+            FsErrorKind::NotFound => {
+                "This location doesn't exist (it may have been moved, renamed or deleted)."
+            }
+            FsErrorKind::PermissionDenied => {
+                "Access denied. Your account doesn't have permission to open this location."
+            }
             FsErrorKind::NotADirectory => "This is a file, not a folder.",
-            FsErrorKind::DeviceNotReady => "The drive isn't ready. Insert media or reconnect the device.",
-            FsErrorKind::NetworkUnavailable => "The network location can't be reached. Check the connection or share name.",
-            FsErrorKind::PathTooLong => "The path is too long for the target filesystem or application.",
-            FsErrorKind::InvalidName => "The path contains characters or names that aren't valid here.",
-            FsErrorKind::UnsupportedFilesystem => "Windows doesn't recognize this volume's filesystem (it may be a Linux or unformatted partition).",
+            FsErrorKind::DeviceNotReady => {
+                "The drive isn't ready. Insert media or reconnect the device."
+            }
+            FsErrorKind::NetworkUnavailable => {
+                "The network location can't be reached. Check the connection or share name."
+            }
+            FsErrorKind::PathTooLong => {
+                "The path is too long for the target filesystem or application."
+            }
+            FsErrorKind::InvalidName => {
+                "The path contains characters or names that aren't valid here."
+            }
+            FsErrorKind::UnsupportedFilesystem => {
+                "Windows doesn't recognize this volume's filesystem (it may be a Linux or unformatted partition)."
+            }
             FsErrorKind::Other => "The location couldn't be opened.",
         }
     }

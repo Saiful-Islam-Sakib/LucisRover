@@ -18,7 +18,10 @@ pub struct SortSpec {
 
 impl Default for SortSpec {
     fn default() -> Self {
-        Self { key: SortKey::Name, ascending: true }
+        Self {
+            key: SortKey::Name,
+            ascending: true,
+        }
     }
 }
 
@@ -26,9 +29,15 @@ impl SortSpec {
     /// Clicking a column header: same key flips direction, new key starts ascending.
     pub fn toggled(self, key: SortKey) -> Self {
         if self.key == key {
-            Self { key, ascending: !self.ascending }
+            Self {
+                key,
+                ascending: !self.ascending,
+            }
         } else {
-            Self { key, ascending: true }
+            Self {
+                key,
+                ascending: true,
+            }
         }
     }
 }
@@ -46,7 +55,11 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
                 let da = take_digits(&mut a);
                 let db = take_digits(&mut b);
                 let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
-                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)).then_with(|| da.len().cmp(&db.len()));
+                let ord = ta
+                    .len()
+                    .cmp(&tb.len())
+                    .then_with(|| ta.cmp(tb))
+                    .then_with(|| da.len().cmp(&db.len()));
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -80,7 +93,11 @@ pub fn compare(a: &Entry, b: &Entry, spec: SortSpec) -> Ordering {
         SortKey::Type => a.extension.cmp(&b.extension),
         SortKey::Size => a.size.cmp(&b.size),
     };
-    let primary = if spec.ascending { primary } else { primary.reverse() };
+    let primary = if spec.ascending {
+        primary
+    } else {
+        primary.reverse()
+    };
     b.is_dir.cmp(&a.is_dir).then(primary).then_with(by_name)
 }
 
@@ -94,7 +111,10 @@ mod tests {
             name: name.into(),
             display_name: name.into(),
             sort_name: name.to_lowercase(),
-            extension: name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default(),
+            extension: name
+                .rsplit_once('.')
+                .map(|(_, e)| e.to_lowercase())
+                .unwrap_or_default(),
             path: PathBuf::from(name),
             is_dir,
             is_link: false,
@@ -115,8 +135,16 @@ mod tests {
 
     #[test]
     fn folders_first_in_both_directions() {
-        let mut v = vec![entry("b.txt", false, 5), entry("Zdir", true, 0), entry("a.txt", false, 9), entry("adir", true, 0)];
-        let spec = SortSpec { key: SortKey::Size, ascending: false };
+        let mut v = [
+            entry("b.txt", false, 5),
+            entry("Zdir", true, 0),
+            entry("a.txt", false, 9),
+            entry("adir", true, 0),
+        ];
+        let spec = SortSpec {
+            key: SortKey::Size,
+            ascending: false,
+        };
         v.sort_by(|a, b| compare(a, b, spec));
         let names: Vec<_> = v.iter().map(|e| e.display_name.as_str()).collect();
         assert_eq!(names, ["adir", "Zdir", "a.txt", "b.txt"]);

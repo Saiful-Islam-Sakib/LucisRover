@@ -16,10 +16,12 @@
 
 ## Workspace layout
 
+Crates are added as milestones need them. Current crates are marked **(exists)**; the rest are planned.
+
 | Crate | Responsibility |
 |---|---|
-| `app` | UI (eframe/egui): panes, tabs, command palette, rendering only |
-| `core` | State, navigation history, selection, sorting, commands, settings; no UI or Win32 code |
+| `myproject` **(exists)** | UI binary (eframe/egui + glow): panes, tabs, command palette, rendering; `win.rs` holds Win32 helpers until `winshell` is split out |
+| `myproject-core` **(exists)** | Listing, panes (navigation, history, selection, sorting, filtering), path parsing, errors; no UI or Win32 code |
 | `providers` | `LocationProvider` trait + implementations |
 | `ops` | Operation planner (dry run), transfer queue, verification, undo journal |
 | `index` | MFT/USN indexer and search |
@@ -64,6 +66,11 @@ Write access is enabled per backend only after randomized operation runs on disp
 - Worker pool for listing/metadata; per-device I/O queues for transfers.
 - Every job carries a `CancelToken` and request ID; UI receives results over channels and drops stale ones.
 - Folder watching via `ReadDirectoryChangesW`; USN journal for indexed volumes.
+
+## Rendering
+
+- eframe with the **glow (OpenGL)** renderer by default. With wgpu/Direct3D 12 the GPU driver alone committed ~290 MB of private memory; glow runs at ~40 MB. `MYPROJECT_RENDERER=wgpu` switches back (forced to DX12 + low-power GPU because an Intel Vulkan driver crashes during device creation).
+- Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
 
 ## Persistence
 

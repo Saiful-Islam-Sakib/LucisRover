@@ -101,8 +101,14 @@ mod tests {
         assert_eq!(h.go_forward(), Some(Path::new("b")));
         h.navigate(p("d"));
         assert!(!h.can_go_forward());
-        assert_eq!(h.back_entries().collect::<Vec<_>>(), [Path::new("b"), Path::new("a")]);
+        assert_eq!(
+            h.back_entries().collect::<Vec<_>>(),
+            [Path::new("b"), Path::new("a")]
+        );
         assert_eq!(h.go_back_by(2), Some(Path::new("a")));
-        assert_eq!(h.forward_entries().collect::<Vec<_>>(), [Path::new("b"), Path::new("d")]);
+        assert_eq!(
+            h.forward_entries().collect::<Vec<_>>(),
+            [Path::new("b"), Path::new("d")]
+        );
     }
 }
