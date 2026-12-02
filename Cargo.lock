@@ -1903,6 +1903,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "myproject-core",
+ "myproject-ops",
  "notify",
  "serde",
  "serde_json",

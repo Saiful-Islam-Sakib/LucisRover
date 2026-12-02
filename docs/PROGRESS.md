@@ -14,7 +14,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 |---|---|
 | 1. Browsing foundation | **Done** |
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
-| 3. Safe file operations | In progress (a done) |
+| 3. Safe file operations | In progress (a, b done) |
 | 4–8 | Not started |
 
 ## Milestone 1 — Browsing foundation (done)
@@ -58,7 +58,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp folders). Every operation is a list of primitive `Step`s (MkDir, Copy, Move, Link, RemoveDirIfEmpty, Trash, Restore, Delete). The planner builds them (dry run), the executor runs them on a worker thread and records the inverse steps, the journal keeps those for undo. OS services come through the `Platform` trait (Windows impl in the app).
 
 - [x] (a) ops crate: `plan.rs` (dry run: totals, conflicts, free space, into-itself, "X - Copy" when duplicating in place, same-drive move = renames with folder merge), `exec.rs` (progress, pause/cancel via `Control`, conflict policies Ask/Skip/Overwrite/KeepBoth/ReplaceOlder, retry/skip/skip-all/cancel on errors, cross-drive move = copy + delete, XXH3 verify, overwritten files go to the Recycle Bin so undo restores them, undo compaction), `journal.rs`, `names.rs` (Windows name rules, unique names), `verify.rs`; core `FsErrorKind` gained InUse/DiskFull/AlreadyExists/Cancelled + `reason()`. 17 tests.
-- [ ] (b) Windows platform in the app: CopyFileExW with progress/cancel, Recycle Bin (SHFileOperationW; tickets = `$I` files in `$Recycle.Bin\<SID>`; restore = rename `$R`→original), "has Recycle Bin" check (fixed drives only), Restart Manager lock holders, free space, volume ids (GetVolumePathNameW), CF_HDROP clipboard with Preferred DropEffect (Explorer interop)
+- [x] (b) Windows platform in the app (`crates/myproject/src/winops.rs`; paths are expanded from 8.3 short names before recycling because `$I` files store long names; real Recycle Bin test is `#[ignore]`, run with `cargo test -p myproject winops -- --include-ignored`): CopyFileExW with progress/cancel, Recycle Bin (SHFileOperationW; tickets = `$I` files in `$Recycle.Bin\<SID>`; restore = rename `$R`→original), "has Recycle Bin" check (fixed drives only), Restart Manager lock holders, free space, volume ids (GetVolumePathNameW), CF_HDROP clipboard with Preferred DropEffect (Explorer interop)
 - [ ] (c) UI: F2 rename, Ctrl+Shift+N new folder, Del → Recycle Bin, Shift+Del permanent (confirm), Ctrl+C/X/V, copy/move to other pane, preview dialog when conflicts/space issues, conflict + error dialogs (with lock holders), transfer queue panel (per-drive serialization, pause/cancel), toast with Undo, Ctrl+Z, files dropped from Explorer, journal persisted to `journal.json`
 - [ ] (d) verify, update this log, commit
 ## Known issues / follow-ups

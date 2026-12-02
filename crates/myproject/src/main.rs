@@ -10,6 +10,7 @@ mod sidebar;
 mod snapshot;
 mod watch;
 mod win;
+mod winops;
 
 use std::path::PathBuf;
 
