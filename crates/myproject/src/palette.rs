@@ -126,7 +126,7 @@ impl App {
                 add("🕘", name(r), r);
             }
             if let Some(pl) = &self.places {
-                for (label, path) in &pl.quick {
+                for (label, path, _) in &pl.quick {
                     add("", label.to_string(), path);
                 }
                 for d in &pl.drives {

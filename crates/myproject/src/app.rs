@@ -27,7 +27,7 @@ use crate::{
     win,
 };
 
-pub(crate) const ROW_HEIGHT: f32 = 22.0;
+pub(crate) const ROW_HEIGHT: f32 = 30.0;
 pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
 const MAX_OPEN_AT_ONCE: usize = 32;
 const MAX_CLOSED: usize = 25;
@@ -136,6 +136,7 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+        crate::design::install(&ctx);
         let (tx, rx) = mpsc::channel();
         let saved = Session::load();
         let placeholder = |ctx: &egui::Context| Side {
