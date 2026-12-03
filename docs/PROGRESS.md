@@ -15,8 +15,19 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | 1. Browsing foundation | **Done** |
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
 | 3. Safe file operations | **Done** |
-| 4. Storage dashboard & Windows mounts | In progress |
+| 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
 | 5–8 | Not started |
+
+### Milestone 4 checkpoint
+
+- Added the storage inventory model and unelevated Windows enumeration for disks, partitions, volumes, mount paths, aliases/network mappings, health/media, plus safe-eject APIs.
+- Wired the storage dashboard into the app, added a sidebar entry and eject controls, refreshed inventory on device-change events, and added mount actions for ISO/VHD/VHDX through the Windows shell.
+- Fixed `subst` drives being displayed with misleading target-volume capacity; the sidebar now labels the mapping instead.
+- Added a UAC helper with versioned JSON protocol over a random, local-only, one-use named pipe. The app verifies the connected process ID against the helper launched by UAC and times out connection after 30 seconds. It supports drive-letter and folder mount points, rejects invalid paths/volume IDs, and blocks changing/removing the Windows system-drive root. UI requires confirmation before removing a mount point and hides mount-point controls on system partitions.
+- Resumed after interruption: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**51 passed, 1 ignored**), and `cargo build --workspace --release` passed. Release `--dump-storage` returned 1 disk, 3 volumes, 1 `subst` alias; the storage-dashboard screenshot rendered correctly at 1800 × 1140 (~40 MB private memory).
+- Exercised the **actual helper process and named-pipe protocol** with an invalid volume identifier; it returned a structured error without touching a disk. Unit tests cover malformed/versioned requests and mount-point path validation. Corrected mount-point enumeration to grow the buffer and unused-letter detection to consult Windows' actual drive mask.
+- **Not yet verified:** an actual UAC elevation/mount/unmount cycle on a disposable VHD, ISO/VHD mount or detach, and USB/optical safe eject. Do not treat these as hardware-certified. Test only with expendable media, with the user's authorization; never mutate the shared machine's real partitions.
+- Next milestone: Linux partitions (Milestone 5). Start by verifying WSL 2 availability and testing read-only mounting of a **disposable** ext4 image; protect the system disk and do not enable writes before consistency tests.
 
 ## Milestone 1 — Browsing foundation (done)
 
@@ -68,20 +79,21 @@ Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp fol
 **Shortcuts added:** F2, Ctrl+Shift+N, Del, Shift+Del, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z (Ctrl+Insert / Shift+Insert also copy/paste). Duplicate and Copy/Move to other pane are in the palette and the context menu.
 
 **Bugs found and fixed while testing:** first new folder was "New folder (2)" (numbering started at 2), 8.3 short paths from other apps' clipboard data shown in the panel, "1 files"/"1 items"/"already exist" grammar.
-## Milestone 4 — Storage dashboard & Windows mounts (in progress)
+## Milestone 4 — Storage dashboard & Windows mounts (implemented; hardware validation pending)
 
 Design: new crate `crates/myproject-storage` (platform-neutral: model + filesystem detection from raw superblock bytes, tested with synthetic images). Windows enumeration lives in the app (`winstorage.rs`) and works **unelevated**: disks/partitions via `\\.\PhysicalDriveN` opened with zero access + IOCTL_STORAGE_QUERY_PROPERTY / IOCTL_DISK_GET_DRIVE_GEOMETRY_EX / IOCTL_DISK_GET_DRIVE_LAYOUT_EX (all FILE_ANY_ACCESS); volumes via FindFirstVolumeW + GetVolumePathNamesForVolumeNameW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS; health/media type via WMI `MSFT_PhysicalDisk`; `subst` via QueryDosDeviceW. Reading raw sectors (to identify Linux filesystems precisely) needs admin, so unelevated the partition type GUID/MBR id is used ("Linux filesystem"), and the elevated helper refines it later. Privileged actions (drive letters, folder mount points; M5: wsl --mount) go through `crates/myproject-helper`, started on demand with UAC and talking JSON lines over a named pipe the app creates.
 
 - [x] (a) storage crate: model types, filesystem detection (ext2/3/4, Btrfs, XFS, swap, LUKS, LVM, NTFS, FAT12/16/32, exFAT, ReFS, ISO 9660, UDF), GPT/MBR partition type names, tests
-- [ ] (b) Windows enumeration (`winstorage.rs`): disks, partitions, volumes, mount points, bus/removable/media type, health, subst and network drives; fixes the `Y:` capacity issue
-- [ ] (c) UI: storage dashboard window (disk list, partition bar, details, actions) + sidebar device kinds, `subst` labels, ⏏ eject button
-- [ ] (d) actions: safe eject (CM_Request_Device_EjectW, veto reason, programs running from the drive, our own watchers released first), mount ISO/VHD(X) (shell `mount` verb), detach images
-- [ ] (e) elevated helper + named-pipe protocol: assign/remove drive letter, add/remove folder mount point
-- [ ] (f) verify, update this log, commit
+- [x] (b) Windows enumeration (`winstorage.rs`): disks, partitions, volumes, mount points, bus/removable/media type, health, subst and network drives; labels `subst` capacity correctly
+- [x] (c) UI: storage dashboard window (disk list, partition bar, details, actions) + sidebar device kinds, `subst` labels, ⏏ eject controls
+- [x] (d) actions: safe eject (CM_Request_Device_EjectW, veto reason, programs running from the drive, our own watchers released first), mount ISO/VHD(X) through the Windows shell; detach image/physical eject remains unverified on hardware
+- [x] (e) elevated helper + named-pipe protocol: assign/remove drive letter, add/remove folder mount point (safe path/unit validation covered; no privileged disposable-volume integration run yet)
+- [x] (f) format, lint, tests, release build, storage inventory and dashboard smoke test, helper protocol negative test; update this log and commit
 
 ## Known issues / follow-ups
 
-- `Y:` shows the same capacity as `C:` (likely a subst/mapped drive onto C:) — label it as such in Milestone 4's storage work.
+- The `Y:` folder alias now shows its target path instead of duplicating `C:` capacity.
+- The elevated helper has no end-to-end privileged test on a disposable volume yet. Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
 - File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no drag *out* to Explorer yet (drops *in* work); no redo; rename/new folder run on the UI thread (could stall on a slow network share); the drop target side is the last hovered pane.
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - File icons are generic glyphs; real shell icons (SHGetFileInfo, cached per extension) are planned with the `winshell` work.

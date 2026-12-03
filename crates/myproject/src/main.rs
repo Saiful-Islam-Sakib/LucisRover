@@ -11,16 +11,37 @@ mod session;
 mod side;
 mod sidebar;
 mod snapshot;
+mod storage_ui;
 mod watch;
 mod win;
+mod winhelper;
 mod winops;
+mod winstorage;
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
+    // Diagnostics for bug reports: `myproject --dump-storage out.json`.
+    if std::env::args().nth(1).as_deref() == Some("--dump-storage") {
+        let out = std::env::args()
+            .nth(2)
+            .unwrap_or_else(|| "storage.json".into());
+        let json = match serde_json::to_string_pretty(&winstorage::snapshot()) {
+            Ok(json) => json,
+            Err(error) => {
+                win::show_error("Storage inventory failed", &error.to_string());
+                return Err(error.into());
+            }
+        };
+        if let Err(error) = std::fs::write(out, json) {
+            win::show_error("Storage inventory failed", &error.to_string());
+            return Err(error.into());
+        }
+        return Ok(());
+    }
     // `myproject "C:\"` arrives as `C:"` (the backslash escapes the quote); quotes can't be
     // part of a Windows path, so strip them.
     let open = std::env::args_os().nth(1).map(|a| match a.to_str() {
@@ -33,13 +54,8 @@ fn main() -> eframe::Result {
         }
         None => PathBuf::from(a),
     });
-    let open = open.map(|p| {
-        win::long_path(if p.is_absolute() {
-            p
-        } else {
-            std::env::current_dir().unwrap_or_default().join(p)
-        })
-    });
+    let cwd = std::env::current_dir()?;
+    let open = open.map(|p| win::long_path(if p.is_absolute() { p } else { cwd.join(p) }));
     let home = dirs::home_dir()
         .map(win::long_path)
         .unwrap_or_else(|| PathBuf::from(r"C:\"));
@@ -56,7 +72,8 @@ fn main() -> eframe::Result {
         "myProject",
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
-    )
+    )?;
+    Ok(())
 }
 
 /// OpenGL (glow) by default: on Direct3D 12 the driver alone commits ~290 MB of private memory,

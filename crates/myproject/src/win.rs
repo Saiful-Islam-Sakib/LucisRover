@@ -19,9 +19,12 @@ use windows::{
             Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
         },
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+        UI::{
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
+        },
     },
-    core::{PCWSTR, w},
+    core::PCWSTR,
 };
 
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
@@ -51,15 +54,41 @@ pub fn suppress_critical_error_dialogs() {
     }
 }
 
+pub fn show_error(title: &str, message: &str) {
+    let title = wide(std::ffi::OsStr::new(title));
+    let message = wide(std::ffi::OsStr::new(message));
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            PCWSTR(message.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
 /// Opens a file with its default application. Blocking; call from a worker thread.
 pub fn shell_open(path: &Path) -> Result<(), String> {
+    shell_verb(path, "open")
+}
+
+/// Disk images Windows can attach itself (shell "Mount" verb).
+pub fn is_mountable_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["iso", "vhd", "vhdx"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Runs a shell verb ("open", "mount", ...) on a file. Blocking; call from a worker thread.
+pub fn shell_verb(path: &Path, verb: &str) -> Result<(), String> {
+    let verb_w = wide(std::ffi::OsStr::new(verb));
     let file = wide(path.as_os_str());
     let dir = path.parent().map(|p| wide(p.as_os_str()));
     let code = unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         ShellExecuteW(
             None,
-            w!("open"),
+            PCWSTR(verb_w.as_ptr()),
             PCWSTR(file.as_ptr()),
             PCWSTR::null(),
             dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),

@@ -710,6 +710,11 @@ impl App {
                         if item(ui, "Pin to Favorites", None) {
                             menu = Some(Some(Cmd::ToggleFavorite));
                         }
+                    } else if crate::win::is_mountable_image(&e.path) {
+                        ui.separator();
+                        if item(ui, "Mount image", Some(Cmd::MountImage)) {
+                            menu = Some(Some(Cmd::MountImage));
+                        }
                     }
                 });
             });

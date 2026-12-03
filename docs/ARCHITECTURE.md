@@ -12,7 +12,8 @@
 ```
 
 - **UI never elevates.** The helper starts only when a privileged action is requested and exits when idle.
-- The helper re-validates every disk/partition target; it never trusts identifiers from the UI blindly.
+- The helper re-validates volume GUIDs and mount-point paths; it accepts only mount/remove requests, never arbitrary commands.
+- The app creates a one-use, random, local-only named pipe before prompting for UAC. The protocol is versioned; the app checks the connecting process ID against the helper it launched, and the connection has a 30-second timeout.
 
 ## Workspace layout
 
@@ -23,10 +24,10 @@ Crates are added as milestones need them. Current crates are marked **(exists)**
 | `myproject` **(exists)** | UI binary (eframe/egui + glow): panes, tabs, command palette, rendering; `win.rs` holds Win32 helpers until `winshell` is split out |
 | `myproject-core` **(exists)** | Listing, panes (navigation, history, selection, sorting, filtering), path parsing, errors; no UI or Win32 code |
 | `providers` | `LocationProvider` trait + implementations |
-| `ops` | Operation planner (dry run), transfer queue, verification, undo journal |
+| `myproject-ops` **(exists)** | Operation planner (dry run), transfer queue, verification, undo journal |
 | `index` | MFT/USN indexer and search |
-| `storage` | Disk/partition/volume model, filesystem detection, capability reporting |
-| `storage-helper` | Elevated binary executing privileged storage requests |
+| `myproject-storage` **(exists)** | Disk/partition/volume model, filesystem detection, helper protocol |
+| `myproject-helper` **(exists)** | Elevated binary for validated drive-letter/folder mount-point requests; Linux mounting remains Milestone 5 |
 | `winshell` | Win32/COM adapters: shell menus, icons, Recycle Bin, Restart Manager, clipboard, drag & drop |
 
 ## Location providers

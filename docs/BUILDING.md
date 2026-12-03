@@ -27,11 +27,14 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\winlibs\ming
 ## Build, check, run
 
 ```powershell
-cargo build                      # debug
-cargo build --release            # optimized, LTO, stripped (~12 MB exe)
-cargo fmt; cargo clippy --all-targets; cargo test
+cargo build --workspace          # builds the app and its adjacent elevated helper
+cargo build --workspace --release
+cargo fmt --all; cargo clippy --workspace --all-targets; cargo test --workspace
 .\target\release\myproject.exe "C:\some\folder"   # optional start folder
+.\target\release\myproject.exe --dump-storage $env:TEMP\myproject-storage.json
 ```
+
+The helper is `myproject-helper.exe` and must remain beside `myproject.exe` for mount-point actions. Its launch prompts for UAC only when an action requires it.
 
 ## Environment switches
 

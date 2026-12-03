@@ -1904,6 +1904,7 @@ dependencies = [
  "egui_extras",
  "myproject-core",
  "myproject-ops",
+ "myproject-storage",
  "notify",
  "raw-window-handle",
  "serde",
@@ -1914,6 +1915,15 @@ dependencies = [
 [[package]]
 name = "myproject-core"
 version = "0.1.0"
+
+[[package]]
+name = "myproject-helper"
+version = "0.1.0"
+dependencies = [
+ "myproject-storage",
+ "serde_json",
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "myproject-ops"
@@ -1929,6 +1939,7 @@ name = "myproject-storage"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

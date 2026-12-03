@@ -38,6 +38,9 @@ pub(crate) enum Msg {
     Notice(String),
     Completion(String, crate::palette::Completion),
     Job(u64, crate::jobs::JobEvent),
+    Storage(Box<myproject_storage::Snapshot>),
+    Ejected(char, Result<(), String>),
+    StorageOperation(Result<String, String>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -105,6 +108,7 @@ pub struct App {
     last_save: Instant,
     save_error_shown: bool,
     pub(crate) ops: crate::jobs::Ops,
+    pub(crate) storage: crate::storage_ui::Storage,
 }
 
 impl App {
@@ -164,6 +168,7 @@ impl App {
             last_save: Instant::now(),
             save_error_shown: false,
             ops: crate::jobs::Ops::load(),
+            storage: crate::storage_ui::Storage::default(),
             ctx,
         };
         let fresh = saved.sides.is_empty();
@@ -199,6 +204,7 @@ impl App {
             }
         }
         app.load_places();
+        app.load_storage();
         app
     }
 
@@ -440,6 +446,20 @@ impl App {
             }
             Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
             Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
+            Cmd::OpenStorage => self.open_storage(),
+            Cmd::EjectCurrent => self.eject_current(),
+            Cmd::MountImage => {
+                let path = self
+                    .pane(s)
+                    .selected_entries()
+                    .find(|e| !e.is_dir && win::is_mountable_image(&e.path))
+                    .map(|e| e.path.clone());
+                if let Some(path) = path {
+                    self.mount_image(path);
+                } else {
+                    self.notify("Select an ISO, VHD, or VHDX image to mount.");
+                }
+            }
             Cmd::CopyPath | Cmd::CopyName => {
                 let text: Vec<String> = self
                     .pane(s)
@@ -482,10 +502,7 @@ impl App {
             Cmd::Duplicate => self.duplicate(s),
             Cmd::CopyToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Copy),
             Cmd::MoveToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Move),
-            Cmd::RescanDrives => {
-                self.places = None;
-                self.load_places();
-            }
+            Cmd::RescanDrives => self.rescan_devices(),
         }
     }
 
@@ -502,6 +519,15 @@ impl App {
                     }
                 }
                 Msg::Job(id, ev) => self.job_event(id, ev),
+                Msg::Storage(s) => self.storage_loaded(*s),
+                Msg::Ejected(letter, result) => self.ejected(letter, result),
+                Msg::StorageOperation(result) => match result {
+                    Ok(message) => {
+                        self.notify(message);
+                        self.rescan_devices();
+                    }
+                    Err(error) => self.notify(error),
+                },
             }
         }
     }
@@ -781,6 +807,7 @@ impl eframe::App for App {
         self.activate_side_under_pointer(&ctx);
         self.check_close(&ctx);
         self.handle_drops(&ctx);
+        self.watch_devices(&ctx);
         self.pump_queue();
         if self.ops.modal_open() {
             // Dialogs own the keyboard.
@@ -805,6 +832,7 @@ impl eframe::App for App {
                 self.side(ui, 0);
             }
         });
+        self.storage_window(&ctx);
         self.palette_window(&ctx);
         self.ops_dialogs(&ctx);
         self.toast(&ctx);

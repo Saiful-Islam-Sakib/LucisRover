@@ -2,6 +2,7 @@
 //! raw superblocks, and partition-type names. Windows enumeration lives in the app.
 
 pub mod detect;
+pub mod helper;
 pub mod model;
 pub mod parttype;
 

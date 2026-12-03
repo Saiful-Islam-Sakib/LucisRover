@@ -22,6 +22,8 @@ enum PlaceAction {
     Open(PathBuf),
     NewTab(PathBuf),
     OtherSide(PathBuf),
+    Eject(char),
+    Storage,
     Pin(PathBuf),
     Unpin(usize),
     MoveFavorite(usize, isize),
@@ -188,6 +190,9 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Drives").strong());
+                if ui.small_button("Storage…").clicked() {
+                    action = Some(PlaceAction::Storage);
+                }
                 if ui
                     .small_button("⟳")
                     .on_hover_text("Rescan drives")
@@ -197,7 +202,12 @@ impl App {
                 }
             });
             for d in &places.drives {
-                let tip = if d.filesystem.is_empty() {
+                let look = self.drive_look(d.letter, d.kind);
+                let tip = if let Some(network) = &look.network {
+                    format!("Network drive → {network}")
+                } else if let Some(alias) = &look.alias_of {
+                    format!("Folder alias → {alias} (shares the target's capacity)")
+                } else if d.filesystem.is_empty() {
                     "Not ready or unrecognized filesystem".to_owned()
                 } else {
                     d.filesystem.clone()
@@ -205,36 +215,51 @@ impl App {
                 place_item(
                     ui,
                     is_cur(&d.root),
-                    format!("💾 {}", d.title()),
+                    format!("{} {}", look.icon, d.title()),
                     &d.root,
                     &mut action,
                     |_, _| {},
                 )
                 .on_hover_text(tip);
-                if let Some((free, total)) = d.space.filter(|s| s.1 > 0) {
-                    let used = 1.0 - free as f32 / total as f32;
-                    ui.add(
-                        ProgressBar::new(used)
-                            // Slightly narrower than available: a full-width bar makes the
-                            // resizable sidebar creep wider every frame.
-                            .desired_width((ui.available_width() - 6.0).max(20.0))
-                            .desired_height(6.0)
-                            .fill(if used > 0.9 {
-                                egui::Color32::from_rgb(200, 60, 60)
-                            } else {
-                                ui.visuals().selection.bg_fill
-                            }),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "{} free of {}",
-                            format_size(free),
-                            format_size(total)
-                        ))
-                        .small()
-                        .weak(),
-                    );
-                }
+                ui.horizontal(|ui| {
+                    if let Some(target) = &look.alias_of {
+                        ui.label(RichText::new(format!("→ {target}")).small().weak());
+                    } else if let Some(network) = &look.network {
+                        ui.label(RichText::new(network).small().weak());
+                    } else if let Some((free, total)) = d.space.filter(|s| s.1 > 0) {
+                        let used = 1.0 - free as f32 / total as f32;
+                        ui.add(
+                            ProgressBar::new(used)
+                                .desired_width((ui.available_width() - 6.0).max(20.0))
+                                .desired_height(6.0)
+                                .fill(if used > 0.9 {
+                                    egui::Color32::from_rgb(200, 60, 60)
+                                } else {
+                                    ui.visuals().selection.bg_fill
+                                }),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} free of {}",
+                                format_size(free),
+                                format_size(total)
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                    }
+                    if look.ejectable {
+                        let button =
+                            egui::Button::new(if look.ejecting { "…" } else { "⏏" }).small();
+                        if ui
+                            .add_enabled(!look.ejecting, button)
+                            .on_hover_text("Safely eject")
+                            .clicked()
+                        {
+                            action = Some(PlaceAction::Eject(d.letter));
+                        }
+                    }
+                });
             }
             if !places.wsl.is_empty() {
                 ui.add_space(8.0);
@@ -260,6 +285,8 @@ impl App {
                 self.split = true;
                 self.navigate(1 - s, p);
             }
+            Some(PlaceAction::Eject(letter)) => self.eject_drive(letter),
+            Some(PlaceAction::Storage) => self.open_storage(),
             Some(PlaceAction::Pin(p)) => {
                 if !self.is_favorite(Some(&p)) {
                     self.favorites.push(p);

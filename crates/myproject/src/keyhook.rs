@@ -5,7 +5,7 @@
 
 use std::sync::{
     OnceLock,
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use eframe::egui::{self, Event, Key, Modifiers, RawInput};
@@ -17,7 +17,7 @@ use windows::Win32::{
             GetKeyState, VK_CONTROL, VK_DELETE, VK_INSERT, VK_MENU, VK_SHIFT,
         },
         Shell::{DefSubclassProc, SetWindowSubclass},
-        WindowsAndMessaging::WM_KEYDOWN,
+        WindowsAndMessaging::{WM_DEVICECHANGE, WM_KEYDOWN},
     },
 };
 
@@ -27,6 +27,7 @@ const PASTE: u32 = 4;
 const SHIFT_DELETE: u32 = 8;
 
 static PENDING: AtomicU32 = AtomicU32::new(0);
+static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 
 pub fn install(window: &impl HasWindowHandle, ctx: &egui::Context) {
@@ -54,7 +55,12 @@ unsafe extern "system" fn subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if msg == WM_KEYDOWN {
+    if msg == WM_DEVICECHANGE {
+        DEVICE_CHANGE.store(true, Ordering::Relaxed);
+        if let Some(ctx) = CTX.get() {
+            ctx.request_repaint();
+        }
+    } else if msg == WM_KEYDOWN {
         let (ctrl, shift, alt) = (down(VK_CONTROL.0), down(VK_SHIFT.0), down(VK_MENU.0));
         let key = wparam.0 as u16;
         let bit = match key {
@@ -75,6 +81,10 @@ unsafe extern "system" fn subclass(
         }
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+pub fn take_device_change() -> bool {
+    DEVICE_CHANGE.swap(false, Ordering::Relaxed)
 }
 
 /// Adds the recorded keys to this frame's input. Text fields keep egui's own clipboard events.
