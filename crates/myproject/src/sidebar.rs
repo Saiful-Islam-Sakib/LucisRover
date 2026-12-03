@@ -31,6 +31,7 @@ enum PlaceAction {
     Unpin(usize),
     MoveFavorite(usize, isize),
     ClearRecent,
+    DropHover(PathBuf),
     Forget(PathBuf),
     ClearFrequent,
     Rescan,
@@ -65,6 +66,15 @@ fn place_item(
     extra_menu: impl FnOnce(&mut Ui, &mut Option<PlaceAction>),
 ) -> Response {
     let resp = theme::side_item(ui, g, label, selected, badge);
+    if egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
+        && !myproject_core::path::is_this_pc(path)
+    {
+        let mut hover = None;
+        crate::dragdrop::target(ui, resp.rect, path, &mut hover);
+        if let Some(p) = hover {
+            *action = Some(PlaceAction::DropHover(p));
+        }
+    }
     if resp.middle_clicked() {
         *action = Some(PlaceAction::NewTab(path.to_path_buf()));
     } else if resp.clicked() {
@@ -416,6 +426,7 @@ impl App {
                 self.favorites.swap(i, j);
             }
             Some(PlaceAction::ClearRecent) => self.recent.clear(),
+            Some(PlaceAction::DropHover(p)) => self.drop_hover = Some(p),
             Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
             Some(PlaceAction::ClearFrequent) => self.visits.clear(),
             Some(PlaceAction::Rescan) => {

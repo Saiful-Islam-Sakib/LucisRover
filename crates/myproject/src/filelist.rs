@@ -61,6 +61,8 @@ struct Outcome {
     columns: Option<[f32; 3]>,
     tip: Option<std::path::PathBuf>,
     cursor_rect: Option<Rect>,
+    drag_start: Option<usize>,
+    drop: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -458,6 +460,7 @@ impl App {
         let settings = &self.settings;
         let icons = &self.icons;
         let tips_on = settings.folder_tips;
+        let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
         let side = &mut self.sides[s];
         let tab_id = side.tabs.active().id;
         let pane = &side.tabs.active().pane;
@@ -653,7 +656,7 @@ impl App {
                             let resp = ui.interact(
                                 rect,
                                 Id::unique(("item", s, tab_id, pos)),
-                                Sense::click(),
+                                Sense::click_and_drag(),
                             );
                             let selected = pane.is_selected(pos);
                             let hovered = resp.hovered();
@@ -936,6 +939,15 @@ impl App {
                             } else if resp.secondary_clicked() {
                                 out.action = Some(RowAction::Secondary(pos));
                             }
+                            if resp.drag_started() && !renaming && !in_box {
+                                out.drag_start = Some(pos);
+                            }
+                            if let Some(dragged) = dragging
+                                && e.is_dir
+                                && !dragged.contains(&e.path)
+                            {
+                                crate::dragdrop::target(ui, rect, &e.path, &mut out.drop);
+                            }
                             if resp.secondary_clicked() && crate::keyhook::shift_held() {
                                 out.menu = Some(Some(Cmd::ShellMenu));
                             } else {
@@ -946,6 +958,16 @@ impl App {
                 }
             }
         });
+        if dragging.is_some()
+            && let Some(dir) = side
+                .tabs
+                .active()
+                .pane
+                .current()
+                .filter(|p| !myproject_core::path::is_this_pc(p))
+        {
+            crate::dragdrop::target(ui, body, dir, &mut out.drop);
+        }
         side.scroll = (output.state.clamped_offset().y, output.inner_rect.height());
         side.cursor_rect = out.cursor_rect;
         out
@@ -1083,6 +1105,12 @@ impl App {
         }
         if let Some(sort) = out.sort {
             self.set_sort(s, sort);
+        }
+        if out.drop.is_some() {
+            self.drop_hover = out.drop;
+        }
+        if let Some(pos) = out.drag_start {
+            self.begin_item_drag(s, pos);
         }
         if out.action.is_some() || out.menu.is_some() || out.background.is_some() {
             self.active = s;

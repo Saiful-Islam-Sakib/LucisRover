@@ -129,6 +129,9 @@ pub struct App {
     pub(crate) favorites: Vec<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
+    /// Items being dragged inside the window, and the drop target under the pointer this frame.
+    pub(crate) drag: Option<crate::dragdrop::ItemDrag>,
+    pub(crate) drop_hover: Option<PathBuf>,
     pub(crate) settings: Settings,
     applied: Option<Settings>,
     theme_poll: Instant,
@@ -214,6 +217,8 @@ impl App {
             favorites: saved.favorites.clone(),
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
+            drag: None,
+            drop_hover: None,
             saved_settings: settings.to_json(),
             settings,
             applied: None,
@@ -1212,6 +1217,7 @@ impl eframe::App for App {
         self.update_title(&ctx);
 
         self.apply_settings(&ctx);
+        self.drop_hover = None;
         let t = Theme::get(&ctx);
         Panel::top("tabstrip")
             .exact_size(46.0)
@@ -1267,6 +1273,7 @@ impl eframe::App for App {
         self.palette_window(&ctx);
         self.ops_dialogs(&ctx);
         self.toast(&ctx);
+        self.update_item_drag(&ctx);
         self.drop_overlay(&ctx);
 
         let loading = self

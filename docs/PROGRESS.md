@@ -153,6 +153,14 @@ Progress notes for each item are appended below as they land.
   match the walk; content uses the index's word search (finds Office/PDF text too). Hidden/system
   items are filtered by attributes. To test the live path: start WSearch and run
   `cargo test -p myproject winsearch -- --include-ignored`.
+- **v2-dragdrop — landed.** `dragdrop.rs`: rows drag selected items; folder rows, the list body
+  and sidebar places are drop targets (accent outline + badge "Move/Copy … to …"). Ctrl = copy,
+  Shift = move, default = move on same volume else copy (Explorer rules); dropping a folder into
+  itself is refused. Leaving the window (or moving over another app's window) hands off to a real
+  OLE drag (`SHDoDragDrop` on a shell-item data object) so files can be dropped into Explorer,
+  mail, editors, etc.; a synthetic pointer release follows because the modal loop eats mouse-up.
+  Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window.
+  Not yet: tabs/breadcrumbs as drop targets.
 
 ## Milestone 1 — Browsing foundation (done)
 

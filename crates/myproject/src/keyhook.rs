@@ -32,6 +32,7 @@ static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 static SHIFT_CLICK: AtomicBool = AtomicBool::new(false);
+static RELEASE: AtomicBool = AtomicBool::new(false);
 
 /// The app's top-level window, used as the owner of shell dialogs.
 pub fn main_window() -> HWND {
@@ -104,8 +105,24 @@ pub fn take_device_change() -> bool {
     DEVICE_CHANGE.swap(false, Ordering::Relaxed)
 }
 
+/// OLE drag and drop swallows the mouse-up that ends it; this makes the next frame see one.
+pub fn release_pointer(ctx: &egui::Context) {
+    RELEASE.store(true, Ordering::Relaxed);
+    ctx.request_repaint();
+}
+
 /// Adds the recorded keys to this frame's input. Text fields keep egui's own clipboard events.
 pub fn inject(ctx: &egui::Context, raw: &mut RawInput) {
+    if RELEASE.swap(false, Ordering::Relaxed) && ctx.input(|i| i.pointer.primary_down()) {
+        let pos = ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default();
+        raw.events.push(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        raw.events.push(Event::PointerGone);
+    }
     let pending = PENDING.swap(0, Ordering::Relaxed);
     if pending == 0 || ctx.egui_wants_keyboard_input() {
         return;

@@ -5,6 +5,7 @@ mod archive;
 mod archive_ui;
 mod commands;
 mod details;
+mod dragdrop;
 mod filelist;
 mod fonts;
 mod icons;
