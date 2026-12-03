@@ -89,6 +89,7 @@ impl Tab {
 
     pub fn title(&self) -> String {
         match self.path() {
+            Some(p) if myproject_core::path::is_this_pc(p) => "This PC".into(),
             Some(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -154,7 +155,7 @@ pub struct App {
     pub(crate) tips: crate::tips::FolderTips,
     pub(crate) details: crate::details::DetailsState,
     pub(crate) icons: crate::icons::Icons,
-    shell: crate::shellmenu::ShellHost,
+    pub(crate) shell: crate::shellmenu::ShellHost,
     /// Set while running commands fired by the keyboard.
     by_keyboard: bool,
 }
@@ -253,7 +254,8 @@ impl App {
         let fresh = saved.sides.is_empty();
         let home = match app.settings.startup {
             Startup::LastFolder => app.recent.first().cloned().unwrap_or(home),
-            Startup::Home | Startup::ThisPc => home,
+            Startup::Home => home,
+            Startup::ThisPc => myproject_core::path::this_pc(),
         };
         for i in 0..2 {
             let state = saved.sides.get(i).cloned().unwrap_or_default();
@@ -394,7 +396,14 @@ impl App {
         &mut self.sides[side].tabs.active_mut().pane
     }
 
+    /// The active tab's folder; `None` on the This PC page, which has no folder to act in.
     pub(crate) fn current(&self, side: usize) -> Option<PathBuf> {
+        self.location(side)
+            .filter(|p| !myproject_core::path::is_this_pc(p))
+    }
+
+    /// The active tab's address, including the This PC page.
+    pub(crate) fn location(&self, side: usize) -> Option<PathBuf> {
         self.sides[side].tabs.active().path().map(Path::to_path_buf)
     }
 
@@ -561,7 +570,7 @@ impl App {
 
     pub(crate) fn begin_address_edit(&mut self, side: usize) {
         let text = self
-            .current(side)
+            .location(side)
             .map(|p| display_path(&p))
             .unwrap_or_default();
         self.sides[side].address = Some(text);
@@ -579,6 +588,8 @@ impl App {
             Cmd::Refresh => {
                 if let Some(dir) = self.current(s) {
                     self.icons.forget_files(&dir);
+                } else {
+                    self.load_places();
                 }
                 self.pane_mut(s).refresh();
             }
@@ -593,7 +604,7 @@ impl App {
             Cmd::ToggleDetailsPane => self.settings.details_pane = !self.settings.details_pane,
             Cmd::SelectAll => self.pane_mut(s).select_all(),
             Cmd::NewTab => {
-                let p = self.current(s).or_else(dirs::home_dir);
+                let p = self.location(s).or_else(dirs::home_dir);
                 if let Some(p) = p {
                     self.open_tab(s, p, true);
                 }
@@ -633,7 +644,7 @@ impl App {
                 }
             }
             Cmd::ShowInOtherSide => {
-                if let Some(p) = self.current(s) {
+                if let Some(p) = self.location(s) {
                     self.split = true;
                     self.navigate(1 - s, p);
                 }
@@ -798,7 +809,7 @@ impl App {
                 return Some(Target::Items(same));
             }
         }
-        match self.current(s) {
+        match self.location(s) {
             Some(dir) => Some(Target::Background(dir)),
             None => {
                 self.notify("Open a folder first.");
@@ -865,7 +876,10 @@ impl App {
                     tab.pane.navigate(p);
                 }
                 tab.pane.poll();
-                let cur = tab.pane.current();
+                let cur = tab
+                    .pane
+                    .current()
+                    .filter(|p| !myproject_core::path::is_this_pc(p));
                 if remember && cur.is_some() && cur != tab.view_for.as_deref() {
                     let cur = cur.map(Path::to_path_buf);
                     let saved = cur
@@ -882,7 +896,11 @@ impl App {
                     tab.view_for = cur;
                 }
                 if tab.pending.is_none() {
-                    tab.watch.follow(tab.pane.current(), &ctx);
+                    let folder = tab
+                        .pane
+                        .current()
+                        .filter(|p| !myproject_core::path::is_this_pc(p));
+                    tab.watch.follow(folder, &ctx);
                 }
                 // Hidden tabs keep the change flag and refresh once they're shown again.
                 if shown
@@ -891,7 +909,10 @@ impl App {
                 {
                     tab.pane.refresh();
                 }
-                let cur = tab.pane.current();
+                let cur = tab
+                    .pane
+                    .current()
+                    .filter(|p| !myproject_core::path::is_this_pc(p));
                 if cur.is_some() && cur != tab.seen.as_deref() {
                     let cur = cur.map(Path::to_path_buf);
                     if matches!(tab.pane.state(), LoadState::Ready { .. })

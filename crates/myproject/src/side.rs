@@ -323,11 +323,17 @@ impl App {
         let tw = title.size().x;
         let th = title.size().y;
         ui.painter().galley(Pos2::new(x, base), title, t.text);
-        let n = pane.len();
-        let count = if n == 1 {
-            "1 item".to_owned()
+        let page = crate::thispc::is_page(pane.current());
+        let n = if page {
+            self.this_pc_count()
         } else {
-            format!("{n} items")
+            pane.len()
+        };
+        let unit = if page { "drive" } else { "item" };
+        let count = if n == 1 {
+            format!("1 {unit}")
+        } else {
+            format!("{n} {unit}s")
         };
         let small = theme::galley(
             ui,
@@ -339,7 +345,7 @@ impl App {
         let sy = base + th - small.size().y - 3.0;
         ui.painter()
             .galley(Pos2::new(x + tw + 10.0, sy), small, t.muted);
-        if rect.width() > 560.0 {
+        if rect.width() > 560.0 && !page {
             let hint = if !pane.filter().is_empty() {
                 format!("Filtered by \"{}\" — Esc clears", pane.filter())
             } else if pane.group_by() != myproject_core::group::GroupBy::None {
@@ -364,6 +370,32 @@ impl App {
             ui.label(RichText::new("·").size(t.small()).color(t.faint));
         };
         ui.spacing_mut().item_spacing.x = 10.0;
+        if crate::thispc::is_page(pane.current()) {
+            let n = self.this_pc_count();
+            ui.label(text(if n == 1 {
+                "1 drive".to_owned()
+            } else {
+                format!("{n} drives")
+            }));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if show_notice
+                    && let Some((note, at)) = &self.notice
+                    && at.elapsed() < NOTICE_TIME
+                {
+                    ui.label(RichText::new(note).size(t.small()).color(t.warn))
+                        .on_hover_text(note);
+                    ui.ctx().request_repaint_after(NOTICE_TIME);
+                }
+            });
+            if self
+                .notice
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() >= NOTICE_TIME)
+            {
+                self.notice = None;
+            }
+            return;
+        }
         let (n, total) = (pane.len(), pane.total());
         if pane.filter().is_empty() {
             ui.label(text(if n == 1 {
@@ -442,6 +474,10 @@ impl App {
     // ---- content ----------------------------------------------------------------------
 
     fn content(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
+        if crate::thispc::is_page(self.pane(s).current()) {
+            self.this_pc_page(ui, s, t);
+            return;
+        }
         if let LoadState::Failed(err) = self.pane(s).state() {
             let err = err.clone();
             let can_back = self.pane(s).history().can_go_back();

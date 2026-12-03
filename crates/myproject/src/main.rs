@@ -25,6 +25,7 @@ mod sidebar;
 mod snapshot;
 mod storage_ui;
 mod theme;
+mod thispc;
 mod tips;
 mod topbar;
 mod watch;

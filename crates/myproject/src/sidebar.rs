@@ -108,7 +108,7 @@ impl App {
 
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
-        let current = self.current(self.active);
+        let current = self.location(self.active);
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
         let full = ui.max_rect();
@@ -224,6 +224,18 @@ impl App {
 
                 let drives_open = theme::side_heading(ui, "DRIVES");
                 if drives_open {
+                    let pc = myproject_core::path::this_pc();
+                    place_item(
+                        ui,
+                        glyph::PC,
+                        "This PC",
+                        is_cur(&pc),
+                        None,
+                        &pc,
+                        &mut action,
+                        |_, _| {},
+                    )
+                    .on_hover_text("Folders, drives and network locations");
                     for d in &places.drives {
                         let look = self.drive_look(d.letter, d.kind);
                         let mut tip = if let Some(network) = &look.network {

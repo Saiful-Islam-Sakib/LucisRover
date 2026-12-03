@@ -106,6 +106,8 @@ impl App {
             let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
             if loading {
                 theme::paint_glyph(ui, icon_c, glyph::REFRESH, 13.0, t.muted);
+            } else if crate::thispc::is_page(tab.pane.current()) {
+                theme::paint_glyph(ui, icon_c, glyph::PC, 15.0, t.accent);
             } else {
                 theme::paint_glyph(ui, icon_c, glyph::FOLDER_FILL, 15.0, t.folder);
             }
@@ -229,7 +231,7 @@ impl App {
                 if self.sides[s].tabs.len() > 1 {
                     let end = self.sides[1 - s].tabs.len();
                     self.move_tab((s, i), (1 - s, end));
-                } else if let Some(p) = self.current(s) {
+                } else if let Some(p) = self.location(s) {
                     self.open_tab(1 - s, p, true);
                     self.active = 1 - s;
                 }
@@ -343,7 +345,7 @@ impl App {
             return;
         }
 
-        let cur = self.current(s);
+        let cur = self.location(s);
         let fav = self.is_favorite(cur.as_deref());
         // Pin star at the right edge, like a browser's bookmark star.
         let star_rect = Rect::from_center_size(
@@ -381,10 +383,10 @@ impl App {
         theme::paint_glyph(
             ui,
             Pos2::new(rect.left() + 18.0, rect.center().y),
-            if crumbs.len() <= 1 {
-                glyph::DRIVE
-            } else {
-                glyph::FOLDER
+            match cur.as_deref() {
+                Some(p) if myproject_core::path::is_this_pc(p) => glyph::PC,
+                Some(p) if p.parent().is_none() => glyph::DRIVE,
+                _ => glyph::FOLDER,
             },
             14.0,
             t.muted,

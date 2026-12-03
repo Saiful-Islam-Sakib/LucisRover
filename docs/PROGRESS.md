@@ -112,7 +112,6 @@ Progress notes for each item are appended below as they land.
   Per-folder views (sort, group, layout) are remembered (LRU 500) in the session. "Confirm before
   deleting" shows a Recycle Bin confirmation. Screenshots verified: light/dark, compact/comfortable,
   icons view, dual pane + filter, settings window.
-  Still open in this area: `Startup::ThisPc` currently opens Home (This PC page is v2-thispc).
 - **v2-shell-icons — landed.** `icons.rs`: cache of native shell icons (per extension; per file for
   exe/ico/lnk/url/...) via SHGetFileInfoW and thumbnails via IShellItemImageFactory, loaded on 2 COM
   worker threads (LIFO queue, 1500-thumb cap). Folders keep the vector art. Refresh forgets cached icons.
@@ -125,6 +124,14 @@ Progress notes for each item are appended below as they land.
   captured from the right-click message in `keyhook.rs` (egui's modifiers lag). After the popup closes
   a synthetic mouse move is posted so egui doesn't drop the next click (popup causes mouse-leave).
   The egui item menu was redesigned Win11-style (icon row + short list + More submenu) to fit on screen.
+- **v2-thispc — landed.** `path::THIS_PC` (the shell's This PC CLSID path) is a real address: breadcrumbs
+  start with "This PC", Up from a drive root goes there, the address box accepts "This PC"/"computer"/
+  `shell:MyComputerFolder`, and Startup = This PC opens it. `pane.rs` doesn't list it; `thispc.rs` draws
+  cards (Folders, Devices and drives with capacity bars/"X free of Y", Network locations, Linux (WSL))
+  with shell icons (`icons.path_image`), filter-aware; click/middle-click/menus (Open, new tab, other
+  pane, Eject, Storage, Properties, Show more options; Shift+right-click = native menu).
+  `App::current()` excludes This PC (no paste/new folder/terminal/watch/recent there);
+  `App::location()` is the raw address. Sidebar has a This PC item under DRIVES.
 
 ## Milestone 1 — Browsing foundation (done)
 

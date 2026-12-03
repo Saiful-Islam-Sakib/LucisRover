@@ -91,6 +91,19 @@ impl Icons {
         }
     }
 
+    /// The shell's image for any path (a drive, a special folder) at `size` physical pixels.
+    pub fn path_image(&self, path: &Path, size: u32) -> Option<TextureId> {
+        let key = Key::Thumb(path.to_path_buf(), size);
+        match self.map.get(&key) {
+            Some(Slot::Ready(t)) => Some(t.id()),
+            Some(_) => None,
+            None => {
+                self.wanted.borrow_mut().push(key);
+                None
+            }
+        }
+    }
+
     /// Queues icons asked for during this frame.
     pub fn flush(&mut self, tx: &std::sync::mpsc::Sender<Msg>, ctx: &egui::Context) {
         let wanted = std::mem::take(self.wanted.get_mut());

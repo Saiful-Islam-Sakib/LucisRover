@@ -1,4 +1,26 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
+
+/// Explorer's shell name for This PC. It can't exist on disk, so it doubles as the address of the
+/// app's drives page (and Windows Explorer understands it too).
+pub const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+
+pub fn this_pc() -> PathBuf {
+    PathBuf::from(THIS_PC)
+}
+
+pub fn is_this_pc(path: &Path) -> bool {
+    path.as_os_str() == THIS_PC
+}
+
+/// `C:\` or `\\?\C:\` — a drive's root, whose parent is This PC.
+pub fn is_drive_root(path: &Path) -> bool {
+    let mut c = path.components();
+    matches!(
+        c.next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ) && matches!(c.next(), Some(Component::RootDir))
+        && c.next().is_none()
+}
 
 /// Turns address-bar text into a path without touching the filesystem (so it never blocks).
 ///
@@ -19,6 +41,18 @@ pub fn resolve_input_with(
     }
     if s.is_empty() {
         return Err("Enter a path.".into());
+    }
+    if [
+        "this pc",
+        "computer",
+        "my computer",
+        "shell:mycomputerfolder",
+        THIS_PC,
+    ]
+    .iter()
+    .any(|n| s.eq_ignore_ascii_case(n))
+    {
+        return Ok(this_pc());
     }
     let mut s = expand_env(s, &env);
     if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
@@ -100,6 +134,9 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 /// Path text for display: hides the `\\?\` long-path prefix.
 pub fn display_path(path: &Path) -> String {
+    if is_this_pc(path) {
+        return "This PC".into();
+    }
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -110,9 +147,16 @@ pub fn display_path(path: &Path) -> String {
     }
 }
 
-/// Breadcrumb segments as (label, target path). The root segment is e.g. `C:` or `\\server\share`.
+/// Breadcrumb segments as (label, target path). The root segment is e.g. `C:` or `\\server\share`;
+/// drive paths start with This PC, like Explorer.
 pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
+    if is_this_pc(path) || path.ancestors().last().is_some_and(is_drive_root) {
+        out.push(("This PC".to_owned(), this_pc()));
+    }
+    if is_this_pc(path) {
+        return out;
+    }
     let mut acc = PathBuf::new();
     let mut pending_prefix: Option<String> = None;
     for c in path.components() {
@@ -179,6 +223,21 @@ mod tests {
         assert_eq!(r("\\Windows"), r"C:\Windows");
         assert_eq!(r("50%off"), r"C:\work\proj\50%off");
         assert!(resolve_input_with("   ", None, env).is_err());
+        assert_eq!(r(" this PC "), THIS_PC);
+    }
+
+    #[test]
+    fn this_pc_is_above_drive_roots() {
+        assert!(is_drive_root(Path::new(r"C:\")));
+        assert!(is_drive_root(Path::new(r"\\?\D:\")));
+        assert!(!is_drive_root(Path::new(r"C:\Users")));
+        assert!(!is_drive_root(Path::new(r"\\srv\share\")));
+        assert_eq!(display_path(&this_pc()), "This PC");
+        assert_eq!(breadcrumbs(&this_pc()).len(), 1);
+        assert_eq!(
+            breadcrumbs(Path::new(r"\\srv\share\a"))[0].0,
+            r"\\srv\share"
+        );
     }
 
     #[test]
@@ -190,8 +249,9 @@ mod tests {
         );
         let crumbs = breadcrumbs(Path::new(r"C:\Users\me"));
         let labels: Vec<_> = crumbs.iter().map(|c| c.0.as_str()).collect();
-        assert_eq!(labels, ["C:", "Users", "me"]);
-        assert_eq!(crumbs[0].1, PathBuf::from(r"C:\"));
+        assert_eq!(labels, ["This PC", "C:", "Users", "me"]);
+        assert_eq!(crumbs[0].1, this_pc());
+        assert_eq!(crumbs[1].1, PathBuf::from(r"C:\"));
         let crumbs = breadcrumbs(Path::new(r"\\wsl.localhost\Ubuntu\home"));
         assert_eq!(crumbs[0].0, r"\\wsl.localhost\Ubuntu");
         assert_eq!(crumbs[1].1, PathBuf::from(r"\\wsl.localhost\Ubuntu\home"));

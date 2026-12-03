@@ -11,6 +11,7 @@ use crate::{
     group::{GroupBy, group_of},
     history::History,
     listing::{ListEvent, Lister, RequestId},
+    path::{is_drive_root, is_this_pc, this_pc},
     sort::{SortOptions, SortSpec, compare_with},
 };
 
@@ -134,14 +135,20 @@ impl Pane {
     }
 
     pub fn can_go_up(&self) -> bool {
-        self.current().and_then(Path::parent).is_some()
+        self.current()
+            .is_some_and(|c| !is_this_pc(c) && (c.parent().is_some() || is_drive_root(c)))
     }
 
+    /// Goes to the parent folder; a drive's root goes up to This PC.
     pub fn up(&mut self) {
         let Some(cur) = self.current().map(Path::to_path_buf) else {
             return;
         };
-        if let Some(parent) = cur.parent().map(Path::to_path_buf)
+        let parent = cur
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| is_drive_root(&cur).then(this_pc));
+        if let Some(parent) = parent
             && self.history.navigate(parent.clone())
         {
             self.load(parent, false, Some(cur));
@@ -171,6 +178,21 @@ impl Pane {
     }
 
     fn load(&mut self, path: PathBuf, keep: bool, select: Option<PathBuf>) {
+        if is_this_pc(&path) {
+            // A page drawn by the app, not a folder: nothing to list.
+            self.lister.cancel();
+            self.request = 0;
+            self.clear_entries();
+            self.filter.clear();
+            self.pending_select.clear();
+            self.pending_cursor = None;
+            self.replace_on_batch = false;
+            self.state = LoadState::Ready {
+                elapsed: Duration::ZERO,
+                skipped: 0,
+            };
+            return;
+        }
         self.request = self.lister.request(path);
         if keep && self.replace_on_batch {
             // An earlier refresh hasn't delivered anything yet; keep what it meant to re-select.

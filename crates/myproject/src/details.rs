@@ -57,10 +57,11 @@ impl App {
         let target = if count > 1 {
             None
         } else {
-            focused
-                .as_ref()
-                .map(|e| e.path.clone())
-                .or_else(|| pane.current().map(Path::to_path_buf))
+            focused.as_ref().map(|e| e.path.clone()).or_else(|| {
+                pane.current()
+                    .filter(|p| !myproject_core::path::is_this_pc(p))
+                    .map(Path::to_path_buf)
+            })
         };
         self.request_details(target.clone());
 
