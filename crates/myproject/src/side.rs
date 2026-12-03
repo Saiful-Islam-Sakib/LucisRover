@@ -673,10 +673,15 @@ impl App {
                         if item(ui, "Open in other pane", None) {
                             menu = Some(Some(Cmd::ShowInOtherSide));
                         }
-                    } else if crate::archive::is_supported(&e.path)
-                        && item(ui, "Browse ZIP archive", Some(Cmd::BrowseArchive))
-                    {
-                        menu = Some(Some(Cmd::BrowseArchive));
+                    } else {
+                        if item(ui, "Open with...", Some(Cmd::OpenWith)) {
+                            menu = Some(Some(Cmd::OpenWith));
+                        }
+                        if crate::archive::is_supported(&e.path)
+                            && item(ui, "Browse ZIP archive", Some(Cmd::BrowseArchive))
+                        {
+                            menu = Some(Some(Cmd::BrowseArchive));
+                        }
                     }
                     ui.separator();
                     for (label, cmd) in [

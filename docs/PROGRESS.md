@@ -51,6 +51,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Verified: `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**59 passed, 1 ignored**), and `cargo build --workspace --release`. Focused tests cover search, preview, ZIP listing, and traversal filtering. Screenshot smoke checks show the search dialog opening via `Ctrl+Shift+F`, the normal file pane, and a sample ZIP listing (~40 MB private memory).
 - Still planned for this milestone: USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted/code preview, richer PDF/audio/video metadata, and 7z/tar-family archive support. The recursive search fallback is the only whole-drive discovery option today; it can be slow on large/network locations.
 
+## File-manager reliability and Explorer integration (in progress)
+
+- Added Windows "Open with..." to the context menu and command palette for a single selected file. The shell's `openas` verb runs on a worker thread; the command palette entry was screenshot-tested, but the interactive Windows chooser was not automated.
+- New-folder path probing, directory creation, and inline rename now use background operation jobs and the existing undo journal. Completion refreshes/selects the result; successful folder creation still opens inline rename, and failed or cancelled renames restore the edit field when the original folder is still active.
+- Job completion now avoids replacing a newer inline edit or opening a stale rename field after navigating away; a focused unit test covers those pane/edit-state guards.
+- UI smoke test created and renamed a folder successfully. `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**60 passed, 1 ignored**), and `cargo build --workspace --release` pass.
+- Continue with async error/cancel UI tests, Explorer drag-out, native shell menus, and the remaining reliability issues below.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**
@@ -116,7 +124,7 @@ Design: new crate `crates/myproject-storage` (platform-neutral: model + filesyst
 
 - The `Y:` folder alias now shows its target path instead of duplicating `C:` capacity.
 - The elevated helper has no end-to-end privileged test on a disposable volume yet. Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
-- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no drag *out* to Explorer yet (drops *in* work); no redo; rename/new folder run on the UI thread (could stall on a slow network share); the drop target side is the last hovered pane.
+- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no drag *out* to Explorer yet (drops *in* work); no redo; the drop target side is the last hovered pane.
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - File icons are generic glyphs; real shell icons (SHGetFileInfo, cached per extension) are planned with the `winshell` work.
 

@@ -37,6 +37,7 @@ pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
 
 pub(crate) enum JobEvent {
     Planned(Box<Plan>, Vec<String>),
+    NewFolderReady(PathBuf),
     Progress(Progress),
     Conflict(Box<Conflict>, Sender<(Resolution, bool)>),
     Error(Box<StepError>, Sender<ErrorChoice>),
@@ -55,6 +56,17 @@ pub(crate) enum What {
     Undo {
         entry: u64,
         label: String,
+    },
+    NewFolder {
+        directory: PathBuf,
+        path: Option<PathBuf>,
+        side: usize,
+    },
+    Rename {
+        src: PathBuf,
+        dst: PathBuf,
+        side: usize,
+        is_dir: bool,
     },
 }
 
@@ -130,6 +142,17 @@ impl Job {
             What::Trash(p) => format!("Moving {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleting {}", items(p)),
             What::Undo { label, .. } => format!("Undoing \"{label}\""),
+            What::NewFolder {
+                directory, path, ..
+            } => path.as_ref().map_or_else(
+                || format!("Creating a folder in {}", folder_name(directory)),
+                |path| format!("Creating folder \"{}\"", display_name(path)),
+            ),
+            What::Rename { src, dst, .. } => format!(
+                "Renaming \"{}\" to \"{}\"",
+                display_name(src),
+                display_name(dst)
+            ),
         }
     }
 
@@ -153,6 +176,15 @@ impl Job {
             What::Trash(p) => format!("Moved {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleted {} permanently", items(p)),
             What::Undo { label, .. } => format!("Undid \"{label}\""),
+            What::NewFolder { path, .. } => path.as_ref().map_or_else(
+                || "Created a folder".to_owned(),
+                |path| format!("Created folder \"{}\"", display_name(path)),
+            ),
+            What::Rename { src, dst, .. } => format!(
+                "Renamed \"{}\" to \"{}\"",
+                display_name(src),
+                display_name(dst)
+            ),
         }
     }
 
@@ -322,19 +354,6 @@ impl Observer for ChannelObserver {
     }
 }
 
-/// For quick operations run on the UI thread: never asks, skips problems and reports them.
-struct QuietObserver;
-
-impl Observer for QuietObserver {
-    fn progress(&mut self, _: &Progress) {}
-    fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
-        (Resolution::Skip, true)
-    }
-    fn error(&mut self, _: &StepError) -> ErrorChoice {
-        ErrorChoice::Skip
-    }
-}
-
 impl App {
     // ---- starting jobs ------------------------------------------------------------
 
@@ -500,6 +519,19 @@ impl App {
                     self.pump_queue();
                 }
             }
+            JobEvent::NewFolderReady(path) => {
+                if job.control.is_cancelled() {
+                    self.ops.jobs.remove(i);
+                    if self.ops.quitting && !self.ops.busy() {
+                        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    return;
+                }
+                if let What::NewFolder { path: prepared, .. } = &mut job.what {
+                    *prepared = Some(path.clone());
+                }
+                self.spawn_execute(i, vec![Step::MkDir(path)]);
+            }
             JobEvent::Progress(p) => {
                 job.progress = p;
                 job.update_speed();
@@ -528,6 +560,32 @@ impl App {
     }
 
     fn finish_job(&mut self, job: Job, report: Report) {
+        let open_new_folder_for_rename = match &job.what {
+            What::NewFolder {
+                path: Some(path),
+                directory,
+                side,
+                ..
+            } if report.done > 0 && report.errors.is_empty() && !report.cancelled => {
+                Some((*side, path.clone(), directory.clone()))
+            }
+            _ => None,
+        };
+        let retry_rename = match &job.what {
+            What::Rename {
+                src,
+                dst,
+                side,
+                is_dir,
+            } if report.done == 0 && (!report.errors.is_empty() || report.cancelled) => Some((
+                *side,
+                src.clone(),
+                display_name(dst),
+                *is_dir,
+                src.parent().unwrap_or(src).to_path_buf(),
+            )),
+            _ => None,
+        };
         let mut text = job.done_label();
         let mut undo = None;
         match &job.what {
@@ -566,6 +624,34 @@ impl App {
             winops::clear_clipboard();
         }
         self.show_results(&report.results);
+        if let Some((side, path, parent)) = open_new_folder_for_rename
+            && should_open_inline_rename(
+                self.current(side).as_deref(),
+                &parent,
+                self.sides[side].rename.is_some(),
+            )
+        {
+            self.sides[side].rename = Some(Rename {
+                text: display_name(&path),
+                path,
+                focus: true,
+                is_dir: true,
+            });
+        }
+        if let Some((side, path, text, is_dir, parent)) = retry_rename
+            && should_open_inline_rename(
+                self.current(side).as_deref(),
+                &parent,
+                self.sides[side].rename.is_some(),
+            )
+        {
+            self.sides[side].rename = Some(Rename {
+                path,
+                text,
+                focus: true,
+                is_dir,
+            });
+        }
         if self.ops.quitting && !self.ops.busy() {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -703,49 +789,39 @@ impl App {
         self.start_transfer(kind, files, dest, false);
     }
 
-    /// Runs a small operation immediately on this thread and records it for undo.
-    fn run_now(&mut self, label: String, steps: Vec<Step>) -> Report {
-        let report = exec::execute(
-            steps,
-            &WinPlatform,
-            Options {
-                policy: Policy::Skip,
-                verify: false,
-            },
-            &Control::default(),
-            &mut QuietObserver,
-        );
-        self.ops.journal.record(label, &report);
-        if let Err(e) = self.ops.save_journal() {
-            self.notify(format!("Couldn't save the undo history: {e}"));
-        }
-        report
-    }
-
     pub(crate) fn new_folder(&mut self, s: usize) {
         let Some(dir) = self.current(s) else { return };
-        let plain = dir.join("New folder");
-        let path = if std::fs::symlink_metadata(&plain).is_err() {
-            plain
-        } else {
-            unique_path(&dir, "New folder", true, UniqueStyle::Numbered)
-        };
-        let name = display_name(&path);
-        let report = self.run_now(
-            format!("Created folder \"{name}\""),
-            vec![Step::MkDir(path.clone())],
+        let i = self.add_job(
+            What::NewFolder {
+                directory: dir.clone(),
+                path: None,
+                side: s,
+            },
+            Phase::Planning,
         );
-        if let Some(e) = report.errors.first() {
-            self.notify(e.message());
-            return;
-        }
-        self.pane_mut(s)
-            .refresh_selecting(std::slice::from_ref(&path));
-        self.sides[s].rename = Some(Rename {
-            path,
-            text: name,
-            focus: true,
-            is_dir: true,
+        let (id, control) = (self.ops.jobs[i].id, self.ops.jobs[i].control.clone());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            if control.is_cancelled() {
+                let _ = tx.send(Msg::Job(
+                    id,
+                    JobEvent::NewFolderReady(dir.join("New folder")),
+                ));
+                ctx.request_repaint();
+                return;
+            }
+            let plain = dir.join("New folder");
+            let path = if std::fs::symlink_metadata(&plain).is_err() {
+                plain
+            } else {
+                unique_path(&dir, "New folder", true, UniqueStyle::Numbered)
+            };
+            if tx
+                .send(Msg::Job(id, JobEvent::NewFolderReady(path)))
+                .is_ok()
+            {
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -791,26 +867,23 @@ impl App {
             return true;
         };
         let dst = parent.join(&new);
-        if !same_path(&dst, &r.path) && std::fs::symlink_metadata(&dst).is_ok() {
-            return keep(
-                self,
-                format!("There's already an item named \"{new}\" here."),
-                r,
-            );
+        if same_path(&dst, &r.path) {
+            return true;
         }
-        let report = self.run_now(
-            format!("Renamed \"{old}\" to \"{new}\""),
-            vec![Step::Move {
+        self.start_steps(
+            What::Rename {
                 src: r.path.clone(),
                 dst: dst.clone(),
+                side: s,
+                is_dir: r.is_dir,
+            },
+            vec![Step::Move {
+                src: r.path,
+                dst,
                 size: 0,
             }],
+            Policy::Skip,
         );
-        if let Some(e) = report.errors.first() {
-            let msg = e.message();
-            return keep(self, msg, r);
-        }
-        self.pane_mut(s).refresh_selecting(&[dst]);
         true
     }
 
@@ -870,5 +943,28 @@ impl App {
         if !self.ops.busy() {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+}
+
+fn should_open_inline_rename(current: Option<&Path>, parent: &Path, rename_open: bool) -> bool {
+    !rename_open && current.is_some_and(|current| same_path(current, parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_open_inline_rename;
+    use std::path::Path;
+
+    #[test]
+    fn inline_rename_only_opens_in_the_original_folder_when_no_edit_is_active() {
+        let parent = Path::new(r"C:\Users\me\Documents");
+        assert!(should_open_inline_rename(Some(parent), parent, false));
+        assert!(!should_open_inline_rename(
+            Some(Path::new(r"C:\Users\me\Downloads")),
+            parent,
+            false
+        ));
+        assert!(!should_open_inline_rename(Some(parent), parent, true));
+        assert!(!should_open_inline_rename(None, parent, false));
     }
 }

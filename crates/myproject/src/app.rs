@@ -367,6 +367,38 @@ impl App {
         });
     }
 
+    fn open_with_selected(&mut self, side: usize) {
+        let selected: Vec<_> = self.pane(side).selected_entries().collect();
+        let path = match selected.as_slice() {
+            [entry] if !entry.is_dir => entry.path.clone(),
+            [] => {
+                self.notify("Select one file to choose an application.");
+                return;
+            }
+            [_] => {
+                self.notify("Open with works with files, not folders.");
+                return;
+            }
+            _ => {
+                self.notify("Open with works with one file at a time.");
+                return;
+            }
+        };
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            if let Err(error) = win::shell_verb(&path, "openas") {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let _ = tx.send(Msg::Notice(format!(
+                    "Couldn't show Open with for \"{name}\": {error}"
+                )));
+                ctx.request_repaint();
+            }
+        });
+    }
+
     pub(crate) fn is_favorite(&self, path: Option<&Path>) -> bool {
         path.is_some_and(|p| self.favorites.iter().any(|f| f == p))
     }
@@ -482,6 +514,7 @@ impl App {
             Cmd::OpenStorage => self.open_storage(),
             Cmd::Search => self.open_search(),
             Cmd::QuickLook => self.open_quick_look(),
+            Cmd::OpenWith => self.open_with_selected(s),
             Cmd::BrowseArchive => {
                 let path = self
                     .pane(s)
