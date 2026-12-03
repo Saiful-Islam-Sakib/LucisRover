@@ -101,6 +101,19 @@ Work items (session todo ids in brackets), roughly in order:
 
 Progress notes for each item are appended below as they land.
 
+- **v2-design, v2-settings, v2-grid-views, v2-group-by, v2-details-pane (first pass) — landed.**
+  New layout modules: `theme.rs` (palettes, density, painters, vector folder/page icons), `topbar.rs`
+  (tab strip, nav row, breadcrumbs, filter box), `side.rs` (command strip, title, status bar),
+  `filelist.rs` (Details + Small/Medium/Large icon views, sortable/resizable columns, group headers,
+  checkboxes, single-click mode, folder tips), `sidebar.rs` (MDL2 icons, collapsible sections,
+  capacity bars, Settings button), `details.rs` (right pane: preview + metadata, loaded off-thread),
+  `settings_ui.rs` (Settings window: Appearance / Files and folders / Views and sorting / Behavior /
+  Startup; every change applies live and is saved to `settings.json`), `tips.rs` (folder tips).
+  Per-folder views (sort, group, layout) are remembered (LRU 500) in the session. "Confirm before
+  deleting" shows a Recycle Bin confirmation. Screenshots verified: light/dark, compact/comfortable,
+  icons view, dual pane + filter, settings window.
+  Still open in this area: `Startup::ThisPc` currently opens Home (This PC page is v2-thispc).
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

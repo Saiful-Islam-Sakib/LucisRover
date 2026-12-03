@@ -17,6 +17,10 @@ pub struct Entry {
     pub hidden: bool,
     pub system: bool,
     pub readonly: bool,
+    /// NTFS-encrypted (EFS).
+    pub encrypted: bool,
+    /// NTFS-compressed.
+    pub compressed: bool,
     /// `None` for folders.
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
@@ -28,7 +32,13 @@ impl Entry {
         let md = de.metadata()?;
         let name = de.file_name();
         let is_link = md.file_type().is_symlink();
-        let (is_dir, hidden, system) = attributes(&md, &name);
+        let Attributes {
+            is_dir,
+            hidden,
+            system,
+            encrypted,
+            compressed,
+        } = attributes(&md, &name);
         let display_name = name.to_string_lossy().into_owned();
         let extension = if is_dir {
             String::new()
@@ -48,6 +58,8 @@ impl Entry {
             hidden,
             system,
             readonly: md.permissions().readonly(),
+            encrypted,
+            compressed,
             size: (!is_dir).then_some(md.len()),
             modified: md.modified().ok(),
             name,
@@ -64,18 +76,39 @@ impl Entry {
     }
 }
 
+struct Attributes {
+    is_dir: bool,
+    hidden: bool,
+    system: bool,
+    encrypted: bool,
+    compressed: bool,
+}
+
 #[cfg(windows)]
-fn attributes(md: &fs::Metadata, _name: &std::ffi::OsStr) -> (bool, bool, bool) {
+fn attributes(md: &fs::Metadata, _name: &std::ffi::OsStr) -> Attributes {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN: u32 = 0x2;
     const SYSTEM: u32 = 0x4;
     const DIRECTORY: u32 = 0x10;
+    const COMPRESSED: u32 = 0x800;
+    const ENCRYPTED: u32 = 0x4000;
     let a = md.file_attributes();
-    (a & DIRECTORY != 0, a & HIDDEN != 0, a & SYSTEM != 0)
+    Attributes {
+        is_dir: a & DIRECTORY != 0,
+        hidden: a & HIDDEN != 0,
+        system: a & SYSTEM != 0,
+        encrypted: a & ENCRYPTED != 0,
+        compressed: a & COMPRESSED != 0,
+    }
 }
 
 #[cfg(not(windows))]
-fn attributes(md: &fs::Metadata, name: &std::ffi::OsStr) -> (bool, bool, bool) {
-    let hidden = name.as_encoded_bytes().first() == Some(&b'.');
-    (md.is_dir(), hidden, false)
+fn attributes(md: &fs::Metadata, name: &std::ffi::OsStr) -> Attributes {
+    Attributes {
+        is_dir: md.is_dir(),
+        hidden: name.as_encoded_bytes().first() == Some(&b'.'),
+        system: false,
+        encrypted: false,
+        compressed: false,
+    }
 }

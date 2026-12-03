@@ -1,6 +1,7 @@
 //! Font setup. Loading every system font (eframe's `system_fonts`) costs a lot of memory, so the
-//! base set is egui's bundled fonts plus Segoe UI / Segoe UI Symbol, and script-specific fallbacks
-//! (CJK, Hangul, Indic, Thai…) are loaded only once a name actually needs them.
+//! base set is Segoe UI (the Windows UI font) with egui's bundled fonts and Segoe UI Symbol as
+//! fallbacks, Segoe UI Semibold for emphasis, and Segoe MDL2 Assets for icons. Script-specific
+//! fallbacks (CJK, Hangul, Indic, Thai…) are loaded only once a name actually needs them.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -9,6 +10,16 @@ use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 struct Fallback {
     file: &'static str,
     ranges: &'static [(u32, u32)],
+}
+
+/// Font family for Segoe MDL2 Assets icon glyphs.
+pub fn icons() -> FontFamily {
+    FontFamily::Name("icons".into())
+}
+
+/// Segoe UI Semibold, for titles and emphasized labels.
+pub fn semibold() -> FontFamily {
+    FontFamily::Name("semibold".into())
 }
 
 const FALLBACKS: &[Fallback] = &[
@@ -53,23 +64,55 @@ fn font_path(file: &str) -> PathBuf {
 impl Fonts {
     pub fn install(ctx: &egui::Context) -> Self {
         let mut defs = FontDefinitions::default();
-        // After egui's primary font, before its emoji fonts: Windows' own glyphs look native.
-        for (pos, (name, file)) in [
-            ("segoe-ui", "segoeui.ttf"),
-            ("segoe-symbol", "seguisym.ttf"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if let Ok(bytes) = std::fs::read(font_path(file)) {
+        let mut load = |name: &str, file: &str| match std::fs::read(font_path(file)) {
+            Ok(bytes) => {
                 defs.font_data
                     .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
-                for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                    let list = defs.families.entry(family).or_default();
-                    list.insert((pos + 1).min(list.len()), name.into());
+                true
+            }
+            Err(_) => false,
+        };
+        let ui = load("segoe-ui", "segoeui.ttf");
+        let symbol = load("segoe-symbol", "seguisym.ttf");
+        let semi = load("segoe-semibold", "seguisb.ttf");
+        let mdl2 = load("segoe-mdl2", "segmdl2.ttf");
+        let base = defs
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        let prop = defs.families.entry(FontFamily::Proportional).or_default();
+        if ui {
+            prop.insert(0, "segoe-ui".into());
+        }
+        if symbol {
+            prop.insert(prop.len().min(2), "segoe-symbol".into());
+        }
+        let prop = prop.clone();
+        if symbol || ui {
+            let mono = defs.families.entry(FontFamily::Monospace).or_default();
+            for name in ["segoe-ui", "segoe-symbol"] {
+                if prop.iter().any(|p| p == name) {
+                    mono.push(name.into());
                 }
             }
         }
+        let mut semi_list = if semi {
+            vec!["segoe-semibold".to_owned()]
+        } else {
+            Vec::new()
+        };
+        semi_list.extend(prop.iter().cloned());
+        defs.families.insert(semibold(), semi_list);
+        // Icon glyphs live in the private-use area; text fallbacks keep labels readable if the
+        // icon font is missing (Windows 7/8 without MDL2).
+        let mut icon_list = if mdl2 {
+            vec!["segoe-mdl2".to_owned()]
+        } else {
+            Vec::new()
+        };
+        icon_list.extend(base);
+        defs.families.insert(icons(), icon_list);
         ctx.set_fonts(defs.clone());
         Self { defs, tried: 0 }
     }
@@ -94,7 +137,8 @@ impl Fonts {
                         self.defs
                             .font_data
                             .insert(fb.file.into(), Arc::new(FontData::from_owned(bytes)));
-                        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                        for family in [FontFamily::Proportional, FontFamily::Monospace, semibold()]
+                        {
                             self.defs
                                 .families
                                 .entry(family)

@@ -1,459 +1,435 @@
-//! Rendering of one side (pane): tab bar, toolbar with address bar, file table, status line.
+//! Rendering of one side (pane) in the approved design: command strip, folder title, the file
+//! list (see `filelist.rs`), optional details pane, and the status bar.
 
 use std::time::SystemTime;
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Label, Layout, Panel, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui,
+    self, Align, Button, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, RichText, Sense,
+    Stroke, Ui, UiBuilder, Vec2,
 };
-use egui_extras::{Column, TableBuilder};
 use myproject_core::{
-    error::FsErrorKind,
-    format::format_size,
-    pane::LoadState,
-    path::{breadcrumbs, display_path, resolve_input},
-    sort::SortKey,
+    error::FsErrorKind, format::format_size, pane::LoadState, path::display_path,
 };
 
 use crate::{
-    app::{App, NOTICE_TIME, ROW_HEIGHT},
+    app::{App, NOTICE_TIME},
     commands::{Cmd, shortcut_text},
+    filelist::{group_menu, sort_menu, view_menu},
+    fonts,
+    settings::ViewMode,
+    theme::{self, Theme, glyph},
 };
 
-const MAX_TAB_TITLE: usize = 28;
+const COMMANDS_H: f32 = 49.0;
+const TITLE_H: f32 = 54.0;
+const STATUS_H: f32 = 32.0;
+pub(crate) const DETAILS_W: f32 = 256.0;
 
-/// Drag-and-drop payload for moving tabs.
-#[derive(Clone, Copy)]
-struct TabDrag {
-    side: usize,
-    index: usize,
-}
-
-enum TabAction {
-    Activate(usize),
-    Close(usize),
-    CloseOthers(usize),
-    Duplicate(usize),
-    ToOtherSide(usize),
-    Move(TabDrag, usize),
-    New,
-}
-
-enum RowAction {
-    Click { pos: usize, ctrl: bool, shift: bool },
-    Activate(usize),
-    Secondary(usize),
-    NewTab(usize),
-}
-
-fn short(title: String) -> String {
-    if title.chars().count() > MAX_TAB_TITLE {
-        let cut: String = title.chars().take(MAX_TAB_TITLE - 1).collect();
-        format!("{cut}…")
-    } else {
-        title
-    }
+enum StripAction {
+    Cmd(Cmd),
+    Sort(myproject_core::sort::SortSpec),
+    Group(myproject_core::group::GroupBy),
+    View(ViewMode),
 }
 
 impl App {
     pub(crate) fn side(&mut self, ui: &mut Ui, s: usize) {
-        self.sides[s].rect = ui.max_rect();
-        Panel::top(("tabs", s)).show(ui, |ui| self.tab_bar(ui, s));
-        Panel::top(("toolbar", s)).show(ui, |ui| self.toolbar(ui, s));
-        Panel::bottom(("status", s)).show(ui, |ui| self.status_bar(ui, s));
-        CentralPanel::default().show(ui, |ui| self.content(ui, s));
+        let t = Theme::get(ui.ctx());
+        let full = ui.max_rect();
+        self.sides[s].rect = full;
+        let painter = ui.painter();
+        painter.rect_filled(full, 0, t.surface);
+
+        let commands = Rect::from_min_size(full.min, Vec2::new(full.width(), COMMANDS_H));
+        let status =
+            Rect::from_x_y_ranges(full.x_range(), full.bottom() - STATUS_H..=full.bottom());
+        let mut main = Rect::from_x_y_ranges(full.x_range(), commands.bottom()..=status.top());
+        painter.hline(
+            commands.x_range(),
+            commands.bottom() - 0.5,
+            Stroke::new(1.0, t.line),
+        );
+        painter.hline(
+            status.x_range(),
+            status.top() + 0.5,
+            Stroke::new(1.0, t.line),
+        );
         if self.split && self.active == s {
-            let r = self.sides[s].rect;
-            ui.painter().hline(
-                r.x_range(),
-                r.top() + 1.0,
-                Stroke::new(2.0, ui.visuals().selection.bg_fill),
-            );
+            painter.hline(full.x_range(), full.top() + 1.0, Stroke::new(2.0, t.accent));
         }
+
+        let details = self.settings.details_pane && main.width() > DETAILS_W + 300.0;
+        if details {
+            let pane_rect =
+                Rect::from_x_y_ranges(main.right() - DETAILS_W..=main.right(), main.y_range());
+            main.max.x = pane_rect.left();
+            ui.painter().vline(
+                pane_rect.left() + 0.5,
+                pane_rect.y_range(),
+                Stroke::new(1.0, t.line),
+            );
+            let mut c = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(pane_rect)
+                    .id_salt(("details-pane", s)),
+            );
+            c.set_clip_rect(pane_rect.intersect(ui.clip_rect()));
+            self.details_pane(&mut c, s);
+        }
+
+        let mut c = ui.new_child(
+            UiBuilder::new()
+                .max_rect(commands.shrink2(Vec2::new(17.0, 0.0)))
+                .id_salt(("commands", s)),
+        );
+        c.set_clip_rect(commands.intersect(ui.clip_rect()));
+        self.command_strip(&mut c, s, &t);
+
+        let title = Rect::from_min_size(main.min, Vec2::new(main.width(), TITLE_H));
+        self.title_row(ui, s, title, &t);
+
+        let list = Rect::from_x_y_ranges(main.x_range(), title.bottom()..=main.bottom());
+        let mut c = ui.new_child(UiBuilder::new().max_rect(list).id_salt(("content", s)));
+        c.set_clip_rect(list.intersect(ui.clip_rect()));
+        self.content(&mut c, s, &t);
+
+        let mut c = ui.new_child(
+            UiBuilder::new()
+                .max_rect(status.shrink2(Vec2::new(22.0, 0.0)))
+                .id_salt(("status", s))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        c.set_clip_rect(status.intersect(ui.clip_rect()));
+        self.status_bar(&mut c, s, &t);
+        ui.allocate_rect(full, Sense::hover());
     }
 
-    // ---- tabs ---------------------------------------------------------------
+    // ---- command strip ----------------------------------------------------------------
 
-    fn tab_bar(&mut self, ui: &mut Ui, s: usize) {
+    fn command_strip(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
+        let narrow = ui.max_rect().width() < 640.0;
+        let has_dir = self.current(s).is_some();
+        let has_sel = self.pane(s).selection_summary().0 > 0;
+        let ctx = ui.ctx().clone();
+        let tip = |label: &str, cmd: Cmd| {
+            let sc = shortcut_text(&ctx, cmd);
+            if sc.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} ({sc})")
+            }
+        };
         let mut action = None;
-        let tabs = &self.sides[s].tabs;
-        let active = tabs.active_index();
-        let count = tabs.len();
-        let split = self.split;
-        ScrollArea::horizontal()
-            .id_salt(("tab-scroll", s))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, tab) in tabs.iter().enumerate() {
-                        let loading = matches!(tab.pane.state(), LoadState::Loading);
-                        let title = short(tab.title());
-                        let label = if loading {
-                            format!("⟳ {title}")
-                        } else {
-                            title
-                        };
-                        let resp = ui
-                            .add(
-                                Button::selectable(i == active, label)
-                                    .sense(Sense::click_and_drag()),
-                            )
-                            .on_hover_text(tab.path().map(display_path).unwrap_or_default());
-                        resp.dnd_set_drag_payload(TabDrag { side: s, index: i });
-                        if resp.dnd_hover_payload::<TabDrag>().is_some() {
-                            let r = resp.rect;
-                            ui.painter().vline(
-                                r.left() - 2.0,
-                                r.y_range(),
-                                Stroke::new(2.0, ui.visuals().selection.bg_fill),
-                            );
-                        }
-                        if let Some(from) = resp.dnd_release_payload::<TabDrag>() {
-                            action = Some(TabAction::Move(*from, i));
-                        } else if resp.middle_clicked() {
-                            action = Some(TabAction::Close(i));
-                        } else if resp.clicked() {
-                            action = Some(TabAction::Activate(i));
-                        }
-                        resp.context_menu(|ui| {
-                            if ui.button("Duplicate tab").clicked() {
-                                action = Some(TabAction::Duplicate(i));
-                            }
-                            let other = if split {
-                                "Move to other pane"
-                            } else {
-                                "Move to new right pane"
-                            };
-                            if ui.button(other).clicked() {
-                                action = Some(TabAction::ToOtherSide(i));
-                            }
-                            ui.separator();
-                            if ui
-                                .add_enabled(count > 1 || split, Button::new("Close tab"))
-                                .clicked()
-                            {
-                                action = Some(TabAction::Close(i));
-                            }
-                            if ui
-                                .add_enabled(count > 1, Button::new("Close other tabs"))
-                                .clicked()
-                            {
-                                action = Some(TabAction::CloseOthers(i));
-                            }
-                        });
-                        if i == active
-                            && (count > 1 || split)
-                            && ui
-                                .small_button("×")
-                                .on_hover_text(format!(
-                                    "Close tab ({})",
-                                    shortcut_text(ui.ctx(), Cmd::CloseTab)
-                                ))
-                                .clicked()
+        let sort = self.pane(s).sort();
+        let group = self.pane(s).group_by();
+        let view = self.sides[s].tabs.active().view;
+        let mut layout = Layout::left_to_right(Align::Center);
+        layout.main_wrap = false;
+        ui.with_layout(layout, |ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let label = |l: &'static str| if narrow { "" } else { l };
+            if theme::command_button(
+                ui,
+                Some(glyph::NEW_FOLDER),
+                label("New folder"),
+                false,
+                false,
+                has_dir,
+            )
+            .on_hover_text(tip("New folder", Cmd::NewFolder))
+            .clicked()
+            {
+                action = Some(StripAction::Cmd(Cmd::NewFolder));
+            }
+            theme::vsep(ui);
+            for (g, name, cmd, enabled) in [
+                (glyph::CUT, "Cut", Cmd::CutItems, has_sel),
+                (glyph::COPY, "Copy", Cmd::CopyItems, has_sel),
+                (glyph::PASTE, "Paste", Cmd::Paste, has_dir),
+                (glyph::RENAME, "Rename", Cmd::Rename, has_sel),
+                (glyph::DELETE, "Delete", Cmd::Trash, has_sel),
+            ] {
+                if theme::icon_button(ui, g, enabled)
+                    .on_hover_text(tip(name, cmd))
+                    .clicked()
+                {
+                    action = Some(StripAction::Cmd(cmd));
+                }
+            }
+            theme::vsep(ui);
+            if theme::command_button(
+                ui,
+                Some(glyph::TERMINAL),
+                label("Terminal"),
+                false,
+                false,
+                has_dir,
+            )
+            .on_hover_text(tip("Open terminal here", Cmd::Terminal))
+            .clicked()
+            {
+                action = Some(StripAction::Cmd(Cmd::Terminal));
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let more = theme::icon_button(ui, glyph::MORE, true).on_hover_text("More");
+                Popup::menu(&more).show(|ui| {
+                    ui.set_min_width(230.0);
+                    for (l, cmd) in [
+                        ("Select all", Cmd::SelectAll),
+                        ("Copy path", Cmd::CopyPath),
+                        ("Undo", Cmd::Undo),
+                    ] {
+                        if ui
+                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .clicked()
                         {
-                            action = Some(TabAction::Close(i));
+                            action = Some(StripAction::Cmd(cmd));
                         }
                     }
-                    let plus = ui
-                        .add(Button::new("+").sense(Sense::click_and_drag()))
-                        .on_hover_text(format!(
-                            "New tab ({}). Drop a tab here to move it to the end",
-                            shortcut_text(ui.ctx(), Cmd::NewTab)
-                        ));
-                    if let Some(from) = plus.dnd_release_payload::<TabDrag>() {
-                        action = Some(TabAction::Move(*from, usize::MAX));
-                    } else if plus.clicked() {
-                        action = Some(TabAction::New);
+                    ui.separator();
+                    for (l, cmd) in [
+                        ("Search subfolders…", Cmd::Search),
+                        ("Go to folder…", Cmd::GoTo),
+                        ("Command palette", Cmd::CommandPalette),
+                        ("Storage and drives", Cmd::OpenStorage),
+                    ] {
+                        if ui
+                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(cmd));
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .add(
+                            Button::new("Settings")
+                                .shortcut_text(shortcut_text(ui.ctx(), Cmd::OpenSettings)),
+                        )
+                        .clicked()
+                    {
+                        action = Some(StripAction::Cmd(Cmd::OpenSettings));
                     }
                 });
+                let details_on = self.settings.details_pane;
+                if theme::command_button(
+                    ui,
+                    Some(glyph::PANE),
+                    label("Details"),
+                    false,
+                    details_on,
+                    true,
+                )
+                .on_hover_text(tip("Details pane", Cmd::ToggleDetailsPane))
+                .clicked()
+                {
+                    action = Some(StripAction::Cmd(Cmd::ToggleDetailsPane));
+                }
+                let view_glyph = if view == ViewMode::Details {
+                    glyph::LIST
+                } else {
+                    glyph::GRID
+                };
+                let vb =
+                    theme::command_button(ui, Some(view_glyph), label("View"), true, false, true)
+                        .on_hover_text("View options");
+                let mut view_out = None;
+                let mut toggles = Vec::new();
+                Popup::menu(&vb)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(220.0);
+                        view_menu(ui, view, &mut view_out);
+                        ui.separator();
+                        let st = &self.settings;
+                        for (label, on, cmd) in [
+                            ("Hidden items", st.show_hidden, Some(Cmd::ToggleHidden)),
+                            ("File name extensions", !st.hide_extensions, None),
+                            ("Item check boxes", st.checkboxes, None),
+                            (
+                                "Details pane",
+                                st.details_pane,
+                                Some(Cmd::ToggleDetailsPane),
+                            ),
+                            ("Dual pane", self.split, Some(Cmd::ToggleSplit)),
+                        ] {
+                            let mut v = on;
+                            if ui.checkbox(&mut v, label).clicked() {
+                                toggles.push((label, cmd));
+                            }
+                        }
+                    });
+                if let Some(v) = view_out {
+                    action = Some(StripAction::View(v));
+                }
+                for (label, cmd) in toggles {
+                    match (label, cmd) {
+                        (_, Some(c)) => action = Some(StripAction::Cmd(c)),
+                        ("File name extensions", None) => {
+                            self.settings.hide_extensions = !self.settings.hide_extensions
+                        }
+                        _ => self.settings.checkboxes = !self.settings.checkboxes,
+                    }
+                }
+                let sb =
+                    theme::command_button(ui, Some(glyph::SORT), label("Sort"), true, false, true)
+                        .on_hover_text("Sort and group");
+                let mut sort_out = None;
+                let mut group_out = None;
+                Popup::menu(&sb)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(200.0);
+                        sort_menu(ui, sort, &mut sort_out);
+                        ui.separator();
+                        ui.label(RichText::new("Group by").size(t.small()).color(t.muted));
+                        group_menu(ui, group, &mut group_out);
+                    });
+                if let Some(v) = sort_out {
+                    action = Some(StripAction::Sort(v));
+                }
+                if let Some(g) = group_out {
+                    action = Some(StripAction::Group(g));
+                }
             });
+        });
         let Some(action) = action else { return };
         self.active = s;
         match action {
-            TabAction::Activate(i) => self.sides[s].tabs.activate(i),
-            TabAction::Close(i) => self.close_tab(s, i),
-            TabAction::CloseOthers(i) => {
-                for j in (0..self.sides[s].tabs.len()).rev().filter(|&j| j != i) {
-                    self.close_tab(s, j);
-                }
-            }
-            TabAction::Duplicate(i) => {
-                self.sides[s].tabs.activate(i);
-                self.run(Cmd::NewTab);
-            }
-            TabAction::ToOtherSide(i) => {
-                self.split = true;
-                if self.sides[s].tabs.len() > 1 {
-                    let end = self.sides[1 - s].tabs.len();
-                    self.move_tab((s, i), (1 - s, end));
-                } else if let Some(p) = self.current(s) {
-                    self.open_tab(1 - s, p, true);
-                    self.active = 1 - s;
-                }
-            }
-            TabAction::Move(from, to) => {
-                let to = if to == usize::MAX {
-                    self.sides[s].tabs.len() - usize::from(from.side == s)
-                } else {
-                    to
-                };
-                // A side's only tab can't leave it; dropping it elsewhere copies the folder instead.
-                if from.side != s && self.sides[from.side].tabs.len() == 1 {
-                    if let Some(p) = self.current(from.side) {
-                        let tab = self.make_tab(p, false);
-                        self.sides[s].tabs.insert(to, tab, true);
-                    }
-                } else {
-                    self.move_tab((from.side, from.index), (s, to));
-                }
-            }
-            TabAction::New => self.run(Cmd::NewTab),
+            StripAction::Cmd(c) => self.run(c),
+            StripAction::Sort(v) => self.set_sort(s, v),
+            StripAction::Group(g) => self.set_group(s, g),
+            StripAction::View(v) => self.set_view(s, v),
         }
     }
 
-    // ---- toolbar ------------------------------------------------------------
+    // ---- title ----------------------------------------------------------------------
 
-    fn toolbar(&mut self, ui: &mut Ui, s: usize) {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            let pane = self.pane(s);
-            let h = pane.history();
-            let mut jump_back = None;
-            let mut jump_fwd = None;
-            let back = ui
-                .add_enabled(h.can_go_back(), Button::new("⬅"))
-                .on_hover_text("Back (Alt+←). Right-click for history");
-            back.context_menu(|ui| {
-                for (i, p) in h.back_entries().enumerate().take(20) {
-                    if ui.button(display_path(p)).clicked() {
-                        jump_back = Some(i + 1);
-                    }
-                }
-            });
-            let fwd = ui
-                .add_enabled(h.can_go_forward(), Button::new("➡"))
-                .on_hover_text("Forward (Alt+→). Right-click for history");
-            fwd.context_menu(|ui| {
-                for (i, p) in h.forward_entries().enumerate().take(20) {
-                    if ui.button(display_path(p)).clicked() {
-                        jump_fwd = Some(i + 1);
-                    }
-                }
-            });
-            let up = ui
-                .add_enabled(pane.can_go_up(), Button::new("⬆"))
-                .on_hover_text("Up (Alt+↑)");
-            let refresh = ui.button("⟳").on_hover_text("Refresh (F5)");
-            let cur = self.current(s);
-            let fav = self.is_favorite(cur.as_deref());
-            let star = ui
-                .add_enabled(cur.is_some(), Button::new(if fav { "★" } else { "☆" }))
-                .on_hover_text(format!(
-                    "{} Favorites ({})",
-                    if fav { "Unpin from" } else { "Pin to" },
-                    shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
-                ));
-            let term = ui
-                .add_enabled(cur.is_some(), Button::new(">_"))
-                .on_hover_text(format!(
-                    "Open terminal here ({})",
-                    shortcut_text(ui.ctx(), Cmd::Terminal)
-                ));
-            let new_folder = ui
-                .add_enabled(cur.is_some(), Button::new("+📁"))
-                .on_hover_text(format!(
-                    "New folder ({})",
-                    shortcut_text(ui.ctx(), Cmd::NewFolder)
-                ));
-            let pane = self.pane_mut(s);
-            if back.clicked() {
-                pane.back(1);
-            } else if let Some(n) = jump_back {
-                pane.back(n);
-            } else if fwd.clicked() {
-                pane.forward(1);
-            } else if let Some(n) = jump_fwd {
-                pane.forward(n);
-            } else if up.clicked() {
-                pane.up();
-            } else if refresh.clicked() {
-                pane.refresh();
-            }
-            if new_folder.clicked() {
-                self.active = s;
-                self.run(Cmd::NewFolder);
-            }
-            if star.clicked() || term.clicked() {
-                self.active = s;
-                self.run(if star.clicked() {
-                    Cmd::ToggleFavorite
-                } else {
-                    Cmd::Terminal
-                });
-            }
-
-            let filter_width = (ui.available_width() * 0.22).clamp(110.0, 220.0);
-            let address_width =
-                (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2.0)
-                    .max(100.0);
-            self.address_bar(ui, s, address_width);
-
-            let pane = self.pane(s);
-            let mut filter = pane.filter().to_owned();
-            // Esc in the filter box clears it. Checked before the TextEdit, which consumes Esc,
-            // using whether the box had focus last frame.
-            let esc =
-                self.sides[s].filter_had_focus && ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let resp = ui.add(
-                TextEdit::singleline(&mut filter)
-                    .id_salt(("filter", s))
-                    .hint_text("🔍 Filter (Ctrl+F)")
-                    .desired_width(filter_width),
-            );
-            if std::mem::take(&mut self.sides[s].focus_filter) {
-                resp.request_focus();
-            }
-            // `resp.has_focus()` is unreliable for TextEdit in egui 0.38; ask memory directly.
-            self.sides[s].filter_had_focus = ui.memory(|m| m.has_focus(resp.id));
-            if esc {
-                filter.clear();
-                resp.surrender_focus();
-            }
-            let pane = self.pane_mut(s);
-            if resp.lost_focus()
-                && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                && pane.cursor_pos().is_none()
-                && !pane.is_empty()
-            {
-                pane.cursor_to(0, false, false);
-            }
-            pane.set_filter(filter);
-        });
-        ui.add_space(2.0);
-    }
-
-    fn address_bar(&mut self, ui: &mut Ui, s: usize, width: f32) {
-        let height = ui.spacing().interact_size.y;
-        if let Some(text) = &mut self.sides[s].address {
-            let resp = ui.add(
-                TextEdit::singleline(text)
-                    .id_salt(("address", s))
-                    .desired_width(width),
-            );
-            if std::mem::take(&mut self.sides[s].focus_address) {
-                resp.request_focus();
-            }
-            if resp.lost_focus() {
-                let text = self.sides[s].address.take().unwrap_or_default();
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    match resolve_input(&text, self.current(s).as_deref()) {
-                        Ok(p) => self.navigate(s, p),
-                        Err(e) => self.notify(e),
-                    }
-                }
-            }
-            return;
-        }
-        let crumbs = self.current(s).map(|p| breadcrumbs(&p)).unwrap_or_default();
-        let mut target = None;
-        let mut new_tab = None;
-        let (rect, bg) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
+    fn title_row(&self, ui: &mut Ui, s: usize, rect: Rect, t: &Theme) {
+        let tab = self.sides[s].tabs.active();
+        let pane = &tab.pane;
+        let dim = self.split && self.active != s;
+        let base = rect.top() + 20.0;
+        let title = theme::galley(
+            ui,
+            &tab.title(),
+            FontId::new(20.0, fonts::semibold()),
+            if dim { t.muted } else { t.text },
+            (rect.width() - 50.0 - 200.0).max(80.0),
+        );
+        let x = rect.left() + 25.0;
+        let tw = title.size().x;
+        let th = title.size().y;
+        ui.painter().galley(Pos2::new(x, base), title, t.text);
+        let n = pane.len();
+        let count = if n == 1 {
+            "1 item".to_owned()
+        } else {
+            format!("{n} items")
+        };
+        let small = theme::galley(
+            ui,
+            &count,
+            FontId::proportional(t.small() + 1.0),
+            t.muted,
+            160.0,
+        );
+        let sy = base + th - small.size().y - 3.0;
         ui.painter()
-            .rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        child.set_clip_rect(rect);
-        // Laid out right-to-left so the deepest folders stay visible when the path is long.
-        for (i, (label, path)) in crumbs.iter().enumerate().rev() {
-            let r = child
-                .add(Button::new(label).frame(false))
-                .on_hover_text(display_path(path));
-            if r.middle_clicked() {
-                new_tab = Some(path.clone());
-            } else if r.clicked() {
-                target = Some(path.clone());
-            }
-            if i > 0 {
-                child.label(RichText::new("›").weak());
-            }
-        }
-        let edit = bg.clicked();
-        bg.on_hover_text(
-            "Click to type a path (Ctrl+L). Middle-click a folder to open it in a new tab",
-        );
-        if let Some(t) = target {
-            self.navigate(s, t);
-        } else if let Some(t) = new_tab {
-            self.open_tab(s, t, false);
-        } else if edit {
-            self.begin_address_edit(s);
+            .galley(Pos2::new(x + tw + 10.0, sy), small, t.muted);
+        if rect.width() > 560.0 {
+            let hint = if !pane.filter().is_empty() {
+                format!("Filtered by \"{}\" — Esc clears", pane.filter())
+            } else if pane.group_by() != myproject_core::group::GroupBy::None {
+                "Click a group heading to select it".to_owned()
+            } else {
+                "Type to jump to a name".to_owned()
+            };
+            let g = theme::galley(ui, &hint, FontId::proportional(t.small()), t.faint, 260.0);
+            let hx = rect.right() - 25.0 - g.size().x;
+            ui.painter().galley(Pos2::new(hx, sy + 1.0), g, t.faint);
         }
     }
 
-    // ---- status -------------------------------------------------------------
+    // ---- status -----------------------------------------------------------------------
 
-    fn status_bar(&mut self, ui: &mut Ui, s: usize) {
+    fn status_bar(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
         let show_notice = !self.split || self.active == s;
         let tab = self.sides[s].tabs.active();
         let pane = &tab.pane;
-        ui.horizontal(|ui| {
-            let (n, total) = (pane.len(), pane.total());
-            if pane.filter().is_empty() {
-                ui.label(if n == 1 {
-                    "1 item".to_owned()
-                } else {
-                    format!("{n} items")
-                });
-                if total > n {
-                    ui.label(
-                        RichText::new(format!("({} hidden — Ctrl+H to show)", total - n)).weak(),
-                    );
-                }
+        let text = |s: String| RichText::new(s).size(t.small()).color(t.muted);
+        let dot = |ui: &mut Ui| {
+            ui.label(RichText::new("·").size(t.small()).color(t.faint));
+        };
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (n, total) = (pane.len(), pane.total());
+        if pane.filter().is_empty() {
+            ui.label(text(if n == 1 {
+                "1 item".to_owned()
             } else {
-                ui.label(format!("{n} of {total} items match"));
+                format!("{n} items")
+            }));
+            if total > n {
+                dot(ui);
+                ui.label(text(format!("{} hidden — Ctrl+H shows them", total - n)));
             }
-            let (sel, bytes) = pane.selection_summary();
-            if sel > 0 {
-                ui.separator();
-                ui.label(if bytes > 0 {
+        } else {
+            ui.label(text(format!("{n} of {total} match")));
+        }
+        let (sel, bytes) = pane.selection_summary();
+        if sel > 0 {
+            dot(ui);
+            ui.label(
+                RichText::new(if bytes > 0 {
                     format!("{sel} selected, {}", format_size(bytes))
                 } else {
                     format!("{sel} selected")
-                });
+                })
+                .size(t.small())
+                .color(t.text),
+            );
+        }
+        match pane.state() {
+            LoadState::Loading => {
+                dot(ui);
+                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                ui.label(text(format!("Loading… {total}")));
             }
-            match pane.state() {
-                LoadState::Loading => {
-                    ui.separator();
-                    ui.spinner();
-                    ui.label(format!("Loading… {total}"));
+            LoadState::Ready { elapsed, skipped } => {
+                if *skipped > 0 {
+                    dot(ui);
+                    ui.label(
+                        RichText::new(format!("{skipped} items couldn't be read"))
+                            .size(t.small())
+                            .color(t.warn),
+                    );
                 }
-                LoadState::Ready { elapsed, skipped } => {
-                    ui.separator();
-                    ui.label(RichText::new(format!("Listed in {} ms", elapsed.as_millis())).weak());
-                    if *skipped > 0 {
+                if tab.watch.unavailable {
+                    dot(ui);
+                    ui.label(text("Auto-refresh unavailable here — press F5".to_owned()));
+                }
+                let ms = elapsed.as_millis();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if show_notice
+                        && let Some((note, at)) = &self.notice
+                        && at.elapsed() < NOTICE_TIME
+                    {
+                        ui.label(RichText::new(note).size(t.small()).color(t.warn))
+                            .on_hover_text(note);
+                        ui.ctx().request_repaint_after(NOTICE_TIME);
+                    } else {
                         ui.label(
-                            RichText::new(format!("⚠ {skipped} items couldn't be read"))
-                                .color(ui.visuals().warn_fg_color),
+                            RichText::new(format!("Listed in {ms} ms"))
+                                .size(t.small())
+                                .color(t.faint),
                         );
                     }
-                    if tab.watch.unavailable {
-                        ui.label(RichText::new("Auto-refresh unavailable here — press F5").weak());
-                    }
-                }
-                _ => {}
-            }
-            if show_notice
-                && let Some((text, at)) = &self.notice
-                && at.elapsed() < NOTICE_TIME
-            {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(text).color(ui.visuals().warn_fg_color));
                 });
-                ui.ctx().request_repaint_after(NOTICE_TIME);
             }
-        });
+            _ => {}
+        }
         if self
             .notice
             .as_ref()
@@ -463,20 +439,29 @@ impl App {
         }
     }
 
-    // ---- content ------------------------------------------------------------
+    // ---- content ----------------------------------------------------------------------
 
-    fn content(&mut self, ui: &mut Ui, s: usize) {
+    fn content(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
         if let LoadState::Failed(err) = self.pane(s).state() {
             let err = err.clone();
             let can_back = self.pane(s).history().can_go_back();
             let mut action = None;
             ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.25);
-                ui.label(RichText::new("⚠").size(40.0));
-                ui.label(RichText::new(err.summary()).heading());
-                ui.label(RichText::new(display_path(&err.path)).monospace());
-                ui.label(RichText::new(&err.detail).weak());
-                ui.add_space(8.0);
+                ui.add_space(ui.available_height() * 0.18);
+                ui.label(
+                    RichText::new(glyph::WARNING.to_string())
+                        .font(theme::icon_font(36.0))
+                        .color(t.warn),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(err.summary())
+                        .font(FontId::new(17.0, fonts::semibold()))
+                        .color(t.text),
+                );
+                ui.label(RichText::new(display_path(&err.path)).color(t.muted));
+                ui.label(RichText::new(&err.detail).size(t.small()).color(t.faint));
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
                     if ui.button("Retry").clicked() {
@@ -500,269 +485,63 @@ impl App {
         }
 
         let pane = self.pane(s);
-        let loading = matches!(pane.state(), LoadState::Loading);
         if pane.is_empty() {
+            let loading = matches!(pane.state(), LoadState::Loading);
             let filter = pane.filter().to_owned();
             let total = pane.total();
-            ui.centered_and_justified(|ui| {
-                if loading {
-                    ui.spinner();
-                } else if !filter.is_empty() {
-                    ui.label(RichText::new(format!("No items match \"{filter}\".")).weak());
-                } else if total > 0 {
-                    ui.label(
-                        RichText::new("Only hidden items here. Press Ctrl+H to show them.").weak(),
-                    );
-                } else {
-                    ui.label(RichText::new("This folder is empty.").weak());
+            let rect = ui.max_rect();
+            let bg = ui.interact(rect, ui.scope_id().with("empty-bg"), Sense::click());
+            let mut cmd = None;
+            bg.context_menu(|ui| {
+                for (label, c) in [
+                    ("Paste", Cmd::Paste),
+                    ("New folder", Cmd::NewFolder),
+                    ("Refresh", Cmd::Refresh),
+                ] {
+                    if ui
+                        .add(Button::new(label).shortcut_text(shortcut_text(ui.ctx(), c)))
+                        .clicked()
+                    {
+                        cmd = Some(c);
+                    }
                 }
             });
+            ui.vertical_centered(|ui| {
+                ui.add_space(rect.height() * 0.2);
+                if loading {
+                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
+                    return;
+                }
+                let (g, msg) = if !filter.is_empty() {
+                    (glyph::FILTER, format!("No items match \"{filter}\""))
+                } else if total > 0 {
+                    (
+                        glyph::INFO,
+                        "Only hidden items here — press Ctrl+H to show them".to_owned(),
+                    )
+                } else {
+                    (glyph::FOLDER, "This folder is empty".to_owned())
+                };
+                ui.label(
+                    RichText::new(g.to_string())
+                        .font(theme::icon_font(34.0))
+                        .color(t.faint),
+                );
+                ui.add_space(10.0);
+                ui.label(RichText::new(msg).color(t.muted));
+            });
+            if let Some(c) = cmd {
+                self.active = s;
+                self.run(c);
+            }
             return;
         }
         let id = self.sides[s].tabs.active().id;
-        ui.push_id(("table", id), |ui| self.table(ui, s));
-    }
-
-    fn table(&mut self, ui: &mut Ui, s: usize) {
-        let scroll_to = self.pane_mut(s).take_scroll_request();
-        // A rename whose item is no longer listed here (navigated away, deleted) is dropped.
-        if let Some(r) = &self.sides[s].rename
-            && self.pane(s).find(&r.path).is_none()
-            && !matches!(self.pane(s).state(), LoadState::Loading)
-        {
-            self.sides[s].rename = None;
-        }
-        let side = &mut self.sides[s];
-        let pane = &side.tabs.active().pane;
-        let rename = &mut side.rename;
-        let mut rename_result = None;
-        let sort = pane.sort();
-        let mut new_sort = None;
-        let mut action = None;
-        let mut menu = None;
-        let mut non_ascii = String::new();
-
-        // Fit Name so Date/Type/Size stay visible in narrow (split) panes.
-        let name_width = (ui.available_width() - 130.0 - 110.0 - 90.0 - 24.0).clamp(140.0, 420.0);
-        let mut tb = TableBuilder::new(ui)
-            .striped(true)
-            .sense(Sense::click())
-            .auto_shrink(false)
-            .cell_layout(Layout::left_to_right(Align::Center))
-            .column(
-                Column::initial(name_width)
-                    .at_least(120.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                Column::initial(130.0)
-                    .at_least(80.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(
-                Column::initial(110.0)
-                    .at_least(60.0)
-                    .clip(true)
-                    .resizable(true),
-            )
-            .column(Column::remainder().at_least(70.0));
-        if let Some(p) = scroll_to {
-            tb = tb.scroll_to_row(p, None);
-        }
-        tb.header(24.0, |mut h| {
-            for (label, key) in [
-                ("Name", SortKey::Name),
-                ("Date modified", SortKey::Modified),
-                ("Type", SortKey::Type),
-                ("Size", SortKey::Size),
-            ] {
-                h.col(|ui| {
-                    let arrow = match (sort.key == key, sort.ascending) {
-                        (true, true) => " ▲",
-                        (true, false) => " ▼",
-                        _ => "",
-                    };
-                    if ui
-                        .add(
-                            Button::new(RichText::new(format!("{label}{arrow}")).strong())
-                                .frame(false),
-                        )
-                        .clicked()
-                    {
-                        new_sort = Some(sort.toggled(key));
-                    }
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(ROW_HEIGHT, pane.len(), |mut row| {
-                let pos = row.index();
-                let e = pane.entry(pos);
-                if !e.display_name.is_ascii() {
-                    non_ascii.push_str(&e.display_name);
-                }
-                row.set_selected(pane.is_selected(pos));
-                let weak = e.hidden || e.system;
-                let style = |t: String| {
-                    if weak {
-                        RichText::new(t).weak()
-                    } else {
-                        RichText::new(t)
-                    }
-                };
-                row.col(|ui| {
-                    if let Some(r) = rename.as_mut().filter(|r| r.path == e.path) {
-                        rename_result =
-                            crate::ops_ui::rename_field(ui, r, egui::Id::unique(("rename", s)));
-                        return;
-                    }
-                    let icon = if e.is_dir { "📁" } else { "📄" };
-                    let link = if e.is_link { " ↗" } else { "" };
-                    let focus = if pane.cursor_pos() == Some(pos) {
-                        "▸"
-                    } else {
-                        " "
-                    };
-                    ui.add(
-                        Label::new(style(format!("{focus}{icon} {}{link}", e.display_name)))
-                            .truncate(),
-                    );
-                });
-                row.col(|ui| {
-                    ui.label(style(e.modified.map(format_time).unwrap_or_default()));
-                });
-                row.col(|ui| {
-                    ui.add(Label::new(style(e.type_label())).truncate());
-                });
-                row.col(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(8.0);
-                        ui.label(style(e.size.map(format_size).unwrap_or_default()));
-                    });
-                });
-                let r = row.response();
-                if r.double_clicked() {
-                    action = Some(RowAction::Activate(pos));
-                } else if r.middle_clicked() && e.is_dir {
-                    action = Some(RowAction::NewTab(pos));
-                } else if r.clicked() {
-                    let m = r.ctx.input(|i| i.modifiers);
-                    action = Some(RowAction::Click {
-                        pos,
-                        ctrl: m.command,
-                        shift: m.shift,
-                    });
-                } else if r.secondary_clicked() {
-                    action = Some(RowAction::Secondary(pos));
-                }
-                r.context_menu(|ui| {
-                    let ctx = ui.ctx().clone();
-                    let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
-                        let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
-                        ui.add(Button::new(label).shortcut_text(sc)).clicked()
-                    };
-                    if item(ui, "Open", None) {
-                        menu = Some(None);
-                    }
-                    if e.is_dir {
-                        if item(ui, "Open in new tab", Some(Cmd::OpenInNewTab)) {
-                            menu = Some(Some(Cmd::OpenInNewTab));
-                        }
-                        if item(ui, "Open in other pane", None) {
-                            menu = Some(Some(Cmd::ShowInOtherSide));
-                        }
-                    } else {
-                        if item(ui, "Open with...", Some(Cmd::OpenWith)) {
-                            menu = Some(Some(Cmd::OpenWith));
-                        }
-                        if crate::archive::is_supported(&e.path)
-                            && item(ui, "Browse ZIP archive", Some(Cmd::BrowseArchive))
-                        {
-                            menu = Some(Some(Cmd::BrowseArchive));
-                        }
-                    }
-                    ui.separator();
-                    for (label, cmd) in [
-                        ("Cut", Cmd::CutItems),
-                        ("Copy", Cmd::CopyItems),
-                        ("Paste", Cmd::Paste),
-                        ("Duplicate", Cmd::Duplicate),
-                        ("Rename", Cmd::Rename),
-                        ("Delete", Cmd::Trash),
-                        ("Delete permanently", Cmd::DeletePermanently),
-                    ] {
-                        if item(ui, label, Some(cmd)) {
-                            menu = Some(Some(cmd));
-                        }
-                    }
-                    ui.separator();
-                    if item(ui, "Copy to other pane", None) {
-                        menu = Some(Some(Cmd::CopyToOther));
-                    }
-                    if item(ui, "Move to other pane", None) {
-                        menu = Some(Some(Cmd::MoveToOther));
-                    }
-                    ui.separator();
-                    if item(ui, "Copy path", Some(Cmd::CopyPath)) {
-                        menu = Some(Some(Cmd::CopyPath));
-                    }
-                    if item(ui, "Copy name", None) {
-                        menu = Some(Some(Cmd::CopyName));
-                    }
-                    if item(ui, "Show in Windows Explorer", None) {
-                        menu = Some(Some(Cmd::Reveal));
-                    }
-                    if e.is_dir {
-                        ui.separator();
-                        if item(ui, "Pin to Favorites", None) {
-                            menu = Some(Some(Cmd::ToggleFavorite));
-                        }
-                    } else if crate::win::is_mountable_image(&e.path) {
-                        ui.separator();
-                        if item(ui, "Mount image", Some(Cmd::MountImage)) {
-                            menu = Some(Some(Cmd::MountImage));
-                        }
-                    }
-                });
-            });
-        });
-
-        match rename_result {
-            Some(crate::ops_ui::RenameResult::Commit) => {
-                self.commit_rename(s);
-            }
-            Some(crate::ops_ui::RenameResult::Cancel) => self.sides[s].rename = None,
-            None => {}
-        }
-        if !non_ascii.is_empty() {
-            self.fonts.ensure(&self.ctx, &non_ascii);
-        }
-        if let Some(sort) = new_sort {
-            self.pane_mut(s).set_sort(sort);
-        }
-        match action {
-            Some(RowAction::Click { pos, ctrl, shift }) => self.pane_mut(s).click(pos, ctrl, shift),
-            Some(RowAction::Activate(pos)) => {
-                self.pane_mut(s).click(pos, false, false);
-                self.activate(s);
-            }
-            Some(RowAction::Secondary(pos)) => self.pane_mut(s).ensure_selected(pos),
-            Some(RowAction::NewTab(pos)) => {
-                let p = self.pane(s).entry(pos).path.clone();
-                self.open_tab(s, p, false);
-            }
-            None => {}
-        }
-        if let Some(cmd) = menu {
-            self.active = s;
-            self.menu_command(s, cmd);
-        }
+        ui.push_id(("list", id), |ui| self.file_view(ui, s));
     }
 
     /// Context-menu commands act on the right-clicked selection rather than the current folder.
-    fn menu_command(&mut self, s: usize, cmd: Option<Cmd>) {
+    pub(crate) fn menu_command(&mut self, s: usize, cmd: Option<Cmd>) {
         let first_dir = self
             .pane(s)
             .selected_entries()
@@ -788,6 +567,7 @@ impl App {
     }
 }
 
+/// Absolute date and time, for dialogs that compare files precisely.
 pub(crate) fn format_time(t: SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(t)
         .format("%Y-%m-%d %H:%M")

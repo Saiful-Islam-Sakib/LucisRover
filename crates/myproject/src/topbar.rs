@@ -1,0 +1,548 @@
+//! The window's top area from the approved design: the tab strip (with the brand area over the
+//! sidebar) and the navigation row (history buttons, breadcrumb address box, filter box). Both
+//! show the active side, like Files' dual-pane mode.
+
+use eframe::egui::{
+    self, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, Vec2,
+};
+use myproject_core::{
+    pane::LoadState,
+    path::{breadcrumbs, display_path, resolve_input},
+};
+
+use crate::{
+    app::App,
+    commands::{Cmd, shortcut_text},
+    fonts,
+    theme::{self, Theme, glyph},
+};
+
+/// Drag-and-drop payload for moving tabs.
+#[derive(Clone, Copy)]
+struct TabDrag {
+    side: usize,
+    index: usize,
+}
+
+enum TabAction {
+    Activate(usize),
+    Close(usize),
+    CloseOthers(usize),
+    Duplicate(usize),
+    ToOtherSide(usize),
+    Move(TabDrag, usize),
+    New,
+}
+
+impl App {
+    // ---- tab strip ------------------------------------------------------------------
+
+    pub(crate) fn tab_strip(&mut self, ui: &mut Ui, sidebar_width: f32) {
+        let t = Theme::get(ui.ctx());
+        let s = self.active;
+        let full = ui.max_rect();
+        // Brand area over the sidebar.
+        let brand = Rect::from_x_y_ranges(
+            full.left() + 18.0..=full.left() + sidebar_width,
+            full.y_range(),
+        );
+        theme::paint_glyph(
+            ui,
+            Pos2::new(brand.left() + 8.0, brand.center().y),
+            glyph::FOLDER_FILL,
+            16.0,
+            t.accent,
+        );
+        theme::paint_text(
+            ui,
+            Rect::from_x_y_ranges(brand.left() + 25.0..=brand.right() - 8.0, brand.y_range()),
+            "myProject",
+            FontId::proportional(t.small() + 1.0),
+            t.muted,
+            false,
+        );
+
+        let mut action = None;
+        let tabs = &self.sides[s].tabs;
+        let active = tabs.active_index();
+        let count = tabs.len();
+        let split = self.split;
+        let area = Rect::from_x_y_ranges(brand.right() + 12.0..=full.right() - 8.0, full.y_range());
+        let add_w = 36.0;
+        let tab_w = ((area.width() - add_w) / count as f32 - 5.0).clamp(90.0, 220.0);
+        let mut x = area.left();
+        let tab_h = 36.0;
+        let mut child = ui.new_child(UiBuilder::new().max_rect(area));
+        child.set_clip_rect(area.intersect(ui.clip_rect()));
+        let ui = &mut child;
+        for (i, tab) in tabs.iter().enumerate() {
+            let rect =
+                Rect::from_min_size(Pos2::new(x, area.bottom() - tab_h), Vec2::new(tab_w, tab_h));
+            x += tab_w + 5.0;
+            let resp = ui.interact(
+                rect,
+                ui.scope_id().with(("tab", s, tab.id)),
+                Sense::click_and_drag(),
+            );
+            let is_active = i == active;
+            let radius = CornerRadius {
+                nw: 7,
+                ne: 7,
+                sw: 0,
+                se: 0,
+            };
+            if is_active {
+                ui.painter().rect_filled(rect, radius, t.surface);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(
+                    rect.shrink2(Vec2::new(0.0, 3.0))
+                        .translate(Vec2::new(0.0, -1.0)),
+                    6,
+                    t.hover,
+                );
+            }
+            let loading = matches!(tab.pane.state(), LoadState::Loading);
+            let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
+            if loading {
+                theme::paint_glyph(ui, icon_c, glyph::REFRESH, 13.0, t.muted);
+            } else {
+                theme::paint_glyph(ui, icon_c, glyph::FOLDER_FILL, 15.0, t.folder);
+            }
+            let show_close = (is_active || resp.hovered()) && (count > 1 || split);
+            let close_rect = Rect::from_center_size(
+                Pos2::new(rect.right() - 18.0, rect.center().y),
+                Vec2::splat(22.0),
+            );
+            let text_right = if show_close {
+                close_rect.left() - 4.0
+            } else {
+                rect.right() - 12.0
+            };
+            theme::paint_text(
+                ui,
+                Rect::from_x_y_ranges(rect.left() + 37.0..=text_right, rect.y_range()),
+                &tab.title(),
+                FontId::proportional(t.label() - 0.5),
+                if is_active { t.text } else { t.muted },
+                false,
+            );
+            let mut close_clicked = false;
+            if show_close {
+                let cr = ui.interact(
+                    close_rect,
+                    ui.scope_id().with(("tab-close", s, tab.id)),
+                    Sense::click(),
+                );
+                if cr.hovered() {
+                    ui.painter().rect_filled(close_rect, 4, t.pressed);
+                }
+                theme::paint_glyph(ui, close_rect.center(), glyph::CLOSE, 9.0, t.muted);
+                close_clicked = cr
+                    .on_hover_text(format!(
+                        "Close tab ({})",
+                        shortcut_text(ui.ctx(), Cmd::CloseTab)
+                    ))
+                    .clicked();
+            }
+            resp.dnd_set_drag_payload(TabDrag { side: s, index: i });
+            if resp.dnd_hover_payload::<TabDrag>().is_some() {
+                ui.painter().vline(
+                    rect.left() - 3.0,
+                    rect.y_range(),
+                    Stroke::new(2.0, t.accent),
+                );
+            }
+            if let Some(from) = resp.dnd_release_payload::<TabDrag>() {
+                action = Some(TabAction::Move(*from, i));
+            } else if close_clicked || resp.middle_clicked() {
+                action = Some(TabAction::Close(i));
+            } else if resp.clicked() {
+                action = Some(TabAction::Activate(i));
+            }
+            let resp = resp.on_hover_text(tab.path().map(display_path).unwrap_or_default());
+            resp.context_menu(|ui| {
+                if ui.button("Duplicate tab").clicked() {
+                    action = Some(TabAction::Duplicate(i));
+                }
+                let other = if split {
+                    "Move to other pane"
+                } else {
+                    "Move to new right pane"
+                };
+                if ui.button(other).clicked() {
+                    action = Some(TabAction::ToOtherSide(i));
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(count > 1 || split, egui::Button::new("Close tab"))
+                    .clicked()
+                {
+                    action = Some(TabAction::Close(i));
+                }
+                if ui
+                    .add_enabled(count > 1, egui::Button::new("Close other tabs"))
+                    .clicked()
+                {
+                    action = Some(TabAction::CloseOthers(i));
+                }
+            });
+        }
+        let plus_rect = Rect::from_center_size(
+            Pos2::new(x + 18.0, area.bottom() - tab_h / 2.0),
+            Vec2::new(30.0, 29.0),
+        );
+        let plus = ui.interact(
+            plus_rect,
+            ui.scope_id().with(("tab-plus", s)),
+            Sense::click(),
+        );
+        if plus.hovered() {
+            ui.painter().rect_filled(plus_rect, 5, t.hover);
+        }
+        theme::paint_glyph(ui, plus_rect.center(), glyph::ADD, 12.0, t.text);
+        if let Some(from) = plus.dnd_release_payload::<TabDrag>() {
+            action = Some(TabAction::Move(*from, usize::MAX));
+        } else if plus.clicked() {
+            action = Some(TabAction::New);
+        }
+        plus.on_hover_text(format!(
+            "New tab ({}). Drop a tab here to move it to the end",
+            shortcut_text(ui.ctx(), Cmd::NewTab)
+        ));
+
+        let Some(action) = action else { return };
+        match action {
+            TabAction::Activate(i) => self.sides[s].tabs.activate(i),
+            TabAction::Close(i) => self.close_tab(s, i),
+            TabAction::CloseOthers(i) => {
+                for j in (0..self.sides[s].tabs.len()).rev().filter(|&j| j != i) {
+                    self.close_tab(s, j);
+                }
+            }
+            TabAction::Duplicate(i) => {
+                self.sides[s].tabs.activate(i);
+                self.run(Cmd::NewTab);
+            }
+            TabAction::ToOtherSide(i) => {
+                self.split = true;
+                if self.sides[s].tabs.len() > 1 {
+                    let end = self.sides[1 - s].tabs.len();
+                    self.move_tab((s, i), (1 - s, end));
+                } else if let Some(p) = self.current(s) {
+                    self.open_tab(1 - s, p, true);
+                    self.active = 1 - s;
+                }
+            }
+            TabAction::Move(from, to) => {
+                let to = if to == usize::MAX {
+                    self.sides[s].tabs.len() - usize::from(from.side == s)
+                } else {
+                    to
+                };
+                self.move_tab((from.side, from.index), (s, to));
+            }
+            TabAction::New => self.run(Cmd::NewTab),
+        }
+    }
+
+    // ---- navigation row -------------------------------------------------------------
+
+    pub(crate) fn nav_row(&mut self, ui: &mut Ui) {
+        let t = Theme::get(ui.ctx());
+        let s = self.active;
+        let full = ui.max_rect();
+        let narrow = full.width() < 760.0;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let pane = self.pane(s);
+            let h = pane.history();
+            let mut jump_back = None;
+            let mut jump_fwd = None;
+            let back = theme::icon_button(ui, glyph::BACK, h.can_go_back())
+                .on_hover_text("Back (Alt+Left). Right-click for history");
+            back.context_menu(|ui| {
+                for (i, p) in h.back_entries().enumerate().take(20) {
+                    if ui.button(display_path(p)).clicked() {
+                        jump_back = Some(i + 1);
+                    }
+                }
+            });
+            let fwd = theme::icon_button(ui, glyph::FORWARD, h.can_go_forward())
+                .on_hover_text("Forward (Alt+Right). Right-click for history");
+            fwd.context_menu(|ui| {
+                for (i, p) in h.forward_entries().enumerate().take(20) {
+                    if ui.button(display_path(p)).clicked() {
+                        jump_fwd = Some(i + 1);
+                    }
+                }
+            });
+            let up = theme::icon_button(ui, glyph::UP, pane.can_go_up())
+                .on_hover_text("Up to parent folder (Alt+Up)");
+            let refresh =
+                theme::icon_button(ui, glyph::REFRESH, true).on_hover_text("Refresh (F5)");
+            let pane = self.pane_mut(s);
+            if back.clicked() {
+                pane.back(1);
+            } else if let Some(n) = jump_back {
+                pane.back(n);
+            } else if fwd.clicked() {
+                pane.forward(1);
+            } else if let Some(n) = jump_fwd {
+                pane.forward(n);
+            } else if up.clicked() {
+                pane.up();
+            } else if refresh.clicked() {
+                pane.refresh();
+            }
+            ui.add_space(12.0);
+            let search_w = if narrow { 150.0 } else { 244.0 };
+            let address_w = (ui.available_width() - search_w - 14.0).max(120.0);
+            self.address_box(ui, s, address_w, &t);
+            ui.add_space(14.0);
+            self.filter_box(ui, s, search_w, &t);
+        });
+    }
+
+    fn address_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
+        let (rect, bg) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+        let editing = self.sides[s].address.is_some();
+        let border = if editing { t.accent } else { t.line };
+        ui.painter().rect(
+            rect,
+            6,
+            t.surface,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        if let Some(text) = &mut self.sides[s].address {
+            let inner = rect.shrink2(Vec2::new(12.0, 0.0));
+            let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+            let resp = child.centered_and_justified(|ui| {
+                ui.add(
+                    TextEdit::singleline(text)
+                        .id_salt(("address", s))
+                        .frame(egui::Frame::NONE)
+                        .align(egui::Align2::LEFT_CENTER)
+                        .desired_width(inner.width()),
+                )
+            });
+            let resp = resp.inner;
+            if std::mem::take(&mut self.sides[s].focus_address) {
+                resp.request_focus();
+            }
+            if resp.lost_focus() {
+                let text = self.sides[s].address.take().unwrap_or_default();
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    match resolve_input(&text, self.current(s).as_deref()) {
+                        Ok(p) => self.navigate(s, p),
+                        Err(e) => self.notify(e),
+                    }
+                }
+            }
+            return;
+        }
+
+        let cur = self.current(s);
+        let fav = self.is_favorite(cur.as_deref());
+        // Pin star at the right edge, like a browser's bookmark star.
+        let star_rect = Rect::from_center_size(
+            Pos2::new(rect.right() - 19.0, rect.center().y),
+            Vec2::splat(26.0),
+        );
+        let star = ui.interact(
+            star_rect,
+            ui.scope_id().with(("pin-star", s)),
+            Sense::click(),
+        );
+        if star.hovered() {
+            ui.painter().rect_filled(star_rect, 4, t.hover);
+        }
+        theme::paint_glyph(
+            ui,
+            star_rect.center(),
+            if fav { glyph::STAR_FILLED } else { glyph::STAR },
+            13.0,
+            if fav { t.accent } else { t.faint },
+        );
+        let star_clicked = star
+            .on_hover_text(format!(
+                "{} sidebar ({})",
+                if fav { "Unpin from" } else { "Pin to" },
+                shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
+            ))
+            .clicked();
+
+        let crumbs = cur.as_deref().map(breadcrumbs).unwrap_or_default();
+        let font = FontId::proportional(t.font - 0.5);
+        let bold = FontId::new(t.font - 0.5, fonts::semibold());
+        let avail =
+            Rect::from_x_y_ranges(rect.left() + 34.0..=star_rect.left() - 6.0, rect.y_range());
+        theme::paint_glyph(
+            ui,
+            Pos2::new(rect.left() + 18.0, rect.center().y),
+            if crumbs.len() <= 1 {
+                glyph::DRIVE
+            } else {
+                glyph::FOLDER
+            },
+            14.0,
+            t.muted,
+        );
+        // Lay out from the deepest folder back, so long paths keep the current folder visible.
+        let sep_w = 22.0;
+        let mut items = Vec::new();
+        let mut used = 0.0;
+        let mut truncated = false;
+        for (i, (label, path)) in crumbs.iter().enumerate().rev() {
+            let last = i + 1 == crumbs.len();
+            let g = theme::galley(
+                ui,
+                label,
+                if last { bold.clone() } else { font.clone() },
+                t.text,
+                260.0,
+            );
+            let w = g.size().x + 10.0 + if i > 0 { sep_w } else { 0.0 };
+            if used + w > avail.width() && !items.is_empty() {
+                truncated = true;
+                break;
+            }
+            used += w;
+            items.push((i, g, path.clone()));
+        }
+        items.reverse();
+        let mut x = avail.left();
+        let mut target = None;
+        let mut new_tab = None;
+        if truncated {
+            theme::paint_text(
+                ui,
+                Rect::from_x_y_ranges(x..=x + 16.0, rect.y_range()),
+                "…",
+                font.clone(),
+                t.muted,
+                false,
+            );
+            x += 18.0;
+        }
+        let first_shown = items.first().map(|(i, ..)| *i).unwrap_or(0);
+        for (i, g, path) in items {
+            if i > 0 && (i > first_shown || truncated) {
+                theme::paint_glyph(
+                    ui,
+                    Pos2::new(x + sep_w / 2.0 - 4.0, rect.center().y + 1.0),
+                    glyph::CHEVRON_RIGHT,
+                    9.0,
+                    t.faint,
+                );
+                x += sep_w - 8.0;
+            }
+            let w = g.size().x + 10.0;
+            let r = Rect::from_x_y_ranges(x..=x + w, rect.top() + 4.0..=rect.bottom() - 4.0);
+            let resp = ui.interact(r, ui.scope_id().with(("crumb", s, i)), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(r, 4, t.hover);
+            }
+            let y = rect.center().y - g.size().y / 2.0;
+            ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
+            let resp = resp.on_hover_text(display_path(&path));
+            if resp.middle_clicked() {
+                new_tab = Some(path);
+            } else if resp.clicked() {
+                target = Some(path);
+            }
+            x += w + 8.0;
+        }
+        let edit = bg.clicked();
+        bg.on_hover_text(
+            "Click to type a path (Ctrl+L). Middle-click a folder to open it in a new tab",
+        );
+        if star_clicked {
+            self.active = s;
+            self.run(Cmd::ToggleFavorite);
+        } else if let Some(p) = target {
+            self.navigate(s, p);
+        } else if let Some(p) = new_tab {
+            self.open_tab(s, p, false);
+        } else if edit {
+            self.begin_address_edit(s);
+        }
+    }
+
+    fn filter_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
+        let focused = self.sides[s].filter_had_focus;
+        ui.painter().rect(
+            rect,
+            6,
+            t.surface,
+            Stroke::new(1.0, if focused { t.accent } else { t.line }),
+            StrokeKind::Inside,
+        );
+        theme::paint_glyph(
+            ui,
+            Pos2::new(rect.left() + 18.0, rect.center().y),
+            glyph::FILTER,
+            13.0,
+            t.muted,
+        );
+        // Deep search button on the right edge.
+        let deep = Rect::from_center_size(
+            Pos2::new(rect.right() - 18.0, rect.center().y),
+            Vec2::splat(26.0),
+        );
+        let deep_resp = ui.interact(deep, ui.scope_id().with(("deep-search", s)), Sense::click());
+        if deep_resp.hovered() {
+            ui.painter().rect_filled(deep, 4, t.hover);
+        }
+        theme::paint_glyph(ui, deep.center(), glyph::SEARCH, 13.0, t.muted);
+        let deep_clicked = deep_resp
+            .on_hover_text(format!(
+                "Search this folder and subfolders ({})",
+                shortcut_text(ui.ctx(), Cmd::Search)
+            ))
+            .clicked();
+
+        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=deep.left() - 4.0, rect.y_range());
+        let pane = self.pane(s);
+        let mut filter = pane.filter().to_owned();
+        // Esc in the filter box clears it. Checked before the TextEdit, which consumes Esc,
+        // using whether the box had focus last frame.
+        let esc = self.sides[s].filter_had_focus && ui.input(|i| i.key_pressed(Key::Escape));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
+        let resp = child
+            .centered_and_justified(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut filter)
+                        .id_salt(("filter", s))
+                        .frame(egui::Frame::NONE)
+                        .align(egui::Align2::LEFT_CENTER)
+                        .hint_text(format!("Filter ({})", shortcut_text(ui.ctx(), Cmd::Filter)))
+                        .desired_width(inner.width()),
+                )
+            })
+            .inner;
+        if std::mem::take(&mut self.sides[s].focus_filter) {
+            resp.request_focus();
+        }
+        // `resp.has_focus()` is unreliable for TextEdit in egui 0.38; ask memory directly.
+        self.sides[s].filter_had_focus = ui.memory(|m| m.has_focus(resp.id));
+        if esc {
+            filter.clear();
+            resp.surrender_focus();
+        }
+        let pane = self.pane_mut(s);
+        if resp.lost_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter))
+            && pane.cursor_pos().is_none()
+            && !pane.is_empty()
+        {
+            pane.cursor_to(0, false, false);
+        }
+        pane.set_filter(filter);
+        if deep_clicked {
+            self.run(Cmd::Search);
+        }
+    }
+}

@@ -8,7 +8,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wgpu"] }
 egui = { version = "0.38.0", default-features = false, features = ["monochrome_emoji_fonts"] }
-egui_extras = "0.38.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 myproject-core = { version = "0.1.0", path = "../myproject-core" }
 myproject-ops = { version = "0.1.0", path = "../myproject-ops" }

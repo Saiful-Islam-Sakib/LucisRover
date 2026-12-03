@@ -184,10 +184,14 @@ impl App {
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
         let r = Modal::new(Id::unique("delete-dialog")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            ui.heading(format!("Permanently delete {}?", items(&c.paths)));
-            if c.no_bin {
+            if c.recycle {
+                ui.heading(format!("Move {} to the Recycle Bin?", items(&c.paths)));
+                ui.label("You can restore them from the Recycle Bin or with Ctrl+Z.");
+            } else if c.no_bin {
+                ui.heading(format!("Permanently delete {}?", items(&c.paths)));
                 ui.label("This drive has no Recycle Bin, so this can't be undone.");
             } else {
+                ui.heading(format!("Permanently delete {}?", items(&c.paths)));
                 ui.label(if c.paths.len() == 1 {
                     "It won't go to the Recycle Bin, so this can't be undone."
                 } else {
@@ -197,10 +201,14 @@ impl App {
             list_paths(ui, &c.paths);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let del = ui.add(
-                    Button::new(RichText::new("Delete permanently").color(Color32::WHITE))
-                        .fill(Color32::from_rgb(170, 40, 40)),
-                );
+                let del = if c.recycle {
+                    ui.add(Button::new("Move to Recycle Bin"))
+                } else {
+                    ui.add(
+                        Button::new(RichText::new("Delete permanently").color(Color32::WHITE))
+                            .fill(Color32::from_rgb(170, 40, 40)),
+                    )
+                };
                 if del.clicked() || enter {
                     choice = Some(true);
                 }

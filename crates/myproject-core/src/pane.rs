@@ -8,9 +8,10 @@ use crate::{
     entry::Entry,
     error::FsError,
     filter,
+    group::{GroupBy, group_of},
     history::History,
     listing::{ListEvent, Lister, RequestId},
-    sort::{SortSpec, compare},
+    sort::{SortOptions, SortSpec, compare_with},
 };
 
 const NONE: usize = usize::MAX;
@@ -21,6 +22,23 @@ pub enum LoadState {
     Loading,
     Ready { elapsed: Duration, skipped: usize },
     Failed(FsError),
+}
+
+/// Preferences that decide which items a pane lists and in what order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ViewOptions {
+    pub show_hidden: bool,
+    /// Also list items that are both hidden and system ("protected operating system files").
+    pub show_protected: bool,
+    pub sort: SortOptions,
+}
+
+/// A run of consecutive view positions sharing a group header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRun {
+    pub start: usize,
+    pub len: usize,
+    pub label: String,
 }
 
 /// One folder view: location history, listing, filter/sort, and selection.
@@ -38,7 +56,9 @@ pub struct Pane {
     view_dirty: bool,
     last_rebuild: Option<Instant>,
     sort: SortSpec,
-    show_hidden: bool,
+    options: ViewOptions,
+    group_by: GroupBy,
+    groups: Vec<GroupRun>,
     filter: String,
     cursor: Option<usize>,
     anchor: Option<usize>,
@@ -63,7 +83,9 @@ impl Pane {
             view_dirty: false,
             last_rebuild: None,
             sort: SortSpec::default(),
-            show_hidden: false,
+            options: ViewOptions::default(),
+            group_by: GroupBy::None,
+            groups: Vec::new(),
             filter: String::new(),
             cursor: None,
             anchor: None,
@@ -243,15 +265,48 @@ impl Pane {
     fn rebuild_view(&mut self) {
         let filter = self.filter.to_lowercase();
         let entries = &self.entries;
+        let o = self.options;
         self.view = (0..entries.len())
             .filter(|&i| {
                 let e = &entries[i];
-                (self.show_hidden || !e.hidden) && filter::matches(&e.sort_name, &filter)
+                let protected = e.hidden && e.system;
+                let visible = if protected {
+                    o.show_protected
+                } else {
+                    o.show_hidden || !e.hidden
+                };
+                visible && filter::matches(&e.sort_name, &filter)
             })
             .collect();
-        let sort = self.sort;
-        self.view
-            .sort_unstable_by(|&a, &b| compare(&entries[a], &entries[b], sort));
+        let (sort, by) = (self.sort, self.group_by);
+        if by == GroupBy::None {
+            self.view
+                .sort_unstable_by(|&a, &b| compare_with(&entries[a], &entries[b], sort, o.sort));
+            self.groups.clear();
+        } else {
+            let today = chrono::Local::now().date_naive();
+            let mut keyed: Vec<_> = self
+                .view
+                .iter()
+                .map(|&i| (group_of(&entries[i], by, today), i))
+                .collect();
+            keyed.sort_unstable_by(|(ga, a), (gb, b)| {
+                ga.cmp(gb)
+                    .then_with(|| compare_with(&entries[*a], &entries[*b], sort, o.sort))
+            });
+            self.groups.clear();
+            for (pos, (g, _)) in keyed.iter().enumerate() {
+                match self.groups.last_mut() {
+                    Some(run) if run.label == g.label => run.len += 1,
+                    _ => self.groups.push(GroupRun {
+                        start: pos,
+                        len: 1,
+                        label: g.label.clone(),
+                    }),
+                }
+            }
+            self.view = keyed.into_iter().map(|(_, i)| i).collect();
+        }
         self.view_pos = vec![NONE; entries.len()];
         for (pos, &i) in self.view.iter().enumerate() {
             self.view_pos[i] = pos;
@@ -296,12 +351,42 @@ impl Pane {
     }
 
     pub fn show_hidden(&self) -> bool {
-        self.show_hidden
+        self.options.show_hidden
     }
 
     pub fn set_show_hidden(&mut self, show: bool) {
-        self.show_hidden = show;
-        self.rebuild_view();
+        self.set_options(ViewOptions {
+            show_hidden: show,
+            ..self.options
+        });
+    }
+
+    pub fn options(&self) -> ViewOptions {
+        self.options
+    }
+
+    pub fn set_options(&mut self, options: ViewOptions) {
+        if options != self.options {
+            self.options = options;
+            self.rebuild_view();
+        }
+    }
+
+    pub fn group_by(&self) -> GroupBy {
+        self.group_by
+    }
+
+    pub fn set_group_by(&mut self, by: GroupBy) {
+        if by != self.group_by {
+            self.group_by = by;
+            self.rebuild_view();
+            self.scroll_request = self.cursor.is_some();
+        }
+    }
+
+    /// Group headers in view order; empty when not grouping.
+    pub fn groups(&self) -> &[GroupRun] {
+        &self.groups
     }
 
     // ---- view access ------------------------------------------------------
@@ -590,5 +675,27 @@ mod tests {
             matches!(p.state(), LoadState::Failed(e) if e.kind == crate::error::FsErrorKind::NotFound)
         );
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn grouping_orders_groups_and_reports_runs() {
+        let t = fixture("group");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        p.set_group_by(GroupBy::Type);
+        assert_eq!(names(&p), ["dir", "b.rs", "a1.txt", "a2.txt", "a10.txt"]);
+        let labels: Vec<_> = p
+            .groups()
+            .iter()
+            .map(|g| (g.start, g.len, g.label.as_str()))
+            .collect();
+        assert_eq!(
+            labels,
+            [(0, 1, "Folders"), (1, 1, "RS File"), (2, 3, "TXT File")]
+        );
+        p.set_group_by(GroupBy::None);
+        assert!(p.groups().is_empty());
+        assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
     }
 }

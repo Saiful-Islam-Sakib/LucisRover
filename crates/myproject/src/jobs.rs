@@ -271,6 +271,8 @@ pub(crate) struct ConfirmDelete {
     pub paths: Vec<PathBuf>,
     /// True when the drive has no Recycle Bin (as opposed to Shift+Delete).
     pub no_bin: bool,
+    /// Asking before a Recycle Bin move (the "Confirm before deleting" setting).
+    pub recycle: bool,
 }
 
 #[derive(Default)]
@@ -687,6 +689,15 @@ impl App {
             self.ops.confirm = Some(ConfirmDelete {
                 paths,
                 no_bin: !permanent,
+                recycle: false,
+            });
+            return;
+        }
+        if self.settings.confirm_delete {
+            self.ops.confirm = Some(ConfirmDelete {
+                paths,
+                no_bin: false,
+                recycle: true,
             });
             return;
         }
@@ -699,6 +710,14 @@ impl App {
 
     pub(crate) fn delete_confirmed(&mut self) {
         if let Some(c) = self.ops.confirm.take() {
+            if c.recycle {
+                self.start_steps(
+                    What::Trash(c.paths.clone()),
+                    vec![Step::Trash(c.paths)],
+                    Policy::Skip,
+                );
+                return;
+            }
             let steps = c.paths.iter().cloned().map(Step::Delete).collect();
             self.start_steps(What::Delete(c.paths), steps, Policy::Skip);
         }

@@ -2,18 +2,20 @@
 
 use std::{path::PathBuf, thread};
 
-use eframe::egui::{self, ProgressBar, Response, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Align, Layout, Response, ScrollArea, Ui};
 use myproject_core::{format::format_size, path::display_path};
 
 use crate::{
     app::{App, Msg},
-    win::{self, DriveInfo},
+    commands::Cmd,
+    theme::{self, Theme, glyph},
+    win::{self, DriveInfo, DriveKind},
 };
 
 const RECENT_SHOWN: usize = 8;
 
 pub(crate) struct Places {
-    pub quick: Vec<(&'static str, PathBuf)>,
+    pub quick: Vec<(&'static str, char, PathBuf)>,
     pub drives: Vec<DriveInfo>,
     pub wsl: Vec<PathBuf>,
 }
@@ -29,6 +31,7 @@ enum PlaceAction {
     MoveFavorite(usize, isize),
     ClearRecent,
     Rescan,
+    Settings,
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -37,18 +40,28 @@ fn name_of(p: &std::path::Path) -> String {
         .unwrap_or_else(|| display_path(p))
 }
 
+fn drive_glyph(kind: DriveKind) -> char {
+    match kind {
+        DriveKind::Removable => glyph::USB,
+        DriveKind::Network => glyph::NETWORK,
+        DriveKind::Optical => glyph::DISC,
+        _ => glyph::DRIVE,
+    }
+}
+
 /// Shared click handling: click opens, middle-click opens a new tab, right-click shows a menu.
+#[allow(clippy::too_many_arguments)]
 fn place_item(
     ui: &mut Ui,
+    g: char,
+    label: &str,
     selected: bool,
-    label: String,
+    badge: Option<&str>,
     path: &std::path::Path,
     action: &mut Option<PlaceAction>,
     extra_menu: impl FnOnce(&mut Ui, &mut Option<PlaceAction>),
 ) -> Response {
-    let resp = ui
-        .selectable_label(selected, label)
-        .on_hover_text(display_path(path));
+    let resp = theme::side_item(ui, g, label, selected, badge);
     if resp.middle_clicked() {
         *action = Some(PlaceAction::NewTab(path.to_path_buf()));
     } else if resp.clicked() {
@@ -71,16 +84,16 @@ impl App {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
             let quick = [
-                ("🏠 Home", dirs::home_dir()),
-                ("🖥 Desktop", dirs::desktop_dir()),
-                ("📄 Documents", dirs::document_dir()),
-                ("⬇ Downloads", dirs::download_dir()),
-                ("🖼 Pictures", dirs::picture_dir()),
-                ("🎵 Music", dirs::audio_dir()),
-                ("🎞 Videos", dirs::video_dir()),
+                ("Home", glyph::HOME, dirs::home_dir()),
+                ("Desktop", glyph::DESKTOP, dirs::desktop_dir()),
+                ("Documents", glyph::DOCUMENT, dirs::document_dir()),
+                ("Downloads", glyph::DOWNLOAD, dirs::download_dir()),
+                ("Pictures", glyph::PICTURE, dirs::picture_dir()),
+                ("Music", glyph::MUSIC, dirs::audio_dir()),
+                ("Videos", glyph::VIDEO, dirs::video_dir()),
             ]
             .into_iter()
-            .filter_map(|(l, p)| p.map(|p| (l, p)))
+            .filter_map(|(l, g, p)| p.map(|p| (l, g, p)))
             .collect();
             let places = Places {
                 quick,
@@ -94,188 +107,237 @@ impl App {
     }
 
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
+        let t = Theme::get(ui.ctx());
         let current = self.current(self.active);
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
-        ScrollArea::vertical().show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.label(RichText::new("Favorites").strong());
-            if self.favorites.is_empty() {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("Press Ctrl+D or ☆ to pin the current folder.")
-                            .small()
-                            .weak(),
-                    )
-                    .wrap(),
-                );
-            }
-            let n = self.favorites.len();
-            for (i, p) in self.favorites.iter().enumerate() {
-                place_item(
-                    ui,
-                    is_cur(p),
-                    format!("★ {}", name_of(p)),
-                    p,
-                    &mut action,
-                    |ui, a| {
-                        ui.separator();
-                        if ui
-                            .add_enabled(i > 0, egui::Button::new("Move up"))
-                            .clicked()
-                        {
-                            *a = Some(PlaceAction::MoveFavorite(i, -1));
-                        }
-                        if ui
-                            .add_enabled(i + 1 < n, egui::Button::new("Move down"))
-                            .clicked()
-                        {
-                            *a = Some(PlaceAction::MoveFavorite(i, 1));
-                        }
-                        if ui.button("Unpin").clicked() {
-                            *a = Some(PlaceAction::Unpin(i));
-                        }
-                    },
-                );
-            }
-
-            let Some(places) = &self.places else {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Loading locations…");
-                });
-                return;
-            };
-            ui.add_space(8.0);
-            ui.label(RichText::new("Quick access").strong());
-            for (label, p) in &places.quick {
-                place_item(ui, is_cur(p), label.to_string(), p, &mut action, |ui, a| {
-                    if ui.button("Pin to Favorites").clicked() {
-                        *a = Some(PlaceAction::Pin(p.clone()));
-                    }
-                });
-            }
-
-            if !self.recent.is_empty() {
-                ui.add_space(8.0);
-                egui::CollapsingHeader::new(RichText::new("Recent").strong())
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        for p in self.recent.iter().take(RECENT_SHOWN) {
-                            place_item(
-                                ui,
-                                is_cur(p),
-                                format!("🕘 {}", name_of(p)),
-                                p,
-                                &mut action,
-                                |ui, a| {
-                                    if ui.button("Pin to Favorites").clicked() {
-                                        *a = Some(PlaceAction::Pin(p.clone()));
-                                    }
-                                    if ui.button("Clear recent folders").clicked() {
-                                        *a = Some(PlaceAction::ClearRecent);
-                                    }
-                                },
+        let full = ui.max_rect();
+        let footer_h = t.side_row + 12.0;
+        let list =
+            egui::Rect::from_x_y_ranges(full.x_range(), full.top()..=full.bottom() - footer_h);
+        let mut lui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(list)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut lui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let favorites_title = "FAVORITES";
+                if theme::side_heading(ui, favorites_title) {
+                    if self.favorites.is_empty() {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(
+                                        "Press Ctrl+D or the star to pin a folder.",
+                                    )
+                                    .size(t.small())
+                                    .color(t.faint),
+                                )
+                                .wrap(),
                             );
-                        }
+                        });
+                    }
+                    let n = self.favorites.len();
+                    for (i, p) in self.favorites.iter().enumerate() {
+                        place_item(
+                            ui,
+                            glyph::STAR,
+                            &name_of(p),
+                            is_cur(p),
+                            None,
+                            p,
+                            &mut action,
+                            |ui, a| {
+                                ui.separator();
+                                if ui
+                                    .add_enabled(i > 0, egui::Button::new("Move up"))
+                                    .clicked()
+                                {
+                                    *a = Some(PlaceAction::MoveFavorite(i, -1));
+                                }
+                                if ui
+                                    .add_enabled(i + 1 < n, egui::Button::new("Move down"))
+                                    .clicked()
+                                {
+                                    *a = Some(PlaceAction::MoveFavorite(i, 1));
+                                }
+                                if ui.button("Unpin").clicked() {
+                                    *a = Some(PlaceAction::Unpin(i));
+                                }
+                            },
+                        )
+                        .on_hover_text(display_path(p));
+                    }
+                }
+
+                let Some(places) = &self.places else {
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                         ui.label(
-                            RichText::new("Ctrl+P searches all recent folders")
-                                .small()
-                                .weak(),
+                            egui::RichText::new("Loading locations…")
+                                .size(t.small())
+                                .color(t.muted),
                         );
                     });
-            }
-
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Drives").strong());
-                if ui.small_button("Storage…").clicked() {
-                    action = Some(PlaceAction::Storage);
-                }
-                if ui
-                    .small_button("⟳")
-                    .on_hover_text("Rescan drives")
-                    .clicked()
-                {
-                    action = Some(PlaceAction::Rescan);
-                }
-            });
-            for d in &places.drives {
-                let look = self.drive_look(d.letter, d.kind);
-                let tip = if let Some(network) = &look.network {
-                    format!("Network drive → {network}")
-                } else if let Some(alias) = &look.alias_of {
-                    format!("Folder alias → {alias} (shares the target's capacity)")
-                } else if d.filesystem.is_empty() {
-                    "Not ready or unrecognized filesystem".to_owned()
-                } else {
-                    d.filesystem.clone()
+                    return;
                 };
-                place_item(
-                    ui,
-                    is_cur(&d.root),
-                    format!("{} {}", look.icon, d.title()),
-                    &d.root,
-                    &mut action,
-                    |_, _| {},
-                )
-                .on_hover_text(tip);
-                ui.horizontal(|ui| {
-                    if let Some(target) = &look.alias_of {
-                        ui.label(RichText::new(format!("→ {target}")).small().weak());
-                    } else if let Some(network) = &look.network {
-                        ui.label(RichText::new(network).small().weak());
-                    } else if let Some((free, total)) = d.space.filter(|s| s.1 > 0) {
-                        let used = 1.0 - free as f32 / total as f32;
-                        ui.add(
-                            ProgressBar::new(used)
-                                .desired_width((ui.available_width() - 6.0).max(20.0))
-                                .desired_height(6.0)
-                                .fill(if used > 0.9 {
-                                    egui::Color32::from_rgb(200, 60, 60)
-                                } else {
-                                    ui.visuals().selection.bg_fill
-                                }),
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "{} free of {}",
+                if theme::side_heading(ui, "QUICK ACCESS") {
+                    for (label, g, p) in &places.quick {
+                        place_item(ui, *g, label, is_cur(p), None, p, &mut action, |ui, a| {
+                            if ui.button("Pin to Favorites").clicked() {
+                                *a = Some(PlaceAction::Pin(p.clone()));
+                            }
+                        })
+                        .on_hover_text(display_path(p));
+                    }
+                }
+
+                if !self.recent.is_empty() && theme::side_heading(ui, "RECENT") {
+                    for p in self.recent.iter().take(RECENT_SHOWN) {
+                        place_item(
+                            ui,
+                            glyph::HISTORY,
+                            &name_of(p),
+                            is_cur(p),
+                            None,
+                            p,
+                            &mut action,
+                            |ui, a| {
+                                if ui.button("Pin to Favorites").clicked() {
+                                    *a = Some(PlaceAction::Pin(p.clone()));
+                                }
+                                if ui.button("Clear recent folders").clicked() {
+                                    *a = Some(PlaceAction::ClearRecent);
+                                }
+                            },
+                        )
+                        .on_hover_text(display_path(p));
+                    }
+                }
+
+                let drives_open = theme::side_heading(ui, "DRIVES");
+                if drives_open {
+                    for d in &places.drives {
+                        let look = self.drive_look(d.letter, d.kind);
+                        let mut tip = if let Some(network) = &look.network {
+                            format!("Network drive → {network}")
+                        } else if let Some(alias) = &look.alias_of {
+                            format!("Folder alias → {alias} (shares the target's capacity)")
+                        } else if d.filesystem.is_empty() {
+                            "Not ready or unrecognized filesystem".to_owned()
+                        } else {
+                            d.filesystem.clone()
+                        };
+                        let space = d.space.filter(|s| {
+                            s.1 > 0 && look.alias_of.is_none() && look.network.is_none()
+                        });
+                        if let Some((free, total)) = space {
+                            tip.push_str(&format!(
+                                "\n{} free of {}",
                                 format_size(free),
                                 format_size(total)
-                            ))
-                            .small()
-                            .weak(),
-                        );
+                            ));
+                        }
+                        let title = if self.settings.drive_letter_first {
+                            d.title_letter_first()
+                        } else {
+                            d.title()
+                        };
+                        let badge = space.map(|(free, _)| format!("{} free", format_size(free)));
+                        place_item(
+                            ui,
+                            drive_glyph(d.kind),
+                            &title,
+                            is_cur(&d.root),
+                            badge.as_deref(),
+                            &d.root,
+                            &mut action,
+                            |ui, a| {
+                                if look.ejectable && ui.button("Eject").clicked() {
+                                    *a = Some(PlaceAction::Eject(d.letter));
+                                }
+                                if ui.button("Storage and drives…").clicked() {
+                                    *a = Some(PlaceAction::Storage);
+                                }
+                                if ui.button("Rescan drives").clicked() {
+                                    *a = Some(PlaceAction::Rescan);
+                                }
+                            },
+                        )
+                        .on_hover_text(tip);
+                        if let Some((free, total)) = space {
+                            theme::capacity_bar(ui, 1.0 - free as f32 / total as f32, 40.0);
+                        }
                     }
-                    if look.ejectable {
-                        let button =
-                            egui::Button::new(if look.ejecting { "…" } else { "⏏" }).small();
-                        if ui
-                            .add_enabled(!look.ejecting, button)
-                            .on_hover_text("Safely eject")
+                    for d in &places.drives {
+                        let look = self.drive_look(d.letter, d.kind);
+                        if look.ejectable
+                            && theme::side_item(
+                                ui,
+                                glyph::EJECT,
+                                &format!("Eject {}:", d.letter),
+                                false,
+                                look.ejecting.then_some("…"),
+                            )
+                            .on_hover_text("Safely remove this drive")
                             .clicked()
+                            && !look.ejecting
                         {
                             action = Some(PlaceAction::Eject(d.letter));
                         }
                     }
-                });
-            }
-            if !places.wsl.is_empty() {
-                ui.add_space(8.0);
-                ui.label(RichText::new("Linux (WSL)").strong());
-                for p in &places.wsl {
-                    place_item(
-                        ui,
-                        is_cur(p),
-                        format!("🐧 {}", name_of(p)),
-                        p,
-                        &mut action,
-                        |_, _| {},
-                    );
                 }
-            }
-        });
+                if !places.wsl.is_empty() && theme::side_heading(ui, "LINUX (WSL)") {
+                    for p in &places.wsl {
+                        place_item(
+                            ui,
+                            glyph::LINUX,
+                            &name_of(p),
+                            is_cur(p),
+                            None,
+                            p,
+                            &mut action,
+                            |_, _| {},
+                        );
+                    }
+                }
+                ui.add_space(8.0);
+            });
+
+        let footer = egui::Rect::from_x_y_ranges(
+            full.x_range(),
+            full.bottom() - footer_h + 8.0..=full.bottom(),
+        );
+        ui.painter().hline(
+            full.x_range(),
+            footer.top() - 4.0,
+            egui::Stroke::new(1.0, t.line),
+        );
+        let mut fui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(footer)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        if theme::side_item(
+            &mut fui,
+            glyph::SETTINGS,
+            "Settings",
+            self.settings_open,
+            None,
+        )
+        .on_hover_text("Settings (Ctrl+,)")
+        .clicked()
+        {
+            action = Some(PlaceAction::Settings);
+        }
+        ui.allocate_rect(full, egui::Sense::hover());
 
         let s = self.active;
         match action {
@@ -304,6 +366,7 @@ impl App {
                 self.places = None;
                 self.load_places();
             }
+            Some(PlaceAction::Settings) => self.run(Cmd::OpenSettings),
             None => {}
         }
     }

@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use crate::entry::Entry;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SortKey {
     Name,
     Modified,
@@ -10,7 +10,7 @@ pub enum SortKey {
     Size,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SortSpec {
     pub key: SortKey,
     pub ascending: bool,
@@ -84,9 +84,39 @@ fn take_digits(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     s
 }
 
+/// User preferences that affect every listing's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortOptions {
+    /// Folders before files regardless of direction (Explorer's behavior).
+    pub folders_first: bool,
+    /// Digit runs compare numerically (`file2` < `file10`).
+    pub natural: bool,
+}
+
+impl Default for SortOptions {
+    fn default() -> Self {
+        Self {
+            folders_first: true,
+            natural: true,
+        }
+    }
+}
+
 /// Folders always come first regardless of direction; ties fall back to name, then raw name for a total order.
 pub fn compare(a: &Entry, b: &Entry, spec: SortSpec) -> Ordering {
-    let by_name = || natural_cmp(&a.sort_name, &b.sort_name).then_with(|| a.name.cmp(&b.name));
+    compare_with(a, b, spec, SortOptions::default())
+}
+
+/// [`compare`] with explicit folder placement and name-ordering preferences.
+pub fn compare_with(a: &Entry, b: &Entry, spec: SortSpec, opts: SortOptions) -> Ordering {
+    let by_name = || {
+        if opts.natural {
+            natural_cmp(&a.sort_name, &b.sort_name)
+        } else {
+            a.sort_name.cmp(&b.sort_name)
+        }
+        .then_with(|| a.name.cmp(&b.name))
+    };
     let primary = match spec.key {
         SortKey::Name => by_name(),
         SortKey::Modified => a.modified.cmp(&b.modified),
@@ -98,7 +128,12 @@ pub fn compare(a: &Entry, b: &Entry, spec: SortSpec) -> Ordering {
     } else {
         primary.reverse()
     };
-    b.is_dir.cmp(&a.is_dir).then(primary).then_with(by_name)
+    let dirs = if opts.folders_first {
+        b.is_dir.cmp(&a.is_dir)
+    } else {
+        Ordering::Equal
+    };
+    dirs.then(primary).then_with(by_name)
 }
 
 #[cfg(test)]
@@ -121,6 +156,8 @@ mod tests {
             hidden: false,
             system: false,
             readonly: false,
+            encrypted: false,
+            compressed: false,
             size: (!is_dir).then_some(size),
             modified: None,
         }
@@ -152,5 +189,34 @@ mod tests {
         assert!(spec.ascending);
         v.sort_by(|a, b| compare(a, b, spec));
         assert_eq!(v[2].display_name, "b.txt");
+    }
+
+    #[test]
+    fn options_mix_folders_and_disable_natural_order() {
+        let opts = SortOptions {
+            folders_first: false,
+            natural: false,
+        };
+        let mut v = [
+            entry("file10", false, 0),
+            entry("dir", true, 0),
+            entry("file2", false, 0),
+        ];
+        v.sort_by(|a, b| compare_with(a, b, SortSpec::default(), opts));
+        let names: Vec<_> = v.iter().map(|e| e.display_name.as_str()).collect();
+        assert_eq!(names, ["dir", "file10", "file2"]);
+        let opts = SortOptions {
+            natural: true,
+            ..opts
+        };
+        v.sort_by(|a, b| compare_with(a, b, SortSpec::default(), opts));
+        let names: Vec<_> = v.iter().map(|e| e.display_name.as_str()).collect();
+        assert_eq!(names, ["dir", "file2", "file10"]);
+        let spec = SortSpec {
+            key: SortKey::Name,
+            ascending: false,
+        };
+        v.sort_by(|a, b| compare_with(a, b, spec, opts));
+        assert_eq!(v[0].display_name, "file10");
     }
 }

@@ -48,6 +48,13 @@ pub enum Cmd {
     Duplicate,
     CopyToOther,
     MoveToOther,
+    OpenSettings,
+    ViewDetails,
+    ViewSmallIcons,
+    ViewMediumIcons,
+    ViewLargeIcons,
+    ToggleDetailsPane,
+    SelectAll,
 }
 
 pub struct CmdInfo {
@@ -124,6 +131,36 @@ pub const COMMANDS: &[CmdInfo] = &[
         Cmd::ShowInOtherSide,
         "Show this folder in the other pane",
         &[k(CTRL_SHIFT, Key::O)],
+        true,
+    ),
+    c(
+        Cmd::ViewLargeIcons,
+        "View: Large icons",
+        &[k(CTRL_SHIFT, Key::Num2)],
+        true,
+    ),
+    c(
+        Cmd::ViewMediumIcons,
+        "View: Medium icons",
+        &[k(CTRL_SHIFT, Key::Num3)],
+        true,
+    ),
+    c(
+        Cmd::ViewSmallIcons,
+        "View: Small icons",
+        &[k(CTRL_SHIFT, Key::Num4)],
+        true,
+    ),
+    c(
+        Cmd::ViewDetails,
+        "View: Details",
+        &[k(CTRL_SHIFT, Key::Num6)],
+        true,
+    ),
+    c(
+        Cmd::ToggleDetailsPane,
+        "Show or hide the details pane",
+        &[k(ALT.plus(SHIFT), Key::P)],
         true,
     ),
     c(
@@ -247,6 +284,8 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::CopyName, "Copy name of selected items", &[], false),
     c(Cmd::Reveal, "Show in Windows Explorer", &[], false),
     c(Cmd::RescanDrives, "Rescan drives", &[], false),
+    c(Cmd::OpenSettings, "Settings", &[k(CTRL, Key::Comma)], true),
+    c(Cmd::SelectAll, "Select all", &[], false),
 ];
 
 pub fn info(cmd: Cmd) -> &'static CmdInfo {

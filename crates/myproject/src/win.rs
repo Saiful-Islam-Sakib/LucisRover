@@ -150,6 +150,13 @@ impl DriveInfo {
         };
         format!("{name} ({}:)", self.letter)
     }
+
+    /// "C: Windows" style, for the drive-letter-first setting.
+    pub fn title_letter_first(&self) -> String {
+        let t = self.title();
+        let name = t.rsplit_once(" (").map(|(n, _)| n).unwrap_or(&t);
+        format!("{}: {name}", self.letter)
+    }
 }
 
 /// Enumerates drive letters. May be slow for disconnected network drives; call from a worker thread.
@@ -267,4 +274,45 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Couldn't start a terminal: {e}"))
+}
+
+/// Whether Windows has a registered file type for `ext` (no dot, lowercase), which is what
+/// Explorer's "Hide extensions for known file types" checks. Cached per extension.
+pub fn is_known_extension(ext: &str) -> bool {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW,
+    };
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    if ext.is_empty() {
+        return false;
+    }
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(&known) = cache.lock().ok().and_then(|c| c.get(ext).copied()).as_ref() {
+        return known;
+    }
+    let name: Vec<u16> = format!(".{ext}").encode_utf16().chain([0]).collect();
+    let mut key = HKEY::default();
+    // SAFETY: `name` is NUL-terminated and `key` is closed below when opened.
+    let known = unsafe {
+        let ok = RegOpenKeyExW(
+            HKEY_CLASSES_ROOT,
+            PCWSTR(name.as_ptr()),
+            None,
+            KEY_READ,
+            &mut key,
+        )
+        .is_ok();
+        if ok {
+            let _ = RegCloseKey(key);
+        }
+        ok
+    };
+    if let Ok(mut c) = cache.lock() {
+        c.insert(ext.to_owned(), known);
+    }
+    known
 }

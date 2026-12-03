@@ -9,12 +9,15 @@ use std::{
 };
 
 use eframe::egui::{
-    self, CentralPanel, CursorIcon, Event, Key, Modifiers, Panel, PointerButton, Rect, Sense, Ui,
-    UiBuilder, ViewportCommand,
+    self, CentralPanel, CursorIcon, Event, Frame, Key, Modifiers, Panel, PointerButton, Rect,
+    Sense, Stroke, Ui, UiBuilder, ViewportCommand,
 };
 use myproject_core::{
-    pane::{LoadState, Pane},
+    format,
+    group::GroupBy,
+    pane::{LoadState, Pane, ViewOptions},
     path::display_path,
+    sort::{SortOptions, SortSpec},
     tabs::TabSet,
 };
 
@@ -22,12 +25,14 @@ use crate::{
     commands::{COMMANDS, Cmd},
     palette::{Palette, PaletteMode},
     session::{self, Session, SideState},
+    settings::{FolderView, OpenFolders, Settings, Startup, ThemeChoice, ViewMode},
     sidebar::Places,
+    theme::Theme,
     watch::FolderWatch,
     win,
 };
 
-pub(crate) const ROW_HEIGHT: f32 = 22.0;
+const THEME_POLL: Duration = Duration::from_secs(2);
 pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
 const MAX_OPEN_AT_ONCE: usize = 32;
 const MAX_CLOSED: usize = 25;
@@ -57,6 +62,8 @@ pub(crate) enum Msg {
     SearchCompleted(Box<crate::search::SearchReport>),
     PreviewCompleted(u64, Result<crate::preview::PreviewData, String>),
     ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
+    FolderTip(PathBuf, String),
+    DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -68,6 +75,9 @@ pub(crate) struct Tab {
     /// Restored tabs load lazily the first time they're shown.
     pending: Option<PathBuf>,
     seen: Option<PathBuf>,
+    pub view: ViewMode,
+    /// The folder whose remembered view settings were last applied.
+    view_for: Option<PathBuf>,
 }
 
 impl Tab {
@@ -97,6 +107,10 @@ pub(crate) struct Side {
     pub rect: Rect,
     /// The inline rename (or new-folder name) field, if open.
     pub rename: Option<crate::jobs::Rename>,
+    /// Columns in the current icon grid, for Up/Down navigation.
+    pub grid_cols: usize,
+    /// Last scroll offset and viewport height of the file list.
+    pub scroll: (f32, f32),
 }
 
 pub struct App {
@@ -109,7 +123,12 @@ pub struct App {
     pub(crate) places: Option<Places>,
     pub(crate) favorites: Vec<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
-    pub(crate) show_hidden: bool,
+    pub(crate) settings: Settings,
+    applied: Option<Settings>,
+    theme_poll: Instant,
+    saved_settings: String,
+    pub(crate) settings_open: bool,
+    pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
     pub(crate) notice: Option<(String, Instant)>,
     pub(crate) palette: Option<Palette>,
     pub(crate) fonts: crate::fonts::Fonts,
@@ -128,6 +147,8 @@ pub struct App {
     pub(crate) search: crate::search_ui::SearchState,
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
+    pub(crate) tips: crate::tips::FolderTips,
+    pub(crate) details: crate::details::DetailsState,
 }
 
 impl App {
@@ -137,7 +158,12 @@ impl App {
         crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let (tx, rx) = mpsc::channel();
-        let saved = Session::load();
+        let mut saved = Session::load();
+        let settings = Settings::load(&saved);
+        if !settings.restore_tabs {
+            saved.sides.clear();
+            saved.split = false;
+        }
         let placeholder = |ctx: &egui::Context| Side {
             tabs: TabSet::new(Tab {
                 id: 0,
@@ -148,6 +174,8 @@ impl App {
                 watch: FolderWatch::new(),
                 pending: None,
                 seen: None,
+                view: ViewMode::Details,
+                view_for: None,
             }),
             address: None,
             focus_address: false,
@@ -155,6 +183,8 @@ impl App {
             filter_had_focus: false,
             rect: Rect::NOTHING,
             rename: None,
+            grid_cols: 1,
+            scroll: (0.0, 0.0),
         };
         let mut app = Self {
             sides: [placeholder(&ctx), placeholder(&ctx)],
@@ -172,7 +202,12 @@ impl App {
             places: None,
             favorites: saved.favorites.clone(),
             recent: saved.recent.clone(),
-            show_hidden: saved.show_hidden,
+            saved_settings: settings.to_json(),
+            settings,
+            applied: None,
+            theme_poll: Instant::now(),
+            settings_open: false,
+            folder_views: saved.folder_views.clone(),
             notice: None,
             palette: None,
             fonts: crate::fonts::Fonts::install(&ctx),
@@ -191,6 +226,8 @@ impl App {
             search: crate::search_ui::SearchState::default(),
             preview: crate::preview_ui::PreviewState::default(),
             archive: crate::archive_ui::ArchiveState::default(),
+            tips: Default::default(),
+            details: Default::default(),
             ctx,
         };
         let restore_errors: Vec<_> = [app.restore_linux_mounts(), app.restore_saved_searches()]
@@ -200,7 +237,12 @@ impl App {
         if !restore_errors.is_empty() {
             app.notify(restore_errors.join("\n"));
         }
+        app.apply_settings(&app.ctx.clone());
         let fresh = saved.sides.is_empty();
+        let home = match app.settings.startup {
+            Startup::LastFolder => app.recent.first().cloned().unwrap_or(home),
+            Startup::Home | Startup::ThisPc => home,
+        };
         for i in 0..2 {
             let state = saved.sides.get(i).cloned().unwrap_or_default();
             let tabs: Vec<Tab> = state
@@ -240,7 +282,7 @@ impl App {
     pub(crate) fn make_tab(&mut self, path: PathBuf, lazy: bool) -> Tab {
         let c = self.ctx.clone();
         let mut pane = Pane::new(move || c.request_repaint());
-        pane.set_show_hidden(self.show_hidden);
+        pane.set_options(self.view_options());
         let pending = if lazy {
             Some(path)
         } else {
@@ -254,7 +296,80 @@ impl App {
             watch: FolderWatch::new(),
             pending,
             seen: None,
+            view: self.settings.default_view,
+            view_for: None,
         }
+    }
+
+    pub(crate) fn view_options(&self) -> ViewOptions {
+        let s = &self.settings;
+        ViewOptions {
+            show_hidden: s.show_hidden,
+            show_protected: s.show_protected,
+            sort: SortOptions {
+                folders_first: s.folders_first,
+                natural: s.natural_sort,
+            },
+        }
+    }
+
+    /// Applies changed settings: theme, number formats and every pane's listing options. The
+    /// system theme is re-read every couple of seconds so switching Windows' mode follows along.
+    pub(crate) fn apply_settings(&mut self, ctx: &egui::Context) {
+        let changed = self.applied.as_ref() != Some(&self.settings);
+        let poll =
+            self.settings.theme == ThemeChoice::System && self.theme_poll.elapsed() >= THEME_POLL;
+        if changed || poll {
+            self.theme_poll = Instant::now();
+            let theme = Theme::resolve(self.settings.theme, self.settings.density);
+            if changed || theme != Theme::get(ctx) {
+                theme.install(ctx);
+            }
+        }
+        if !changed {
+            return;
+        }
+        format::set_size_units(self.settings.size_units);
+        format::set_date_style(self.settings.date_style);
+        let options = self.view_options();
+        for side in &mut self.sides {
+            for tab in side.tabs.iter_mut() {
+                tab.pane.set_options(options);
+            }
+        }
+        self.applied = Some(self.settings.clone());
+    }
+
+    /// Records the active tab's sort, grouping and view for its folder.
+    pub(crate) fn remember_view(&mut self, s: usize) {
+        if !self.settings.remember_views {
+            return;
+        }
+        let tab = self.sides[s].tabs.active();
+        let Some(path) = tab.pane.current().map(Path::to_path_buf) else {
+            return;
+        };
+        let view = FolderView {
+            sort: tab.pane.sort(),
+            group: tab.pane.group_by(),
+            view: tab.view,
+        };
+        session::remember_view(&mut self.folder_views, &path, view);
+    }
+
+    pub(crate) fn set_view(&mut self, s: usize, view: ViewMode) {
+        self.sides[s].tabs.active_mut().view = view;
+        self.remember_view(s);
+    }
+
+    pub(crate) fn set_sort(&mut self, s: usize, sort: SortSpec) {
+        self.pane_mut(s).set_sort(sort);
+        self.remember_view(s);
+    }
+
+    pub(crate) fn set_group(&mut self, s: usize, by: GroupBy) {
+        self.pane_mut(s).set_group_by(by);
+        self.remember_view(s);
     }
 
     // ---- accessors ------------------------------------------------------------
@@ -325,7 +440,7 @@ impl App {
         if let Some(e) = self.pane(side).cursor_entry() {
             if e.is_dir {
                 let p = e.path.clone();
-                self.navigate(side, p);
+                self.open_folder(side, p);
                 return;
             }
             if crate::archive::is_supported(&e.path) {
@@ -346,6 +461,21 @@ impl App {
             return;
         }
         self.open_files(files);
+    }
+
+    /// Opens a folder from the file list, honoring the "Open each folder in…" setting.
+    pub(crate) fn open_folder(&mut self, side: usize, path: PathBuf) {
+        match self.settings.open_folders {
+            OpenFolders::SameTab => self.navigate(side, path),
+            OpenFolders::NewTab => self.open_tab(side, path, true),
+            OpenFolders::NewWindow => {
+                let spawned = std::env::current_exe()
+                    .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
+                if let Err(e) = spawned {
+                    self.notify(format!("Couldn't open a new window: {e}"));
+                }
+            }
+        }
     }
 
     pub(crate) fn open_files(&self, files: Vec<PathBuf>) {
@@ -412,12 +542,9 @@ impl App {
     }
 
     pub(crate) fn set_show_hidden(&mut self, show: bool) {
-        self.show_hidden = show;
-        for side in &mut self.sides {
-            for tab in side.tabs.iter_mut() {
-                tab.pane.set_show_hidden(show);
-            }
-        }
+        self.settings.show_hidden = show;
+        let ctx = self.ctx.clone();
+        self.apply_settings(&ctx);
     }
 
     pub(crate) fn begin_address_edit(&mut self, side: usize) {
@@ -440,7 +567,14 @@ impl App {
             Cmd::Refresh => self.pane_mut(s).refresh(),
             Cmd::EditAddress => self.begin_address_edit(s),
             Cmd::Filter => self.sides[s].focus_filter = true,
-            Cmd::ToggleHidden => self.set_show_hidden(!self.show_hidden),
+            Cmd::ToggleHidden => self.set_show_hidden(!self.settings.show_hidden),
+            Cmd::OpenSettings => self.settings_open = !self.settings_open,
+            Cmd::ViewDetails => self.set_view(s, ViewMode::Details),
+            Cmd::ViewSmallIcons => self.set_view(s, ViewMode::SmallIcons),
+            Cmd::ViewMediumIcons => self.set_view(s, ViewMode::MediumIcons),
+            Cmd::ViewLargeIcons => self.set_view(s, ViewMode::LargeIcons),
+            Cmd::ToggleDetailsPane => self.settings.details_pane = !self.settings.details_pane,
+            Cmd::SelectAll => self.pane_mut(s).select_all(),
             Cmd::NewTab => {
                 let p = self.current(s).or_else(dirs::home_dir);
                 if let Some(p) = p {
@@ -574,7 +708,7 @@ impl App {
             Cmd::CopyItems => self.clipboard_put(s, false),
             Cmd::CutItems => self.clipboard_put(s, true),
             Cmd::Paste => self.paste(s),
-            Cmd::Trash => self.trash_selected(s, false),
+            Cmd::Trash => self.trash_selected(s, !self.settings.use_recycle_bin),
             Cmd::DeletePermanently => self.trash_selected(s, true),
             Cmd::Rename => self.begin_rename(s),
             Cmd::NewFolder => self.new_folder(s),
@@ -618,6 +752,8 @@ impl App {
                 Msg::SearchCompleted(report) => self.search_completed(*report),
                 Msg::PreviewCompleted(id, result) => self.preview_completed(id, result),
                 Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
+                Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
+                Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
             }
         }
     }
@@ -626,6 +762,8 @@ impl App {
     fn update_tabs(&mut self) {
         let ctx = self.ctx.clone();
         let visible = self.visible_sides();
+        let remember = self.settings.remember_views;
+        let default_view = self.settings.default_view;
         for (si, side) in self.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {
@@ -634,6 +772,22 @@ impl App {
                     tab.pane.navigate(p);
                 }
                 tab.pane.poll();
+                let cur = tab.pane.current();
+                if remember && cur.is_some() && cur != tab.view_for.as_deref() {
+                    let cur = cur.map(Path::to_path_buf);
+                    let saved = cur
+                        .as_ref()
+                        .and_then(|c| self.folder_views.iter().find(|(p, _)| p == c));
+                    let v = saved.map(|(_, v)| *v).unwrap_or(FolderView {
+                        sort: SortSpec::default(),
+                        group: GroupBy::None,
+                        view: default_view,
+                    });
+                    tab.pane.set_sort(v.sort);
+                    tab.pane.set_group_by(v.group);
+                    tab.view = v.view;
+                    tab.view_for = cur;
+                }
                 if tab.pending.is_none() {
                     tab.watch.follow(tab.pane.current(), &ctx);
                 }
@@ -726,12 +880,19 @@ impl App {
     fn list_keys(&mut self, ctx: &egui::Context) {
         let s = self.active;
         let height = self.sides[s].rect.height();
+        let row = Theme::get(ctx).row;
         let rows = if height.is_finite() {
-            (height / ROW_HEIGHT) as isize
+            (height / row) as isize
         } else {
             0
         };
-        let page = rows.saturating_sub(6).max(1);
+        let grid = self.sides[s].tabs.active().view != ViewMode::Details;
+        let cols = self.sides[s].grid_cols.max(1) as isize;
+        let (step, page) = if grid {
+            (cols, (rows / 3).max(1) * cols)
+        } else {
+            (1, rows.saturating_sub(6).max(1))
+        };
         let mut activate = false;
         let mut text = String::new();
         let p = &mut self.sides[s].tabs.active_mut().pane;
@@ -739,8 +900,12 @@ impl App {
             let m = i.modifiers;
             let (shift, ctrl) = (m.shift, m.command);
             if i.key_pressed(Key::ArrowDown) {
-                p.move_cursor(1, shift, ctrl);
+                p.move_cursor(step, shift, ctrl);
             } else if i.key_pressed(Key::ArrowUp) {
+                p.move_cursor(-step, shift, ctrl);
+            } else if grid && !m.alt && i.key_pressed(Key::ArrowRight) {
+                p.move_cursor(1, shift, ctrl);
+            } else if grid && !m.alt && i.key_pressed(Key::ArrowLeft) {
                 p.move_cursor(-1, shift, ctrl);
             } else if i.key_pressed(Key::PageDown) {
                 p.move_cursor(page, shift, ctrl);
@@ -790,6 +955,7 @@ impl App {
     fn update_title(&mut self, ctx: &egui::Context) {
         let tab = self.sides[self.active].tabs.active();
         let title = match tab.path() {
+            Some(p) if self.settings.full_path_title => format!("{} — myProject", display_path(p)),
             Some(_) => format!("{} — myProject", tab.title()),
             None => "myProject".to_owned(),
         };
@@ -821,7 +987,8 @@ impl App {
             active_side: self.active,
             favorites: self.favorites.clone(),
             recent: self.recent.clone(),
-            show_hidden: self.show_hidden,
+            show_hidden: self.settings.show_hidden,
+            folder_views: self.folder_views.clone(),
         }
     }
 
@@ -830,6 +997,17 @@ impl App {
             return;
         }
         self.last_save = Instant::now();
+        let settings = self.settings.to_json();
+        if settings != self.saved_settings {
+            match Settings::save_json(&settings) {
+                Ok(()) => self.saved_settings = settings,
+                Err(e) if !self.save_error_shown => {
+                    self.save_error_shown = true;
+                    self.notify(format!("Couldn't save settings: {e}"));
+                }
+                Err(_) => {}
+            }
+        }
         let json = self.session().to_json();
         if json == self.saved_json {
             return;
@@ -845,7 +1023,7 @@ impl App {
     }
     /// Two sides with a draggable splitter between them (double-click resets to half).
     fn split_layout(&mut self, ui: &mut Ui) {
-        const GAP: f32 = 8.0;
+        const GAP: f32 = 6.0;
         let full = ui.available_rect_before_wrap();
         let min = (full.width() / 2.0 - GAP).min(260.0);
         let x = (full.left() + full.width() * self.split_ratio)
@@ -867,21 +1045,22 @@ impl App {
         if resp.double_clicked() {
             self.split_ratio = 0.5;
         }
-        let stroke = if resp.hovered() || resp.dragged() {
-            ui.visuals().widgets.hovered.fg_stroke
-        } else {
-            ui.visuals().widgets.noninteractive.bg_stroke
-        };
-        ui.painter().vline(x, full.y_range(), stroke);
+        let t = Theme::get(ui.ctx());
         let rects = [
-            Rect::from_x_y_ranges(full.left()..=x - GAP / 2.0, full.y_range()),
-            Rect::from_x_y_ranges(x + GAP / 2.0..=full.right(), full.y_range()),
+            Rect::from_x_y_ranges(full.left()..=x, full.y_range()),
+            Rect::from_x_y_ranges(x + 1.0..=full.right(), full.y_range()),
         ];
         for (s, r) in rects.into_iter().enumerate() {
             let mut child = ui.new_child(UiBuilder::new().max_rect(r).id_salt(("side-ui", s)));
             child.set_clip_rect(r.intersect(ui.clip_rect()));
             self.side(&mut child, s);
         }
+        let stroke = if resp.hovered() || resp.dragged() {
+            Stroke::new(2.0, t.accent)
+        } else {
+            Stroke::new(1.0, t.line)
+        };
+        ui.painter().vline(x + 0.5, full.y_range(), stroke);
         ui.allocate_rect(full, Sense::hover());
     }
 }
@@ -908,21 +1087,55 @@ impl eframe::App for App {
         }
         self.update_title(&ctx);
 
+        self.apply_settings(&ctx);
+        let t = Theme::get(&ctx);
+        Panel::top("tabstrip")
+            .exact_size(46.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(t.chrome))
+            .show(ui, |ui| self.tab_strip(ui, t.sidebar));
+        Panel::top("navrow")
+            .exact_size(56.0)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(t.surface)
+                    .inner_margin(egui::Margin::symmetric(18, 0)),
+            )
+            .show(ui, |ui| self.nav_row(ui));
         Panel::left("places")
             .resizable(true)
-            .default_size(230.0)
+            .default_size(t.sidebar)
+            .min_size(180.0)
             .max_size(360.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(t.chrome).inner_margin(egui::Margin {
+                left: 10,
+                right: 10,
+                top: 12,
+                bottom: 10,
+            }))
             .show(ui, |ui| self.sidebar(ui));
         if self.ops.active().next().is_some() {
-            Panel::bottom("transfers").show(ui, |ui| self.transfers_panel(ui));
+            Panel::bottom("transfers")
+                .frame(Frame::new().fill(t.chrome).inner_margin(10))
+                .show(ui, |ui| self.transfers_panel(ui));
         }
-        CentralPanel::default().show(ui, |ui| {
-            if self.split {
-                self.split_layout(ui);
-            } else {
-                self.side(ui, 0);
-            }
-        });
+        CentralPanel::default()
+            .frame(Frame::new().fill(t.surface))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                ui.painter()
+                    .hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, t.line));
+                ui.painter()
+                    .vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
+                if self.split {
+                    self.split_layout(ui);
+                } else {
+                    self.side(ui, 0);
+                }
+            });
+        self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.search_window(&ctx);
         self.preview_window(&ctx);

@@ -30,7 +30,10 @@ pub struct Session {
     pub active_side: usize,
     pub favorites: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Kept only so older settings can be migrated; `settings.json` owns this now.
     pub show_hidden: bool,
+    /// Per-folder sort, grouping and view, most recently used first.
+    pub folder_views: Vec<(PathBuf, crate::settings::FolderView)>,
 }
 
 impl Session {
@@ -87,6 +90,7 @@ impl Session {
         }
         s.favorites.retain(ok);
         s.recent.retain(ok);
+        s.folder_views.retain(|(p, _)| ok(p));
         serde_json::to_string_pretty(&s).unwrap_or_default()
     }
 
@@ -94,6 +98,19 @@ impl Session {
     pub fn save_json(json: &str) -> std::io::Result<()> {
         Self::write_config("session.json", json)
     }
+}
+
+pub const MAX_FOLDER_VIEWS: usize = 500;
+
+/// Remembers `view` for `path` (most recent first, capped at [`MAX_FOLDER_VIEWS`]).
+pub fn remember_view(
+    views: &mut Vec<(PathBuf, crate::settings::FolderView)>,
+    path: &Path,
+    view: crate::settings::FolderView,
+) {
+    views.retain(|(p, _)| p != path);
+    views.insert(0, (path.to_path_buf(), view));
+    views.truncate(MAX_FOLDER_VIEWS);
 }
 
 /// Moves `path` to the front of `recent`, removing duplicates and trimming to [`MAX_RECENT`].

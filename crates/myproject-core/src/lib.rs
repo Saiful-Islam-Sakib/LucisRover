@@ -5,6 +5,7 @@ pub mod error;
 pub mod filter;
 pub mod format;
 pub mod fuzzy;
+pub mod group;
 pub mod history;
 pub mod listing;
 pub mod pane;
