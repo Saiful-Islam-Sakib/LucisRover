@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const HELPER_PROTOCOL_VERSION: u32 = 1;
+pub const HELPER_PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelperRequest {
@@ -19,6 +19,12 @@ pub enum HelperAction {
     },
     RemoveMountPoint {
         mount_point: String,
+    },
+    AttachLinuxDisk {
+        disk_number: u32,
+    },
+    DetachLinuxDisk {
+        disk_number: u32,
     },
 }
 
@@ -52,5 +58,19 @@ mod tests {
             )
             .is_err()
         );
+        for action in [
+            HelperAction::AttachLinuxDisk { disk_number: 4 },
+            HelperAction::DetachLinuxDisk { disk_number: 4 },
+        ] {
+            let request = HelperRequest {
+                version: HELPER_PROTOCOL_VERSION,
+                action,
+            };
+            let json = serde_json::to_string(&request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<HelperRequest>(&json).unwrap(),
+                request
+            );
+        }
     }
 }

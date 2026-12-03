@@ -14,6 +14,7 @@ use myproject_storage::{
     Snapshot, Volume,
     helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
 };
+use serde::{Deserialize, Serialize};
 
 use crate::app::{App, Msg};
 
@@ -28,9 +29,25 @@ pub(crate) struct Storage {
     pub open: bool,
     /// Drive letters with an eject in progress.
     ejecting: Vec<char>,
+    wsl_loading: bool,
+    wsl_distros: Vec<String>,
+    wsl_error: Option<String>,
+    selected_distro: Option<String>,
+    linux_busy: Vec<(u32, u32)>,
+    linux_mounts: Vec<LinuxMount>,
     rescan_at: Option<Instant>,
     selected: Option<(u32, usize)>,
     dialog: Option<StorageDialog>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LinuxMount {
+    disk_number: u32,
+    disk_size: u64,
+    disk_serial: String,
+    partition_number: u32,
+    distro: String,
 }
 
 enum Action {
@@ -40,6 +57,8 @@ enum Action {
     Select(u32, usize),
     AddMountPoint(String),
     RemoveMountPoint(String),
+    MountLinux(Disk, Partition, String),
+    UnmountLinux(Disk, Partition, String),
 }
 
 #[derive(Clone)]
@@ -143,15 +162,172 @@ fn status(snap: &Snapshot, disk: &Disk, part: &Partition, vol: Option<&Volume>) 
 }
 
 impl App {
+    pub(crate) fn restore_linux_mounts(&mut self) -> Result<(), String> {
+        let Some(contents) = crate::session::Session::read_config("linux-mounts.json") else {
+            return Ok(());
+        };
+        self.storage.linux_mounts = serde_json::from_str(&contents)
+            .map_err(|error| format!("Couldn't read saved Linux mount state: {error}"))?;
+        Ok(())
+    }
+
+    fn save_linux_mounts(&self) -> Result<(), String> {
+        let saved: Vec<_> = self
+            .storage
+            .linux_mounts
+            .iter()
+            .filter(|mount| !mount.disk_serial.is_empty())
+            .cloned()
+            .collect();
+        let json = serde_json::to_string_pretty(&saved)
+            .map_err(|error| format!("Couldn't serialize Linux mount state: {error}"))?;
+        crate::session::Session::write_config("linux-mounts.json", &json)
+            .map_err(|error| format!("Couldn't save Linux mount state: {error}"))
+    }
+
     pub(crate) fn load_storage(&mut self) {
         if self.storage.loading {
             return;
         }
         self.storage.loading = true;
+        self.storage.wsl_loading = true;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
             let snap = crate::winstorage::snapshot();
             if tx.send(Msg::Storage(Box::new(snap))).is_ok() {
+                ctx.request_repaint();
+            }
+            if tx
+                .send(Msg::WslDistros(crate::wsl::distributions()))
+                .is_ok()
+            {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub(crate) fn wsl_distros_loaded(&mut self, result: Result<Vec<String>, String>) {
+        self.storage.wsl_loading = false;
+        match result {
+            Ok(distros) => {
+                if self
+                    .storage
+                    .selected_distro
+                    .as_ref()
+                    .is_none_or(|selected| !distros.contains(selected))
+                {
+                    self.storage.selected_distro = distros.first().cloned();
+                }
+                self.storage.wsl_error = None;
+                self.storage.wsl_distros = distros;
+            }
+            Err(error) => {
+                self.storage.wsl_error = Some(error);
+                self.storage.wsl_distros.clear();
+                self.storage.selected_distro = None;
+            }
+        }
+    }
+
+    pub(crate) fn linux_mounted(
+        &mut self,
+        disk: Disk,
+        partition: Partition,
+        distro: String,
+        result: Result<PathBuf, String>,
+    ) {
+        let pair = (disk.number, partition.number);
+        self.storage.linux_busy.retain(|item| *item != pair);
+        match result {
+            Ok(path) => {
+                self.storage
+                    .linux_mounts
+                    .retain(|record| (record.disk_number, record.partition_number) != pair);
+                self.storage.linux_mounts.push(LinuxMount {
+                    disk_number: disk.number,
+                    disk_size: disk.size,
+                    disk_serial: disk.serial,
+                    partition_number: partition.number,
+                    distro,
+                });
+                if let Err(error) = self.save_linux_mounts() {
+                    self.notify(error);
+                }
+                self.navigate(self.active, path);
+            }
+            Err(error) => self.notify(error),
+        }
+    }
+
+    pub(crate) fn linux_unmounted(
+        &mut self,
+        disk: Disk,
+        partition: Partition,
+        distro: String,
+        result: Result<String, String>,
+    ) {
+        let pair = (disk.number, partition.number);
+        self.storage.linux_busy.retain(|item| *item != pair);
+        match result {
+            Ok(message) => {
+                self.storage.linux_mounts.retain(|record| {
+                    (
+                        record.disk_number,
+                        record.partition_number,
+                        record.distro.as_str(),
+                    ) != (disk.number, partition.number, distro.as_str())
+                });
+                if let Err(error) = self.save_linux_mounts() {
+                    self.notify(format!("{message} {error}"));
+                } else {
+                    self.notify(message);
+                }
+            }
+            Err(error) => self.notify(error),
+        }
+    }
+
+    fn start_linux_mount(&mut self, disk: Disk, partition: Partition, distro: String) {
+        if self
+            .storage
+            .linux_busy
+            .contains(&(disk.number, partition.number))
+        {
+            return;
+        }
+        self.storage
+            .linux_busy
+            .push((disk.number, partition.number));
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let result = crate::wsl::mount_partition(&distro, &disk, &partition);
+            if tx
+                .send(Msg::LinuxMounted(disk, partition, distro, result))
+                .is_ok()
+            {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn start_linux_unmount(&mut self, disk: Disk, partition: Partition, distro: String) {
+        if self
+            .storage
+            .linux_busy
+            .contains(&(disk.number, partition.number))
+        {
+            return;
+        }
+        self.storage
+            .linux_busy
+            .push((disk.number, partition.number));
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let result = crate::wsl::unmount_partition(&distro, &disk, &partition);
+            if tx
+                .send(Msg::LinuxUnmounted(disk, partition, distro, result))
+                .is_ok()
+            {
                 ctx.request_repaint();
             }
         });
@@ -354,6 +530,28 @@ impl App {
                     if self.storage.loading {
                         ui.spinner();
                     }
+                    ui.separator();
+                    if self.storage.wsl_loading {
+                        ui.spinner();
+                        ui.label("Checking WSL…");
+                    } else if !self.storage.wsl_distros.is_empty() {
+                        egui::ComboBox::from_label("Linux access via")
+                            .selected_text(
+                                self.storage
+                                    .selected_distro
+                                    .as_deref()
+                                    .unwrap_or("Choose a distro"),
+                            )
+                            .show_ui(ui, |ui| {
+                                for distro in &self.storage.wsl_distros {
+                                    ui.selectable_value(
+                                        &mut self.storage.selected_distro,
+                                        Some(distro.clone()),
+                                        distro,
+                                    );
+                                }
+                            });
+                    }
                     if let Some(s) = &self.storage.snap {
                         ui.label(
                             RichText::new(format!(
@@ -365,6 +563,16 @@ impl App {
                         );
                     }
                 });
+                if let Some(error) = &self.storage.wsl_error {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                } else if !self.storage.wsl_loading && self.storage.wsl_distros.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Install a normal WSL 2 Linux distribution to browse Linux partitions. Docker Desktop's internal distribution is not supported.",
+                        )
+                        .weak(),
+                    );
+                }
                 ui.separator();
                 let Some(snap) = &self.storage.snap else {
                     ui.label("Reading disks…");
@@ -407,6 +615,12 @@ impl App {
                 }
                 Action::RemoveMountPoint(path) => {
                     self.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
+                }
+                Action::MountLinux(disk, partition, distro) => {
+                    self.start_linux_mount(disk, partition, distro);
+                }
+                Action::UnmountLinux(disk, partition, distro) => {
+                    self.start_linux_unmount(disk, partition, distro);
                 }
             }
         }
@@ -681,6 +895,58 @@ fn partition_row(
     }
     ui.label(status(snap, disk, part, vol));
     ui.horizontal(|ui| {
+        let linux =
+            part.ptype.is_linux() || part.probed.as_ref().is_some_and(|fs| fs.kind.is_linux());
+        if linux {
+            let pair = (disk.number, part.number);
+            let busy = st.linux_busy.contains(&pair);
+            let mounted = st.linux_mounts.iter().find(|mount| {
+                mount.disk_number == disk.number
+                    && mount.disk_size == disk.size
+                    && mount.disk_serial == disk.serial
+                    && mount.partition_number == part.number
+            });
+            if let Some(mount) = mounted {
+                let distro = mount.distro.clone();
+                let path = crate::wsl::mount_path(&distro, disk.number, part.number);
+                if ui.small_button("Open Linux").clicked() {
+                    actions.push(Action::Open(path));
+                }
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(if busy { "Unmounting…" } else { "Unmount" }),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::UnmountLinux(disk.clone(), part.clone(), distro));
+                }
+            } else {
+                let blocked = linux_mount_block(snap, disk, part);
+                let enabled = !busy && st.selected_distro.is_some() && blocked.is_none();
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(if busy {
+                            "Mounting…"
+                        } else {
+                            "Mount read-only"
+                        }),
+                    )
+                    .on_disabled_hover_text(
+                        blocked.unwrap_or("Select a normal WSL 2 distribution first."),
+                    )
+                    .clicked()
+                    && let Some(distro) = &st.selected_distro
+                {
+                    actions.push(Action::MountLinux(
+                        disk.clone(),
+                        part.clone(),
+                        distro.clone(),
+                    ));
+                }
+            }
+        }
         if let Some(v) = vol {
             if let Some(mp) = v.mount_points.first()
                 && ui.small_button("Open").clicked()
@@ -714,11 +980,34 @@ fn partition_row(
                     actions.push(Action::RemoveMountPoint(mount_point.clone()));
                 }
             }
-        } else if part.ptype.is_linux() {
-            ui.add_enabled(false, egui::Button::new("Mount…").small())
-                .on_disabled_hover_text("Mounting Linux partitions arrives in Milestone 5.");
         }
     });
+}
+
+fn linux_mount_block(snap: &Snapshot, disk: &Disk, partition: &Partition) -> Option<&'static str> {
+    if partition
+        .probed
+        .as_ref()
+        .is_some_and(|fs| !fs.kind.mountable_in_wsl())
+    {
+        return Some("This Linux partition is a container, swap, or unsupported filesystem.");
+    }
+    if disk.removable || matches!(disk.bus, BusKind::Usb | BusKind::Sd | BusKind::Mmc) {
+        return Some("WSL disk mounting does not support USB/SD removable devices.");
+    }
+    if disk.partitions.iter().any(|part| part.ptype.is_system()) {
+        return Some("A disk containing a Windows system partition is protected.");
+    }
+    if snap.volumes.iter().any(|volume| {
+        !volume.mount_points.is_empty()
+            && volume
+                .extents
+                .iter()
+                .any(|extent| extent.disk == disk.number)
+    }) {
+        return Some("This disk has a Windows-mounted volume. Unmount it in Windows first.");
+    }
+    None
 }
 
 fn partition_bar(

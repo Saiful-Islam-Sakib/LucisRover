@@ -27,7 +27,7 @@ Crates are added as milestones need them. Current crates are marked **(exists)**
 | `myproject-ops` **(exists)** | Operation planner (dry run), transfer queue, verification, undo journal |
 | `index` | MFT/USN indexer and search |
 | `myproject-storage` **(exists)** | Disk/partition/volume model, filesystem detection, helper protocol |
-| `myproject-helper` **(exists)** | Elevated binary for validated drive-letter/folder mount-point requests; Linux mounting remains Milestone 5 |
+| `myproject-helper` **(exists)** | Elevated binary for validated Windows mount-point and WSL physical-disk attach/detach requests |
 | `winshell` | Win32/COM adapters: shell menus, icons, Recycle Bin, Restart Manager, clipboard, drag & drop |
 
 ## Location providers
@@ -48,8 +48,8 @@ Implementations: `WindowsFs` (Win32, `\\?\` long paths), `LinuxMount` (Linux vol
 
 Windows has no in-box ext4/Btrfs driver, so access goes through pluggable backends that each report capabilities:
 
-1. **WSL 2 mount backend (first).** Helper runs `wsl --mount \\.\PHYSICALDRIVEn --partition N --type ext4 [--options ro]`; the volume appears under `\\wsl.localhost\<distro>\mnt\wsl\PHYSICALDRIVEnpN`. Real Linux kernel read/write; permissions/owners changed via `wsl -u root chmod/chown`.
-   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered.
+1. **WSL 2 mount backend (first).** The elevated helper attaches `\\.\PHYSICALDRIVEn` with `wsl --mount ... --bare`; inside a selected, normal WSL distribution, the app identifies the disk and partition using `lsblk` JSON and mounts only an exact, unambiguous match under `/mnt/myproject` with filesystem-specific read-only/no-recovery options. Windows opens it at `\\wsl.localhost\<distro>\mnt\myproject\...`. Do not pass `--options ro` to `wsl --mount`: generic read-only options are unsupported there. This initial backend remains read-only; write access requires later consistency testing and an explicit safety design.
+   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. It never takes a disk offline, formats, or repartitions it.
 2. **Userspace library backend (research spike).** Read/write ext4 directly from the raw partition via a library such as `lwext4` (FFI). Targets the same-disk dual-boot case. Write stays disabled until it passes journal/consistency testing on disposable images.
 3. **Third-party drivers (detect only).** If WinBtrfs or a commercial ext4 driver is installed, treat its drive letter as a normal volume and report it.
 

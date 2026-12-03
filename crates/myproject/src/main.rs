@@ -17,6 +17,7 @@ mod win;
 mod winhelper;
 mod winops;
 mod winstorage;
+mod wsl;
 
 use std::path::PathBuf;
 

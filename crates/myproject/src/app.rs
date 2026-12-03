@@ -41,6 +41,19 @@ pub(crate) enum Msg {
     Storage(Box<myproject_storage::Snapshot>),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
+    WslDistros(Result<Vec<String>, String>),
+    LinuxMounted(
+        myproject_storage::Disk,
+        myproject_storage::Partition,
+        String,
+        Result<PathBuf, String>,
+    ),
+    LinuxUnmounted(
+        myproject_storage::Disk,
+        myproject_storage::Partition,
+        String,
+        Result<String, String>,
+    ),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -171,6 +184,9 @@ impl App {
             storage: crate::storage_ui::Storage::default(),
             ctx,
         };
+        if let Err(error) = app.restore_linux_mounts() {
+            app.notify(error);
+        }
         let fresh = saved.sides.is_empty();
         for i in 0..2 {
             let state = saved.sides.get(i).cloned().unwrap_or_default();
@@ -528,6 +544,13 @@ impl App {
                     }
                     Err(error) => self.notify(error),
                 },
+                Msg::WslDistros(result) => self.wsl_distros_loaded(result),
+                Msg::LinuxMounted(disk, partition, distro, result) => {
+                    self.linux_mounted(disk, partition, distro, result)
+                }
+                Msg::LinuxUnmounted(disk, partition, distro, result) => {
+                    self.linux_unmounted(disk, partition, distro, result)
+                }
             }
         }
     }

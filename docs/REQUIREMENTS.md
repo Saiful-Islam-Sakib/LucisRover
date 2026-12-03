@@ -80,6 +80,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - Preserve Linux semantics: case-sensitive names, symlinks, permissions, uid/gid, names illegal on Windows
 - Permission/owner editor (`chmod`/`chown` equivalent) for Linux volumes
 - Read-only by default per mount; one-click switch to read-write with a clear warning
+- The initial WSL backend is read-only only. Read-write mounting is not exposed until consistency and recovery behavior has been validated on disposable images; do not pass `--options ro` to `wsl --mount` because WSL does not support generic read-only options there.
 - Show backend capability per volume: read, write, permissions, symlinks, xattrs
 
 ### Customization & accessibility

@@ -16,7 +16,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
 | 3. Safe file operations | **Done** |
 | 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
-| 5–8 | Not started |
+| 5. Linux partitions (read-only WSL backend) | **Implemented; manual validation pending** |
+| 6–8 | Not started |
 
 ### Milestone 4 checkpoint
 
@@ -27,7 +28,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Resumed after interruption: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**51 passed, 1 ignored**), and `cargo build --workspace --release` passed. Release `--dump-storage` returned 1 disk, 3 volumes, 1 `subst` alias; the storage-dashboard screenshot rendered correctly at 1800 × 1140 (~40 MB private memory).
 - Exercised the **actual helper process and named-pipe protocol** with an invalid volume identifier; it returned a structured error without touching a disk. Unit tests cover malformed/versioned requests and mount-point path validation. Corrected mount-point enumeration to grow the buffer and unused-letter detection to consult Windows' actual drive mask.
 - **Not yet verified:** an actual UAC elevation/mount/unmount cycle on a disposable VHD, ISO/VHD mount or detach, and USB/optical safe eject. Do not treat these as hardware-certified. Test only with expendable media, with the user's authorization; never mutate the shared machine's real partitions.
-- Next milestone: Linux partitions (Milestone 5). Start by verifying WSL 2 availability and testing read-only mounting of a **disposable** ext4 image; protect the system disk and do not enable writes before consistency tests.
+- Milestone 5 is now in progress; the read-only design and current verification limits are recorded below.
+
+## Milestone 5 — Linux partitions through WSL 2 (implemented; manual validation pending)
+
+- Discovery confirmed WSL 3.0.5.0 with kernel 6.1.58.1-1 is installed, but the only registered distro is `docker-desktop`; the app filters its internal distro and does not install a user distro automatically.
+- The WSL helper protocol is now version 2 and adds only validated physical-disk attach (`wsl --mount ... --bare`) and detach operations. The helper independently blocks the Windows system disk and disks with Windows-mounted volumes; it never offlines, formats, or repartitions disks.
+- The dashboard discovers/selects normal WSL distributions, explains when none are installed, blocks removable USB/SD devices and Windows-mounted/system partitions, and exposes read-only mount/open/unmount actions for Linux partitions.
+- The WSL provider verifies a WSL 2 kernel before elevation, uses argument-separated commands, exact disk-size plus partition-number/size matching, supported filesystem allowlisting, read-only/no-recovery options (ext2 `ro`; ext3/4 `ro,noload`; Btrfs `ro,nologreplay`; XFS/F2FS `ro,norecovery`), and collision checks for its mount path. Disk attach is undone after failed mount attempts only when the provider can verify that the disk is unused. Successful mounts are recorded by disk number, size, serial, partition, and distro so the UI can safely offer unmount after restart when the same disk is still present.
+- **Not yet verified:** this machine has no normal WSL distro, and no disposable Linux disk/image was attached or mounted. UAC disk operations, filesystem mount behavior, and UNC navigation therefore remain for the user’s manual test. Do not test against the Windows disk or valuable media.
+- Verified: WSL distribution parsing, internal-distro filtering, WSL 2 kernel identification, exact `lsblk` disk/partition matching, Linux device/path validation, filesystem option selection, helper protocol round trips, and all workspace tests. `cargo fmt --all`, strict workspace Clippy, `cargo test --workspace` (**54 passed, 1 ignored**), and `cargo build --workspace --release` pass. The release storage inventory smoke test reports 1 disk and 3 volumes; the release dashboard screenshot shows the expected “install a normal WSL 2 distribution” state.
+- Safe-point note: no physical disk was attached, mounted, detached, formatted, or repartitioned. Proceed to Milestone 6 while leaving hardware/UAC validation for the user's manual test.
 
 ## Milestone 1 — Browsing foundation (done)
 

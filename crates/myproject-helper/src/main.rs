@@ -4,7 +4,9 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{BufRead, BufReader, Read, Write},
+    mem::size_of,
     os::windows::{ffi::OsStrExt, io::FromRawHandle},
+    process::Command,
 };
 
 use myproject_storage::helper::{
@@ -12,11 +14,19 @@ use myproject_storage::helper::{
 };
 use windows::{
     Win32::{
+        Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_NO_MORE_FILES, HANDLE},
         Storage::FileSystem::{
             CreateFileW, DeleteVolumeMountPointW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE,
-            OPEN_EXISTING, SetVolumeMountPointW,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose,
+            GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+            GetVolumePathNamesForVolumeNameW, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
+            SetVolumeMountPointW,
         },
-        System::SystemInformation::GetWindowsDirectoryW,
+        System::{
+            IO::DeviceIoControl,
+            Ioctl::{DISK_EXTENT, VOLUME_DISK_EXTENTS},
+            SystemInformation::GetWindowsDirectoryW,
+        },
     },
     core::PCWSTR,
 };
@@ -89,19 +99,293 @@ fn process_request(request: HelperRequest) -> HelperResponse {
             message: format!("Unsupported helper protocol version {}.", request.version),
         };
     }
+    let success_message = match &request.action {
+        HelperAction::AttachLinuxDisk { .. } => "The physical disk is attached to WSL.",
+        HelperAction::DetachLinuxDisk { .. } => "The physical disk is detached from WSL.",
+        _ => "Storage mount point updated.",
+    };
     let result = match request.action {
         HelperAction::SetMountPoint {
             volume_path,
             mount_point,
         } => set_mount_point(&volume_path, &mount_point),
         HelperAction::RemoveMountPoint { mount_point } => remove_mount_point(&mount_point),
+        HelperAction::AttachLinuxDisk { disk_number } => attach_linux_disk(disk_number),
+        HelperAction::DetachLinuxDisk { disk_number } => detach_linux_disk(disk_number),
     };
     match result {
         Ok(()) => HelperResponse {
             ok: true,
-            message: "Storage mount point updated.".into(),
+            message: success_message.into(),
         },
         Err(message) => HelperResponse { ok: false, message },
+    }
+}
+
+fn attach_linux_disk(disk_number: u32) -> Result<(), String> {
+    validate_linux_disk(disk_number)?;
+    let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
+    let output = Command::new("wsl.exe")
+        .args(["--mount", &path, "--bare"])
+        .output()
+        .map_err(|e| format!("Couldn't start WSL to attach the disk: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "WSL couldn't attach {path}. The disk must not be in use by Windows; USB/SD devices and the Windows system disk aren't supported. {}",
+            process_message(&output.stderr, &output.stdout)
+        ))
+    }
+}
+
+fn detach_linux_disk(disk_number: u32) -> Result<(), String> {
+    validate_linux_disk(disk_number)?;
+    let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
+    let output = Command::new("wsl.exe")
+        .args(["--unmount", &path])
+        .output()
+        .map_err(|e| format!("Couldn't start WSL to detach the disk: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "WSL couldn't detach {path}. Confirm no Linux files are open and unmount the filesystem first. {}",
+            process_message(&output.stderr, &output.stdout)
+        ))
+    }
+}
+
+fn validate_linux_disk(disk_number: u32) -> Result<(), String> {
+    let path = wide(&format!(r"\\.\PHYSICALDRIVE{disk_number}"));
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    }
+    .map_err(|e| format!("The selected physical disk isn't available: {e}"))?;
+    drop(OwnedHandle(handle));
+    if windows_system_disks()?.contains(&disk_number) {
+        return Err("The Windows system disk is protected and cannot be attached to WSL.".into());
+    }
+    if windows_mounted_disks()?.contains(&disk_number) {
+        return Err(
+            "The selected disk has a volume mounted in Windows. Unmount it before using WSL."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn windows_mounted_disks() -> Result<Vec<u32>, String> {
+    let mut name = vec![0u16; 64];
+    let search = unsafe { FindFirstVolumeW(&mut name) }
+        .map_err(|e| format!("Couldn't inspect Windows volume mounts: {e}"))?;
+    let search = VolumeSearch(search);
+    let mut disks = Vec::new();
+    loop {
+        let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+        let volume = String::from_utf16_lossy(&name[..end]);
+        let mut paths = vec![0u16; 128];
+        let mut path_count = 0u32;
+        loop {
+            match unsafe {
+                GetVolumePathNamesForVolumeNameW(
+                    PCWSTR(name.as_ptr()),
+                    Some(&mut paths),
+                    &mut path_count,
+                )
+            } {
+                Ok(()) => break,
+                Err(error)
+                    if error.code() == ERROR_MORE_DATA.to_hresult()
+                        && path_count as usize > paths.len()
+                        && path_count < 1 << 20 =>
+                {
+                    paths.resize(path_count as usize, 0);
+                }
+                Err(error) => {
+                    return Err(format!("Couldn't inspect mounts for {volume}: {error}"));
+                }
+            }
+        }
+        if paths.first().is_some_and(|&c| c != 0) {
+            disks.extend(volume_disk_numbers(&volume)?);
+        }
+        match unsafe { FindNextVolumeW(search.0, &mut name) } {
+            Ok(()) => {}
+            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
+            Err(error) => return Err(format!("Couldn't finish checking Windows mounts: {error}")),
+        }
+    }
+    Ok(disks)
+}
+
+fn volume_disk_numbers(volume: &str) -> Result<Vec<u32>, String> {
+    let path = wide(volume.trim_end_matches('\\'));
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    }
+    .map_err(|e| format!("Couldn't inspect the mounted volume {volume}: {e}"))?;
+    let handle = OwnedHandle(handle);
+    let mut buffer = vec![0u64; 64];
+    let mut returned = 0u32;
+    unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+            None,
+            0,
+            Some(buffer.as_mut_ptr().cast()),
+            (buffer.len() * size_of::<u64>()) as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map_err(|e| format!("Couldn't determine the physical disk for {volume}: {e}"))?;
+    let bytes =
+        unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), returned as usize) };
+    let count = read::<u32>(bytes, 0)
+        .ok_or_else(|| format!("Windows returned an invalid layout for {volume}."))?;
+    let first = std::mem::offset_of!(VOLUME_DISK_EXTENTS, Extents);
+    if count as usize > bytes.len().saturating_sub(first) / size_of::<DISK_EXTENT>() {
+        return Err(format!(
+            "Windows returned an incomplete layout for {volume}."
+        ));
+    }
+    let mut disks = Vec::new();
+    for i in 0..count as usize {
+        let extent = read::<DISK_EXTENT>(bytes, first + i * size_of::<DISK_EXTENT>())
+            .ok_or_else(|| format!("Windows returned an incomplete layout for {volume}."))?;
+        disks.push(extent.DiskNumber);
+    }
+    Ok(disks)
+}
+
+fn windows_system_disks() -> Result<Vec<u32>, String> {
+    let mut system_dir = vec![0u16; 32_768];
+    let n = unsafe { GetWindowsDirectoryW(Some(&mut system_dir)) } as usize;
+    if !(3..system_dir.len()).contains(&n) {
+        return Err("Couldn't identify the Windows system volume.".into());
+    }
+    let mut volume_root = vec![0u16; 32_768];
+    unsafe { GetVolumePathNameW(PCWSTR(system_dir.as_ptr()), &mut volume_root) }
+        .map_err(|e| format!("Couldn't identify the Windows system volume: {e}"))?;
+    let mut volume_name = vec![0u16; 128];
+    unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(volume_root.as_ptr()), &mut volume_name) }
+        .map_err(|e| format!("Couldn't identify the Windows system disk: {e}"))?;
+    let name_end = volume_name
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(volume_name.len());
+    let volume_name = String::from_utf16_lossy(&volume_name[..name_end]);
+    let path = wide(volume_name.trim_end_matches('\\'));
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    }
+    .map_err(|e| format!("Couldn't inspect the Windows system disk: {e}"))?;
+    let handle = OwnedHandle(handle);
+    let mut buffer = vec![0u64; 64];
+    let mut returned = 0u32;
+    unsafe {
+        DeviceIoControl(
+            handle.0,
+            IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+            None,
+            0,
+            Some(buffer.as_mut_ptr().cast()),
+            (buffer.len() * size_of::<u64>()) as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map_err(|e| format!("Couldn't determine which disk contains Windows: {e}"))?;
+    let bytes =
+        unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), returned as usize) };
+    let Some(count) = read::<u32>(bytes, 0) else {
+        return Err("Windows returned an invalid system-disk layout.".into());
+    };
+    let first = std::mem::offset_of!(VOLUME_DISK_EXTENTS, Extents);
+    if count as usize > bytes.len().saturating_sub(first) / size_of::<DISK_EXTENT>() {
+        return Err("Windows returned an incomplete system-disk layout.".into());
+    }
+    let mut disks = Vec::new();
+    for i in 0..count as usize {
+        if let Some(extent) = read::<DISK_EXTENT>(bytes, first + i * size_of::<DISK_EXTENT>()) {
+            disks.push(extent.DiskNumber);
+        }
+    }
+    if disks.is_empty() {
+        return Err("Windows did not report the disk that contains its system volume.".into());
+    }
+    Ok(disks)
+}
+
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+struct VolumeSearch(HANDLE);
+
+impl Drop for VolumeSearch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = FindVolumeClose(self.0);
+        }
+    }
+}
+
+fn read<T: Copy>(bytes: &[u8], offset: usize) -> Option<T> {
+    (bytes.len() >= offset.checked_add(size_of::<T>())?)
+        .then(|| unsafe { std::ptr::read_unaligned(bytes.as_ptr().add(offset).cast()) })
+}
+
+fn process_message(stderr: &[u8], stdout: &[u8]) -> String {
+    let bytes = if stderr.is_empty() { stdout } else { stderr };
+    let text = if bytes.len() % 2 == 0 && bytes.iter().skip(1).step_by(2).all(|b| *b == 0) {
+        let words: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        String::from_utf16_lossy(&words)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    if text.is_empty() {
+        "No additional details were provided.".into()
+    } else {
+        text.to_owned()
     }
 }
 
