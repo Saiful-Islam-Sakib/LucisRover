@@ -81,7 +81,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Visually inspected all four 1440×900 variants and a 900×800 preview-open layout. Columns adapt to the available file-pane width so the optional preview does not cut off the file list. The HTML is self-contained and its JavaScript parses.
 - Application code and the restored release executable remain unchanged by the mockup. Obtain approval of the rendered design before implementing it in Rust.
 
-## UI v2 — approved design + settings + Explorer features (in progress)
+## UI v2 — approved design + settings + Explorer features (done; awaiting user's manual test)
 
 The user approved the mockup ("looks good") and asked for everything below in one pass. **Ask before adding any Explorer feature not on this list** (Libraries and OneDrive overlays were explicitly not selected; partition modification is deferred).
 
@@ -161,6 +161,11 @@ Progress notes for each item are appended below as they land.
   mail, editors, etc.; a synthetic pointer release follows because the modal loop eats mouse-up.
   Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window.
   Not yet: tabs/breadcrumbs as drop targets.
+- **v2-verify — done.** fmt, clippy `-D warnings`, `cargo test --workspace` (74 passed, 2 ignored),
+  `cargo build --release` (16.1 MB exe, ~120 MB working set at startup) and a release smoke run.
+  Known gaps to pick up next: checkbox-column gap in checkbox mode; shell menu on cross-folder
+  search results only gets the first folder's items; Windows Search index path untested (WSearch
+  stopped on the dev machine); tabs/breadcrumbs aren't drop targets.
 
 ## Milestone 1 — Browsing foundation (done)
 
