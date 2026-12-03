@@ -144,6 +144,15 @@ Progress notes for each item are appended below as they land.
   sidebar FREQUENT section shows the top 6 by frecency (count × age weight: ≤3 days 1.0 … >90 days
   0.1), needs ≥3 visits, and skips favorites and Quick access entries. 200 folders max (lowest score
   evicted). Right-click: Pin, Remove from Frequent, Clear frequent folders.
+- **v2-winsearch — landed (index path not live-tested: WSearch is stopped on the dev machine).**
+  `winsearch.rs` queries `SystemIndex` over OLE DB (`Search.CollatorDSO`; path, attributes, size
+  bound as VARIANTs). `search::run_best` uses it when Settings › Use Windows Search index is on, the
+  content query isn't a regex, the WSearch service is running (checked via the SCM first, because COM
+  calls into a stopped service hang) and the folder is in the crawl scope (3 s timeout); otherwise
+  it walks the folder and says why. Names are re-checked with `filter::matches` so wildcard rules
+  match the walk; content uses the index's word search (finds Office/PDF text too). Hidden/system
+  items are filtered by attributes. To test the live path: start WSearch and run
+  `cargo test -p myproject winsearch -- --include-ignored`.
 
 ## Milestone 1 — Browsing foundation (done)
 

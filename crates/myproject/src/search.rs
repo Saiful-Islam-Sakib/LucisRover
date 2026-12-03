@@ -39,6 +39,10 @@ pub(crate) struct SearchReport {
     pub skipped_binary: usize,
     pub truncated: bool,
     pub cancelled: bool,
+    /// Results came from the Windows Search index rather than a folder walk.
+    pub indexed: bool,
+    /// Why the index wasn't used, when it was wanted.
+    pub note: Option<String>,
 }
 
 impl SearchRequest {
@@ -76,6 +80,37 @@ impl SearchRequest {
     }
 }
 
+/// Uses the Windows Search index when allowed and the folder is indexed (regex content search
+/// always walks, since the index can't evaluate it); otherwise searches recursively.
+pub(crate) fn run_best(
+    request: SearchRequest,
+    use_index: bool,
+    cancel: &AtomicBool,
+) -> SearchReport {
+    if !use_index || request.content_regex.is_some() {
+        return run(request, cancel);
+    }
+    if !crate::winsearch::service_running() {
+        let mut report = run(request, cancel);
+        report.note =
+            Some("Windows Search service isn't running; searched the folder directly.".into());
+        return report;
+    }
+    if !crate::winsearch::is_indexed(&request.root) {
+        let mut report = run(request, cancel);
+        report.note = Some("Folder isn't indexed; searched it directly.".into());
+        return report;
+    }
+    match crate::winsearch::run(&request, cancel) {
+        Ok(report) => report,
+        Err(error) => {
+            let mut report = run(request, cancel);
+            report.note = Some(format!("{error}; searched the folder directly."));
+            report
+        }
+    }
+}
+
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
     let mut report = SearchReport {
         results: Vec::new(),
@@ -85,6 +120,8 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
         skipped_binary: 0,
         truncated: false,
         cancelled: false,
+        indexed: false,
+        note: None,
     };
     let content_lower = request.content_pattern.to_lowercase();
     let mut pending = vec![request.root.clone()];

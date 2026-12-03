@@ -32,6 +32,7 @@ mod watch;
 mod win;
 mod winhelper;
 mod winops;
+mod winsearch;
 mod winstorage;
 mod wsl;
 mod zipjob;

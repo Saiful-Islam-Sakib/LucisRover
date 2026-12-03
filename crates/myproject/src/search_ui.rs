@@ -209,14 +209,14 @@ impl App {
                         {
                             "Stopping search…"
                         } else {
-                            "Searching recursively…"
+                            "Searching…"
                         });
                     } else if ui.button("Search").clicked() {
                         actions.push(Action::Start);
                     }
                     ui.label(
                         RichText::new(
-                            "Content search reads UTF-8 files up to 8 MiB; regex matching is case-insensitive.",
+                            "Indexed folders use Windows Search (words, incl. Office/PDF). Otherwise: UTF-8 files up to 8 MiB; regex is case-insensitive.",
                         )
                         .small()
                         .weak(),
@@ -227,15 +227,27 @@ impl App {
                 }
                 if let Some(report) = &self.search.report {
                     ui.separator();
-                    ui.label(format!(
-                        "{} result(s) · {} traversal error(s) · {} large file(s) skipped · {} binary file(s) skipped{}{}",
-                        report.results.len(),
-                        report.error_count,
-                        report.skipped_large,
-                        report.skipped_binary,
-                        if report.truncated { " · result limit reached" } else { "" },
-                        if report.cancelled { " · cancelled" } else { "" },
-                    ));
+                    if report.indexed {
+                        ui.label(format!(
+                            "{} result(s) from the Windows Search index{}{}",
+                            report.results.len(),
+                            if report.truncated { " · result limit reached" } else { "" },
+                            if report.cancelled { " · cancelled" } else { "" },
+                        ));
+                    } else {
+                        ui.label(format!(
+                            "{} result(s) · {} traversal error(s) · {} large file(s) skipped · {} binary file(s) skipped{}{}",
+                            report.results.len(),
+                            report.error_count,
+                            report.skipped_large,
+                            report.skipped_binary,
+                            if report.truncated { " · result limit reached" } else { "" },
+                            if report.cancelled { " · cancelled" } else { "" },
+                        ));
+                    }
+                    if let Some(note) = &report.note {
+                        ui.label(RichText::new(note).small().weak());
+                    }
                     for error in &report.errors {
                         ui.label(RichText::new(error).small().color(egui::Color32::LIGHT_RED));
                     }
@@ -296,8 +308,9 @@ impl App {
         self.search.error = None;
         self.search.report = None;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let use_index = self.settings.windows_search;
         thread::spawn(move || {
-            let report = crate::search::run(request, &cancel);
+            let report = crate::search::run_best(request, use_index, &cancel);
             if tx.send(Msg::SearchCompleted(Box::new(report))).is_ok() {
                 ctx.request_repaint();
             }
