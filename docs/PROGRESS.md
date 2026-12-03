@@ -81,6 +81,26 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Visually inspected all four 1440×900 variants and a 900×800 preview-open layout. Columns adapt to the available file-pane width so the optional preview does not cut off the file list. The HTML is self-contained and its JavaScript parses.
 - Application code and the restored release executable remain unchanged by the mockup. Obtain approval of the rendered design before implementing it in Rust.
 
+## UI v2 — approved design + settings + Explorer features (in progress)
+
+The user approved the mockup ("looks good") and asked for everything below in one pass. **Ask before adding any Explorer feature not on this list** (Libraries and OneDrive overlays were explicitly not selected; partition modification is deferred).
+
+Work items (session todo ids in brackets), roughly in order:
+
+1. [v2-design] Port the mockup to egui: Light/Dark palettes, Compact/Comfortable density, Segoe UI + Segoe MDL2 Assets icons, restyled tabs / nav row / command strip / sidebar / list / status bar.
+2. [v2-settings] Settings page (sidebar Settings button, `Ctrl+,`), persisted in `settings.json`, live-switchable: Theme Light/Dark/System, Density; Folder Options: show hidden, show protected OS files, hide known extensions, single vs double click, open folders in same tab/new tab/new window, full path in title bar, drive letter before/after label, folder size info in tooltips, encrypted/compressed in color, remember per-folder view, confirm delete, recycle vs permanent default, folders first, natural sort, item checkboxes, relative/absolute dates, KB vs KiB, startup location Home/This PC/last session, restore previous tabs.
+3. [v2-shell-icons] Native file-type icons and thumbnails (shell, cached off the UI thread).
+4. [v2-grid-views] Icon/grid views (small/medium/large).
+5. [v2-details-pane] Details pane.  6. [v2-group-by] Group by type/date/size.
+7. [v2-shell-menu] Native shell context menu (shell extensions, Send to, Share).
+8. [v2-dragdrop] OLE drag and drop to/from other apps.  9. [v2-properties] Native Properties dialog.
+10. [v2-thispc] This PC page with drive cards, network locations and mapped drives.
+11. [v2-zip] Compress to ZIP / Extract all.  12. [v2-frequent] Quick access frequent folders.
+13. [v2-winsearch] Windows Search index (fallback to built-in recursive search).
+14. [v2-verify] fmt, clippy, tests, release build, screenshots.
+
+Progress notes for each item are appended below as they land.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**
