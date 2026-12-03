@@ -17,7 +17,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | 3. Safe file operations | **Done** |
 | 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
 | 5. Linux partitions (read-only WSL backend) | **Implemented; manual validation pending** |
-| 6–8 | Not started |
+| 6. Search & preview | **In progress** (recursive search, quick look, ZIP browsing) |
+| 7–8 | Not started |
 
 ### Milestone 4 checkpoint
 
@@ -39,6 +40,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - **Not yet verified:** this machine has no normal WSL distro, and no disposable Linux disk/image was attached or mounted. UAC disk operations, filesystem mount behavior, and UNC navigation therefore remain for the user’s manual test. Do not test against the Windows disk or valuable media.
 - Verified: WSL distribution parsing, internal-distro filtering, WSL 2 kernel identification, exact `lsblk` disk/partition matching, Linux device/path validation, filesystem option selection, helper protocol round trips, and all workspace tests. `cargo fmt --all`, strict workspace Clippy, `cargo test --workspace` (**54 passed, 1 ignored**), and `cargo build --workspace --release` pass. The release storage inventory smoke test reports 1 disk and 3 volumes; the release dashboard screenshot shows the expected “install a normal WSL 2 distribution” state.
 - Safe-point note: no physical disk was attached, mounted, detached, formatted, or repartitioned. Proceed to Milestone 6 while leaving hardware/UAC validation for the user's manual test.
+
+## Milestone 6 — Search & preview (in progress)
+
+- Discovery found no whole-drive index, recursive/content search, quick-look viewer, archive browser, file tags, duplicate finder, or disk-usage view. Current-folder filtering and command-palette fuzzy matching already exist.
+- Added asynchronous recursive name/content search: case-insensitive substring or regex, name globs, hidden-file toggle, cancellation, 1,000-result cap, bounded 8 MiB UTF-8 reads, binary/large-file skip counts, and visible traversal errors. Directory symlinks are not followed. Up to 50 saved search definitions persist in a separate JSON settings file and can be reloaded in the search window; they are not yet virtual folder locations.
+- Added Spacebar quick look for folders, UTF-8 text, and common images. Text, image file size, and decoded pixel count are bounded. PDF/audio/video currently show basic file metadata and open-with guidance; they do not render pages or probe media streams.
+- Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Other archive formats and extraction are not implemented.
+- `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
+- Verified: `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**59 passed, 1 ignored**), and `cargo build --workspace --release`. Focused tests cover search, preview, ZIP listing, and traversal filtering. Screenshot smoke checks show the search dialog opening via `Ctrl+Shift+F`, the normal file pane, and a sample ZIP listing (~40 MB private memory).
+- Still planned for this milestone: USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted/code preview, richer PDF/audio/video metadata, and 7z/tar-family archive support. The recursive search fallback is the only whole-drive discovery option today; it can be slow on large/network locations.
 
 ## Milestone 1 — Browsing foundation (done)
 

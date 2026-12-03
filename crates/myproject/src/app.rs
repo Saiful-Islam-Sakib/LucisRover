@@ -54,6 +54,9 @@ pub(crate) enum Msg {
         String,
         Result<String, String>,
     ),
+    SearchCompleted(Box<crate::search::SearchReport>),
+    PreviewCompleted(u64, Result<crate::preview::PreviewData, String>),
+    ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -122,6 +125,9 @@ pub struct App {
     save_error_shown: bool,
     pub(crate) ops: crate::jobs::Ops,
     pub(crate) storage: crate::storage_ui::Storage,
+    pub(crate) search: crate::search_ui::SearchState,
+    pub(crate) preview: crate::preview_ui::PreviewState,
+    pub(crate) archive: crate::archive_ui::ArchiveState,
 }
 
 impl App {
@@ -182,10 +188,17 @@ impl App {
             save_error_shown: false,
             ops: crate::jobs::Ops::load(),
             storage: crate::storage_ui::Storage::default(),
+            search: crate::search_ui::SearchState::default(),
+            preview: crate::preview_ui::PreviewState::default(),
+            archive: crate::archive_ui::ArchiveState::default(),
             ctx,
         };
-        if let Err(error) = app.restore_linux_mounts() {
-            app.notify(error);
+        let restore_errors: Vec<_> = [app.restore_linux_mounts(), app.restore_saved_searches()]
+            .into_iter()
+            .filter_map(Result::err)
+            .collect();
+        if !restore_errors.is_empty() {
+            app.notify(restore_errors.join("\n"));
         }
         let fresh = saved.sides.is_empty();
         for i in 0..2 {
@@ -309,12 +322,16 @@ impl App {
 
     /// Enter / double-click: open the folder under the cursor, or open the selected files.
     pub(crate) fn activate(&mut self, side: usize) {
-        if let Some(e) = self.pane(side).cursor_entry()
-            && e.is_dir
-        {
-            let p = e.path.clone();
-            self.navigate(side, p);
-            return;
+        if let Some(e) = self.pane(side).cursor_entry() {
+            if e.is_dir {
+                let p = e.path.clone();
+                self.navigate(side, p);
+                return;
+            }
+            if crate::archive::is_supported(&e.path) {
+                self.open_archive(e.path.clone());
+                return;
+            }
         }
         let files: Vec<PathBuf> = self
             .pane(side)
@@ -463,6 +480,20 @@ impl App {
             Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
             Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
             Cmd::OpenStorage => self.open_storage(),
+            Cmd::Search => self.open_search(),
+            Cmd::QuickLook => self.open_quick_look(),
+            Cmd::BrowseArchive => {
+                let path = self
+                    .pane(s)
+                    .selected_entries()
+                    .find(|entry| !entry.is_dir && crate::archive::is_supported(&entry.path))
+                    .map(|entry| entry.path.clone());
+                if let Some(path) = path {
+                    self.open_archive(path);
+                } else {
+                    self.notify("Select a ZIP archive to browse.");
+                }
+            }
             Cmd::EjectCurrent => self.eject_current(),
             Cmd::MountImage => {
                 let path = self
@@ -551,6 +582,9 @@ impl App {
                 Msg::LinuxUnmounted(disk, partition, distro, result) => {
                     self.linux_unmounted(disk, partition, distro, result)
                 }
+                Msg::SearchCompleted(report) => self.search_completed(*report),
+                Msg::PreviewCompleted(id, result) => self.preview_completed(id, result),
+                Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
             }
         }
     }
@@ -844,6 +878,7 @@ impl eframe::App for App {
         Panel::left("places")
             .resizable(true)
             .default_size(230.0)
+            .max_size(360.0)
             .show(ui, |ui| self.sidebar(ui));
         if self.ops.active().next().is_some() {
             Panel::bottom("transfers").show(ui, |ui| self.transfers_panel(ui));
@@ -856,6 +891,9 @@ impl eframe::App for App {
             }
         });
         self.storage_window(&ctx);
+        self.search_window(&ctx);
+        self.preview_window(&ctx);
+        self.archive_window(&ctx);
         self.palette_window(&ctx);
         self.ops_dialogs(&ctx);
         self.toast(&ctx);

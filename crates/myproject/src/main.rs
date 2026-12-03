@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod archive;
+mod archive_ui;
 mod commands;
 mod fonts;
 mod jobs;
 mod keyhook;
 mod ops_ui;
 mod palette;
+mod preview;
+mod preview_ui;
+mod search;
+mod search_ui;
 mod session;
 mod side;
 mod sidebar;

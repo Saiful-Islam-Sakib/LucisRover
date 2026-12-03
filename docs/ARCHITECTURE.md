@@ -41,7 +41,7 @@ trait LocationProvider {
 }
 ```
 
-Implementations: `WindowsFs` (Win32, `\\?\` long paths), `LinuxMount` (Linux volume through a backend), `Archive` (read first), later `Sftp`, `Smb`, `WebDav`.
+Implementations: `WindowsFs` (Win32, `\\?\` long paths), `LinuxMount` (Linux volume through a backend), `Archive` (read first; current ZIP browser is a separate read-only window, not yet a general location provider), later `Sftp`, `Smb`, `WebDav`.
 `Location` = provider id + lossless path, so Linux names illegal on Windows are never converted.
 
 ## Linux partition backends

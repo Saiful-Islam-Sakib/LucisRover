@@ -27,6 +27,9 @@ pub enum Cmd {
     CommandPalette,
     GoTo,
     OpenStorage,
+    Search,
+    QuickLook,
+    BrowseArchive,
     EjectCurrent,
     MountImage,
     CopyPath,
@@ -152,6 +155,12 @@ pub const COMMANDS: &[CmdInfo] = &[
         &[k(NONE, Key::F5), k(CTRL, Key::R)],
         true,
     ),
+    c(
+        Cmd::Search,
+        "Search files and contents…",
+        &[k(CTRL_SHIFT, Key::F)],
+        true,
+    ),
     c(Cmd::Filter, "Filter this folder", &[k(CTRL, Key::F)], true),
     c(
         Cmd::ToggleHidden,
@@ -193,6 +202,13 @@ pub const COMMANDS: &[CmdInfo] = &[
     ),
     c(Cmd::GoTo, "Go to folder…", &[k(CTRL, Key::P)], true),
     c(Cmd::OpenStorage, "Open storage dashboard", &[], true),
+    c(
+        Cmd::QuickLook,
+        "Quick Look preview",
+        &[k(NONE, Key::Space)],
+        false,
+    ),
+    c(Cmd::BrowseArchive, "Browse ZIP archive", &[], false),
     c(Cmd::EjectCurrent, "Safely eject current drive", &[], true),
     c(Cmd::MountImage, "Mount selected ISO/VHD/VHDX", &[], false),
     c(
