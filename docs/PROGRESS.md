@@ -159,8 +159,18 @@ Progress notes for each item are appended below as they land.
   itself is refused. Leaving the window (or moving over another app's window) hands off to a real
   OLE drag (`SHDoDragDrop` on a shell-item data object) so files can be dropped into Explorer,
   mail, editors, etc.; a synthetic pointer release follows because the modal loop eats mouse-up.
-  Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window.
-  Not yet: tabs/breadcrumbs as drop targets.
+  Drops *in* from Explorer/other apps use egui's dropped files (`jobs.rs` `handle_drops`, overlay in
+  `ops_ui.rs`): same drive moves, other drive copies, Ctrl/Shift override; they go to the folder
+  open in the pane under the pointer.
+  Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window. Drop-in was
+  not re-tested by hand in the UI v2 round.
+  Not yet: tabs/breadcrumbs as drop targets; drop-in onto a specific folder row.
+- **Network locations / mapped drives** — mapped network drives appear in the sidebar (tooltip
+  "Network drive → \\server\share") and in This PC's "Network locations" group; `\\server\share`
+  paths open from the address bar. Not covered: browsing the Network neighbourhood or saved
+  network-place shortcuts.
+- **Share / Send to** — come from the native Windows menu (`shellmenu.rs`, "Show more options" or
+  Shift+right-click), so they match Explorer, including third-party Send to targets.
 - **v2-verify — done.** fmt, clippy `-D warnings`, `cargo test --workspace` (74 passed, 2 ignored),
   `cargo build --release` (16.1 MB exe, ~120 MB working set at startup) and a release smoke run.
   Known gaps to pick up next: checkbox-column gap in checkbox mode; shell menu on cross-folder
@@ -232,7 +242,7 @@ Design: new crate `crates/myproject-storage` (platform-neutral: model + filesyst
 
 - The `Y:` folder alias now shows its target path instead of duplicating `C:` capacity.
 - The elevated helper has no end-to-end privileged test on a disposable volume yet. Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
-- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no drag *out* to Explorer yet (drops *in* work); no redo; the drop target side is the last hovered pane.
+- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no redo; files dropped in from other apps land in the pane under the pointer's current folder (not on a specific folder row). Drag out to other apps landed in v2-dragdrop.
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - File icons are generic glyphs; real shell icons (SHGetFileInfo, cached per extension) are planned with the `winshell` work.
 
