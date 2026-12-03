@@ -93,7 +93,7 @@ pub(crate) fn list(path: PathBuf, prefix: String) -> Result<ArchiveListing, Stri
     })
 }
 
-fn safe_archive_name(raw_name: &str) -> Option<String> {
+pub(crate) fn safe_archive_name(raw_name: &str) -> Option<String> {
     let normalized = raw_name.replace('\\', "/");
     let relative = normalized.trim_end_matches('/');
     if normalized.starts_with('/')

@@ -68,6 +68,15 @@ pub(crate) enum What {
         side: usize,
         is_dir: bool,
     },
+    Compress {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Extract {
+        archive: PathBuf,
+        /// Chosen by the worker (it depends on the archive's contents).
+        dest: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +162,14 @@ impl Job {
                 display_name(src),
                 display_name(dst)
             ),
+            What::Compress { sources, dest } => {
+                format!(
+                    "Compressing {} to \"{}\"",
+                    items(sources),
+                    display_name(dest)
+                )
+            }
+            What::Extract { archive, .. } => format!("Extracting \"{}\"", display_name(archive)),
         }
     }
 
@@ -185,6 +202,21 @@ impl Job {
                 display_name(src),
                 display_name(dst)
             ),
+            What::Compress { sources, dest } => {
+                format!(
+                    "Compressed {} to \"{}\"",
+                    items(sources),
+                    display_name(dest)
+                )
+            }
+            What::Extract { archive, dest } => match dest {
+                Some(dest) => format!(
+                    "Extracted \"{}\" to \"{}\"",
+                    display_name(archive),
+                    display_name(dest)
+                ),
+                None => format!("Extracted \"{}\"", display_name(archive)),
+            },
         }
     }
 
@@ -437,6 +469,60 @@ impl App {
         });
     }
 
+    /// Packs the selection into a new ZIP next to it (Explorer's "Compress to ZIP file").
+    pub(crate) fn compress_selected(&mut self, s: usize) {
+        let sources = self.selected_paths(s);
+        let Some(dest) = crate::zipjob::zip_destination(&sources) else {
+            self.notify("Select the files or folders to compress.");
+            return;
+        };
+        self.spawn_zip(What::Compress { sources, dest });
+    }
+
+    /// Unpacks each selected ZIP into a new folder named after it.
+    pub(crate) fn extract_selected(&mut self, s: usize) {
+        let archives: Vec<PathBuf> = self
+            .pane(s)
+            .selected_entries()
+            .filter(|e| !e.is_dir && crate::archive::is_supported(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        if archives.is_empty() {
+            self.notify("Select a ZIP archive to extract.");
+        }
+        for archive in archives {
+            self.spawn_zip(What::Extract {
+                archive,
+                dest: None,
+            });
+        }
+    }
+
+    fn spawn_zip(&mut self, what: What) {
+        let i = self.add_job(what.clone(), Phase::Running);
+        let job = &mut self.ops.jobs[i];
+        job.started = Some(Instant::now());
+        let (id, control) = (job.id, job.control.clone());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let mut send = |p: &Progress| {
+                let _ = tx.send(Msg::Job(id, JobEvent::Progress(p.clone())));
+                ctx.request_repaint();
+            };
+            let report = match &what {
+                What::Compress { sources, dest } => {
+                    crate::zipjob::compress(sources, dest, &control, &mut send)
+                }
+                What::Extract { archive, .. } => {
+                    crate::zipjob::extract(archive, &control, &mut send)
+                }
+                _ => Report::default(),
+            };
+            let _ = tx.send(Msg::Job(id, JobEvent::Finished(Box::new(report))));
+            ctx.request_repaint();
+        });
+    }
+
     /// Called from the preview dialog.
     pub(crate) fn approve_job(&mut self, id: u64) {
         if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id) {
@@ -561,7 +647,10 @@ impl App {
         }
     }
 
-    fn finish_job(&mut self, job: Job, report: Report) {
+    fn finish_job(&mut self, mut job: Job, report: Report) {
+        if let What::Extract { dest, .. } = &mut job.what {
+            *dest = report.results.first().cloned();
+        }
         let open_new_folder_for_rename = match &job.what {
             What::NewFolder {
                 path: Some(path),

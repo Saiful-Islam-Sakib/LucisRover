@@ -34,6 +34,7 @@ mod winhelper;
 mod winops;
 mod winstorage;
 mod wsl;
+mod zipjob;
 
 use std::path::PathBuf;
 

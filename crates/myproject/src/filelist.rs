@@ -322,6 +322,12 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
         {
             *menu = Some(Some(Cmd::BrowseArchive));
         }
+        if crate::archive::is_supported(&e.path) && item(ui, "Extract all", Some(Cmd::ExtractAll)) {
+            *menu = Some(Some(Cmd::ExtractAll));
+        }
+    }
+    if item(ui, "Compress to ZIP file", Some(Cmd::CompressZip)) {
+        *menu = Some(Some(Cmd::CompressZip));
     }
     if e.is_dir {
         if item(ui, "Pin to sidebar", Some(Cmd::ToggleFavorite)) {

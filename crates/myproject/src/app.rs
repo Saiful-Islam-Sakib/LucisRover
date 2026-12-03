@@ -689,6 +689,8 @@ impl App {
                     self.notify("Select a ZIP archive to browse.");
                 }
             }
+            Cmd::CompressZip => self.compress_selected(s),
+            Cmd::ExtractAll => self.extract_selected(s),
             Cmd::EjectCurrent => self.eject_current(),
             Cmd::MountImage => {
                 let path = self

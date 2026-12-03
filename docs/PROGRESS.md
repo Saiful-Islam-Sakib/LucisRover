@@ -132,6 +132,13 @@ Progress notes for each item are appended below as they land.
   pane, Eject, Storage, Properties, Show more options; Shift+right-click = native menu).
   `App::current()` excludes This PC (no paste/new folder/terminal/watch/recent there);
   `App::location()` is the raw address. Sidebar has a This PC item under DRIVES.
+- **v2-zip — landed.** `zipjob.rs`: "Compress to ZIP file" (item menu / command palette) and "Extract all"
+  for `.zip` run as normal jobs (progress, pause/cancel, toast with Undo; undo recycles the output).
+  Compress names the archive after the single item or the folder (`free_path` avoids clashes), skips
+  directory links, stores already-compressed formats (jpg, mp4, zip…) uncompressed. Extract is "smart":
+  an archive with one top-level folder extracts to that folder name, otherwise to `<archive name>\`.
+  Unsafe entry paths (zip-slip) are skipped and encrypted entries are reported as errors. Cancel or
+  total failure removes the partial output.
 
 ## Milestone 1 — Browsing foundation (done)
 

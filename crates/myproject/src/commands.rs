@@ -31,6 +31,8 @@ pub enum Cmd {
     QuickLook,
     OpenWith,
     BrowseArchive,
+    CompressZip,
+    ExtractAll,
     EjectCurrent,
     MountImage,
     CopyPath,
@@ -252,6 +254,8 @@ pub const COMMANDS: &[CmdInfo] = &[
     ),
     c(Cmd::OpenWith, "Open selected file with…", &[], false),
     c(Cmd::BrowseArchive, "Browse ZIP archive", &[], false),
+    c(Cmd::CompressZip, "Compress to ZIP file", &[], false),
+    c(Cmd::ExtractAll, "Extract all (ZIP)", &[], false),
     c(Cmd::EjectCurrent, "Safely eject current drive", &[], true),
     c(Cmd::MountImage, "Mount selected ISO/VHD/VHDX", &[], false),
     c(
