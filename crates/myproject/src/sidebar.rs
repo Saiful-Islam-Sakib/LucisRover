@@ -13,6 +13,7 @@ use crate::{
 };
 
 const RECENT_SHOWN: usize = 8;
+const FREQUENT_SHOWN: usize = 6;
 
 pub(crate) struct Places {
     pub quick: Vec<(&'static str, char, PathBuf)>,
@@ -30,6 +31,8 @@ enum PlaceAction {
     Unpin(usize),
     MoveFavorite(usize, isize),
     ClearRecent,
+    Forget(PathBuf),
+    ClearFrequent,
     Rescan,
     Settings,
 }
@@ -195,6 +198,45 @@ impl App {
                                 *a = Some(PlaceAction::Pin(p.clone()));
                             }
                         })
+                        .on_hover_text(display_path(p));
+                    }
+                }
+
+                let frequent: Vec<PathBuf> = if self.settings.frequent_folders {
+                    crate::session::frequent(&self.visits, crate::session::now_secs())
+                        .into_iter()
+                        .filter(|p| {
+                            !self.favorites.iter().any(|f| f == p)
+                                && !places.quick.iter().any(|(_, _, q)| q == p)
+                        })
+                        .take(FREQUENT_SHOWN)
+                        .map(PathBuf::from)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if !frequent.is_empty() && theme::side_heading(ui, "FREQUENT") {
+                    for p in &frequent {
+                        place_item(
+                            ui,
+                            glyph::FOLDER,
+                            &name_of(p),
+                            is_cur(p),
+                            None,
+                            p,
+                            &mut action,
+                            |ui, a| {
+                                if ui.button("Pin to Favorites").clicked() {
+                                    *a = Some(PlaceAction::Pin(p.clone()));
+                                }
+                                if ui.button("Remove from Frequent").clicked() {
+                                    *a = Some(PlaceAction::Forget(p.clone()));
+                                }
+                                if ui.button("Clear frequent folders").clicked() {
+                                    *a = Some(PlaceAction::ClearFrequent);
+                                }
+                            },
+                        )
                         .on_hover_text(display_path(p));
                     }
                 }
@@ -374,6 +416,8 @@ impl App {
                 self.favorites.swap(i, j);
             }
             Some(PlaceAction::ClearRecent) => self.recent.clear(),
+            Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
+            Some(PlaceAction::ClearFrequent) => self.visits.clear(),
             Some(PlaceAction::Rescan) => {
                 self.places = None;
                 self.load_places();

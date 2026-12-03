@@ -128,6 +128,7 @@ pub struct App {
     pub(crate) places: Option<Places>,
     pub(crate) favorites: Vec<PathBuf>,
     pub(crate) recent: Vec<PathBuf>,
+    pub(crate) visits: Vec<session::Visit>,
     pub(crate) settings: Settings,
     applied: Option<Settings>,
     theme_poll: Instant,
@@ -212,6 +213,7 @@ impl App {
             places: None,
             favorites: saved.favorites.clone(),
             recent: saved.recent.clone(),
+            visits: saved.visits.clone(),
             saved_settings: settings.to_json(),
             settings,
             applied: None,
@@ -921,6 +923,9 @@ impl App {
                         && let Some(p) = &cur
                     {
                         session::push_recent(&mut self.recent, p);
+                        if self.settings.frequent_folders {
+                            session::record_visit(&mut self.visits, p, session::now_secs());
+                        }
                         tab.seen = cur;
                     }
                 }
@@ -1105,6 +1110,7 @@ impl App {
             active_side: self.active,
             favorites: self.favorites.clone(),
             recent: self.recent.clone(),
+            visits: self.visits.clone(),
             show_hidden: self.settings.show_hidden,
             folder_views: self.folder_views.clone(),
         }

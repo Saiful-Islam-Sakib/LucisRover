@@ -139,6 +139,11 @@ Progress notes for each item are appended below as they land.
   an archive with one top-level folder extracts to that folder name, otherwise to `<archive name>\`.
   Unsafe entry paths (zip-slip) are skipped and encrypted entries are reported as errors. Cancel or
   total failure removes the partial output.
+- **v2-frequent — landed.** `session::Visit` (path, count, last visit) is saved in `session.json`;
+  each folder opened counts once per arrival (only while Settings › Frequent folders is on). The
+  sidebar FREQUENT section shows the top 6 by frecency (count × age weight: ≤3 days 1.0 … >90 days
+  0.1), needs ≥3 visits, and skips favorites and Quick access entries. 200 folders max (lowest score
+  evicted). Right-click: Pin, Remove from Frequent, Clear frequent folders.
 
 ## Milestone 1 — Browsing foundation (done)
 
