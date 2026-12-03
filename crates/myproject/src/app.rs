@@ -64,6 +64,7 @@ pub(crate) enum Msg {
     ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
     FolderTip(PathBuf, String),
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
+    Icon(crate::icons::Key, Option<egui::ColorImage>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -149,6 +150,7 @@ pub struct App {
     pub(crate) archive: crate::archive_ui::ArchiveState,
     pub(crate) tips: crate::tips::FolderTips,
     pub(crate) details: crate::details::DetailsState,
+    pub(crate) icons: crate::icons::Icons,
 }
 
 impl App {
@@ -228,6 +230,7 @@ impl App {
             archive: crate::archive_ui::ArchiveState::default(),
             tips: Default::default(),
             details: Default::default(),
+            icons: Default::default(),
             ctx,
         };
         let restore_errors: Vec<_> = [app.restore_linux_mounts(), app.restore_saved_searches()]
@@ -564,7 +567,12 @@ impl App {
             Cmd::Back => self.pane_mut(s).back(1),
             Cmd::Forward => self.pane_mut(s).forward(1),
             Cmd::Up => self.pane_mut(s).up(),
-            Cmd::Refresh => self.pane_mut(s).refresh(),
+            Cmd::Refresh => {
+                if let Some(dir) = self.current(s) {
+                    self.icons.forget_files(&dir);
+                }
+                self.pane_mut(s).refresh();
+            }
             Cmd::EditAddress => self.begin_address_edit(s),
             Cmd::Filter => self.sides[s].focus_filter = true,
             Cmd::ToggleHidden => self.set_show_hidden(!self.settings.show_hidden),
@@ -754,6 +762,7 @@ impl App {
                 Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
                 Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
+                Msg::Icon(key, image) => self.icons.loaded(&self.ctx, key, image),
             }
         }
     }
@@ -1151,6 +1160,7 @@ impl eframe::App for App {
         if loading {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
+        self.icons.flush(&self.tx, &ctx);
         self.save_session(false);
         if let Some(s) = &mut self.snapshot {
             s.tick(&ctx);

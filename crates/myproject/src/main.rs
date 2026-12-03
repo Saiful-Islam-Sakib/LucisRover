@@ -7,6 +7,7 @@ mod commands;
 mod details;
 mod filelist;
 mod fonts;
+mod icons;
 mod jobs;
 mod keyhook;
 mod ops_ui;

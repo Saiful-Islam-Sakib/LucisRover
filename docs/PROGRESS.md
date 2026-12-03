@@ -113,6 +113,9 @@ Progress notes for each item are appended below as they land.
   deleting" shows a Recycle Bin confirmation. Screenshots verified: light/dark, compact/comfortable,
   icons view, dual pane + filter, settings window.
   Still open in this area: `Startup::ThisPc` currently opens Home (This PC page is v2-thispc).
+- **v2-shell-icons — landed.** `icons.rs`: cache of native shell icons (per extension; per file for
+  exe/ico/lnk/url/...) via SHGetFileInfoW and thumbnails via IShellItemImageFactory, loaded on 2 COM
+  worker threads (LIFO queue, 1500-thumb cap). Folders keep the vector art. Refresh forgets cached icons.
 
 ## Milestone 1 — Browsing foundation (done)
 

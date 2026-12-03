@@ -18,6 +18,7 @@ use crate::{
     app::App,
     commands::{Cmd, shortcut_text},
     fonts,
+    icons::Icons,
     ops_ui::RenameResult,
     settings::{ClickMode, Settings, ViewMode},
     theme::{self, Theme, glyph},
@@ -202,9 +203,38 @@ fn name_color(e: &Entry, settings: &Settings, t: &Theme) -> egui::Color32 {
     }
 }
 
-/// Paints the item's icon centered in `rect` (shell icons replace this fallback art later).
-pub(crate) fn paint_icon(ui: &Ui, rect: Rect, e: &Entry, t: &Theme) {
-    if e.is_dir {
+/// Paints the item's shell icon (or thumbnail) centered in `rect`, with built-in art as fallback.
+pub(crate) fn paint_icon(ui: &Ui, rect: Rect, e: &Entry, t: &Theme, icons: &Icons) {
+    let ppp = ui.ctx().pixels_per_point();
+    let px = rect.height() * ppp;
+    let thumb = match px {
+        p if p > 128.0 => 256,
+        p if p > 40.0 => 128,
+        _ => 0,
+    };
+    if let Some(tex) = icons.texture(e, thumb) {
+        let size = ui
+            .ctx()
+            .tex_manager()
+            .read()
+            .meta(tex)
+            .map(|m| m.resolution);
+        let r = match size {
+            Some([w, h]) if w > 0 && h > 0 => {
+                let (w, h) = (w as f32, h as f32);
+                // Icons keep their native size up to the slot; thumbnails fit the slot.
+                let scale = (rect.width() / w).min(rect.height() / h);
+                Rect::from_center_size(rect.center(), Vec2::new(w, h) * scale)
+            }
+            _ => rect,
+        };
+        ui.painter().image(
+            tex,
+            r,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else if e.is_dir {
         theme::paint_folder(ui, rect, t);
     } else {
         theme::paint_file_badge(ui, rect, &e.extension, t);
@@ -393,6 +423,7 @@ impl App {
             Rect::from_x_y_ranges(full.left() + PAD_X..=full.right() - PAD_X, full.y_range());
         let details = view == ViewMode::Details;
         let settings = &self.settings;
+        let icons = &self.icons;
         let tips_on = settings.folder_tips;
         let side = &mut self.sides[s];
         let tab_id = side.tabs.active().id;
@@ -655,7 +686,7 @@ impl App {
                                     Pos2::new(x + 12.0, rect.center().y),
                                     Vec2::new(24.0, (h - 10.0).min(26.0)),
                                 );
-                                paint_icon(ui, icon_rect, e, t);
+                                paint_icon(ui, icon_rect, e, t, icons);
                                 x += 24.0 + 11.0;
                                 let name_right = rect.left() + ROW_PAD + name_w - 8.0;
                                 name_rect = Rect::from_x_y_ranges(x..=name_right, rect.y_range());
@@ -722,7 +753,7 @@ impl App {
                                     Pos2::new(x + icon / 2.0, rect.center().y),
                                     Vec2::splat(icon),
                                 );
-                                paint_icon(ui, icon_rect, e, t);
+                                paint_icon(ui, icon_rect, e, t, icons);
                                 name_rect = Rect::from_x_y_ranges(
                                     x + icon + 9.0..=rect.right() - 8.0,
                                     rect.y_range(),
@@ -742,7 +773,7 @@ impl App {
                                     Pos2::new(rect.center().x, rect.top() + 8.0 + icon / 2.0),
                                     Vec2::splat(icon),
                                 );
-                                paint_icon(ui, icon_rect, e, t);
+                                paint_icon(ui, icon_rect, e, t, icons);
                                 name_rect = Rect::from_x_y_ranges(
                                     rect.left() + 6.0..=rect.right() - 6.0,
                                     icon_rect.bottom() + 6.0..=rect.bottom() - 4.0,
