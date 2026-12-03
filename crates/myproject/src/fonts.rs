@@ -54,20 +54,19 @@ impl Fonts {
     pub fn install(ctx: &egui::Context) -> Self {
         let mut defs = FontDefinitions::default();
         // After egui's primary font, before its emoji fonts: Windows' own glyphs look native.
-        for (name, file) in [
+        for (pos, (name, file)) in [
             ("segoe-ui", "segoeui.ttf"),
             ("segoe-symbol", "seguisym.ttf"),
         ]
         .into_iter()
+        .enumerate()
         {
             if let Ok(bytes) = std::fs::read(font_path(file)) {
                 defs.font_data
                     .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
-                let proportional = defs.families.entry(FontFamily::Proportional).or_default();
-                if name == "segoe-ui" {
-                    proportional.insert(0, name.into());
-                } else {
-                    proportional.insert(1.min(proportional.len()), name.into());
+                for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                    let list = defs.families.entry(family).or_default();
+                    list.insert((pos + 1).min(list.len()), name.into());
                 }
             }
         }

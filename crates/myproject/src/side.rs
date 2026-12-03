@@ -1,6 +1,6 @@
 //! Rendering of one side (pane): tab bar, toolbar with address bar, file table, status line.
 
-use std::{path::Path, time::SystemTime};
+use std::time::SystemTime;
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, Label, Layout, Panel, RichText, ScrollArea, Sense, Stroke,
@@ -18,8 +18,6 @@ use myproject_core::{
 use crate::{
     app::{App, NOTICE_TIME, ROW_HEIGHT},
     commands::{Cmd, shortcut_text},
-    design::{ACCENT, BORDER, CANVAS, MUTED, SURFACE},
-    icons::{self, Icon},
 };
 
 const MAX_TAB_TITLE: usize = 28;
@@ -215,147 +213,92 @@ impl App {
     // ---- toolbar ------------------------------------------------------------
 
     fn toolbar(&mut self, ui: &mut Ui, s: usize) {
-        let compact = ui.available_width() < 520.0;
-        let narrow = ui.available_width() < 250.0;
-        let history = self.pane(s).history();
-        let can_back = history.can_go_back();
-        let can_forward = history.can_go_forward();
-        let back_entries: Vec<_> = history
-            .back_entries()
-            .take(20)
-            .map(Path::to_path_buf)
-            .collect();
-        let forward_entries: Vec<_> = history
-            .forward_entries()
-            .take(20)
-            .map(Path::to_path_buf)
-            .collect();
-        let can_up = self.pane(s).can_go_up();
-        let current = self.current(s);
-        let favorite = self.is_favorite(current.as_deref());
-        let mut back_steps = None;
-        let mut forward_steps = None;
-        let mut go_forward = false;
-        let mut go_up = false;
-        let mut refresh_now = false;
-        let mut back_to = None;
-        let mut forward_to = None;
-        let mut new_folder = false;
-        let mut search = false;
-        let mut terminal = false;
-        let mut toggle_favorite = false;
-
-        ui.add_space(6.0);
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
-            let back = icons::button(
-                ui,
-                Icon::Back,
-                "Back (Alt+Left). Right-click for history",
-                can_back,
-            );
+            let pane = self.pane(s);
+            let h = pane.history();
+            let mut jump_back = None;
+            let mut jump_fwd = None;
+            let back = ui
+                .add_enabled(h.can_go_back(), Button::new("⬅"))
+                .on_hover_text("Back (Alt+←). Right-click for history");
             back.context_menu(|ui| {
-                for (i, p) in back_entries.iter().enumerate() {
+                for (i, p) in h.back_entries().enumerate().take(20) {
                     if ui.button(display_path(p)).clicked() {
-                        back_to = Some(i + 1);
+                        jump_back = Some(i + 1);
                     }
                 }
             });
-            if !narrow {
-                let fwd = icons::button(
-                    ui,
-                    Icon::Forward,
-                    "Forward (Alt+Right). Right-click for history",
-                    can_forward,
-                );
-                fwd.context_menu(|ui| {
-                    for (i, p) in forward_entries.iter().enumerate() {
-                        if ui.button(display_path(p)).clicked() {
-                            forward_to = Some(i + 1);
-                        }
+            let fwd = ui
+                .add_enabled(h.can_go_forward(), Button::new("➡"))
+                .on_hover_text("Forward (Alt+→). Right-click for history");
+            fwd.context_menu(|ui| {
+                for (i, p) in h.forward_entries().enumerate().take(20) {
+                    if ui.button(display_path(p)).clicked() {
+                        jump_fwd = Some(i + 1);
                     }
+                }
+            });
+            let up = ui
+                .add_enabled(pane.can_go_up(), Button::new("⬆"))
+                .on_hover_text("Up (Alt+↑)");
+            let refresh = ui.button("⟳").on_hover_text("Refresh (F5)");
+            let cur = self.current(s);
+            let fav = self.is_favorite(cur.as_deref());
+            let star = ui
+                .add_enabled(cur.is_some(), Button::new(if fav { "★" } else { "☆" }))
+                .on_hover_text(format!(
+                    "{} Favorites ({})",
+                    if fav { "Unpin from" } else { "Pin to" },
+                    shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
+                ));
+            let term = ui
+                .add_enabled(cur.is_some(), Button::new(">_"))
+                .on_hover_text(format!(
+                    "Open terminal here ({})",
+                    shortcut_text(ui.ctx(), Cmd::Terminal)
+                ));
+            let new_folder = ui
+                .add_enabled(cur.is_some(), Button::new("+📁"))
+                .on_hover_text(format!(
+                    "New folder ({})",
+                    shortcut_text(ui.ctx(), Cmd::NewFolder)
+                ));
+            let pane = self.pane_mut(s);
+            if back.clicked() {
+                pane.back(1);
+            } else if let Some(n) = jump_back {
+                pane.back(n);
+            } else if fwd.clicked() {
+                pane.forward(1);
+            } else if let Some(n) = jump_fwd {
+                pane.forward(n);
+            } else if up.clicked() {
+                pane.up();
+            } else if refresh.clicked() {
+                pane.refresh();
+            }
+            if new_folder.clicked() {
+                self.active = s;
+                self.run(Cmd::NewFolder);
+            }
+            if star.clicked() || term.clicked() {
+                self.active = s;
+                self.run(if star.clicked() {
+                    Cmd::ToggleFavorite
+                } else {
+                    Cmd::Terminal
                 });
-                go_forward = fwd.clicked();
             }
-            let up = icons::button(ui, Icon::Up, "Up one folder (Alt+Up)", can_up);
-            let refresh = icons::button(ui, Icon::Refresh, "Refresh (F5)", true);
-            if !compact {
-                let star = icons::button(
-                    ui,
-                    Icon::Star,
-                    if favorite {
-                        "Unpin from Favorites"
-                    } else {
-                        "Pin to Favorites (Ctrl+D)"
-                    },
-                    current.is_some(),
-                );
-                let term =
-                    icons::button(ui, Icon::Terminal, "Open terminal here", current.is_some());
-                toggle_favorite = star.clicked();
-                terminal = term.clicked();
-            }
-            ui.add_space(4.0);
-            let address_width = ui.available_width().max(70.0);
+
+            let filter_width = (ui.available_width() * 0.22).clamp(110.0, 220.0);
+            let address_width =
+                (ui.available_width() - filter_width - ui.spacing().item_spacing.x * 2.0)
+                    .max(100.0);
             self.address_bar(ui, s, address_width);
 
-            if back.clicked() {
-                back_steps = Some(1);
-            } else if let Some(n) = back_to {
-                back_steps = Some(n);
-            } else if go_forward {
-                forward_steps = Some(1);
-            } else if let Some(n) = forward_to {
-                forward_steps = Some(n);
-            } else if up.clicked() {
-                go_up = true;
-            } else if refresh.clicked() {
-                refresh_now = true;
-            }
-        });
-        let pane = self.pane_mut(s);
-        if let Some(n) = back_steps {
-            pane.back(n);
-        } else if let Some(n) = forward_steps {
-            pane.forward(n);
-        } else if go_up {
-            pane.up();
-        } else if refresh_now {
-            pane.refresh();
-        }
-        if toggle_favorite {
-            self.active = s;
-            self.run(Cmd::ToggleFavorite);
-        }
-        if terminal {
-            self.active = s;
-            self.run(Cmd::Terminal);
-        }
-
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            let new_folder_clicked = if narrow {
-                icons::button(ui, Icon::NewFolder, "New folder", true).clicked()
-            } else {
-                icons::labeled_button(ui, Icon::NewFolder, "New folder").clicked()
-            };
-            if new_folder_clicked {
-                new_folder = true;
-            }
-            let search_clicked = if compact {
-                icons::button(ui, Icon::Search, "Search", true).clicked()
-            } else {
-                icons::labeled_button(ui, Icon::Search, "Search").clicked()
-            };
-            if search_clicked {
-                search = true;
-            }
-            ui.separator();
-            let filter_width = ui.available_width().clamp(0.0, 280.0);
-            if filter_width < 100.0 {
-                ui.add_space(filter_width);
-                return;
-            }
-            let mut filter = self.pane(s).filter().to_owned();
+            let pane = self.pane(s);
+            let mut filter = pane.filter().to_owned();
             // Esc in the filter box clears it. Checked before the TextEdit, which consumes Esc,
             // using whether the box had focus last frame.
             let esc =
@@ -363,7 +306,7 @@ impl App {
             let resp = ui.add(
                 TextEdit::singleline(&mut filter)
                     .id_salt(("filter", s))
-                    .hint_text("Filter this folder (Ctrl+F)")
+                    .hint_text("🔍 Filter (Ctrl+F)")
                     .desired_width(filter_width),
             );
             if std::mem::take(&mut self.sides[s].focus_filter) {
@@ -375,31 +318,21 @@ impl App {
                 filter.clear();
                 resp.surrender_focus();
             }
+            let pane = self.pane_mut(s);
+            if resp.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                && pane.cursor_pos().is_none()
+                && !pane.is_empty()
             {
-                let pane = self.pane_mut(s);
-                if resp.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && pane.cursor_pos().is_none()
-                    && !pane.is_empty()
-                {
-                    pane.cursor_to(0, false, false);
-                }
-                pane.set_filter(filter);
+                pane.cursor_to(0, false, false);
             }
+            pane.set_filter(filter);
         });
-        if new_folder {
-            self.active = s;
-            self.run(Cmd::NewFolder);
-        }
-        if search {
-            self.active = s;
-            self.run(Cmd::Search);
-        }
-        ui.add_space(6.0);
+        ui.add_space(2.0);
     }
 
     fn address_bar(&mut self, ui: &mut Ui, s: usize, width: f32) {
-        let height = 34.0;
+        let height = ui.spacing().interact_size.y;
         if let Some(text) = &mut self.sides[s].address {
             let resp = ui.add(
                 TextEdit::singleline(text)
@@ -424,13 +357,8 @@ impl App {
         let mut target = None;
         let mut new_tab = None;
         let (rect, bg) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
-        ui.painter().rect_filled(rect, 6.0, SURFACE);
-        ui.painter().rect_stroke(
-            rect,
-            6.0,
-            egui::Stroke::new(1.0, BORDER),
-            egui::StrokeKind::Inside,
-        );
+        ui.painter()
+            .rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
@@ -467,29 +395,24 @@ impl App {
     // ---- status -------------------------------------------------------------
 
     fn status_bar(&mut self, ui: &mut Ui, s: usize) {
-        let rect = ui.max_rect();
-        ui.painter().rect_filled(rect, 0.0, CANVAS);
         let show_notice = !self.split || self.active == s;
         let tab = self.sides[s].tabs.active();
         let pane = &tab.pane;
         ui.horizontal(|ui| {
             let (n, total) = (pane.len(), pane.total());
             if pane.filter().is_empty() {
-                ui.label(
-                    RichText::new(if n == 1 {
-                        "1 item".to_owned()
-                    } else {
-                        format!("{n} items")
-                    })
-                    .color(MUTED),
-                );
+                ui.label(if n == 1 {
+                    "1 item".to_owned()
+                } else {
+                    format!("{n} items")
+                });
                 if total > n {
                     ui.label(
                         RichText::new(format!("({} hidden — Ctrl+H to show)", total - n)).weak(),
                     );
                 }
             } else {
-                ui.label(RichText::new(format!("{n} of {total} items match")).color(MUTED));
+                ui.label(format!("{n} of {total} items match"));
             }
             let (sel, bytes) = pane.selection_summary();
             if sel > 0 {
@@ -549,9 +472,10 @@ impl App {
             let mut action = None;
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.25);
-                ui.label(RichText::new(err.summary()).size(20.0).strong());
+                ui.label(RichText::new("⚠").size(40.0));
+                ui.label(RichText::new(err.summary()).heading());
                 ui.label(RichText::new(display_path(&err.path)).monospace());
-                ui.label(RichText::new(&err.detail).color(MUTED));
+                ui.label(RichText::new(&err.detail).weak());
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
@@ -580,32 +504,17 @@ impl App {
         if pane.is_empty() {
             let filter = pane.filter().to_owned();
             let total = pane.total();
-            ui.vertical_centered(|ui| {
-                ui.add_space((ui.available_height() * 0.24).max(36.0));
+            ui.centered_and_justified(|ui| {
                 if loading {
                     ui.spinner();
-                    ui.label(RichText::new("Loading folder…").color(MUTED));
                 } else if !filter.is_empty() {
-                    icons::draw(ui, Icon::Search, 32.0, MUTED);
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("No matching items").size(18.0).strong());
-                    ui.label(
-                        RichText::new(format!("Nothing in this folder matches “{filter}”."))
-                            .color(MUTED),
-                    );
+                    ui.label(RichText::new(format!("No items match \"{filter}\".")).weak());
                 } else if total > 0 {
-                    icons::draw(ui, Icon::Folder, 32.0, MUTED);
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("This folder is empty").size(18.0).strong());
                     ui.label(
-                        RichText::new("Only hidden items are here. Press Ctrl+H to show them.")
-                            .color(MUTED),
+                        RichText::new("Only hidden items here. Press Ctrl+H to show them.").weak(),
                     );
                 } else {
-                    icons::draw(ui, Icon::Folder, 32.0, MUTED);
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("This folder is empty").size(18.0).strong());
-                    ui.label(RichText::new("Create a folder or copy files here.").color(MUTED));
+                    ui.label(RichText::new("This folder is empty.").weak());
                 }
             });
             return;
@@ -633,21 +542,8 @@ impl App {
         let mut menu = None;
         let mut non_ascii = String::new();
 
-        let available_width = ui.available_width();
-        let show_date = available_width >= 360.0;
-        let show_type = available_width >= 500.0;
-        let date_width = if available_width < 520.0 {
-            105.0
-        } else {
-            130.0
-        };
-        let type_width = if available_width < 620.0 { 80.0 } else { 110.0 };
-        let size_min = if available_width < 360.0 { 54.0 } else { 64.0 };
-        let fixed_width = size_min
-            + if show_date { date_width } else { 0.0 }
-            + if show_type { type_width } else { 0.0 }
-            + 20.0;
-        let name_width = (available_width - fixed_width).clamp(96.0, 420.0);
+        // Fit Name so Date/Type/Size stay visible in narrow (split) panes.
+        let name_width = (ui.available_width() - 130.0 - 110.0 - 90.0 - 24.0).clamp(140.0, 420.0);
         let mut tb = TableBuilder::new(ui)
             .striped(true)
             .sense(Sense::click())
@@ -655,40 +551,33 @@ impl App {
             .cell_layout(Layout::left_to_right(Align::Center))
             .column(
                 Column::initial(name_width)
-                    .at_least(96.0)
+                    .at_least(120.0)
                     .clip(true)
                     .resizable(true),
-            );
-        if show_date {
-            tb = tb.column(
-                Column::initial(date_width)
-                    .at_least(72.0)
+            )
+            .column(
+                Column::initial(130.0)
+                    .at_least(80.0)
                     .clip(true)
                     .resizable(true),
-            );
-        }
-        if show_type {
-            tb = tb.column(
-                Column::initial(type_width)
-                    .at_least(58.0)
+            )
+            .column(
+                Column::initial(110.0)
+                    .at_least(60.0)
                     .clip(true)
                     .resizable(true),
-            );
-        }
-        tb = tb.column(Column::remainder().at_least(size_min));
+            )
+            .column(Column::remainder().at_least(70.0));
         if let Some(p) = scroll_to {
             tb = tb.scroll_to_row(p, None);
         }
-        let mut columns = vec![("Name", SortKey::Name)];
-        if show_date {
-            columns.push(("Date modified", SortKey::Modified));
-        }
-        if show_type {
-            columns.push(("Type", SortKey::Type));
-        }
-        columns.push(("Size", SortKey::Size));
-        tb.header(34.0, |mut h| {
-            for (label, key) in columns {
+        tb.header(24.0, |mut h| {
+            for (label, key) in [
+                ("Name", SortKey::Name),
+                ("Date modified", SortKey::Modified),
+                ("Type", SortKey::Type),
+                ("Size", SortKey::Size),
+            ] {
                 h.col(|ui| {
                     let arrow = match (sort.key == key, sort.ascending) {
                         (true, true) => " ▲",
@@ -697,12 +586,8 @@ impl App {
                     };
                     if ui
                         .add(
-                            Button::new(
-                                RichText::new(format!("{label}{arrow}"))
-                                    .strong()
-                                    .color(MUTED),
-                            )
-                            .frame(false),
+                            Button::new(RichText::new(format!("{label}{arrow}")).strong())
+                                .frame(false),
                         )
                         .clicked()
                     {
@@ -733,24 +618,24 @@ impl App {
                             crate::ops_ui::rename_field(ui, r, egui::Id::unique(("rename", s)));
                         return;
                     }
-                    let icon = if e.is_dir { Icon::Folder } else { Icon::File };
+                    let icon = if e.is_dir { "📁" } else { "📄" };
                     let link = if e.is_link { " ↗" } else { "" };
-                    ui.horizontal(|ui| {
-                        icons::draw(ui, icon, 18.0, if e.is_dir { ACCENT } else { MUTED });
-                        ui.add(Label::new(style(format!("{}{link}", e.display_name))).truncate())
-                            .on_hover_text(&e.display_name);
-                    });
+                    let focus = if pane.cursor_pos() == Some(pos) {
+                        "▸"
+                    } else {
+                        " "
+                    };
+                    ui.add(
+                        Label::new(style(format!("{focus}{icon} {}{link}", e.display_name)))
+                            .truncate(),
+                    );
                 });
-                if show_date {
-                    row.col(|ui| {
-                        ui.label(style(e.modified.map(format_time).unwrap_or_default()));
-                    });
-                }
-                if show_type {
-                    row.col(|ui| {
-                        ui.add(Label::new(style(e.type_label())).truncate());
-                    });
-                }
+                row.col(|ui| {
+                    ui.label(style(e.modified.map(format_time).unwrap_or_default()));
+                });
+                row.col(|ui| {
+                    ui.add(Label::new(style(e.type_label())).truncate());
+                });
                 row.col(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(8.0);

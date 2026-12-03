@@ -59,14 +59,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - UI smoke test created and renamed a folder successfully. `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**60 passed, 1 ignored**), and `cargo build --workspace --release` pass.
 - Continue with async error/cancel UI tests, Explorer drag-out, native shell menus, and the remaining reliability issues below.
 
-## UI/UX — everyday browsing redesign (first pass complete)
+## UI/UX — rejected redesign and reset
 
-- Replaced the default dark theme with a restrained light palette, made Segoe UI the primary Windows font, and standardized text sizes, spacing, focus/selection colors, and input sizing.
-- Reworked the browsing toolbar into navigation/address and action/filter rows; common actions are labeled, navigation controls use consistent vector icons and tooltips, and split panes use a compact mode.
-- Replaced emoji placeholders with a small consistent vector icon set for common folders, files, drives, navigation, and actions. Sidebar locations now have full-width selected rows and clearer grouping.
-- Increased file-row readability and adapted visible columns to narrow split panes; improved empty/loading states and muted secondary status details.
-- Screenshot smoke-tested normal and split-pane views in both debug and release builds. Full workspace tests pass (**60 passed, 1 ignored**), strict Clippy is clean, and the release build succeeds.
-- Next: gather manual usability feedback, use Windows shell icons for actual file types, add theme/density controls, and refine dialogs and previews to match.
+- The user rejected the browsing redesign in `6af035c`. Reverted only that checkpoint; all file-manager functionality through `92c03d0` remains intact.
+- Do not treat the rejected light palette, hand-drawn icons, spacing, or toolbar as an approved design system.
+- The user requested research into attractive Windows and Linux file managers and a custom design inspired by their best elements. Agree on a visual mockup before implementing another UI overhaul.
+- UI implementation follow-ups are paused until that direction is approved. Rebuild the release executable after the revert so manual runs no longer show the rejected redesign.
 
 ## Milestone 1 — Browsing foundation (done)
 
