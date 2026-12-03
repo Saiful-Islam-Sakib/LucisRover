@@ -60,6 +60,7 @@ struct Outcome {
     background: Option<BgAction>,
     columns: Option<[f32; 3]>,
     tip: Option<std::path::PathBuf>,
+    cursor_rect: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -272,12 +273,36 @@ fn file_tip(e: &Entry) -> String {
 }
 
 /// The right-click menu for items; `menu` receives `Some(cmd)` or `None` for "Open".
+/// Laid out like Windows 11: an icon row for clipboard actions, common verbs, then the rest in
+/// "More" so the menu fits on small windows.
 fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
         let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
         ui.add(Button::new(label).shortcut_text(sc)).clicked()
     };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (g, label, cmd) in [
+            (glyph::CUT, "Cut", Cmd::CutItems),
+            (glyph::COPY, "Copy", Cmd::CopyItems),
+            (glyph::PASTE, "Paste", Cmd::Paste),
+            (glyph::RENAME, "Rename", Cmd::Rename),
+            (glyph::DELETE, "Delete", Cmd::Trash),
+        ] {
+            let sc = shortcut_text(ui.ctx(), cmd);
+            let tip = if sc.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} ({sc})")
+            };
+            if theme::icon_button(ui, g, true).on_hover_text(tip).clicked() {
+                *menu = Some(Some(cmd));
+                ui.close();
+            }
+        }
+    });
+    ui.separator();
     if item(ui, "Open", None) {
         *menu = Some(None);
     }
@@ -298,46 +323,48 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
             *menu = Some(Some(Cmd::BrowseArchive));
         }
     }
-    ui.separator();
-    for (label, cmd) in [
-        ("Cut", Cmd::CutItems),
-        ("Copy", Cmd::CopyItems),
-        ("Paste", Cmd::Paste),
-        ("Duplicate", Cmd::Duplicate),
-        ("Rename", Cmd::Rename),
-        ("Delete", Cmd::Trash),
-        ("Delete permanently", Cmd::DeletePermanently),
-    ] {
-        if item(ui, label, Some(cmd)) {
-            *menu = Some(Some(cmd));
+    if e.is_dir {
+        if item(ui, "Pin to sidebar", Some(Cmd::ToggleFavorite)) {
+            *menu = Some(Some(Cmd::ToggleFavorite));
         }
-    }
-    ui.separator();
-    if item(ui, "Copy to other pane", None) {
-        *menu = Some(Some(Cmd::CopyToOther));
-    }
-    if item(ui, "Move to other pane", None) {
-        *menu = Some(Some(Cmd::MoveToOther));
+    } else if crate::win::is_mountable_image(&e.path)
+        && item(ui, "Mount image", Some(Cmd::MountImage))
+    {
+        *menu = Some(Some(Cmd::MountImage));
     }
     ui.separator();
     if item(ui, "Copy path", Some(Cmd::CopyPath)) {
         *menu = Some(Some(Cmd::CopyPath));
     }
-    if item(ui, "Copy name", None) {
-        *menu = Some(Some(Cmd::CopyName));
+    if item(ui, "Duplicate", None) {
+        *menu = Some(Some(Cmd::Duplicate));
     }
-    if item(ui, "Show in Windows Explorer", None) {
-        *menu = Some(Some(Cmd::Reveal));
-    }
-    if e.is_dir {
-        ui.separator();
-        if item(ui, "Pin to sidebar", None) {
-            *menu = Some(Some(Cmd::ToggleFavorite));
+    ui.menu_button("Other pane", |ui| {
+        if ui.button("Copy to other pane").clicked() {
+            *menu = Some(Some(Cmd::CopyToOther));
         }
-    } else if crate::win::is_mountable_image(&e.path) {
-        ui.separator();
-        if item(ui, "Mount image", Some(Cmd::MountImage)) {
-            *menu = Some(Some(Cmd::MountImage));
+        if ui.button("Move to other pane").clicked() {
+            *menu = Some(Some(Cmd::MoveToOther));
+        }
+    });
+    ui.menu_button("More", |ui| {
+        for (label, cmd) in [
+            ("Copy name", Cmd::CopyName),
+            ("Delete permanently", Cmd::DeletePermanently),
+            ("Show in Windows Explorer", Cmd::Reveal),
+        ] {
+            if item(ui, label, Some(cmd)) {
+                *menu = Some(Some(cmd));
+            }
+        }
+    });
+    ui.separator();
+    for (label, cmd) in [
+        ("Properties", Cmd::Properties),
+        ("Show more options", Cmd::ShellMenu),
+    ] {
+        if item(ui, label, Some(cmd)) {
+            *menu = Some(Some(cmd));
         }
     }
 }
@@ -469,47 +496,62 @@ impl App {
         }
         let sort = pane.sort();
         let group = pane.group_by();
-        bg.context_menu(|ui| {
-            let mut sort_out = None;
-            let mut group_out = None;
-            let mut view_out = None;
-            ui.menu_button("View", |ui| view_menu(ui, view, &mut view_out));
-            ui.menu_button("Sort by", |ui| sort_menu(ui, sort, &mut sort_out));
-            ui.menu_button("Group by", |ui| group_menu(ui, group, &mut group_out));
-            if ui.button("Refresh").clicked() {
-                out.background = Some(BgAction::Cmd(Cmd::Refresh));
-            }
-            ui.separator();
-            for (label, cmd) in [
-                ("Paste", Cmd::Paste),
-                ("Undo", Cmd::Undo),
-                ("New folder", Cmd::NewFolder),
-                ("Select all", Cmd::SelectAll),
-            ] {
+        // Shift+right-click goes straight to the Windows menu, as in Explorer.
+        let shell_bg = bg.secondary_clicked() && crate::keyhook::shift_held();
+        if shell_bg {
+            out.background = Some(BgAction::Cmd(Cmd::FolderShellMenu));
+        }
+        let bg = if shell_bg { None } else { Some(bg) };
+        bg.and_then(|bg| {
+            bg.context_menu(|ui| {
+                let mut sort_out = None;
+                let mut group_out = None;
+                let mut view_out = None;
+                ui.menu_button("View", |ui| view_menu(ui, view, &mut view_out));
+                ui.menu_button("Sort by", |ui| sort_menu(ui, sort, &mut sort_out));
+                ui.menu_button("Group by", |ui| group_menu(ui, group, &mut group_out));
+                if ui.button("Refresh").clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::Refresh));
+                }
+                ui.separator();
+                for (label, cmd) in [
+                    ("Paste", Cmd::Paste),
+                    ("Undo", Cmd::Undo),
+                    ("New folder", Cmd::NewFolder),
+                    ("Select all", Cmd::SelectAll),
+                ] {
+                    if ui
+                        .add(Button::new(label).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                        .clicked()
+                    {
+                        out.background = Some(BgAction::Cmd(cmd));
+                    }
+                }
+                ui.separator();
                 if ui
-                    .add(Button::new(label).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                    .add(
+                        Button::new("Open terminal here")
+                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal)),
+                    )
                     .clicked()
                 {
-                    out.background = Some(BgAction::Cmd(cmd));
+                    out.background = Some(BgAction::Cmd(Cmd::Terminal));
                 }
-            }
-            ui.separator();
-            if ui
-                .add(
-                    Button::new("Open terminal here")
-                        .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal)),
-                )
-                .clicked()
-            {
-                out.background = Some(BgAction::Cmd(Cmd::Terminal));
-            }
-            if let Some(v) = sort_out {
-                out.background = Some(BgAction::Sort(v));
-            } else if let Some(g) = group_out {
-                out.background = Some(BgAction::Group(g));
-            } else if let Some(v) = view_out {
-                out.background = Some(BgAction::View(v));
-            }
+                ui.separator();
+                if ui.button("Properties").clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::FolderProperties));
+                }
+                if ui.button("Show more options").clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::FolderShellMenu));
+                }
+                if let Some(v) = sort_out {
+                    out.background = Some(BgAction::Sort(v));
+                } else if let Some(g) = group_out {
+                    out.background = Some(BgAction::Group(g));
+                } else if let Some(v) = view_out {
+                    out.background = Some(BgAction::View(v));
+                }
+            })
         });
 
         let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_x_y_ranges(
@@ -629,6 +671,9 @@ impl App {
                                 }
                             } else if hovered {
                                 painter.rect_filled(rect, 5, t.hover);
+                            }
+                            if cursor == Some(pos) {
+                                out.cursor_rect = Some(rect);
                             }
                             if cursor == Some(pos) && !selected {
                                 painter.rect_stroke(
@@ -885,13 +930,18 @@ impl App {
                             } else if resp.secondary_clicked() {
                                 out.action = Some(RowAction::Secondary(pos));
                             }
-                            resp.context_menu(|ui| item_menu(ui, e, &mut out.menu));
+                            if resp.secondary_clicked() && crate::keyhook::shift_held() {
+                                out.menu = Some(Some(Cmd::ShellMenu));
+                            } else {
+                                resp.context_menu(|ui| item_menu(ui, e, &mut out.menu));
+                            }
                         }
                     }
                 }
             }
         });
         side.scroll = (output.state.clamped_offset().y, output.inner_rect.height());
+        side.cursor_rect = out.cursor_rect;
         out
     }
 

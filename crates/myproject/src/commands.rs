@@ -55,6 +55,10 @@ pub enum Cmd {
     ViewLargeIcons,
     ToggleDetailsPane,
     SelectAll,
+    Properties,
+    FolderProperties,
+    ShellMenu,
+    FolderShellMenu,
 }
 
 pub struct CmdInfo {
@@ -286,6 +290,30 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::RescanDrives, "Rescan drives", &[], false),
     c(Cmd::OpenSettings, "Settings", &[k(CTRL, Key::Comma)], true),
     c(Cmd::SelectAll, "Select all", &[], false),
+    c(
+        Cmd::Properties,
+        "Properties of selected items",
+        &[k(ALT, Key::Enter)],
+        false,
+    ),
+    c(
+        Cmd::FolderProperties,
+        "Properties of this folder",
+        &[],
+        false,
+    ),
+    c(
+        Cmd::ShellMenu,
+        "Show more options (Windows menu)",
+        &[k(SHIFT, Key::F10)],
+        false,
+    ),
+    c(
+        Cmd::FolderShellMenu,
+        "Windows menu for this folder",
+        &[],
+        false,
+    ),
 ];
 
 pub fn info(cmd: Cmd) -> &'static CmdInfo {

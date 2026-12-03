@@ -19,6 +19,7 @@ mod search_ui;
 mod session;
 mod settings;
 mod settings_ui;
+mod shellmenu;
 mod side;
 mod sidebar;
 mod snapshot;

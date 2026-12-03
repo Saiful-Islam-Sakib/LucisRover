@@ -65,6 +65,7 @@ pub(crate) enum Msg {
     FolderTip(PathBuf, String),
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Icon(crate::icons::Key, Option<egui::ColorImage>),
+    Shell(crate::shellmenu::Reply),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -110,6 +111,8 @@ pub(crate) struct Side {
     pub rename: Option<crate::jobs::Rename>,
     /// Columns in the current icon grid, for Up/Down navigation.
     pub grid_cols: usize,
+    /// Where the keyboard cursor's row was last drawn (anchors keyboard-opened menus).
+    pub cursor_rect: Option<Rect>,
     /// Last scroll offset and viewport height of the file list.
     pub scroll: (f32, f32),
 }
@@ -151,6 +154,9 @@ pub struct App {
     pub(crate) tips: crate::tips::FolderTips,
     pub(crate) details: crate::details::DetailsState,
     pub(crate) icons: crate::icons::Icons,
+    shell: crate::shellmenu::ShellHost,
+    /// Set while running commands fired by the keyboard.
+    by_keyboard: bool,
 }
 
 impl App {
@@ -186,6 +192,7 @@ impl App {
             rect: Rect::NOTHING,
             rename: None,
             grid_cols: 1,
+            cursor_rect: None,
             scroll: (0.0, 0.0),
         };
         let mut app = Self {
@@ -213,6 +220,8 @@ impl App {
             notice: None,
             palette: None,
             fonts: crate::fonts::Fonts::install(&ctx),
+            shell: crate::shellmenu::ShellHost::start(tx.clone(), ctx.clone()),
+            by_keyboard: false,
             tx,
             rx,
             closed: Vec::new(),
@@ -725,6 +734,76 @@ impl App {
             Cmd::CopyToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Copy),
             Cmd::MoveToOther => self.send_to_other_side(s, myproject_ops::plan::Kind::Move),
             Cmd::RescanDrives => self.rescan_devices(),
+            Cmd::Properties | Cmd::FolderProperties | Cmd::ShellMenu | Cmd::FolderShellMenu => {
+                let items = matches!(cmd, Cmd::Properties | Cmd::ShellMenu);
+                if let Some(target) = self.shell_target(s, items) {
+                    use crate::shellmenu::Request;
+                    self.shell
+                        .send(if matches!(cmd, Cmd::Properties | Cmd::FolderProperties) {
+                            Request::Verb {
+                                target,
+                                verb: "properties",
+                            }
+                        } else {
+                            Request::Menu {
+                                target,
+                                extended: self.ctx.input(|i| i.modifiers.shift)
+                                    && !self.by_keyboard,
+                                at: self.by_keyboard.then(|| self.menu_anchor(s, items)),
+                            }
+                        });
+                }
+            }
+        }
+    }
+
+    /// Client-area pixel position for a keyboard-opened menu: under the focused item, else the
+    /// top of the list.
+    fn menu_anchor(&self, s: usize, items: bool) -> (i32, i32) {
+        let side = &self.sides[s];
+        let p = match side.cursor_rect {
+            Some(r) if items && side.rect.contains(r.center()) => {
+                r.left_bottom() + egui::vec2(40.0, 0.0)
+            }
+            _ => side.rect.left_top() + egui::vec2(40.0, 140.0),
+        };
+        let ppp = self.ctx.pixels_per_point();
+        ((p.x * ppp) as i32, (p.y * ppp) as i32)
+    }
+
+    /// The selected items (one folder's worth, as the shell requires) or else the current folder.
+    fn shell_target(&mut self, s: usize, items: bool) -> Option<crate::shellmenu::Target> {
+        use crate::shellmenu::Target;
+        if items {
+            let selected: Vec<PathBuf> = self
+                .pane(s)
+                .selected_entries()
+                .map(|e| e.path.clone())
+                .collect();
+            if let Some(parent) = selected
+                .first()
+                .and_then(|p| p.parent())
+                .map(Path::to_path_buf)
+            {
+                let total = selected.len();
+                let same: Vec<PathBuf> = selected
+                    .into_iter()
+                    .filter(|p| p.parent() == Some(parent.as_path()))
+                    .collect();
+                if same.len() < total {
+                    self.notify(
+                        "Windows shows one folder's items at a time; using the first folder's.",
+                    );
+                }
+                return Some(Target::Items(same));
+            }
+        }
+        match self.current(s) {
+            Some(dir) => Some(Target::Background(dir)),
+            None => {
+                self.notify("Open a folder first.");
+                None
+            }
         }
     }
 
@@ -735,6 +814,11 @@ impl App {
             match msg {
                 Msg::Places(p) => self.places = Some(p),
                 Msg::Notice(n) => self.notify(n),
+                Msg::Shell(reply) => match reply {
+                    crate::shellmenu::Reply::Run(cmd) => self.run(cmd),
+                    crate::shellmenu::Reply::OpenFolder(p) => self.open_folder(self.active, p),
+                    crate::shellmenu::Reply::Notice(n) => self.notify(n),
+                },
                 Msg::Completion(q, c) => {
                     if let Some(p) = &mut self.palette {
                         p.set_completion(&q, c);
@@ -870,9 +954,11 @@ impl App {
                 }
             }
         });
+        self.by_keyboard = true;
         for cmd in fired {
             self.run(cmd);
         }
+        self.by_keyboard = false;
         if let Some(n) = tab_index {
             let tabs = &mut self.sides[self.active].tabs;
             // Ctrl+9 is always the last tab, as in browsers.

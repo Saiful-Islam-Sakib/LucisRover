@@ -5,7 +5,7 @@
 
 use std::sync::{
     OnceLock,
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
 };
 
 use eframe::egui::{self, Event, Key, Modifiers, RawInput};
@@ -17,10 +17,11 @@ use windows::Win32::{
             GetKeyState, VK_CONTROL, VK_DELETE, VK_INSERT, VK_MENU, VK_SHIFT,
         },
         Shell::{DefSubclassProc, SetWindowSubclass},
-        WindowsAndMessaging::{WM_DEVICECHANGE, WM_KEYDOWN},
+        WindowsAndMessaging::{WM_DEVICECHANGE, WM_KEYDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP},
     },
 };
 
+const MK_SHIFT: usize = 0x0004;
 const COPY: u32 = 1;
 const CUT: u32 = 2;
 const PASTE: u32 = 4;
@@ -29,6 +30,13 @@ const SHIFT_DELETE: u32 = 8;
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+static SHIFT_CLICK: AtomicBool = AtomicBool::new(false);
+
+/// The app's top-level window, used as the owner of shell dialogs.
+pub fn main_window() -> HWND {
+    HWND(MAIN.load(Ordering::Relaxed) as *mut _)
+}
 
 pub fn install(window: &impl HasWindowHandle, ctx: &egui::Context) {
     let Ok(handle) = window.window_handle() else {
@@ -38,6 +46,7 @@ pub fn install(window: &impl HasWindowHandle, ctx: &egui::Context) {
         return;
     };
     let _ = CTX.set(ctx.clone());
+    MAIN.store(h.hwnd.get(), Ordering::Relaxed);
     unsafe {
         let _ = SetWindowSubclass(HWND(h.hwnd.get() as *mut _), Some(subclass), 1, 0);
     }
@@ -55,7 +64,9 @@ unsafe extern "system" fn subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    if msg == WM_DEVICECHANGE {
+    if msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP {
+        SHIFT_CLICK.store(wparam.0 & MK_SHIFT != 0, Ordering::Relaxed);
+    } else if msg == WM_DEVICECHANGE {
         DEVICE_CHANGE.store(true, Ordering::Relaxed);
         if let Some(ctx) = CTX.get() {
             ctx.request_repaint();
@@ -81,6 +92,12 @@ unsafe extern "system" fn subclass(
         }
     }
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// Whether Shift was held during the last right-click (egui's modifier state can lag behind a
+/// click, and Shift may already be released by the time the frame runs).
+pub fn shift_held() -> bool {
+    SHIFT_CLICK.load(Ordering::Relaxed) || down(VK_SHIFT.0)
 }
 
 pub fn take_device_change() -> bool {

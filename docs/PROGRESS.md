@@ -116,6 +116,15 @@ Progress notes for each item are appended below as they land.
 - **v2-shell-icons — landed.** `icons.rs`: cache of native shell icons (per extension; per file for
   exe/ico/lnk/url/...) via SHGetFileInfoW and thumbnails via IShellItemImageFactory, loaded on 2 COM
   worker threads (LIFO queue, 1500-thumb cap). Folders keep the vector art. Refresh forgets cached icons.
+- **v2-shell-menu + v2-properties — landed.** `shellmenu.rs`: a dedicated STA thread with a hidden
+  window hosts IContextMenu (IContextMenu2/3 messages forwarded so Send to / owner-drawn items work).
+  Item menus via SHParseDisplayName + GetUIObjectOf; folder background via BHID_SFViewObject.
+  Verbs with in-app equivalents (cut/copy/paste/delete/rename/newfolder/refresh/open folder) are routed
+  back to the app (undo stays intact). Commands: Properties (Alt+Enter), Show more options (Shift+F10),
+  plus folder variants; Shift+right-click opens the native menu directly (extended verbs). Shift is
+  captured from the right-click message in `keyhook.rs` (egui's modifiers lag). After the popup closes
+  a synthetic mouse move is posted so egui doesn't drop the next click (popup causes mouse-leave).
+  The egui item menu was redesigned Win11-style (icon row + short list + More submenu) to fit on screen.
 
 ## Milestone 1 — Browsing foundation (done)
 
