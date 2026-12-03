@@ -1,0 +1,371 @@
+<!doctype html>
+<!--
+Folder artwork: Microsoft Fluent UI System Icons, recolored.
+https://github.com/microsoft/fluentui-system-icons
+
+MIT License
+Copyright (c) 2020 Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyProject — UI design preview</title>
+<style>
+  :root {
+    color-scheme: light;
+    --canvas: #eef0f3;
+    --chrome: #f5f6f8;
+    --sidebar: #f5f6f8;
+    --surface: #fff;
+    --text: #242832;
+    --muted: #687080;
+    --faint: #969dab;
+    --line: #e8eaee;
+    --hover: #f1f3f6;
+    --selected: #eaf2fe;
+    --accent: #2468c7;
+    --accent-soft: #e4edfa;
+    --folder: #d59820;
+    --row: 36px;
+    --side-row: 34px;
+    --sidebar-width: 218px;
+    --font-size: 14px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #14171d;
+    --chrome: #202329;
+    --sidebar: #202329;
+    --surface: #191c22;
+    --text: #e3e6ed;
+    --muted: #a0a7b5;
+    --faint: #727b8a;
+    --line: #2c3038;
+    --hover: #262a32;
+    --selected: #26374d;
+    --accent: #8bbaff;
+    --accent-soft: #2c3b50;
+    --folder: #e4b553;
+  }
+  :root[data-density="comfortable"] {
+    --row: 46px;
+    --side-row: 39px;
+    --sidebar-width: 230px;
+    --font-size: 15px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--canvas); color: var(--text); font: var(--font-size)/1.4 "Segoe UI", sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, a:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { background: none; border: 0; border-radius: 5px; }
+  button:hover { background: var(--hover); }
+  .icon { font-family: "Segoe MDL2 Assets"; font-weight: normal; font-size: 16px; line-height: 1; display: inline-block; flex-shrink: 0; }
+  .review { height: 54px; padding: 0 22px; display: flex; align-items: center; gap: 18px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .review strong { font-size: 13px; }
+  .review small { color: var(--muted); }
+  .review label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+  .review select { padding: 4px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--chrome); }
+  .review .note { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .shell { height: calc(100vh - 54px); min-height: 580px; display: flex; flex-direction: column; background: var(--surface); overflow: hidden; }
+  body.capture .review { display: none; }
+  body.capture .shell { height: 100vh; }
+  .titlebar { display: flex; height: 46px; min-height: 46px; align-items: center; background: var(--chrome); padding-left: 18px; gap: 12px; }
+  .brand { display: flex; width: calc(var(--sidebar-width) - 30px); align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }
+  .brand .icon { color: var(--accent); }
+  .brand svg { width: 16px; height: 16px; color: var(--accent); }
+  .tabs { align-self: stretch; display: flex; align-items: end; gap: 5px; }
+  .tab { display: flex; align-items: center; gap: 9px; height: 36px; min-width: 164px; padding: 0 12px; color: var(--muted); border-radius: 7px 7px 0 0; font-size: 13px; }
+  .tab.active { background: var(--surface); color: var(--text); }
+  .tab .folder-icon { width: 16px; height: 16px; }
+  .tab .close { margin-left: auto; font-size: 10px; color: var(--muted); }
+  .add-tab { align-self: center; height: 29px; width: 30px; margin-left: 3px; }
+  .window-actions { margin-left: auto; height: 46px; display: flex; }
+  .window-actions span { width: 46px; display: grid; place-items: center; font-size: 10px; }
+  .navigation { height: 56px; min-height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 18px; border-bottom: 1px solid var(--line); }
+  .nav-buttons { display: flex; gap: 2px; }
+  .icon-button { width: 32px; height: 32px; display: inline-grid; place-items: center; }
+  .disabled { opacity: .35; }
+  .address { display: flex; height: 34px; align-items: center; gap: 13px; flex: 1; min-width: 160px; border: 1px solid var(--line); border-radius: 6px; padding: 0 12px; }
+  .address .icon { font-size: 14px; color: var(--muted); }
+  .crumb { white-space: nowrap; }
+  .crumb.current { font-weight: 600; }
+  .chevron { color: var(--faint); font-size: 9px; }
+  .search { display: flex; align-items: center; gap: 9px; width: 244px; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .search .key { margin-left: auto; color: var(--faint); font-size: 11px; }
+  .workspace { display: flex; flex: 1; min-height: 0; }
+  .sidebar { width: var(--sidebar-width); min-width: var(--sidebar-width); padding: 16px 10px 12px; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .side-item { display: flex; align-items: center; gap: 12px; height: var(--side-row); padding: 0 12px; width: 100%; text-align: left; position: relative; }
+  .side-item .icon { font-size: 16px; color: var(--muted); }
+  .side-item.active { background: var(--accent-soft); color: var(--accent); }
+  .side-item.active .icon { color: var(--accent); }
+  .side-item.active::before { content: ""; position: absolute; height: 17px; width: 3px; background: var(--accent); left: 0; border-radius: 2px; }
+  .side-heading { display: flex; align-items: center; padding: 22px 12px 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .25px; }
+  .side-heading .icon { margin-left: auto; font-size: 10px; color: var(--faint); }
+  .drive-wrap { padding-bottom: 8px; }
+  .drive-meta { margin: 0 13px 0 40px; color: var(--faint); font-size: 10px; }
+  .capacity { height: 3px; margin: 7px 13px 5px 40px; border-radius: 2px; background: var(--line); }
+  .capacity span { display: block; height: 3px; width: 62%; border-radius: 2px; background: var(--muted); opacity: .65; }
+  .side-item .badge { margin-left: auto; font-size: 10px; color: var(--muted); }
+  .sidebar-bottom { margin-top: auto; padding-top: 14px; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .commands { height: 49px; min-height: 49px; display: flex; align-items: center; gap: 3px; padding: 0 17px; border-bottom: 1px solid var(--line); }
+  .command { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 31px; padding: 0 10px; font-size: 12px; }
+  .command .chevron { font-size: 8px; }
+  .separator { width: 1px; height: 19px; background: var(--line); margin: 0 7px; }
+  .command-spacer { flex: 1; }
+  .view-title { display: flex; align-items: baseline; gap: 10px; padding: 20px 25px 14px; }
+  .view-title h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.3px; }
+  .view-title small { color: var(--muted); font-size: 12px; }
+  .view-title .hint { margin-left: auto; font-size: 11px; color: var(--faint); }
+  .content { display: flex; flex: 1; min-height: 0; }
+  .file-area { flex: 1; min-width: 0; padding: 0 16px; overflow: auto; container-type: inline-size; }
+  .file-header, .file-row { display: grid; grid-template-columns: minmax(260px, 1.7fr) minmax(160px, 1fr) minmax(130px, .85fr) 90px; align-items: center; }
+  .file-header { height: 32px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; padding: 0 12px; position: sticky; top: 0; z-index: 1; background: var(--surface); }
+  .file-header .sort { font-size: 9px; margin-left: 7px; color: var(--faint); }
+  .file-header .right, .file-row .right { text-align: right; padding-right: 7px; }
+  .file-row { height: var(--row); padding: 0 12px; border-radius: 5px; cursor: default; position: relative; }
+  .file-row:hover { background: var(--hover); }
+  .file-row.selected { background: var(--selected); }
+  .file-row.selected::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }
+  .file-name { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .file-name .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-icon { color: var(--folder); flex-shrink: 0; }
+  .file-name .folder-icon { width: 22px; height: 22px; }
+  .file-badge { width: 24px; height: 26px; background: var(--chrome); border: 1px solid var(--line); border-radius: 3px; display: grid; place-items: center; font-size: 8px; font-weight: 700; letter-spacing: -.2px; flex-shrink: 0; }
+  .file-badge.pdf { color: #c26060; }
+  .file-badge.zip { color: #9a79b9; }
+  .file-badge.image { color: #479b83; }
+  .file-badge.code { color: #648ec6; }
+  .file-row .metadata { color: var(--muted); font-size: 12px; }
+  .preview { width: 256px; min-width: 256px; border-left: 1px solid var(--line); padding: 18px; }
+  .preview[hidden] { display: none; }
+  .preview h2 { font-size: 13px; font-weight: 600; margin: 0 0 18px; }
+  .document { height: 220px; background: var(--chrome); border: 1px solid var(--line); border-radius: 6px; padding: 26px 19px; margin-bottom: 19px; }
+  .document strong { font-size: 12px; }
+  .document p { color: var(--muted); font-size: 10px; line-height: 1.7; }
+  .preview h3 { font-size: 14px; margin: 0 0 5px; overflow-wrap: anywhere; }
+  .preview small { color: var(--muted); font-size: 11px; }
+  .preview dl { display: grid; grid-template-columns: 74px 1fr; gap: 10px; margin-top: 22px; font-size: 11px; }
+  .preview dt { color: var(--muted); }
+  .preview dd { margin: 0; }
+  .preview .close-preview { float: right; height: 23px; width: 23px; }
+  .status { display: flex; align-items: center; gap: 12px; height: 32px; min-height: 32px; padding: 0 22px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+  .status .dot { color: var(--faint); }
+  .status .status-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .toast { position: fixed; right: 22px; bottom: 46px; border: 1px solid var(--line); border-radius: 7px; padding: 12px 16px; background: var(--chrome); color: var(--text); box-shadow: 0 4px 16px #0002; font-size: 12px; }
+  .toast[hidden] { display: none; }
+  @media (max-width: 1100px) {
+    .search { width: 180px; }
+    .search .key { display: none; }
+    .file-header, .file-row { grid-template-columns: minmax(220px, 1fr) 145px 100px 75px; }
+    .optional-command { display: none; }
+    .view-title .hint { display: none; }
+    .review .note { display: none; }
+    .preview { width: 225px; min-width: 225px; }
+  }
+  @media (max-width: 850px) {
+    :root { --sidebar-width: 188px; }
+    .file-header, .file-row { grid-template-columns: minmax(170px, 1fr) 125px 65px; }
+    .file-header .type, .file-row .type { display: none; }
+    .tab { min-width: 118px; }
+    .tabs .tab:last-child { display: none; }
+    .crumb.secondary { display: none; }
+    .search { width: 34px; padding: 0; justify-content: center; }
+    .search .search-text, .search .key { display: none; }
+    .command { padding: 0 7px; }
+    .command .command-label { display: none; }
+  }
+  @container (max-width: 640px) {
+    .file-header, .file-row { grid-template-columns: minmax(160px, 1fr) 145px 75px; }
+    .file-header .type, .file-row .type { display: none; }
+  }
+  @container (max-width: 430px) {
+    .file-header, .file-row { grid-template-columns: minmax(150px, 1fr) 75px; }
+    .file-header .date, .file-row .date { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><symbol id="folder" viewBox="0 0 24 24"><path d="M2 8V6.25C2 4.45507 3.45507 3 5.25 3H8.12868C8.72542 3 9.29771 3.23705 9.71967 3.65901L11.25 5.18934L8.65901 7.78033C8.51836 7.92098 8.32759 8 8.12868 8H2ZM2 9.5V17.75C2 19.5449 3.45507 21 5.25 21H18.75C20.5449 21 22 19.5449 22 17.75V8.75C22 6.95507 20.5449 5.5 18.75 5.5H13.0607L9.71967 8.84099C9.29771 9.26295 8.72542 9.5 8.12868 9.5H2Z" fill="currentColor"/></symbol></svg>
+<header class="review">
+  <div><strong>UI design preview</strong> <small>— not the application</small></div>
+  <label>Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label>Density <select id="density"><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select></label>
+  <span class="note">Review the layout, typography and spacing. Production UI is unchanged.</span>
+</header>
+<div class="shell">
+  <div class="titlebar">
+    <div class="brand"><svg aria-hidden="true"><use href="#folder"/></svg> MyProject</div>
+    <div class="tabs">
+      <button class="tab active"><svg class="folder-icon" aria-hidden="true"><use href="#folder"/></svg> Downloads <span class="icon close">&#xE8BB;</span></button>
+      <button class="tab"><svg class="folder-icon" aria-hidden="true"><use href="#folder"/></svg> Projects <span class="icon close">&#xE8BB;</span></button>
+      <button class="tab"><svg class="folder-icon" aria-hidden="true"><use href="#folder"/></svg> Pictures <span class="icon close">&#xE8BB;</span></button>
+    </div>
+    <button class="add-tab" aria-label="New tab"><span class="icon">&#xE710;</span></button>
+    <div class="window-actions" aria-hidden="true"><span class="icon">&#xE921;</span><span class="icon">&#xE922;</span><span class="icon">&#xE8BB;</span></div>
+  </div>
+  <div class="navigation">
+    <div class="nav-buttons">
+      <button class="icon-button" aria-label="Back"><span class="icon">&#xE72B;</span></button>
+      <button class="icon-button disabled" aria-label="Forward" disabled><span class="icon">&#xE72A;</span></button>
+      <button class="icon-button" aria-label="Up"><span class="icon">&#xE74A;</span></button>
+      <button class="icon-button" aria-label="Refresh"><span class="icon">&#xE72C;</span></button>
+    </div>
+    <div class="address"><span class="icon">&#xE80F;</span><span class="icon chevron">&#xE76C;</span><span class="crumb secondary">This PC</span><span class="icon chevron">&#xE76C;</span><span class="crumb secondary">Local Disk (C:)</span><span class="icon chevron">&#xE76C;</span><span class="crumb current">Downloads</span></div>
+    <div class="search"><span class="icon">&#xE721;</span><span class="search-text">Search Downloads</span><span class="key">Ctrl+Shift+F</span></div>
+  </div>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Places">
+      <button class="side-item"><span class="icon">&#xE80F;</span> Home</button>
+      <button class="side-item"><span class="icon">&#xE81C;</span> Recent</button>
+      <button class="side-item"><span class="icon">&#xE734;</span> Favorites</button>
+      <div class="side-heading">Pinned <span class="icon">&#xE70D;</span></div>
+      <button class="side-item"><span class="icon">&#xE7F4;</span> Desktop</button>
+      <button class="side-item active"><span class="icon">&#xE896;</span> Downloads</button>
+      <button class="side-item"><span class="icon">&#xE8A5;</span> Documents</button>
+      <button class="side-item"><span class="icon">&#xEB9F;</span> Pictures</button>
+      <button class="side-item"><span class="icon">&#xE8D6;</span> Music</button>
+      <button class="side-item"><span class="icon">&#xE714;</span> Videos</button>
+      <div class="side-heading">Devices <span class="icon">&#xE70D;</span></div>
+      <div class="drive-wrap">
+        <button class="side-item"><span class="icon">&#xEDA2;</span> Local Disk (C:)</button>
+        <div class="capacity"><span></span></div><div class="drive-meta">184 GB free of 476 GB</div>
+      </div>
+      <button class="side-item"><span class="icon">&#xEDA2;</span> Data (D:)</button>
+      <button class="side-item"><span class="icon">&#xE756;</span> Linux (WSL) <span class="badge">Read-only</span></button>
+      <div class="sidebar-bottom"><button class="side-item"><span class="icon">&#xE713;</span> Settings</button></div>
+    </aside>
+    <main class="main">
+      <div class="commands">
+        <button class="command"><span class="icon">&#xE710;</span> New <span class="icon chevron">&#xE70D;</span></button>
+        <span class="separator"></span>
+        <button class="icon-button" aria-label="Cut"><span class="icon">&#xE8C6;</span></button>
+        <button class="icon-button" aria-label="Copy"><span class="icon">&#xE8C8;</span></button>
+        <button class="icon-button disabled" aria-label="Paste" disabled><span class="icon">&#xE77F;</span></button>
+        <button class="icon-button" aria-label="Rename"><span class="icon">&#xE8AC;</span></button>
+        <button class="icon-button" aria-label="Delete"><span class="icon">&#xE74D;</span></button>
+        <span class="separator"></span>
+        <button class="command optional-command"><span class="icon">&#xE756;</span><span class="command-label">Terminal</span></button>
+        <div class="command-spacer"></div>
+        <button class="command"><span class="icon">&#xE8CB;</span><span class="command-label">Sort</span><span class="icon chevron">&#xE70D;</span></button>
+        <button class="command"><span class="icon">&#xE8A9;</span><span class="command-label">View</span><span class="icon chevron">&#xE70D;</span></button>
+        <button class="command" id="preview-toggle" aria-pressed="false"><span class="icon">&#xE8A0;</span><span class="command-label">Preview</span></button>
+        <button class="icon-button" aria-label="More commands"><span class="icon">&#xE712;</span></button>
+      </div>
+      <div class="view-title"><h1>Downloads</h1><small>12 items</small><span class="hint">Space to peek · F3 for split view</span></div>
+      <div class="content">
+        <div class="file-area" role="table" aria-label="Example files">
+          <div class="file-header" role="row"><div>Name <span class="icon sort">&#xE70E;</span></div><div class="date">Date modified</div><div class="type">Type</div><div class="right">Size</div></div>
+          <div id="rows"></div>
+        </div>
+        <aside class="preview" id="preview" hidden>
+          <button class="close-preview" id="preview-close" aria-label="Close preview"><span class="icon">&#xE8BB;</span></button>
+          <h2>Preview</h2>
+          <div class="document"><strong>Release notes</strong><p>Version 0.8<br><br>A calmer workspace.<br>Clearer navigation.<br>More room for your files.</p><p>Sample document — design preview only.</p></div>
+          <h3 id="preview-name">Release notes.pdf</h3><small id="preview-type">PDF document</small>
+          <dl><dt>Size</dt><dd id="preview-size">248 KB</dd><dt>Modified</dt><dd>Today, 10:42 AM</dd><dt>Location</dt><dd>Downloads</dd></dl>
+        </aside>
+      </div>
+      <footer class="status"><span>12 items</span><span class="dot">·</span><span id="selection-status">1 selected, 248 KB</span><span class="status-right"><span class="icon" style="font-size:12px">&#xE73E;</span> Up to date</span></footer>
+    </main>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden>Design preview only — this action does not change any files.</div>
+<script>
+  const params = new URLSearchParams(location.search);
+  const theme = document.getElementById('theme');
+  const density = document.getElementById('density');
+  theme.value = params.get('theme') === 'dark' ? 'dark' : 'light';
+  density.value = params.get('density') === 'comfortable' ? 'comfortable' : 'compact';
+  if (params.get('capture') === '1') document.body.classList.add('capture');
+  function applyAppearance() {
+    document.documentElement.dataset.theme = theme.value;
+    document.documentElement.dataset.density = density.value;
+    const url = new URL(location.href);
+    url.searchParams.set('theme', theme.value);
+    url.searchParams.set('density', density.value);
+    history.replaceState(null, '', url);
+  }
+  theme.addEventListener('change', applyAppearance);
+  density.addEventListener('change', applyAppearance);
+  applyAppearance();
+  const files = [
+    { name: 'Projects', type: 'File folder', modified: 'Today, 9:18 AM', size: '—', kind: 'folder' },
+    { name: 'Reference images', type: 'File folder', modified: 'Yesterday, 4:30 PM', size: '—', kind: 'folder' },
+    { name: 'Screenshots', type: 'File folder', modified: 'Yesterday, 2:14 PM', size: '—', kind: 'folder' },
+    { name: 'Release notes.pdf', type: 'PDF document', modified: 'Today, 10:42 AM', size: '248 KB', kind: 'pdf', badge: 'PDF' },
+    { name: 'Project brief.docx', type: 'Word document', modified: 'Today, 10:16 AM', size: '86 KB', kind: 'code', badge: 'DOC' },
+    { name: 'Budget.xlsx', type: 'Excel worksheet', modified: 'Today, 9:54 AM', size: '124 KB', kind: 'image', badge: 'XLS' },
+    { name: 'Design assets.zip', type: 'ZIP archive', modified: 'Yesterday, 6:12 PM', size: '42.8 MB', kind: 'zip', badge: 'ZIP' },
+    { name: 'Mountain trail.jpg', type: 'JPEG image', modified: 'Yesterday, 3:27 PM', size: '3.6 MB', kind: 'image', badge: 'JPG' },
+    { name: 'Readme.md', type: 'Markdown file', modified: 'Yesterday, 11:48 AM', size: '4 KB', kind: 'code', badge: 'MD' },
+    { name: 'Setup.exe', type: 'Application', modified: 'Dec 2, 2026', size: '18.2 MB', kind: 'code', badge: 'EXE' },
+    { name: 'Meeting notes.txt', type: 'Text document', modified: 'Dec 1, 2026', size: '12 KB', kind: '', badge: 'TXT' },
+    { name: 'Wallpaper.png', type: 'PNG image', modified: 'Nov 30, 2026', size: '5.1 MB', kind: 'image', badge: 'PNG' }
+  ];
+  const rows = document.getElementById('rows');
+  files.forEach((file, index) => {
+    const row = document.createElement('div');
+    row.className = 'file-row' + (index === 3 ? ' selected' : '');
+    row.setAttribute('role', 'row');
+    row.tabIndex = 0;
+    const icon = file.kind === 'folder'
+      ? '<svg class="folder-icon" aria-hidden="true"><use href="#folder"/></svg>'
+      : '<span class="file-badge ' + file.kind + '" title="Placeholder: native file-type artwork in the application">' + file.badge + '</span>';
+    row.innerHTML = '<div class="file-name">' + icon + '<span class="label">' + file.name + '</span></div><div class="metadata date">' + file.modified + '</div><div class="metadata type">' + file.type + '</div><div class="metadata right">' + file.size + '</div>';
+    function select() {
+      rows.querySelector('.selected')?.classList.remove('selected');
+      row.classList.add('selected');
+      document.getElementById('selection-status').textContent = '1 selected' + (file.kind === 'folder' ? '' : ', ' + file.size);
+      document.getElementById('preview-name').textContent = file.name;
+      document.getElementById('preview-type').textContent = file.type;
+      document.getElementById('preview-size').textContent = file.size;
+      document.querySelector('.document strong').textContent = file.name;
+      document.querySelector('.document p').textContent = 'Visual placeholder only. No real files are loaded by this mockup.';
+    }
+    row.addEventListener('click', select);
+    row.addEventListener('keydown', event => { if (event.key === 'Enter') select(); });
+    rows.append(row);
+  });
+  const preview = document.getElementById('preview');
+  const previewToggle = document.getElementById('preview-toggle');
+  function togglePreview() {
+    preview.hidden = !preview.hidden;
+    previewToggle.setAttribute('aria-pressed', String(!preview.hidden));
+  }
+  previewToggle.addEventListener('click', togglePreview);
+  document.getElementById('preview-close').addEventListener('click', togglePreview);
+  if (params.get('preview') === '1') togglePreview();
+  let toastTimer;
+  document.querySelectorAll('button:not(#preview-toggle):not(#preview-close)').forEach(button => {
+    if (button.hasAttribute('aria-label')) button.title = button.getAttribute('aria-label');
+    button.addEventListener('click', () => {
+      const toast = document.getElementById('toast');
+      toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+    });
+  });
+</script>
+</body>
+</html>

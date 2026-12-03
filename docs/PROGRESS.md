@@ -67,7 +67,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - UI implementation follow-ups are paused until that direction is approved. The release executable has been rebuilt and its startup screenshot confirms the pre-redesign UI; manual runs no longer show the rejected redesign.
 - Revert checkpoint: `2046880`; the application sources match the pre-redesign reliability checkpoint.
 
-### Reference research and proposed direction (not yet approved)
+### Reference research (direction approved; mockup approval pending)
 
 - Visually reviewed official screenshots, not just search descriptions: [Files for Windows](https://files.community/screenshots/home/hero-app-light.webp), its [dark toolbar/list](https://files.community/screenshots/home/feature-dualpane-dark.webp), [GNOME Files list view](https://static.gnome.org/appdata/gnome-48/files/list.png), [Dolphin](https://cdn.kde.org/screenshots/dolphin/dolphin.png), and [File Pilot](https://filepilot.tech/Assets/SplashProgressive.jpg).
 - Use Files as the primary Windows visual reference: recognizable file-type icons, readable typography, restrained selection, tabs, and an organized sidebar. Do not copy its branding/assets or add decorative backgrounds.
@@ -75,7 +75,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Use Dolphin for optional productivity: split view, a places/devices hierarchy, and a terminal/information pane available on demand rather than always visible.
 - Use File Pilot for compactness and file-focused panels: efficient tabs, a searchable command palette, and quick inspection. Avoid crowding the initial browsing screen with every advanced feature.
 - Proposed first mockup: tabs above a navigation/address row, a small coherent action strip, one resizable sidebar, a details list with understated selection, and a thin status bar. Preview/split view remain optional; storage tools are not the main browsing screen.
-- Theme and density need user confirmation. The next deliverable should be a visual mockup for approval, not another unreviewed production redesign.
+- The user chose the Files/GNOME hybrid, with both light/dark themes and both compact/comfortable densities shown before implementation.
+- Offline mockup: `design/ui-mockup.html`. Open it in a Windows browser; use the Theme and Density controls to compare all four variants. Preview toggling and single-row selection are illustrative; other actions explicitly report that this is only a mockup and do not access/change files.
+- The mockup uses installed Segoe UI/MDL2 fonts and a licensed Microsoft Fluent folder SVG, with the MIT notice embedded. File-type badges are placeholders for actual shell artwork, not a final icon system.
+- Visually inspected all four 1440×900 variants and a 900×800 preview-open layout. Columns adapt to the available file-pane width so the optional preview does not cut off the file list. The HTML is self-contained and its JavaScript parses.
+- Application code and the restored release executable remain unchanged by the mockup. Obtain approval of the rendered design before implementing it in Rust.
 
 ## Milestone 1 — Browsing foundation (done)
 
