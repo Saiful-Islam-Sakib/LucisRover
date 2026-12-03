@@ -64,7 +64,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - The user rejected the browsing redesign in `6af035c`. Reverted only that checkpoint; all file-manager functionality through `92c03d0` remains intact.
 - Do not treat the rejected light palette, hand-drawn icons, spacing, or toolbar as an approved design system.
 - The user requested research into attractive Windows and Linux file managers and a custom design inspired by their best elements. Agree on a visual mockup before implementing another UI overhaul.
-- UI implementation follow-ups are paused until that direction is approved. Rebuild the release executable after the revert so manual runs no longer show the rejected redesign.
+- UI implementation follow-ups are paused until that direction is approved. The release executable has been rebuilt and its startup screenshot confirms the pre-redesign UI; manual runs no longer show the rejected redesign.
+- Revert checkpoint: `2046880`; the application sources match the pre-redesign reliability checkpoint.
+
+### Reference research and proposed direction (not yet approved)
+
+- Visually reviewed official screenshots, not just search descriptions: [Files for Windows](https://files.community/screenshots/home/hero-app-light.webp), its [dark toolbar/list](https://files.community/screenshots/home/feature-dualpane-dark.webp), [GNOME Files list view](https://static.gnome.org/appdata/gnome-48/files/list.png), [Dolphin](https://cdn.kde.org/screenshots/dolphin/dolphin.png), and [File Pilot](https://filepilot.tech/Assets/SplashProgressive.jpg).
+- Use Files as the primary Windows visual reference: recognizable file-type icons, readable typography, restrained selection, tabs, and an organized sidebar. Do not copy its branding/assets or add decorative backgrounds.
+- Use GNOME Files for simplicity: quiet neutral surfaces, clear breadcrumbs, few competing controls, and secondary commands in menus. Do not adopt its oversized row spacing as the only density.
+- Use Dolphin for optional productivity: split view, a places/devices hierarchy, and a terminal/information pane available on demand rather than always visible.
+- Use File Pilot for compactness and file-focused panels: efficient tabs, a searchable command palette, and quick inspection. Avoid crowding the initial browsing screen with every advanced feature.
+- Proposed first mockup: tabs above a navigation/address row, a small coherent action strip, one resizable sidebar, a details list with understated selection, and a thin status bar. Preview/split view remain optional; storage tools are not the main browsing screen.
+- Theme and density need user confirmation. The next deliverable should be a visual mockup for approval, not another unreviewed production redesign.
 
 ## Milestone 1 — Browsing foundation (done)
 
