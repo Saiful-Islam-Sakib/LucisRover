@@ -320,6 +320,8 @@ pub struct Settings {
     pub folder_tips: bool,
     /// Git status badges in folders inside a repository.
     pub git_status: bool,
+    /// The terminal panel changes folder along with the active pane.
+    pub terminal_follow: bool,
     pub checkboxes: bool,
     pub drive_letter_first: bool,
     pub full_path_title: bool,
@@ -392,6 +394,7 @@ impl Default for Settings {
             color_compressed: true,
             folder_tips: true,
             git_status: true,
+            terminal_follow: true,
             checkboxes: false,
             drive_letter_first: false,
             full_path_title: false,

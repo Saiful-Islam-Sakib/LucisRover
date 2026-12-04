@@ -908,6 +908,13 @@ fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     toggle(
         ui,
         t,
+        "Terminal follows the folder",
+        "The terminal panel (Ctrl+`) changes to the folder you browse when it's at a prompt",
+        &mut s.terminal_follow,
+    );
+    toggle(
+        ui,
+        t,
         "Item check boxes",
         "Select several items with the mouse without holding Ctrl",
         &mut s.checkboxes,

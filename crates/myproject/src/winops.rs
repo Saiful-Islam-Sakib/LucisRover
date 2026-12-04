@@ -510,6 +510,40 @@ pub fn clipboard_files() -> Option<(Vec<PathBuf>, bool)> {
     result
 }
 
+/// Text on the clipboard; copied files come back as quoted paths (for pasting into a shell).
+pub fn clipboard_text() -> Option<String> {
+    if let Some((paths, _)) = clipboard_files() {
+        let quoted: Vec<String> = paths
+            .iter()
+            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
+            .collect();
+        return Some(quoted.join(" "));
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_err() || !open_clipboard() {
+        return None;
+    }
+    let text = unsafe {
+        GetClipboardData(CF_UNICODETEXT).ok().and_then(|h| {
+            let ptr = GlobalLock(HGLOBAL(h.0)) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            Some(s)
+        })
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    text
+}
+
 /// Empties the clipboard (after a cut-and-paste, like Explorer).
 pub fn clear_clipboard() {
     if open_clipboard() {

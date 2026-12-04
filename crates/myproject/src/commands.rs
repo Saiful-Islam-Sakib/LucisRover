@@ -29,6 +29,7 @@ pub enum Cmd {
     OpenStorage,
     FindDuplicates,
     SaveWorkspace,
+    ToggleTerminal,
     CloseWorkspace,
     Search,
     QuickLook,
@@ -268,6 +269,12 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::OpenStorage, "Open storage dashboard", &[], true),
     c(Cmd::FindDuplicates, "Find duplicate files…", &[], true),
     c(Cmd::SaveWorkspace, "Save tabs as workspace…", &[], true),
+    c(
+        Cmd::ToggleTerminal,
+        "Toggle terminal panel",
+        &[k(CTRL, Key::Backtick)],
+        true,
+    ),
     c(Cmd::CloseWorkspace, "Close workspace", &[], true),
     c(
         Cmd::QuickLook,

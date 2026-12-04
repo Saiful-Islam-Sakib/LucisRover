@@ -39,6 +39,7 @@ mod snapshot;
 mod storage_ui;
 mod tags;
 mod tags_ui;
+mod terminal;
 mod theme;
 mod thispc;
 mod tips;

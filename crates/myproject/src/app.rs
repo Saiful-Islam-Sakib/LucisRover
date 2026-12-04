@@ -37,6 +37,8 @@ pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
 const MAX_OPEN_AT_ONCE: usize = 32;
 const MAX_CLOSED: usize = 25;
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Default height of the terminal panel.
+const TERM_H: f32 = 260.0;
 
 pub(crate) enum Msg {
     Places(Places),
@@ -148,6 +150,12 @@ pub struct App {
     pub(crate) tags: crate::tags::Tags,
     saved_tags: String,
     pub(crate) git: crate::git::Git,
+    pub(crate) term: Option<crate::terminal::Term>,
+    pub(crate) term_open: bool,
+    /// The terminal had keyboard focus last frame (so app shortcuts stand aside).
+    pub(crate) term_focused: bool,
+    pub(crate) term_focus_request: bool,
+    pub(crate) term_restart: bool,
     pub(crate) workspaces: crate::workspaces::Workspaces,
     saved_workspaces: String,
     pub(crate) ws_dialog: Option<crate::workspaces::WsDialog>,
@@ -258,6 +266,11 @@ impl App {
             tags: crate::tags::Tags::load(),
             saved_tags: String::new(),
             git: Default::default(),
+            term: None,
+            term_open: false,
+            term_focused: false,
+            term_focus_request: false,
+            term_restart: false,
             workspaces: crate::workspaces::Workspaces::load(),
             saved_workspaces: String::new(),
             ws_dialog: None,
@@ -863,6 +876,7 @@ impl App {
             Cmd::BatchRename => self.open_batch_rename(s),
             Cmd::FindDuplicates => self.open_find_duplicates(s),
             Cmd::SaveWorkspace => self.ws_dialog(None),
+            Cmd::ToggleTerminal => self.toggle_terminal(),
             Cmd::CloseWorkspace => self.close_workspace(),
             Cmd::NewFolder => self.new_folder(s),
             Cmd::Undo => self.undo_last(),
@@ -1426,6 +1440,21 @@ impl App {
                 .frame(Frame::new().fill(t.chrome_bg).inner_margin(10))
                 .show(ui, |ui| self.transfers_panel(ui));
         }
+        if self.term_open {
+            Panel::bottom("terminal")
+                .resizable(true)
+                .default_size(TERM_H)
+                .min_size(120.0)
+                .max_size(ui.max_rect().height() * 0.7)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(t.surface_bg))
+                .show(ui, |ui| {
+                    let r = ui.max_rect();
+                    ui.painter()
+                        .hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, t.line));
+                    self.terminal_panel(ui);
+                });
+        }
         if self.search.open {
             Panel::right("search-drawer")
                 .resizable(true)
@@ -1513,6 +1542,25 @@ impl App {
                     ui.allocate_space(egui::vec2(r.width(), used));
                 });
         }
+        if self.term_open {
+            Panel::bottom("terminal")
+                .resizable(true)
+                .default_size(TERM_H)
+                .min_size(120.0)
+                .max_size(ui.max_rect().height() * 0.7)
+                .show_separator_line(false)
+                .frame(Frame::new().inner_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    let r = ui.max_rect();
+                    glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
+                    self.terminal_panel(ui);
+                });
+        }
         if self.search.open {
             Panel::right("search-drawer")
                 .resizable(true)
@@ -1578,6 +1626,8 @@ impl eframe::App for App {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {
             self.palette_keys(&ctx);
+        } else if self.term_open && self.term_focused {
+            // The terminal panel reads the keyboard itself.
         } else {
             self.handle_keys(&ctx);
         }

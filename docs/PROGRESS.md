@@ -393,6 +393,13 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Status bar: "Git: <branch> ↑ahead ↓behind — N changes" (the tooltip explains the letters).
 - Setting: `git_status` (default on), Settings › Display › "Git status".
 - Tests: porcelain parsing (renames, untracked/ignored dirs, conflicts, case-insensitive lookup) and branch header variants. Verified by a snapshot on this repo.
+## Embedded terminal (done; awaiting user review)
+- `terminal.rs`: a real terminal panel (ConPTY via `portable-pty`, VT parsing via `vt100`) docked at the bottom; **Ctrl+`** toggles it (command "Toggle terminal panel"). The external terminal stays on Ctrl+Shift+`.
+- Shell: `pwsh` if installed, else Windows PowerShell. Answers DSR cursor queries (ConPTY inherit-cursor). Header has Restart / Hide / Close buttons. When the shell exits, Enter restarts it.
+- Follows the browsed folder (Settings › Display › "Terminal follows the folder", `terminal_follow`). It sends `Set-Location -LiteralPath` only when the shell is idle at a prompt: nothing typed, not full-screen, not scrolled back. Recognised prompt endings: `>`, `$`, `#`, `❯`, `λ`, Nerd Font glyphs, and similar.
+- Input: text, keys mapped to VT sequences, bracketed paste, Ctrl+C copies the selection (otherwise sends ^C), drag to select, right-click copies or pastes (copied files paste as quoted paths), wheel scrollback. App shortcuts are disabled while the terminal has focus.
+- Fonts: Cascadia Mono (falling back to Consolas) for the Monospace family, plus any installed Nerd Font (system or per-user) for prompt glyphs.
+- Verified by snapshot: oh-my-posh prompt renders; `Get-Location` output appears; opening `docs` auto-cds the shell.
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

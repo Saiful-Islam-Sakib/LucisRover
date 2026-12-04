@@ -64,6 +64,34 @@ fn font_path(file: &str) -> PathBuf {
     PathBuf::from(windir).join("Fonts").join(file)
 }
 
+/// A regular-weight Nerd Font from the system or per-user font folder, preferring the
+/// fixed-width ("Mono") variants.
+fn nerd_font() -> Option<PathBuf> {
+    let mut dirs = vec![font_path("")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
+    }
+    let mut found: Vec<PathBuf> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            n.contains("nerdfont") && n.ends_with("-regular.ttf")
+        })
+        .collect();
+    found.sort_by_key(|p| {
+        let n = p.to_string_lossy().to_ascii_lowercase();
+        (!n.contains("nerdfontmono"), !n.contains("nerdfont-"), n)
+    });
+    found.into_iter().next()
+}
+
 impl Fonts {
     pub fn install(ctx: &egui::Context) -> Self {
         let mut defs = FontDefinitions::default();
@@ -79,6 +107,17 @@ impl Fonts {
         let symbol = load("segoe-symbol", "seguisym.ttf");
         let semi = load("segoe-semibold", "seguisb.ttf");
         let mdl2 = load("segoe-mdl2", "segmdl2.ttf");
+        // A real console font for the terminal (Windows 11 ships Cascadia; Consolas otherwise).
+        let mono_font = ["CascadiaMono.ttf", "consola.ttf"]
+            .into_iter()
+            .find(|f| load("console-mono", f));
+        // An installed Nerd Font supplies the powerline/icon glyphs that shell prompts use.
+        let nerd = nerd_font()
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|bytes| {
+                defs.font_data
+                    .insert("nerd-mono".into(), Arc::new(FontData::from_owned(bytes)));
+            });
         let base = defs
             .families
             .get(&FontFamily::Proportional)
@@ -92,6 +131,17 @@ impl Fonts {
             prop.insert(prop.len().min(2), "segoe-symbol".into());
         }
         let prop = prop.clone();
+        if mono_font.is_some() {
+            defs.families
+                .entry(FontFamily::Monospace)
+                .or_default()
+                .insert(0, "console-mono".into());
+        }
+        if nerd.is_some() {
+            let mono = defs.families.entry(FontFamily::Monospace).or_default();
+            let at = usize::from(mono_font.is_some()).min(mono.len());
+            mono.insert(at, "nerd-mono".into());
+        }
         if symbol || ui {
             let mono = defs.families.entry(FontFamily::Monospace).or_default();
             for name in ["segoe-ui", "segoe-symbol"] {
