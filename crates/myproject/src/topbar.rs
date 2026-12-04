@@ -169,7 +169,7 @@ impl App {
             }
             let resp = resp.on_hover_text(tab.path().map(display_path).unwrap_or_default());
             resp.context_menu(|ui| {
-                if ui.button("Duplicate tab").clicked() {
+                if ui.button(theme::mi("Duplicate tab")).clicked() {
                     action = Some(TabAction::Duplicate(i));
                 }
                 let other = if split {
@@ -177,18 +177,21 @@ impl App {
                 } else {
                     "Move to new right pane"
                 };
-                if ui.button(other).clicked() {
+                if ui.button(theme::mi(other)).clicked() {
                     action = Some(TabAction::ToOtherSide(i));
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(count > 1 || split, egui::Button::new("Close tab"))
+                    .add_enabled(
+                        count > 1 || split,
+                        egui::Button::new(theme::mi("Close tab")),
+                    )
                     .clicked()
                 {
                     action = Some(TabAction::Close(i));
                 }
                 if ui
-                    .add_enabled(count > 1, egui::Button::new("Close other tabs"))
+                    .add_enabled(count > 1, egui::Button::new(theme::mi("Close other tabs")))
                     .clicked()
                 {
                     action = Some(TabAction::CloseOthers(i));

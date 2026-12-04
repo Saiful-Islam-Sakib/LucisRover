@@ -193,15 +193,15 @@ impl App {
                     ("Map network drive…", Cmd::MapNetworkDrive),
                     ("Disconnect network drive…", Cmd::DisconnectNetworkDrive),
                 ] {
-                    if ui.button(label).clicked() {
+                    if ui.button(theme::mi(label)).clicked() {
                         act = Some(Act::Cmd(cmd));
                     }
                 }
                 ui.separator();
-                if ui.button("Properties").clicked() {
+                if ui.button(theme::mi("Properties")).clicked() {
                     act = Some(Act::Cmd(Cmd::FolderProperties));
                 }
-                if ui.button("Show more options").clicked() {
+                if ui.button(theme::mi("Show more options")).clicked() {
                     act = Some(Act::Cmd(Cmd::FolderShellMenu));
                 }
             });
@@ -303,37 +303,37 @@ fn paint_card(
     resp.context_menu(|ui| {
         ui.set_min_width(200.0);
         let p = &card.path;
-        if ui.button("Open").clicked() {
+        if ui.button(theme::mi("Open")).clicked() {
             *act = Some(Act::Open(p.clone()));
         }
-        if ui.button("Open in new tab").clicked() {
+        if ui.button(theme::mi("Open in new tab")).clicked() {
             *act = Some(Act::NewTab(p.clone()));
         }
-        if ui.button("Open in other pane").clicked() {
+        if ui.button(theme::mi("Open in other pane")).clicked() {
             *act = Some(Act::OtherSide(p.clone()));
         }
         if card.drive {
             ui.separator();
             if let Some(letter) = card.eject
-                && ui.button("Eject").clicked()
+                && ui.button(theme::mi("Eject")).clicked()
             {
                 *act = Some(Act::Eject(letter));
             }
             if card.glyph == glyph::NETWORK
                 && let Some(letter) = drive_letter(p)
-                && ui.button("Disconnect").clicked()
+                && ui.button(theme::mi("Disconnect")).clicked()
             {
                 *act = Some(Act::Disconnect(letter));
             }
-            if ui.button("Storage and drives…").clicked() {
+            if ui.button(theme::mi("Storage and drives…")).clicked() {
                 *act = Some(Act::Storage);
             }
         }
         ui.separator();
-        if ui.button("Properties").clicked() {
+        if ui.button(theme::mi("Properties")).clicked() {
             *act = Some(Act::Properties(p.clone()));
         }
-        if ui.button("Show more options").clicked() {
+        if ui.button(theme::mi("Show more options")).clicked() {
             *act = Some(Act::ShellMenu(p.clone()));
         }
     });

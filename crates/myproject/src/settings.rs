@@ -263,6 +263,10 @@ pub struct Settings {
     pub confirm_delete: bool,
     pub use_recycle_bin: bool,
     pub frequent_folders: bool,
+    /// Sidebar sections.
+    pub side_quick: bool,
+    pub side_recent: bool,
+    pub side_linux: bool,
     pub windows_search: bool,
     /// Keep an instant name index of all fixed drives (Everything-style search).
     pub index_enabled: bool,
@@ -312,6 +316,9 @@ impl Default for Settings {
             confirm_delete: false,
             use_recycle_bin: true,
             frequent_folders: true,
+            side_quick: true,
+            side_recent: true,
+            side_linux: true,
             windows_search: true,
             index_enabled: true,
             index_admin: false,

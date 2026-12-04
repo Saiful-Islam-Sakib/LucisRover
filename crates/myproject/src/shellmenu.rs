@@ -51,6 +51,42 @@ const LAST_ID: u32 = 0x7FFF;
 const CMIC_MASK_UNICODE: u32 = 0x4000;
 const ERROR_CANCELLED: i32 = 0x8007_04C7_u32 as i32;
 
+static DARK_MENUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Makes native popup menus (the Windows "Show more options" menu) follow the app theme.
+pub fn set_dark(dark: bool) {
+    DARK_MENUS.store(dark, Ordering::Relaxed);
+}
+
+/// Applies the theme to Win32 menus through uxtheme's undocumented but stable
+/// `SetPreferredAppMode` (ordinal 135) and `FlushMenuThemes` (136), as Explorer does.
+fn apply_menu_theme() {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type SetMode = unsafe extern "system" fn(i32) -> i32;
+    type Flush = unsafe extern "system" fn();
+    // SAFETY: uxtheme stays loaded for the process; the ordinals have had these signatures
+    // since Windows 10 1903 and are looked up, so older systems just skip theming.
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        let (Some(set), Some(flush)) = (
+            GetProcAddress(ux, PCSTR(135 as *const u8)),
+            GetProcAddress(ux, PCSTR(136 as *const u8)),
+        ) else {
+            return;
+        };
+        let set: SetMode = std::mem::transmute(set);
+        let flush: Flush = std::mem::transmute(flush);
+        // 2 = ForceDark, 3 = ForceLight.
+        set(if DARK_MENUS.load(Ordering::Relaxed) {
+            2
+        } else {
+            3
+        });
+        flush();
+    }
+}
 pub enum Target {
     /// Items in one folder (the shell can only build one menu per parent folder).
     Items(Vec<PathBuf>),
@@ -300,6 +336,7 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
         }
 
         ACTIVE.with(|a| *a.borrow_mut() = Some(menu.clone()));
+        apply_menu_theme();
         let _ = SetForegroundWindow(hwnd);
         let id = TrackPopupMenuEx(
             popup.0,

@@ -583,13 +583,13 @@ impl App {
                         resp.context_menu(|ui| {
                             open_menu(ui, &c.path, &mut act);
                             ui.separator();
-                            if ui.button("Map network drive…").clicked() {
+                            if ui.button(theme::mi("Map network drive…")).clicked() {
                                 act = Some(Act::Map(Some(format!("{}\\", display_path(&c.path)))));
                             }
-                            if ui.button("Sign in…").clicked() {
+                            if ui.button(theme::mi("Sign in…")).clicked() {
                                 act = Some(Act::SignIn(c.path.clone()));
                             }
-                            if ui.button("Copy path").clicked() {
+                            if ui.button(theme::mi("Copy path")).clicked() {
                                 act = Some(Act::CopyPath(c.path.clone()));
                             }
                         });
@@ -617,10 +617,10 @@ impl App {
                         resp.context_menu(|ui| {
                             open_menu(ui, root, &mut act);
                             ui.separator();
-                            if ui.button("Disconnect").clicked() {
+                            if ui.button(theme::mi("Disconnect")).clicked() {
                                 act = Some(Act::Disconnect(*letter));
                             }
-                            if ui.button("Properties").clicked() {
+                            if ui.button(theme::mi("Properties")).clicked() {
                                 act = Some(Act::Properties(root.clone()));
                             }
                         });
@@ -646,10 +646,10 @@ impl App {
                         resp.context_menu(|ui| {
                             open_menu(ui, &path, &mut act);
                             ui.separator();
-                            if ui.button("Edit…").clicked() {
+                            if ui.button(theme::mi("Edit…")).clicked() {
                                 act = Some(Act::EditPlace(*i));
                             }
-                            if ui.button("Remove").clicked() {
+                            if ui.button(theme::mi("Remove")).clicked() {
                                 act = Some(Act::RemovePlace(*i));
                             }
                         });
@@ -802,17 +802,17 @@ impl App {
                                     open_menu(ui, p, &mut act);
                                     ui.separator();
                                     let unc = display_path(p).trim_end_matches('\\').to_owned();
-                                    if ui.button("Map network drive…").clicked() {
+                                    if ui.button(theme::mi("Map network drive…")).clicked() {
                                         act = Some(Act::Map(Some(unc.clone())));
                                     }
-                                    if ui.button("Save as network location").clicked() {
+                                    if ui.button(theme::mi("Save as network location")).clicked() {
                                         act = Some(Act::SavePlace(unc));
                                     }
-                                    if ui.button("Copy path").clicked() {
+                                    if ui.button(theme::mi("Copy path")).clicked() {
                                         act = Some(Act::CopyPath(p.clone()));
                                     }
                                     ui.separator();
-                                    if ui.button("Properties").clicked() {
+                                    if ui.button(theme::mi("Properties")).clicked() {
                                         act = Some(Act::Properties(p.clone()));
                                     }
                                 });
@@ -1180,7 +1180,7 @@ fn background_menu(ui: &mut Ui, act: &mut Option<Act>) {
             ("Disconnect network drive…", Cmd::DisconnectNetworkDrive),
             ("Add network location…", Cmd::AddNetworkLocation),
         ] {
-            if ui.button(label).clicked() {
+            if ui.button(theme::mi(label)).clicked() {
                 *act = Some(Act::Cmd(cmd));
             }
         }

@@ -364,6 +364,7 @@ impl App {
         if changed || poll {
             self.theme_poll = Instant::now();
             let dark = Theme::is_dark(s.theme);
+            crate::shellmenu::set_dark(dark);
             let want = (s.backdrop, dark);
             if self.backdrop.is_none_or(|(b, d, _)| (b, d) != want) {
                 let hwnd = crate::keyhook::main_window();
@@ -1295,9 +1296,6 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Some(s) = &mut self.snapshot {
-            s.inject(&ctx);
-        }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         self.update_tabs();
@@ -1391,6 +1389,9 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         crate::keyhook::inject(ctx, raw);
+        if let Some(s) = &mut self.snapshot {
+            s.inject(raw);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

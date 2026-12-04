@@ -492,20 +492,20 @@ impl App {
                         let path = entry.path.clone();
                         let is_dir = entry.is_dir;
                         resp.context_menu(|ui| {
-                            if ui.button("Open").clicked() {
+                            if ui.button(theme::mi("Open")).clicked() {
                                 actions.push(QAction::Open(path.clone(), is_dir));
                                 ui.close();
                             }
-                            if ui.button("Open containing folder").clicked() {
+                            if ui.button(theme::mi("Open containing folder")).clicked() {
                                 actions.push(QAction::Reveal(path.clone()));
                                 ui.close();
                             }
                             ui.separator();
-                            if ui.button("Copy path").clicked() {
+                            if ui.button(theme::mi("Copy path")).clicked() {
                                 actions.push(QAction::Copy(path.display().to_string()));
                                 ui.close();
                             }
-                            if ui.button("Copy name").clicked() {
+                            if ui.button(theme::mi("Copy name")).clicked() {
                                 let name = path
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())

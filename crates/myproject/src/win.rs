@@ -215,14 +215,92 @@ pub fn drives() -> Vec<DriveInfo> {
         .collect()
 }
 
-/// Installed WSL distributions, exposed by Windows under `\\wsl.localhost`.
+/// Installed WSL distributions as `\\wsl.localhost\<name>` paths.
+///
+/// `\\wsl.localhost` only lists distributions that are running, so like Explorer we read the
+/// registered ones from the registry; opening one of the paths starts that distribution.
 pub fn wsl_distros() -> Vec<PathBuf> {
-    let Ok(iter) = std::fs::read_dir(r"\\wsl.localhost\") else {
-        return Vec::new();
+    let mut names = registered_wsl_distros();
+    if let Ok(iter) = std::fs::read_dir(r"\\wsl.localhost\") {
+        names.extend(iter.filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into())));
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+        .into_iter()
+        .map(|n| PathBuf::from(format!(r"\\wsl.localhost\{n}")))
+        .collect()
+}
+
+fn registered_wsl_distros() -> Vec<String> {
+    use windows::{
+        Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW,
+            RegGetValueW, RegOpenKeyExW,
+        },
+        core::{PWSTR, w},
     };
-    let mut v: Vec<_> = iter.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    v.sort();
-    v
+    let mut key = HKEY::default();
+    // SAFETY: `key` is a live out-parameter; it is closed below.
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Lxss"),
+            None,
+            KEY_READ,
+            &mut key,
+        )
+    };
+    if opened.is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0.. {
+        let mut sub = [0u16; 256];
+        let mut len = sub.len() as u32;
+        // SAFETY: `sub` holds `len` characters.
+        let r = unsafe {
+            RegEnumKeyExW(
+                key,
+                i,
+                Some(PWSTR(sub.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if r.is_err() {
+            break;
+        }
+        let mut name = [0u16; 256];
+        let mut size = (name.len() * 2) as u32;
+        // SAFETY: `sub` is NUL-terminated by RegEnumKeyExW; `name` holds `size` bytes.
+        let ok = unsafe {
+            RegGetValueW(
+                key,
+                PCWSTR(sub.as_ptr()),
+                w!("DistributionName"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(name.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        if ok.is_ok() {
+            let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            let s = String::from_utf16_lossy(&name[..n]);
+            if !s.is_empty() {
+                out.push(s);
+            }
+        }
+    }
+    // SAFETY: `key` was opened above.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    out
 }
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;

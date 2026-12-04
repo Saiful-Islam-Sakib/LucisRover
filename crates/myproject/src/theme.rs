@@ -536,6 +536,72 @@ pub fn system_dark() -> bool {
 
 // ---- painting helpers -----------------------------------------------------------------
 
+/// The icon shown next to a context-menu command, chosen by its label.
+pub fn menu_glyph(label: &str) -> Option<char> {
+    let l = label
+        .trim_start_matches(['⏏', '⟳', ' '])
+        .to_ascii_lowercase();
+    let starts = |p: &str| l.starts_with(p);
+    Some(match () {
+        _ if starts("open terminal") => glyph::TERMINAL,
+        _ if starts("open in new tab") || starts("new tab") => glyph::ADD,
+        _ if starts("open in other pane") || starts("other pane") => glyph::SPLIT,
+        _ if starts("open containing") || starts("show in windows explorer") => glyph::FOLDER,
+        _ if starts("open") => glyph::OPEN,
+        _ if starts("browse zip") || starts("extract") || starts("compress") => glyph::ZIP,
+        _ if starts("pin") => glyph::PIN,
+        _ if starts("unpin") || starts("remove") => glyph::UNPIN,
+        _ if starts("mount") => glyph::DISC,
+        _ if starts("eject") => glyph::EJECT,
+        _ if starts("copy path") => '\u{E71B}',
+        _ if starts("move to recycle") || starts("delete") => glyph::DELETE,
+        _ if starts("move to other") => '\u{E8DE}',
+        _ if starts("move up") || l == "up" || starts("go back") => glyph::UP,
+        _ if starts("move down") => '\u{E74B}',
+        _ if starts("copy") || starts("duplicate") => glyph::COPY,
+        _ if starts("cut") => glyph::CUT,
+        _ if starts("paste") => glyph::PASTE,
+        _ if starts("rename") || starts("edit") => glyph::RENAME,
+        _ if starts("undo") => '\u{E7A7}',
+        _ if starts("new folder") => glyph::NEW_FOLDER,
+        _ if starts("select all") => glyph::SELECT_ALL,
+        _ if starts("refresh") || starts("rescan") || starts("retry") || starts("try again") => {
+            glyph::REFRESH
+        }
+        _ if starts("properties") => glyph::PROPERTIES,
+        _ if starts("show more") => '\u{E8A7}',
+        _ if l == "more" => glyph::MORE,
+        _ if l == "view" => glyph::VIEW,
+        _ if starts("sort") => glyph::SORT,
+        _ if starts("group") => glyph::LIST,
+        _ if starts("clear") => '\u{E894}',
+        _ if starts("close") => glyph::CLOSE,
+        _ if starts("map network") => glyph::MAP_DRIVE,
+        _ if starts("disconnect") => glyph::DISCONNECT,
+        _ if starts("sign in") || starts("connect") => glyph::SIGN_IN,
+        _ if starts("add network") || starts("save as network") => glyph::NETWORK,
+        _ if starts("save search") || starts("search") => glyph::SEARCH,
+        _ if starts("storage") => glyph::STORAGE,
+        _ if starts("settings") => glyph::SETTINGS,
+        _ if starts("details pane") => glyph::PANE,
+        _ if starts("go to") || starts("command palette") => '\u{E8A7}',
+        _ if starts("expand") => glyph::CHEVRON_DOWN,
+        _ if starts("collapse") => glyph::CHEVRON_UP,
+        _ => return None,
+    })
+}
+
+/// A context-menu label with its icon in a fixed gutter, so labels line up with or without one.
+pub fn mi<'a>(label: impl Into<String>) -> egui::Atoms<'a> {
+    let label: String = label.into();
+    let g = menu_glyph(&label);
+    let icon = egui::Atom::paint(Vec2::splat(16.0), move |ui, a| {
+        if let Some(g) = g {
+            paint_glyph(ui, a.rect.center(), g, 14.0, a.fallback_text_color);
+        }
+    });
+    egui::IntoAtoms::into_atoms((icon, label))
+}
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, fonts::icons())
 }

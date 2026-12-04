@@ -144,10 +144,10 @@ fn place_item(
         *action = Some(PlaceAction::Open(path.to_path_buf()));
     }
     resp.context_menu(|ui| {
-        if ui.button("Open in new tab").clicked() {
+        if ui.button(theme::mi("Open in new tab")).clicked() {
             *action = Some(PlaceAction::NewTab(path.to_path_buf()));
         }
-        if ui.button("Open in other pane").clicked() {
+        if ui.button(theme::mi("Open in other pane")).clicked() {
             *action = Some(PlaceAction::OtherSide(path.to_path_buf()));
         }
         if let Some(k) = &row.key
@@ -158,7 +158,7 @@ fn place_item(
             } else {
                 "Expand"
             };
-            if ui.button(label).clicked() {
+            if ui.button(theme::mi(label)).clicked() {
                 *action = Some(PlaceAction::Toggle(k.clone(), path.to_path_buf()));
             }
         }
@@ -249,7 +249,7 @@ impl App {
                             |ui, a| {
                                 ui.separator();
                                 if ui
-                                    .add_enabled(i > 0, egui::Button::new("Move up"))
+                                    .add_enabled(i > 0, egui::Button::new(theme::mi("Move up")))
                                     .clicked()
                                 {
                                     *a = Some(PlaceAction::MoveFavorite(i, -1));
@@ -285,7 +285,7 @@ impl App {
                     });
                     return;
                 };
-                if theme::side_heading(ui, "QUICK ACCESS") {
+                if self.settings.side_quick && theme::side_heading(ui, "QUICK ACCESS") {
                     for (label, g, p) in &places.quick {
                         let key = navtree::key(SEC_QUICK, p);
                         let exp = self.tree.folder_state(&key, p);
@@ -295,7 +295,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button("Pin to Favorites").clicked() {
+                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                             },
@@ -336,7 +336,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button("Pin to Favorites").clicked() {
+                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                                 if ui.button("Remove from Frequent").clicked() {
@@ -351,7 +351,10 @@ impl App {
                     }
                 }
 
-                if !self.recent.is_empty() && theme::side_heading(ui, "RECENT") {
+                if self.settings.side_recent
+                    && !self.recent.is_empty()
+                    && theme::side_heading(ui, "RECENT")
+                {
                     for p in self.recent.iter().take(RECENT_SHOWN) {
                         let name = name_of(p);
                         place_item(
@@ -360,7 +363,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button("Pin to Favorites").clicked() {
+                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                                 if ui.button("Clear recent folders").clicked() {
@@ -387,7 +390,7 @@ impl App {
                         &pc,
                         &mut action,
                         |ui, a| {
-                            if ui.button("Storage and drives…").clicked() {
+                            if ui.button(theme::mi("Storage and drives…")).clicked() {
                                 *a = Some(PlaceAction::Storage);
                             }
                             if ui.button("Rescan drives").clicked() {
@@ -438,7 +441,7 @@ impl App {
                                 &d.root,
                                 &mut action,
                                 |ui, a| {
-                                    if look.ejectable && ui.button("Eject").clicked() {
+                                    if look.ejectable && ui.button(theme::mi("Eject")).clicked() {
                                         *a = Some(PlaceAction::Eject(d.letter));
                                     }
                                     if look.network.is_some() && ui.button("Disconnect…").clicked()
@@ -489,7 +492,7 @@ impl App {
                         &net,
                         &mut action,
                         |ui, a| {
-                            if ui.button("Map network drive…").clicked() {
+                            if ui.button(theme::mi("Map network drive…")).clicked() {
                                 *a = Some(PlaceAction::Run(Cmd::MapNetworkDrive));
                             }
                             if ui.button("Disconnect network drive…").clicked() {
@@ -534,7 +537,7 @@ impl App {
                                 &p,
                                 &mut action,
                                 |ui, a| {
-                                    if ui.button("Edit…").clicked() {
+                                    if ui.button(theme::mi("Edit…")).clicked() {
                                         *a = Some(PlaceAction::EditPlace(i));
                                     }
                                     if ui.button("Remove").clicked() {
@@ -557,7 +560,7 @@ impl App {
                     }
 
                     // Linux (WSL) › distros › folders
-                    if !places.wsl.is_empty() {
+                    if self.settings.side_linux && !places.wsl.is_empty() {
                         let wsl = PathBuf::from(r"\\wsl.localhost");
                         let wsl_key = navtree::key(SEC_WSL, &wsl);
                         let open = self.tree.is_open(&wsl_key);
@@ -725,7 +728,7 @@ impl App {
                 p,
                 action,
                 |ui, a| {
-                    if ui.button("Pin to Favorites").clicked() {
+                    if ui.button(theme::mi("Pin to Favorites")).clicked() {
                         *a = Some(PlaceAction::Pin(p.clone()));
                     }
                 },

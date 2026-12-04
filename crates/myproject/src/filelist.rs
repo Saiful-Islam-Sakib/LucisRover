@@ -3,8 +3,7 @@
 //! Only visible rows are laid out, so folders with 100k+ items stay smooth.
 
 use eframe::egui::{
-    self, Button, FontId, Id, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    Vec2,
+    self, FontId, Id, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 use myproject_core::{
     entry::Entry,
@@ -308,7 +307,8 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
         let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
-        ui.add(Button::new(label).shortcut_text(sc)).clicked()
+        ui.add(egui::Button::new(theme::mi(label)).shortcut_text(sc))
+            .clicked()
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -374,15 +374,15 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     if item(ui, "Duplicate", None) {
         *menu = Some(Some(Cmd::Duplicate));
     }
-    ui.menu_button("Other pane", |ui| {
-        if ui.button("Copy to other pane").clicked() {
+    ui.menu_button(theme::mi("Other pane"), |ui| {
+        if ui.button(theme::mi("Copy to other pane")).clicked() {
             *menu = Some(Some(Cmd::CopyToOther));
         }
-        if ui.button("Move to other pane").clicked() {
+        if ui.button(theme::mi("Move to other pane")).clicked() {
             *menu = Some(Some(Cmd::MoveToOther));
         }
     });
-    ui.menu_button("More", |ui| {
+    ui.menu_button(theme::mi("More"), |ui| {
         for (label, cmd) in [
             ("Copy name", Cmd::CopyName),
             ("Delete permanently", Cmd::DeletePermanently),
@@ -558,10 +558,14 @@ impl App {
                 let mut sort_out = None;
                 let mut group_out = None;
                 let mut view_out = None;
-                ui.menu_button("View", |ui| view_menu(ui, view, &mut view_out));
-                ui.menu_button("Sort by", |ui| sort_menu(ui, sort, &mut sort_out));
-                ui.menu_button("Group by", |ui| group_menu(ui, group, &mut group_out));
-                if ui.button("Refresh").clicked() {
+                ui.menu_button(theme::mi("View"), |ui| view_menu(ui, view, &mut view_out));
+                ui.menu_button(theme::mi("Sort by"), |ui| {
+                    sort_menu(ui, sort, &mut sort_out)
+                });
+                ui.menu_button(theme::mi("Group by"), |ui| {
+                    group_menu(ui, group, &mut group_out)
+                });
+                if ui.button(theme::mi("Refresh")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::Refresh));
                 }
                 ui.separator();
@@ -572,7 +576,10 @@ impl App {
                     ("Select all", Cmd::SelectAll),
                 ] {
                     if ui
-                        .add(Button::new(label).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                        .add(
+                            egui::Button::new(theme::mi(label))
+                                .shortcut_text(shortcut_text(ui.ctx(), cmd)),
+                        )
                         .clicked()
                     {
                         out.background = Some(BgAction::Cmd(cmd));
@@ -581,7 +588,7 @@ impl App {
                 ui.separator();
                 if ui
                     .add(
-                        Button::new("Open terminal here")
+                        egui::Button::new(theme::mi("Open terminal here"))
                             .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal)),
                     )
                     .clicked()
@@ -589,10 +596,10 @@ impl App {
                     out.background = Some(BgAction::Cmd(Cmd::Terminal));
                 }
                 ui.separator();
-                if ui.button("Properties").clicked() {
+                if ui.button(theme::mi("Properties")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::FolderProperties));
                 }
-                if ui.button("Show more options").clicked() {
+                if ui.button(theme::mi("Show more options")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::FolderShellMenu));
                 }
                 if let Some(v) = sort_out {
@@ -1101,8 +1108,10 @@ impl App {
                 out.sort = Some(sort.toggled(key));
             }
             resp.context_menu(|ui| {
-                ui.menu_button("Sort by", |ui| sort_menu(ui, sort, &mut sort_out));
-                ui.menu_button("Group by", |ui| {
+                ui.menu_button(theme::mi("Sort by"), |ui| {
+                    sort_menu(ui, sort, &mut sort_out)
+                });
+                ui.menu_button(theme::mi("Group by"), |ui| {
                     group_menu(ui, pane.group_by(), &mut group_out)
                 });
             });

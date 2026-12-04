@@ -2,7 +2,7 @@
 //! seconds after startup and exits. Needed because PrintWindow can't capture OpenGL surfaces.
 //!
 //! `MYPROJECT_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
-//! `ctrl+p|text:prog fi|down|enter`. Events are injected straight into egui, so this works
+//! `ctrl+p|text:prog fi|down|enter` or `rclick:400,300|move:420,330`. Events are injected straight into egui, so this works
 //! even when the window can't take OS focus (CI, background sessions).
 
 use std::{
@@ -33,7 +33,13 @@ impl Snapshot {
             .unwrap_or_default()
             .split('|')
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            // A click is a press and a release in separate frames, as egui expects.
+            .flat_map(|s| match s.split_once(':') {
+                Some((k @ ("click" | "rclick"), xy)) => {
+                    vec![format!("{k}-down:{xy}"), format!("{k}-up:{xy}")]
+                }
+                _ => vec![s.to_owned()],
+            })
             .collect();
         let default_delay =
             FIRST_STEP + STEP_GAP * steps.len() as u32 + Duration::from_millis(1500);
@@ -54,8 +60,8 @@ impl Snapshot {
         })
     }
 
-    /// Call at the start of a frame, before input is handled.
-    pub fn inject(&mut self, ctx: &egui::Context) {
+    /// Adds the next scripted step to this frame's raw input.
+    pub fn inject(&mut self, raw: &mut egui::RawInput) {
         let Some(step) = self.steps.get(self.next_step) else {
             return;
         };
@@ -68,7 +74,7 @@ impl Snapshot {
         if events.is_empty() {
             eprintln!("MYPROJECT_TEST_KEYS: can't parse step {step:?}");
         }
-        ctx.input_mut(|i| i.events.extend(events));
+        raw.events.extend(events);
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
@@ -92,6 +98,34 @@ impl Snapshot {
 fn parse_step(step: &str) -> Vec<Event> {
     if let Some(text) = step.strip_prefix("text:") {
         return vec![Event::Text(text.to_owned())];
+    }
+    // `click:x,y`, `rclick:x,y` and `move:x,y` use logical points.
+    for (prefix, button) in [
+        ("click-down:", Some((egui::PointerButton::Primary, true))),
+        ("click-up:", Some((egui::PointerButton::Primary, false))),
+        ("rclick-down:", Some((egui::PointerButton::Secondary, true))),
+        ("rclick-up:", Some((egui::PointerButton::Secondary, false))),
+        ("move:", None),
+    ] {
+        if let Some(xy) = step.strip_prefix(prefix) {
+            let Some((x, y)) = xy.split_once(',') else {
+                return Vec::new();
+            };
+            let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse()) else {
+                return Vec::new();
+            };
+            let pos = egui::pos2(x, y);
+            let mut v = vec![Event::PointerMoved(pos)];
+            if let Some((button, pressed)) = button {
+                v.push(Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            return v;
+        }
     }
     let mut modifiers = Modifiers::NONE;
     let mut parts: Vec<&str> = step.split('+').collect();

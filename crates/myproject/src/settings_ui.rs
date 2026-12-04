@@ -593,8 +593,30 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         "Show \"C: Windows\" instead of \"Windows (C:)\" in the sidebar",
         &mut s.drive_letter_first,
     );
+    section(ui, "Sidebar", t);
+    toggle(
+        ui,
+        t,
+        "Quick access",
+        "Home, Desktop, Documents and the other user folders",
+        &mut s.side_quick,
+    );
+    toggle(
+        ui,
+        t,
+        "Frequent",
+        "Folders you open often (stops tracking visits when off)",
+        &mut s.frequent_folders,
+    );
+    toggle(
+        ui,
+        t,
+        "Recent",
+        "Folders you opened recently",
+        &mut s.side_recent,
+    );
+    toggle(ui, t, "Linux", "WSL distributions", &mut s.side_linux);
 }
-
 fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     section(ui, "Visibility", t);
     toggle(
@@ -749,13 +771,6 @@ fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
         &mut s.confirm_delete,
     );
     section(ui, "Search and history", t);
-    toggle(
-        ui,
-        t,
-        "Frequent folders",
-        "Track often-used folders for the sidebar",
-        &mut s.frequent_folders,
-    );
     toggle(
         ui,
         t,

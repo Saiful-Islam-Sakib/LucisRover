@@ -559,7 +559,10 @@ impl App {
                     ("Refresh", Cmd::Refresh),
                 ] {
                     if ui
-                        .add(Button::new(label).shortcut_text(shortcut_text(ui.ctx(), c)))
+                        .add(
+                            egui::Button::new(theme::mi(label))
+                                .shortcut_text(shortcut_text(ui.ctx(), c)),
+                        )
                         .clicked()
                     {
                         cmd = Some(c);
