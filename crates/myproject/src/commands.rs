@@ -28,6 +28,8 @@ pub enum Cmd {
     GoTo,
     OpenStorage,
     FindDuplicates,
+    SaveWorkspace,
+    CloseWorkspace,
     Search,
     QuickLook,
     OpenWith,
@@ -265,6 +267,8 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::GoTo, "Go to folder…", &[k(CTRL, Key::P)], true),
     c(Cmd::OpenStorage, "Open storage dashboard", &[], true),
     c(Cmd::FindDuplicates, "Find duplicate files…", &[], true),
+    c(Cmd::SaveWorkspace, "Save tabs as workspace…", &[], true),
+    c(Cmd::CloseWorkspace, "Close workspace", &[], true),
     c(
         Cmd::QuickLook,
         "Quick Look preview",

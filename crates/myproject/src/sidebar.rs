@@ -44,6 +44,7 @@ enum PlaceAction {
     RemovePlace(usize),
     Toggle(String, PathBuf),
     Tag(crate::tags_ui::TagSide),
+    Workspace(crate::workspaces::WsAction),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -331,6 +332,13 @@ impl App {
             .auto_shrink([false, false])
             .show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
+                if self.settings.side_workspaces
+                    && !self.workspaces.list.is_empty()
+                    && theme::side_heading(ui, "WORKSPACES")
+                    && let Some(a) = self.workspaces_section(ui)
+                {
+                    action = Some(PlaceAction::Workspace(a));
+                }
                 if self.settings.side_bookmarks && theme::side_heading(ui, "BOOKMARKS") {
                     if self.bookmarks.items.is_empty() {
                         ui.add_space(2.0);
@@ -726,6 +734,7 @@ impl App {
         let s = self.active;
         match action {
             Some(PlaceAction::Tag(a)) => self.apply_tag_side(a),
+            Some(PlaceAction::Workspace(a)) => self.ws_action(a),
             Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),

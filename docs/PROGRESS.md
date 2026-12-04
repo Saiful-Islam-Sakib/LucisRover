@@ -381,6 +381,12 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Moves/renames done in the app carry tags (`finish_job` replays `Step::Move` undo steps), and undo moves them back. Not tracked: changes by other programs; deleted items keep their entry (hidden from results, still counted).
 - Verified by snapshots: dots, submenu toggle, New tag dialog, sidebar click → results, F2 rename kept tags.
 
+## Workspaces (done)
+- `workspaces.rs`: named sets of tabs (both panes, each tab's view mode, split + ratio) in `workspaces.json`.
+- Opening a workspace **replaces** the tabs. The open workspace **autosaves** with the session save. Loose tabs from before the first switch are kept as `previous` ("Previous tabs" in the sidebar; "Close workspace" restores them).
+- UI: the title-bar switcher (replaces the brand label over the sidebar) with the list, Save tabs as workspace…, Rename, Delete, and Close. Sidebar WORKSPACES section (shown once one exists; `settings.side_workspaces` toggle; right-click to open/rename/delete). Name dialog (`ws_dialog_window`).
+- Palette: "Save tabs as workspace…", "Close workspace", "Open workspace: <name>". Shortcuts: Alt+Shift+1..9.
+- Tests: names unique (case-insensitive), rename follows current, JSON round-trip. Verified by snapshots (menu, dialog, sidebar, Alt+Shift+1 switch).
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

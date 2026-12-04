@@ -85,7 +85,7 @@ pub(crate) struct Tab {
     seen: Option<PathBuf>,
     pub view: ViewMode,
     /// The folder whose remembered view settings were last applied.
-    view_for: Option<PathBuf>,
+    pub(crate) view_for: Option<PathBuf>,
     /// The toolbar search box's query and state for this tab.
     pub search: crate::boxsearch::BoxSearch,
 }
@@ -132,7 +132,7 @@ pub struct App {
     pub(crate) sides: [Side; 2],
     pub(crate) split: bool,
     /// Left pane's share of the width in dual-pane mode.
-    split_ratio: f32,
+    pub(crate) split_ratio: f32,
     pub(crate) active: usize,
     pub(crate) places: Option<Places>,
     pub(crate) tree: crate::navtree::NavTree,
@@ -141,6 +141,9 @@ pub struct App {
     saved_bookmarks: String,
     pub(crate) tags: crate::tags::Tags,
     saved_tags: String,
+    pub(crate) workspaces: crate::workspaces::Workspaces,
+    saved_workspaces: String,
+    pub(crate) ws_dialog: Option<crate::workspaces::WsDialog>,
     pub(crate) tag_editor: Option<crate::tags_ui::TagEditor>,
     /// The open bookmark editor, and where the address-bar star was last drawn.
     pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
@@ -247,6 +250,9 @@ impl App {
             saved_bookmarks: String::new(),
             tags: crate::tags::Tags::load(),
             saved_tags: String::new(),
+            workspaces: crate::workspaces::Workspaces::load(),
+            saved_workspaces: String::new(),
+            ws_dialog: None,
             tag_editor: None,
             bm_popup: None,
             batch: None,
@@ -847,6 +853,8 @@ impl App {
             Cmd::Rename => self.begin_rename(s),
             Cmd::BatchRename => self.open_batch_rename(s),
             Cmd::FindDuplicates => self.open_find_duplicates(s),
+            Cmd::SaveWorkspace => self.ws_dialog(None),
+            Cmd::CloseWorkspace => self.close_workspace(),
             Cmd::NewFolder => self.new_folder(s),
             Cmd::Undo => self.undo_last(),
             Cmd::Duplicate => self.duplicate(s),
@@ -1063,6 +1071,7 @@ impl App {
         let mut fired = Vec::new();
         let mut tab_index = None;
         let mut bookmark_key = None;
+        let mut workspace_key = None;
         ctx.input_mut(|i| {
             for info in COMMANDS {
                 if (info.global || !typing) && info.keys.iter().any(|k| i.consume_shortcut(k)) {
@@ -1087,7 +1096,9 @@ impl App {
             ];
             for (n, key) in DIGITS.into_iter().enumerate() {
                 // Ctrl+Alt+digit opens a bookmark; check it first, Ctrl+digit would match too.
-                if i.consume_key(Modifiers::COMMAND | Modifiers::ALT, key) {
+                if i.consume_key(Modifiers::ALT | Modifiers::SHIFT, key) {
+                    workspace_key = Some(n);
+                } else if i.consume_key(Modifiers::COMMAND | Modifiers::ALT, key) {
                     bookmark_key = Some(n as u8 + 1);
                 } else if i.consume_key(Modifiers::COMMAND, key) {
                     tab_index = Some(n);
@@ -1099,6 +1110,9 @@ impl App {
             self.run(cmd);
         }
         self.by_keyboard = false;
+        if let Some(n) = workspace_key {
+            self.open_workspace_by_number(n);
+        }
         if let Some(n) = bookmark_key {
             match self.bookmarks.by_shortcut(n) {
                 Some(b) => {
@@ -1289,6 +1303,18 @@ impl App {
                 Err(e) if !self.save_error_shown => {
                     self.save_error_shown = true;
                     self.notify(format!("Couldn't save tags: {e}"));
+                }
+                Err(_) => {}
+            }
+        }
+        self.autosave_workspace();
+        let ws = self.workspaces.to_json();
+        if ws != self.saved_workspaces {
+            match crate::workspaces::Workspaces::save_json(&ws) {
+                Ok(()) => self.saved_workspaces = ws,
+                Err(e) if !self.save_error_shown => {
+                    self.save_error_shown = true;
+                    self.notify(format!("Couldn't save workspaces: {e}"));
                 }
                 Err(_) => {}
             }
@@ -1529,6 +1555,7 @@ impl eframe::App for App {
             || self.batch.is_some()
             || self.dups.is_some()
             || self.tag_editor.is_some()
+            || self.ws_dialog.is_some()
         {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {
@@ -1554,6 +1581,7 @@ impl eframe::App for App {
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
         self.tag_editor_window(&ctx);
+        self.ws_dialog_window(&ctx);
         self.preview_window(&ctx);
         self.archive_window(&ctx);
         self.palette_window(&ctx);

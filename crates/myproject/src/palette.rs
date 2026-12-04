@@ -57,6 +57,7 @@ impl Palette {
 enum Target {
     Cmd(Cmd),
     Path(PathBuf),
+    Workspace(String),
 }
 
 struct Item {
@@ -83,6 +84,17 @@ impl App {
                     target: Target::Cmd(c.cmd),
                     label: c.label.into(),
                     detail,
+                });
+            }
+            for (i, w) in self.workspaces.list.iter().enumerate() {
+                items.push(Item {
+                    target: Target::Workspace(w.name.clone()),
+                    label: format!("Open workspace: {}", w.name),
+                    detail: if i < crate::workspaces::SHORTCUTS {
+                        format!("Alt+Shift+{}", i + 1)
+                    } else {
+                        String::new()
+                    },
                 });
             }
         } else {
@@ -321,6 +333,10 @@ impl App {
             self.palette = None;
             match &items[i].target {
                 Target::Cmd(c) => self.run(*c),
+                Target::Workspace(n) => {
+                    let n = n.clone();
+                    self.open_workspace(&n);
+                }
                 Target::Path(path) => {
                     let s = self.active;
                     if new_tab {

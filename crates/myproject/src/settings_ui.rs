@@ -851,6 +851,13 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         &mut s.side_recent,
     );
     toggle(ui, t, "Tags", "Colour and custom tags", &mut s.side_tags);
+    toggle(
+        ui,
+        t,
+        "Workspaces",
+        "Saved sets of tabs (shown once you save one)",
+        &mut s.side_workspaces,
+    );
     toggle(ui, t, "Linux", "WSL distributions", &mut s.side_linux);
 }
 fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {

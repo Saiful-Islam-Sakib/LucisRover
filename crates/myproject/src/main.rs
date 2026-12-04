@@ -48,6 +48,7 @@ mod winhelper;
 mod winops;
 mod winsearch;
 mod winstorage;
+mod workspaces;
 mod wsl;
 mod zipjob;
 

@@ -49,21 +49,7 @@ impl App {
             full.left() + 18.0..=full.left() + sidebar_width,
             full.y_range(),
         );
-        theme::paint_glyph(
-            ui,
-            Pos2::new(brand.left() + 8.0, brand.center().y),
-            glyph::FOLDER_FILL,
-            16.0,
-            t.accent,
-        );
-        theme::paint_text(
-            ui,
-            Rect::from_x_y_ranges(brand.left() + 25.0..=brand.right() - 8.0, brand.y_range()),
-            "myProject",
-            FontId::proportional(t.small() + 1.0),
-            t.muted,
-            false,
-        );
+        self.ws_switcher(ui, brand);
 
         let mut action = None;
         let tabs = &self.sides[s].tabs;
