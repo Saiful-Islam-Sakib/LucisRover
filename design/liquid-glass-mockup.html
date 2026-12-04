@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>myProject — Liquid Glass mockup</title>
+<style>
+:root{
+  --ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --icons:"Segoe Fluent Icons","Segoe MDL2 Assets";
+  --accent:#5aa8ff;
+  /* intensity (Balanced) */
+  --tint:.10; --blur:28px; --sat:180%; --rim:.55; --shadow:.38;
+}
+body[data-int="subtle"]{--tint:.16;--blur:18px;--sat:140%;--rim:.30;--shadow:.25}
+body[data-int="strong"]{--tint:.05;--blur:36px;--sat:220%;--rim:.80;--shadow:.45}
+
+/* dark */
+body{--fg:#f3f5fa;--muted:rgba(235,240,250,.62);--faint:rgba(235,240,250,.38);
+  --glass:255,255,255;--line:rgba(255,255,255,.14);--hover:rgba(255,255,255,.08);--sel:rgba(120,180,255,.22)}
+body.light{--fg:#101420;--muted:rgba(16,20,32,.62);--faint:rgba(16,20,32,.40);
+  --glass:255,255,255;--line:rgba(255,255,255,.55);--hover:rgba(255,255,255,.38);--sel:rgba(40,120,255,.16);
+  --tint:.42}
+body.light[data-int="subtle"]{--tint:.58}
+body.light[data-int="strong"]{--tint:.28}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:14px/1.35 var(--ui);color:var(--fg);display:grid;place-items:center;background:#0b0d12;overflow:hidden}
+.i{font-family:var(--icons);font-size:15px;line-height:1;display:inline-block;width:18px;text-align:center}
+
+/* ---- window + wallpaper ---- */
+.win{position:relative;width:1320px;height:800px;border-radius:14px;overflow:hidden;
+  box-shadow:0 30px 80px rgba(0,0,0,.55);display:grid;
+  grid-template-columns:268px minmax(0,1fr) auto;grid-template-rows:48px 1fr;gap:10px;padding:0 10px 10px}
+.wall{position:absolute;inset:0;z-index:0;transition:background .4s}
+.wall::after{content:"";position:absolute;inset:0;background:rgba(8,10,18,.38)}
+.light .wall::after{background:rgba(255,255,255,.18)}
+.wall.aurora{background:
+  radial-gradient(60% 70% at 12% 18%,#3b5bdb 0%,transparent 60%),
+  radial-gradient(55% 60% at 85% 12%,#9c36b5 0%,transparent 62%),
+  radial-gradient(60% 70% at 78% 92%,#0ca678 0%,transparent 60%),
+  radial-gradient(50% 55% at 20% 95%,#e8590c 0%,transparent 60%),#141824}
+.light .wall.aurora{background:
+  radial-gradient(60% 70% at 12% 18%,#a5c8ff 0%,transparent 62%),
+  radial-gradient(55% 60% at 85% 12%,#f1b8ff 0%,transparent 62%),
+  radial-gradient(60% 70% at 78% 92%,#a6f0d0 0%,transparent 62%),
+  radial-gradient(50% 55% at 20% 95%,#ffd3a8 0%,transparent 62%),#eef1f8}
+.wall.ocean{background:radial-gradient(70% 80% at 20% 10%,#1971c2,transparent 65%),radial-gradient(70% 80% at 90% 90%,#0b7285,transparent 60%),#0d1520}
+.light .wall.ocean{background:radial-gradient(70% 80% at 20% 10%,#bcdcff,transparent 65%),radial-gradient(70% 80% at 90% 90%,#b2f2f7,transparent 60%),#eef4fa}
+.wall.sunset{background:radial-gradient(70% 80% at 15% 15%,#c2255c,transparent 62%),radial-gradient(70% 80% at 90% 85%,#f08c00,transparent 60%),#1c1218}
+.light .wall.sunset{background:radial-gradient(70% 80% at 15% 15%,#ffc2d6,transparent 62%),radial-gradient(70% 80% at 90% 85%,#ffe0a8,transparent 60%),#faf1ee}
+.wall.graphite{background:radial-gradient(80% 80% at 30% 20%,#343a40,transparent 70%),#15171b}
+.light .wall.graphite{background:radial-gradient(80% 80% at 30% 20%,#ffffff,transparent 70%),#e4e7ec}
+
+/* ---- the glass material ---- */
+.glass{position:relative;z-index:1;
+  background:linear-gradient(180deg,rgba(var(--glass),calc(var(--tint) + .06)),rgba(var(--glass),var(--tint)));
+  backdrop-filter:blur(var(--blur)) saturate(var(--sat));-webkit-backdrop-filter:blur(var(--blur)) saturate(var(--sat));
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,var(--rim)),        /* specular top edge */
+    inset 0 -1px 0 rgba(255,255,255,calc(var(--rim)*.25)),
+    inset 0 0 0 1px rgba(255,255,255,calc(var(--rim)*.28)),
+    0 10px 30px rgba(0,0,0,var(--shadow));
+}
+/* lens-like rim: brighter at the top-left and bottom-right corners */
+.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,calc(var(--rim)*1.1)) 0%,rgba(255,255,255,0) 30%,rgba(255,255,255,0) 70%,rgba(255,255,255,calc(var(--rim)*.7)) 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+/* soft sheen on the upper half */
+.glass::after{content:"";position:absolute;inset:0 0 45% 0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(180deg,rgba(255,255,255,calc(var(--rim)*.16)),transparent)}
+.pill{border-radius:999px}
+
+/* ---- title / tab bar ---- */
+.tabs{grid-column:1/-1;display:flex;align-items:center;gap:8px;position:relative;z-index:1;padding-top:6px}
+.app{display:flex;align-items:center;gap:8px;width:258px;padding-left:8px;font-weight:600}
+.app .i{color:var(--accent);font-size:18px}
+.tab{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;min-width:180px;color:var(--muted)}
+.tab.on{color:var(--fg)}
+.tab .x{margin-left:auto;opacity:.6;font-size:10px}
+.tab:not(.on){background:none;backdrop-filter:none;box-shadow:none}
+.tab:not(.on)::before,.tab:not(.on)::after{display:none}
+.tab:not(.on):hover{background:var(--hover)}
+.newtab{width:34px;height:34px;display:grid;place-items:center;color:var(--muted)}
+.caption{margin-left:auto;display:flex}
+.caption span{width:46px;height:34px;display:grid;place-items:center;font-family:var(--icons);font-size:10px;color:var(--muted)}
+
+/* ---- sidebar ---- */
+.side{border-radius:22px;padding:12px 10px;display:flex;flex-direction:column;overflow:hidden}
+.sec{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--faint);padding:12px 10px 6px;display:flex}
+.sec .i{margin-left:auto;font-size:9px}
+.item{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:999px;color:var(--fg);position:relative}
+.item:hover{background:var(--hover)}
+.item .i{color:var(--muted)}
+.item.on{background:var(--sel)}
+.item.on .i{color:var(--accent)}
+.item small{margin-left:auto;color:var(--faint);font-size:11.5px}
+.tree{margin-left:19px;padding-left:10px;border-left:1px solid var(--line)}
+.bar{height:3px;border-radius:2px;background:var(--line);margin:0 12px 6px 38px}
+.bar b{display:block;height:100%;width:62%;border-radius:2px;background:var(--accent)}
+.side .grow{flex:1}
+
+/* ---- main ---- */
+.main{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;gap:10px;min-width:0;overflow:hidden;padding:2px 4px 14px;margin:-2px -4px -14px}
+.nav{display:flex;gap:10px;align-items:center}
+.btns{display:flex;height:40px;align-items:center;padding:0 4px}
+.btn{width:34px;height:34px;display:grid;place-items:center;border-radius:999px;color:var(--fg)}
+.btn:hover{background:var(--hover)}
+.btn.dim{opacity:.4}
+.crumbs{flex:1;height:40px;display:flex;align-items:center;gap:4px;padding:0 14px;min-width:0}
+.crumbs span{padding:4px 6px;border-radius:999px;white-space:nowrap}
+.crumbs .sep{font-family:var(--icons);font-size:9px;color:var(--faint);padding:0}
+.crumbs .cur{font-weight:600}
+.search{width:240px;flex:none;height:40px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;color:var(--faint)}
+.search .f{margin-left:auto}
+
+.sheet{border-radius:24px;display:grid;grid-template-rows:auto auto 1fr auto;overflow:hidden;min-height:0}
+.cmd{display:flex;align-items:center;gap:6px;padding:12px 14px 4px}
+.group{display:flex;align-items:center;gap:2px;padding:3px;height:40px}
+.group .btn{height:34px;width:auto;padding:0 10px;gap:6px;display:flex}
+.cmd .sp{flex:1}
+.head{display:flex;align-items:baseline;gap:10px;padding:10px 26px 6px}
+.head h1{margin:0;font-size:24px;font-weight:600}
+.head span{color:var(--muted)}
+.list{padding:0 14px;overflow:hidden}
+.cols,.row{display:grid;grid-template-columns:1fr 150px 110px 70px;align-items:center;padding:0 14px}
+.cols{height:32px;color:var(--muted);font-size:12.5px}
+.row{height:38px;border-radius:12px}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--sel);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.row .n{display:flex;align-items:center;gap:10px}
+.row .m{color:var(--muted);font-size:13px}
+.row .s{text-align:right;color:var(--muted);font-size:13px}
+.fi{font-family:var(--icons);font-size:18px}
+.fold{color:#f5c04a}.doc{color:#8fb8ff}.img{color:#ff9fc2}.zip{color:#c8a2ff}.code{color:#7ee0b5}
+.status{display:flex;justify-content:space-between;padding:8px 26px 12px;color:var(--faint);font-size:12.5px}
+
+/* ---- search drawer ---- */
+.drawer{width:330px;border-radius:24px;padding:16px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.dh{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.badge{width:40px;height:40px;border-radius:14px;display:grid;place-items:center;font-family:var(--icons);font-size:17px;
+  background:linear-gradient(160deg,#7cc0ff,#3a7bff);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 6px 16px rgba(58,123,255,.45)}
+.dh b{font-size:16px;display:block}.dh small{color:var(--muted)}
+.dh .btn{margin-left:auto}
+label{font-size:11.5px;font-weight:600;letter-spacing:.06em;color:var(--faint);margin-top:8px}
+.field{height:38px;border-radius:14px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--faint);
+  background:rgba(0,0,0,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.25),inset 0 -1px 0 rgba(255,255,255,.08)}
+.light .field{background:rgba(255,255,255,.45);box-shadow:inset 0 1px 2px rgba(0,0,0,.08),inset 0 0 0 1px rgba(255,255,255,.7)}
+.field.focus{box-shadow:inset 0 0 0 1.5px var(--accent),0 0 0 4px rgba(90,168,255,.18);color:var(--fg)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:30px;padding:0 12px;border-radius:999px;display:flex;align-items:center;gap:6px;font-size:13px;
+  background:var(--hover);box-shadow:inset 0 0 0 1px var(--line)}
+.chip.on{background:rgba(90,168,255,.25);box-shadow:inset 0 0 0 1px rgba(90,168,255,.6),inset 0 1px 0 rgba(255,255,255,.35);color:var(--fg)}
+.foot{display:flex;gap:8px;margin-top:auto;padding-top:10px}
+.go{margin-left:auto;height:38px;padding:0 18px;border-radius:999px;display:flex;align-items:center;gap:8px;font-weight:600;color:#fff;
+  background:linear-gradient(180deg,#7cc0ff,#2f74ff);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -2px 6px rgba(0,0,40,.25),0 8px 20px rgba(47,116,255,.45)}
+.ghost{height:38px;padding:0 14px;display:flex;align-items:center;gap:6px}
+
+/* ---- context menu ---- */
+.menu{position:absolute;z-index:5;left:640px;top:350px;width:250px;border-radius:18px;padding:6px}
+.mi{height:34px;border-radius:12px;display:flex;align-items:center;gap:12px;padding:0 10px}
+.mi:hover,.mi.h{background:var(--hover)}
+.mi kbd{margin-left:auto;font:12px var(--ui);color:var(--faint)}
+.mrow{display:flex;justify-content:space-around;padding:4px 2px 6px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.mrow .btn{width:40px;height:36px;border-radius:12px}
+.hr{height:1px;background:var(--line);margin:4px 8px}
+
+/* ---- mockup controls (not part of the app) ---- */
+.ctl{position:fixed;bottom:4px;left:50%;transform:translateX(-50%);z-index:10;display:flex;gap:6px;padding:6px;border-radius:999px;
+  background:rgba(30,32,40,.85);color:#fff;font:12.5px var(--ui)}
+.ctl button{all:unset;cursor:pointer;padding:6px 12px;border-radius:999px}
+.ctl button.on{background:#3a7bff}
+.ctl i{opacity:.4;padding:6px 2px;font-style:normal}
+</style>
+</head>
+<body data-int="balanced">
+<div class="ctl" id="ctl">
+  <button data-k="theme" data-v="dark" class="on">Dark</button><button data-k="theme" data-v="light">Light</button><i>|</i>
+  <button data-k="int" data-v="subtle">Subtle</button><button data-k="int" data-v="balanced" class="on">Balanced</button><button data-k="int" data-v="strong">Strong</button><i>|</i>
+  <button data-k="wall" data-v="aurora" class="on">Aurora</button><button data-k="wall" data-v="ocean">Ocean</button><button data-k="wall" data-v="sunset">Sunset</button><button data-k="wall" data-v="graphite">Graphite</button><i>|</i>
+  <button data-k="menu" data-v="toggle" class="on">Menu</button>
+</div>
+
+<div class="win">
+  <div class="wall aurora" id="wall"></div>
+
+  <!-- tab bar = title bar -->
+  <div class="tabs">
+    <div class="app"><span class="i">&#xE8B7;</span>myProject</div>
+    <div class="tab glass pill on"><span class="i fold">&#xE8D5;</span>Projects<span class="i x">&#xE8BB;</span></div>
+    <div class="tab glass pill"><span class="i">&#xE896;</span>Downloads<span class="i x">&#xE8BB;</span></div>
+    <div class="newtab"><span class="i">&#xE710;</span></div>
+    <div class="caption"><span>&#xE921;</span><span>&#xE922;</span><span>&#xE8BB;</span></div>
+  </div>
+
+  <!-- floating sidebar -->
+  <div class="side glass">
+    <div class="sec">FAVORITES<span class="i">&#xE70D;</span></div>
+    <div class="item"><span class="i">&#xE734;</span>myProject</div>
+    <div class="sec">QUICK ACCESS<span class="i">&#xE70D;</span></div>
+    <div class="item"><span class="i">&#xE80F;</span>Home</div>
+    <div class="item"><span class="i">&#xE7F4;</span>Desktop</div>
+    <div class="item"><span class="i">&#xE8A5;</span>Documents</div>
+    <div class="item"><span class="i">&#xE896;</span>Downloads</div>
+    <div class="item"><span class="i">&#xE91B;</span>Pictures</div>
+    <div class="sec">LOCATIONS<span class="i">&#xE70D;</span></div>
+    <div class="item"><span class="i">&#xE7F8;</span>This PC</div>
+    <div class="tree">
+      <div class="item"><span class="i">&#xEDA2;</span>Local Disk (C:)<small>194 GB</small></div>
+      <div class="bar"><b></b></div>
+      <div class="tree">
+        <div class="item on"><span class="i fold">&#xE8D5;</span>source</div>
+        <div class="item"><span class="i fold">&#xE8D5;</span>Users</div>
+      </div>
+      <div class="item"><span class="i">&#xE88E;</span>USB Drive (E:)<small>12 GB</small></div>
+    </div>
+    <div class="item"><span class="i">&#xE756;</span>Linux · Ubuntu</div>
+    <div class="item"><span class="i">&#xE968;</span>Network</div>
+    <div class="grow"></div>
+    <div class="item"><span class="i">&#xE713;</span>Settings</div>
+  </div>
+
+  <!-- main -->
+  <div class="main">
+    <div class="nav">
+      <div class="btns glass pill">
+        <span class="btn"><span class="i">&#xE72B;</span></span><span class="btn dim"><span class="i">&#xE72A;</span></span>
+        <span class="btn"><span class="i">&#xE74A;</span></span><span class="btn"><span class="i">&#xE72C;</span></span>
+      </div>
+      <div class="crumbs glass pill">
+        <span class="i" style="color:var(--muted)">&#xE7F8;</span><span>This PC</span><span class="sep">&#xE76C;</span>
+        <span>C:</span><span class="sep">&#xE76C;</span><span>source</span><span class="sep">&#xE76C;</span><span class="cur">Projects</span>
+        <span class="i" style="margin-left:auto;color:var(--muted)">&#xE734;</span>
+      </div>
+      <div class="search glass pill"><span class="i">&#xE721;</span>Search Projects<span class="btn f"><span class="i">&#xE71C;</span></span></div>
+    </div>
+
+    <div class="sheet glass">
+      <div class="cmd">
+        <div class="group glass pill"><span class="btn"><span class="i">&#xE710;</span>New</span></div>
+        <div class="group glass pill">
+          <span class="btn"><span class="i">&#xE8C6;</span></span><span class="btn"><span class="i">&#xE8C8;</span></span>
+          <span class="btn"><span class="i">&#xE77F;</span></span><span class="btn"><span class="i">&#xE8AC;</span></span>
+          <span class="btn"><span class="i">&#xE74D;</span></span>
+        </div>
+        <span class="sp"></span>
+        <div class="group glass pill">
+          <span class="btn"><span class="i">&#xE8CB;</span>Sort</span><span class="btn"><span class="i">&#xE8A9;</span>View</span>
+          <span class="btn"><span class="i">&#xE712;</span></span>
+        </div>
+      </div>
+      <div class="head"><h1>Projects</h1><span>9 items</span></div>
+      <div class="list">
+        <div class="cols"><span>Name</span><span>Date modified</span><span>Type</span><span style="text-align:right">Size</span></div>
+        <div class="row"><span class="n"><span class="fi fold">&#xE8D5;</span>assets</span><span class="m">2026-12-03 18:20</span><span class="m">File folder</span><span class="s"></span></div>
+        <div class="row"><span class="n"><span class="fi fold">&#xE8D5;</span>crates</span><span class="m">2026-12-04 19:40</span><span class="m">File folder</span><span class="s"></span></div>
+        <div class="row sel"><span class="n"><span class="fi fold">&#xE8D5;</span>design</span><span class="m">2026-12-04 19:58</span><span class="m">File folder</span><span class="s"></span></div>
+        <div class="row"><span class="n"><span class="fi fold">&#xE8D5;</span>docs</span><span class="m">2026-12-04 19:52</span><span class="m">File folder</span><span class="s"></span></div>
+        <div class="row"><span class="n"><span class="fi code">&#xE943;</span>Cargo.toml</span><span class="m">2026-11-28 10:02</span><span class="m">TOML File</span><span class="s">1 KB</span></div>
+        <div class="row"><span class="n"><span class="fi doc">&#xE8A5;</span>README.md</span><span class="m">2026-12-01 09:14</span><span class="m">Markdown</span><span class="s">6 KB</span></div>
+        <div class="row"><span class="n"><span class="fi img">&#xE91B;</span>screenshot.png</span><span class="m">2026-12-04 19:43</span><span class="m">PNG Image</span><span class="s">412 KB</span></div>
+        <div class="row"><span class="n"><span class="fi zip">&#xF012;</span>release.zip</span><span class="m">2026-12-02 22:31</span><span class="m">ZIP Archive</span><span class="s">8.4 MB</span></div>
+        <div class="row"><span class="n"><span class="fi doc">&#xE8A5;</span>notes.txt</span><span class="m">2026-11-30 16:47</span><span class="m">Text File</span><span class="s">2 KB</span></div>
+      </div>
+      <div class="status"><span>9 items · 1 selected</span><span>Listed in 1 ms</span></div>
+    </div>
+  </div>
+
+  <!-- search drawer -->
+  <div class="drawer glass">
+    <div class="dh"><span class="badge">&#xE721;</span><div><b>Search in files</b><small>Name, text, type, date and size</small></div>
+      <span class="btn"><span class="i">&#xE8BB;</span></span></div>
+    <label>LOOK IN</label><div class="field"><span class="i">&#xE8B7;</span>C:\source\Projects</div>
+    <label>FILE NAME</label><div class="field focus"><span class="i">&#xE8A5;</span>*.rs</div>
+    <label>CONTAINING TEXT</label><div class="field"><span class="i">&#xE721;</span>Words or phrase inside files</div>
+    <div class="chips" style="margin-top:6px"><span class="chip">Aa Match case</span><span class="chip on">ab Whole word</span><span class="chip">.* Regex</span></div>
+    <label>FILE TYPE</label>
+    <div class="chips"><span class="chip">Any</span><span class="chip">Folders</span><span class="chip">Documents</span><span class="chip on">Code</span><span class="chip">Images</span></div>
+    <label>DATE MODIFIED</label>
+    <div class="chips"><span class="chip on">Any time</span><span class="chip">Today</span><span class="chip">Last 7 days</span><span class="chip">Custom</span></div>
+    <div class="foot"><span class="ghost glass pill"><span class="i">&#xE734;</span>Saved</span><span class="ghost glass pill">Reset</span>
+      <span class="go"><span class="i">&#xE721;</span>Search</span></div>
+  </div>
+
+  <!-- context menu -->
+  <div class="menu glass" id="menu">
+    <div class="mrow"><span class="btn"><span class="i">&#xE8C6;</span></span><span class="btn"><span class="i">&#xE8C8;</span></span><span class="btn"><span class="i">&#xE8AC;</span></span><span class="btn"><span class="i">&#xE72D;</span></span><span class="btn"><span class="i">&#xE74D;</span></span></div>
+    <div class="mi h"><span class="i">&#xE8E5;</span>Open<kbd>Enter</kbd></div>
+    <div class="mi"><span class="i">&#xE8A7;</span>Open in new tab</div>
+    <div class="mi"><span class="i">&#xE756;</span>Open in Terminal</div>
+    <div class="hr"></div>
+    <div class="mi"><span class="i">&#xE734;</span>Add to Favorites<kbd>Ctrl+D</kbd></div>
+    <div class="mi"><span class="i">&#xE946;</span>Properties<kbd>Alt+Enter</kbd></div>
+    <div class="hr"></div>
+    <div class="mi"><span class="i">&#xE712;</span>Show more options</div>
+  </div>
+</div>
+
+<script>
+const b=document.body,wall=document.getElementById('wall'),menu=document.getElementById('menu');
+document.getElementById('ctl').onclick=e=>{
+  const t=e.target.closest('button');if(!t)return;const{k,v}=t.dataset;
+  if(k==='menu'){menu.hidden=!menu.hidden;t.classList.toggle('on',!menu.hidden);return}
+  document.querySelectorAll(`[data-k="${k}"]`).forEach(x=>x.classList.toggle('on',x===t));
+  if(k==='theme')b.classList.toggle('light',v==='light');
+  if(k==='int')b.dataset.int=v;
+  if(k==='wall')wall.className='wall '+v;
+};
+</script>
+</body>
+</html>
