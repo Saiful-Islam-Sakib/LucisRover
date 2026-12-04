@@ -60,7 +60,8 @@ pub(crate) enum Msg {
         Result<String, String>,
     ),
     SearchCompleted(Box<crate::search::SearchReport>),
-    QuickSearch(u64, Box<Result<crate::index_svc::SearchDone, String>>),
+    /// Search-box results for a tab: (tab id, generation, results).
+    BoxSearch(u64, u64, Box<Result<crate::boxsearch::Found, String>>),
     PreviewCompleted(u64, Result<crate::preview::PreviewData, String>),
     ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
     FolderTip(PathBuf, String),
@@ -85,6 +86,8 @@ pub(crate) struct Tab {
     pub view: ViewMode,
     /// The folder whose remembered view settings were last applied.
     view_for: Option<PathBuf>,
+    /// The toolbar search box's query and state for this tab.
+    pub search: crate::boxsearch::BoxSearch,
 }
 
 impl Tab {
@@ -202,6 +205,7 @@ impl App {
                 seen: None,
                 view: ViewMode::Details,
                 view_for: None,
+                search: Default::default(),
             }),
             address: None,
             focus_address: false,
@@ -338,6 +342,7 @@ impl App {
             seen: None,
             view: self.settings.default_view,
             view_for: None,
+            search: Default::default(),
         }
     }
 
@@ -937,7 +942,7 @@ impl App {
                     self.linux_unmounted(disk, partition, distro, result)
                 }
                 Msg::SearchCompleted(report) => self.search_completed(*report),
-                Msg::QuickSearch(generation, r) => self.quick_search_done(generation, *r),
+                Msg::BoxSearch(tab, generation, r) => self.box_search_done(tab, generation, *r),
                 Msg::PreviewCompleted(id, result) => self.preview_completed(id, result),
                 Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
@@ -1298,6 +1303,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
+        self.drive_box_search();
         self.update_tabs();
         self.activate_side_under_pointer(&ctx);
         self.check_close(&ctx);

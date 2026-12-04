@@ -30,9 +30,6 @@ pub(crate) struct SearchState {
     report: Option<SearchReport>,
     error: Option<String>,
     saved: Vec<SavedSearch>,
-    pub quick: crate::quick_ui::QuickSearch,
-    /// Showing the file-contents search instead of the instant name search.
-    contents: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -127,8 +124,6 @@ impl App {
                 .map(|path| crate::win::long_path(path).to_string_lossy().into_owned())
                 .unwrap_or_default();
         }
-        self.search.quick.set_folder(self.current(self.active));
-        self.search.quick.focus = true;
         self.search.open = true;
     }
 
@@ -144,44 +139,11 @@ impl App {
         }
         let mut actions = Vec::new();
         let mut open = true;
-        let indexed = self.index.shared().is_some();
-        egui::Window::new("Search")
+        egui::Window::new("Search file contents")
             .open(&mut open)
-            .default_size([920.0, 640.0])
+            .default_size([760.0, 560.0])
             .resizable(true)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.selectable_label(!self.search.contents, "File names").clicked() {
-                        self.search.contents = false;
-                        self.search.quick.focus = true;
-                    }
-                    if ui.selectable_label(self.search.contents, "File contents").clicked() {
-                        self.search.contents = true;
-                    }
-                });
-                ui.add_space(4.0);
-                if !self.search.contents {
-                    if indexed {
-                        self.quick_search_ui(ui);
-                    } else {
-                        ui.add_space(24.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label("Instant name search is off.");
-                            if ui.button("Turn on the file name index").clicked() {
-                                self.settings.index_enabled = true;
-                                self.search.quick.focus = true;
-                            }
-                            ui.label(
-                                RichText::new(
-                                    "Indexes all fixed drives in the background; uses about 60 MB per million files.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                        });
-                    }
-                    return;
-                }
                 ui.horizontal(|ui| {
                     ui.label("Folder");
                     ui.add_enabled(

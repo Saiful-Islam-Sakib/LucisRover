@@ -508,6 +508,9 @@ impl App {
         // Columns (Details only): name takes the remainder.
         let mut cols = settings.columns;
         let show_type = area.width() >= HIDE_TYPE_BELOW;
+        let results = pane.is_results();
+        let base = pane.current().map(std::path::Path::to_path_buf);
+        let base = base.as_deref();
         let show_date = area.width() >= HIDE_DATE_BELOW;
         let meta_w = |c: &[f32; 3]| {
             (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
@@ -828,7 +831,11 @@ impl App {
                                     theme::paint_text(
                                         ui,
                                         r,
-                                        &e.type_label(),
+                                        &if results {
+                                            result_folder(base, &e.path)
+                                        } else {
+                                            e.type_label()
+                                        },
                                         meta.clone(),
                                         t.muted,
                                         false,
@@ -1059,7 +1066,10 @@ impl App {
             columns.push(("Date modified", SortKey::Modified, x, cols[0], false, 0));
             x += cols[0];
         }
-        if show_type {
+        if show_type && pane.is_results() {
+            columns.push(("Folder", SortKey::Folder, x, cols[1], false, 1));
+            x += cols[1];
+        } else if show_type {
             columns.push(("Type", SortKey::Type, x, cols[1], false, 1));
             x += cols[1];
         }
@@ -1232,4 +1242,14 @@ fn paint_wrapped_name(ui: &Ui, rect: Rect, name: &str, size: f32, color: egui::C
     ui.painter()
         .galley(Pos2::new(rect.center().x, rect.top()), g, color);
     elided
+}
+
+/// Where a search result lives, relative to the searched folder (`.` for directly inside).
+fn result_folder(base: Option<&std::path::Path>, path: &std::path::Path) -> String {
+    let parent = path.parent().unwrap_or(path);
+    match base.and_then(|b| parent.strip_prefix(b).ok()) {
+        Some(rel) if rel.as_os_str().is_empty() => ".".into(),
+        Some(rel) => rel.display().to_string(),
+        None => parent.display().to_string(),
+    }
 }

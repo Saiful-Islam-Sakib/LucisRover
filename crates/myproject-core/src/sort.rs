@@ -8,6 +8,8 @@ pub enum SortKey {
     Modified,
     Type,
     Size,
+    /// The containing folder (useful for search results from many folders).
+    Folder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -122,6 +124,7 @@ pub fn compare_with(a: &Entry, b: &Entry, spec: SortSpec, opts: SortOptions) -> 
         SortKey::Modified => a.modified.cmp(&b.modified),
         SortKey::Type => a.extension.cmp(&b.extension),
         SortKey::Size => a.size.cmp(&b.size),
+        SortKey::Folder => a.path.parent().cmp(&b.path.parent()),
     };
     let primary = if spec.ascending {
         primary

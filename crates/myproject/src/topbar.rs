@@ -482,6 +482,8 @@ impl App {
         }
     }
 
+    /// The search box: finds matches in this folder and all subfolders as you type (instantly
+    /// from the file-name index where available) and lists them in the file list.
     fn filter_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
         let focused = self.sides[s].filter_had_focus;
@@ -492,45 +494,87 @@ impl App {
             Stroke::new(1.0, if focused { t.accent } else { t.line }),
             StrokeKind::Inside,
         );
-        theme::paint_glyph(
-            ui,
+        let tab = self.sides[s].tabs.active();
+        let busy = tab.search.busy;
+        let has_text = !tab.search.text.is_empty();
+        let folder = tab.title();
+        let icon = Rect::from_center_size(
             Pos2::new(rect.left() + 18.0, rect.center().y),
-            glyph::FILTER,
-            13.0,
-            t.muted,
+            Vec2::splat(24.0),
         );
-        // Deep search button on the right edge.
-        let deep = Rect::from_center_size(
+        if busy {
+            ui.put(icon.shrink(5.0), egui::Spinner::new().color(t.muted));
+        } else {
+            theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
+        }
+        let index_note = self.index_note();
+        ui.interact(icon, ui.scope_id().with(("search-help", s)), Sense::hover())
+            .on_hover_ui(|ui| {
+                ui.label(egui::RichText::new("Search syntax").strong());
+                egui::Grid::new("syntax")
+                    .spacing([16.0, 2.0])
+                    .show(ui, |ui| {
+                        for (example, meaning) in crate::boxsearch::SYNTAX {
+                            ui.label(egui::RichText::new(*example).monospace());
+                            ui.label(*meaning);
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(index_note).small().weak());
+            });
+        // Right edge: clear the query, or search file contents when empty.
+        let side_btn = Rect::from_center_size(
             Pos2::new(rect.right() - 18.0, rect.center().y),
             Vec2::splat(26.0),
         );
-        let deep_resp = ui.interact(deep, ui.scope_id().with(("deep-search", s)), Sense::click());
-        if deep_resp.hovered() {
-            ui.painter().rect_filled(deep, 4, t.hover);
+        let side_resp = ui.interact(
+            side_btn,
+            ui.scope_id().with(("search-side", s)),
+            Sense::click(),
+        );
+        if side_resp.hovered() {
+            ui.painter().rect_filled(side_btn, 4, t.hover);
         }
-        theme::paint_glyph(ui, deep.center(), glyph::SEARCH, 13.0, t.muted);
-        let deep_clicked = deep_resp
-            .on_hover_text(format!(
-                "Search this folder and subfolders ({})",
-                shortcut_text(ui.ctx(), Cmd::Search)
-            ))
+        theme::paint_glyph(
+            ui,
+            side_btn.center(),
+            if has_text {
+                glyph::CLOSE
+            } else {
+                glyph::FILTER
+            },
+            if has_text { 10.0 } else { 13.0 },
+            t.muted,
+        );
+        let side_clicked = side_resp
+            .on_hover_text(if has_text {
+                "Clear search (Esc)".to_owned()
+            } else {
+                format!(
+                    "Search inside files ({})",
+                    shortcut_text(ui.ctx(), Cmd::Search)
+                )
+            })
             .clicked();
 
-        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=deep.left() - 4.0, rect.y_range());
-        let pane = self.pane(s);
-        let mut filter = pane.filter().to_owned();
-        // Esc in the filter box clears it. Checked before the TextEdit, which consumes Esc,
+        let inner =
+            Rect::from_x_y_ranges(rect.left() + 34.0..=side_btn.left() - 4.0, rect.y_range());
+        // Esc in the box clears it. Checked before the TextEdit, which consumes Esc,
         // using whether the box had focus last frame.
-        let esc = self.sides[s].filter_had_focus && ui.input(|i| i.key_pressed(Key::Escape));
+        let esc = focused && ui.input(|i| i.key_pressed(Key::Escape));
+        let hint = format!("Search {folder} ({})", shortcut_text(ui.ctx(), Cmd::Filter));
+        let mut text = std::mem::take(&mut self.sides[s].tabs.active_mut().search.text);
+        let before = text.clone();
         let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
         let resp = child
             .centered_and_justified(|ui| {
                 ui.add(
-                    TextEdit::singleline(&mut filter)
+                    TextEdit::singleline(&mut text)
                         .id_salt(("filter", s))
                         .frame(egui::Frame::NONE)
                         .align(egui::Align2::LEFT_CENTER)
-                        .hint_text(format!("Filter ({})", shortcut_text(ui.ctx(), Cmd::Filter)))
+                        .hint_text(hint)
                         .desired_width(inner.width()),
                 )
             })
@@ -540,21 +584,46 @@ impl App {
         }
         // `resp.has_focus()` is unreliable for TextEdit in egui 0.38; ask memory directly.
         self.sides[s].filter_had_focus = ui.memory(|m| m.has_focus(resp.id));
-        if esc {
-            filter.clear();
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let tab = self.sides[s].tabs.active_mut();
+        tab.search.text = text;
+        if esc || (side_clicked && has_text) {
+            tab.search.clear();
             resp.surrender_focus();
+        } else if tab.search.text != before {
+            tab.search.edited();
         }
-        let pane = self.pane_mut(s);
-        if resp.lost_focus()
-            && ui.input(|i| i.key_pressed(Key::Enter))
-            && pane.cursor_pos().is_none()
-            && !pane.is_empty()
-        {
-            pane.cursor_to(0, false, false);
+        if enter {
+            tab.search.now();
+            if tab.pane.cursor_pos().is_none() && !tab.pane.is_empty() {
+                tab.pane.cursor_to(0, false, false);
+            }
         }
-        pane.set_filter(filter);
-        if deep_clicked {
+        if side_clicked && !has_text {
             self.run(Cmd::Search);
+        }
+    }
+
+    /// One line about the file-name index, for the search help.
+    fn index_note(&self) -> String {
+        use crate::index_svc::Phase;
+        let Some(shared) = self.index.shared() else {
+            return "The file-name index is off (Settings › Search), so searches scan folders."
+                .into();
+        };
+        let items = shared.try_read().map_or(0, |ix| ix.len());
+        if let Some(note) = shared.note() {
+            return note;
+        }
+        let n = crate::boxsearch::thousands(items);
+        match shared.phase() {
+            Phase::Scanning => {
+                format!("Indexing… {n} items so far; folders are scanned meanwhile.")
+            }
+            Phase::Ready => format!("{n} items indexed: fixed drives search instantly."),
+            Phase::Refreshing => format!("{n} items indexed (refreshing)."),
+            Phase::Loading => "Loading the file-name index…".into(),
+            Phase::Failed(e) => format!("The index failed ({e}); searches scan folders."),
         }
     }
 }

@@ -69,6 +69,8 @@ pub struct Pane {
     pending_select: HashSet<PathBuf>,
     pending_cursor: Option<PathBuf>,
     scroll_request: bool,
+    /// Showing search results (from anywhere below the current folder) instead of its listing.
+    results: bool,
 }
 
 impl Pane {
@@ -96,6 +98,7 @@ impl Pane {
             pending_select: HashSet::new(),
             pending_cursor: None,
             scroll_request: false,
+            results: false,
         }
     }
 
@@ -175,7 +178,11 @@ impl Pane {
     }
 
     /// Reloads the current folder, keeping the old items on screen and the selection where possible.
+    /// Does nothing while search results are shown; the searcher refreshes those.
     pub fn refresh(&mut self) {
+        if self.results {
+            return;
+        }
         if let Some(p) = self.current().map(Path::to_path_buf) {
             self.load(p, true, None);
         }
@@ -183,6 +190,9 @@ impl Pane {
 
     /// Reloads and then selects `paths` (e.g. the items a copy just created), cursor on the first.
     pub fn refresh_selecting(&mut self, paths: &[PathBuf]) {
+        if self.results {
+            return;
+        }
         let Some(p) = self.current().map(Path::to_path_buf) else {
             return;
         };
@@ -197,6 +207,7 @@ impl Pane {
     }
 
     fn load(&mut self, path: PathBuf, keep: bool, select: Option<PathBuf>) {
+        self.results = false;
         if is_page(&path) {
             // A page drawn by the app, not a folder: nothing to list.
             self.lister.cancel();
@@ -368,8 +379,49 @@ impl Pane {
         self.last_rebuild = Some(Instant::now());
     }
 
-    // ---- view settings ----------------------------------------------------
+    // ---- search results ---------------------------------------------------
 
+    /// Shows `entries` in place of the folder listing, keeping the selection and cursor on items
+    /// that are still found. Navigating or [`Pane::end_results`] returns to the listing.
+    pub fn show_results(&mut self, entries: Vec<Entry>, elapsed: Duration) {
+        let selected: HashSet<PathBuf> = self.selected_entries().map(|e| e.path.clone()).collect();
+        let cursor = self.cursor.map(|i| self.entries[i].path.clone());
+        if !self.results {
+            self.lister.cancel();
+            self.request = 0;
+        }
+        self.clear_entries();
+        for e in entries {
+            if cursor.as_ref() == Some(&e.path) {
+                self.cursor = Some(self.entries.len());
+                self.anchor = self.cursor;
+            }
+            self.selected.push(selected.contains(&e.path));
+            self.entries.push(e);
+        }
+        self.results = true;
+        self.filter.clear();
+        self.replace_on_batch = false;
+        self.state = LoadState::Ready {
+            elapsed,
+            skipped: 0,
+        };
+        self.rebuild_view();
+    }
+
+    /// Leaves search results and lists the folder again.
+    pub fn end_results(&mut self) {
+        if self.results {
+            self.results = false;
+            self.refresh();
+        }
+    }
+
+    pub fn is_results(&self) -> bool {
+        self.results
+    }
+
+    // ---- view settings ----------------------------------------------------
     pub fn sort(&self) -> SortSpec {
         self.sort
     }
@@ -705,6 +757,23 @@ mod tests {
         assert!(!p.select_by_prefix("zz"));
         p.select_all();
         assert_eq!(p.selection_summary().0, 5);
+    }
+
+    #[test]
+    fn search_results_survive_refresh_until_ended() {
+        let t = fixture("results");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let hit = p.entries[1].clone();
+        p.show_results(vec![hit.clone()], Duration::ZERO);
+        assert!(p.is_results());
+        p.refresh();
+        assert_eq!(names(&p), [hit.display_name.as_str()]);
+        p.end_results();
+        wait(&mut p);
+        assert!(!p.is_results());
+        assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
     }
 
     #[test]

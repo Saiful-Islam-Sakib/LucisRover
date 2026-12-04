@@ -14,10 +14,7 @@ use std::{
 };
 
 use eframe::egui;
-use myproject_index::{
-    query::Query,
-    store::{Index, SortBy, Visibility},
-};
+use myproject_index::store::Index;
 use notify::{RecursiveMode, Watcher};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,12 +108,6 @@ pub(crate) struct IndexService {
     admin: bool,
 }
 
-pub(crate) struct SearchDone {
-    pub epoch: u64,
-    pub ids: Vec<u32>,
-    pub elapsed: Duration,
-}
-
 impl IndexService {
     /// Starts or stops indexing to match the settings.
     pub fn configure(&mut self, enabled: bool, admin: bool, ctx: &egui::Context) {
@@ -153,54 +144,6 @@ impl IndexService {
 
     pub fn shared(&self) -> Option<&Arc<Shared>> {
         self.shared.as_ref()
-    }
-
-    /// Runs `q` on a background thread and calls `done` with the sorted result ids.
-    #[allow(clippy::too_many_arguments)]
-    pub fn search(
-        &self,
-        q: Query,
-        scope: Option<PathBuf>,
-        vis: Visibility,
-        sort: (SortBy, bool),
-        cancel: Arc<AtomicBool>,
-        done: impl FnOnce(Result<SearchDone, String>) + Send + 'static,
-    ) {
-        let Some(shared) = self.shared.clone() else {
-            return;
-        };
-        thread::spawn(move || {
-            let start = Instant::now();
-            let ix = shared.read();
-            let epoch = shared.epoch.load(Ordering::Relaxed);
-            let scope_id = match &scope {
-                None => None,
-                Some(p) => match ix.lookup(&index_path(p)) {
-                    Some(id) => Some(id),
-                    None => {
-                        return done(Err(format!(
-                            "{} isn't in the index (only local fixed drives are).",
-                            p.display()
-                        )));
-                    }
-                },
-            };
-            let Some(mut ids) = ix.search(&q, scope_id, vis, &cancel) else {
-                return;
-            };
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            ix.sort(&mut ids, sort.0, sort.1);
-            drop(ix);
-            if !cancel.load(Ordering::Relaxed) {
-                done(Ok(SearchDone {
-                    epoch,
-                    ids,
-                    elapsed: start.elapsed(),
-                }));
-            }
-        });
     }
 }
 

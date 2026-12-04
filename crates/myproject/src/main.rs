@@ -3,6 +3,7 @@
 mod app;
 mod archive;
 mod archive_ui;
+mod boxsearch;
 mod chrome;
 mod columns;
 mod commands;
@@ -21,7 +22,6 @@ mod ops_ui;
 mod palette;
 mod preview;
 mod preview_ui;
-mod quick_ui;
 mod search;
 mod search_ui;
 mod session;

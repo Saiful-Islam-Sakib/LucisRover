@@ -195,7 +195,7 @@ impl App {
                     }
                     ui.separator();
                     for (l, cmd) in [
-                        ("Search subfolders…", Cmd::Search),
+                        ("Search subfolders", Cmd::Filter),
                         ("Go to folder…", Cmd::GoTo),
                         ("Command palette", Cmd::CommandPalette),
                         ("Storage and drives", Cmd::OpenStorage),
@@ -317,9 +317,14 @@ impl App {
         let pane = &tab.pane;
         let dim = self.split && self.active != s;
         let base = rect.top() + 20.0;
+        let heading = if pane.is_results() {
+            format!("Results in {}", tab.title())
+        } else {
+            tab.title()
+        };
         let title = theme::galley(
             ui,
-            &tab.title(),
+            &heading,
             FontId::new(20.0, fonts::semibold()),
             if dim { t.muted } else { t.text },
             (rect.width() - 50.0 - 200.0).max(80.0),
@@ -332,10 +337,13 @@ impl App {
         let page = page_at.is_some();
         let (n, unit) = match page_at {
             Some(p) => self.page_count(p),
+            None if pane.is_results() => (pane.len(), "match"),
             None => (pane.len(), "item"),
         };
         let count = if n == 1 {
             format!("1 {unit}")
+        } else if unit == "match" {
+            format!("{n} matches")
         } else {
             format!("{n} {unit}s")
         };
@@ -350,14 +358,16 @@ impl App {
         ui.painter()
             .galley(Pos2::new(x + tw + 10.0, sy), small, t.muted);
         if rect.width() > 560.0 && !page {
-            let hint = if !pane.filter().is_empty() {
+            let hint = if pane.is_results() {
+                "This folder and all subfolders — Esc in the search box returns".to_owned()
+            } else if !pane.filter().is_empty() {
                 format!("Filtered by \"{}\" — Esc clears", pane.filter())
             } else if pane.group_by() != myproject_core::group::GroupBy::None {
                 "Click a group heading to select it".to_owned()
             } else {
                 "Type to jump to a name".to_owned()
             };
-            let g = theme::galley(ui, &hint, FontId::proportional(t.small()), t.faint, 260.0);
+            let g = theme::galley(ui, &hint, FontId::proportional(t.small()), t.faint, 380.0);
             let hx = rect.right() - 25.0 - g.size().x;
             ui.painter().galley(Pos2::new(hx, sy + 1.0), g, t.faint);
         }
@@ -401,6 +411,55 @@ impl App {
             return;
         }
         let (n, total) = (pane.len(), pane.total());
+        let search = &tab.search;
+        if pane.is_results() || search.status.as_ref().is_some_and(|s| s.error.is_some()) {
+            let st = search.status.as_ref();
+            if let Some(e) = st.and_then(|s| s.error.as_deref()) {
+                ui.label(RichText::new(e).size(t.small()).color(t.warn));
+            } else {
+                let found = st.map_or(n, |s| s.total);
+                ui.label(text(match found {
+                    1 => "1 result".to_owned(),
+                    _ => format!("{} results", crate::boxsearch::thousands(found)),
+                }));
+                if let Some(st) = st.filter(|s| s.total > s.count) {
+                    dot(ui);
+                    ui.label(text(format!(
+                        "showing the first {} — refine the search",
+                        crate::boxsearch::thousands(st.count)
+                    )));
+                }
+            }
+            let (sel, bytes) = pane.selection_summary();
+            if sel > 0 {
+                dot(ui);
+                ui.label(text(if bytes > 0 {
+                    format!("{sel} selected, {}", format_size(bytes))
+                } else {
+                    format!("{sel} selected")
+                }));
+            }
+            if search.busy {
+                dot(ui);
+                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                ui.label(text("Searching…".to_owned()));
+            }
+            if let Some(st) = st.filter(|s| s.error.is_none() && !search.busy) {
+                let how = if st.indexed {
+                    "from the index"
+                } else {
+                    "by scanning"
+                };
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("Found in {} ms {how}", st.elapsed.as_millis()))
+                            .size(t.small())
+                            .color(t.faint),
+                    );
+                });
+            }
+            return;
+        }
         if pane.filter().is_empty() {
             ui.label(text(if n == 1 {
                 "1 item".to_owned()

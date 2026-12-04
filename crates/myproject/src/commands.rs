@@ -212,11 +212,16 @@ pub const COMMANDS: &[CmdInfo] = &[
     ),
     c(
         Cmd::Search,
-        "Search files and contents…",
+        "Search inside files…",
         &[k(CTRL_SHIFT, Key::F)],
         true,
     ),
-    c(Cmd::Filter, "Filter this folder", &[k(CTRL, Key::F)], true),
+    c(
+        Cmd::Filter,
+        "Search this folder and subfolders",
+        &[k(CTRL, Key::F), k(NONE, Key::F3)],
+        true,
+    ),
     c(
         Cmd::ToggleHidden,
         "Show or hide hidden files",
