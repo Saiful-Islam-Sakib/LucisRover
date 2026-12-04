@@ -528,6 +528,11 @@ impl App {
             .filter(|_| !crate::tags::is_tag_query(&side.tabs.active().search.text))
             .map(std::path::Path::to_path_buf);
         let base = base.as_deref();
+        let git = if settings.git_status {
+            base.and_then(|b| self.git.view(b))
+        } else {
+            None
+        };
         let show_date = area.width() >= HIDE_DATE_BELOW;
         let meta_w = |c: &[f32; 3]| {
             (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
@@ -802,7 +807,12 @@ impl App {
                                 }
                             }
                             let name = shown_name(e, settings);
-                            let color = name_color(e, settings, t);
+                            let gs = git.and_then(|g| g.status(&e.path));
+                            let color = if gs == Some(crate::git::GitStatus::Ignored) {
+                                t.faint
+                            } else {
+                                name_color(e, settings, t)
+                            };
                             let renaming = rename.as_ref().is_some_and(|r| r.path == e.path);
                             let mut elided = false;
                             let name_rect;
@@ -819,6 +829,14 @@ impl App {
                                 paint_icon(ui, icon_rect, e, t, icons);
                                 x += 24.0 + 11.0;
                                 let mut name_right = rect.left() + ROW_PAD + name_w - 8.0;
+                                name_right -= crate::git::badge(
+                                    ui,
+                                    name_right,
+                                    rect.center().y,
+                                    gs,
+                                    e.is_dir,
+                                    t,
+                                );
                                 name_right -= crate::tags_ui::dots(
                                     ui,
                                     name_right,
@@ -908,6 +926,15 @@ impl App {
                                 } else {
                                     rect.right() - 8.0
                                 };
+                                let right = right
+                                    - crate::git::badge(
+                                        ui,
+                                        right,
+                                        rect.center().y,
+                                        gs,
+                                        e.is_dir,
+                                        t,
+                                    );
                                 let right = (right
                                     - crate::tags_ui::dots(ui, right, rect.center().y, &tagged, t))
                                 .max(x + icon + 29.0);
@@ -929,6 +956,14 @@ impl App {
                                     Vec2::splat(icon),
                                 );
                                 paint_icon(ui, icon_rect, e, t, icons);
+                                crate::git::badge(
+                                    ui,
+                                    rect.left() + 22.0,
+                                    rect.top() + 12.0,
+                                    gs,
+                                    e.is_dir,
+                                    t,
+                                );
                                 crate::tags_ui::dots(
                                     ui,
                                     rect.right() - 6.0,

@@ -318,6 +318,8 @@ pub struct Settings {
     pub hide_extensions: bool,
     pub color_compressed: bool,
     pub folder_tips: bool,
+    /// Git status badges in folders inside a repository.
+    pub git_status: bool,
     pub checkboxes: bool,
     pub drive_letter_first: bool,
     pub full_path_title: bool,
@@ -389,6 +391,7 @@ impl Default for Settings {
             hide_extensions: false,
             color_compressed: true,
             folder_tips: true,
+            git_status: true,
             checkboxes: false,
             drive_letter_first: false,
             full_path_title: false,

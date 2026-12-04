@@ -14,6 +14,7 @@ mod dragdrop;
 mod dups_ui;
 mod filelist;
 mod fonts;
+mod git;
 mod icons;
 mod index_svc;
 mod jobs;

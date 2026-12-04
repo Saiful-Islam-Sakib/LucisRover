@@ -499,6 +499,27 @@ impl App {
                 .color(t.text),
             );
         }
+        if self.settings.git_status
+            && let Some(g) = pane.current().and_then(|p| self.git.view(p))
+        {
+            let r = g.repo;
+            dot(ui);
+            let mut s = format!("Git: {}", r.branch);
+            if r.ahead > 0 {
+                s.push_str(&format!(" ↑{}", r.ahead));
+            }
+            if r.behind > 0 {
+                s.push_str(&format!(" ↓{}", r.behind));
+            }
+            s.push_str(&match r.changes {
+                0 => " — clean".to_owned(),
+                1 => " — 1 change".to_owned(),
+                n => format!(" — {n} changes"),
+            });
+            ui.label(text(s)).on_hover_text(
+                "M modified · A added · R renamed · U untracked · ! conflict · dimmed = ignored",
+            );
+        }
         match pane.state() {
             LoadState::Loading => {
                 dot(ui);

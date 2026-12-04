@@ -70,6 +70,12 @@ pub(crate) enum Msg {
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     TreeChildren(PathBuf, Vec<PathBuf>),
+    /// `git status` finished for a work tree.
+    Git(
+        PathBuf,
+        Result<crate::git::Repo, String>,
+        std::time::Duration,
+    ),
     /// A column view listing finished loading.
     ColumnList(PathBuf, Vec<myproject_core::entry::Entry>),
 }
@@ -141,6 +147,7 @@ pub struct App {
     saved_bookmarks: String,
     pub(crate) tags: crate::tags::Tags,
     saved_tags: String,
+    pub(crate) git: crate::git::Git,
     pub(crate) workspaces: crate::workspaces::Workspaces,
     saved_workspaces: String,
     pub(crate) ws_dialog: Option<crate::workspaces::WsDialog>,
@@ -250,6 +257,7 @@ impl App {
             saved_bookmarks: String::new(),
             tags: crate::tags::Tags::load(),
             saved_tags: String::new(),
+            git: Default::default(),
             workspaces: crate::workspaces::Workspaces::load(),
             saved_workspaces: String::new(),
             ws_dialog: None,
@@ -688,6 +696,7 @@ impl App {
             Cmd::Forward => self.pane_mut(s).forward(1),
             Cmd::Up => self.pane_mut(s).up(),
             Cmd::Refresh => {
+                self.git.forget_roots();
                 if let Some(dir) = self.current(s) {
                     self.icons.forget_files(&dir);
                 } else if let Some(p) = self.location(s) {
@@ -978,6 +987,7 @@ impl App {
                 Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
                 Msg::Icon(key, image) => self.icons.loaded(&self.ctx, key, image),
                 Msg::Network(m) => self.network_msg(m),
+                Msg::Git(root, r, took) => self.git.finished(root, r, took),
             }
         }
     }
@@ -988,6 +998,14 @@ impl App {
         let visible = self.visible_sides();
         let remember = self.settings.remember_views;
         let default_view = self.settings.default_view;
+        if self.settings.git_status {
+            for si in visible.clone() {
+                let side = &self.sides[si];
+                if let Some(p) = side.tabs.active().pane.current() {
+                    self.git.poll(p, &self.tx, &ctx);
+                }
+            }
+        }
         for (si, side) in self.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {

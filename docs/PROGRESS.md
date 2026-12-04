@@ -387,6 +387,12 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - UI: the title-bar switcher (replaces the brand label over the sidebar) with the list, Save tabs as workspace…, Rename, Delete, and Close. Sidebar WORKSPACES section (shown once one exists; `settings.side_workspaces` toggle; right-click to open/rename/delete). Name dialog (`ws_dialog_window`).
 - Palette: "Save tabs as workspace…", "Close workspace", "Open workspace: <name>". Shortcuts: Alt+Shift+1..9.
 - Tests: names unique (case-insensitive), rename follows current, JSON round-trip. Verified by snapshots (menu, dialog, sidebar, Alt+Shift+1 switch).
+## Git status badges (done)
+- `git.rs`: finds the work-tree root (walks up for `.git`, cached; skips `\\` network/WSL paths). Runs `git --no-optional-locks status --porcelain=v1 -b -z --ignored=matching` on a background thread (CREATE_NO_WINDOW). The result comes back as `Msg::Git`. It refreshes at most every 3 s, or 10× the last run time if that's longer, while the folder is visible. F5 forgets cached roots. If `git` is missing, the feature turns off.
+- List: letter badges (M/A/R/D/U/!) in VS Code colours on files. Folders with changes get a dot (conflict > change > untracked). Ignored items are dimmed. All views are supported (details, one-line/columns, tiles).
+- Status bar: "Git: <branch> ↑ahead ↓behind — N changes" (the tooltip explains the letters).
+- Setting: `git_status` (default on), Settings › Display › "Git status".
+- Tests: porcelain parsing (renames, untracked/ignored dirs, conflicts, case-insensitive lookup) and branch header variants. Verified by a snapshot on this repo.
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

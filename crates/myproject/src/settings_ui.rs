@@ -901,6 +901,13 @@ fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     toggle(
         ui,
         t,
+        "Git status",
+        "Mark changed, new and ignored files in Git repositories (needs Git installed)",
+        &mut s.git_status,
+    );
+    toggle(
+        ui,
+        t,
         "Item check boxes",
         "Select several items with the mouse without holding Ctrl",
         &mut s.checkboxes,
