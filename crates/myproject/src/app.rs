@@ -68,6 +68,8 @@ pub(crate) enum Msg {
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     TreeChildren(PathBuf, Vec<PathBuf>),
+    /// A column view listing finished loading.
+    ColumnList(PathBuf, Vec<myproject_core::entry::Entry>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -130,6 +132,7 @@ pub struct App {
     pub(crate) active: usize,
     pub(crate) places: Option<Places>,
     pub(crate) tree: crate::navtree::NavTree,
+    pub(crate) column_cache: crate::columns::ColumnCache,
     pub(crate) favorites: Vec<PathBuf>,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
@@ -223,6 +226,7 @@ impl App {
             },
             places: None,
             tree: crate::navtree::NavTree::new(),
+            column_cache: Default::default(),
             backdrop: None,
             favorites: saved.favorites.clone(),
             network_places: saved.network_places.clone(),
@@ -390,6 +394,7 @@ impl App {
         });
         if listing_changed {
             self.tree.invalidate();
+            self.column_cache.invalidate();
         }
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
@@ -625,6 +630,7 @@ impl App {
     pub(crate) fn set_show_hidden(&mut self, show: bool) {
         self.settings.show_hidden = show;
         self.tree.invalidate();
+        self.column_cache.invalidate();
         let ctx = self.ctx.clone();
         self.apply_settings(&ctx);
     }
@@ -664,6 +670,7 @@ impl App {
             Cmd::ViewSmallIcons => self.set_view(s, ViewMode::SmallIcons),
             Cmd::ViewMediumIcons => self.set_view(s, ViewMode::MediumIcons),
             Cmd::ViewLargeIcons => self.set_view(s, ViewMode::LargeIcons),
+            Cmd::ViewColumns => self.set_view(s, ViewMode::Columns),
             Cmd::ToggleDetailsPane => self.settings.details_pane = !self.settings.details_pane,
             Cmd::SelectAll => self.pane_mut(s).select_all(),
             Cmd::NewTab => {
@@ -894,6 +901,7 @@ impl App {
             match msg {
                 Msg::Places(p) => self.places = Some(p),
                 Msg::TreeChildren(p, c) => self.tree.set_children(p, c),
+                Msg::ColumnList(p, v) => self.column_cache.set(p, v),
                 Msg::Notice(n) => self.notify(n),
                 Msg::Shell(reply) => match reply {
                     crate::shellmenu::Reply::Run(cmd) => self.run(cmd),
@@ -1076,7 +1084,9 @@ impl App {
         } else {
             0
         };
-        let grid = self.sides[s].tabs.active().view != ViewMode::Details;
+        let view = self.sides[s].tabs.active().view;
+        let columns = view == ViewMode::Columns;
+        let grid = view != ViewMode::Details && !columns;
         let cols = self.sides[s].grid_cols.max(1) as isize;
         let (step, page) = if grid {
             (cols, (rows / 3).max(1) * cols)
@@ -1084,6 +1094,7 @@ impl App {
             (1, rows.saturating_sub(6).max(1))
         };
         let mut activate = false;
+        let mut enter: Option<PathBuf> = None;
         let mut text = String::new();
         let p = &mut self.sides[s].tabs.active_mut().pane;
         ctx.input_mut(|i| {
@@ -1097,6 +1108,16 @@ impl App {
                 p.move_cursor(1, shift, ctrl);
             } else if grid && !m.alt && i.key_pressed(Key::ArrowLeft) {
                 p.move_cursor(-1, shift, ctrl);
+            } else if columns && !m.alt && i.key_pressed(Key::ArrowLeft) {
+                // Column view: Left steps out to the parent column, Right into the folder.
+                if p.can_go_up() {
+                    p.up();
+                }
+            } else if columns && !m.alt && i.key_pressed(Key::ArrowRight) {
+                enter = p
+                    .cursor_entry()
+                    .filter(|e| e.is_dir)
+                    .map(|e| e.path.clone());
             } else if i.key_pressed(Key::PageDown) {
                 p.move_cursor(page, shift, ctrl);
             } else if i.key_pressed(Key::PageUp) {
@@ -1130,6 +1151,9 @@ impl App {
         });
         if activate {
             self.activate(s);
+        }
+        if let Some(dir) = enter {
+            self.navigate(s, dir);
         }
         if !text.is_empty() && !(self.type_ahead.0.is_empty() && text.trim().is_empty()) {
             if self.type_ahead.1.elapsed() > Duration::from_millis(900) {

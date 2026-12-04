@@ -227,7 +227,13 @@ an Everything-compatible query syntax).
    (Segoe UI, Segoe UI Variable, Bahnschrift, Calibri, Arial, Verdana, Tahoma), interface scale
    (`set_zoom_factor`), density, toolbar icons (MDL2 / Fluent `SegoeIcons.ttf`), file icons
    (Windows / simple). Toolbar hides Terminal/Details labels below 1120 px.
-4. **Column view** — next.
+4. **Column view** — done. `ViewMode::Columns` (Ctrl+Shift+5, View menu, default-view choice);`
+   `settings.column_count` (2–6, default 3; Settings → Views). `columns.rs`: parent columns are light`
+   listings loaded on threads (`Msg::ColumnList`, `ColumnCache` keeps only visible ones); the current`
+   folder column is the normal `list_ui` (selection, rename, drag, menus) in one-line mode with ›`
+   chevrons; the last column previews the cursor folder's contents or a file's icon/kind/size/date.`
+   Click in a parent column = go there and select (`Pane::navigate_selecting`); Left = parent,`
+   Right = enter folder. Verified by snapshot.
 5. **Index engine + syntax + search UI** — after column view.
 
 ## Milestone 1 — Browsing foundation (done)

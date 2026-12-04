@@ -4,6 +4,7 @@ mod app;
 mod archive;
 mod archive_ui;
 mod chrome;
+mod columns;
 mod commands;
 mod details;
 mod dragdrop;

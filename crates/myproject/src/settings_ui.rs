@@ -676,6 +676,14 @@ fn views(ui: &mut Ui, s: &mut Settings, t: &Theme) {
         &mut s.default_view,
         &options,
     );
+    choice(
+        ui,
+        t,
+        "Columns in column view",
+        "How many folders column view shows side by side",
+        &mut s.column_count,
+        &[(2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6")],
+    );
     toggle(
         ui,
         t,

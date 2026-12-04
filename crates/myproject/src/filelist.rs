@@ -176,6 +176,8 @@ fn tile_of(view: ViewMode, t: &Theme) -> (f32, f32, f32) {
         ViewMode::SmallIcons => (250.0, (t.row - 6.0).max(28.0), 18.0),
         ViewMode::MediumIcons => (112.0, 118.0, 52.0),
         ViewMode::LargeIcons => (156.0, 170.0, 96.0),
+        // The width is the whole column; see `list_ui`.
+        ViewMode::Columns => (0.0, (t.row - 4.0).max(28.0), 18.0),
     }
 }
 
@@ -462,10 +464,19 @@ impl App {
         {
             self.sides[s].rename = None;
         }
-        let scroll_to = self.pane_mut(s).take_scroll_request();
         let t = Theme::get(ui.ctx());
+        if self.sides[s].tabs.active().view == ViewMode::Columns {
+            self.column_view(ui, s);
+        } else {
+            self.file_list(ui, s, &t);
+        }
+    }
+
+    /// The current folder's items in the tab's view mode (also the middle of column view).
+    pub(crate) fn file_list(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
+        let scroll_to = self.pane_mut(s).take_scroll_request();
         let view = self.sides[s].tabs.active().view;
-        let out = self.list_ui(ui, s, view, scroll_to, &t);
+        let out = self.list_ui(ui, s, view, scroll_to, t);
         self.apply_outcome(s, out);
     }
 
@@ -479,9 +490,12 @@ impl App {
     ) -> Outcome {
         let mut out = Outcome::default();
         let full = ui.available_rect_before_wrap();
-        let area =
-            Rect::from_x_y_ranges(full.left() + PAD_X..=full.right() - PAD_X, full.y_range());
         let details = view == ViewMode::Details;
+        let columns = view == ViewMode::Columns;
+        // Small icons and column view share the one-line row layout.
+        let one_line = columns || view == ViewMode::SmallIcons;
+        let pad = if columns { 6.0 } else { PAD_X };
+        let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
         let settings = &self.settings;
         let icons = &self.icons;
         let tips_on = settings.folder_tips;
@@ -512,13 +526,16 @@ impl App {
             }
         }
 
-        let (tile_w, tile_h, icon) = tile_of(view, t);
+        let (mut tile_w, tile_h, icon) = tile_of(view, t);
+        if columns {
+            tile_w = body.width();
+        }
         let per_row = if details {
             1
         } else {
             ((body.width() / tile_w).floor() as usize).max(1)
         };
-        side.grid_cols = if details { 0 } else { per_row };
+        side.grid_cols = if details || columns { 0 } else { per_row };
         let header_h = if details { t.row } else { 36.0 };
         let layout = Layout::new(pane.len(), pane.groups(), per_row, tile_h, header_h);
         let total = layout.total();
@@ -695,7 +712,7 @@ impl App {
                                         rect.top() + inset..=rect.bottom() - inset,
                                     );
                                     painter.rect_filled(bar, 2, t.accent);
-                                } else {
+                                } else if !columns {
                                     painter.rect_stroke(
                                         rect,
                                         5,
@@ -823,7 +840,7 @@ impl App {
                                     t.muted,
                                     true,
                                 );
-                            } else if view == ViewMode::SmallIcons {
+                            } else if one_line {
                                 let mut x = rect.left() + 8.0;
                                 if checkboxes {
                                     x += 22.0;
@@ -833,10 +850,20 @@ impl App {
                                     Vec2::splat(icon),
                                 );
                                 paint_icon(ui, icon_rect, e, t, icons);
-                                name_rect = Rect::from_x_y_ranges(
-                                    x + icon + 9.0..=rect.right() - 8.0,
-                                    rect.y_range(),
-                                );
+                                let right = if columns && e.is_dir {
+                                    theme::paint_glyph(
+                                        ui,
+                                        Pos2::new(rect.right() - 11.0, rect.center().y),
+                                        glyph::CHEVRON_RIGHT,
+                                        8.0,
+                                        if selected { t.text } else { t.faint },
+                                    );
+                                    rect.right() - 22.0
+                                } else {
+                                    rect.right() - 8.0
+                                };
+                                name_rect =
+                                    Rect::from_x_y_ranges(x + icon + 9.0..=right, rect.y_range());
                                 if !renaming {
                                     elided = theme::paint_text(
                                         ui,
@@ -875,7 +902,7 @@ impl App {
                                     color,
                                     name_rect.width(),
                                 );
-                                if details || view == ViewMode::SmallIcons {
+                                if details || one_line {
                                     let y = rect.center().y + g.size().y / 2.0 - 1.0;
                                     ui.painter().hline(
                                         name_rect.left()..=name_rect.left() + g.size().x,
@@ -885,7 +912,7 @@ impl App {
                                 }
                             }
                             if renaming && let Some(r) = rename.as_mut() {
-                                let edit_rect = if details || view == ViewMode::SmallIcons {
+                                let edit_rect = if details || one_line {
                                     Rect::from_center_size(
                                         Pos2::new(name_rect.center().x, rect.center().y),
                                         Vec2::new(name_rect.width(), 26.0),

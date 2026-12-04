@@ -232,10 +232,10 @@ impl App {
                 {
                     action = Some(StripAction::Cmd(Cmd::ToggleDetailsPane));
                 }
-                let view_glyph = if view == ViewMode::Details {
-                    glyph::LIST
-                } else {
-                    glyph::GRID
+                let view_glyph = match view {
+                    ViewMode::Details => glyph::LIST,
+                    ViewMode::Columns => glyph::COLUMNS,
+                    _ => glyph::GRID,
                 };
                 let vb =
                     theme::command_button(ui, Some(view_glyph), label("View"), true, false, true)

@@ -55,6 +55,7 @@ pub enum Cmd {
     ViewSmallIcons,
     ViewMediumIcons,
     ViewLargeIcons,
+    ViewColumns,
     ToggleDetailsPane,
     SelectAll,
     Properties,
@@ -159,6 +160,12 @@ pub const COMMANDS: &[CmdInfo] = &[
         Cmd::ViewSmallIcons,
         "View: Small icons",
         &[k(CTRL_SHIFT, Key::Num4)],
+        true,
+    ),
+    c(
+        Cmd::ViewColumns,
+        "View: Columns",
+        &[k(CTRL_SHIFT, Key::Num5)],
         true,
     ),
     c(

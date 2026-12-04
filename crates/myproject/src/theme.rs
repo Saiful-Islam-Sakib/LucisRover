@@ -64,6 +64,7 @@ pub mod glyph {
     pub const INFO: char = '\u{E946}';
     pub const LIST: char = '\u{E8FD}';
     pub const GRID: char = '\u{F0E2}';
+    pub const COLUMNS: char = '\u{E89A}';
     pub const SHARE: char = '\u{E72D}';
     pub const ZIP: char = '\u{F012}';
     pub const STORAGE: char = '\u{EDA2}';

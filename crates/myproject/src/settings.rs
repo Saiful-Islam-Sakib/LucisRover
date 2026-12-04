@@ -194,14 +194,17 @@ pub enum ViewMode {
     SmallIcons,
     MediumIcons,
     LargeIcons,
+    /// Miller columns: the parent folders side by side, like Finder's column view.
+    Columns,
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 4] = [
+    pub const ALL: [ViewMode; 5] = [
         ViewMode::Details,
         ViewMode::SmallIcons,
         ViewMode::MediumIcons,
         ViewMode::LargeIcons,
+        ViewMode::Columns,
     ];
 
     pub fn label(self) -> &'static str {
@@ -210,6 +213,7 @@ impl ViewMode {
             ViewMode::SmallIcons => "Small icons",
             ViewMode::MediumIcons => "Medium icons",
             ViewMode::LargeIcons => "Large icons",
+            ViewMode::Columns => "Columns",
         }
     }
 }
@@ -248,6 +252,8 @@ pub struct Settings {
     pub natural_sort: bool,
     pub remember_views: bool,
     pub default_view: ViewMode,
+    /// Columns visible at once in column view (2–6).
+    pub column_count: u8,
     pub date_style: DateStyle,
     pub size_units: SizeUnits,
     pub details_pane: bool,
@@ -293,6 +299,7 @@ impl Default for Settings {
             natural_sort: true,
             remember_views: true,
             default_view: ViewMode::Details,
+            column_count: 3,
             date_style: DateStyle::Absolute,
             size_units: SizeUnits::Windows,
             details_pane: false,
@@ -334,6 +341,7 @@ impl Settings {
         }
         self.opacity = self.opacity.clamp(50, 100);
         self.ui_scale = self.ui_scale.clamp(75, 175);
+        self.column_count = self.column_count.clamp(2, 6);
         self
     }
 

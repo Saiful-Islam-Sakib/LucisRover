@@ -121,6 +121,15 @@ impl Pane {
         }
     }
 
+    /// Opens `path` and selects `select` in it once listed (column view clicks).
+    pub fn navigate_selecting(&mut self, path: PathBuf, select: PathBuf) {
+        if self.history.navigate(path.clone()) {
+            self.load(path, false, Some(select));
+        } else if let Some(pos) = self.find(&select) {
+            self.cursor_to(pos, false, false);
+        }
+    }
+
     /// Goes back `steps` entries; re-selects the folder we came from when it's a child of the target.
     pub fn back(&mut self, steps: usize) {
         let from = self.current().map(Path::to_path_buf);
