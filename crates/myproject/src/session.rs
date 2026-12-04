@@ -36,6 +36,15 @@ pub struct Session {
     pub show_hidden: bool,
     /// Per-folder sort, grouping and view, most recently used first.
     pub folder_views: Vec<(PathBuf, crate::settings::FolderView)>,
+    /// Saved network locations (shares, WebDAV and FTP addresses).
+    pub network_places: Vec<NetPlace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetPlace {
+    pub name: String,
+    /// What the user typed: `\\server\share`, `https://…` (WebDAV) or `ftp://…`.
+    pub address: String,
 }
 
 impl Session {

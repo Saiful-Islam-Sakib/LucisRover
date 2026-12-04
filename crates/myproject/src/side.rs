@@ -323,13 +323,12 @@ impl App {
         let tw = title.size().x;
         let th = title.size().y;
         ui.painter().galley(Pos2::new(x, base), title, t.text);
-        let page = crate::thispc::is_page(pane.current());
-        let n = if page {
-            self.this_pc_count()
-        } else {
-            pane.len()
+        let page_at = pane.current().filter(|p| myproject_core::path::is_page(p));
+        let page = page_at.is_some();
+        let (n, unit) = match page_at {
+            Some(p) => self.page_count(p),
+            None => (pane.len(), "item"),
         };
-        let unit = if page { "drive" } else { "item" };
         let count = if n == 1 {
             format!("1 {unit}")
         } else {
@@ -370,12 +369,12 @@ impl App {
             ui.label(RichText::new("·").size(t.small()).color(t.faint));
         };
         ui.spacing_mut().item_spacing.x = 10.0;
-        if crate::thispc::is_page(pane.current()) {
-            let n = self.this_pc_count();
+        if let Some(p) = pane.current().filter(|p| myproject_core::path::is_page(p)) {
+            let (n, unit) = self.page_count(p);
             ui.label(text(if n == 1 {
-                "1 drive".to_owned()
+                format!("1 {unit}")
             } else {
-                format!("{n} drives")
+                format!("{n} {unit}s")
             }));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if show_notice
@@ -474,13 +473,29 @@ impl App {
     // ---- content ----------------------------------------------------------------------
 
     fn content(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        if crate::thispc::is_page(self.pane(s).current()) {
-            self.this_pc_page(ui, s, t);
+        if let Some(p) = self
+            .pane(s)
+            .current()
+            .filter(|p| myproject_core::path::is_page(p))
+            .map(std::path::Path::to_path_buf)
+        {
+            if myproject_core::path::is_network(&p) {
+                self.network_page(ui, s, t);
+            } else if let Some(server) = myproject_core::path::server_of(&p) {
+                self.server_page(ui, s, t, server);
+            } else {
+                self.this_pc_page(ui, s, t);
+            }
             return;
         }
         if let LoadState::Failed(err) = self.pane(s).state() {
             let err = err.clone();
             let can_back = self.pane(s).history().can_go_back();
+            let needs_sign_in = crate::network::connection_root(&err.path).is_some()
+                && matches!(
+                    err.kind,
+                    FsErrorKind::SignInRequired | FsErrorKind::PermissionDenied
+                );
             let mut action = None;
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.18);
@@ -509,12 +524,16 @@ impl App {
                     if err.kind == FsErrorKind::NotADirectory && ui.button("Open file").clicked() {
                         action = Some(2);
                     }
+                    if needs_sign_in && ui.button("Sign in…").clicked() {
+                        action = Some(3);
+                    }
                 });
             });
             match action {
                 Some(0) => self.pane_mut(s).refresh(),
                 Some(1) => self.pane_mut(s).back(1),
                 Some(2) => self.open_files(vec![err.path.clone()]),
+                Some(3) => self.sign_in(err.path.clone()),
                 _ => {}
             }
             return;

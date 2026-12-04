@@ -964,7 +964,7 @@ impl App {
                 .active()
                 .pane
                 .current()
-                .filter(|p| !myproject_core::path::is_this_pc(p))
+                .filter(|p| !myproject_core::path::is_page(p))
         {
             crate::dragdrop::target(ui, body, dir, &mut out.drop);
         }

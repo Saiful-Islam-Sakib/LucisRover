@@ -59,7 +59,7 @@ impl App {
         } else {
             focused.as_ref().map(|e| e.path.clone()).or_else(|| {
                 pane.current()
-                    .filter(|p| !myproject_core::path::is_this_pc(p))
+                    .filter(|p| !myproject_core::path::is_page(p))
                     .map(Path::to_path_buf)
             })
         };

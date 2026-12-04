@@ -74,6 +74,11 @@ pub mod glyph {
     pub const SELECT_ALL: char = '\u{E8B3}';
     pub const OPEN: char = '\u{E8E5}';
     pub const PROPERTIES: char = '\u{E946}';
+    pub const SERVER: char = '\u{E977}';
+    pub const GLOBE: char = '\u{E774}';
+    pub const MAP_DRIVE: char = '\u{E8CE}';
+    pub const DISCONNECT: char = '\u{E8CD}';
+    pub const SIGN_IN: char = '\u{E8D7}';
 }
 
 const fn hex(v: u32) -> Color32 {

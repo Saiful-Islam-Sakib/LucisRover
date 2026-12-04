@@ -177,6 +177,31 @@ Progress notes for each item are appended below as they land.
   search results only gets the first folder's items; Windows Search index path untested (WSearch
   stopped on the dev machine); tabs/breadcrumbs aren't drop targets.
 
+## Network (done; awaiting user's manual test)
+
+All five user-approved items, in `network.rs` (Win32 backend) and `network_ui.rs` (pages/dialogs):
+
+1. **Network page** (`network`, `shell:networkplacesfolder`, sidebar NETWORK → Network): computers
+   found via shell enumeration of `FOLDERID_NetworkFolder` (only `\\NAME` items; streamed as found,
+   a full pass takes ~30 s where discovery is off; auto-rescans 3× 5 s apart), mapped drives, saved
+   locations, "Sharing settings" button.
+2. **`\\server` page**: `NetShareEnum` disk shares as cards; hidden `$` shares need Ctrl+H.
+   Up goes share root → `\\server` → Network. Breadcrumbs: Network › server › share › ….
+3. **Map / Disconnect network drive**: dialog (letter, folder or https URL, reconnect, other
+   credentials) → `WNetAddConnection3W`; disconnect via `WNetCancelConnection2W`, offers force if
+   files are open. Also in This PC / sidebar menus and the command palette.
+4. **Sign-in**: `FsErrorKind::SignInRequired` (errors 86, 1244, 1326, 1327, 1330, 1907); the error
+   page shows "Sign in…" for network paths → Windows' own credential dialog (`CONNECT_PROMPT`).
+   Server pages have "Sign in as someone else".
+5. **Saved network locations** (`session.network_places`): https → WebDAV UNC
+   (`\\host@SSL@port\DavWWWRoot\path`), shown in sidebar + Network page, Edit/Remove menus.
+
+Limitations: **FTP isn't browsable in-app** (not a filesystem) — `ftp://` opens in Explorer.
+Command line accepts pages too (`myproject.exe network`, `myproject.exe \\server`).
+Verified: fmt, clippy, tests (77 passed), release snapshots of the Network page, `\\localhost`,
+Map dialog and Add-location dialog. **Untested** (no LAN/WebDAV here): discovery finding real
+computers, credential prompt, mapping/disconnecting a real share, WebDAV (needs WebClient service).
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

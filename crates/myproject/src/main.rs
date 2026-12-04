@@ -11,6 +11,8 @@ mod fonts;
 mod icons;
 mod jobs;
 mod keyhook;
+mod network;
+mod network_ui;
 mod ops_ui;
 mod palette;
 mod preview;
@@ -75,7 +77,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => PathBuf::from(a),
     });
     let cwd = std::env::current_dir()?;
-    let open = open.map(|p| win::long_path(if p.is_absolute() { p } else { cwd.join(p) }));
+    let open = open.map(|p| {
+        // Pages (`network`, `\\server`, This PC) aren't filesystem paths.
+        let page = p
+            .to_str()
+            .and_then(|s| myproject_core::path::resolve_input(s, Some(&cwd)).ok())
+            .filter(|r| myproject_core::path::is_page(r));
+        match page {
+            Some(r) => r,
+            None => win::long_path(if p.is_absolute() { p } else { cwd.join(p) }),
+        }
+    });
     let home = dirs::home_dir()
         .map(win::long_path)
         .unwrap_or_else(|| PathBuf::from(r"C:\"));

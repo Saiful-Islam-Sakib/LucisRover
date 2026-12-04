@@ -11,6 +11,8 @@ pub enum FsErrorKind {
     NotADirectory,
     DeviceNotReady,
     NetworkUnavailable,
+    /// The network location wants a user name and password.
+    SignInRequired,
     PathTooLong,
     InvalidName,
     UnsupportedFilesystem,
@@ -53,6 +55,7 @@ impl FsError {
             FsErrorKind::NetworkUnavailable => {
                 "The network location can't be reached. Check the connection or share name."
             }
+            FsErrorKind::SignInRequired => "This network location needs a user name and password.",
             FsErrorKind::PathTooLong => {
                 "The path is too long for the target filesystem or application."
             }
@@ -80,6 +83,7 @@ impl FsError {
             FsErrorKind::NotADirectory => "a file is in the way where a folder is needed",
             FsErrorKind::DeviceNotReady => "the drive isn't ready",
             FsErrorKind::NetworkUnavailable => "the network location can't be reached",
+            FsErrorKind::SignInRequired => "the network location needs you to sign in",
             FsErrorKind::PathTooLong => "the path is too long for the target",
             FsErrorKind::InvalidName => "the name isn't valid on the target drive",
             FsErrorKind::UnsupportedFilesystem => "Windows can't write to this filesystem",
@@ -107,6 +111,7 @@ fn classify(err: &io::Error) -> FsErrorKind {
             267 => return FsErrorKind::NotADirectory,
             21 => return FsErrorKind::DeviceNotReady,
             51 | 53 | 64 | 67 | 1222 | 1231 => return FsErrorKind::NetworkUnavailable,
+            86 | 1244 | 1326 | 1327 | 1330 | 1907 => return FsErrorKind::SignInRequired,
             206 => return FsErrorKind::PathTooLong,
             123 | 161 => return FsErrorKind::InvalidName,
             1005 => return FsErrorKind::UnsupportedFilesystem,
@@ -141,6 +146,7 @@ mod tests {
         assert_eq!(k(267), FsErrorKind::NotADirectory);
         assert_eq!(k(1005), FsErrorKind::UnsupportedFilesystem);
         assert_eq!(k(53), FsErrorKind::NetworkUnavailable);
+        assert_eq!(k(1326), FsErrorKind::SignInRequired);
         assert_eq!(k(32), FsErrorKind::InUse);
         assert_eq!(k(112), FsErrorKind::DiskFull);
         assert_eq!(k(183), FsErrorKind::AlreadyExists);

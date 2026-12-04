@@ -11,7 +11,9 @@ use crate::{
     group::{GroupBy, group_of},
     history::History,
     listing::{ListEvent, Lister, RequestId},
-    path::{is_drive_root, is_this_pc, this_pc},
+    path::{
+        is_drive_root, is_network, is_page, is_this_pc, network, server_of, share_server, this_pc,
+    },
     sort::{SortOptions, SortSpec, compare_with},
 };
 
@@ -135,19 +137,27 @@ impl Pane {
     }
 
     pub fn can_go_up(&self) -> bool {
-        self.current()
-            .is_some_and(|c| !is_this_pc(c) && (c.parent().is_some() || is_drive_root(c)))
+        self.current().is_some_and(|c| {
+            !is_this_pc(c)
+                && !is_network(c)
+                && (c.parent().is_some() || is_drive_root(c) || share_server(c).is_some())
+        })
     }
 
-    /// Goes to the parent folder; a drive's root goes up to This PC.
+    /// Goes to the parent folder; a drive's root goes up to This PC, a share's root to its
+    /// computer and a computer to Network.
     pub fn up(&mut self) {
         let Some(cur) = self.current().map(Path::to_path_buf) else {
             return;
         };
-        let parent = cur
-            .parent()
-            .map(Path::to_path_buf)
-            .or_else(|| is_drive_root(&cur).then(this_pc));
+        let parent = if server_of(&cur).is_some() {
+            Some(network())
+        } else {
+            cur.parent()
+                .map(Path::to_path_buf)
+                .or_else(|| is_drive_root(&cur).then(this_pc))
+                .or_else(|| share_server(&cur))
+        };
         if let Some(parent) = parent
             && self.history.navigate(parent.clone())
         {
@@ -178,7 +188,7 @@ impl Pane {
     }
 
     fn load(&mut self, path: PathBuf, keep: bool, select: Option<PathBuf>) {
-        if is_this_pc(&path) {
+        if is_page(&path) {
             // A page drawn by the app, not a folder: nothing to list.
             self.lister.cancel();
             self.request = 0;

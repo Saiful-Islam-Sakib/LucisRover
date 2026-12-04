@@ -19,33 +19,35 @@ use crate::{
     win::DriveKind,
 };
 
-const TILE: Vec2 = Vec2::new(214.0, 54.0);
-const DRIVE: Vec2 = Vec2::new(300.0, 78.0);
-const GAP: f32 = 10.0;
+pub(crate) const TILE: Vec2 = Vec2::new(214.0, 54.0);
+pub(crate) const DRIVE: Vec2 = Vec2::new(300.0, 78.0);
+pub(crate) const GAP: f32 = 10.0;
 
 enum Act {
     Open(PathBuf),
     NewTab(PathBuf),
     OtherSide(PathBuf),
     Eject(char),
+    Disconnect(char),
     Storage,
     Properties(PathBuf),
     ShellMenu(PathBuf),
     Cmd(Cmd),
 }
 
-struct Card {
-    path: PathBuf,
-    glyph: char,
+pub(crate) struct Card {
+    pub path: PathBuf,
+    pub glyph: char,
     /// Ask the shell for the real icon (local drives and the user's folders).
-    shell_icon: bool,
-    title: String,
+    pub shell_icon: bool,
+    pub title: String,
     /// Second line: free space, network target or filesystem.
-    line: Option<String>,
-    used: Option<f32>,
-    tip: String,
-    eject: Option<char>,
-    drive: bool,
+    pub line: Option<String>,
+    pub used: Option<f32>,
+    pub tip: String,
+    pub eject: Option<char>,
+    /// Large card with a second line (drives); otherwise a one-line tile.
+    pub drive: bool,
 }
 
 struct Section {
@@ -188,6 +190,8 @@ impl App {
                 for (label, cmd) in [
                     ("Refresh", Cmd::Refresh),
                     ("Storage and drives…", Cmd::OpenStorage),
+                    ("Map network drive…", Cmd::MapNetworkDrive),
+                    ("Disconnect network drive…", Cmd::DisconnectNetworkDrive),
                 ] {
                     if ui.button(label).clicked() {
                         act = Some(Act::Cmd(cmd));
@@ -255,6 +259,7 @@ impl App {
                 self.navigate(1 - s, p);
             }
             Some(Act::Eject(letter)) => self.eject_drive(letter),
+            Some(Act::Disconnect(letter)) => self.disconnect_drive(letter, false),
             Some(Act::Storage) => self.open_storage(),
             Some(Act::Properties(p)) => self.shell.send(Request::Verb {
                 target: Target::Items(vec![p]),
@@ -286,6 +291,70 @@ fn paint_card(
     t: &Theme,
     act: &mut Option<Act>,
 ) {
+    let resp = draw_card(ui, card, size, icon, t);
+    if resp.middle_clicked() {
+        *act = Some(Act::NewTab(card.path.clone()));
+    } else if resp.clicked() {
+        *act = Some(Act::Open(card.path.clone()));
+    } else if resp.secondary_clicked() && crate::keyhook::shift_held() {
+        *act = Some(Act::ShellMenu(card.path.clone()));
+        return;
+    }
+    resp.context_menu(|ui| {
+        ui.set_min_width(200.0);
+        let p = &card.path;
+        if ui.button("Open").clicked() {
+            *act = Some(Act::Open(p.clone()));
+        }
+        if ui.button("Open in new tab").clicked() {
+            *act = Some(Act::NewTab(p.clone()));
+        }
+        if ui.button("Open in other pane").clicked() {
+            *act = Some(Act::OtherSide(p.clone()));
+        }
+        if card.drive {
+            ui.separator();
+            if let Some(letter) = card.eject
+                && ui.button("Eject").clicked()
+            {
+                *act = Some(Act::Eject(letter));
+            }
+            if card.glyph == glyph::NETWORK
+                && let Some(letter) = drive_letter(p)
+                && ui.button("Disconnect").clicked()
+            {
+                *act = Some(Act::Disconnect(letter));
+            }
+            if ui.button("Storage and drives…").clicked() {
+                *act = Some(Act::Storage);
+            }
+        }
+        ui.separator();
+        if ui.button("Properties").clicked() {
+            *act = Some(Act::Properties(p.clone()));
+        }
+        if ui.button("Show more options").clicked() {
+            *act = Some(Act::ShellMenu(p.clone()));
+        }
+    });
+}
+
+/// `Z` for `Z:\`.
+pub(crate) fn drive_letter(p: &Path) -> Option<char> {
+    let s = p.to_str()?;
+    let b = s.as_bytes();
+    (b.len() <= 3 && b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic())
+        .then(|| (b[0] as char).to_ascii_uppercase())
+}
+
+/// Paints a card and returns its response (with the tooltip attached).
+pub(crate) fn draw_card(
+    ui: &mut Ui,
+    card: &Card,
+    size: Vec2,
+    icon: Option<TextureId>,
+    t: &Theme,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let fill = if resp.is_pointer_button_down_on() {
         t.pressed
@@ -361,53 +430,9 @@ fn paint_card(
         );
     }
 
-    let resp = if card.tip.is_empty() {
+    if card.tip.is_empty() {
         resp
     } else {
         resp.on_hover_text(&card.tip)
-    };
-    if resp.middle_clicked() {
-        *act = Some(Act::NewTab(card.path.clone()));
-    } else if resp.clicked() {
-        *act = Some(Act::Open(card.path.clone()));
-    } else if resp.secondary_clicked() && crate::keyhook::shift_held() {
-        *act = Some(Act::ShellMenu(card.path.clone()));
-        return;
     }
-    resp.context_menu(|ui| {
-        ui.set_min_width(200.0);
-        let p = &card.path;
-        if ui.button("Open").clicked() {
-            *act = Some(Act::Open(p.clone()));
-        }
-        if ui.button("Open in new tab").clicked() {
-            *act = Some(Act::NewTab(p.clone()));
-        }
-        if ui.button("Open in other pane").clicked() {
-            *act = Some(Act::OtherSide(p.clone()));
-        }
-        if card.drive {
-            ui.separator();
-            if let Some(letter) = card.eject
-                && ui.button("Eject").clicked()
-            {
-                *act = Some(Act::Eject(letter));
-            }
-            if ui.button("Storage and drives…").clicked() {
-                *act = Some(Act::Storage);
-            }
-        }
-        ui.separator();
-        if ui.button("Properties").clicked() {
-            *act = Some(Act::Properties(p.clone()));
-        }
-        if ui.button("Show more options").clicked() {
-            *act = Some(Act::ShellMenu(p.clone()));
-        }
-    });
-}
-
-/// Whether `p` is the This PC page.
-pub(crate) fn is_page(p: Option<&Path>) -> bool {
-    p.is_some_and(myproject_core::path::is_this_pc)
 }

@@ -12,6 +12,122 @@ pub fn is_this_pc(path: &Path) -> bool {
     path.as_os_str() == THIS_PC
 }
 
+/// Explorer's shell name for Network; the address of the app's network page.
+pub const NETWORK: &str = "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}";
+
+pub fn network() -> PathBuf {
+    PathBuf::from(NETWORK)
+}
+
+pub fn is_network(path: &Path) -> bool {
+    path.as_os_str() == NETWORK
+}
+
+/// The computer name when `path` is a bare `\\server` (the page listing its shares).
+pub fn server_of(path: &Path) -> Option<&str> {
+    let s = path.to_str()?;
+    let name = s.strip_prefix(r"\\")?.trim_end_matches('\\');
+    (!name.is_empty() && !name.contains(['\\', '/', '?']) && name != ".").then_some(name)
+}
+
+/// `\\server` for a computer name.
+pub fn server_path(name: &str) -> PathBuf {
+    PathBuf::from(format!(r"\\{name}"))
+}
+
+/// Pages the app draws itself instead of listing a folder: This PC, Network and `\\server`.
+pub fn is_page(path: &Path) -> bool {
+    is_this_pc(path) || is_network(path) || server_of(path).is_some()
+}
+
+/// The `\\server` above a share root (`\\server\share` or `\\?\UNC\server\share`).
+pub fn share_server(path: &Path) -> Option<PathBuf> {
+    let mut c = path.components();
+    let Some(Component::Prefix(p)) = c.next() else {
+        return None;
+    };
+    let server = match p.kind() {
+        Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => server,
+        _ => return None,
+    };
+    if c.any(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    server
+        .to_str()
+        .filter(|s| is_lan_server(s))
+        .map(server_path)
+}
+
+/// Whether a UNC server name is a real computer whose shares can be listed (not WSL or WebDAV).
+pub fn is_lan_server(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    !(lower == "wsl$" || lower == "wsl.localhost" || lower.contains('@') || lower == "?")
+}
+
+/// An `ftp://` address, which Windows can only open in Explorer (it isn't a filesystem path).
+pub fn is_ftp(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|s| s.len() > 6 && s[..6].eq_ignore_ascii_case("ftp://"))
+}
+
+/// Turns a web address into the WebDAV path Windows can open as a folder:
+/// `https://host:444/a/b` → `\\host@SSL@444\DavWWWRoot\a\b`. `None` if it isn't http(s).
+pub fn webdav_unc(url: &str) -> Option<PathBuf> {
+    let url = url.trim();
+    let lower = url.to_ascii_lowercase();
+    let (ssl, rest) = if lower.starts_with("https://") {
+        (true, &url[8..])
+    } else if lower.starts_with("http://") {
+        (false, &url[7..])
+    } else {
+        return None;
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h, Some(p)),
+        _ => (authority, None),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let mut out = format!(r"\\{host}");
+    if ssl {
+        out.push_str("@SSL");
+    }
+    if let Some(port) = port.filter(|p| !matches!((*p, ssl), ("443", true) | ("80", false))) {
+        out.push('@');
+        out.push_str(port);
+    }
+    out.push_str(r"\DavWWWRoot");
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        out.push('\\');
+        out.push_str(&percent_decode(part));
+    }
+    Some(PathBuf::from(out))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_owned())
+}
+
 /// `C:\` or `\\?\C:\` — a drive's root, whose parent is This PC.
 pub fn is_drive_root(path: &Path) -> bool {
     let mut c = path.components();
@@ -53,6 +169,27 @@ pub fn resolve_input_with(
     .any(|n| s.eq_ignore_ascii_case(n))
     {
         return Ok(this_pc());
+    }
+    if [
+        "network",
+        "shell:networkplacesfolder",
+        "shell:::{f02c1a0d-be21-4350-88b0-7367fc96ef3c}",
+        NETWORK,
+    ]
+    .iter()
+    .any(|n| s.eq_ignore_ascii_case(n))
+    {
+        return Ok(network());
+    }
+    if let Some(dav) = webdav_unc(s) {
+        return Ok(dav);
+    }
+    if is_ftp(Path::new(s)) {
+        return Ok(PathBuf::from(s));
+    }
+    let bare = s.replace('/', "\\");
+    if let Some(name) = server_of(Path::new(&bare)) {
+        return Ok(server_path(name));
     }
     let mut s = expand_env(s, &env);
     if s == "~" || s.starts_with("~/") || s.starts_with("~\\") {
@@ -137,6 +274,9 @@ pub fn display_path(path: &Path) -> String {
     if is_this_pc(path) {
         return "This PC".into();
     }
+    if is_network(path) {
+        return "Network".into();
+    }
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -157,12 +297,33 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     if is_this_pc(path) {
         return out;
     }
+    if is_network(path) {
+        return vec![("Network".to_owned(), network())];
+    }
+    if let Some(name) = server_of(path) {
+        return vec![
+            ("Network".to_owned(), network()),
+            (name.to_owned(), server_path(name)),
+        ];
+    }
     let mut acc = PathBuf::new();
     let mut pending_prefix: Option<String> = None;
     for c in path.components() {
         acc.push(c.as_os_str());
         match c {
-            Component::Prefix(p) => pending_prefix = Some(display_path(Path::new(p.as_os_str()))),
+            Component::Prefix(p) => {
+                pending_prefix = Some(match p.kind() {
+                    Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share)
+                        if server.to_str().is_some_and(is_lan_server) =>
+                    {
+                        let server = server.to_string_lossy();
+                        out.push(("Network".to_owned(), network()));
+                        out.push((server.clone().into_owned(), server_path(&server)));
+                        share.to_string_lossy().into_owned()
+                    }
+                    _ => display_path(Path::new(p.as_os_str())),
+                })
+            }
             Component::RootDir => {
                 let label = pending_prefix.take().unwrap_or_else(|| "\\".into());
                 out.push((label, acc.clone()));
@@ -234,10 +395,40 @@ mod tests {
         assert!(!is_drive_root(Path::new(r"\\srv\share\")));
         assert_eq!(display_path(&this_pc()), "This PC");
         assert_eq!(breadcrumbs(&this_pc()).len(), 1);
+        let labels: Vec<_> = breadcrumbs(Path::new(r"\\srv\share\a"))
+            .into_iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(labels, ["Network", "srv", "share", "a"]);
+    }
+
+    #[test]
+    fn network_addresses() {
+        assert_eq!(r("network"), NETWORK);
+        assert_eq!(r(r"\\NAS"), r"\\NAS");
+        assert_eq!(r("//nas/"), r"\\nas");
+        assert_eq!(r(r"\\nas\media"), r"\\nas\media\");
         assert_eq!(
-            breadcrumbs(Path::new(r"\\srv\share\a"))[0].0,
-            r"\\srv\share"
+            r("https://dav.example.com/remote.php/my%20files"),
+            r"\\dav.example.com@SSL\DavWWWRoot\remote.php\my files"
         );
+        assert_eq!(r("http://box:8080/"), r"\\box@8080\DavWWWRoot");
+        assert_eq!(
+            r("ftp://files.example.com/pub"),
+            "ftp://files.example.com/pub"
+        );
+        assert!(is_page(Path::new(r"\\nas")) && is_page(&network()));
+        assert!(!is_page(Path::new(r"\\nas\media")));
+        assert_eq!(
+            share_server(Path::new(r"\\nas\media\")),
+            Some(server_path("nas"))
+        );
+        assert_eq!(share_server(Path::new(r"\\nas\media\x")), None);
+        assert_eq!(share_server(Path::new(r"\\wsl.localhost\Ubuntu")), None);
+        let crumbs = breadcrumbs(Path::new(r"\\nas"));
+        assert_eq!(crumbs[0].1, network());
+        assert_eq!(crumbs[1].0, "nas");
+        assert_eq!(display_path(&network()), "Network");
     }
 
     #[test]

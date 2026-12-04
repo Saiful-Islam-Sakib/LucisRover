@@ -66,6 +66,7 @@ pub(crate) enum Msg {
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Icon(crate::icons::Key, Option<egui::ColorImage>),
     Shell(crate::shellmenu::Reply),
+    Network(crate::network_ui::NetMsg),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -90,6 +91,7 @@ impl Tab {
     pub fn title(&self) -> String {
         match self.path() {
             Some(p) if myproject_core::path::is_this_pc(p) => "This PC".into(),
+            Some(p) if myproject_core::path::is_network(p) => "Network".into(),
             Some(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -127,6 +129,8 @@ pub struct App {
     pub(crate) active: usize,
     pub(crate) places: Option<Places>,
     pub(crate) favorites: Vec<PathBuf>,
+    pub(crate) network_places: Vec<session::NetPlace>,
+    pub(crate) network: crate::network_ui::NetworkState,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
@@ -215,6 +219,8 @@ impl App {
             },
             places: None,
             favorites: saved.favorites.clone(),
+            network_places: saved.network_places.clone(),
+            network: Default::default(),
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
             drag: None,
@@ -403,10 +409,11 @@ impl App {
         &mut self.sides[side].tabs.active_mut().pane
     }
 
-    /// The active tab's folder; `None` on the This PC page, which has no folder to act in.
+    /// The active tab's folder; `None` on This PC, Network and computer pages, which have no
+    /// folder to act in.
     pub(crate) fn current(&self, side: usize) -> Option<PathBuf> {
         self.location(side)
-            .filter(|p| !myproject_core::path::is_this_pc(p))
+            .filter(|p| !myproject_core::path::is_page(p))
     }
 
     /// The active tab's address, including the This PC page.
@@ -426,11 +433,17 @@ impl App {
 
     pub(crate) fn navigate(&mut self, side: usize, path: PathBuf) {
         self.sides[side].address = None;
+        if self.open_outside(&path) {
+            return;
+        }
         self.pane_mut(side).navigate(path);
     }
 
     /// Opens `path` in a new tab next to the active one.
     pub(crate) fn open_tab(&mut self, side: usize, path: PathBuf, activate: bool) {
+        if self.open_outside(&path) {
+            return;
+        }
         let tab = self.make_tab(path, false);
         self.sides[side].tabs.insert_after_active(tab, activate);
     }
@@ -595,6 +608,8 @@ impl App {
             Cmd::Refresh => {
                 if let Some(dir) = self.current(s) {
                     self.icons.forget_files(&dir);
+                } else if let Some(p) = self.location(s) {
+                    self.refresh_page(&p);
                 } else {
                     self.load_places();
                 }
@@ -681,6 +696,10 @@ impl App {
             Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
             Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
             Cmd::OpenStorage => self.open_storage(),
+            Cmd::GoNetwork => self.navigate(s, myproject_core::path::network()),
+            Cmd::MapNetworkDrive => self.open_map_dialog(None),
+            Cmd::DisconnectNetworkDrive => self.network.disconnect_open = true,
+            Cmd::AddNetworkLocation => self.open_place_dialog(None),
             Cmd::Search => self.open_search(),
             Cmd::QuickLook => self.open_quick_look(),
             Cmd::OpenWith => self.open_with_selected(s),
@@ -867,6 +886,7 @@ impl App {
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
                 Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
                 Msg::Icon(key, image) => self.icons.loaded(&self.ctx, key, image),
+                Msg::Network(m) => self.network_msg(m),
             }
         }
     }
@@ -888,7 +908,7 @@ impl App {
                 let cur = tab
                     .pane
                     .current()
-                    .filter(|p| !myproject_core::path::is_this_pc(p));
+                    .filter(|p| !myproject_core::path::is_page(p));
                 if remember && cur.is_some() && cur != tab.view_for.as_deref() {
                     let cur = cur.map(Path::to_path_buf);
                     let saved = cur
@@ -908,7 +928,7 @@ impl App {
                     let folder = tab
                         .pane
                         .current()
-                        .filter(|p| !myproject_core::path::is_this_pc(p));
+                        .filter(|p| !myproject_core::path::is_page(p));
                     tab.watch.follow(folder, &ctx);
                 }
                 // Hidden tabs keep the change flag and refresh once they're shown again.
@@ -921,7 +941,7 @@ impl App {
                 let cur = tab
                     .pane
                     .current()
-                    .filter(|p| !myproject_core::path::is_this_pc(p));
+                    .filter(|p| !myproject_core::path::is_page(p));
                 if cur.is_some() && cur != tab.seen.as_deref() {
                     let cur = cur.map(Path::to_path_buf);
                     if matches!(tab.pane.state(), LoadState::Ready { .. })
@@ -1118,6 +1138,7 @@ impl App {
             visits: self.visits.clone(),
             show_hidden: self.settings.show_hidden,
             folder_views: self.folder_views.clone(),
+            network_places: self.network_places.clone(),
         }
     }
 
@@ -1207,7 +1228,7 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         self.watch_devices(&ctx);
         self.pump_queue();
-        if self.ops.modal_open() {
+        if self.ops.modal_open() || self.network.modal_open() {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {
             self.palette_keys(&ctx);
@@ -1267,6 +1288,7 @@ impl eframe::App for App {
             });
         self.settings_window(&ctx);
         self.storage_window(&ctx);
+        self.network_dialogs(&ctx);
         self.search_window(&ctx);
         self.preview_window(&ctx);
         self.archive_window(&ctx);

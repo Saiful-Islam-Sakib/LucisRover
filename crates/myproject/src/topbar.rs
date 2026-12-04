@@ -106,8 +106,8 @@ impl App {
             let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
             if loading {
                 theme::paint_glyph(ui, icon_c, glyph::REFRESH, 13.0, t.muted);
-            } else if crate::thispc::is_page(tab.pane.current()) {
-                theme::paint_glyph(ui, icon_c, glyph::PC, 15.0, t.accent);
+            } else if let Some(g) = tab.path().and_then(crate::network_ui::page_glyph) {
+                theme::paint_glyph(ui, icon_c, g, 15.0, t.accent);
             } else {
                 theme::paint_glyph(ui, icon_c, glyph::FOLDER_FILL, 15.0, t.folder);
             }
@@ -385,6 +385,8 @@ impl App {
             Pos2::new(rect.left() + 18.0, rect.center().y),
             match cur.as_deref() {
                 Some(p) if myproject_core::path::is_this_pc(p) => glyph::PC,
+                Some(p) if myproject_core::path::is_network(p) => glyph::NETWORK,
+                Some(p) if myproject_core::path::server_of(p).is_some() => glyph::SERVER,
                 Some(p) if p.parent().is_none() => glyph::DRIVE,
                 _ => glyph::FOLDER,
             },

@@ -61,6 +61,10 @@ pub enum Cmd {
     FolderProperties,
     ShellMenu,
     FolderShellMenu,
+    GoNetwork,
+    MapNetworkDrive,
+    DisconnectNetworkDrive,
+    AddNetworkLocation,
 }
 
 pub struct CmdInfo {
@@ -318,6 +322,15 @@ pub const COMMANDS: &[CmdInfo] = &[
         &[],
         false,
     ),
+    c(Cmd::GoNetwork, "Go to Network", &[], true),
+    c(Cmd::MapNetworkDrive, "Map network drive…", &[], true),
+    c(
+        Cmd::DisconnectNetworkDrive,
+        "Disconnect network drive…",
+        &[],
+        true,
+    ),
+    c(Cmd::AddNetworkLocation, "Add network location…", &[], true),
 ];
 
 pub fn info(cmd: Cmd) -> &'static CmdInfo {

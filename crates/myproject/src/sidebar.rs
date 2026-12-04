@@ -36,6 +36,9 @@ enum PlaceAction {
     ClearFrequent,
     Rescan,
     Settings,
+    Run(Cmd),
+    EditPlace(usize),
+    RemovePlace(usize),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -67,7 +70,8 @@ fn place_item(
 ) -> Response {
     let resp = theme::side_item(ui, g, label, selected, badge);
     if egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
-        && !myproject_core::path::is_this_pc(path)
+        && !myproject_core::path::is_page(path)
+        && !myproject_core::path::is_ftp(path)
     {
         let mut hover = None;
         crate::dragdrop::target(ui, resp.rect, path, &mut hover);
@@ -358,6 +362,53 @@ impl App {
                         }
                     }
                 }
+                if theme::side_heading(ui, "NETWORK") {
+                    let net = myproject_core::path::network();
+                    place_item(
+                        ui,
+                        glyph::NETWORK,
+                        "Network",
+                        is_cur(&net),
+                        None,
+                        &net,
+                        &mut action,
+                        |ui, a| {
+                            if ui.button("Map network drive…").clicked() {
+                                *a = Some(PlaceAction::Run(Cmd::MapNetworkDrive));
+                            }
+                            if ui.button("Disconnect network drive…").clicked() {
+                                *a = Some(PlaceAction::Run(Cmd::DisconnectNetworkDrive));
+                            }
+                            if ui.button("Add network location…").clicked() {
+                                *a = Some(PlaceAction::Run(Cmd::AddNetworkLocation));
+                            }
+                        },
+                    )
+                    .on_hover_text("Computers on your network, mapped drives and saved locations");
+                    for (i, place) in self.network_places.iter().enumerate() {
+                        let Some(p) = crate::network_ui::place_path(place) else {
+                            continue;
+                        };
+                        place_item(
+                            ui,
+                            crate::network_ui::place_glyph(place),
+                            &place.name,
+                            is_cur(&p),
+                            None,
+                            &p,
+                            &mut action,
+                            |ui, a| {
+                                if ui.button("Edit…").clicked() {
+                                    *a = Some(PlaceAction::EditPlace(i));
+                                }
+                                if ui.button("Remove").clicked() {
+                                    *a = Some(PlaceAction::RemovePlace(i));
+                                }
+                            },
+                        )
+                        .on_hover_text(&place.address);
+                    }
+                }
                 if !places.wsl.is_empty() && theme::side_heading(ui, "LINUX (WSL)") {
                     for p in &places.wsl {
                         place_item(
@@ -434,6 +485,9 @@ impl App {
                 self.load_places();
             }
             Some(PlaceAction::Settings) => self.run(Cmd::OpenSettings),
+            Some(PlaceAction::Run(c)) => self.run(c),
+            Some(PlaceAction::EditPlace(i)) => self.open_place_dialog(Some(i)),
+            Some(PlaceAction::RemovePlace(i)) => self.remove_place(i),
             None => {}
         }
     }
