@@ -1354,6 +1354,16 @@ impl eframe::App for App {
                 .frame(Frame::new().fill(t.chrome_bg).inner_margin(10))
                 .show(ui, |ui| self.transfers_panel(ui));
         }
+        if self.search.open {
+            Panel::right("search-drawer")
+                .resizable(true)
+                .default_size(crate::search_ui::DRAWER_W)
+                .min_size(340.0)
+                .max_size(620.0)
+                .show_separator_line(false)
+                .frame(Frame::new().fill(t.chrome_bg))
+                .show(ui, |ui| self.search_drawer(ui));
+        }
         CentralPanel::default()
             .frame(Frame::new().fill(t.surface_bg))
             .show(ui, |ui| {
@@ -1371,7 +1381,6 @@ impl eframe::App for App {
         self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);
-        self.search_window(&ctx);
         self.preview_window(&ctx);
         self.archive_window(&ctx);
         self.palette_window(&ctx);

@@ -302,6 +302,29 @@ all subfolders, results in the main file list" using the index engine (no separa
 8. **Snapshot harness**: steps `click:x,y`, `rclick:x,y`, `move:x,y` (logical points; the image is
    1.5×), injected in `raw_input_hook`. `|` separates steps, so it can't be typed with `text:`.
 
+## UI v5 — search drawer + filters, acrylic default (done)
+
+User request: "the filter modal is not good enough… whole design should follow modern glassy UI".
+User answers: layout = **drawer** (right side, stays open while browsing); filters = **File type,
+Date modified, Size, Case-sensitive / whole word**; glass = **acrylic** (stronger).
+
+1. `search_ui.rs` rewritten. `App::search_drawer(ui)` is drawn in `Panel::right("search-drawer")`
+   (resizable 340–620, default `DRAWER_W` 392) before the `CentralPanel` while `search.open`; the old
+   floating `search_window` is gone. Ctrl+Shift+F / the filter icon toggles it.
+   Layout: header badge + "Search in files", Look in (+ "use current folder"), File name,
+   Containing text with Match case / Whole word / Regex chips, a collapsible **Filters** section
+   (summary of active filters on the right; auto-collapses when a search starts) with File type,
+   Date modified (presets + custom YYYY-MM-DD), Size (presets + custom "10 MB"), Include hidden;
+   footer Saved ▾ / Reset / Search|Stop; virtualized result list (Open, Open containing folder, Copy
+   path). Enter in any field searches. Saved searches store the whole `Form` (old JSON still loads).
+2. Backend: `search::FileKind`, `SearchOptions`, `SearchRequest::new(options)`, `accepts(...)`
+   (size filters skip folders; lower bound inclusive, upper exclusive). Whole word = `\b(?:..)\b`.
+   Windows Search (`winsearch::build_sql`) gets `System.Kind`/`FileExtension`, `System.Size`,
+   `System.DateModified` (UTC) clauses; Match case/regex bypass the index.
+3. `Backdrop` now defaults to **Acrylic** (Win11 22H2+; older systems fall back silently).
+   Note: `MYPROJECT_SNAPSHOT` can't capture the DWM backdrop, so translucent areas look grey in
+   snapshots; a real screen capture looks right.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

@@ -87,10 +87,10 @@ pub enum FolderTint {
 /// Windows 11 material behind the window frame (tab bar and sidebar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Backdrop {
-    #[default]
     None,
     Mica,
     MicaAlt,
+    #[default]
     Acrylic,
 }
 
@@ -293,7 +293,7 @@ impl Default for Settings {
             folder_tint: FolderTint::Classic,
             opacity: 100,
             gloss: 60,
-            backdrop: Backdrop::None,
+            backdrop: Backdrop::Acrylic,
             ui_scale: 100,
             font: UiFont::SegoeUi,
             icon_set: IconSet::Classic,

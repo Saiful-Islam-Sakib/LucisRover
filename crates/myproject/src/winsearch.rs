@@ -166,6 +166,34 @@ pub(crate) fn build_sql(request: &SearchRequest) -> String {
             like_pattern(&request.name_pattern)
         ));
     }
+    match request.kind {
+        crate::search::FileKind::Any => {}
+        crate::search::FileKind::Folders => sql.push_str(" AND System.Kind = 'folder'"),
+        k => {
+            let list: Vec<String> = k.extensions().iter().map(|e| format!("'.{e}'")).collect();
+            sql.push_str(&format!(
+                " AND System.FileExtension IN ({})",
+                list.join(",")
+            ));
+        }
+    }
+    if let Some(lo) = request.size.0 {
+        sql.push_str(&format!(" AND System.Size >= {lo}"));
+    }
+    if let Some(hi) = request.size.1 {
+        sql.push_str(&format!(" AND System.Size < {hi}"));
+    }
+    let when = |t: std::time::SystemTime| {
+        chrono::DateTime::<chrono::Utc>::from(t)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string()
+    };
+    if let Some(lo) = request.modified.0 {
+        sql.push_str(&format!(" AND System.DateModified >= '{}'", when(lo)));
+    }
+    if let Some(hi) = request.modified.1 {
+        sql.push_str(&format!(" AND System.DateModified < '{}'", when(hi)));
+    }
     let content = request.content_pattern.trim();
     if !content.is_empty() {
         let phrase = content.replace('"', "");
@@ -319,11 +347,20 @@ fn query(
                 if !filter::matches(&name, &request.name_pattern) {
                     continue;
                 }
+                let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
+                let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+                let modified = if request.modified == (None, None) {
+                    None
+                } else {
+                    std::fs::metadata(&path).and_then(|m| m.modified()).ok()
+                };
+                if !request.accepts(is_dir, ext, size, modified) {
+                    continue;
+                }
                 if report.results.len() == MAX_RESULTS {
                     report.truncated = true;
                     break;
                 }
-                let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
                 report.results.push(SearchResult {
                     path,
                     is_dir,
@@ -349,16 +386,41 @@ fn query(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::SearchOptions;
 
     fn request(name: &str, content: &str) -> SearchRequest {
-        SearchRequest::new(
-            r"C:\Users\it's".into(),
-            name.into(),
-            content.into(),
-            false,
-            false,
-        )
+        SearchRequest::new(SearchOptions {
+            root: r"C:\Users\it's".into(),
+            name_pattern: name.into(),
+            content_pattern: content.into(),
+            ..Default::default()
+        })
         .unwrap()
+    }
+
+    #[test]
+    fn adds_type_size_and_date_filters() {
+        let req = SearchRequest::new(SearchOptions {
+            root: r"C:\x".into(),
+            kind: crate::search::FileKind::Archives,
+            size: (Some(1024), Some(2048)),
+            modified: (Some(std::time::SystemTime::UNIX_EPOCH), None),
+            ..Default::default()
+        })
+        .unwrap();
+        let sql = build_sql(&req);
+        assert!(
+            sql.contains("System.FileExtension IN ('.zip','.7z'"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("System.Size >= 1024 AND System.Size < 2048"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("System.DateModified >= '1970-01-01 00:00:00'"),
+            "{sql}"
+        );
     }
 
     #[test]
@@ -384,7 +446,12 @@ mod tests {
         if !service_running() || !is_indexed(&home) {
             return;
         }
-        let req = SearchRequest::new(home, "*".into(), String::new(), false, false).unwrap();
+        let req = SearchRequest::new(SearchOptions {
+            root: home,
+            name_pattern: "*".into(),
+            ..Default::default()
+        })
+        .unwrap();
         let report = run(&req, &AtomicBool::new(false)).unwrap();
         assert!(!report.results.is_empty());
     }

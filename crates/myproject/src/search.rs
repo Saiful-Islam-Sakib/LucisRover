@@ -5,6 +5,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
+    time::SystemTime,
 };
 
 use myproject_core::{entry::Entry, filter};
@@ -14,13 +15,117 @@ const MAX_RESULTS: usize = 1_000;
 const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_REPORTED_ERRORS: usize = 12;
 
+/// A group of file types for the File type filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) enum FileKind {
+    #[default]
+    Any,
+    Folders,
+    Documents,
+    Images,
+    Videos,
+    Audio,
+    Code,
+    Archives,
+    Programs,
+}
+
+impl FileKind {
+    pub const ALL: [FileKind; 9] = [
+        FileKind::Any,
+        FileKind::Folders,
+        FileKind::Documents,
+        FileKind::Images,
+        FileKind::Videos,
+        FileKind::Audio,
+        FileKind::Code,
+        FileKind::Archives,
+        FileKind::Programs,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FileKind::Any => "Any",
+            FileKind::Folders => "Folders",
+            FileKind::Documents => "Documents",
+            FileKind::Images => "Images",
+            FileKind::Videos => "Videos",
+            FileKind::Audio => "Audio",
+            FileKind::Code => "Code",
+            FileKind::Archives => "Archives",
+            FileKind::Programs => "Programs",
+        }
+    }
+
+    /// Lowercase extensions (without the dot); empty for Any and Folders.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            FileKind::Any | FileKind::Folders => &[],
+            FileKind::Documents => &[
+                "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv",
+                "ppt", "pptx", "odp", "epub", "one", "xps",
+            ],
+            FileKind::Images => &[
+                "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "heic", "heif", "tif",
+                "tiff", "avif", "raw", "cr2", "nef", "dng", "psd",
+            ],
+            FileKind::Videos => &[
+                "mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v", "mpg", "mpeg", "flv", "3gp",
+            ],
+            FileKind::Audio => &[
+                "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "aiff", "mid",
+            ],
+            FileKind::Code => &[
+                "rs", "c", "h", "cpp", "hpp", "cs", "js", "mjs", "ts", "tsx", "jsx", "py", "go",
+                "java", "kt", "swift", "rb", "php", "lua", "json", "toml", "yaml", "yml", "xml",
+                "html", "css", "scss", "sh", "ps1", "bat", "cmd", "sql", "ini", "cfg",
+            ],
+            FileKind::Archives => &[
+                "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2", "zst", "cab", "iso", "img",
+            ],
+            FileKind::Programs => &["exe", "msi", "msix", "appx", "msixbundle", "appxbundle"],
+        }
+    }
+
+    fn accepts(self, is_dir: bool, ext: &str) -> bool {
+        match self {
+            FileKind::Any => true,
+            FileKind::Folders => is_dir,
+            k => !is_dir && k.extensions().iter().any(|e| e.eq_ignore_ascii_case(ext)),
+        }
+    }
+}
+
+/// Everything the search form asks for.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SearchOptions {
+    pub root: PathBuf,
+    pub name_pattern: String,
+    pub content_pattern: String,
+    pub regex: bool,
+    pub match_case: bool,
+    pub whole_word: bool,
+    pub include_hidden: bool,
+    pub kind: FileKind,
+    /// Modified at or after / before.
+    pub modified: (Option<SystemTime>, Option<SystemTime>),
+    /// Size at least / below, in bytes (files only).
+    pub size: (Option<u64>, Option<u64>),
+}
+
 #[derive(Clone)]
 pub(crate) struct SearchRequest {
     pub root: PathBuf,
     pub name_pattern: String,
     pub content_pattern: String,
     pub include_hidden: bool,
+    pub kind: FileKind,
+    pub modified: (Option<SystemTime>, Option<SystemTime>),
+    pub size: (Option<u64>, Option<u64>),
+    /// The content test, when plain case-insensitive substring matching isn't enough.
     content_regex: Option<Regex>,
+    /// The Windows Search index can answer this (it can't do regex or case-sensitive matches).
+    index_ok: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -46,37 +151,84 @@ pub(crate) struct SearchReport {
 }
 
 impl SearchRequest {
-    pub fn new(
-        root: PathBuf,
-        name_pattern: String,
-        content_pattern: String,
-        use_regex: bool,
-        include_hidden: bool,
-    ) -> Result<Self, String> {
-        if name_pattern.trim().is_empty() && content_pattern.trim().is_empty() {
-            return Err("Enter a name pattern or content to search for.".into());
+    pub fn new(o: SearchOptions) -> Result<Self, String> {
+        let filtered =
+            o.kind != FileKind::Any || o.modified != (None, None) || o.size != (None, None);
+        if o.name_pattern.trim().is_empty() && o.content_pattern.trim().is_empty() && !filtered {
+            return Err("Enter a name, some text, or choose a filter.".into());
         }
-        if root.as_os_str().is_empty() {
+        if o.root.as_os_str().is_empty() {
             return Err("Choose a folder to search.".into());
         }
-        let content_regex = if use_regex && !content_pattern.is_empty() {
+        if matches!(o.modified, (Some(a), Some(b)) if a >= b)
+            || matches!(o.size, (Some(a), Some(b)) if a >= b)
+        {
+            return Err("The \"from\" value must be below the \"to\" value.".into());
+        }
+        let content = o.content_pattern.trim();
+        let content_regex = if !content.is_empty() && (o.regex || o.match_case || o.whole_word) {
+            let body = if o.regex {
+                content.to_owned()
+            } else {
+                regex::escape(content)
+            };
+            let body = if o.whole_word {
+                format!(r"\b(?:{body})\b")
+            } else {
+                body
+            };
             Some(
-                regex::RegexBuilder::new(&content_pattern)
-                    .case_insensitive(true)
+                regex::RegexBuilder::new(&body)
+                    .case_insensitive(!o.match_case)
                     .dot_matches_new_line(true)
                     .build()
-                    .map_err(|error| format!("Invalid content regular expression: {error}"))?,
+                    .map_err(|error| format!("Invalid regular expression: {error}"))?,
             )
         } else {
             None
         };
         Ok(Self {
-            root,
-            name_pattern: name_pattern.trim().to_lowercase(),
-            content_pattern,
-            include_hidden,
+            root: o.root,
+            name_pattern: o.name_pattern.trim().to_lowercase(),
+            content_pattern: content.to_owned(),
+            include_hidden: o.include_hidden,
+            kind: o.kind,
+            modified: o.modified,
+            size: o.size,
             content_regex,
+            index_ok: !o.regex && !o.match_case,
         })
+    }
+
+    /// Type, date and size filters.
+    pub(crate) fn accepts(
+        &self,
+        is_dir: bool,
+        ext: &str,
+        size: Option<u64>,
+        modified: Option<SystemTime>,
+    ) -> bool {
+        if !self.kind.accepts(is_dir, ext) {
+            return false;
+        }
+        if self.size != (None, None) {
+            let Some(s) = size.filter(|_| !is_dir) else {
+                return false;
+            };
+            if self.size.0.is_some_and(|lo| s < lo) || self.size.1.is_some_and(|hi| s >= hi) {
+                return false;
+            }
+        }
+        if self.modified != (None, None) {
+            let Some(m) = modified else {
+                return false;
+            };
+            if self.modified.0.is_some_and(|lo| m < lo) || self.modified.1.is_some_and(|hi| m >= hi)
+            {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -87,7 +239,7 @@ pub(crate) fn run_best(
     use_index: bool,
     cancel: &AtomicBool,
 ) -> SearchReport {
-    if !use_index || request.content_regex.is_some() {
+    if !use_index || !request.index_ok {
         return run(request, cancel);
     }
     if !crate::winsearch::service_running() {
@@ -165,6 +317,9 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
             if !request.name_pattern.is_empty()
                 && !filter::matches(&item.sort_name, &request.name_pattern)
             {
+                continue;
+            }
+            if !request.accepts(item.is_dir, &item.extension, item.size, item.modified) {
                 continue;
             }
             if !request.content_pattern.is_empty() {
@@ -263,13 +418,13 @@ mod tests {
         )
         .unwrap();
         fs::write(temp.0.join("readme.txt"), "nothing relevant").unwrap();
-        let request = SearchRequest::new(
-            temp.0.clone(),
-            "*.rs".into(),
-            "println!\\(\"hello\"\\)".into(),
-            true,
-            false,
-        )
+        let request = SearchRequest::new(SearchOptions {
+            root: temp.0.clone(),
+            name_pattern: "*.rs".into(),
+            content_pattern: "println!\\(\"hello\"\\)".into(),
+            regex: true,
+            ..Default::default()
+        })
         .unwrap();
         let report = run(request, &AtomicBool::new(false));
         assert_eq!(report.results.len(), 1);
@@ -280,7 +435,77 @@ mod tests {
     #[test]
     fn rejects_empty_queries_and_invalid_regexes() {
         let temp = TempDir::new();
-        assert!(SearchRequest::new(temp.0.clone(), " ".into(), "".into(), false, false).is_err());
-        assert!(SearchRequest::new(temp.0.clone(), "".into(), "(".into(), true, false).is_err());
+        let o = |name: &str, content: &str, regex| SearchOptions {
+            root: temp.0.clone(),
+            name_pattern: name.into(),
+            content_pattern: content.into(),
+            regex,
+            ..Default::default()
+        };
+        assert!(SearchRequest::new(o(" ", "", false)).is_err());
+        assert!(SearchRequest::new(o("", "(", true)).is_err());
+        assert!(
+            SearchRequest::new(SearchOptions {
+                kind: FileKind::Images,
+                ..o("", "", false)
+            })
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn whole_word_match_case_and_filters() {
+        let temp = TempDir::new();
+        fs::write(temp.0.join("a.txt"), "Hello world").unwrap();
+        fs::write(temp.0.join("b.txt"), "helloworld").unwrap();
+        fs::write(temp.0.join("c.md"), "hello there, a longer file").unwrap();
+        fs::write(temp.0.join("pic.png"), "x").unwrap();
+        let run_with = |o: SearchOptions| {
+            let mut names: Vec<String> =
+                run(SearchRequest::new(o).unwrap(), &AtomicBool::new(false))
+                    .results
+                    .into_iter()
+                    .map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect();
+            names.sort();
+            names
+        };
+        let base = SearchOptions {
+            root: temp.0.clone(),
+            content_pattern: "hello".into(),
+            ..Default::default()
+        };
+        assert_eq!(run_with(base.clone()), ["a.txt", "b.txt", "c.md"]);
+        let whole = SearchOptions {
+            whole_word: true,
+            ..base.clone()
+        };
+        assert_eq!(run_with(whole), ["a.txt", "c.md"]);
+        let case = SearchOptions {
+            match_case: true,
+            content_pattern: "Hello".into(),
+            ..base.clone()
+        };
+        assert_eq!(run_with(case), ["a.txt"]);
+        let docs = SearchOptions {
+            kind: FileKind::Documents,
+            size: (Some(12), None),
+            ..base.clone()
+        };
+        assert_eq!(run_with(docs), ["c.md"]);
+        let images = SearchOptions {
+            content_pattern: String::new(),
+            kind: FileKind::Images,
+            ..base.clone()
+        };
+        assert_eq!(run_with(images), ["pic.png"]);
+        let future = SearchOptions {
+            modified: (
+                Some(SystemTime::now() + std::time::Duration::from_secs(3600)),
+                None,
+            ),
+            ..base
+        };
+        assert!(run_with(future).is_empty());
     }
 }
