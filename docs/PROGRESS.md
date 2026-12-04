@@ -358,6 +358,15 @@ User feedback: no true dark, no iOS tint, no glass controls, corners too round, 
 - Sliders: accent trailing fill + round handle.
 - Fix: glass mesh blends in gamma space (linear premultiplied blending turned a 4% haze into ~20% gray).
 - Snapshot harness: new `scroll:x,y,dy` step. WARNING: `delete` steps in snapshots hit real files — use a temp dir.
+## Next-level features (user picked 10; one commit each)
+Order: batch rename → duplicate finder → color tags → workspaces → git badges → terminal pane → folder sync → content index → cloud → plugins. SQL todos `f-*` mirror this list.
+
+### Batch rename (done)
+- Engine `myproject-ops/src/batch.rs`: find/replace (literal or regex with ``), scope (name/ext/both), template tokens `{name} {n} {n:W} {date} {parent}`, case, extension keep/lower/change, counter start/step. Flags invalid names, in-batch duplicates and clashes with existing files (and items blocked by them). Swaps/chains use a two-phase rename through temp names. 7 unit tests.
+- Dialog `myproject/src/rename_ui.rs`: live preview table; Ctrl+Enter or the Rename button applies through the job system, so Ctrl+Z undoes the whole batch.
+- Entry points: Ctrl+Shift+F2, context menu "Batch rename…", command palette, and **F2 with several items selected** (replaces Explorer-style numbering).
+- Verified by snapshot run: 7 files renamed, then Ctrl+Z restored all names.
+
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

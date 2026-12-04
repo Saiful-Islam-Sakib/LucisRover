@@ -371,6 +371,9 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     if item(ui, "Copy path", Some(Cmd::CopyPath)) {
         *menu = Some(Some(Cmd::CopyPath));
     }
+    if item(ui, "Batch rename…", Some(Cmd::BatchRename)) {
+        *menu = Some(Some(Cmd::BatchRename));
+    }
     if item(ui, "Duplicate", None) {
         *menu = Some(Some(Cmd::Duplicate));
     }

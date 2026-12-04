@@ -1,6 +1,7 @@
 //! File operations: dry-run planner, executor with conflict/error handling, undo journal.
 //! Platform services (Recycle Bin, fast copy, lock holders) come through [`platform::Platform`].
 
+pub mod batch;
 pub mod exec;
 pub mod journal;
 pub mod names;

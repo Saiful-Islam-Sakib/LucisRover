@@ -24,6 +24,7 @@ mod ops_ui;
 mod palette;
 mod preview;
 mod preview_ui;
+mod rename_ui;
 mod search;
 mod search_ui;
 mod session;

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 myproject-core = { version = "0.1.0", path = "../myproject-core" }
+regex = "1.11"
 serde = { version = "1.0.229", features = ["derive"] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 

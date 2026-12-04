@@ -68,6 +68,11 @@ pub(crate) enum What {
         side: usize,
         is_dir: bool,
     },
+    BatchRename {
+        count: usize,
+        folder: PathBuf,
+        side: usize,
+    },
     Compress {
         sources: Vec<PathBuf>,
         dest: PathBuf,
@@ -162,6 +167,9 @@ impl Job {
                 display_name(src),
                 display_name(dst)
             ),
+            What::BatchRename { count, folder, .. } => {
+                format!("Renaming {count} items in {}", folder_name(folder))
+            }
             What::Compress { sources, dest } => {
                 format!(
                     "Compressing {} to \"{}\"",
@@ -202,6 +210,9 @@ impl Job {
                 display_name(src),
                 display_name(dst)
             ),
+            What::BatchRename { count, folder, .. } => {
+                format!("Renamed {count} items in {}", folder_name(folder))
+            }
             What::Compress { sources, dest } => {
                 format!(
                     "Compressed {} to \"{}\"",
@@ -445,7 +456,7 @@ impl App {
     }
 
     /// Runs prepared steps in the background right away (recycle, delete, undo).
-    fn start_steps(&mut self, what: What, steps: Vec<Step>, policy: Policy) {
+    pub(crate) fn start_steps(&mut self, what: What, steps: Vec<Step>, policy: Policy) {
         let i = self.add_job(what, Phase::Running);
         self.ops.jobs[i].options.policy = policy;
         self.spawn_execute(i, steps);
@@ -940,6 +951,10 @@ impl App {
             .cursor_entry()
             .filter(|e| pane.selected_entries().any(|x| x.path == e.path))
             .or_else(|| pane.selected_entries().next());
+        if pane.selected_entries().nth(1).is_some() {
+            self.open_batch_rename(s);
+            return;
+        }
         let Some(e) = entry else {
             self.notify("Select something to rename first.");
             return;

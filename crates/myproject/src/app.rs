@@ -141,6 +141,7 @@ pub struct App {
     saved_bookmarks: String,
     /// The open bookmark editor, and where the address-bar star was last drawn.
     pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
+    pub(crate) batch: Option<crate::rename_ui::BatchRename>,
     pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
@@ -241,6 +242,7 @@ impl App {
             bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
             saved_bookmarks: String::new(),
             bm_popup: None,
+            batch: None,
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
             network: Default::default(),
@@ -835,6 +837,7 @@ impl App {
             Cmd::Trash => self.trash_selected(s, !self.settings.use_recycle_bin),
             Cmd::DeletePermanently => self.trash_selected(s, true),
             Cmd::Rename => self.begin_rename(s),
+            Cmd::BatchRename => self.open_batch_rename(s),
             Cmd::NewFolder => self.new_folder(s),
             Cmd::Undo => self.undo_last(),
             Cmd::Duplicate => self.duplicate(s),
@@ -1501,7 +1504,7 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         self.watch_devices(&ctx);
         self.pump_queue();
-        if self.ops.modal_open() || self.network.modal_open() {
+        if self.ops.modal_open() || self.network.modal_open() || self.batch.is_some() {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {
             self.palette_keys(&ctx);
@@ -1523,6 +1526,7 @@ impl eframe::App for App {
         self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);
+        self.batch_rename_window(&ctx);
         self.preview_window(&ctx);
         self.archive_window(&ctx);
         self.palette_window(&ctx);

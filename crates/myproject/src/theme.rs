@@ -755,7 +755,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("copy") || starts("duplicate") => glyph::COPY,
         _ if starts("cut") => glyph::CUT,
         _ if starts("paste") => glyph::PASTE,
-        _ if starts("rename") || starts("edit") => glyph::RENAME,
+        _ if starts("rename") || starts("batch rename") || starts("edit") => glyph::RENAME,
         _ if starts("undo") => '\u{E7A7}',
         _ if starts("new folder") => glyph::NEW_FOLDER,
         _ if starts("select all") => glyph::SELECT_ALL,

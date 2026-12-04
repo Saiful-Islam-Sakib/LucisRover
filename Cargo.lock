@@ -1954,6 +1954,7 @@ name = "myproject-ops"
 version = "0.1.0"
 dependencies = [
  "myproject-core",
+ "regex",
  "serde",
  "xxhash-rust",
 ]
