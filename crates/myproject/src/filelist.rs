@@ -358,11 +358,11 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     if item(ui, "Compress to ZIP file", Some(Cmd::CompressZip)) {
         *menu = Some(Some(Cmd::CompressZip));
     }
-    if e.is_dir {
-        if item(ui, "Pin to sidebar", Some(Cmd::ToggleFavorite)) {
-            *menu = Some(Some(Cmd::ToggleFavorite));
-        }
-    } else if crate::win::is_mountable_image(&e.path)
+    if item(ui, "Bookmark", Some(Cmd::ToggleFavorite)) {
+        *menu = Some(Some(Cmd::ToggleFavorite));
+    }
+    if !e.is_dir
+        && crate::win::is_mountable_image(&e.path)
         && item(ui, "Mount image", Some(Cmd::MountImage))
     {
         *menu = Some(Some(Cmd::MountImage));

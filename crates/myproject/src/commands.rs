@@ -256,7 +256,7 @@ pub const COMMANDS: &[CmdInfo] = &[
     ),
     c(
         Cmd::ToggleFavorite,
-        "Pin or unpin this folder in Favorites",
+        "Bookmark this location",
         &[k(CTRL, Key::D)],
         true,
     ),

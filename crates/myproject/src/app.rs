@@ -137,7 +137,11 @@ pub struct App {
     pub(crate) places: Option<Places>,
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::columns::ColumnCache,
-    pub(crate) favorites: Vec<PathBuf>,
+    pub(crate) bookmarks: crate::bookmarks::Bookmarks,
+    saved_bookmarks: String,
+    /// The open bookmark editor, and where the address-bar star was last drawn.
+    pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
+    pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
     pub(crate) recent: Vec<PathBuf>,
@@ -234,7 +238,10 @@ impl App {
             tree: crate::navtree::NavTree::new(),
             column_cache: Default::default(),
             backdrop: None,
-            favorites: saved.favorites.clone(),
+            bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
+            saved_bookmarks: String::new(),
+            bm_popup: None,
+            star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
             network: Default::default(),
             recent: saved.recent.clone(),
@@ -626,15 +633,16 @@ impl App {
         });
     }
 
-    pub(crate) fn is_favorite(&self, path: Option<&Path>) -> bool {
-        path.is_some_and(|p| self.favorites.iter().any(|f| f == p))
+    pub(crate) fn is_bookmarked(&self, path: Option<&Path>) -> bool {
+        self.bookmarks.contains(path)
     }
 
-    pub(crate) fn toggle_favorite(&mut self, path: PathBuf) {
-        if let Some(i) = self.favorites.iter().position(|f| *f == path) {
-            self.favorites.remove(i);
+    /// Opens a bookmark: folders in the active pane, files with their default app.
+    pub(crate) fn open_bookmark(&mut self, path: PathBuf) {
+        if path.is_file() {
+            self.open_files(vec![path]);
         } else {
-            self.favorites.push(path);
+            self.navigate(self.active, path);
         }
     }
 
@@ -738,7 +746,8 @@ impl App {
             }
             Cmd::ToggleFavorite => {
                 if let Some(p) = self.current(s) {
-                    self.toggle_favorite(p);
+                    let at = self.star_rect;
+                    self.edit_bookmark(p, at);
                 }
             }
             Cmd::Terminal => {
@@ -1041,6 +1050,7 @@ impl App {
         let typing = ctx.egui_wants_keyboard_input();
         let mut fired = Vec::new();
         let mut tab_index = None;
+        let mut bookmark_key = None;
         ctx.input_mut(|i| {
             for info in COMMANDS {
                 if (info.global || !typing) && info.keys.iter().any(|k| i.consume_shortcut(k)) {
@@ -1064,7 +1074,10 @@ impl App {
                 Key::Num9,
             ];
             for (n, key) in DIGITS.into_iter().enumerate() {
-                if i.consume_key(Modifiers::COMMAND, key) {
+                // Ctrl+Alt+digit opens a bookmark; check it first, Ctrl+digit would match too.
+                if i.consume_key(Modifiers::COMMAND | Modifiers::ALT, key) {
+                    bookmark_key = Some(n as u8 + 1);
+                } else if i.consume_key(Modifiers::COMMAND, key) {
                     tab_index = Some(n);
                 }
             }
@@ -1074,6 +1087,15 @@ impl App {
             self.run(cmd);
         }
         self.by_keyboard = false;
+        if let Some(n) = bookmark_key {
+            match self.bookmarks.by_shortcut(n) {
+                Some(b) => {
+                    let p = b.path.clone();
+                    self.open_bookmark(p);
+                }
+                None => self.notify(format!("No bookmark uses Ctrl+Alt+{n}")),
+            }
+        }
         if let Some(n) = tab_index {
             let tabs = &mut self.sides[self.active].tabs;
             // Ctrl+9 is always the last tab, as in browsers.
@@ -1211,7 +1233,8 @@ impl App {
             split: self.split,
             split_ratio: self.split_ratio,
             active_side: self.active,
-            favorites: self.favorites.clone(),
+            // Bookmarks live in bookmarks.json now.
+            favorites: Vec::new(),
             recent: self.recent.clone(),
             visits: self.visits.clone(),
             show_hidden: self.settings.show_hidden,
@@ -1236,6 +1259,17 @@ impl App {
                 Err(_) => {}
             }
         }
+        let bm = self.bookmarks.to_json();
+        if bm != self.saved_bookmarks {
+            match crate::bookmarks::Bookmarks::save_json(&bm) {
+                Ok(()) => self.saved_bookmarks = bm,
+                Err(e) if !self.save_error_shown => {
+                    self.save_error_shown = true;
+                    self.notify(format!("Couldn't save bookmarks: {e}"));
+                }
+                Err(_) => {}
+            }
+        }
         let json = self.session().to_json();
         if json == self.saved_json {
             return;
@@ -1244,7 +1278,7 @@ impl App {
             Ok(()) => self.saved_json = json,
             Err(e) if !self.save_error_shown => {
                 self.save_error_shown = true;
-                self.notify(format!("Couldn't save tabs and favorites: {e}"));
+                self.notify(format!("Couldn't save tabs: {e}"));
             }
             Err(_) => {}
         }
@@ -1485,6 +1519,7 @@ impl eframe::App for App {
         } else {
             self.classic_layout(ui, &t);
         }
+        self.bookmark_popup(&ctx);
         self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);

@@ -101,8 +101,8 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| display_path(p))
             };
-            for f in &self.favorites {
-                add("★", name(f), f);
+            for b in &self.bookmarks.items {
+                add("★", b.name.clone(), &b.path);
             }
             for (s, side) in self.sides.iter().enumerate() {
                 if s == 1 && !self.split {

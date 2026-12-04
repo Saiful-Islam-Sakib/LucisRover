@@ -903,7 +903,7 @@ fn filters_header(ui: &mut Ui, t: &Theme, f: &Form, collapsed: bool) -> bool {
         .clicked()
 }
 
-fn heading(ui: &mut Ui, t: &Theme, label: &str) {
+pub(crate) fn heading(ui: &mut Ui, t: &Theme, label: &str) {
     ui.add_space(14.0);
     ui.label(
         RichText::new(label.to_uppercase())
@@ -914,7 +914,7 @@ fn heading(ui: &mut Ui, t: &Theme, label: &str) {
 }
 
 /// A rounded text field with an optional leading icon; the border lights up while focused.
-fn field(
+pub(crate) fn field(
     ui: &mut Ui,
     t: &Theme,
     key: &str,
@@ -966,7 +966,7 @@ fn field(
         .inner
 }
 
-fn field_fill(t: &Theme) -> Color32 {
+pub(crate) fn field_fill(t: &Theme) -> Color32 {
     if t.liquid.is_some() {
         return if t.dark {
             Color32::from_black_alpha(56)
@@ -1016,7 +1016,7 @@ fn chips(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 }
 
 /// A pill that shows a choice; the chosen one is tinted with the accent.
-fn chip(ui: &mut Ui, t: &Theme, label: &str, on: bool) -> Response {
+pub(crate) fn chip(ui: &mut Ui, t: &Theme, label: &str, on: bool) -> Response {
     let font = FontId::proportional(t.small() + 1.0);
     let color = if on { t.accent } else { t.text };
     let g = theme::galley(ui, label, font, color, f32::INFINITY);
@@ -1073,7 +1073,7 @@ fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) {
     );
 }
 
-fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
+pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
     let font = FontId::new(t.label(), fonts::semibold());
     let fg = t.on_accent();
     let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
@@ -1103,7 +1103,13 @@ fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn ghost_button(ui: &mut Ui, t: &Theme, g: Option<char>, label: &str, chevron: bool) -> Response {
+pub(crate) fn ghost_button(
+    ui: &mut Ui,
+    t: &Theme,
+    g: Option<char>,
+    label: &str,
+    chevron: bool,
+) -> Response {
     let font = FontId::proportional(t.label());
     let fg = if ui.is_enabled() { t.text } else { t.faint };
     let lab = theme::galley(ui, label, font, fg, f32::INFINITY);

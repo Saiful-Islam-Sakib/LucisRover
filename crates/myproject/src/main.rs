@@ -3,6 +3,8 @@
 mod app;
 mod archive;
 mod archive_ui;
+mod bookmark_ui;
+mod bookmarks;
 mod boxsearch;
 mod chrome;
 mod columns;

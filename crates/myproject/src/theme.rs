@@ -55,6 +55,7 @@ pub mod glyph {
     pub const CHECK: char = '\u{E73E}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FOLDER_FILL: char = '\u{E8D5}';
+    pub const LIBRARY: char = '\u{E8F1}';
     pub const NEW_FOLDER: char = '\u{E8F4}';
     pub const LINUX: char = '\u{E756}';
     pub const PC: char = '\u{E7F8}';
@@ -644,6 +645,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("open containing") || starts("show in windows explorer") => glyph::FOLDER,
         _ if starts("open") => glyph::OPEN,
         _ if starts("browse zip") || starts("extract") || starts("compress") => glyph::ZIP,
+        _ if starts("bookmark") || starts("add bookmark") || starts("edit bookmark") => glyph::STAR,
         _ if starts("pin") => glyph::PIN,
         _ if starts("unpin") || starts("remove") => glyph::UNPIN,
         _ if starts("mount") => glyph::DISC,

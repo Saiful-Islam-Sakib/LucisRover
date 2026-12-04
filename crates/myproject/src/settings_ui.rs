@@ -677,6 +677,13 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
     toggle(
         ui,
         t,
+        "Bookmarks",
+        "Folders and files you saved with the star (Ctrl+D)",
+        &mut s.side_bookmarks,
+    );
+    toggle(
+        ui,
+        t,
         "Quick access",
         "Home, Desktop, Documents and the other user folders",
         &mut s.side_quick,

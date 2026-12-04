@@ -348,12 +348,21 @@ Aurora/Ocean/Sunset/Graphite; `settings.glass`, `settings.wallpaper`; Off = clas
 - Command strip groups are pills; rows/tree selection = rounded 10 px, no accent bar; divider lines
   skipped. Verified dark, light, menu, settings, drawer and Glass Off via snapshots.
 
-## Bookmarks (next; decisions made)
+## Bookmarks (done; awaiting user review)
 
-Replace Favorites with Chrome-like bookmarks: star at the end of the address bar opens a popup
-(Name, Folder for nested sidebar groups, Color tag, Note, Shortcut Ctrl+1..9; Done/Remove).
-Targets files and folders. Stored as plain JSON `bookmarks.json` written atomically; migrate
-`session.favorites` once. Sidebar "Bookmarks" section, hideable via `side_bookmarks` setting.
+Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and
+opens a popup editor: Name, Folder (`a/b` nesting, chips for existing groups), Color tag, Note,
+Shortcut **Ctrl+Alt+1..9** (user's choice — Ctrl+1..9 already switches tabs). Files and folders.
+- `bookmarks.rs`: model + sanitize (dedupe, unique shortcuts, normalized folders), JSON in
+  `bookmarks.json` written atomically via `Session::write_config`; migrates `session.favorites`
+  on first load (session now writes `favorites: []`). Unit tests cover migrate/sanitize/groups.
+- `bookmark_ui.rs`: popup (egui::Area, near-opaque frame, no ComboBoxes so outside-click works).
+- `sidebar.rs`: BOOKMARKS section (toggle `side_bookmarks`, Settings › Sidebar), nested
+  collapsible groups (Library glyph, context "Ungroup"), rows with color dot + shortcut badge,
+  context menu Edit/Move up/Move down/Remove. File-list/tree context "Bookmark" / "Add bookmark".
+- `app.rs`: `handle_keys` checks Ctrl+Alt+digit before Ctrl+digit (egui matches Ctrl loosely).
+- Not done: renaming a group in the UI (change a bookmark's folder in the popup instead).
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

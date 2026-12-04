@@ -1,4 +1,4 @@
-//! The left sidebar: favorites, quick access, recent folders, drives and WSL distros.
+//! The left sidebar: bookmarks, quick access, recent folders, drives and WSL distros.
 
 use std::{path::PathBuf, thread};
 
@@ -31,6 +31,8 @@ enum PlaceAction {
     Pin(PathBuf),
     Unpin(usize),
     MoveFavorite(usize, isize),
+    EditBookmark(PathBuf, egui::Rect),
+    Ungroup(String),
     ClearRecent,
     DropHover(PathBuf),
     Forget(PathBuf),
@@ -174,6 +176,115 @@ const SEC_PC: &str = "pc";
 const SEC_NET: &str = "net";
 const SEC_WSL: &str = "wsl";
 impl App {
+    /// One bookmark group: its subgroups (collapsible) and then its bookmarks.
+    fn bookmark_group(
+        &self,
+        ui: &mut Ui,
+        folder: &str,
+        depth: usize,
+        current: Option<&PathBuf>,
+        action: &mut Option<PlaceAction>,
+    ) {
+        for sub in self.bookmarks.subfolders(folder) {
+            let id = ui.make_persistent_id(("bm-group", &sub));
+            let open = ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(true);
+            let label = sub.rsplit('/').next().unwrap_or(&sub).to_owned();
+            let expand = if open { Expand::Open } else { Expand::Closed };
+            let (resp, toggled) = navtree::tree_row(
+                ui,
+                depth,
+                glyph::LIBRARY,
+                &label,
+                false,
+                None,
+                expand,
+                false,
+            );
+            if toggled || resp.clicked() {
+                ui.data_mut(|d| d.insert_persisted(id, !open));
+            }
+            resp.context_menu(|ui| {
+                if ui.button(theme::mi("Ungroup")).clicked() {
+                    *action = Some(PlaceAction::Ungroup(sub.clone()));
+                }
+            });
+            if open {
+                self.bookmark_group(ui, &sub, depth + 1, current, action);
+            }
+        }
+        let items = self.bookmarks.in_folder(folder);
+        let n = items.len();
+        for (k, i) in items.into_iter().enumerate() {
+            let b = &self.bookmarks.items[i];
+            let p = &b.path;
+            let is_dir = !p.is_file();
+            let badge = b.shortcut.map(|n| n.to_string());
+            let mut row = Row::new(
+                depth,
+                if is_dir {
+                    glyph::FOLDER_FILL
+                } else {
+                    glyph::DOCUMENT
+                },
+                &b.name,
+                current == Some(p),
+            )
+            .badge(badge.as_deref());
+            if is_dir {
+                let key = navtree::key(SEC_FAV, p);
+                let exp = self.tree.folder_state(&key, p);
+                row = row.expand(key, exp).folder();
+            }
+            let expanded = row.expand == Expand::Open;
+            let resp = place_item(ui, row, p, action, |ui, a| {
+                ui.separator();
+                if ui.button(theme::mi("Edit bookmark…")).clicked() {
+                    *a = Some(PlaceAction::EditBookmark(p.clone(), egui::Rect::NOTHING));
+                }
+                if ui
+                    .add_enabled(k > 0, egui::Button::new(theme::mi("Move up")))
+                    .clicked()
+                {
+                    *a = Some(PlaceAction::MoveFavorite(i, -1));
+                }
+                if ui
+                    .add_enabled(k + 1 < n, egui::Button::new(theme::mi("Move down")))
+                    .clicked()
+                {
+                    *a = Some(PlaceAction::MoveFavorite(i, 1));
+                }
+                if ui.button(theme::mi("Remove bookmark")).clicked() {
+                    *a = Some(PlaceAction::Unpin(i));
+                }
+            });
+            if let Some(tag) = b.color {
+                let right = if b.shortcut.is_some() { 26.0 } else { 12.0 };
+                ui.painter().circle_filled(
+                    egui::pos2(resp.rect.right() - right, resp.rect.center().y),
+                    3.5,
+                    crate::bookmark_ui::tag_color(tag),
+                );
+            }
+            let mut tip = display_path(p);
+            if let Some(n) = b.shortcut {
+                tip.push_str(&format!("\nCtrl+Alt+{n}"));
+            }
+            if !b.note.is_empty() {
+                tip.push_str(&format!("\n\n{}", b.note));
+            }
+            let resp = resp.on_hover_text(tip);
+            // The menu can't know the row's rect; anchor the editor to it here.
+            if let Some(PlaceAction::EditBookmark(_, at)) = action
+                && !at.is_positive()
+            {
+                *at = resp.rect;
+            }
+            if expanded {
+                self.folder_children(ui, SEC_FAV, p, depth + 1, current, action);
+            }
+        }
+    }
+
     pub(crate) fn load_places(&self) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
@@ -219,15 +330,15 @@ impl App {
             .auto_shrink([false, false])
             .show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                if theme::side_heading(ui, "FAVORITES") {
-                    if self.favorites.is_empty() {
+                if self.settings.side_bookmarks && theme::side_heading(ui, "BOOKMARKS") {
+                    if self.bookmarks.items.is_empty() {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
                             ui.add_space(12.0);
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(
-                                        "Press Ctrl+D or the star to pin a folder.",
+                                        "Click the star in the address bar or press Ctrl+D to bookmark a folder or file.",
                                     )
                                     .size(t.small())
                                     .color(t.faint),
@@ -236,42 +347,8 @@ impl App {
                             );
                         });
                     }
-                    let n = self.favorites.len();
-                    for (i, p) in self.favorites.iter().enumerate() {
-                        let key = navtree::key(SEC_FAV, p);
-                        let exp = self.tree.folder_state(&key, p);
-                        let name = name_of(p);
-                        place_item(
-                            ui,
-                            Row::new(0, glyph::STAR, &name, is_cur(p)).expand(key, exp),
-                            p,
-                            &mut action,
-                            |ui, a| {
-                                ui.separator();
-                                if ui
-                                    .add_enabled(i > 0, egui::Button::new(theme::mi("Move up")))
-                                    .clicked()
-                                {
-                                    *a = Some(PlaceAction::MoveFavorite(i, -1));
-                                }
-                                if ui
-                                    .add_enabled(i + 1 < n, egui::Button::new("Move down"))
-                                    .clicked()
-                                {
-                                    *a = Some(PlaceAction::MoveFavorite(i, 1));
-                                }
-                                if ui.button("Unpin").clicked() {
-                                    *a = Some(PlaceAction::Unpin(i));
-                                }
-                            },
-                        )
-                        .on_hover_text(display_path(p));
-                        if exp == Expand::Open {
-                            self.folder_children(ui, SEC_FAV, p, 1, current.as_ref(), &mut action);
-                        }
-                    }
+                    self.bookmark_group(ui, "", 0, current.as_ref(), &mut action);
                 }
-
                 let Some(places) = &self.places else {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
@@ -295,7 +372,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
+                                if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                             },
@@ -318,7 +395,7 @@ impl App {
                     crate::session::frequent(&self.visits, crate::session::now_secs())
                         .into_iter()
                         .filter(|p| {
-                            !self.favorites.iter().any(|f| f == p)
+                            !self.bookmarks.contains(Some(p))
                                 && !places.quick.iter().any(|(_, _, q)| q == p)
                         })
                         .take(FREQUENT_SHOWN)
@@ -336,7 +413,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
+                                if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                                 if ui.button("Remove from Frequent").clicked() {
@@ -363,7 +440,7 @@ impl App {
                             p,
                             &mut action,
                             |ui, a| {
-                                if ui.button(theme::mi("Pin to Favorites")).clicked() {
+                                if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
                                 if ui.button("Clear recent folders").clicked() {
@@ -640,6 +717,7 @@ impl App {
 
         let s = self.active;
         match action {
+            Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),
             Some(PlaceAction::OtherSide(p)) => {
@@ -649,17 +727,14 @@ impl App {
             Some(PlaceAction::Eject(letter)) => self.eject_drive(letter),
             Some(PlaceAction::Storage) => self.open_storage(),
             Some(PlaceAction::Pin(p)) => {
-                if !self.is_favorite(Some(&p)) {
-                    self.favorites.push(p);
-                }
+                self.bookmarks.add(p);
             }
             Some(PlaceAction::Unpin(i)) => {
-                self.favorites.remove(i);
+                self.bookmarks.remove(i);
             }
-            Some(PlaceAction::MoveFavorite(i, d)) => {
-                let j = (i as isize + d) as usize;
-                self.favorites.swap(i, j);
-            }
+            Some(PlaceAction::MoveFavorite(i, d)) => self.bookmarks.shift(i, d),
+            Some(PlaceAction::EditBookmark(p, at)) => self.edit_bookmark(p, at),
+            Some(PlaceAction::Ungroup(f)) => self.bookmarks.rename_folder(&f, ""),
             Some(PlaceAction::ClearRecent) => self.recent.clear(),
             Some(PlaceAction::DropHover(p)) => self.drop_hover = Some(p),
             Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
@@ -728,7 +803,7 @@ impl App {
                 p,
                 action,
                 |ui, a| {
-                    if ui.button(theme::mi("Pin to Favorites")).clicked() {
+                    if ui.button(theme::mi("Add bookmark")).clicked() {
                         *a = Some(PlaceAction::Pin(p.clone()));
                     }
                 },

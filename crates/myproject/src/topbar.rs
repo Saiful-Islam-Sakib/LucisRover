@@ -368,7 +368,7 @@ impl App {
         }
 
         let cur = self.location(s);
-        let fav = self.is_favorite(cur.as_deref());
+        let fav = self.is_bookmarked(cur.as_deref());
         // Pin star at the right edge, like a browser's bookmark star.
         let star_rect = Rect::from_center_size(
             Pos2::new(rect.right() - 19.0, rect.center().y),
@@ -379,6 +379,7 @@ impl App {
             ui.scope_id().with(("pin-star", s)),
             Sense::click(),
         );
+        self.star_rect = star_rect;
         if star.hovered() {
             theme::gloss_fill(ui.painter(), star_rect, t.round(4.0, 26.0), t.hover, t);
         }
@@ -391,8 +392,12 @@ impl App {
         );
         let star_clicked = star
             .on_hover_text(format!(
-                "{} sidebar ({})",
-                if fav { "Unpin from" } else { "Pin to" },
+                "{} ({})",
+                if fav {
+                    "Edit this bookmark"
+                } else {
+                    "Bookmark this location"
+                },
                 shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
             ))
             .clicked();

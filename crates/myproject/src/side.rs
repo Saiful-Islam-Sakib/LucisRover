@@ -685,10 +685,14 @@ impl App {
                 }
             }
             Some(Cmd::ToggleFavorite) => {
-                if let Some(p) = first_dir
-                    && !self.is_favorite(Some(&p))
-                {
-                    self.favorites.push(p);
+                let first = self
+                    .pane(s)
+                    .selected_entries()
+                    .next()
+                    .map(|e| e.path.clone());
+                if let Some(p) = first {
+                    let at = self.sides[s].cursor_rect.unwrap_or(self.star_rect);
+                    self.edit_bookmark(p, at);
                 }
             }
             Some(c) => self.run(c),

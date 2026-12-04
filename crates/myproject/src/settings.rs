@@ -307,6 +307,7 @@ pub struct Settings {
     pub use_recycle_bin: bool,
     pub frequent_folders: bool,
     /// Sidebar sections.
+    pub side_bookmarks: bool,
     pub side_quick: bool,
     pub side_recent: bool,
     pub side_linux: bool,
@@ -362,6 +363,7 @@ impl Default for Settings {
             confirm_delete: false,
             use_recycle_bin: true,
             frequent_folders: true,
+            side_bookmarks: true,
             side_quick: true,
             side_recent: true,
             side_linux: true,
