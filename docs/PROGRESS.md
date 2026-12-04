@@ -373,6 +373,14 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Entry points: folder background right-click "Find duplicate files…", ⋯ menu, command palette.
 - Verified by snapshot: 3 identical JPGs found, 2 recycled, 1 kept.
 
+### File tags (done)
+- User choices: central store `tags.json` in the settings folder (works on any drive/filesystem); 7 Finder colours (renamable) + unlimited custom named tags (colour optional, hollow dot when none); sidebar TAGS section with a Settings toggle (Sidebar → Tags, `side_tags`).
+- Store `myproject/src/tags.rs`: keyed by lower-cased path; `set/create/edit/delete/count/matching/moved`; `rev` bumps on every change. `split_query` parses `tag:red`, `tag:"Project X";blue` (`;` = OR, several `tag:` terms = AND). 3 unit tests.
+- UI `myproject/src/tags_ui.rs`: dots in every view (details: right end of the name column; small icons/columns: before the chevron; tiles: top-right), item right-click "Tags" submenu with ticks (applies to the whole selection), New/Edit tag dialog (name + palette + no colour; Delete when editing), sidebar section with counts (click = show tagged items; right-click edit/delete/new).
+- Search: `tag:` terms in the search box (boxsearch.rs) list tagged items from every drive ("Tagged items" heading, full parent path in the Folder column); remaining text filters them with the normal query language.
+- Moves/renames done in the app carry tags (`finish_job` replays `Step::Move` undo steps), and undo moves them back. Not tracked: changes by other programs; deleted items keep their entry (hidden from results, still counted).
+- Verified by snapshots: dots, submenu toggle, New tag dialog, sidebar click → results, F2 rename kept tags.
+
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

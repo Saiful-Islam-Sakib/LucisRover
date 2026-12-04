@@ -659,6 +659,14 @@ impl App {
     }
 
     fn finish_job(&mut self, mut job: Job, report: Report) {
+        // Tags follow moved and renamed items (and come back when a move is undone).
+        if !self.tags.is_empty() {
+            for step in report.undo.iter().rev() {
+                if let Step::Move { src, dst, .. } = step {
+                    self.tags.moved(dst, src);
+                }
+            }
+        }
         if let What::Extract { dest, .. } = &mut job.what {
             *dest = report.results.first().cloned();
         }

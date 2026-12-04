@@ -43,6 +43,7 @@ enum PlaceAction {
     EditPlace(usize),
     RemovePlace(usize),
     Toggle(String, PathBuf),
+    Tag(crate::tags_ui::TagSide),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -452,6 +453,13 @@ impl App {
                     }
                 }
 
+                if self.settings.side_tags
+                    && theme::side_heading(ui, "TAGS")
+                    && let Some(a) = self.tags_section(ui)
+                {
+                    action = Some(PlaceAction::Tag(a));
+                }
+
                 if theme::side_heading(ui, "LOCATIONS") {
                     // This PC › drives › folders
                     let pc = myproject_core::path::this_pc();
@@ -717,6 +725,7 @@ impl App {
 
         let s = self.active;
         match action {
+            Some(PlaceAction::Tag(a)) => self.apply_tag_side(a),
             Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),

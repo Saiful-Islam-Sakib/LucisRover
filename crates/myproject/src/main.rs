@@ -36,6 +36,8 @@ mod side;
 mod sidebar;
 mod snapshot;
 mod storage_ui;
+mod tags;
+mod tags_ui;
 mod theme;
 mod thispc;
 mod tips;

@@ -325,7 +325,10 @@ impl App {
         let pane = &tab.pane;
         let dim = self.split && self.active != s;
         let base = rect.top() + 20.0;
-        let heading = if pane.is_results() {
+        let tagged = pane.is_results() && crate::tags::is_tag_query(&tab.search.text);
+        let heading = if tagged {
+            "Tagged items".to_owned()
+        } else if pane.is_results() {
             format!("Results in {}", tab.title())
         } else {
             tab.title()
@@ -366,7 +369,9 @@ impl App {
         ui.painter()
             .galley(Pos2::new(x + tw + 10.0, sy), small, t.muted);
         if rect.width() > 560.0 && !page {
-            let hint = if pane.is_results() {
+            let hint = if tagged {
+                "On every drive — Esc in the search box returns".to_owned()
+            } else if pane.is_results() {
                 "This folder and all subfolders — Esc in the search box returns".to_owned()
             } else if !pane.filter().is_empty() {
                 format!("Filtered by \"{}\" — Esc clears", pane.filter())

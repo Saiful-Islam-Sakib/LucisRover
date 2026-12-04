@@ -139,6 +139,9 @@ pub struct App {
     pub(crate) column_cache: crate::columns::ColumnCache,
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,
     saved_bookmarks: String,
+    pub(crate) tags: crate::tags::Tags,
+    saved_tags: String,
+    pub(crate) tag_editor: Option<crate::tags_ui::TagEditor>,
     /// The open bookmark editor, and where the address-bar star was last drawn.
     pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
     pub(crate) batch: Option<crate::rename_ui::BatchRename>,
@@ -242,6 +245,9 @@ impl App {
             backdrop: None,
             bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
             saved_bookmarks: String::new(),
+            tags: crate::tags::Tags::load(),
+            saved_tags: String::new(),
+            tag_editor: None,
             bm_popup: None,
             batch: None,
             dups: None,
@@ -1276,6 +1282,17 @@ impl App {
                 Err(_) => {}
             }
         }
+        let tags = self.tags.to_json();
+        if tags != self.saved_tags {
+            match crate::tags::Tags::save_json(&tags) {
+                Ok(()) => self.saved_tags = tags,
+                Err(e) if !self.save_error_shown => {
+                    self.save_error_shown = true;
+                    self.notify(format!("Couldn't save tags: {e}"));
+                }
+                Err(_) => {}
+            }
+        }
         let json = self.session().to_json();
         if json == self.saved_json {
             return;
@@ -1511,6 +1528,7 @@ impl eframe::App for App {
             || self.network.modal_open()
             || self.batch.is_some()
             || self.dups.is_some()
+            || self.tag_editor.is_some()
         {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {
@@ -1535,6 +1553,7 @@ impl eframe::App for App {
         self.network_dialogs(&ctx);
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
+        self.tag_editor_window(&ctx);
         self.preview_window(&ctx);
         self.archive_window(&ctx);
         self.palette_window(&ctx);

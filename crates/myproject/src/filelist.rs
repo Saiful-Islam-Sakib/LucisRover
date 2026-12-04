@@ -62,6 +62,7 @@ struct Outcome {
     cursor_rect: Option<Rect>,
     drag_start: Option<usize>,
     drop: Option<std::path::PathBuf>,
+    tag: Option<crate::tags_ui::TagMenu>,
 }
 
 #[derive(Clone, Copy)]
@@ -303,7 +304,13 @@ fn file_tip(e: &Entry) -> String {
 /// The right-click menu for items; `menu` receives `Some(cmd)` or `None` for "Open".
 /// Laid out like Windows 11: an icon row for clipboard actions, common verbs, then the rest in
 /// "More" so the menu fits on small windows.
-fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
+fn item_menu(
+    ui: &mut Ui,
+    e: &Entry,
+    menu: &mut Option<Option<Cmd>>,
+    tags: &crate::tags::Tags,
+    tag: &mut Option<crate::tags_ui::TagMenu>,
+) {
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
         let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
@@ -361,6 +368,9 @@ fn item_menu(ui: &mut Ui, e: &Entry, menu: &mut Option<Option<Cmd>>) {
     if item(ui, "Bookmark", Some(Cmd::ToggleFavorite)) {
         *menu = Some(Some(Cmd::ToggleFavorite));
     }
+    ui.menu_button(theme::mi("Tags"), |ui| {
+        crate::tags_ui::tags_menu(ui, tags, &e.path, tag);
+    });
     if !e.is_dir
         && crate::win::is_mountable_image(&e.path)
         && item(ui, "Mount image", Some(Cmd::MountImage))
@@ -501,6 +511,7 @@ impl App {
         let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
         let settings = &self.settings;
         let icons = &self.icons;
+        let tags = &self.tags;
         let tips_on = settings.folder_tips;
         let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
         let side = &mut self.sides[s];
@@ -512,7 +523,10 @@ impl App {
         let mut cols = settings.columns;
         let show_type = area.width() >= HIDE_TYPE_BELOW;
         let results = pane.is_results();
-        let base = pane.current().map(std::path::Path::to_path_buf);
+        let base = pane
+            .current()
+            .filter(|_| !crate::tags::is_tag_query(&side.tabs.active().search.text))
+            .map(std::path::Path::to_path_buf);
         let base = base.as_deref();
         let show_date = area.width() >= HIDE_DATE_BELOW;
         let meta_w = |c: &[f32; 3]| {
@@ -792,6 +806,7 @@ impl App {
                             let renaming = rename.as_ref().is_some_and(|r| r.path == e.path);
                             let mut elided = false;
                             let name_rect;
+                            let tagged = tags.of(&e.path);
                             if details {
                                 let mut x = rect.left() + ROW_PAD;
                                 if checkboxes {
@@ -803,7 +818,15 @@ impl App {
                                 );
                                 paint_icon(ui, icon_rect, e, t, icons);
                                 x += 24.0 + 11.0;
-                                let name_right = rect.left() + ROW_PAD + name_w - 8.0;
+                                let mut name_right = rect.left() + ROW_PAD + name_w - 8.0;
+                                name_right -= crate::tags_ui::dots(
+                                    ui,
+                                    name_right,
+                                    rect.center().y,
+                                    &tagged,
+                                    t,
+                                );
+                                name_right = name_right.max(x + 20.0);
                                 name_rect = Rect::from_x_y_ranges(x..=name_right, rect.y_range());
                                 if !renaming {
                                     elided = theme::paint_text(
@@ -885,6 +908,9 @@ impl App {
                                 } else {
                                     rect.right() - 8.0
                                 };
+                                let right = (right
+                                    - crate::tags_ui::dots(ui, right, rect.center().y, &tagged, t))
+                                .max(x + icon + 29.0);
                                 name_rect =
                                     Rect::from_x_y_ranges(x + icon + 9.0..=right, rect.y_range());
                                 if !renaming {
@@ -903,6 +929,13 @@ impl App {
                                     Vec2::splat(icon),
                                 );
                                 paint_icon(ui, icon_rect, e, t, icons);
+                                crate::tags_ui::dots(
+                                    ui,
+                                    rect.right() - 6.0,
+                                    rect.top() + 10.0,
+                                    &tagged,
+                                    t,
+                                );
                                 name_rect = Rect::from_x_y_ranges(
                                     rect.left() + 6.0..=rect.right() - 6.0,
                                     icon_rect.bottom() + 6.0..=rect.bottom() - 4.0,
@@ -1026,7 +1059,9 @@ impl App {
                             if resp.secondary_clicked() && crate::keyhook::shift_held() {
                                 out.menu = Some(Some(Cmd::ShellMenu));
                             } else {
-                                resp.context_menu(|ui| item_menu(ui, e, &mut out.menu));
+                                resp.context_menu(|ui| {
+                                    item_menu(ui, e, &mut out.menu, tags, &mut out.tag);
+                                });
                             }
                         }
                     }
@@ -1226,6 +1261,10 @@ impl App {
         }
         if let Some(cmd) = out.menu {
             self.menu_command(s, cmd);
+        }
+        if let Some(m) = out.tag {
+            self.active = s;
+            self.apply_tag_menu(s, m);
         }
     }
 }

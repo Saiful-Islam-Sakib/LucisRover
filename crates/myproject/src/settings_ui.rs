@@ -850,6 +850,7 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         "Folders you opened recently",
         &mut s.side_recent,
     );
+    toggle(ui, t, "Tags", "Colour and custom tags", &mut s.side_tags);
     toggle(ui, t, "Linux", "WSL distributions", &mut s.side_linux);
 }
 fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {

@@ -29,8 +29,20 @@ pub struct Entry {
 impl Entry {
     /// Builds an entry without following links (cheap on Windows: data comes from the directory enumeration).
     pub fn from_dir_entry(de: &fs::DirEntry) -> io::Result<Self> {
-        let md = de.metadata()?;
-        let name = de.file_name();
+        Ok(Self::build(de.metadata()?, de.file_name(), de.path()))
+    }
+
+    /// Builds an entry for a single path (not following links), e.g. a search hit.
+    pub fn from_path(path: &std::path::Path) -> io::Result<Self> {
+        let md = fs::symlink_metadata(path)?;
+        let name = path
+            .file_name()
+            .map(OsString::from)
+            .unwrap_or_else(|| path.as_os_str().to_owned());
+        Ok(Self::build(md, name, path.to_path_buf()))
+    }
+
+    fn build(md: fs::Metadata, name: OsString, path: PathBuf) -> Self {
         let is_link = md.file_type().is_symlink();
         let Attributes {
             is_dir,
@@ -48,11 +60,11 @@ impl Entry {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default()
         };
-        Ok(Self {
+        Self {
             sort_name: display_name.to_lowercase(),
             display_name,
             extension,
-            path: de.path(),
+            path,
             is_dir,
             is_link,
             hidden,
@@ -63,7 +75,7 @@ impl Entry {
             size: (!is_dir).then_some(md.len()),
             modified: md.modified().ok(),
             name,
-        })
+        }
     }
 
     /// Explorer-like type description, e.g. "File folder" or "TXT File".

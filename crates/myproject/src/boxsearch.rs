@@ -49,6 +49,7 @@ pub(crate) const SYNTAX: &[(&str, &str)] = &[
         "Date modified (dc: created)",
     ),
     ("file:   folder:", "Only files / only folders"),
+    ("tag:red   tag:\"Project X\"", "Tagged items anywhere"),
     ("case:   wfn:   regex:", "Match case / whole name / regex"),
 ];
 
@@ -61,6 +62,8 @@ struct Key {
     /// Index epoch and change counter: results are refreshed when the index changes.
     epoch: u64,
     changes: u64,
+    /// Tag edits refresh `tag:` searches.
+    tags: u64,
 }
 
 /// One tab's search box.
@@ -158,6 +161,7 @@ impl App {
                 protected,
                 epoch,
                 changes,
+                tags: self.tags.rev,
             };
             if b.sent.as_ref() == Some(&key) {
                 continue;
@@ -172,9 +176,9 @@ impl App {
             }
             // Index changes only matter to results that came from the index.
             if !typed
-                && b.sent
-                    .as_ref()
-                    .is_some_and(|k| k.hidden == key.hidden && k.protected == key.protected)
+                && b.sent.as_ref().is_some_and(|k| {
+                    k.hidden == key.hidden && k.protected == key.protected && k.tags == key.tags
+                })
                 && b.status.as_ref().is_some_and(|st| !st.indexed)
             {
                 b.sent = Some(key);
@@ -186,6 +190,47 @@ impl App {
             b.busy = true;
             let cancel = Arc::new(AtomicBool::new(false));
             b.cancel = Some(cancel.clone());
+            let (tag_terms, rest) = crate::tags::split_query(&key.text);
+            if !tag_terms.is_empty() {
+                let rest = rest.trim();
+                let query = if rest.is_empty() {
+                    None
+                } else {
+                    match Query::parse(rest) {
+                        Ok(q) => Some(q),
+                        Err(e) => {
+                            b.busy = false;
+                            b.status = Some(Status {
+                                count: 0,
+                                total: 0,
+                                elapsed: Duration::ZERO,
+                                indexed: false,
+                                error: Some(e),
+                            });
+                            continue;
+                        }
+                    }
+                };
+                let paths = self.tags.matching(&tag_terms);
+                let generation = b.generation;
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let vis = Visibility { hidden, protected };
+                thread::Builder::new()
+                    .name("tag-search".into())
+                    .spawn(move || {
+                        let start = Instant::now();
+                        let found = tagged(&paths, query.as_ref(), vis, &cancel, start);
+                        if !cancel.load(Ordering::Relaxed)
+                            && tx
+                                .send(Msg::BoxSearch(id, generation, Box::new(Ok(found))))
+                                .is_ok()
+                        {
+                            ctx.request_repaint();
+                        }
+                    })
+                    .ok();
+                continue;
+            }
             let query = match Query::parse(&key.text) {
                 Ok(q) => q,
                 Err(e) => {
@@ -284,6 +329,42 @@ impl App {
             }
             return;
         }
+    }
+}
+
+/// The tagged `paths` that still exist, are visible and match `query`.
+fn tagged(
+    paths: &[PathBuf],
+    query: Option<&Query>,
+    vis: Visibility,
+    cancel: &AtomicBool,
+    start: Instant,
+) -> Found {
+    let mut found = Vec::new();
+    for p in paths {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(e) = Entry::from_path(p) else {
+            continue;
+        };
+        let shown = if e.hidden && e.system {
+            vis.protected
+        } else {
+            vis.hidden || !e.hidden
+        };
+        if shown && query.is_none_or(|q| q.matches(&mut EntryItem::new(&e))) {
+            found.push(e);
+        }
+    }
+    let total = found.len();
+    found.truncate(MAX_RESULTS);
+    Found {
+        entries: found,
+        total,
+        elapsed: start.elapsed(),
+        indexed: false,
+        partial: false,
     }
 }
 

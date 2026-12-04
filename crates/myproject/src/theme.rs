@@ -53,6 +53,7 @@ pub mod glyph {
     pub const DISC: char = '\u{E958}';
     pub const SETTINGS: char = '\u{E713}';
     pub const CHECK: char = '\u{E73E}';
+    pub const TAG: char = '\u{E8EC}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FOLDER_FILL: char = '\u{E8D5}';
     pub const LIBRARY: char = '\u{E8F1}';
@@ -737,6 +738,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
     let starts = |p: &str| l.starts_with(p);
     Some(match () {
         _ if starts("open terminal") => glyph::TERMINAL,
+        _ if l == "tags" || starts("new tag") || starts("show tagged") => glyph::TAG,
         _ if starts("open in new tab") || starts("new tab") => glyph::ADD,
         _ if starts("open in other pane") || starts("other pane") => glyph::SPLIT,
         _ if starts("open containing") || starts("show in windows explorer") => glyph::FOLDER,
