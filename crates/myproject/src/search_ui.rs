@@ -207,8 +207,10 @@ impl App {
         let t = Theme::get(ui.ctx());
         let mut actions = Vec::new();
         let full = ui.max_rect();
-        ui.painter()
-            .vline(full.left() + 0.5, full.y_range(), Stroke::new(1.0, t.line));
+        if t.liquid.is_none() {
+            ui.painter()
+                .vline(full.left() + 0.5, full.y_range(), Stroke::new(1.0, t.line));
+        }
         ui.add_space(14.0);
         header(ui, &t, &mut actions);
         ui.add_space(10.0);
@@ -925,9 +927,10 @@ fn field(
     let focused = ui.memory(|m| m.has_focus(id));
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
     let fill = field_fill(t);
+    let fr = if t.liquid.is_some() { 12 } else { 7 };
     ui.painter().rect(
         rect,
-        7,
+        fr,
         fill,
         Stroke::new(
             if focused { 1.5 } else { 1.0 },
@@ -935,8 +938,8 @@ fn field(
         ),
         StrokeKind::Inside,
     );
-    theme::sheen(ui.painter(), rect, 7.0, t, 0.35, false);
-    let mut left = rect.left() + 10.0;
+    theme::sheen(ui.painter(), rect, fr as f32, t, 0.35, false);
+    let mut left = rect.left() + 12.0;
     if let Some(g) = icon {
         theme::paint_glyph(
             ui,
@@ -964,6 +967,13 @@ fn field(
 }
 
 fn field_fill(t: &Theme) -> Color32 {
+    if t.liquid.is_some() {
+        return if t.dark {
+            Color32::from_black_alpha(56)
+        } else {
+            Color32::from_white_alpha(120)
+        };
+    }
     let s = t.surface;
     let a = if t.dark { 0.55 } else { 0.8 };
     Color32::from_rgba_unmultiplied(s.r(), s.g(), s.b(), (a * 255.0) as u8)

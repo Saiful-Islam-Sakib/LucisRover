@@ -94,6 +94,45 @@ pub enum Backdrop {
     Acrylic,
 }
 
+/// Liquid Glass: floating translucent panels over a gradient wallpaper. `Off` is the classic
+/// flat layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GlassLevel {
+    Off,
+    Subtle,
+    #[default]
+    Balanced,
+    Strong,
+}
+
+/// The gradient painted behind the glass panels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Wallpaper {
+    #[default]
+    Aurora,
+    Ocean,
+    Sunset,
+    Graphite,
+}
+
+impl Wallpaper {
+    pub const ALL: [Wallpaper; 4] = [
+        Wallpaper::Aurora,
+        Wallpaper::Ocean,
+        Wallpaper::Sunset,
+        Wallpaper::Graphite,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Wallpaper::Aurora => "Aurora",
+            Wallpaper::Ocean => "Ocean",
+            Wallpaper::Sunset => "Sunset",
+            Wallpaper::Graphite => "Graphite",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiFont {
     #[default]
@@ -235,6 +274,8 @@ pub struct Settings {
     /// Glossy sheen on selections, buttons and tabs, in percent (0 = matte).
     pub gloss: u8,
     pub backdrop: Backdrop,
+    pub glass: GlassLevel,
+    pub wallpaper: Wallpaper,
     /// Interface zoom in percent (75–175).
     pub ui_scale: u16,
     pub font: UiFont,
@@ -294,6 +335,8 @@ impl Default for Settings {
             opacity: 100,
             gloss: 60,
             backdrop: Backdrop::None,
+            glass: GlassLevel::Balanced,
+            wallpaper: Wallpaper::Aurora,
             ui_scale: 100,
             font: UiFont::SegoeUi,
             icon_set: IconSet::Classic,

@@ -1291,37 +1291,8 @@ impl App {
         ui.painter().vline(x + 0.5, full.y_range(), stroke);
         ui.allocate_rect(full, Sense::hover());
     }
-}
-
-impl eframe::App for App {
-    /// Transparent so a backdrop material or reduced opacity can show through the panels.
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0; 4]
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        crate::chrome::edge_resize(&ctx);
-        self.drain_messages();
-        self.drive_box_search();
-        self.update_tabs();
-        self.activate_side_under_pointer(&ctx);
-        self.check_close(&ctx);
-        self.handle_drops(&ctx);
-        self.watch_devices(&ctx);
-        self.pump_queue();
-        if self.ops.modal_open() || self.network.modal_open() {
-            // Dialogs own the keyboard.
-        } else if self.palette.is_some() {
-            self.palette_keys(&ctx);
-        } else {
-            self.handle_keys(&ctx);
-        }
-        self.update_title(&ctx);
-
-        self.apply_settings(&ctx);
-        self.drop_hover = None;
-        let t = Theme::get(&ctx);
+    fn classic_layout(&mut self, ui: &mut Ui, t: &Theme) {
+        let t = *t;
         Panel::top("tabstrip")
             .exact_size(46.0)
             .show_separator_line(false)
@@ -1378,6 +1349,142 @@ impl eframe::App for App {
                     self.side(ui, 0);
                 }
             });
+    }
+
+    /// Liquid Glass: floating panels with gaps over the wallpaper; the sidebar runs from the
+    /// tab bar down and the navigation row sits over the main sheet only.
+    fn liquid_layout(&mut self, ui: &mut Ui, t: &Theme) {
+        use crate::theme::glass_panel;
+        let t = *t;
+        let gap = 10;
+        Panel::top("tabstrip")
+            .exact_size(46.0)
+            .show_separator_line(false)
+            .frame(Frame::new())
+            .show(ui, |ui| self.tab_strip(ui, t.sidebar));
+        Panel::left("places")
+            .resizable(true)
+            .default_size(t.sidebar + 10.0)
+            .min_size(190.0)
+            .max_size(370.0)
+            .show_separator_line(false)
+            .frame(Frame::new().inner_margin(egui::Margin {
+                left: gap,
+                right: 0,
+                top: 0,
+                bottom: gap,
+            }))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                let mut c = ui.new_child(UiBuilder::new().max_rect(egui::Rect::from_min_max(
+                    r.min + egui::vec2(8.0, 8.0),
+                    r.max - egui::vec2(8.0, 8.0),
+                )));
+                c.set_clip_rect(r.intersect(ui.clip_rect()));
+                self.sidebar(&mut c);
+                ui.allocate_rect(r, Sense::hover());
+            });
+        Panel::top("navrow")
+            .exact_size(52.0)
+            .show_separator_line(false)
+            .frame(Frame::new().inner_margin(egui::Margin {
+                left: gap,
+                right: gap,
+                top: 0,
+                bottom: 2,
+            }))
+            .show(ui, |ui| self.nav_row(ui));
+        if self.ops.active().next().is_some() {
+            Panel::bottom("transfers")
+                .frame(Frame::new().inner_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    let r = ui.max_rect();
+                    glass_panel(ui.painter(), r, 18.0, &t, 1.0);
+                    let mut c = ui.new_child(UiBuilder::new().max_rect(r.shrink(10.0)));
+                    self.transfers_panel(&mut c);
+                    let used = c.min_rect().height() + 20.0;
+                    ui.allocate_space(egui::vec2(r.width(), used));
+                });
+        }
+        if self.search.open {
+            Panel::right("search-drawer")
+                .resizable(true)
+                .default_size(crate::search_ui::DRAWER_W + 10.0)
+                .min_size(350.0)
+                .max_size(630.0)
+                .show_separator_line(false)
+                .frame(Frame::new().inner_margin(egui::Margin {
+                    left: 0,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    let r = ui.max_rect();
+                    glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                    self.search_drawer(ui);
+                });
+        }
+        CentralPanel::default()
+            .frame(Frame::new().inner_margin(egui::Margin {
+                left: gap,
+                right: gap,
+                top: 0,
+                bottom: gap,
+            }))
+            .show(ui, |ui| {
+                let r = ui.max_rect();
+                glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                if self.split {
+                    self.split_layout(ui);
+                } else {
+                    self.side(ui, 0);
+                }
+            });
+    }
+}
+
+impl eframe::App for App {
+    /// Transparent so a backdrop material or reduced opacity can show through the panels.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        crate::chrome::edge_resize(&ctx);
+        self.drain_messages();
+        self.drive_box_search();
+        self.update_tabs();
+        self.activate_side_under_pointer(&ctx);
+        self.check_close(&ctx);
+        self.handle_drops(&ctx);
+        self.watch_devices(&ctx);
+        self.pump_queue();
+        if self.ops.modal_open() || self.network.modal_open() {
+            // Dialogs own the keyboard.
+        } else if self.palette.is_some() {
+            self.palette_keys(&ctx);
+        } else {
+            self.handle_keys(&ctx);
+        }
+        self.update_title(&ctx);
+
+        self.apply_settings(&ctx);
+        self.drop_hover = None;
+        let t = Theme::get(&ctx);
+        crate::theme::paint_wallpaper(&ctx, &t);
+        if t.liquid.is_some() {
+            self.liquid_layout(ui, &t);
+        } else {
+            self.classic_layout(ui, &t);
+        }
         self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);

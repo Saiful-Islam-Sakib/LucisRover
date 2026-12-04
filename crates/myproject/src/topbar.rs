@@ -78,12 +78,19 @@ impl App {
         let tab_w = ((area.width() - add_w) / count as f32 - 5.0).clamp(60.0, 220.0);
         let mut x = area.left();
         let tab_h = 36.0;
+        let liquid = t.liquid.is_some();
         let mut child = ui.new_child(UiBuilder::new().max_rect(area));
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let ui = &mut child;
         for (i, tab) in tabs.iter().enumerate() {
-            let rect =
-                Rect::from_min_size(Pos2::new(x, area.bottom() - tab_h), Vec2::new(tab_w, tab_h));
+            let rect = if liquid {
+                Rect::from_center_size(
+                    Pos2::new(x + tab_w / 2.0, area.center().y + 2.0),
+                    Vec2::new(tab_w, 32.0),
+                )
+            } else {
+                Rect::from_min_size(Pos2::new(x, area.bottom() - tab_h), Vec2::new(tab_w, tab_h))
+            };
             x += tab_w + 5.0;
             let resp = ui.interact(
                 rect,
@@ -97,7 +104,13 @@ impl App {
                 sw: 0,
                 se: 0,
             };
-            if is_active {
+            if liquid {
+                if is_active {
+                    theme::glass_panel(ui.painter(), rect, 16.0, &t, 1.3);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, 16, t.hover);
+                }
+            } else if is_active {
                 ui.painter().rect_filled(rect, radius, t.surface_bg);
                 theme::sheen(ui.painter(), rect, 7.0, &t, 0.7, false);
             } else if resp.hovered() {
@@ -145,7 +158,8 @@ impl App {
                     Sense::click(),
                 );
                 if cr.hovered() {
-                    ui.painter().rect_filled(close_rect, 4, t.pressed);
+                    let r = if liquid { 11 } else { 4 };
+                    ui.painter().rect_filled(close_rect, r, t.pressed);
                 }
                 theme::paint_glyph(ui, close_rect.center(), glyph::CLOSE, 9.0, t.muted);
                 close_clicked = cr
@@ -201,17 +215,19 @@ impl App {
                 }
             });
         }
-        let plus_rect = Rect::from_center_size(
-            Pos2::new(x + 18.0, area.bottom() - tab_h / 2.0),
-            Vec2::new(30.0, 29.0),
-        );
+        let plus_y = if liquid {
+            area.center().y + 2.0
+        } else {
+            area.bottom() - tab_h / 2.0
+        };
+        let plus_rect = Rect::from_center_size(Pos2::new(x + 18.0, plus_y), Vec2::new(30.0, 29.0));
         let plus = ui.interact(
             plus_rect,
             ui.scope_id().with(("tab-plus", s)),
             Sense::click(),
         );
         if plus.hovered() {
-            theme::gloss_fill(ui.painter(), plus_rect, 5.0, t.hover, &t);
+            theme::gloss_fill(ui.painter(), plus_rect, t.round(5.0, 29.0), t.hover, &t);
         }
         theme::paint_glyph(ui, plus_rect.center(), glyph::ADD, 12.0, t.text);
         if let Some(from) = plus.dnd_release_payload::<TabDrag>() {
@@ -268,6 +284,7 @@ impl App {
         let narrow = full.width() < 760.0;
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            let slot = theme::GlassSlot::begin(ui);
             let pane = self.pane(s);
             let h = pane.history();
             let mut jump_back = None;
@@ -294,6 +311,7 @@ impl App {
                 .on_hover_text("Up to parent folder (Alt+Up)");
             let refresh =
                 theme::icon_button(ui, glyph::REFRESH, true).on_hover_text("Refresh (F5)");
+            slot.end_pill(ui, 38.0, 1.0);
             let pane = self.pane_mut(s);
             if back.clicked() {
                 pane.back(1);
@@ -320,14 +338,7 @@ impl App {
     fn address_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
         let (rect, bg) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
         let editing = self.sides[s].address.is_some();
-        let border = if editing { t.accent } else { t.line };
-        ui.painter().rect(
-            rect,
-            6,
-            t.surface,
-            Stroke::new(1.0, border),
-            StrokeKind::Inside,
-        );
+        field_frame(ui, rect, editing, t);
         if let Some(text) = &mut self.sides[s].address {
             let inner = rect.shrink2(Vec2::new(12.0, 0.0));
             let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
@@ -369,7 +380,7 @@ impl App {
             Sense::click(),
         );
         if star.hovered() {
-            theme::gloss_fill(ui.painter(), star_rect, 4.0, t.hover, t);
+            theme::gloss_fill(ui.painter(), star_rect, t.round(4.0, 26.0), t.hover, t);
         }
         theme::paint_glyph(
             ui,
@@ -457,7 +468,7 @@ impl App {
             let r = Rect::from_x_y_ranges(x..=x + w, rect.top() + 4.0..=rect.bottom() - 4.0);
             let resp = ui.interact(r, ui.scope_id().with(("crumb", s, i)), Sense::click());
             if resp.hovered() {
-                theme::gloss_fill(ui.painter(), r, 4.0, t.hover, t);
+                theme::gloss_fill(ui.painter(), r, t.round(4.0, r.height()), t.hover, t);
             }
             let y = rect.center().y - g.size().y / 2.0;
             ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
@@ -490,13 +501,7 @@ impl App {
     fn filter_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
         let focused = self.sides[s].filter_had_focus;
-        ui.painter().rect(
-            rect,
-            6,
-            t.surface,
-            Stroke::new(1.0, if focused { t.accent } else { t.line }),
-            StrokeKind::Inside,
-        );
+        field_frame(ui, rect, focused, t);
         let tab = self.sides[s].tabs.active();
         let busy = tab.search.busy;
         let has_text = !tab.search.text.is_empty();
@@ -537,7 +542,7 @@ impl App {
             Sense::click(),
         );
         if side_resp.hovered() {
-            theme::gloss_fill(ui.painter(), side_btn, 4.0, t.hover, t);
+            theme::gloss_fill(ui.painter(), side_btn, t.round(4.0, 26.0), t.hover, t);
         }
         theme::paint_glyph(
             ui,
@@ -628,5 +633,27 @@ impl App {
             Phase::Loading => "Loading the file-name index…".into(),
             Phase::Failed(e) => format!("The index failed ({e}); searches scan folders."),
         }
+    }
+}
+
+/// The address and search field background: a glass pill with Liquid Glass, otherwise a
+/// rounded box; the accent border shows focus.
+fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
+    if t.liquid.is_some() {
+        let r = rect.height() / 2.0;
+        theme::glass_panel(ui.painter(), rect, r, t, 1.0);
+        if focused {
+            ui.painter()
+                .rect_stroke(rect, r, Stroke::new(1.5, t.accent), StrokeKind::Inside);
+        }
+    } else {
+        let border = if focused { t.accent } else { t.line };
+        ui.painter().rect(
+            rect,
+            6,
+            t.surface,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
     }
 }

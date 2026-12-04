@@ -713,9 +713,12 @@ impl App {
                             let selected = pane.is_selected(pos);
                             let hovered = resp.hovered();
                             let painter = ui.painter();
+                            let rr = if t.liquid.is_some() { 10.0 } else { 5.0 };
                             if selected {
-                                theme::gloss_fill(painter, rect, 5.0, t.selected, t);
-                                if details {
+                                theme::gloss_fill(painter, rect, rr, t.selected, t);
+                                if t.liquid.is_some() && (details || columns) {
+                                    theme::glass_panel(painter, rect, rr, t, 0.0);
+                                } else if details {
                                     let inset = (h * 0.25).round();
                                     let bar = Rect::from_x_y_ranges(
                                         rect.left()..=rect.left() + 3.0,
@@ -731,7 +734,7 @@ impl App {
                                     );
                                 }
                             } else if hovered {
-                                theme::gloss_fill(painter, rect, 5.0, t.hover, t);
+                                theme::gloss_fill(painter, rect, rr, t.hover, t);
                             }
                             if cursor == Some(pos) {
                                 out.cursor_rect = Some(rect);

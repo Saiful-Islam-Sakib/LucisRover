@@ -144,7 +144,9 @@ pub(crate) fn tree_row(
         Vec2::new(16.0, t.side_row),
     );
     let painter = ui.painter();
-    if active {
+    if active && t.liquid.is_some() {
+        theme::gloss_fill(painter, rect, 10.0, t.selected, &t);
+    } else if active {
         theme::gloss_fill(painter, rect, 5.0, t.accent_soft, &t);
         let bar = Rect::from_center_size(
             Pos2::new(rect.left() + 1.5, rect.center().y),
@@ -152,7 +154,7 @@ pub(crate) fn tree_row(
         );
         painter.rect_filled(bar, 2, t.accent);
     } else {
-        theme::hover_fill(ui, rect, &resp, &t, 5);
+        theme::hover_fill(ui, rect, &resp, &t, if t.liquid.is_some() { 10 } else { 5 });
     }
     // Indent guides under each ancestor's chevron; rows are 1 px apart, so extend to touch.
     for k in 0..levels {

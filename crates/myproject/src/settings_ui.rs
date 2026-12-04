@@ -10,8 +10,8 @@ use crate::{
     app::App,
     fonts,
     settings::{
-        AccentSource, Backdrop, ClickMode, Density, FileIcons, FolderTint, IconSet, OpenFolders,
-        Palette, Settings, Startup, ThemeChoice, UiFont, ViewMode,
+        AccentSource, Backdrop, ClickMode, Density, FileIcons, FolderTint, GlassLevel, IconSet,
+        OpenFolders, Palette, Settings, Startup, ThemeChoice, UiFont, ViewMode, Wallpaper,
     },
     theme::{self, Theme, glyph},
 };
@@ -327,6 +327,56 @@ const ACCENT_PRESETS: [[u8; 3]; 8] = [
     [0x64, 0x74, 0x8b],
 ];
 
+/// Wallpaper swatches for Liquid Glass: the gradient with a small glass card on it.
+fn wallpapers(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+    row(ui, t, "Wallpaper", "The colors behind the glass", |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for w in Wallpaper::ALL {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(64.0, 44.0), Sense::click());
+            let mut mesh = egui::Mesh::default();
+            let n = 8;
+            for j in 0..=n {
+                for i in 0..=n {
+                    let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
+                    mesh.colored_vertex(
+                        egui::pos2(
+                            rect.left() + u * rect.width(),
+                            rect.top() + v * rect.height(),
+                        ),
+                        crate::theme::wallpaper_color(w, t.dark, u, v),
+                    );
+                }
+            }
+            for j in 0..n {
+                for i in 0..n {
+                    let a = (j * (n + 1) + i) as u32;
+                    let b = (n + 1) as u32;
+                    mesh.add_triangle(a, a + 1, a + b);
+                    mesh.add_triangle(a + 1, a + b + 1, a + b);
+                }
+            }
+            let p = ui.painter().with_clip_rect(rect);
+            p.add(egui::Shape::mesh(mesh));
+            let stroke = if s.wallpaper == w {
+                Stroke::new(2.0, t.accent)
+            } else if resp.hovered() {
+                Stroke::new(1.0, t.faint)
+            } else {
+                Stroke::new(1.0, t.line)
+            };
+            ui.painter()
+                .rect_stroke(rect, 8, stroke, egui::StrokeKind::Outside);
+            if resp
+                .on_hover_text(w.label())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                s.wallpaper = w;
+            }
+        }
+    });
+}
+
 /// Color-scheme swatches: a miniature window in each scheme's colors.
 fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     let per_row = 4;
@@ -346,6 +396,8 @@ fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                     gloss: s.gloss as f32 / 100.0,
                     backdrop: false,
                     simple_icons: false,
+                    glass: crate::settings::GlassLevel::Off,
+                    wallpaper: Default::default(),
                 });
                 let sel = s.palette == p;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 86.0), Sense::click());
@@ -490,6 +542,23 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
             (FolderTint::Neutral, "Neutral gray"),
         ],
     );
+    section(ui, "Liquid Glass", t);
+    choice(
+        ui,
+        t,
+        "Glass",
+        "Floating translucent panels over a soft wallpaper; Off is the classic flat look",
+        &mut s.glass,
+        &[
+            (GlassLevel::Off, "Off"),
+            (GlassLevel::Subtle, "Subtle"),
+            (GlassLevel::Balanced, "Balanced"),
+            (GlassLevel::Strong, "Strong"),
+        ],
+    );
+    if s.glass != GlassLevel::Off {
+        wallpapers(ui, s, t);
+    }
     section(ui, "Window", t);
     choice(
         ui,

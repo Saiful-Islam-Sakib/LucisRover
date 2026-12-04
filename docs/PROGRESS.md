@@ -326,7 +326,7 @@ Date modified, Size, Case-sensitive / whole word**; glass = **acrylic** (stronge
    snapshots; a real screen capture looks right.
 4. **Reverted** (user: "side bar and top bar was nicer before"): `Backdrop` default is `None` again.
 
-## UI v6 — Liquid Glass (mockup awaiting approval)
+## UI v6 — Liquid Glass (done; mockup approved)
 
 User asked for an Apple Liquid Glass–inspired design across the app (ref liquidglassdesign.com).
 Answers: built-in **gradient wallpaper** behind the glass (customizable); **floating** inset sidebar +
@@ -335,6 +335,25 @@ first. Mockup: `design/liquid-glass-mockup.html` (live switches for theme/intens
 Rust note: egui can't blur, but the wallpaper is a smooth gradient so translucent fills + specular
 rim + sheen reproduce the look; content under floating bars needs higher opacity.
 
+Implementation (Settings › Appearance › Liquid Glass: Glass Off/Subtle/Balanced/Strong + Wallpaper
+Aurora/Ocean/Sunset/Graphite; `settings.glass`, `settings.wallpaper`; Off = classic flat look):
+- `theme.rs`: `Theme.liquid: Option<Liquid>` (tint/rim/popup opacity per level; never for High
+  contrast); `paint_wallpaper` (vertex-colored mesh on the background layer), `glass_panel`/
+  `glass_shapes` (feathered tinted fill + top glow + directional specular `rim_mesh`),
+  `GlassSlot` (pill behind a later-laid-out LTR/RTL group), `group_break` (pill split vs `vsep`),
+  `Theme::round` (pill radius), translucent fields/chips in `style()`, popups get rim + glow.
+- `app.rs`: `liquid_layout` (10 px gaps; sidebar card from below the tabs, nav row + sheet +
+  drawer + transfers as floating cards) vs `classic_layout` (unchanged).
+- Topbar: tab = glass pill, nav buttons in one pill, address/search = glass pills (`field_frame`).
+- Command strip groups are pills; rows/tree selection = rounded 10 px, no accent bar; divider lines
+  skipped. Verified dark, light, menu, settings, drawer and Glass Off via snapshots.
+
+## Bookmarks (next; decisions made)
+
+Replace Favorites with Chrome-like bookmarks: star at the end of the address bar opens a popup
+(Name, Folder for nested sidebar groups, Color tag, Note, Shortcut Ctrl+1..9; Done/Remove).
+Targets files and folders. Stored as plain JSON `bookmarks.json` written atomically; migrate
+`session.favorites` once. Sidebar "Bookmarks" section, hideable via `side_bookmarks` setting.
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

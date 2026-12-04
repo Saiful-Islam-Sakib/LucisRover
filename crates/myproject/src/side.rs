@@ -46,16 +46,18 @@ impl App {
         let status =
             Rect::from_x_y_ranges(full.x_range(), full.bottom() - STATUS_H..=full.bottom());
         let mut main = Rect::from_x_y_ranges(full.x_range(), commands.bottom()..=status.top());
-        painter.hline(
-            commands.x_range(),
-            commands.bottom() - 0.5,
-            Stroke::new(1.0, t.line),
-        );
-        painter.hline(
-            status.x_range(),
-            status.top() + 0.5,
-            Stroke::new(1.0, t.line),
-        );
+        if t.liquid.is_none() {
+            painter.hline(
+                commands.x_range(),
+                commands.bottom() - 0.5,
+                Stroke::new(1.0, t.line),
+            );
+            painter.hline(
+                status.x_range(),
+                status.top() + 0.5,
+                Stroke::new(1.0, t.line),
+            );
+        }
         if self.split && self.active == s {
             painter.hline(full.x_range(), full.top() + 1.0, Stroke::new(2.0, t.accent));
         }
@@ -129,8 +131,10 @@ impl App {
         let view = self.sides[s].tabs.active().view;
         let mut layout = Layout::left_to_right(Align::Center);
         layout.main_wrap = false;
+        const PILL_H: f32 = 37.0;
         ui.with_layout(layout, |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
+            let mut slot = theme::GlassSlot::begin(ui);
             let label = |l: &'static str| if narrow { "" } else { l };
             let label2 = |l: &'static str| if medium { "" } else { l };
             if theme::command_button(
@@ -146,7 +150,7 @@ impl App {
             {
                 action = Some(StripAction::Cmd(Cmd::NewFolder));
             }
-            theme::vsep(ui);
+            theme::group_break(ui, &mut slot, PILL_H);
             for (g, name, cmd, enabled) in [
                 (glyph::CUT, "Cut", Cmd::CutItems, has_sel),
                 (glyph::COPY, "Copy", Cmd::CopyItems, has_sel),
@@ -161,7 +165,7 @@ impl App {
                     action = Some(StripAction::Cmd(cmd));
                 }
             }
-            theme::vsep(ui);
+            theme::group_break(ui, &mut slot, PILL_H);
             if theme::command_button(
                 ui,
                 Some(glyph::TERMINAL),
@@ -175,9 +179,11 @@ impl App {
             {
                 action = Some(StripAction::Cmd(Cmd::Terminal));
             }
+            slot.end_pill(ui, PILL_H, 1.1);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
+                let slot = theme::GlassSlot::begin(ui);
                 let more = theme::icon_button(ui, glyph::MORE, true).on_hover_text("More");
                 Popup::menu(&more).show(|ui| {
                     ui.set_min_width(230.0);
@@ -298,6 +304,7 @@ impl App {
                 if let Some(g) = group_out {
                     action = Some(StripAction::Group(g));
                 }
+                slot.end_pill(ui, PILL_H, 1.1);
             });
         });
         let Some(action) = action else { return };
