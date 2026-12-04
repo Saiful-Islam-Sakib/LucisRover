@@ -1379,6 +1379,7 @@ impl eframe::App for App {
         self.toast(&ctx);
         self.update_item_drag(&ctx);
         self.drop_overlay(&ctx);
+        crate::theme::glass_pass(&ctx);
 
         let loading = self
             .visible_sides()

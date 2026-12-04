@@ -292,8 +292,13 @@ all subfolders, results in the main file list" using the index engine (no separa
    `Theme.gloss`. `theme::sheen` tessellates the rounded rect and recolors vertices: white light
    fading from the top to 60 % height, faint shade at the bottom, 1 px top rim; `gloss_fill` = fill +
    sheen. Used on selected/hovered rows (list, columns, tree), sidebar items, command buttons, hover
-   fills, tabs (active tab without bottom shade). Glass = existing backdrop/opacity settings.
-   Verified by dark and light snapshots.
+   fills, tabs (active tab without bottom shade). Window glass = existing backdrop/opacity settings.
+   **Glass menus/popups** (user chose "Both"): `Theme::glass_fill` = surface at up to 20 %
+   transparency (scaled by Gloss) for `window_fill`, so menus, popups, tooltips, toasts and dialogs
+   are see-through; `theme::glass_pass` (end of `App::ui`, before the snapshot) adds the sheen under
+   each area's contents by wrapping the layer's first shape (the Frame background). egui can't blur,
+   so transparency is capped for readability. High contrast forces gloss 0. The native Windows
+   "Show more options" menu stays an opaque dark Win32 menu. Verified by dark and light snapshots.
 8. **Snapshot harness**: steps `click:x,y`, `rclick:x,y`, `move:x,y` (logical points; the image is
    1.5×), injected in `raw_input_hook`. `|` separates steps, so it can't be typed with `text:`.
 

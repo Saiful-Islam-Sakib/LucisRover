@@ -156,7 +156,7 @@ impl App {
         painter.rect(
             rect,
             6,
-            t.surface,
+            t.glass_fill(),
             Stroke::new(1.0, t.line),
             StrokeKind::Outside,
         );

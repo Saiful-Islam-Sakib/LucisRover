@@ -111,8 +111,8 @@ pub struct Theme {
     pub side_row: f32,
     pub sidebar: f32,
     pub font: f32,
-    /// Main-window panel backgrounds; translucent with a backdrop or reduced opacity. Popups
-    /// and cards keep the opaque `chrome`/`surface`.
+    /// Main-window panel backgrounds; translucent with a backdrop or reduced opacity. Cards keep
+    /// the opaque `chrome`/`surface`; floating surfaces use [`Theme::glass_fill`].
     pub chrome_bg: Color32,
     pub surface_bg: Color32,
     /// Built-in art instead of Windows' file icons.
@@ -284,7 +284,12 @@ impl Theme {
             t.selected = alpha(t.accent, if dark { 0.24 } else { 0.16 });
         }
         t.simple_icons = look.simple_icons;
-        t.gloss = look.gloss.clamp(0.0, 1.0);
+        // High contrast stays solid: no translucency, no sheen.
+        t.gloss = if look.palette == Palette::HighContrast {
+            0.0
+        } else {
+            look.gloss.clamp(0.0, 1.0)
+        };
         t
     }
 
@@ -403,6 +408,14 @@ impl Theme {
         }
     }
 
+    /// Fill of floating surfaces: the surface color, made translucent by the Gloss setting
+    /// (opaque at 0 %, 20 % see-through at 100 %; egui can't blur what's behind).
+    pub fn glass_fill(&self) -> Color32 {
+        let a = 1.0 - 0.2 * self.gloss;
+        let s = self.surface;
+        Color32::from_rgba_unmultiplied(s.r(), s.g(), s.b(), (a * 255.0).round() as u8)
+    }
+
     pub fn small(&self) -> f32 {
         (self.font - 3.0).max(10.0)
     }
@@ -432,7 +445,7 @@ impl Theme {
         };
         let r5 = CornerRadius::same(5);
         v.panel_fill = self.surface;
-        v.window_fill = self.surface;
+        v.window_fill = self.glass_fill();
         v.extreme_bg_color = self.surface;
         v.text_edit_bg_color = Some(self.surface);
         v.faint_bg_color = self.hover;
@@ -699,9 +712,22 @@ pub(crate) fn sheen(
     weight: f32,
     shade_bottom: bool,
 ) {
+    for s in sheen_shapes(rect, radius, t, weight, shade_bottom) {
+        painter.add(s);
+    }
+}
+
+/// The shapes [`sheen`] paints; empty when gloss is off.
+fn sheen_shapes(
+    rect: Rect,
+    radius: f32,
+    t: &Theme,
+    weight: f32,
+    shade_bottom: bool,
+) -> Vec<egui::Shape> {
     let k = t.gloss * weight;
     if k <= 0.0 || rect.height() < 4.0 {
-        return;
+        return Vec::new();
     }
     let (light, shade) = if t.dark { (0.13, 0.10) } else { (0.75, 0.035) };
     let mut points = Vec::new();
@@ -729,14 +755,65 @@ pub(crate) fn sheen(
             Color32::from_black_alpha((dark * edge * 255.0) as u8)
         };
     }
-    painter.add(mesh);
     let rim = Color32::from_white_alpha(((if t.dark { 0.10 } else { 0.6 }) * k * 255.0) as u8);
     let inset = radius.min(rect.width() / 2.0);
-    painter.hline(
-        rect.left() + inset..=rect.right() - inset,
-        rect.top() + 0.5,
-        Stroke::new(1.0, rim),
-    );
+    vec![
+        egui::Shape::mesh(mesh),
+        egui::Shape::hline(
+            rect.left() + inset..=rect.right() - inset,
+            rect.top() + 0.5,
+            Stroke::new(1.0, rim),
+        ),
+    ]
+}
+
+/// Glass for floating surfaces (menus, popups, tooltips, toasts, dialogs): their fill is
+/// translucent (see [`Theme::glass_fill`]); this lays the sheen over each frame's background,
+/// under its contents. Call once per frame after all UI is built.
+pub(crate) fn glass_pass(ctx: &egui::Context) {
+    use egui::{Order, Shape, layers::ShapeIdx};
+    let t = Theme::get(ctx);
+    if t.gloss <= 0.0 {
+        return;
+    }
+    // Only real areas: bare layer painters (drop overlay, drag label) have no area state.
+    let layers: Vec<egui::LayerId> = ctx.memory(|m| {
+        m.layer_ids()
+            .filter(|l| matches!(l.order, Order::Middle | Order::Foreground | Order::Tooltip))
+            .filter(|l| m.area_rect(l.id).is_some())
+            .collect()
+    });
+    ctx.graphics_mut(|g| {
+        for layer in layers {
+            let Some(list) = g.get_mut(layer) else {
+                continue;
+            };
+            if list.is_empty() {
+                continue;
+            }
+            // A Frame reserves the layer's first shape for its background (shadow + rect).
+            list.mutate_shape(ShapeIdx(0), |cs| {
+                let frame = match &cs.shape {
+                    Shape::Rect(r) => Some(r.clone()),
+                    Shape::Vec(v) => v.iter().rev().find_map(|s| match s {
+                        Shape::Rect(r) => Some(r.clone()),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                let Some(frame) = frame.filter(|r| r.fill.a() > 0 && r.blur_width == 0.0) else {
+                    return;
+                };
+                let radius = frame.corner_radius.nw as f32;
+                let extra = sheen_shapes(frame.rect, radius, &t, 0.8, false);
+                if extra.is_empty() {
+                    return;
+                }
+                let orig = std::mem::replace(&mut cs.shape, Shape::Noop);
+                cs.shape = Shape::Vec(std::iter::once(orig).chain(extra).collect());
+            });
+        }
+    });
 }
 /// A 32 × 32 borderless icon button (navigation row, command strip).
 pub fn icon_button(ui: &mut Ui, g: char, enabled: bool) -> Response {

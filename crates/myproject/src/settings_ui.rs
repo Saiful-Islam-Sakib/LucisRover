@@ -522,7 +522,7 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         ui,
         t,
         "Gloss",
-        "A glassy sheen on selections, buttons and tabs; 0% is matte",
+        "Glass menus and popups plus a sheen on selections, buttons and tabs; 0% is matte",
         |ui| {
             ui.spacing_mut().slider_width = 150.0;
             ui.add(egui::Slider::new(&mut s.gloss, 0..=100).suffix("%"));
