@@ -752,7 +752,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("move to other") => '\u{E8DE}',
         _ if starts("move up") || l == "up" || starts("go back") => glyph::UP,
         _ if starts("move down") => '\u{E74B}',
-        _ if starts("copy") || starts("duplicate") => glyph::COPY,
+        _ if starts("copy") || starts("duplicate") || starts("find duplicate") => glyph::COPY,
         _ if starts("cut") => glyph::CUT,
         _ if starts("paste") => glyph::PASTE,
         _ if starts("rename") || starts("batch rename") || starts("edit") => glyph::RENAME,

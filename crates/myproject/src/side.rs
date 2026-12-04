@@ -205,6 +205,7 @@ impl App {
                         ("Go to folder…", Cmd::GoTo),
                         ("Command palette", Cmd::CommandPalette),
                         ("Storage and drives", Cmd::OpenStorage),
+                        ("Find duplicate files…", Cmd::FindDuplicates),
                     ] {
                         if ui
                             .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))

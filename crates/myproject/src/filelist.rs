@@ -601,6 +601,9 @@ impl App {
                 {
                     out.background = Some(BgAction::Cmd(Cmd::Terminal));
                 }
+                if ui.button(theme::mi("Find duplicate files…")).clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::FindDuplicates));
+                }
                 ui.separator();
                 if ui.button(theme::mi("Properties")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::FolderProperties));

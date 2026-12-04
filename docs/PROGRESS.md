@@ -367,6 +367,12 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Entry points: Ctrl+Shift+F2, context menu "Batch rename…", command palette, and **F2 with several items selected** (replaces Explorer-style numbering).
 - Verified by snapshot run: 7 files renamed, then Ctrl+Z restored all names.
 
+### Duplicate finder (done)
+- Engine `myproject-ops/src/dups.rs`: walk (skips symlinks/junctions, optionally hidden/system) → group by size → XXH3 of the first 64 KiB → full XXH3-128 only for big files that still match. Hashing runs on up to 8 threads; `Progress` atomics give stage/bytes and a cancel flag. 2 unit tests.
+- Dialog `myproject/src/dups_ui.rs`: scans the selected folders (or the current one) in the background with a progress bar; min-size filter and hidden toggle rescan; groups sorted by wasted space; auto-select keep newest/oldest/shortest path; refuses to delete a group where every copy is ticked; "Move to Recycle Bin" runs a normal Trash job (Undo works); double-click a row shows it in its folder.
+- Entry points: folder background right-click "Find duplicate files…", ⋯ menu, command palette.
+- Verified by snapshot: 3 identical JPGs found, 2 recycled, 1 kept.
+
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

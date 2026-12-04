@@ -11,6 +11,7 @@ mod columns;
 mod commands;
 mod details;
 mod dragdrop;
+mod dups_ui;
 mod filelist;
 mod fonts;
 mod icons;

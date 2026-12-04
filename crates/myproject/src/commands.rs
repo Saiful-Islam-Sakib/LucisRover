@@ -27,6 +27,7 @@ pub enum Cmd {
     CommandPalette,
     GoTo,
     OpenStorage,
+    FindDuplicates,
     Search,
     QuickLook,
     OpenWith,
@@ -263,6 +264,7 @@ pub const COMMANDS: &[CmdInfo] = &[
     ),
     c(Cmd::GoTo, "Go to folder…", &[k(CTRL, Key::P)], true),
     c(Cmd::OpenStorage, "Open storage dashboard", &[], true),
+    c(Cmd::FindDuplicates, "Find duplicate files…", &[], true),
     c(
         Cmd::QuickLook,
         "Quick Look preview",
