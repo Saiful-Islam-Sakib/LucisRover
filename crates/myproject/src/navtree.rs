@@ -145,7 +145,7 @@ pub(crate) fn tree_row(
     );
     let painter = ui.painter();
     if active {
-        painter.rect_filled(rect, 5, t.accent_soft);
+        theme::gloss_fill(painter, rect, 5.0, t.accent_soft, &t);
         let bar = Rect::from_center_size(
             Pos2::new(rect.left() + 1.5, rect.center().y),
             Vec2::new(3.0, 17.0),

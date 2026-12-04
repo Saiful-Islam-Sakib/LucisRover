@@ -249,15 +249,54 @@ an Everything-compatible query syntax).
    - App: `index_svc.rs` loads the cache (`%LOCALAPPDATA%\myProject\index.bin`, or the config dir
      when `MYPROJECT_CONFIG_DIR` is set), watches roots with `notify` (dirty folders rescanned every
      second, overflow → rebuild), rebuilds in the background 20 s after start, swaps + replays
-     changes, saves every 5 min and on exit. `quick_ui.rs` is the UI. Search window (Ctrl+Shift+F)
-     has "File names" (instant) / "File contents" (old search) modes; scope Everywhere / In folder;
-     sortable Name/Folder/Size/Date; ↑↓ PgUp PgDn Enter; context menu; "?" syntax help.
+     changes, saves every 5 min and on exit. (The separate instant-search window, `quick_ui.rs`, was
+     replaced by the toolbar search box in UI v4 — see below.)
    - Settings → Search and history: "Instant file name index", "Fast first index (administrator)".
    - Benchmark (`cargo run --release -p myproject-index --example bench -- C:\ "*.dll"`), C:, 827k
      items: walk 10–21 s, cache 57 MB, save 50 ms, load 70–90 ms, `*.dll` 24 ms, `report` 27 ms,
      `windows\system32\*.exe` 100 ms, empty query sorted by name 420 ms.
    - Snapshot testing: `MYPROJECT_INDEX_ROOTS="<dir>\"` limits roots; `MYPROJECT_SNAPSHOT_DELAY` is
-     in ms; `MYPROJECT_TEST_KEYS="ctrl+shift+f|text:*.txt"`.
+     in ms; `MYPROJECT_TEST_KEYS="ctrl+f|text:*.txt"`.
+
+## UI v4 batch — menu icons, dark menus, WSL, sidebar toggles, search box, gloss (done)
+
+User requests and answers (ask_user): gloss = "translucent glass + gentle gradient sheen on buttons and
+selections"; menu icons = same monochrome MDL2/Fluent set as the toolbar; search = "current folder and
+all subfolders, results in the main file list" using the index engine (no separate window).
+
+1. **Menu icons** (`68bdcc9`): `theme::menu_glyph(label)` maps labels to glyphs, `theme::mi(label)`
+   returns `egui::Atoms` with a 16 px icon gutter; used in every context/sidebar/item menu.
+2. **Dark native "Show more options" menu**: uxtheme ordinals 135 `SetPreferredAppMode` (2 dark /
+   3 light) + 136 `FlushMenuThemes` in `shellmenu::set_dark`, called from `apply_settings`.
+3. **WSL**: `\\wsl.localhost` lists only running distros, so `win::registered_wsl_distros` reads
+   `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\*\DistributionName` like Explorer; the
+   Linux sidebar section shows all registered distros (opening one starts it).
+4. **USB / ISO**: `win::drives()` includes removable and optical (mounted ISO) drives; the key hook
+   catches `WM_DEVICECHANGE` → `storage_ui::watch_devices` → `rescan_devices` → `load_places`, so
+   they appear/disappear live. Not physically tested. The index covers fixed drives only; searches in
+   USB/network/WSL folders scan instead.
+5. **Sidebar toggles**: `side_quick`, `side_recent`, `side_linux`, `frequent_folders` in Settings →
+   Appearance → Sidebar.
+6. **Search box** (`f1fa9e1`, `boxsearch.rs`): the toolbar box (Ctrl+F / F3) searches the current
+   folder and all subfolders as you type (120 ms debounce) and shows results in the file list
+   (`Pane::show_results` / `end_results` / `is_results`; `refresh` is a no-op in results mode).
+   Indexed folders use `Index::search` (scoped, live: re-runs when the index epoch/changes move);
+   others are walked breadth-first evaluating the same `Query` via `EntryItem` with partial results
+   every 300 ms. Cap 20 000 results (status bar says so). Details view shows a **Folder** column
+   (`SortKey::Folder`) and the heading reads "Results in …"; status bar shows count and "Found in N ms
+   from the index / by scanning". Esc or ✕ clears; opening a folder from results leaves search.
+   Hovering the search icon shows the syntax + index status. Search window = file contents only
+   (Ctrl+Shift+F, or the right-hand button of the empty box). `IndexService::search` and
+   `quick_ui.rs` removed.
+7. **Gloss**: `settings.gloss` (0–100 %, default 60; Settings → Appearance → Window → Gloss),
+   `Theme.gloss`. `theme::sheen` tessellates the rounded rect and recolors vertices: white light
+   fading from the top to 60 % height, faint shade at the bottom, 1 px top rim; `gloss_fill` = fill +
+   sheen. Used on selected/hovered rows (list, columns, tree), sidebar items, command buttons, hover
+   fills, tabs (active tab without bottom shade). Glass = existing backdrop/opacity settings.
+   Verified by dark and light snapshots.
+8. **Snapshot harness**: steps `click:x,y`, `rclick:x,y`, `move:x,y` (logical points; the image is
+   1.5×), injected in `raw_input_hook`. `|` separates steps, so it can't be typed with `text:`.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

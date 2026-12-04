@@ -655,7 +655,7 @@ impl App {
                         let resp =
                             ui.interact(rect, Id::unique(("group", s, tab_id, g)), Sense::click());
                         if resp.hovered() {
-                            ui.painter().rect_filled(rect, 5, t.hover);
+                            theme::gloss_fill(ui.painter(), rect, 5.0, t.hover, t);
                         }
                         let font = FontId::new(t.label(), fonts::semibold());
                         let g1 = theme::galley(ui, &run.label, font, t.text, rect.width() * 0.6);
@@ -714,7 +714,7 @@ impl App {
                             let hovered = resp.hovered();
                             let painter = ui.painter();
                             if selected {
-                                painter.rect_filled(rect, 5, t.selected);
+                                theme::gloss_fill(painter, rect, 5.0, t.selected, t);
                                 if details {
                                     let inset = (h * 0.25).round();
                                     let bar = Rect::from_x_y_ranges(
@@ -731,7 +731,7 @@ impl App {
                                     );
                                 }
                             } else if hovered {
-                                painter.rect_filled(rect, 5, t.hover);
+                                theme::gloss_fill(painter, rect, 5.0, t.hover, t);
                             }
                             if cursor == Some(pos) {
                                 out.cursor_rect = Some(rect);

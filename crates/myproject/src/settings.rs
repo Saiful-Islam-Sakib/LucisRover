@@ -232,6 +232,8 @@ pub struct Settings {
     pub folder_tint: FolderTint,
     /// Background opacity in percent (50–100).
     pub opacity: u8,
+    /// Glossy sheen on selections, buttons and tabs, in percent (0 = matte).
+    pub gloss: u8,
     pub backdrop: Backdrop,
     /// Interface zoom in percent (75–175).
     pub ui_scale: u16,
@@ -290,6 +292,7 @@ impl Default for Settings {
             accent_color: [0x3b, 0x82, 0xf6],
             folder_tint: FolderTint::Classic,
             opacity: 100,
+            gloss: 60,
             backdrop: Backdrop::None,
             ui_scale: 100,
             font: UiFont::SegoeUi,
@@ -353,6 +356,7 @@ impl Settings {
             }
         }
         self.opacity = self.opacity.clamp(50, 100);
+        self.gloss = self.gloss.min(100);
         self.ui_scale = self.ui_scale.clamp(75, 175);
         self.column_count = self.column_count.clamp(2, 6);
         self

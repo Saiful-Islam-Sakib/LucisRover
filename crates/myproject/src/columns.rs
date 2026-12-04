@@ -241,10 +241,9 @@ impl App {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new(width, row), Sense::click());
                 let on_path = hl_pos == Some(i);
                 if on_path {
-                    ui.painter()
-                        .rect_filled(r, 5, t.selected.gamma_multiply(0.75));
+                    theme::gloss_fill(ui.painter(), r, 5.0, t.selected.gamma_multiply(0.75), t);
                 } else if resp.hovered() {
-                    ui.painter().rect_filled(r, 5, t.hover);
+                    theme::gloss_fill(ui.painter(), r, 5.0, t.hover, t);
                 }
                 let icon_rect = Rect::from_center_size(
                     Pos2::new(r.left() + 17.0, r.center().y),

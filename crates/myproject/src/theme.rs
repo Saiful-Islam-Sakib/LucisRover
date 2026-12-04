@@ -117,6 +117,8 @@ pub struct Theme {
     pub surface_bg: Color32,
     /// Built-in art instead of Windows' file icons.
     pub simple_icons: bool,
+    /// Strength of the glossy sheen, 0 (matte) – 1.
+    pub gloss: f32,
 }
 
 /// Everything the theme is built from (see [`Theme::build`]).
@@ -130,6 +132,8 @@ pub struct Look {
     pub folder: FolderTint,
     /// Background opacity, 0.5–1.
     pub opacity: f32,
+    /// Glossy sheen strength, 0–1.
+    pub gloss: f32,
     /// A Windows backdrop material shows through the frame.
     pub backdrop: bool,
     pub simple_icons: bool,
@@ -280,6 +284,7 @@ impl Theme {
             t.selected = alpha(t.accent, if dark { 0.24 } else { 0.16 });
         }
         t.simple_icons = look.simple_icons;
+        t.gloss = look.gloss.clamp(0.0, 1.0);
         t
     }
 
@@ -297,6 +302,7 @@ impl Theme {
                 surface: hex(0x191c22),
                 surface_bg: hex(0x191c22),
                 simple_icons: false,
+                gloss: 0.0,
                 text: hex(0xe3e6ed),
                 muted: hex(0xa0a7b5),
                 faint: hex(0x727b8a),
@@ -325,6 +331,7 @@ impl Theme {
                 surface: hex(0xffffff),
                 surface_bg: hex(0xffffff),
                 simple_icons: false,
+                gloss: 0.0,
                 text: hex(0x242832),
                 muted: hex(0x687080),
                 faint: hex(0x969dab),
@@ -375,6 +382,7 @@ impl Theme {
             accent,
             folder: s.folder_tint,
             opacity: s.opacity as f32 / 100.0,
+            gloss: s.gloss as f32 / 100.0,
             backdrop,
             simple_icons: s.file_icons == FileIcons::Simple,
         })
@@ -663,10 +671,73 @@ pub(crate) fn hover_fill(ui: &Ui, rect: Rect, resp: &Response, t: &Theme, radius
     if resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, radius, t.pressed);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, radius, t.hover);
+        gloss_fill(ui.painter(), rect, radius as f32, t.hover, t);
     }
 }
 
+/// Fills `rect` with `color` and lays the glossy [`sheen`] over it.
+pub(crate) fn gloss_fill(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    color: Color32,
+    t: &Theme,
+) {
+    painter.rect_filled(rect, radius, color);
+    sheen(painter, rect, radius, t, 1.0, true);
+}
+
+/// Glass-like gloss: a soft light that fades out from the top edge to below the middle, a faint
+/// shade toward the bottom, and a thin bright rim along the top. Scaled by the Gloss setting
+/// (`t.gloss`) and `weight`; nothing is painted when gloss is off. Without `shade` the bottom
+/// stays untouched (for shapes that join a surface below, like the active tab).
+pub(crate) fn sheen(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    t: &Theme,
+    weight: f32,
+    shade_bottom: bool,
+) {
+    let k = t.gloss * weight;
+    if k <= 0.0 || rect.height() < 4.0 {
+        return;
+    }
+    let (light, shade) = if t.dark { (0.13, 0.10) } else { (0.75, 0.035) };
+    let mut points = Vec::new();
+    egui::epaint::tessellator::path::rounded_rectangle(
+        &mut points,
+        egui::epaint::RoundedRect::new(rect, radius),
+    );
+    let mut path = egui::epaint::tessellator::Path::default();
+    path.add_line_loop(&points);
+    let mut mesh = egui::Mesh::default();
+    path.fill(1.0, Color32::WHITE, &mut mesh);
+    for v in &mut mesh.vertices {
+        // Vertex color is premultiplied white with the feathering alpha.
+        let edge = v.color.a() as f32 / 255.0;
+        let y = ((v.pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        let lit = light * k * (1.0 - y / 0.6).max(0.0).powf(1.6);
+        let dark = if shade_bottom {
+            shade * k * ((y - 0.55) / 0.45).max(0.0)
+        } else {
+            0.0
+        };
+        v.color = if lit > 0.0 {
+            Color32::from_white_alpha((lit * edge * 255.0) as u8)
+        } else {
+            Color32::from_black_alpha((dark * edge * 255.0) as u8)
+        };
+    }
+    painter.add(mesh);
+    let rim = Color32::from_white_alpha(((if t.dark { 0.10 } else { 0.6 }) * k * 255.0) as u8);
+    let inset = radius.min(rect.width() / 2.0);
+    painter.hline(
+        rect.left() + inset..=rect.right() - inset,
+        rect.top() + 0.5,
+        Stroke::new(1.0, rim),
+    );
+}
 /// A 32 × 32 borderless icon button (navigation row, command strip).
 pub fn icon_button(ui: &mut Ui, g: char, enabled: bool) -> Response {
     icon_button_sized(ui, g, enabled, 32.0, 16.0)
@@ -725,7 +796,7 @@ pub fn command_button(
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 31.0), sense);
     if on {
-        ui.painter().rect_filled(rect, 5, t.accent_soft);
+        gloss_fill(ui.painter(), rect, 5.0, t.accent_soft, &t);
     } else if enabled {
         hover_fill(ui, rect, &resp, &t, 5);
     }
@@ -764,7 +835,7 @@ pub fn side_item(ui: &mut Ui, g: char, label: &str, active: bool, badge: Option<
         ui.allocate_exact_size(Vec2::new(ui.available_width(), t.side_row), Sense::click());
     let painter = ui.painter();
     if active {
-        painter.rect_filled(rect, 5, t.accent_soft);
+        gloss_fill(painter, rect, 5.0, t.accent_soft, &t);
         let bar = Rect::from_center_size(
             Pos2::new(rect.left() + 1.5, rect.center().y),
             Vec2::new(3.0, 17.0),

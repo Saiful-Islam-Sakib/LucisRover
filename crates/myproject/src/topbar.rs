@@ -99,12 +99,15 @@ impl App {
             };
             if is_active {
                 ui.painter().rect_filled(rect, radius, t.surface_bg);
+                theme::sheen(ui.painter(), rect, 7.0, &t, 0.7, false);
             } else if resp.hovered() {
-                ui.painter().rect_filled(
+                theme::gloss_fill(
+                    ui.painter(),
                     rect.shrink2(Vec2::new(0.0, 3.0))
                         .translate(Vec2::new(0.0, -1.0)),
-                    6,
+                    6.0,
                     t.hover,
+                    &t,
                 );
             }
             let loading = matches!(tab.pane.state(), LoadState::Loading);
@@ -208,7 +211,7 @@ impl App {
             Sense::click(),
         );
         if plus.hovered() {
-            ui.painter().rect_filled(plus_rect, 5, t.hover);
+            theme::gloss_fill(ui.painter(), plus_rect, 5.0, t.hover, &t);
         }
         theme::paint_glyph(ui, plus_rect.center(), glyph::ADD, 12.0, t.text);
         if let Some(from) = plus.dnd_release_payload::<TabDrag>() {
@@ -366,7 +369,7 @@ impl App {
             Sense::click(),
         );
         if star.hovered() {
-            ui.painter().rect_filled(star_rect, 4, t.hover);
+            theme::gloss_fill(ui.painter(), star_rect, 4.0, t.hover, t);
         }
         theme::paint_glyph(
             ui,
@@ -454,7 +457,7 @@ impl App {
             let r = Rect::from_x_y_ranges(x..=x + w, rect.top() + 4.0..=rect.bottom() - 4.0);
             let resp = ui.interact(r, ui.scope_id().with(("crumb", s, i)), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(r, 4, t.hover);
+                theme::gloss_fill(ui.painter(), r, 4.0, t.hover, t);
             }
             let y = rect.center().y - g.size().y / 2.0;
             ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
@@ -534,7 +537,7 @@ impl App {
             Sense::click(),
         );
         if side_resp.hovered() {
-            ui.painter().rect_filled(side_btn, 4, t.hover);
+            theme::gloss_fill(ui.painter(), side_btn, 4.0, t.hover, t);
         }
         theme::paint_glyph(
             ui,

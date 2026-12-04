@@ -343,6 +343,7 @@ fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                     accent: None,
                     folder: FolderTint::Classic,
                     opacity: 1.0,
+                    gloss: s.gloss as f32 / 100.0,
                     backdrop: false,
                     simple_icons: false,
                 });
@@ -515,6 +516,16 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         |ui| {
             ui.spacing_mut().slider_width = 150.0;
             ui.add(egui::Slider::new(&mut s.opacity, 50..=100).suffix("%"));
+        },
+    );
+    row(
+        ui,
+        t,
+        "Gloss",
+        "A glassy sheen on selections, buttons and tabs; 0% is matte",
+        |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            ui.add(egui::Slider::new(&mut s.gloss, 0..=100).suffix("%"));
         },
     );
     section(ui, "Text and icons", t);
