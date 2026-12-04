@@ -324,6 +324,16 @@ Date modified, Size, Case-sensitive / whole word**; glass = **acrylic** (stronge
 3. `Backdrop` now defaults to **Acrylic** (Win11 22H2+; older systems fall back silently).
    Note: `MYPROJECT_SNAPSHOT` can't capture the DWM backdrop, so translucent areas look grey in
    snapshots; a real screen capture looks right.
+4. **Reverted** (user: "side bar and top bar was nicer before"): `Backdrop` default is `None` again.
+
+## UI v6 — Liquid Glass (mockup awaiting approval)
+
+User asked for an Apple Liquid Glass–inspired design across the app (ref liquidglassdesign.com).
+Answers: built-in **gradient wallpaper** behind the glass (customizable); **floating** inset sidebar +
+capsule toolbars; glass **intensity setting** (Subtle/Balanced/Strong, default Balanced); mockup
+first. Mockup: `design/liquid-glass-mockup.html` (live switches for theme/intensity/wallpaper/menu).
+Rust note: egui can't blur, but the wallpaper is a smooth gradient so translucent fills + specular
+rim + sheen reproduce the look; content under floating bars needs higher opacity.
 
 ## Milestone 1 — Browsing foundation (done)
 
