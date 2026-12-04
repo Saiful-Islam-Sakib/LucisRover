@@ -533,6 +533,7 @@ impl App {
         } else {
             None
         };
+        let cmp = self.compare.as_ref().and_then(|c| c.view(s, base));
         let show_date = area.width() >= HIDE_DATE_BELOW;
         let meta_w = |c: &[f32; 3]| {
             (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
@@ -622,6 +623,9 @@ impl App {
                 }
                 if ui.button(theme::mi("Find duplicate files…")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::FindDuplicates));
+                }
+                if ui.button(theme::mi("Compare folders…")).clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::CompareFolders));
                 }
                 ui.separator();
                 if ui.button(theme::mi("Properties")).clicked() {
@@ -808,6 +812,7 @@ impl App {
                             }
                             let name = shown_name(e, settings);
                             let gs = git.and_then(|g| g.status(&e.path));
+                            let cs = cmp.as_ref().and_then(|c| c.status(&e.path));
                             let color = if gs == Some(crate::git::GitStatus::Ignored) {
                                 t.faint
                             } else {
@@ -834,6 +839,14 @@ impl App {
                                     name_right,
                                     rect.center().y,
                                     gs,
+                                    e.is_dir,
+                                    t,
+                                );
+                                name_right -= crate::compare_ui::badge(
+                                    ui,
+                                    name_right,
+                                    rect.center().y,
+                                    cs,
                                     e.is_dir,
                                     t,
                                 );
@@ -935,6 +948,15 @@ impl App {
                                         e.is_dir,
                                         t,
                                     );
+                                let right = right
+                                    - crate::compare_ui::badge(
+                                        ui,
+                                        right,
+                                        rect.center().y,
+                                        cs,
+                                        e.is_dir,
+                                        t,
+                                    );
                                 let right = (right
                                     - crate::tags_ui::dots(ui, right, rect.center().y, &tagged, t))
                                 .max(x + icon + 29.0);
@@ -969,6 +991,14 @@ impl App {
                                     rect.right() - 6.0,
                                     rect.top() + 10.0,
                                     &tagged,
+                                    t,
+                                );
+                                crate::compare_ui::badge(
+                                    ui,
+                                    rect.right() - 6.0,
+                                    rect.bottom() - 12.0,
+                                    cs,
+                                    e.is_dir,
                                     t,
                                 );
                                 name_rect = Rect::from_x_y_ranges(

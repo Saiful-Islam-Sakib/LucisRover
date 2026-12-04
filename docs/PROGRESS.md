@@ -400,6 +400,17 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Input: text, keys mapped to VT sequences, bracketed paste, Ctrl+C copies the selection (otherwise sends ^C), drag to select, right-click copies or pastes (copied files paste as quoted paths), wheel scrollback. App shortcuts are disabled while the terminal has focus.
 - Fonts: Cascadia Mono (falling back to Consolas) for the Monospace family, plus any installed Nerd Font (system or per-user) for prompt glyphs.
 - Verified by snapshot: oh-my-posh prompt renders; `Get-Location` output appears; opening `docs` auto-cds the shell.
+## Folder compare & sync (done; awaiting user review)
+
+- Core: `crates/myproject-ops/src/compare.rs` (`compare`, `plan`, `steps`; 6 tests). Compares by size + modified time (2 s tolerance), with an optional content hash. Names pair case-insensitively; links and junctions are not followed.
+- States: same, only-left, only-right, left/right newer, differ, conflict (file vs folder).
+- Sync modes: two-way, update L→R, mirror L→R, mirror R→L. Mirror deletes go to the Recycle Bin. A review screen with per-item checkboxes always appears before syncing.
+- UI: `crates/myproject/src/compare_ui.rs`.
+  - In place: command "Compare split panes" (palette / More menu) shows a compare bar above the split panes and new/newer/older/differs pills on each entry.
+  - Window: "Compare folders…" (palette, More menu, background context menu) opens a diff tree with chevrons, options, count pills, a mode combo and Preview → Sync now.
+- The sync runs as a job (`What::Sync`, overwrite policy) and rescans when it finishes.
+- Verified: preview list, a real two-way sync (6 items copied both ways), and the rescan reporting "The folders match".
+- Nits: in-place badges refresh only after a rescan (refresh button, folder change or sync).
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

@@ -206,6 +206,8 @@ impl App {
                         ("Command palette", Cmd::CommandPalette),
                         ("Storage and drives", Cmd::OpenStorage),
                         ("Find duplicate files…", Cmd::FindDuplicates),
+                        ("Compare folders…", Cmd::CompareFolders),
+                        ("Compare split panes", Cmd::ComparePanes),
                     ] {
                         if ui
                             .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))

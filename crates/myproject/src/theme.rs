@@ -82,6 +82,9 @@ pub mod glyph {
     pub const MAP_DRIVE: char = '\u{E8CE}';
     pub const DISCONNECT: char = '\u{E8CD}';
     pub const SIGN_IN: char = '\u{E8D7}';
+    pub const COMPARE: char = '\u{E8AB}';
+    pub const SYNC: char = '\u{E895}';
+    pub const SWAP: char = '\u{E8AB}';
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -754,6 +757,8 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("move to other") => '\u{E8DE}',
         _ if starts("move up") || l == "up" || starts("go back") => glyph::UP,
         _ if starts("move down") => '\u{E74B}',
+        _ if starts("compare") => glyph::COMPARE,
+        _ if starts("sync") => glyph::SYNC,
         _ if starts("copy") || starts("duplicate") || starts("find duplicate") => glyph::COPY,
         _ if starts("cut") => glyph::CUT,
         _ if starts("paste") => glyph::PASTE,

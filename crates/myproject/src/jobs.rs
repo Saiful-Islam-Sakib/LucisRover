@@ -77,6 +77,11 @@ pub(crate) enum What {
         sources: Vec<PathBuf>,
         dest: PathBuf,
     },
+    Sync {
+        left: PathBuf,
+        right: PathBuf,
+        count: usize,
+    },
     Extract {
         archive: PathBuf,
         /// Chosen by the worker (it depends on the archive's contents).
@@ -178,6 +183,11 @@ impl Job {
                 )
             }
             What::Extract { archive, .. } => format!("Extracting \"{}\"", display_name(archive)),
+            What::Sync { left, right, count } => format!(
+                "Syncing {count} items between {} and {}",
+                folder_name(left),
+                folder_name(right)
+            ),
         }
     }
 
@@ -228,6 +238,11 @@ impl Job {
                 ),
                 None => format!("Extracted \"{}\"", display_name(archive)),
             },
+            What::Sync { left, right, count } => format!(
+                "Synced {count} items between {} and {}",
+                folder_name(left),
+                folder_name(right)
+            ),
         }
     }
 

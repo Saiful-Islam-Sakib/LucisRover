@@ -164,6 +164,7 @@ pub struct App {
     pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
     pub(crate) batch: Option<crate::rename_ui::BatchRename>,
     pub(crate) dups: Option<crate::dups_ui::DupFinder>,
+    pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
@@ -278,6 +279,7 @@ impl App {
             bm_popup: None,
             batch: None,
             dups: None,
+            compare: None,
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
             network: Default::default(),
@@ -875,6 +877,8 @@ impl App {
             Cmd::Rename => self.begin_rename(s),
             Cmd::BatchRename => self.open_batch_rename(s),
             Cmd::FindDuplicates => self.open_find_duplicates(s),
+            Cmd::CompareFolders => self.open_compare(),
+            Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
             Cmd::ToggleTerminal => self.toggle_terminal(),
             Cmd::CloseWorkspace => self.close_workspace(),
@@ -1367,7 +1371,12 @@ impl App {
     /// Two sides with a draggable splitter between them (double-click resets to half).
     fn split_layout(&mut self, ui: &mut Ui) {
         const GAP: f32 = 6.0;
-        let full = ui.available_rect_before_wrap();
+        let mut full = ui.available_rect_before_wrap();
+        if self.compare.as_ref().is_some_and(|c| c.inplace) {
+            let bar = Rect::from_min_size(full.min, egui::vec2(full.width(), 38.0));
+            self.compare_bar(ui, bar);
+            full.min.y = bar.bottom();
+        }
         let min = (full.width() / 2.0 - GAP).min(260.0);
         let x = (full.left() + full.width() * self.split_ratio)
             .clamp(full.left() + min, full.right() - min);
@@ -1616,10 +1625,12 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         self.watch_devices(&ctx);
         self.pump_queue();
+        self.compare_tick();
         if self.ops.modal_open()
             || self.network.modal_open()
             || self.batch.is_some()
             || self.dups.is_some()
+            || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
             || self.ws_dialog.is_some()
         {
@@ -1648,6 +1659,7 @@ impl eframe::App for App {
         self.network_dialogs(&ctx);
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
+        self.compare_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);
         self.preview_window(&ctx);

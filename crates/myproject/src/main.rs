@@ -9,6 +9,7 @@ mod boxsearch;
 mod chrome;
 mod columns;
 mod commands;
+mod compare_ui;
 mod details;
 mod dragdrop;
 mod dups_ui;
