@@ -365,6 +365,7 @@ fn query(
                     path,
                     is_dir,
                     size: if is_dir { None } else { size },
+                    snippet: None,
                 });
             }
             let _ = rowset.ReleaseRows(

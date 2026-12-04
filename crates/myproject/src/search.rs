@@ -13,6 +13,10 @@ use regex::Regex;
 
 const MAX_RESULTS: usize = 1_000;
 const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
+/// Results get a matching line up to this many.
+const SNIPPETS: usize = 100;
+use crate::content_svc::SNIPPET_WIDTH;
+use myproject_content::extract;
 const MAX_REPORTED_ERRORS: usize = 12;
 
 /// A group of file types for the File type filter.
@@ -133,6 +137,8 @@ pub(crate) struct SearchResult {
     pub path: PathBuf,
     pub is_dir: bool,
     pub size: Option<u64>,
+    /// The matching line, for contents searches.
+    pub snippet: Option<String>,
 }
 
 #[derive(Debug)]
@@ -234,11 +240,23 @@ impl SearchRequest {
 
 /// Uses the Windows Search index when allowed and the folder is indexed (regex content search
 /// always walks, since the index can't evaluate it); otherwise searches recursively.
+/// The indexes a search may use.
+#[derive(Clone, Default)]
+pub(crate) struct Engines {
+    pub windows_search: bool,
+    pub everything: bool,
+    pub content: Option<std::sync::Arc<crate::content_svc::Shared>>,
+}
+
 pub(crate) fn run_best(
     request: SearchRequest,
-    use_index: bool,
+    engines: Engines,
     cancel: &AtomicBool,
 ) -> SearchReport {
+    if let Some(report) = from_content_indexes(&request, &engines, cancel) {
+        return report;
+    }
+    let use_index = engines.windows_search;
     if !use_index || !request.index_ok {
         return run(request, cancel);
     }
@@ -261,6 +279,124 @@ pub(crate) fn run_best(
             report
         }
     }
+}
+
+/// A contents search answered by our content index and/or Everything, when they cover the
+/// folder (plain text only: regex, match case and whole words need the walk).
+fn from_content_indexes(
+    request: &SearchRequest,
+    engines: &Engines,
+    cancel: &AtomicBool,
+) -> Option<SearchReport> {
+    if request.content_pattern.is_empty() || request.content_regex.is_some() {
+        return None;
+    }
+    let terms = crate::content_svc::field_terms(&request.content_pattern);
+    if terms.is_empty() {
+        return None;
+    }
+    let mut report = SearchReport {
+        results: Vec::new(),
+        error_count: 0,
+        errors: Vec::new(),
+        skipped_large: 0,
+        skipped_binary: 0,
+        truncated: false,
+        cancelled: false,
+        indexed: true,
+        note: None,
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut keep = |e: Entry, report: &mut SearchReport| {
+        if (!request.include_hidden && (e.hidden || e.system))
+            || e.is_dir
+            || (!request.name_pattern.is_empty()
+                && !filter::matches(&e.sort_name, &request.name_pattern))
+            || !request.accepts(e.is_dir, &e.extension, e.size, e.modified)
+            || !seen.insert(e.path.to_string_lossy().to_lowercase())
+        {
+            return;
+        }
+        if report.results.len() == MAX_RESULTS {
+            report.truncated = true;
+            return;
+        }
+        report.results.push(SearchResult {
+            path: e.path,
+            is_dir: false,
+            size: e.size,
+            snippet: None,
+        });
+    };
+    let mut used = Vec::new();
+    if let Some(ix) = engines
+        .content
+        .as_ref()
+        .filter(|ix| ix.covers(&request.root))
+        && ix.ready()
+        && let Some(searcher) = ix.searcher()
+    {
+        let scope = crate::index_svc::index_path(&request.root);
+        let index_terms = crate::content_svc::index_terms(&terms);
+        if let Ok(paths) = searcher.search(&index_terms, Some(&scope), 20_000, cancel) {
+            for p in paths {
+                if let Ok(e) = Entry::from_path(Path::new(&p)) {
+                    keep(e, &mut report);
+                }
+            }
+            used.push("the content index");
+        }
+    }
+    if engines.everything && crate::everything::info().is_some_and(|i| i.db_loaded) {
+        let mut q = crate::everything::scope(&request.root);
+        for t in &terms {
+            if t.contains(char::is_whitespace) {
+                q.push_str(&format!(" content:\"{t}\""));
+            } else {
+                q.push_str(&format!(" content:{t}"));
+            }
+        }
+        if let Ok(r) = crate::everything::query(&q, 0, 20_000) {
+            report.truncated |= r.total > r.hits.len();
+            for h in r.hits {
+                keep(h.entry(), &mut report);
+            }
+            used.push("Everything");
+        }
+    }
+    if used.is_empty() {
+        return None;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        report.cancelled = true;
+    }
+    report.note = Some(format!("Answered by {}.", used.join(" and ")));
+    for r in report.results.iter_mut().take(SNIPPETS) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        r.snippet = crate::content_svc::read_text(&r.path)
+            .and_then(|text| extract::snippet(&text, &terms, SNIPPET_WIDTH));
+    }
+    Some(report)
+}
+
+/// The line around byte `at` of `text`, trimmed to a snippet's width.
+fn line_at(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let line = text[start..end].trim();
+    if line.chars().count() <= SNIPPET_WIDTH {
+        return line.to_owned();
+    }
+    let lead = text[start..at].trim_start().chars().count();
+    let skip = lead.saturating_sub(SNIPPET_WIDTH / 3);
+    let mut s: String = line.chars().skip(skip).take(SNIPPET_WIDTH).collect();
+    if skip > 0 {
+        s.insert(0, '…');
+    }
+    s.push('…');
+    s
 }
 
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
@@ -322,6 +458,7 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
             if !request.accepts(item.is_dir, &item.extension, item.size, item.modified) {
                 continue;
             }
+            let mut snippet = None;
             if !request.content_pattern.is_empty() {
                 if item.is_dir || item.is_link {
                     continue;
@@ -329,31 +466,60 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
                 let Some(size) = item.size else {
                     continue;
                 };
-                if size > MAX_CONTENT_BYTES {
-                    report.skipped_large += 1;
-                    continue;
-                }
-                let mut bytes = Vec::with_capacity(size as usize);
-                let read = fs::File::open(&item.path)
-                    .and_then(|file| file.take(MAX_CONTENT_BYTES + 1).read_to_end(&mut bytes));
-                if let Err(error) = read {
-                    record_error(&mut report, &item.path, error);
-                    continue;
-                }
-                if bytes.len() as u64 > MAX_CONTENT_BYTES {
-                    report.skipped_large += 1;
-                    continue;
-                }
-                let Ok(text) = std::str::from_utf8(&bytes) else {
-                    report.skipped_binary += 1;
+                let document = extract::kind_of(&extract::ext_of(&item.name.to_string_lossy()))
+                    .is_some_and(|k| k != extract::Kind::Text);
+                let text = if document {
+                    // Office, PDF, RTF and HTML: read the text inside.
+                    match extract::extract(&item.path) {
+                        Ok(Some(text)) => text,
+                        Ok(None) => {
+                            report.skipped_large += 1;
+                            continue;
+                        }
+                        Err(error) => {
+                            record_error(&mut report, &item.path, error);
+                            continue;
+                        }
+                    }
+                } else {
+                    if size > MAX_CONTENT_BYTES {
+                        report.skipped_large += 1;
+                        continue;
+                    }
+                    let mut bytes = Vec::with_capacity(size as usize);
+                    let read = fs::File::open(&item.path)
+                        .and_then(|file| file.take(MAX_CONTENT_BYTES + 1).read_to_end(&mut bytes));
+                    if let Err(error) = read {
+                        record_error(&mut report, &item.path, error);
+                        continue;
+                    }
+                    if bytes.len() as u64 > MAX_CONTENT_BYTES {
+                        report.skipped_large += 1;
+                        continue;
+                    }
+                    let Some(text) = extract::decode_text(&bytes) else {
+                        report.skipped_binary += 1;
+                        continue;
+                    };
+                    text
+                };
+                let at = request.content_regex.as_ref().map_or_else(
+                    || text.to_lowercase().find(&content_lower),
+                    |r| r.find(&text).map(|m| m.start()),
+                );
+                let Some(at) = at else {
                     continue;
                 };
-                let matches = request.content_regex.as_ref().map_or_else(
-                    || text.to_lowercase().contains(&content_lower),
-                    |r| r.is_match(text),
-                );
-                if !matches {
-                    continue;
+                if report.results.len() < SNIPPETS {
+                    snippet = if request.content_regex.is_none() {
+                        extract::snippet(
+                            &text,
+                            std::slice::from_ref(&request.content_pattern),
+                            SNIPPET_WIDTH,
+                        )
+                    } else {
+                        Some(line_at(&text, at))
+                    };
                 }
             }
             if report.results.len() == MAX_RESULTS {
@@ -364,6 +530,7 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
                 path: item.path,
                 is_dir: item.is_dir,
                 size: item.size,
+                snippet,
             });
         }
         if report.truncated || report.cancelled {

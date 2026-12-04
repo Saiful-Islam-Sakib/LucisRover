@@ -50,6 +50,10 @@ pub(crate) const SYNTAX: &[(&str, &str)] = &[
     ),
     ("file:   folder:", "Only files / only folders"),
     ("tag:red   tag:\"Project X\"", "Tagged items anywhere"),
+    (
+        "content:budget   content:\"next steps\"",
+        "Text inside files (Office, PDF, text)",
+    ),
     ("case:   wfn:   regex:", "Match case / whole name / regex"),
 ];
 
@@ -64,6 +68,8 @@ struct Key {
     changes: u64,
     /// Tag edits refresh `tag:` searches.
     tags: u64,
+    /// Content index commits refresh `content:` searches.
+    content: u64,
 }
 
 /// One tab's search box.
@@ -76,6 +82,8 @@ pub(crate) struct BoxSearch {
     cancel: Option<Arc<AtomicBool>>,
     pub busy: bool,
     pub status: Option<Status>,
+    /// The `content:` terms of the shown results (for matching-line snippets).
+    pub content_terms: Vec<String>,
 }
 
 /// What the status bar says about the shown results.
@@ -113,6 +121,7 @@ impl BoxSearch {
         self.stop();
         self.sent = None;
         self.status = None;
+        self.content_terms.clear();
     }
 
     fn stop(&mut self) {
@@ -132,6 +141,10 @@ impl App {
                 s.changes.load(Ordering::Relaxed),
             )
         });
+        let content_changes = self
+            .content
+            .shared()
+            .map_or(0, |c| c.changes.load(Ordering::Relaxed));
         let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
         for s in 0..2 {
             let tab = self.sides[s].tabs.active_mut();
@@ -162,6 +175,7 @@ impl App {
                 epoch,
                 changes,
                 tags: self.tags.rev,
+                content: content_changes,
             };
             if b.sent.as_ref() == Some(&key) {
                 continue;
@@ -177,7 +191,10 @@ impl App {
             // Index changes only matter to results that came from the index.
             if !typed
                 && b.sent.as_ref().is_some_and(|k| {
-                    k.hidden == key.hidden && k.protected == key.protected && k.tags == key.tags
+                    k.hidden == key.hidden
+                        && k.protected == key.protected
+                        && k.tags == key.tags
+                        && k.content == key.content
                 })
                 && b.status.as_ref().is_some_and(|st| !st.indexed)
             {
@@ -227,6 +244,53 @@ impl App {
                         {
                             ctx.request_repaint();
                         }
+                    })
+                    .ok();
+                continue;
+            }
+            let (content_terms, rest) = crate::content_svc::split_query(&key.text);
+            b.content_terms = content_terms.clone();
+            if !content_terms.is_empty() {
+                let query = if rest.is_empty() {
+                    None
+                } else {
+                    match Query::parse(&rest) {
+                        Ok(q) => Some(q),
+                        Err(e) => {
+                            b.busy = false;
+                            b.status = Some(Status {
+                                count: 0,
+                                total: 0,
+                                elapsed: Duration::ZERO,
+                                indexed: false,
+                                error: Some(e),
+                            });
+                            continue;
+                        }
+                    }
+                };
+                let generation = b.generation;
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let job = ContentJob {
+                    folder: key.folder.clone(),
+                    terms: content_terms,
+                    query,
+                    vis: Visibility { hidden, protected },
+                    everything: self.settings.everything_ipc,
+                    index: self.content.shared().cloned(),
+                };
+                thread::Builder::new()
+                    .name("content-search".into())
+                    .spawn(move || {
+                        job.run(&cancel, |found| {
+                            if !cancel.load(Ordering::Relaxed)
+                                && tx
+                                    .send(Msg::BoxSearch(id, generation, Box::new(Ok(found))))
+                                    .is_ok()
+                            {
+                                ctx.request_repaint();
+                            }
+                        });
                     })
                     .ok();
                 continue;
@@ -428,6 +492,171 @@ fn walk(
         indexed: false,
         partial: false,
     });
+}
+
+/// A `content:` search of the search box: our content index and Everything (when running)
+/// together, or a walk that reads the files when neither covers the folder.
+struct ContentJob {
+    folder: PathBuf,
+    terms: Vec<String>,
+    /// The rest of the query (names, sizes, dates…), applied to every hit.
+    query: Option<Query>,
+    vis: Visibility,
+    everything: bool,
+    index: Option<Arc<crate::content_svc::Shared>>,
+}
+
+impl ContentJob {
+    fn keep(&self, e: &Entry) -> bool {
+        let shown = if e.hidden && e.system {
+            self.vis.protected
+        } else {
+            self.vis.hidden || !e.hidden
+        };
+        shown
+            && !e.is_dir
+            && self
+                .query
+                .as_ref()
+                .is_none_or(|q| q.matches(&mut EntryItem::new(e)))
+    }
+
+    fn run(&self, cancel: &AtomicBool, mut report: impl FnMut(Found)) {
+        let start = Instant::now();
+        let mut seen = std::collections::HashSet::new();
+        let mut found: Vec<Entry> = Vec::new();
+        let mut total = 0;
+        let mut add = |e: Entry, found: &mut Vec<Entry>, total: &mut usize| {
+            if seen.insert(e.path.to_string_lossy().to_lowercase()) {
+                *total += 1;
+                if found.len() < MAX_RESULTS {
+                    found.push(e);
+                }
+            }
+        };
+        let everything = self.everything
+            && crate::everything::info().is_some_and(|i| i.db_loaded)
+            && self.folder.is_absolute();
+        // Our index first: it's the quick one, and it reads Office and PDF files.
+        let mut covered = false;
+        if let Some(ix) = self.index.as_ref().filter(|ix| ix.covers(&self.folder)) {
+            covered = ix.ready();
+            if let Some(searcher) = ix.searcher() {
+                let terms = crate::content_svc::index_terms(&self.terms);
+                let scope = crate::index_svc::index_path(&self.folder);
+                if let Ok(paths) = searcher.search(&terms, Some(&scope), MAX_RESULTS, cancel) {
+                    for p in paths {
+                        if cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        if let Ok(e) = Entry::from_path(Path::new(&p))
+                            && self.keep(&e)
+                        {
+                            add(e, &mut found, &mut total);
+                        }
+                    }
+                }
+            }
+            if covered || everything {
+                report(Found {
+                    entries: found.clone(),
+                    total,
+                    elapsed: start.elapsed(),
+                    indexed: true,
+                    partial: everything,
+                });
+            }
+        }
+        if everything {
+            let mut q = crate::everything::scope(&self.folder);
+            for t in &self.terms {
+                if t.contains(char::is_whitespace) {
+                    q.push_str(&format!(" content:\"{t}\""));
+                } else {
+                    q.push_str(&format!(" content:{t}"));
+                }
+            }
+            if let Ok(r) = crate::everything::query(&q, 0, MAX_RESULTS as u32) {
+                for h in r.hits {
+                    let e = h.entry();
+                    if self.keep(&e) {
+                        add(e, &mut found, &mut total);
+                    }
+                }
+                covered = true;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
+        }
+        if covered {
+            return report(Found {
+                entries: found,
+                total,
+                elapsed: start.elapsed(),
+                indexed: true,
+                partial: false,
+            });
+        }
+        // Neither index covers the folder: read the files.
+        let mut last = Instant::now();
+        let mut queue = std::collections::VecDeque::from([self.folder.clone()]);
+        while let Some(dir) = queue.pop_front() {
+            let Ok(rd) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for de in rd.flatten() {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Ok(e) = Entry::from_dir_entry(&de) else {
+                    continue;
+                };
+                if e.is_dir {
+                    let shown = if e.hidden && e.system {
+                        self.vis.protected
+                    } else {
+                        self.vis.hidden || !e.hidden
+                    };
+                    if shown && !e.is_link {
+                        queue.push_back(e.path.clone());
+                    }
+                    continue;
+                }
+                if !myproject_content::extract::wanted(
+                    &e.name.to_string_lossy(),
+                    e.size.unwrap_or(0),
+                ) || !self.keep(&e)
+                {
+                    continue;
+                }
+                if myproject_content::extract::extract(&e.path)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|text| crate::content_svc::text_matches(&text, &self.terms))
+                {
+                    add(e, &mut found, &mut total);
+                }
+                if last.elapsed() >= PARTIAL_EVERY {
+                    last = Instant::now();
+                    report(Found {
+                        entries: found.clone(),
+                        total,
+                        elapsed: start.elapsed(),
+                        indexed: false,
+                        partial: true,
+                    });
+                }
+            }
+        }
+        report(Found {
+            entries: found,
+            total,
+            elapsed: start.elapsed(),
+            indexed: false,
+            partial: false,
+        });
+    }
 }
 
 /// Lets the query language evaluate a listed [`Entry`].

@@ -23,15 +23,17 @@ enum Page {
     Files,
     Views,
     Behavior,
+    Search,
     Startup,
 }
 
 impl Page {
-    const ALL: [Page; 5] = [
+    const ALL: [Page; 6] = [
         Page::Appearance,
         Page::Files,
         Page::Views,
         Page::Behavior,
+        Page::Search,
         Page::Startup,
     ];
 
@@ -41,6 +43,7 @@ impl Page {
             Page::Files => "Files and folders",
             Page::Views => "Views and sorting",
             Page::Behavior => "Behavior",
+            Page::Search => "Search",
             Page::Startup => "Startup",
         }
     }
@@ -51,6 +54,7 @@ impl Page {
             Page::Files => glyph::FOLDER,
             Page::Views => glyph::SORT,
             Page::Behavior => glyph::OPEN,
+            Page::Search => glyph::SEARCH,
             Page::Startup => glyph::HOME,
         }
     }
@@ -168,11 +172,17 @@ impl App {
                     .show(&mut c, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         let s = &mut self.settings;
+                        let content = self.content.shared().cloned();
                         match page {
                             Page::Appearance => appearance(ui, s, &t, backdrop_active),
                             Page::Files => files(ui, s, &t),
                             Page::Views => views(ui, s, &t),
                             Page::Behavior => behavior(ui, s, &t),
+                            Page::Search => {
+                                if search(ui, s, &t, content.as_deref()) {
+                                    self.content.rebuild();
+                                }
+                            }
                             Page::Startup => startup(ui, s, &t),
                         }
                         ui.add_space(12.0);
@@ -1027,7 +1037,17 @@ fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
         "Ask before moving items to the Recycle Bin",
         &mut s.confirm_delete,
     );
-    section(ui, "Search and history", t);
+}
+
+/// Returns true when "Rebuild" was clicked.
+fn search(
+    ui: &mut Ui,
+    s: &mut Settings,
+    t: &Theme,
+    content: Option<&crate::content_svc::Shared>,
+) -> bool {
+    let mut rebuild = false;
+    section(ui, "File names", t);
     toggle(
         ui,
         t,
@@ -1051,6 +1071,89 @@ fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
             &mut s.index_admin,
         );
     }
+    section(ui, "File contents", t);
+    toggle(
+        ui,
+        t,
+        "Index document contents",
+        "Text, Office, PDF, RTF and HTML files, for content:word searches",
+        &mut s.content_index,
+    );
+    if s.content_index && !s.index_enabled {
+        ui.label(
+            RichText::new("Needs the instant file name index above.")
+                .size(t.small())
+                .color(t.warn),
+        );
+    }
+    if let Some(c) = content {
+        use crate::content_svc::Phase;
+        use std::sync::atomic::Ordering::Relaxed;
+        let docs = crate::boxsearch::thousands(c.docs.load(Relaxed) as usize);
+        let status = match c.phase() {
+            Phase::Starting => "Starting…".to_owned(),
+            Phase::Waiting => "Waiting for the file name index…".to_owned(),
+            Phase::Indexing => {
+                let (d, q) = (c.done.load(Relaxed), c.queued.load(Relaxed));
+                format!(
+                    "Reading {} of {} files · {docs} documents indexed\n{}",
+                    crate::boxsearch::thousands(d),
+                    crate::boxsearch::thousands(q),
+                    c.current()
+                )
+            }
+            Phase::Ready => format!("{docs} documents indexed; changes are picked up live"),
+            Phase::Failed(e) => format!("The content index failed: {e}"),
+        };
+        row(ui, t, "Content index", &status, |ui| {
+            if ui.button("Rebuild").clicked() {
+                rebuild = true;
+            }
+        });
+    }
+    if s.content_index {
+        row(
+            ui,
+            t,
+            "Skip these folders",
+            "One per line: a name skips it anywhere; a path (?: = any drive) skips that folder",
+            |_| {},
+        );
+        let mut text = s.content_exclude.join("\n");
+        let edit = ui.add(
+            egui::TextEdit::multiline(&mut text)
+                .desired_rows(6)
+                .desired_width(f32::INFINITY)
+                .font(egui::TextStyle::Monospace),
+        );
+        if edit.changed() {
+            s.content_exclude = text.split('\n').map(str::to_owned).collect();
+        }
+        if ui.small_button("Reset to defaults").clicked() {
+            s.content_exclude = crate::content_svc::DEFAULT_EXCLUDES
+                .iter()
+                .map(|x| (*x).to_owned())
+                .collect();
+        }
+    }
+    section(ui, "Everything", t);
+    let ev = if s.everything_ipc {
+        match crate::everything::status(ui.ctx()) {
+            Some(i) if i.db_loaded => format!("Connected to Everything {}", i.version),
+            Some(i) => format!("Everything {} is loading its database", i.version),
+            None => "Everything isn't running; our own indexes are used".to_owned(),
+        }
+    } else {
+        "Searches use only our own indexes".to_owned()
+    };
+    toggle(
+        ui,
+        t,
+        "Use Everything when it's running",
+        &ev,
+        &mut s.everything_ipc,
+    );
+    rebuild
 }
 
 fn startup(ui: &mut Ui, s: &mut Settings, t: &Theme) {

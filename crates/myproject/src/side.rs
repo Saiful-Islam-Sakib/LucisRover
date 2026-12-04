@@ -459,6 +459,16 @@ impl App {
                 ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                 ui.label(text("Searching…".to_owned()));
             }
+            if !search.content_terms.is_empty()
+                && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
+                && let Some(Some(line)) =
+                    self.snippets.get(ui.ctx(), &e.path, &search.content_terms)
+            {
+                dot(ui);
+                let w = (ui.available_width() - 160.0).max(60.0);
+                let g = theme::galley(ui, &line, FontId::proportional(t.small()), t.text, w);
+                ui.label(g).on_hover_text(&line);
+            }
             if let Some(st) = st.filter(|s| s.error.is_none() && !search.busy) {
                 let how = if st.indexed {
                     "from the index"

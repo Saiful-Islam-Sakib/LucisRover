@@ -518,6 +518,12 @@ impl App {
         let tab_id = side.tabs.active().id;
         let pane = &side.tabs.active().pane;
         let rename = &mut side.rename;
+        let content_terms = side.tabs.active().search.content_terms.clone();
+        let content_terms = if pane.is_results() {
+            content_terms
+        } else {
+            Vec::new()
+        };
 
         // Columns (Details only): name takes the remainder.
         let mut cols = settings.columns;
@@ -1053,7 +1059,22 @@ impl App {
                             }
 
                             // Tooltips: folder tips setting, or the full name when truncated.
-                            let resp = if tips_on && hovered && !renaming {
+                            let resp = if hovered
+                                && !renaming
+                                && !e.is_dir
+                                && !content_terms.is_empty()
+                            {
+                                let line =
+                                    match self.snippets.get(ui.ctx(), &e.path, &content_terms) {
+                                        None => "Reading…".to_owned(),
+                                        Some(None) => {
+                                            "No matching line (the match may be in metadata)."
+                                                .to_owned()
+                                        }
+                                        Some(Some(s)) => s,
+                                    };
+                                resp.on_hover_text(format!("{}\n\n{line}", e.display_name))
+                            } else if tips_on && hovered && !renaming {
                                 if e.is_dir {
                                     out.tip = Some(e.path.clone());
                                     let tip = self.tips.get(&e.path);

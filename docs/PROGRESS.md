@@ -411,6 +411,15 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - The sync runs as a job (`What::Sync`, overwrite policy) and rescans when it finishes.
 - Verified: preview list, a real two-way sync (6 items copied both ways), and the rescan reporting "The folders match".
 - Nits: in-place badges refresh only after a rescan (refresh button, folder change or sync).
+## Content search (done; awaiting user review)
+- User choices: text + Office (docx/xlsx/pptx/odt) + PDF + RTF/HTML; both the main search box (`content:` prefix) and the drawer, each showing the matching line; live updates; Everything's official IPC when running + our own index; whole drives.
+- Crate `myproject-content`: `extract.rs` (format readers) and `store.rs` (on-disk index). Service `myproject/src/content_svc.rs`: builds/diffs the index in the background, `covers(folder)` (rejects folders with an excluded name in their path), query helpers, `Snippets` (background reader of matching lines, `get()` → `None` while reading).
+- `everything.rs`: IPC client (`query`, `scope`) and `status(ctx)`, a cache refreshed every 3 s off the UI thread.
+- Engine order: our index (if ready and covering the folder) → Everything → walk that extracts files on the fly. The drawer skips the indexes for regex / match case / whole word and walks. The meta line says "from the index" when an index answered.
+- Snippets: drawer rows (second line + tooltip), list row tooltip, status bar for the cursor row.
+- Settings › Search (new page): file-name toggles (moved from Behavior), File contents (toggle `content_index`, status + Rebuild, excludes `content_exclude` with Reset), Everything (`everything_ipc` toggle + status).
+- Verified by snapshots: box `content:zebrafish` (txt/docx/pdf + snippet), drawer index path and whole-word walk path with snippets, Everything-backed box search, a file created while running is found live.
+- Harness note: put `move:x,y` before `click:` right after a dialog opens; otherwise a press can start an OLE drag that blocks the test.
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

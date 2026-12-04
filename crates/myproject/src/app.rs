@@ -198,6 +198,9 @@ pub struct App {
     pub(crate) storage: crate::storage_ui::Storage,
     pub(crate) search: crate::search_ui::SearchState,
     pub(crate) index: crate::index_svc::IndexService,
+    pub(crate) content: crate::content_svc::ContentService,
+    /// Matching lines of `content:` results.
+    pub(crate) snippets: crate::content_svc::Snippets,
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
     pub(crate) tips: crate::tips::FolderTips,
@@ -312,6 +315,8 @@ impl App {
             storage: crate::storage_ui::Storage::default(),
             search: crate::search_ui::SearchState::default(),
             index: Default::default(),
+            content: Default::default(),
+            snippets: Default::default(),
             preview: crate::preview_ui::PreviewState::default(),
             archive: crate::archive_ui::ArchiveState::default(),
             tips: Default::default(),
@@ -453,6 +458,12 @@ impl App {
         }
         self.index
             .configure(self.settings.index_enabled, self.settings.index_admin, ctx);
+        self.content.configure(
+            self.settings.content_index,
+            self.index.shared(),
+            &self.settings.content_exclude,
+            ctx,
+        );
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
         let options = self.view_options();

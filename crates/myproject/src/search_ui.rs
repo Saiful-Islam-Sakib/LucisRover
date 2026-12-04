@@ -544,8 +544,10 @@ impl App {
                 .color(t.text),
             );
             let mut meta = Vec::new();
-            if report.indexed {
+            if report.indexed && report.note.is_none() {
                 meta.push("from Windows Search".to_owned());
+            } else if report.indexed {
+                meta.push("from the index".to_owned());
             }
             if report.truncated {
                 meta.push("limit reached".to_owned());
@@ -682,9 +684,13 @@ impl App {
         self.search.report = None;
         self.search.selected = None;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        let use_index = self.settings.windows_search;
+        let engines = crate::search::Engines {
+            windows_search: self.settings.windows_search,
+            everything: self.settings.everything_ipc,
+            content: self.content.shared().cloned(),
+        };
         thread::spawn(move || {
-            let report = crate::search::run_best(request, use_index, &cancel);
+            let report = crate::search::run_best(request, engines, &cancel);
             if tx.send(Msg::SearchCompleted(Box::new(report))).is_ok() {
                 ctx.request_repaint();
             }
@@ -1205,12 +1211,19 @@ fn result_row(ui: &mut Ui, t: &Theme, res: &SearchResult, selected: bool) -> Res
             x..=rect.right() - 10.0,
             rect.center().y + 1.0..=rect.bottom() - 4.0,
         ),
-        &folder,
+        res.snippet.as_deref().unwrap_or(&folder),
         FontId::proportional(t.small()),
-        t.muted,
+        if res.snippet.is_some() {
+            t.text
+        } else {
+            t.muted
+        },
         false,
     );
-    resp.on_hover_text(res.path.display().to_string())
+    resp.on_hover_text(match &res.snippet {
+        Some(s) => format!("{}\n\n{s}", res.path.display()),
+        None => res.path.display().to_string(),
+    })
 }
 
 fn display_dir(p: &Path) -> String {

@@ -353,6 +353,12 @@ pub struct Settings {
     pub index_enabled: bool,
     /// Build the first index from the NTFS file table via the elevated helper (UAC prompt).
     pub index_admin: bool,
+    /// Index the text inside documents for `content:` searches.
+    pub content_index: bool,
+    /// Folders the content index skips: bare names anywhere, or paths (`?:` = any drive).
+    pub content_exclude: Vec<String>,
+    /// Ask a running Everything for results first (its official IPC).
+    pub everything_ipc: bool,
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
@@ -419,6 +425,12 @@ impl Default for Settings {
             side_linux: true,
             windows_search: true,
             index_enabled: true,
+            content_index: true,
+            content_exclude: crate::content_svc::DEFAULT_EXCLUDES
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            everything_ipc: true,
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
