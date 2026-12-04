@@ -10,6 +10,7 @@ eframe = { version = "0.38.0", default-features = false, features = ["accesskit"
 egui = { version = "0.38.0", default-features = false, features = ["monochrome_emoji_fonts"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 myproject-core = { version = "0.1.0", path = "../myproject-core" }
+myproject-index = { version = "0.1.0", path = "../myproject-index" }
 myproject-ops = { version = "0.1.0", path = "../myproject-ops" }
 myproject-storage = { version = "0.1.0", path = "../myproject-storage" }
 notify = "9.0.0"

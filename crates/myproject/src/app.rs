@@ -60,6 +60,7 @@ pub(crate) enum Msg {
         Result<String, String>,
     ),
     SearchCompleted(Box<crate::search::SearchReport>),
+    QuickSearch(u64, Box<Result<crate::index_svc::SearchDone, String>>),
     PreviewCompleted(u64, Result<crate::preview::PreviewData, String>),
     ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
     FolderTip(PathBuf, String),
@@ -165,6 +166,7 @@ pub struct App {
     pub(crate) ops: crate::jobs::Ops,
     pub(crate) storage: crate::storage_ui::Storage,
     pub(crate) search: crate::search_ui::SearchState,
+    pub(crate) index: crate::index_svc::IndexService,
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
     pub(crate) tips: crate::tips::FolderTips,
@@ -259,6 +261,7 @@ impl App {
             ops: crate::jobs::Ops::load(),
             storage: crate::storage_ui::Storage::default(),
             search: crate::search_ui::SearchState::default(),
+            index: Default::default(),
             preview: crate::preview_ui::PreviewState::default(),
             archive: crate::archive_ui::ArchiveState::default(),
             tips: Default::default(),
@@ -396,6 +399,8 @@ impl App {
             self.tree.invalidate();
             self.column_cache.invalidate();
         }
+        self.index
+            .configure(self.settings.index_enabled, self.settings.index_admin, ctx);
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
         let options = self.view_options();
@@ -931,6 +936,7 @@ impl App {
                     self.linux_unmounted(disk, partition, distro, result)
                 }
                 Msg::SearchCompleted(report) => self.search_completed(*report),
+                Msg::QuickSearch(generation, r) => self.quick_search_done(generation, *r),
                 Msg::PreviewCompleted(id, result) => self.preview_completed(id, result),
                 Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),

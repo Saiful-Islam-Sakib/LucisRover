@@ -39,16 +39,59 @@ fn main() {
 
 fn serve() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(OsStr::new("--pipe")) {
-        return Err("The storage helper must be started by myProject.".into());
-    }
+    let drives = match args.next().as_deref() {
+        Some(a) if a == OsStr::new("--pipe") => None,
+        Some(a) if a == OsStr::new("--index-pipe") => {
+            let list = args
+                .next()
+                .and_then(|d| d.into_string().ok())
+                .unwrap_or_default();
+            if list.is_empty() || list.len() > 26 || !list.chars().all(|c| c.is_ascii_uppercase()) {
+                return Err("Invalid drives to index.".into());
+            }
+            Some(list)
+        }
+        _ => return Err("The storage helper must be started by myProject.".into()),
+    };
     let Some(pipe_name) = args.next() else {
         return Err("The storage helper was not given a communication pipe.".into());
     };
     if args.next().is_some() {
         return Err("Unexpected storage helper arguments.".into());
     }
+    let mut file = connect_pipe(&pipe_name)?;
+    match drives {
+        Some(list) => send_file_tables(&mut file, &list),
+        None => serve_request(&mut file),
+    }
+}
 
+/// Streams the MFT records of each drive in `list` (read-only enumeration).
+fn send_file_tables(file: &mut File, list: &str) -> Result<(), String> {
+    let send = |e: std::io::Error| format!("Couldn't send the file table: {e}");
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
+    for drive in list.chars() {
+        let mut write_err = None;
+        let result =
+            myproject_index::ntfs::enumerate(
+                drive,
+                |rec| match myproject_index::ntfs::write_record(&mut out, &rec) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        write_err = Some(e);
+                        false
+                    }
+                },
+            );
+        if let Some(e) = write_err {
+            return Err(send(e));
+        }
+        myproject_index::ntfs::write_end(&mut out, result.err().as_deref()).map_err(send)?;
+    }
+    out.flush().map_err(send)
+}
+
+fn connect_pipe(pipe_name: &OsStr) -> Result<File, String> {
     let pipe_name: Vec<u16> = pipe_name.encode_wide().chain(std::iter::once(0)).collect();
     let handle = unsafe {
         CreateFileW(
@@ -62,10 +105,12 @@ fn serve() -> Result<(), String> {
         )
     }
     .map_err(|e| format!("Couldn't connect to the app: {e}"))?;
+    Ok(unsafe { File::from_raw_handle(handle.0) })
+}
 
-    let mut file = unsafe { File::from_raw_handle(handle.0) };
+fn serve_request(file: &mut File) -> Result<(), String> {
     const MAX_REQUEST_BYTES: u64 = 8192;
-    let mut reader = BufReader::new(&mut file).take(MAX_REQUEST_BYTES + 1);
+    let mut reader = BufReader::new(&mut *file).take(MAX_REQUEST_BYTES + 1);
     let mut line = String::new();
     reader
         .read_line(&mut line)
@@ -84,7 +129,7 @@ fn serve() -> Result<(), String> {
             },
         },
     };
-    serde_json::to_writer(&mut file, &response)
+    serde_json::to_writer(&mut *file, &response)
         .map_err(|e| format!("Couldn't send the result to the app: {e}"))?;
     file.write_all(b"\n")
         .and_then(|_| file.flush())

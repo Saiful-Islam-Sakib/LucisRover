@@ -1910,6 +1910,7 @@ dependencies = [
  "egui",
  "image",
  "myproject-core",
+ "myproject-index",
  "myproject-ops",
  "myproject-storage",
  "notify",
@@ -1933,8 +1934,18 @@ dependencies = [
 name = "myproject-helper"
 version = "0.1.0"
 dependencies = [
+ "myproject-index",
  "myproject-storage",
  "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "myproject-index"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "regex",
  "windows 0.101.0",
 ]
 

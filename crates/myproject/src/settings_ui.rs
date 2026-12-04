@@ -760,9 +760,25 @@ fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
         ui,
         t,
         "Use Windows Search index",
-        "Faster search in indexed locations",
+        "Faster contents search in indexed locations",
         &mut s.windows_search,
     );
+    toggle(
+        ui,
+        t,
+        "Instant file name index",
+        "Index all fixed drives for as-you-type search (Ctrl+Shift+F)",
+        &mut s.index_enabled,
+    );
+    if s.index_enabled {
+        toggle(
+            ui,
+            t,
+            "Fast first index (administrator)",
+            "Read the NTFS file table once; asks for permission",
+            &mut s.index_admin,
+        );
+    }
 }
 
 fn startup(ui: &mut Ui, s: &mut Settings, t: &Theme) {

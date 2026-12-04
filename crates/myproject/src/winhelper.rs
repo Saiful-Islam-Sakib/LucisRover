@@ -41,6 +41,45 @@ impl Drop for Pipe {
 }
 
 pub fn perform(request: HelperRequest) -> Result<String, String> {
+    let mut stream = launch_elevated("--pipe")?;
+    serde_json::to_writer(&mut stream, &request)
+        .map_err(|e| format!("Couldn't send the storage request: {e}"))?;
+    stream
+        .write_all(b"\n")
+        .map_err(|e| format!("Couldn't finish the storage request: {e}"))?;
+    stream
+        .flush()
+        .map_err(|e| format!("Couldn't flush the storage request: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("Couldn't read the storage helper response: {e}"))?;
+    let response: HelperResponse =
+        serde_json::from_str(&line).map_err(|e| format!("Invalid helper response: {e}"))?;
+    if response.ok {
+        Ok(response.message)
+    } else {
+        Err(response.message)
+    }
+}
+
+/// Reads the file tables of NTFS `drives` through one elevated helper (one UAC prompt).
+pub fn index_volumes(
+    drives: &[char],
+) -> Result<Vec<(char, Vec<myproject_index::ntfs::MftRecord>)>, String> {
+    let list: String = drives.iter().collect();
+    let stream = launch_elevated(&format!("--index-pipe {list}"))?;
+    let mut reader = BufReader::with_capacity(1 << 20, stream);
+    drives
+        .iter()
+        .map(|&d| Ok((d, myproject_index::ntfs::read_records(&mut reader)?)))
+        .collect()
+}
+
+/// Starts the helper elevated with `mode <pipe-name>` and returns the verified connection.
+fn launch_elevated(mode: &str) -> Result<File, String> {
     let helper = std::env::current_exe()
         .map_err(|e| format!("Couldn't locate myProject: {e}"))?
         .with_file_name("myproject-helper.exe");
@@ -60,8 +99,8 @@ pub fn perform(request: HelperRequest) -> Result<String, String> {
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
-            4096,
-            4096,
+            1 << 16,
+            1 << 16,
             0,
             None,
         )
@@ -75,7 +114,7 @@ pub fn perform(request: HelperRequest) -> Result<String, String> {
     let pipe = Pipe(pipe);
 
     let helper_w = wide(&helper.to_string_lossy());
-    let params_w = wide(&format!("--pipe {pipe_name}"));
+    let params_w = wide(&format!("{mode} {pipe_name}"));
     let mut launch = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -103,28 +142,7 @@ pub fn perform(request: HelperRequest) -> Result<String, String> {
 
     let raw = pipe.0.0;
     std::mem::forget(pipe);
-    let mut stream = unsafe { File::from_raw_handle(raw) };
-    serde_json::to_writer(&mut stream, &request)
-        .map_err(|e| format!("Couldn't send the storage request: {e}"))?;
-    stream
-        .write_all(b"\n")
-        .map_err(|e| format!("Couldn't finish the storage request: {e}"))?;
-    stream
-        .flush()
-        .map_err(|e| format!("Couldn't flush the storage request: {e}"))?;
-
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("Couldn't read the storage helper response: {e}"))?;
-    let response: HelperResponse =
-        serde_json::from_str(&line).map_err(|e| format!("Invalid helper response: {e}"))?;
-    if response.ok {
-        Ok(response.message)
-    } else {
-        Err(response.message)
-    }
+    Ok(unsafe { File::from_raw_handle(raw) })
 }
 
 fn connect_with_timeout(pipe: HANDLE) -> Result<(), String> {

@@ -264,6 +264,10 @@ pub struct Settings {
     pub use_recycle_bin: bool,
     pub frequent_folders: bool,
     pub windows_search: bool,
+    /// Keep an instant name index of all fixed drives (Everything-style search).
+    pub index_enabled: bool,
+    /// Build the first index from the NTFS file table via the elevated helper (UAC prompt).
+    pub index_admin: bool,
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
@@ -309,6 +313,8 @@ impl Default for Settings {
             use_recycle_bin: true,
             frequent_folders: true,
             windows_search: true,
+            index_enabled: true,
+            index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
             columns: DEFAULT_COLUMNS,

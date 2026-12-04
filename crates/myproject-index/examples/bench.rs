@@ -1,0 +1,66 @@
+//! Indexes the given folders (default: all fixed drives) and times a few searches.
+//! `cargo run --release -p myproject-index --example bench -- C:\ "*.dll" "ext:pdf dm:lastyear"`
+
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicUsize},
+    time::Instant,
+};
+
+use myproject_index::{
+    query::Query,
+    store::{SortBy, Visibility},
+    walk,
+};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (roots, queries): (Vec<_>, Vec<_>) = args.iter().partition(|a| a.ends_with('\\'));
+    let roots: Vec<PathBuf> = if roots.is_empty() {
+        walk::fixed_drives()
+            .into_iter()
+            .map(|d| PathBuf::from(format!("{d}:\\")))
+            .collect()
+    } else {
+        roots.into_iter().map(PathBuf::from).collect()
+    };
+    let t = Instant::now();
+    let ix = walk::build(&roots, &AtomicUsize::new(0), &AtomicBool::new(false)).unwrap();
+    println!("indexed {} items in {:.1?}", ix.live(), t.elapsed());
+    let cache = std::env::temp_dir().join("mpix-bench.bin");
+    let t = Instant::now();
+    myproject_index::cache::save(&ix, &cache).unwrap();
+    let size = std::fs::metadata(&cache).map(|m| m.len()).unwrap_or(0);
+    println!(
+        "saved cache ({} MB) in {:.1?}",
+        size / 1_000_000,
+        t.elapsed()
+    );
+    let t = Instant::now();
+    let back = myproject_index::cache::load(&cache).unwrap();
+    println!(
+        "loaded cache ({} items) in {:.1?}",
+        back.live(),
+        t.elapsed()
+    );
+    let _ = std::fs::remove_file(&cache);
+    let vis = Visibility {
+        hidden: true,
+        protected: true,
+    };
+    for q in queries {
+        let query = Query::parse(q).unwrap();
+        let t = Instant::now();
+        let mut ids = ix
+            .search(&query, None, vis, &AtomicBool::new(false))
+            .unwrap();
+        let found = t.elapsed();
+        ix.sort(&mut ids, SortBy::Name, true);
+        println!(
+            "{q:?}: {} results, search {:.1?}, +sort {:.1?}",
+            ids.len(),
+            found,
+            t.elapsed()
+        );
+    }
+}

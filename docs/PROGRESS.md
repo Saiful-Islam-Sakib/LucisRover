@@ -102,7 +102,7 @@ Work items (session todo ids in brackets), roughly in order:
 Progress notes for each item are appended below as they land.
 
 - **v2-design, v2-settings, v2-grid-views, v2-group-by, v2-details-pane (first pass) — landed.**
-  New layout modules: `theme.rs` (palettes, density, painters, vector folder/page icons), `topbar.rs`
+  New layout modules: `theme.rs` (palettes, density, painters, vector folder/page icons), `topbar.rs
   (tab strip, nav row, breadcrumbs, filter box), `side.rs` (command strip, title, status bar),
   `filelist.rs` (Details + Small/Medium/Large icon views, sortable/resizable columns, group headers,
   checkboxes, single-click mode, folder tips), `sidebar.rs` (MDL2 icons, collapsible sections,
@@ -166,7 +166,7 @@ Progress notes for each item are appended below as they land.
   not re-tested by hand in the UI v2 round.
   Not yet: tabs/breadcrumbs as drop targets; drop-in onto a specific folder row.
 - **Network locations / mapped drives** — mapped network drives appear in the sidebar (tooltip
-  "Network drive → \\server\share") and in This PC's "Network locations" group; `\\server\share`
+  "Network drive → \\server\share") and in This PC's "Network locations" group; `\\server\share
   paths open from the address bar. Not covered: browsing the Network neighbourhood or saved
   network-place shortcuts.
 - **Share / Send to** — come from the native Windows menu (`shellmenu.rs`, "Show more options" or
@@ -202,7 +202,7 @@ Verified: fmt, clippy, tests (77 passed), release snapshots of the Network page,
 Map dialog and Add-location dialog. **Untested** (no LAN/WebDAV here): discovery finding real
 computers, credential prompt, mapping/disconnecting a real share, WebDAV (needs WebClient service).
 
-## UI v3 batch — frameless, tree, appearance, column view, instant search (in progress)
+## UI v3 batch — frameless, tree, appearance, column view, instant search (done)
 
 User request: tree sidebar, tab bar as title bar (no native caption), theme/color/opacity
 customization, Finder-style column view (configurable count, default 3), Everything-style search
@@ -227,15 +227,37 @@ an Everything-compatible query syntax).
    (Segoe UI, Segoe UI Variable, Bahnschrift, Calibri, Arial, Verdana, Tahoma), interface scale
    (`set_zoom_factor`), density, toolbar icons (MDL2 / Fluent `SegoeIcons.ttf`), file icons
    (Windows / simple). Toolbar hides Terminal/Details labels below 1120 px.
-4. **Column view** — done. `ViewMode::Columns` (Ctrl+Shift+5, View menu, default-view choice);`
-   `settings.column_count` (2–6, default 3; Settings → Views). `columns.rs`: parent columns are light`
-   listings loaded on threads (`Msg::ColumnList`, `ColumnCache` keeps only visible ones); the current`
-   folder column is the normal `list_ui` (selection, rename, drag, menus) in one-line mode with ›`
-   chevrons; the last column previews the cursor folder's contents or a file's icon/kind/size/date.`
-   Click in a parent column = go there and select (`Pane::navigate_selecting`); Left = parent,`
+4. **Column view** — done. `ViewMode::Columns` (Ctrl+Shift+5, View menu, default-view choice);
+   `settings.column_count` (2–6, default 3; Settings → Views). `columns.rs`: parent columns are light
+   listings loaded on threads (`Msg::ColumnList`, `ColumnCache` keeps only visible ones); the current
+   folder column is the normal `list_ui` (selection, rename, drag, menus) in one-line mode with ›
+   chevrons; the last column previews the cursor folder's contents or a file's icon/kind/size/date.
+   Click in a parent column = go there and select (`Pane::navigate_selecting`); Left = parent,
    Right = enter folder. Verified by snapshot.
-5. **Index engine + syntax + search UI** — after column view.
-
+5. **Instant search** (done). Crate `crates/myproject-index` (clean-room, no Everything code):
+   - `store.rs`: compact index (one name arena + 40-byte `Rec` per item: parent, flags, size,
+     mtime, ctime), `search(query, scope, visibility, cancel)`, `sort` (name sort uses an 8-byte
+     lowercase prefix key). `walk.rs`: parallel walker + `fixed_drives()` (skips subst drives).
+   - `query.rs`: Everything-style syntax — AND (space), `|` OR, `!` NOT, `< >` groups, `"quotes"`,
+     `*`/`?` wildcards (whole name; with `\` against the full path, and a relative path such as
+     `system32\*.exe` matches below any folder), `case: path: wfn: regex: file: folder: ext:a;b
+     size:>10mb dm:/dc:today|lastweek|2024|a..b parent:`. Tests in the module.
+   - `cache.rs`: `MPIX` v1 binary cache, temp file + rename, validated on load.
+   - `ntfs.rs`: MFT enumeration via `FSCTL_ENUM_USN_DATA` (needs admin) — used only by the
+     optional "Fast first index (administrator)" setting through the elevated helper
+     (`--index-pipe CD <pipe>`, one UAC prompt). **Not yet tested elevated.**
+   - App: `index_svc.rs` loads the cache (`%LOCALAPPDATA%\myProject\index.bin`, or the config dir
+     when `MYPROJECT_CONFIG_DIR` is set), watches roots with `notify` (dirty folders rescanned every
+     second, overflow → rebuild), rebuilds in the background 20 s after start, swaps + replays
+     changes, saves every 5 min and on exit. `quick_ui.rs` is the UI. Search window (Ctrl+Shift+F)
+     has "File names" (instant) / "File contents" (old search) modes; scope Everywhere / In folder;
+     sortable Name/Folder/Size/Date; ↑↓ PgUp PgDn Enter; context menu; "?" syntax help.
+   - Settings → Search and history: "Instant file name index", "Fast first index (administrator)".
+   - Benchmark (`cargo run --release -p myproject-index --example bench -- C:\ "*.dll"`), C:, 827k
+     items: walk 10–21 s, cache 57 MB, save 50 ms, load 70–90 ms, `*.dll` 24 ms, `report` 27 ms,
+     `windows\system32\*.exe` 100 ms, empty query sorted by name 420 ms.
+   - Snapshot testing: `MYPROJECT_INDEX_ROOTS="<dir>\"` limits roots; `MYPROJECT_SNAPSHOT_DELAY` is
+     in ms; `MYPROJECT_TEST_KEYS="ctrl+shift+f|text:*.txt"`.
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**
@@ -258,7 +280,7 @@ an Everything-compatible query syntax).
 ## Milestone 2 — Navigation productivity (done)
 
 - [x] core `tabs.rs`: generic `TabSet<T>` (open, close, reopen closed, move, cycle) + tests
-- [x] core `fuzzy.rs`: subsequence fuzzy scorer (words in any order) + tests; `path.rs` `wsl_location`
+- [x] core `fuzzy.rs`: subsequence fuzzy scorer (words in any order) + tests; `path.rs` `wsl_location
 - [x] app `session.rs`: `%APPDATA%\myProject\session.json` (tabs per side, active side, split + ratio, favorites, recent, hidden toggle); `MYPROJECT_CONFIG_DIR` overrides the folder
 - [x] app `watch.rs`: `notify` watcher per visible tab, debounced refresh that keeps the selection
 - [x] UI split into modules: `side.rs` (tab bar, toolbar, table, status bar per side), `sidebar.rs`, `commands.rs` (single command table = shortcuts + palette), `palette.rs`; dual pane with draggable splitter (double-click resets)
