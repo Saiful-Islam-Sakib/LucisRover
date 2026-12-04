@@ -2,7 +2,7 @@
 //! seconds after startup and exits. Needed because PrintWindow can't capture OpenGL surfaces.
 //!
 //! `MYPROJECT_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
-//! `ctrl+p|text:prog fi|down|enter` or `rclick:400,300|move:420,330`. Events are injected straight into egui, so this works
+//! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330` or `scroll:400,300,-600`. Events are injected straight into egui, so this works
 //! even when the window can't take OS focus (CI, background sessions).
 
 use std::{
@@ -98,6 +98,26 @@ impl Snapshot {
 fn parse_step(step: &str) -> Vec<Event> {
     if let Some(text) = step.strip_prefix("text:") {
         return vec![Event::Text(text.to_owned())];
+    }
+    // `scroll:x,y,dy` wheels by `dy` points at x,y (negative scrolls down).
+    if let Some(args) = step.strip_prefix("scroll:") {
+        let v: Vec<f32> = args
+            .split(',')
+            .filter_map(|s| s.trim().parse().ok())
+            .collect();
+        let [x, y, dy] = v[..] else {
+            return Vec::new();
+        };
+        return vec![
+            Event::PointerMoved(egui::pos2(x, y)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            },
+        ];
     }
     // `click:x,y`, `rclick:x,y` and `move:x,y` use logical points.
     for (prefix, button) in [

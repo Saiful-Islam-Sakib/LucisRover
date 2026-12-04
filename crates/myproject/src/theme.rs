@@ -124,16 +124,72 @@ pub struct Theme {
     pub liquid: Option<Liquid>,
 }
 
-/// Liquid Glass material parameters, from the Glass setting.
+/// Liquid Glass material parameters, from the Glass settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Liquid {
-    /// White tint of panels (alpha, 0–1).
-    pub tint: f32,
+    /// Panel fill: smoky dark glass in the dark theme, milky white in the light one, pulled
+    /// toward the tint color in Tinted mode.
+    pub fill: Color32,
+    /// Milky haze over the fill (alpha, 0–1); egui can't blur, so frost is a soft whitening.
+    pub frost: f32,
     /// Strength of the specular rim and top glow.
     pub rim: f32,
+    /// Panel shadow depth, 0–1.
+    pub shadow: f32,
     /// Opacity of menus, popups and dialogs (they float over busy content).
     pub popup: f32,
+    /// Corner radius of cards and panels; controls use half (Windows 11: 8 / 4).
+    pub radius: f32,
     pub wallpaper: Wallpaper,
+    /// Wallpaper brightness, 1 = as designed.
+    pub brightness: f32,
+    /// Tinted mode: (color, strength 0–1).
+    pub tint: Option<(Color32, f32)>,
+}
+
+/// The adjustable Liquid Glass material (Settings › Appearance), all 0–1 unless noted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassTuning {
+    pub transparency: f32,
+    pub frost: f32,
+    pub rim: f32,
+    pub shadow: f32,
+    /// 0.3–1.5.
+    pub brightness: f32,
+    pub tint: Option<(Color32, f32)>,
+    pub radius: f32,
+}
+
+impl Default for GlassTuning {
+    fn default() -> Self {
+        Self {
+            transparency: 0.55,
+            frost: 0.4,
+            rim: 0.55,
+            shadow: 0.45,
+            brightness: 1.0,
+            tint: None,
+            radius: 8.0,
+        }
+    }
+}
+
+impl GlassTuning {
+    pub fn from_settings(s: &crate::settings::Settings) -> Self {
+        let pct = |v: u8| v as f32 / 100.0;
+        let [r, g, b] = s.glass_tint;
+        Self {
+            transparency: pct(s.glass_transparency),
+            frost: pct(s.glass_frost),
+            rim: pct(s.glass_rim),
+            shadow: pct(s.glass_shadow),
+            brightness: pct(s.wallpaper_brightness),
+            tint: s
+                .glass_tinted
+                .then(|| (Color32::from_rgb(r, g, b), pct(s.glass_tint_strength))),
+            radius: s.corner_radius as f32,
+        }
+    }
 }
 
 /// Everything the theme is built from (see [`Theme::build`]).
@@ -154,6 +210,7 @@ pub struct Look {
     pub simple_icons: bool,
     pub glass: GlassLevel,
     pub wallpaper: Wallpaper,
+    pub tuning: GlassTuning,
 }
 
 /// Seed colors for a palette; the rest are derived.
@@ -304,20 +361,35 @@ impl Theme {
         // High contrast stays solid: no translucency, no sheen.
         let hc = look.palette == Palette::HighContrast;
         t.gloss = if hc { 0.0 } else { look.gloss.clamp(0.0, 1.0) };
-        let level = match look.glass {
-            _ if hc => None,
-            GlassLevel::Off => None,
-            GlassLevel::Subtle => Some((0.16, 0.58, 0.32, 0.95)),
-            GlassLevel::Balanced => Some((0.10, 0.42, 0.55, 0.90)),
-            GlassLevel::Strong => Some((0.06, 0.30, 0.80, 0.82)),
-        };
-        if let Some((dark_tint, light_tint, rim, popup)) = level {
+        if !hc && look.glass != GlassLevel::Off {
+            let g = look.tuning;
+            let clear = 1.0 - g.transparency.clamp(0.0, 1.0);
+            // Dark glass is smoke (a dark fill), not a gray wash; light glass is milk.
+            let (base, a) = if dark {
+                (hex(0x0b0c10), 0.12 + 0.72 * clear)
+            } else {
+                (Color32::WHITE, 0.14 + 0.62 * clear)
+            };
+            let (base, a) = match g.tint {
+                Some((c, s)) => (mix(base, c, 0.55 * s), (a + 0.12 * s).min(1.0)),
+                None => (base, a),
+            };
+            let radius = g.radius.clamp(0.0, 16.0);
             t.liquid = Some(Liquid {
-                tint: if dark { dark_tint } else { light_tint },
-                rim,
-                popup,
+                fill: alpha(base, a),
+                frost: g.frost.clamp(0.0, 1.0) * if dark { 0.10 } else { 0.22 },
+                rim: g.rim.clamp(0.0, 1.0),
+                shadow: g.shadow.clamp(0.0, 1.0),
+                // egui can't blur, so busy content behind would show through: stay frosted.
+                popup: 0.985 - 0.08 * g.transparency.clamp(0.0, 1.0),
+                radius,
                 wallpaper: look.wallpaper,
+                brightness: g.brightness.clamp(0.3, 1.5),
+                tint: g.tint,
             });
+            // Glass lowers contrast behind text: lift secondary text toward the main color.
+            t.muted = mix(t.muted, t.text, 0.3);
+            t.faint = mix(t.faint, t.text, 0.4);
             t.chrome_bg = Color32::TRANSPARENT;
             t.surface_bg = Color32::TRANSPARENT;
             t.hover = alpha(t.text, if dark { 0.08 } else { 0.06 });
@@ -333,12 +405,26 @@ impl Theme {
         t
     }
 
-    /// Corner radius for an interactive item of height `h`: pills in Liquid Glass.
+    /// Corner radius for an interactive item (button, field, row): half the card radius in
+    /// Liquid Glass (Windows 11 uses 4 px), `classic` otherwise.
     pub fn round(&self, classic: f32, h: f32) -> f32 {
-        if self.liquid.is_some() {
-            h / 2.0
-        } else {
-            classic
+        match self.liquid {
+            Some(l) => (l.radius / 2.0).round().min(h / 2.0),
+            None => classic,
+        }
+    }
+
+    /// Corner radius of cards, panels, popups and dialogs (Windows 11 uses 8 px).
+    pub fn card_radius(&self) -> f32 {
+        self.liquid.map_or(8.0, |l| l.radius)
+    }
+
+    /// Background of a settings row or inner card: an overlay on glass, `canvas` otherwise.
+    pub fn card_fill(&self) -> Color32 {
+        match self.liquid {
+            Some(_) if self.dark => Color32::from_white_alpha(10),
+            Some(_) => Color32::from_white_alpha(110),
+            None => self.canvas,
         }
     }
 
@@ -443,6 +529,7 @@ impl Theme {
             simple_icons: s.file_icons == FileIcons::Simple,
             glass: s.glass,
             wallpaper: s.wallpaper,
+            tuning: GlassTuning::from_settings(s),
         })
     }
 
@@ -464,11 +551,16 @@ impl Theme {
     /// Fill of floating surfaces: the surface color, made translucent by the Gloss setting
     /// (opaque at 0 %, 20 % see-through at 100 %; egui can't blur what's behind).
     pub fn glass_fill(&self) -> Color32 {
-        let a = match self.liquid {
-            Some(l) => l.popup,
-            None => 1.0 - 0.2 * self.gloss,
+        let (a, s) = match self.liquid {
+            Some(l) => (
+                l.popup,
+                match l.tint {
+                    Some((c, k)) => mix(self.surface, c, 0.3 * k),
+                    None => self.surface,
+                },
+            ),
+            None => (1.0 - 0.2 * self.gloss, self.surface),
         };
-        let s = self.surface;
         Color32::from_rgba_unmultiplied(s.r(), s.g(), s.b(), (a * 255.0).round() as u8)
     }
 
@@ -500,16 +592,19 @@ impl Theme {
             egui::Visuals::light()
         };
         let liquid = self.liquid.is_some();
-        let r5 = CornerRadius::same(if liquid { 9 } else { 5 });
+        let ctrl = self.round(5.0, 99.0) as u8;
+        let card = self.card_radius() as u8;
+        let r5 = CornerRadius::same(ctrl);
         v.panel_fill = self.surface;
         v.window_fill = self.glass_fill();
         v.extreme_bg_color = self.surface;
         v.text_edit_bg_color = Some(self.surface);
         v.faint_bg_color = self.hover;
         v.window_stroke = Stroke::new(1.0, self.line);
-        v.window_corner_radius = CornerRadius::same(if liquid { 18 } else { 8 });
-        v.menu_corner_radius = CornerRadius::same(if liquid { 14 } else { 7 });
-        let shadow = if self.dark { 120 } else { 38 };
+        v.window_corner_radius = CornerRadius::same(card);
+        v.menu_corner_radius = CornerRadius::same(if liquid { card } else { 7 });
+        let depth = self.liquid.map_or(1.0, |l| 0.3 + 1.4 * l.shadow);
+        let shadow = ((if self.dark { 120.0 } else { 38.0 }) * depth).min(255.0) as u8;
         v.window_shadow = Shadow {
             offset: [0, 8],
             blur: 28,
@@ -522,6 +617,8 @@ impl Theme {
             spread: 0,
             color: Color32::from_black_alpha(shadow),
         };
+        v.slider_trailing_fill = true;
+        v.handle_shape = egui::style::HandleShape::Circle;
         v.hyperlink_color = self.accent;
         v.warn_fg_color = self.warn;
         v.error_fg_color = self.danger;
@@ -758,11 +855,7 @@ pub fn paint_text(
 
 /// Hover/press highlight; a pill in the Liquid Glass look.
 pub(crate) fn hover_fill(ui: &Ui, rect: Rect, resp: &Response, t: &Theme, radius: u8) {
-    let r = if radius >= 10 {
-        radius as f32
-    } else {
-        t.round(radius as f32, rect.height())
-    };
+    let r = t.round(radius as f32, rect.height());
     if resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, r, t.pressed);
     } else if resp.hovered() {
@@ -889,7 +982,13 @@ pub(crate) fn glass_pass(ctx: &egui::Context) {
                 let radius = frame.corner_radius.nw as f32;
                 let extra = match t.liquid {
                     Some(l) => vec![
-                        glass_fill_mesh(frame.rect, radius, 0.0, if t.dark { 0.06 } else { 0.2 }),
+                        glass_fill_mesh(
+                            frame.rect,
+                            radius,
+                            Color32::TRANSPARENT,
+                            l.frost * 0.5,
+                            if t.dark { 0.06 } else { 0.2 } * l.rim / 0.55,
+                        ),
                         rim_mesh(frame.rect, radius, l.rim, t.dark),
                     ],
                     None => sheen_shapes(frame.rect, radius, &t, 0.8, false),
@@ -959,6 +1058,8 @@ fn wallpaper_spec(w: Wallpaper, dark: bool) -> (u32, &'static [Blob]) {
         ),
         (Wallpaper::Graphite, true) => (0x15171b, &[(0.30, 0.20, 0.80, 0.80, 0x343a40)]),
         (Wallpaper::Graphite, false) => (0xe4e7ec, &[(0.30, 0.20, 0.80, 0.80, 0xffffff)]),
+        (Wallpaper::Plain, true) => (0x020203, &[(0.25, 0.05, 0.90, 0.70, 0x15161a)]),
+        (Wallpaper::Plain, false) => (0xeeeff2, &[(0.25, 0.05, 0.90, 0.70, 0xffffff)]),
     }
 }
 
@@ -980,6 +1081,22 @@ pub(crate) fn wallpaper_color(w: Wallpaper, dark: bool, x: f32, y: f32) -> Color
     }
 }
 
+/// [`wallpaper_color`] at a brightness (1 = as designed; below dims, above lightens).
+pub(crate) fn wallpaper_shade(
+    w: Wallpaper,
+    dark: bool,
+    brightness: f32,
+    x: f32,
+    y: f32,
+) -> Color32 {
+    let c = wallpaper_color(w, dark, x, y);
+    if brightness < 1.0 {
+        mix(c, Color32::BLACK, (1.0 - brightness) / 0.7 * 0.85)
+    } else {
+        mix(c, Color32::WHITE, (brightness - 1.0) * 0.6)
+    }
+}
+
 /// Paints the Liquid Glass wallpaper over the whole window, under everything else.
 pub(crate) fn paint_wallpaper(ctx: &egui::Context, t: &Theme) {
     let Some(l) = t.liquid else { return };
@@ -994,7 +1111,10 @@ pub(crate) fn paint_wallpaper(ctx: &egui::Context, t: &Theme) {
                 rect.left() + u * rect.width(),
                 rect.top() + v * rect.height(),
             );
-            mesh.colored_vertex(pos, wallpaper_color(l.wallpaper, t.dark, u, v));
+            mesh.colored_vertex(
+                pos,
+                wallpaper_shade(l.wallpaper, t.dark, l.brightness, u, v),
+            );
         }
     }
     let w = nx + 1;
@@ -1054,31 +1174,53 @@ fn rim_mesh(rect: Rect, radius: f32, strength: f32, dark: bool) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
-/// A translucent fill that is a little brighter at the top (the glass catching light).
-fn glass_fill_mesh(rect: Rect, radius: f32, tint: f32, glow: f32) -> egui::Shape {
+/// A translucent `fill` with a milky `frost` haze and a `glow` that is brightest at the top
+/// (the glass catching light).
+fn glass_fill_mesh(rect: Rect, radius: f32, fill: Color32, frost: f32, glow: f32) -> egui::Shape {
     let points = outline(rect, radius);
     let mut path = egui::epaint::tessellator::Path::default();
     path.add_line_loop(&points);
     let mut mesh = egui::Mesh::default();
     path.fill(1.0, Color32::WHITE, &mut mesh);
+    // Premultiplied, in gamma space like egui's own blending.
+    let fill = fill.to_array().map(|c| c as f32);
     for v in &mut mesh.vertices {
         let edge = v.color.a() as f32 / 255.0;
         let y = ((v.pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        let top = glow * (1.0 - y / 0.5).max(0.0).powi(2);
-        v.color = Color32::from_white_alpha(((tint + top) * edge * 255.0).min(255.0) as u8);
+        let white = (frost + glow * (1.0 - y / 0.5).max(0.0).powi(2)).min(1.0);
+        let [r, g, b, a] = fill.map(|c| ((c * (1.0 - white) + 255.0 * white) * edge) as u8);
+        v.color = Color32::from_rgba_premultiplied(r, g, b, a);
     }
     egui::Shape::mesh(mesh)
 }
 
-/// Shapes for a Liquid Glass panel (sidebar, sheet, drawer, pills). `weight` scales the tint
-/// for smaller nested elements. Empty in the classic look.
+/// Shapes for a Liquid Glass panel (sidebar, sheet, drawer, pills). `weight` scales the fill
+/// for nested elements (0 = rim only); panels of weight ≥ 1 cast a shadow. Empty in the
+/// classic look.
 pub(crate) fn glass_shapes(rect: Rect, radius: f32, t: &Theme, weight: f32) -> Vec<egui::Shape> {
     let Some(l) = t.liquid else { return Vec::new() };
     let glow = if t.dark { 0.07 } else { 0.22 } * l.rim / 0.55;
-    vec![
-        glass_fill_mesh(rect, radius, l.tint * weight, glow * weight.min(1.0)),
-        rim_mesh(rect, radius, l.rim, t.dark),
-    ]
+    let mut out = Vec::new();
+    if weight >= 1.0 && rect.height() > 48.0 && l.shadow > 0.0 {
+        let a = l.shadow * if t.dark { 150.0 } else { 60.0 };
+        let shadow = Shadow {
+            offset: [0, (2.0 + 6.0 * l.shadow) as i8],
+            blur: (6.0 + 22.0 * l.shadow) as u8,
+            spread: 0,
+            color: Color32::from_black_alpha(a as u8),
+        };
+        out.push(shadow.as_shape(rect, radius).into());
+    }
+    let w = weight.min(1.6);
+    out.push(glass_fill_mesh(
+        rect,
+        radius,
+        l.fill.gamma_multiply(w.min(1.0)),
+        l.frost * w,
+        glow * w.min(1.0),
+    ));
+    out.push(rim_mesh(rect, radius, l.rim, t.dark));
+    out
 }
 
 /// Paints a Liquid Glass panel (see [`glass_shapes`]).
@@ -1129,7 +1271,7 @@ impl GlassSlot {
         let rect = Rect::from_x_y_ranges(a..=b, y - h / 2.0..=y + h / 2.0);
         ui.painter().set(
             self.idx,
-            egui::Shape::Vec(glass_shapes(rect, h / 2.0, &t, weight)),
+            egui::Shape::Vec(glass_shapes(rect, t.card_radius().min(h / 2.0), &t, weight)),
         );
         rect
     }

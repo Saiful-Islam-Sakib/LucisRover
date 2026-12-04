@@ -247,7 +247,7 @@ fn editor(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(WIDTH, 58.0), Sense::hover());
     ui.painter().rect(
         rect,
-        if t.liquid.is_some() { 12 } else { 7 },
+        t.round(7.0, rect.height()),
         field_fill(t),
         egui::Stroke::new(1.0, t.line),
         egui::StrokeKind::Inside,

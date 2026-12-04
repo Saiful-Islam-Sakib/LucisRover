@@ -927,7 +927,7 @@ pub(crate) fn field(
     let focused = ui.memory(|m| m.has_focus(id));
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
     let fill = field_fill(t);
-    let fr = if t.liquid.is_some() { 12 } else { 7 };
+    let fr = t.round(7.0, rect.height());
     ui.painter().rect(
         rect,
         fr,
@@ -938,7 +938,7 @@ pub(crate) fn field(
         ),
         StrokeKind::Inside,
     );
-    theme::sheen(ui.painter(), rect, fr as f32, t, 0.35, false);
+    theme::sheen(ui.painter(), rect, fr, t, 0.35, false);
     let mut left = rect.left() + 12.0;
     if let Some(g) = icon {
         theme::paint_glyph(

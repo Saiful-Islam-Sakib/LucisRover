@@ -1410,7 +1410,7 @@ impl App {
             }))
             .show(ui, |ui| {
                 let r = ui.max_rect();
-                glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
                 let mut c = ui.new_child(UiBuilder::new().max_rect(egui::Rect::from_min_max(
                     r.min + egui::vec2(8.0, 8.0),
                     r.max - egui::vec2(8.0, 8.0),
@@ -1439,7 +1439,7 @@ impl App {
                 }))
                 .show(ui, |ui| {
                     let r = ui.max_rect();
-                    glass_panel(ui.painter(), r, 18.0, &t, 1.0);
+                    glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
                     let mut c = ui.new_child(UiBuilder::new().max_rect(r.shrink(10.0)));
                     self.transfers_panel(&mut c);
                     let used = c.min_rect().height() + 20.0;
@@ -1461,7 +1461,7 @@ impl App {
                 }))
                 .show(ui, |ui| {
                     let r = ui.max_rect();
-                    glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                    glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
                     self.search_drawer(ui);
                 });
         }
@@ -1474,7 +1474,7 @@ impl App {
             }))
             .show(ui, |ui| {
                 let r = ui.max_rect();
-                glass_panel(ui.painter(), r, 22.0, &t, 1.0);
+                glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
                 if self.split {
                     self.split_layout(ui);
                 } else {

@@ -68,6 +68,16 @@ impl App {
         let before = self.settings.clone();
         let backdrop_active = self.backdrop_active();
         let screen = ctx.content_rect();
+        let radius = if t.liquid.is_some() {
+            t.card_radius() as u8
+        } else {
+            10
+        };
+        let nav_fill = match t.liquid {
+            Some(_) if t.dark => Color32::from_white_alpha(8),
+            Some(_) => Color32::from_white_alpha(70),
+            None => t.chrome,
+        };
         let size = Vec2::new(
             760.0_f32.min(screen.width() - 40.0),
             560.0_f32.min(screen.height() - 40.0),
@@ -81,9 +91,13 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.global_style())
-                    .fill(t.surface)
+                    .fill(if t.liquid.is_some() {
+                        t.glass_fill()
+                    } else {
+                        t.surface
+                    })
                     .inner_margin(0)
-                    .corner_radius(10),
+                    .corner_radius(radius),
             )
             .title_bar(false)
             .show(ctx, |ui| {
@@ -93,12 +107,12 @@ impl App {
                 ui.painter().rect_filled(
                     nav,
                     egui::CornerRadius {
-                        nw: 10,
-                        sw: 10,
+                        nw: radius,
+                        sw: radius,
                         ne: 0,
                         se: 0,
                     },
-                    t.chrome,
+                    nav_fill,
                 );
                 ui.painter()
                     .vline(nav.right() + 0.5, nav.y_range(), Stroke::new(1.0, t.line));
@@ -200,8 +214,8 @@ fn section(ui: &mut Ui, title: &str, t: &Theme) {
 /// One setting row: title and description on the left, a control on the right.
 fn row(ui: &mut Ui, t: &Theme, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
     let frame = egui::Frame::new()
-        .fill(t.canvas)
-        .corner_radius(8)
+        .fill(t.card_fill())
+        .corner_radius(t.card_radius() as u8)
         .inner_margin(egui::Margin::symmetric(14, 10));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -286,15 +300,20 @@ fn cards<T: Copy + PartialEq>(ui: &mut Ui, t: &Theme, value: &mut T, options: &[
             } else if resp.hovered() {
                 t.hover
             } else {
-                t.canvas
+                t.card_fill()
             };
             let stroke = if sel {
                 Stroke::new(1.5, t.accent)
             } else {
                 Stroke::new(1.0, t.line)
             };
-            ui.painter()
-                .rect(rect, 8, fill, stroke, egui::StrokeKind::Inside);
+            ui.painter().rect(
+                rect,
+                t.card_radius(),
+                fill,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             ui.painter().text(
                 rect.left_top() + Vec2::new(14.0, 14.0),
                 egui::Align2::LEFT_TOP,
@@ -327,6 +346,159 @@ const ACCENT_PRESETS: [[u8; 3]; 8] = [
     [0x64, 0x74, 0x8b],
 ];
 
+/// A color button plus preset dots (right-to-left row).
+fn color_picker(ui: &mut Ui, t: &Theme, color: &mut [u8; 3]) {
+    ui.color_edit_button_srgb(color);
+    ui.add_space(6.0);
+    for c in ACCENT_PRESETS.iter().rev() {
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+        let col = Color32::from_rgb(c[0], c[1], c[2]);
+        ui.painter().circle_filled(r.center(), 9.0, col);
+        if *color == *c {
+            ui.painter()
+                .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
+        }
+        if resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            *color = *c;
+        }
+    }
+}
+
+/// A setting row with a slider; returns whether the value changed.
+fn slider_row(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut u8,
+    range: std::ops::RangeInclusive<u8>,
+    suffix: &str,
+) -> bool {
+    let mut changed = false;
+    row(ui, t, title, desc, |ui| {
+        ui.spacing_mut().slider_width = 150.0;
+        changed = ui
+            .add(egui::Slider::new(value, range).suffix(suffix))
+            .changed();
+    });
+    changed
+}
+
+/// Liquid Glass: preset, wallpaper, material sliders, Clear/Tinted and corner radius.
+fn liquid_glass(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+    let before = s.glass;
+    choice(
+        ui,
+        t,
+        "Glass",
+        "Floating translucent panels over a soft wallpaper. Presets set the sliders below; \
+         Off is the classic flat look",
+        &mut s.glass,
+        &[
+            (GlassLevel::Off, "Off"),
+            (GlassLevel::Subtle, "Subtle"),
+            (GlassLevel::Balanced, "Balanced"),
+            (GlassLevel::Strong, "Strong"),
+            (GlassLevel::Custom, "Custom"),
+        ],
+    );
+    if s.glass != before
+        && let Some([tr, fr, rim, sh]) = s.glass.preset()
+    {
+        s.glass_transparency = tr;
+        s.glass_frost = fr;
+        s.glass_rim = rim;
+        s.glass_shadow = sh;
+    }
+    if s.glass == GlassLevel::Off {
+        return;
+    }
+    wallpapers(ui, s, t);
+    slider_row(
+        ui,
+        t,
+        "Wallpaper brightness",
+        "Dim or lighten the colors behind the glass",
+        &mut s.wallpaper_brightness,
+        30..=150,
+        "%",
+    );
+    let mut custom = false;
+    custom |= slider_row(
+        ui,
+        t,
+        "Transparency",
+        "How much of the wallpaper shows through panels",
+        &mut s.glass_transparency,
+        0..=100,
+        "%",
+    );
+    custom |= slider_row(
+        ui,
+        t,
+        "Frost",
+        "A milky haze that softens what is behind the glass",
+        &mut s.glass_frost,
+        0..=100,
+        "%",
+    );
+    custom |= slider_row(
+        ui,
+        t,
+        "Edge highlight",
+        "The light catching the rim of each panel",
+        &mut s.glass_rim,
+        0..=100,
+        "%",
+    );
+    custom |= slider_row(
+        ui,
+        t,
+        "Shadow depth",
+        "How far panels seem to float above the wallpaper",
+        &mut s.glass_shadow,
+        0..=100,
+        "%",
+    );
+    if custom {
+        s.glass = GlassLevel::Custom;
+    }
+    choice(
+        ui,
+        t,
+        "Glass style",
+        "Clear shows the wallpaper as it is; Tinted colors the glass, like iOS",
+        &mut s.glass_tinted,
+        &[(false, "Clear"), (true, "Tinted")],
+    );
+    if s.glass_tinted {
+        row(ui, t, "Tint color", "Pick a color or a preset", |ui| {
+            color_picker(ui, t, &mut s.glass_tint);
+        });
+        slider_row(
+            ui,
+            t,
+            "Tint strength",
+            "How strongly the glass takes on the tint",
+            &mut s.glass_tint_strength,
+            0..=100,
+            "%",
+        );
+    }
+    slider_row(
+        ui,
+        t,
+        "Corner radius",
+        "Rounding of panels and dialogs; buttons and fields use half. Windows 11 uses 8 px",
+        &mut s.corner_radius,
+        0..=16,
+        " px",
+    );
+}
+
 /// Wallpaper swatches for Liquid Glass: the gradient with a small glass card on it.
 fn wallpapers(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     row(ui, t, "Wallpaper", "The colors behind the glass", |ui| {
@@ -343,7 +515,13 @@ fn wallpapers(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                             rect.left() + u * rect.width(),
                             rect.top() + v * rect.height(),
                         ),
-                        crate::theme::wallpaper_color(w, t.dark, u, v),
+                        crate::theme::wallpaper_shade(
+                            w,
+                            t.dark,
+                            s.wallpaper_brightness as f32 / 100.0,
+                            u,
+                            v,
+                        ),
                     );
                 }
             }
@@ -398,6 +576,7 @@ fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                     simple_icons: false,
                     glass: crate::settings::GlassLevel::Off,
                     wallpaper: Default::default(),
+                    tuning: Default::default(),
                 });
                 let sel = s.palette == p;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 86.0), Sense::click());
@@ -413,7 +592,7 @@ fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                     egui::pos2(rect.right() - 6.0, rect.bottom() - 26.0),
                 );
                 let p_ = ui.painter();
-                p_.rect_filled(rect, 8, t.canvas);
+                p_.rect_filled(rect, 8, t.card_fill());
                 p_.rect_filled(preview, 5, pt.surface);
                 let side = egui::Rect::from_min_max(
                     preview.min,
@@ -511,23 +690,7 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
     );
     if s.accent == AccentSource::Custom {
         row(ui, t, "Custom accent", "Pick a color or a preset", |ui| {
-            ui.color_edit_button_srgb(&mut s.accent_color);
-            ui.add_space(6.0);
-            for c in ACCENT_PRESETS.iter().rev() {
-                let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-                let col = Color32::from_rgb(c[0], c[1], c[2]);
-                ui.painter().circle_filled(r.center(), 9.0, col);
-                if s.accent_color == *c {
-                    ui.painter()
-                        .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
-                }
-                if resp
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    s.accent_color = *c;
-                }
-            }
+            color_picker(ui, t, &mut s.accent_color);
         });
     }
     choice(
@@ -543,22 +706,7 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
         ],
     );
     section(ui, "Liquid Glass", t);
-    choice(
-        ui,
-        t,
-        "Glass",
-        "Floating translucent panels over a soft wallpaper; Off is the classic flat look",
-        &mut s.glass,
-        &[
-            (GlassLevel::Off, "Off"),
-            (GlassLevel::Subtle, "Subtle"),
-            (GlassLevel::Balanced, "Balanced"),
-            (GlassLevel::Strong, "Strong"),
-        ],
-    );
-    if s.glass != GlassLevel::Off {
-        wallpapers(ui, s, t);
-    }
+    liquid_glass(ui, s, t);
     section(ui, "Window", t);
     choice(
         ui,

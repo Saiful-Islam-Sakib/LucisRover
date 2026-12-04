@@ -713,7 +713,7 @@ impl App {
                             let selected = pane.is_selected(pos);
                             let hovered = resp.hovered();
                             let painter = ui.painter();
-                            let rr = if t.liquid.is_some() { 10.0 } else { 5.0 };
+                            let rr = t.round(5.0, rect.height());
                             if selected {
                                 theme::gloss_fill(painter, rect, rr, t.selected, t);
                                 if t.liquid.is_some() && (details || columns) {

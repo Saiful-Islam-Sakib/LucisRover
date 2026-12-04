@@ -348,6 +348,16 @@ Aurora/Ocean/Sunset/Graphite; `settings.glass`, `settings.wallpaper`; Off = clas
 - Command strip groups are pills; rows/tree selection = rounded 10 px, no accent bar; divider lines
   skipped. Verified dark, light, menu, settings, drawer and Glass Off via snapshots.
 
+## UI v7 — Liquid Glass tuning (done; awaiting user review)
+
+User feedback: no true dark, no iOS tint, no glass controls, corners too round, Settings not glassy, secondary text too faint.
+- **True dark**: new `Plain (true dark)` wallpaper (near-black) + smoky dark glass (`0x0b0c10`) in dark theme.
+- **Settings › Appearance › Liquid Glass**: preset (Off/Subtle/Balanced/Strong/Custom — presets set the sliders, moving a slider switches to Custom), wallpaper + brightness (30–150%), Transparency, Frost, Edge highlight, Shadow depth, Glass style Clear/Tinted (+ tint color & strength, also tints popups/dialogs), Corner radius (0–16 px, default 8 = Windows 11; controls use half = 4).
+- All windows (Settings, palette, menus, dialogs, toasts) use the glass fill + card radius; popups stay ~94–98% opaque because egui can't blur.
+- Liquid mode lifts `muted`/`faint` text toward `text` for contrast.
+- Sliders: accent trailing fill + round handle.
+- Fix: glass mesh blends in gamma space (linear premultiplied blending turned a 4% haze into ~20% gray).
+- Snapshot harness: new `scroll:x,y,dy` step. WARNING: `delete` steps in snapshots hit real files — use a temp dir.
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

@@ -103,6 +103,20 @@ pub enum GlassLevel {
     #[default]
     Balanced,
     Strong,
+    /// The glass sliders were adjusted by hand.
+    Custom,
+}
+
+impl GlassLevel {
+    /// Slider values a preset sets: (transparency, frost, rim, shadow) in percent.
+    pub fn preset(self) -> Option<[u8; 4]> {
+        match self {
+            GlassLevel::Subtle => Some([30, 60, 30, 30]),
+            GlassLevel::Balanced => Some([55, 40, 55, 45]),
+            GlassLevel::Strong => Some([80, 20, 80, 60]),
+            GlassLevel::Off | GlassLevel::Custom => None,
+        }
+    }
 }
 
 /// The gradient painted behind the glass panels.
@@ -113,10 +127,13 @@ pub enum Wallpaper {
     Ocean,
     Sunset,
     Graphite,
+    /// Near black (dark theme) or near white: no colored glow, like iOS dark mode.
+    Plain,
 }
 
 impl Wallpaper {
-    pub const ALL: [Wallpaper; 4] = [
+    pub const ALL: [Wallpaper; 5] = [
+        Wallpaper::Plain,
         Wallpaper::Aurora,
         Wallpaper::Ocean,
         Wallpaper::Sunset,
@@ -129,6 +146,7 @@ impl Wallpaper {
             Wallpaper::Ocean => "Ocean",
             Wallpaper::Sunset => "Sunset",
             Wallpaper::Graphite => "Graphite",
+            Wallpaper::Plain => "Plain (true dark)",
         }
     }
 }
@@ -276,6 +294,19 @@ pub struct Settings {
     pub backdrop: Backdrop,
     pub glass: GlassLevel,
     pub wallpaper: Wallpaper,
+    /// Liquid Glass material, in percent: how see-through panels are, milky frost, edge
+    /// highlight, shadow depth and wallpaper brightness (100 = as designed, 30–150).
+    pub glass_transparency: u8,
+    pub glass_frost: u8,
+    pub glass_rim: u8,
+    pub glass_shadow: u8,
+    pub wallpaper_brightness: u8,
+    /// iOS-style Tinted glass (off = Clear): panels take on `glass_tint`.
+    pub glass_tinted: bool,
+    pub glass_tint: [u8; 3],
+    pub glass_tint_strength: u8,
+    /// Corner radius of cards and panels in Liquid Glass (controls use half), 0–16 px.
+    pub corner_radius: u8,
     /// Interface zoom in percent (75–175).
     pub ui_scale: u16,
     pub font: UiFont,
@@ -338,6 +369,15 @@ impl Default for Settings {
             backdrop: Backdrop::None,
             glass: GlassLevel::Balanced,
             wallpaper: Wallpaper::Aurora,
+            glass_transparency: 55,
+            glass_frost: 40,
+            glass_rim: 55,
+            glass_shadow: 45,
+            wallpaper_brightness: 100,
+            glass_tinted: false,
+            glass_tint: [0x3b, 0x82, 0xf6],
+            glass_tint_strength: 35,
+            corner_radius: 8,
             ui_scale: 100,
             font: UiFont::SegoeUi,
             icon_set: IconSet::Classic,
@@ -404,6 +444,17 @@ impl Settings {
         self.gloss = self.gloss.min(100);
         self.ui_scale = self.ui_scale.clamp(75, 175);
         self.column_count = self.column_count.clamp(2, 6);
+        for v in [
+            &mut self.glass_transparency,
+            &mut self.glass_frost,
+            &mut self.glass_rim,
+            &mut self.glass_shadow,
+            &mut self.glass_tint_strength,
+        ] {
+            *v = (*v).min(100);
+        }
+        self.wallpaper_brightness = self.wallpaper_brightness.clamp(30, 150);
+        self.corner_radius = self.corner_radius.min(16);
         self
     }
 

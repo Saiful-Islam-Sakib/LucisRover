@@ -103,7 +103,8 @@ impl App {
         let preview_h = 170.0;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(inner.width(), preview_h), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 8, t.canvas);
+        ui.painter()
+            .rect_filled(rect, t.card_radius(), t.card_fill());
         let ctx = ui.ctx().clone();
         let mut drew = false;
         if let Some(Ok(data)) = &self.details.data {

@@ -106,9 +106,9 @@ impl App {
             };
             if liquid {
                 if is_active {
-                    theme::glass_panel(ui.painter(), rect, 16.0, &t, 1.3);
+                    theme::glass_panel(ui.painter(), rect, t.card_radius(), &t, 1.3);
                 } else if resp.hovered() {
-                    ui.painter().rect_filled(rect, 16, t.hover);
+                    ui.painter().rect_filled(rect, t.card_radius(), t.hover);
                 }
             } else if is_active {
                 ui.painter().rect_filled(rect, radius, t.surface_bg);
@@ -645,7 +645,7 @@ impl App {
 /// rounded box; the accent border shows focus.
 fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
     if t.liquid.is_some() {
-        let r = rect.height() / 2.0;
+        let r = t.card_radius().min(rect.height() / 2.0);
         theme::glass_panel(ui.painter(), rect, r, t, 1.0);
         if focused {
             ui.painter()
