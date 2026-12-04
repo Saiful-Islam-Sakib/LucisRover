@@ -38,7 +38,9 @@ impl App {
         let full = ui.max_rect();
         self.sides[s].rect = full;
         let painter = ui.painter();
-        painter.rect_filled(full, 0, t.surface);
+        if t.surface_bg.is_opaque() {
+            painter.rect_filled(full, 0, t.surface);
+        }
 
         let commands = Rect::from_min_size(full.min, Vec2::new(full.width(), COMMANDS_H));
         let status =
@@ -108,6 +110,8 @@ impl App {
 
     fn command_strip(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
         let narrow = ui.max_rect().width() < 640.0;
+        // Secondary labels go first when space runs short (wider fonts, split panes).
+        let medium = ui.max_rect().width() < 1120.0;
         let has_dir = self.current(s).is_some();
         let has_sel = self.pane(s).selection_summary().0 > 0;
         let ctx = ui.ctx().clone();
@@ -128,6 +132,7 @@ impl App {
         ui.with_layout(layout, |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let label = |l: &'static str| if narrow { "" } else { l };
+            let label2 = |l: &'static str| if medium { "" } else { l };
             if theme::command_button(
                 ui,
                 Some(glyph::NEW_FOLDER),
@@ -160,7 +165,7 @@ impl App {
             if theme::command_button(
                 ui,
                 Some(glyph::TERMINAL),
-                label("Terminal"),
+                label2("Terminal"),
                 false,
                 false,
                 has_dir,
@@ -217,7 +222,7 @@ impl App {
                 if theme::command_button(
                     ui,
                     Some(glyph::PANE),
-                    label("Details"),
+                    label2("Details"),
                     false,
                     details_on,
                     true,

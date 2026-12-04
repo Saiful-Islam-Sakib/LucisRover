@@ -141,6 +141,8 @@ pub struct App {
     pub(crate) settings: Settings,
     applied: Option<Settings>,
     theme_poll: Instant,
+    /// Last applied backdrop: (material, dark frame, material active).
+    backdrop: Option<(crate::settings::Backdrop, bool, bool)>,
     saved_settings: String,
     pub(crate) settings_open: bool,
     pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
@@ -221,6 +223,7 @@ impl App {
             },
             places: None,
             tree: crate::navtree::NavTree::new(),
+            backdrop: None,
             favorites: saved.favorites.clone(),
             network_places: saved.network_places.clone(),
             network: Default::default(),
@@ -347,17 +350,39 @@ impl App {
     /// system theme is re-read every couple of seconds so switching Windows' mode follows along.
     pub(crate) fn apply_settings(&mut self, ctx: &egui::Context) {
         let changed = self.applied.as_ref() != Some(&self.settings);
-        let poll =
-            self.settings.theme == ThemeChoice::System && self.theme_poll.elapsed() >= THEME_POLL;
+        let s = &self.settings;
+        let poll = (s.theme == ThemeChoice::System
+            || s.accent == crate::settings::AccentSource::Windows)
+            && self.theme_poll.elapsed() >= THEME_POLL;
         if changed || poll {
             self.theme_poll = Instant::now();
-            let theme = Theme::resolve(self.settings.theme, self.settings.density);
+            let dark = Theme::is_dark(s.theme);
+            let want = (s.backdrop, dark);
+            if self.backdrop.is_none_or(|(b, d, _)| (b, d) != want) {
+                let hwnd = crate::keyhook::main_window();
+                let active = crate::chrome::apply_backdrop(hwnd, s.backdrop, dark);
+                if !hwnd.0.is_null() {
+                    self.backdrop = Some((s.backdrop, dark, active));
+                }
+            }
+            let active = self.backdrop.is_some_and(|(_, _, a)| a);
+            let theme = Theme::resolve(s, active);
             if changed || theme != Theme::get(ctx) {
                 theme.install(ctx);
             }
         }
         if !changed {
             return;
+        }
+        let s = &self.settings;
+        self.fonts.set_choice(ctx, s.font, s.icon_set);
+        let zoom = s.ui_scale as f32 / 100.0;
+        if self
+            .applied
+            .as_ref()
+            .is_none_or(|a| a.ui_scale != s.ui_scale)
+        {
+            ctx.set_zoom_factor(zoom);
         }
         let listing_changed = self.applied.as_ref().is_none_or(|a| {
             a.show_hidden != self.settings.show_hidden
@@ -375,6 +400,11 @@ impl App {
             }
         }
         self.applied = Some(self.settings.clone());
+    }
+
+    /// Whether a Windows backdrop material is currently showing.
+    pub(crate) fn backdrop_active(&self) -> bool {
+        self.backdrop.is_some_and(|(_, _, a)| a)
     }
 
     /// Records the active tab's sort, grouping and view for its folder.
@@ -1228,6 +1258,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Transparent so a backdrop material or reduced opacity can show through the panels.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Some(s) = &mut self.snapshot {
@@ -1256,14 +1291,14 @@ impl eframe::App for App {
         Panel::top("tabstrip")
             .exact_size(46.0)
             .show_separator_line(false)
-            .frame(Frame::new().fill(t.chrome))
+            .frame(Frame::new().fill(t.chrome_bg))
             .show(ui, |ui| self.tab_strip(ui, t.sidebar));
         Panel::top("navrow")
             .exact_size(56.0)
             .show_separator_line(false)
             .frame(
                 Frame::new()
-                    .fill(t.surface)
+                    .fill(t.surface_bg)
                     .inner_margin(egui::Margin::symmetric(18, 0)),
             )
             .show(ui, |ui| self.nav_row(ui));
@@ -1273,7 +1308,7 @@ impl eframe::App for App {
             .min_size(180.0)
             .max_size(360.0)
             .show_separator_line(false)
-            .frame(Frame::new().fill(t.chrome).inner_margin(egui::Margin {
+            .frame(Frame::new().fill(t.chrome_bg).inner_margin(egui::Margin {
                 left: 10,
                 right: 10,
                 top: 12,
@@ -1282,11 +1317,11 @@ impl eframe::App for App {
             .show(ui, |ui| self.sidebar(ui));
         if self.ops.active().next().is_some() {
             Panel::bottom("transfers")
-                .frame(Frame::new().fill(t.chrome).inner_margin(10))
+                .frame(Frame::new().fill(t.chrome_bg).inner_margin(10))
                 .show(ui, |ui| self.transfers_panel(ui));
         }
         CentralPanel::default()
-            .frame(Frame::new().fill(t.surface))
+            .frame(Frame::new().fill(t.surface_bg))
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter()

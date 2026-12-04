@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use crate::{
     fonts,
-    settings::{Density, ThemeChoice},
+    settings::{Density, FolderTint, Palette, ThemeChoice},
 };
 
 /// Segoe MDL2 Assets code points (the full set the design uses; some are for upcoming views).
@@ -110,9 +110,178 @@ pub struct Theme {
     pub side_row: f32,
     pub sidebar: f32,
     pub font: f32,
+    /// Main-window panel backgrounds; translucent with a backdrop or reduced opacity. Popups
+    /// and cards keep the opaque `chrome`/`surface`.
+    pub chrome_bg: Color32,
+    pub surface_bg: Color32,
+    /// Built-in art instead of Windows' file icons.
+    pub simple_icons: bool,
+}
+
+/// Everything the theme is built from (see [`Theme::build`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub dark: bool,
+    pub density: Density,
+    pub palette: Palette,
+    /// Overrides the palette accent.
+    pub accent: Option<Color32>,
+    pub folder: FolderTint,
+    /// Background opacity, 0.5–1.
+    pub opacity: f32,
+    /// A Windows backdrop material shows through the frame.
+    pub backdrop: bool,
+    pub simple_icons: bool,
+}
+
+/// Seed colors for a palette; the rest are derived.
+struct Seeds {
+    canvas: u32,
+    chrome: u32,
+    surface: u32,
+    text: u32,
+    accent: u32,
+}
+
+fn seeds(p: Palette, dark: bool) -> Option<Seeds> {
+    let s = |canvas, chrome, surface, text, accent| {
+        Some(Seeds {
+            canvas,
+            chrome,
+            surface,
+            text,
+            accent,
+        })
+    };
+    match (p, dark) {
+        (Palette::Default, _) => None,
+        (Palette::Midnight, true) => s(0x0b0f18, 0x161c29, 0x10151f, 0xdfe6f5, 0x7aa2ff),
+        (Palette::Midnight, false) => s(0xe6ebf5, 0xeef2f9, 0xffffff, 0x1c2433, 0x3355cc),
+        (Palette::Graphite, true) => s(0x151515, 0x262626, 0x1c1c1c, 0xe8e8e8, 0xb4bfcc),
+        (Palette::Graphite, false) => s(0xe9e9e9, 0xf3f3f3, 0xffffff, 0x202020, 0x4f5966),
+        (Palette::Nord, true) => s(0x262b35, 0x363d4b, 0x2e3440, 0xeceff4, 0x88c0d0),
+        (Palette::Nord, false) => s(0xd8dee9, 0xe5e9f0, 0xf4f6f9, 0x2e3440, 0x5e81ac),
+        (Palette::Solarized, true) => s(0x00212b, 0x073642, 0x002b36, 0xe4dfcc, 0x4aa3e0),
+        (Palette::Solarized, false) => s(0xe6dfc8, 0xeee8d5, 0xfdf6e3, 0x3b4a50, 0x268bd2),
+        (Palette::Mocha, true) => s(0x15151f, 0x252536, 0x1e1e2e, 0xcdd6f4, 0xcba6f7),
+        (Palette::Mocha, false) => s(0xdce0e8, 0xe6e9ef, 0xeff1f5, 0x4c4f69, 0x8839ef),
+        (Palette::Forest, true) => s(0x111612, 0x1f2621, 0x171d19, 0xe2e8e3, 0x7fd18b),
+        (Palette::Forest, false) => s(0xe2e8df, 0xeef2ec, 0xfbfcfa, 0x1f2a22, 0x2e7d32),
+        (Palette::HighContrast, true) => s(0x000000, 0x000000, 0x000000, 0xffffff, 0xffff00),
+        (Palette::HighContrast, false) => s(0xffffff, 0xffffff, 0xffffff, 0x000000, 0x1a0dab),
+    }
+}
+
+/// Linear blend from `a` to `b`.
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+
+fn luminance(c: Color32) -> f32 {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+}
+
+/// Lightens (dark theme) or darkens (light theme) an accent until it reads well as text.
+pub fn readable_accent(c: Color32, dark: bool) -> Color32 {
+    let (target, toward) = if dark {
+        (0.30, Color32::WHITE)
+    } else {
+        (0.20, Color32::BLACK)
+    };
+    let ok = |c: Color32| {
+        if dark {
+            luminance(c) >= target
+        } else {
+            luminance(c) <= target
+        }
+    };
+    let mut t = 0.0;
+    let mut out = c;
+    while !ok(out) && t < 1.0 {
+        t += 0.05;
+        out = mix(c, toward, t);
+    }
+    out
+}
+
+/// The Windows accent color (DWM `AccentColor`, stored as 0xAABBGGRR).
+pub fn windows_accent() -> Option<Color32> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let mut v: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\DWM"),
+            w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut v).cast()),
+            Some(&mut size),
+        )
+    };
+    ok.is_ok()
+        .then(|| Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8))
 }
 
 impl Theme {
+    /// The theme for a full set of appearance choices.
+    pub fn build(look: Look) -> Self {
+        let dark = look.dark;
+        let mut t = Self::new(dark, look.density);
+        if let Some(s) = seeds(look.palette, dark) {
+            let hc = look.palette == Palette::HighContrast;
+            let (surface, text) = (hex(s.surface), hex(s.text));
+            t.canvas = hex(s.canvas);
+            t.chrome = hex(s.chrome);
+            t.surface = surface;
+            t.text = text;
+            t.muted = mix(text, surface, if hc { 0.15 } else { 0.35 });
+            t.faint = mix(text, surface, if hc { 0.3 } else { 0.52 });
+            t.line = mix(surface, text, if hc { 0.55 } else { 0.11 });
+            t.hover = mix(surface, text, if hc { 0.2 } else { 0.06 });
+            t.pressed = mix(surface, text, if hc { 0.3 } else { 0.1 });
+            t.accent = hex(s.accent);
+        }
+        if let Some(a) = look.accent {
+            t.accent = readable_accent(a, dark);
+        }
+        if seeds(look.palette, dark).is_some() || look.accent.is_some() {
+            t.selected = mix(t.surface, t.accent, if dark { 0.2 } else { 0.14 });
+            t.accent_soft = mix(t.surface, t.accent, if dark { 0.22 } else { 0.15 });
+            t.compressed = t.accent;
+        }
+        t.folder = match look.folder {
+            FolderTint::Classic => t.folder,
+            FolderTint::Accent => t.accent,
+            FolderTint::Neutral => mix(t.muted, t.surface, 0.15),
+        };
+        let alpha = |c: Color32, a: f32| {
+            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0).round() as u8)
+        };
+        let op = look.opacity.clamp(0.5, 1.0);
+        t.chrome_bg = alpha(t.chrome, if look.backdrop { 0.45 * op } else { op });
+        t.surface_bg = alpha(t.surface, op);
+        if look.backdrop || op < 1.0 {
+            // Overlays instead of solid tints so hover/selection read the same on any background.
+            t.hover = alpha(t.text, if dark { 0.07 } else { 0.05 });
+            t.pressed = alpha(t.text, if dark { 0.11 } else { 0.08 });
+            t.selected = alpha(t.accent, if dark { 0.24 } else { 0.16 });
+        }
+        t.simple_icons = look.simple_icons;
+        t
+    }
+
     pub fn new(dark: bool, density: Density) -> Self {
         let (row, side_row, sidebar, font) = match density {
             Density::Compact => (36.0, 34.0, 218.0, 14.0),
@@ -123,7 +292,10 @@ impl Theme {
                 dark,
                 canvas: hex(0x14171d),
                 chrome: hex(0x202329),
+                chrome_bg: hex(0x202329),
                 surface: hex(0x191c22),
+                surface_bg: hex(0x191c22),
+                simple_icons: false,
                 text: hex(0xe3e6ed),
                 muted: hex(0xa0a7b5),
                 faint: hex(0x727b8a),
@@ -148,7 +320,10 @@ impl Theme {
                 dark,
                 canvas: hex(0xeef0f3),
                 chrome: hex(0xf5f6f8),
+                chrome_bg: hex(0xf5f6f8),
                 surface: hex(0xffffff),
+                surface_bg: hex(0xffffff),
+                simple_icons: false,
                 text: hex(0x242832),
                 muted: hex(0x687080),
                 faint: hex(0x969dab),
@@ -171,13 +346,37 @@ impl Theme {
         }
     }
 
-    pub fn resolve(choice: ThemeChoice, density: Density) -> Self {
-        let dark = match choice {
+    pub fn is_dark(choice: ThemeChoice) -> bool {
+        match choice {
             ThemeChoice::Light => false,
             ThemeChoice::Dark => true,
             ThemeChoice::System => system_dark(),
+        }
+    }
+
+    /// The theme for the user's settings. `backdrop` says whether a Windows backdrop material
+    /// is actually active (it needs Windows 11 22H2).
+    pub fn resolve(s: &crate::settings::Settings, backdrop: bool) -> Self {
+        use crate::settings::{AccentSource, FileIcons};
+        let dark = Self::is_dark(s.theme);
+        let accent = match s.accent {
+            AccentSource::Palette => None,
+            AccentSource::Windows => windows_accent(),
+            AccentSource::Custom => {
+                let [r, g, b] = s.accent_color;
+                Some(Color32::from_rgb(r, g, b))
+            }
         };
-        Self::new(dark, density)
+        Self::build(Look {
+            dark,
+            density: s.density,
+            palette: s.palette,
+            accent,
+            folder: s.folder_tint,
+            opacity: s.opacity as f32 / 100.0,
+            backdrop,
+            simple_icons: s.file_icons == FileIcons::Simple,
+        })
     }
 
     /// The theme installed by [`Theme::install`] (light compact before that).
@@ -684,4 +883,20 @@ pub fn paint_folder(ui: &Ui, rect: Rect, t: &Theme) {
     // Front sheet.
     let front = Rect::from_min_max(Pos2::new(r.left(), r.top() + h * 0.26), r.max);
     ui.painter().rect_filled(front, rad, t.folder);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accents_are_adjusted_for_contrast() {
+        let gray = Color32::from_rgb(0x4c, 0x4a, 0x48);
+        assert!(luminance(readable_accent(gray, true)) >= 0.30);
+        let yellow = Color32::from_rgb(0xff, 0xee, 0x00);
+        assert!(luminance(readable_accent(yellow, false)) <= 0.20);
+        // Already readable colors are left alone.
+        let blue = Color32::from_rgb(0x8b, 0xba, 0xff);
+        assert_eq!(readable_accent(blue, true), blue);
+    }
 }

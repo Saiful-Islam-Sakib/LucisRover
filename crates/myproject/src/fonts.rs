@@ -7,6 +7,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 
+use crate::settings::{IconSet, UiFont};
+
 struct Fallback {
     file: &'static str,
     ranges: &'static [(u32, u32)],
@@ -54,6 +56,7 @@ pub struct Fonts {
     defs: FontDefinitions,
     /// Bit `i` set once `FALLBACKS[i]` was tried (loaded or missing).
     tried: u32,
+    choice: (UiFont, IconSet),
 }
 
 fn font_path(file: &str) -> PathBuf {
@@ -114,7 +117,39 @@ impl Fonts {
         icon_list.extend(base);
         defs.families.insert(icons(), icon_list);
         ctx.set_fonts(defs.clone());
-        Self { defs, tried: 0 }
+        Self {
+            defs,
+            tried: 0,
+            choice: (UiFont::SegoeUi, IconSet::Classic),
+        }
+    }
+
+    /// Switches the interface font and icon glyph set, falling back to Segoe UI / MDL2 when a
+    /// font file is missing.
+    pub fn set_choice(&mut self, ctx: &egui::Context, font: UiFont, icons: IconSet) {
+        if self.choice == (font, icons) {
+            return;
+        }
+        self.choice = (font, icons);
+        let (regular, semi) = font.files();
+        let icon_file = match icons {
+            IconSet::Classic => "segmdl2.ttf",
+            IconSet::Fluent => "SegoeIcons.ttf",
+        };
+        for (name, file, fallback) in [
+            ("segoe-ui", regular, "segoeui.ttf"),
+            ("segoe-semibold", semi, "seguisb.ttf"),
+            ("segoe-mdl2", icon_file, "segmdl2.ttf"),
+        ] {
+            let bytes =
+                std::fs::read(font_path(file)).or_else(|_| std::fs::read(font_path(fallback)));
+            if let Ok(b) = bytes {
+                self.defs
+                    .font_data
+                    .insert(name.into(), Arc::new(FontData::from_owned(b)));
+            }
+        }
+        ctx.set_fonts(self.defs.clone());
     }
 
     /// Loads any script fallback `text` needs. Cheap for text that needs nothing new.

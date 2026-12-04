@@ -26,6 +26,142 @@ pub enum Density {
     Comfortable,
 }
 
+/// Color scheme: background, text and default accent colors, each with a light and dark variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Palette {
+    #[default]
+    Default,
+    Midnight,
+    Graphite,
+    Nord,
+    Solarized,
+    Mocha,
+    Forest,
+    HighContrast,
+}
+
+impl Palette {
+    pub const ALL: [Palette; 8] = [
+        Palette::Default,
+        Palette::Midnight,
+        Palette::Graphite,
+        Palette::Nord,
+        Palette::Solarized,
+        Palette::Mocha,
+        Palette::Forest,
+        Palette::HighContrast,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Palette::Default => "Default",
+            Palette::Midnight => "Midnight",
+            Palette::Graphite => "Graphite",
+            Palette::Nord => "Nord",
+            Palette::Solarized => "Solarized",
+            Palette::Mocha => "Mocha",
+            Palette::Forest => "Forest",
+            Palette::HighContrast => "High contrast",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AccentSource {
+    /// The color scheme's own accent.
+    #[default]
+    Palette,
+    /// The Windows accent color (Settings > Personalization > Colors).
+    Windows,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FolderTint {
+    #[default]
+    Classic,
+    Accent,
+    Neutral,
+}
+
+/// Windows 11 material behind the window frame (tab bar and sidebar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Backdrop {
+    #[default]
+    None,
+    Mica,
+    MicaAlt,
+    Acrylic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiFont {
+    #[default]
+    SegoeUi,
+    SegoeUiVariable,
+    Bahnschrift,
+    Calibri,
+    Arial,
+    Verdana,
+    Tahoma,
+}
+
+impl UiFont {
+    pub const ALL: [UiFont; 7] = [
+        UiFont::SegoeUi,
+        UiFont::SegoeUiVariable,
+        UiFont::Bahnschrift,
+        UiFont::Calibri,
+        UiFont::Arial,
+        UiFont::Verdana,
+        UiFont::Tahoma,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            UiFont::SegoeUi => "Segoe UI",
+            UiFont::SegoeUiVariable => "Segoe UI Variable",
+            UiFont::Bahnschrift => "Bahnschrift",
+            UiFont::Calibri => "Calibri",
+            UiFont::Arial => "Arial",
+            UiFont::Verdana => "Verdana",
+            UiFont::Tahoma => "Tahoma",
+        }
+    }
+
+    /// Regular and semibold/bold font files in `%WINDIR%\Fonts`.
+    pub fn files(self) -> (&'static str, &'static str) {
+        match self {
+            UiFont::SegoeUi => ("segoeui.ttf", "seguisb.ttf"),
+            UiFont::SegoeUiVariable => ("SegUIVar.ttf", "seguisb.ttf"),
+            UiFont::Bahnschrift => ("bahnschrift.ttf", "bahnschrift.ttf"),
+            UiFont::Calibri => ("calibri.ttf", "calibrib.ttf"),
+            UiFont::Arial => ("arial.ttf", "arialbd.ttf"),
+            UiFont::Verdana => ("verdana.ttf", "verdanab.ttf"),
+            UiFont::Tahoma => ("tahoma.ttf", "tahomabd.ttf"),
+        }
+    }
+}
+
+/// Glyph font for toolbar and sidebar icons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum IconSet {
+    /// Segoe MDL2 Assets (Windows 10 style).
+    #[default]
+    Classic,
+    /// Segoe Fluent Icons (Windows 11 style), when installed.
+    Fluent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FileIcons {
+    /// The icons Windows shows for each file type.
+    #[default]
+    System,
+    /// Uniform built-in folder and file-type badges.
+    Simple,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ClickMode {
     /// Click selects, double-click opens.
@@ -85,6 +221,19 @@ pub struct Settings {
     // Appearance
     pub theme: ThemeChoice,
     pub density: Density,
+    pub palette: Palette,
+    pub accent: AccentSource,
+    /// Custom accent (RGB), used when `accent` is `Custom`.
+    pub accent_color: [u8; 3],
+    pub folder_tint: FolderTint,
+    /// Background opacity in percent (50–100).
+    pub opacity: u8,
+    pub backdrop: Backdrop,
+    /// Interface zoom in percent (75–175).
+    pub ui_scale: u16,
+    pub font: UiFont,
+    pub icon_set: IconSet,
+    pub file_icons: FileIcons,
     // Files and folders
     pub show_hidden: bool,
     pub show_protected: bool,
@@ -122,6 +271,16 @@ impl Default for Settings {
             version: Settings::VERSION,
             theme: ThemeChoice::System,
             density: Density::Compact,
+            palette: Palette::Default,
+            accent: AccentSource::Palette,
+            accent_color: [0x3b, 0x82, 0xf6],
+            folder_tint: FolderTint::Classic,
+            opacity: 100,
+            backdrop: Backdrop::None,
+            ui_scale: 100,
+            font: UiFont::SegoeUi,
+            icon_set: IconSet::Classic,
+            file_icons: FileIcons::System,
             show_hidden: false,
             show_protected: false,
             hide_extensions: false,
@@ -173,6 +332,8 @@ impl Settings {
                 *w = d;
             }
         }
+        self.opacity = self.opacity.clamp(50, 100);
+        self.ui_scale = self.ui_scale.clamp(75, 175);
         self
     }
 

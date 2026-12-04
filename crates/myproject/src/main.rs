@@ -97,6 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_title("myProject")
             .with_decorations(false)
+            .with_transparent(true)
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([640.0, 400.0]),
         renderer: renderer(),

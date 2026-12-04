@@ -202,6 +202,34 @@ Verified: fmt, clippy, tests (77 passed), release snapshots of the Network page,
 Map dialog and Add-location dialog. **Untested** (no LAN/WebDAV here): discovery finding real
 computers, credential prompt, mapping/disconnecting a real share, WebDAV (needs WebClient service).
 
+## UI v3 batch — frameless, tree, appearance, column view, instant search (in progress)
+
+User request: tree sidebar, tab bar as title bar (no native caption), theme/color/opacity
+customization, Finder-style column view (configurable count, default 3), Everything-style search
+(clean-room — we do **not** decompile Everything; we use the documented NTFS MFT/USN techniques and
+an Everything-compatible query syntax).
+
+1. **Frameless window** (done, `fa95b15`): `chrome.rs` — `with_decorations(false)`, own caption
+   buttons (46 px, red close), drag + double-click maximize in empty tab-bar space, edge resize via
+   `BeginResize` (winit does no hit-testing for undecorated windows), DWM rounded corners + 1 px
+   extended frame for the shadow. Aero Snap keeps working (winit keeps `WS_CAPTION`).
+2. **Sidebar tree** (done, `fa95b15`): `navtree.rs` (state, row painting, subfolder loader) +
+   `sidebar.rs`. Favorites/Quick access folders expand; LOCATIONS → This PC → drives → folders,
+   Network → computers/places → folders, Linux → distros → folders. Indent guides, chevrons,
+   double-click toggles, context menu Expand/Collapse, auto-reveal of the current local folder.
+   Subfolder cache resets when hidden/protected visibility changes. Folder glyphs are vector-drawn.
+3. **Appearance** (done): Settings → Appearance has theme, 8 color schemes (`theme::seeds`,
+   others derived), accent (scheme / Windows `DWM\AccentColor` / custom + presets, auto-adjusted
+   for contrast), folder color, backdrop (Mica / Mica Alt / Acrylic via
+   `DWMWA_SYSTEMBACKDROP_TYPE`; frame extended **from the bottom** because a full -1 sheet makes
+   DWM draw native caption buttons), background opacity 50–100 % (window is always
+   `with_transparent`, `clear_color` = 0; only main panels use `chrome_bg`/`surface_bg`), font
+   (Segoe UI, Segoe UI Variable, Bahnschrift, Calibri, Arial, Verdana, Tahoma), interface scale
+   (`set_zoom_factor`), density, toolbar icons (MDL2 / Fluent `SegoeIcons.ttf`), file icons
+   (Windows / simple). Toolbar hides Terminal/Details labels below 1120 px.
+4. **Column view** — next.
+5. **Index engine + syntax + search UI** — after column view.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**

@@ -130,6 +130,68 @@ pub fn edge_resize(ctx: &egui::Context) {
     }
 }
 
+/// Applies a Windows 11 backdrop material and the dark/light frame mode. Returns whether the
+/// material is active (needs Windows 11 22H2; older systems reject the attribute).
+pub fn apply_backdrop(
+    hwnd: windows::Win32::Foundation::HWND,
+    backdrop: crate::settings::Backdrop,
+    dark: bool,
+) -> bool {
+    use crate::settings::Backdrop;
+    use windows::Win32::Graphics::Dwm::{
+        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
+        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    };
+    use windows::Win32::UI::Controls::MARGINS;
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let kind: DWM_SYSTEMBACKDROP_TYPE = match backdrop {
+        Backdrop::None => DWMSBT_NONE,
+        Backdrop::Mica => DWMSBT_MAINWINDOW,
+        Backdrop::MicaAlt => DWMSBT_TABBEDWINDOW,
+        Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+    };
+    unsafe {
+        let dark = windows::core::BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            size_of_val(&dark) as u32,
+        );
+        let ok = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&raw const kind).cast(),
+            size_of_val(&kind) as u32,
+        )
+        .is_ok();
+        let active = ok && backdrop != Backdrop::None;
+        // The material fills the extended frame: the whole window with a backdrop, otherwise
+        // just a 1 px strip that keeps the shadow.
+        let m = if active {
+            // Grown from the bottom: a full sheet (-1) makes DWM draw its own caption buttons.
+            MARGINS {
+                cxLeftWidth: 0,
+                cxRightWidth: 0,
+                cyTopHeight: 0,
+                cyBottomHeight: 20_000,
+            }
+        } else {
+            MARGINS {
+                cxLeftWidth: 0,
+                cxRightWidth: 0,
+                cyTopHeight: 1,
+                cyBottomHeight: 0,
+            }
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
+        active
+    }
+}
+
 /// Native touches for the captionless window: Windows 11 rounded corners and the drop shadow
 /// (a 1 px frame extended into the client area brings the DWM shadow back).
 pub fn style_window(hwnd: windows::Win32::Foundation::HWND) {

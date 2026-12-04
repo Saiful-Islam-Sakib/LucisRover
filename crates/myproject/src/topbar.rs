@@ -98,7 +98,7 @@ impl App {
                 se: 0,
             };
             if is_active {
-                ui.painter().rect_filled(rect, radius, t.surface);
+                ui.painter().rect_filled(rect, radius, t.surface_bg);
             } else if resp.hovered() {
                 ui.painter().rect_filled(
                     rect.shrink2(Vec2::new(0.0, 3.0))

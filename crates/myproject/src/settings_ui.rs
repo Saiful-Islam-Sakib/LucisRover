@@ -9,7 +9,10 @@ use myproject_core::format::{DateStyle, SizeUnits};
 use crate::{
     app::App,
     fonts,
-    settings::{ClickMode, Density, OpenFolders, Settings, Startup, ThemeChoice, ViewMode},
+    settings::{
+        AccentSource, Backdrop, ClickMode, Density, FileIcons, FolderTint, IconSet, OpenFolders,
+        Palette, Settings, Startup, ThemeChoice, UiFont, ViewMode,
+    },
     theme::{self, Theme, glyph},
 };
 
@@ -63,6 +66,7 @@ impl App {
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
         let mut open = true;
         let before = self.settings.clone();
+        let backdrop_active = self.backdrop_active();
         let screen = ctx.content_rect();
         let size = Vec2::new(
             760.0_f32.min(screen.width() - 40.0),
@@ -151,7 +155,7 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 6.0;
                         let s = &mut self.settings;
                         match page {
-                            Page::Appearance => appearance(ui, s, &t),
+                            Page::Appearance => appearance(ui, s, &t, backdrop_active),
                             Page::Files => files(ui, s, &t),
                             Page::Views => views(ui, s, &t),
                             Page::Behavior => behavior(ui, s, &t),
@@ -312,9 +316,120 @@ fn cards<T: Copy + PartialEq>(ui: &mut Ui, t: &Theme, value: &mut T, options: &[
     });
 }
 
+const ACCENT_PRESETS: [[u8; 3]; 8] = [
+    [0x3b, 0x82, 0xf6],
+    [0x8b, 0x5c, 0xf6],
+    [0xec, 0x48, 0x99],
+    [0xef, 0x44, 0x44],
+    [0xf5, 0x9e, 0x0b],
+    [0x22, 0xc5, 0x5e],
+    [0x14, 0xb8, 0xa6],
+    [0x64, 0x74, 0x8b],
+];
+
+/// Color-scheme swatches: a miniature window in each scheme's colors.
+fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+    let per_row = 4;
+    let gap = 10.0;
+    let w = ((ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32).max(90.0);
+    for chunk in Palette::ALL.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &p in chunk {
+                let pt = Theme::build(crate::theme::Look {
+                    dark: t.dark,
+                    density: Density::Compact,
+                    palette: p,
+                    accent: None,
+                    folder: FolderTint::Classic,
+                    opacity: 1.0,
+                    backdrop: false,
+                    simple_icons: false,
+                });
+                let sel = s.palette == p;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 86.0), Sense::click());
+                let stroke = if sel {
+                    Stroke::new(2.0, t.accent)
+                } else if resp.hovered() {
+                    Stroke::new(1.0, t.faint)
+                } else {
+                    Stroke::new(1.0, t.line)
+                };
+                let preview = egui::Rect::from_min_max(
+                    rect.min + Vec2::splat(6.0),
+                    egui::pos2(rect.right() - 6.0, rect.bottom() - 26.0),
+                );
+                let p_ = ui.painter();
+                p_.rect_filled(rect, 8, t.canvas);
+                p_.rect_filled(preview, 5, pt.surface);
+                let side = egui::Rect::from_min_max(
+                    preview.min,
+                    egui::pos2(preview.left() + preview.width() * 0.32, preview.bottom()),
+                );
+                p_.rect_filled(
+                    side,
+                    egui::CornerRadius {
+                        nw: 5,
+                        sw: 5,
+                        ne: 0,
+                        se: 0,
+                    },
+                    pt.chrome,
+                );
+                for i in 0..3 {
+                    let y = preview.top() + 10.0 + i as f32 * 11.0;
+                    let x0 = side.right() + 8.0;
+                    let color = if i == 0 { pt.selected } else { pt.hover };
+                    p_.rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(x0 - 3.0, y - 4.0),
+                            egui::pos2(preview.right() - 6.0, y + 4.0),
+                        ),
+                        2,
+                        color,
+                    );
+                    p_.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(x0, y - 1.5), Vec2::new(24.0, 3.0)),
+                        1,
+                        pt.text.gamma_multiply(0.6),
+                    );
+                }
+                p_.circle_filled(
+                    egui::pos2(side.left() + 9.0, side.top() + 10.0),
+                    3.5,
+                    pt.accent,
+                );
+                p_.rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(side.left() + 6.0, side.top() + 20.0),
+                        Vec2::new(side.width() - 12.0, 3.0),
+                    ),
+                    1,
+                    pt.muted.gamma_multiply(0.7),
+                );
+                p_.text(
+                    egui::pos2(rect.left() + 10.0, rect.bottom() - 13.0),
+                    egui::Align2::LEFT_CENTER,
+                    p.label(),
+                    FontId::proportional(t.small() + 0.5),
+                    if sel { t.accent } else { t.text },
+                );
+                p_.rect_stroke(rect, 8, stroke, egui::StrokeKind::Inside);
+                if resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    s.palette = p;
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+}
+
 // ---- pages ----------------------------------------------------------------------------
 
-fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
     section(ui, "Theme", t);
     cards(
         ui,
@@ -326,7 +441,101 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme) {
             (ThemeChoice::Dark, "Dark", "Easy on the eyes"),
         ],
     );
-    section(ui, "Density", t);
+    section(ui, "Color scheme", t);
+    palettes(ui, s, t);
+    section(ui, "Colors", t);
+    choice(
+        ui,
+        t,
+        "Accent color",
+        "Highlights, selection and the active item",
+        &mut s.accent,
+        &[
+            (AccentSource::Palette, "From color scheme"),
+            (AccentSource::Windows, "Windows accent"),
+            (AccentSource::Custom, "Custom"),
+        ],
+    );
+    if s.accent == AccentSource::Custom {
+        row(ui, t, "Custom accent", "Pick a color or a preset", |ui| {
+            ui.color_edit_button_srgb(&mut s.accent_color);
+            ui.add_space(6.0);
+            for c in ACCENT_PRESETS.iter().rev() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                let col = Color32::from_rgb(c[0], c[1], c[2]);
+                ui.painter().circle_filled(r.center(), 9.0, col);
+                if s.accent_color == *c {
+                    ui.painter()
+                        .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
+                }
+                if resp
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    s.accent_color = *c;
+                }
+            }
+        });
+    }
+    choice(
+        ui,
+        t,
+        "Folder color",
+        "Color of folder icons",
+        &mut s.folder_tint,
+        &[
+            (FolderTint::Classic, "Classic yellow"),
+            (FolderTint::Accent, "Accent color"),
+            (FolderTint::Neutral, "Neutral gray"),
+        ],
+    );
+    section(ui, "Window", t);
+    choice(
+        ui,
+        t,
+        "Backdrop material",
+        if s.backdrop != Backdrop::None && !backdrop_active {
+            "Not available: needs Windows 11 version 22H2 or later"
+        } else {
+            "Let the desktop's colors tint the tab bar and sidebar (Windows 11)"
+        },
+        &mut s.backdrop,
+        &[
+            (Backdrop::None, "None"),
+            (Backdrop::Mica, "Mica"),
+            (Backdrop::MicaAlt, "Mica Alt"),
+            (Backdrop::Acrylic, "Acrylic"),
+        ],
+    );
+    row(
+        ui,
+        t,
+        "Background opacity",
+        "See the desktop or backdrop through the window; text stays solid",
+        |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            ui.add(egui::Slider::new(&mut s.opacity, 50..=100).suffix("%"));
+        },
+    );
+    section(ui, "Text and icons", t);
+    let fonts: Vec<(UiFont, &str)> = UiFont::ALL.iter().map(|f| (*f, f.label())).collect();
+    choice(ui, t, "Font", "Interface font", &mut s.font, &fonts);
+    choice(
+        ui,
+        t,
+        "Interface scale",
+        "Make the whole interface larger or smaller",
+        &mut s.ui_scale,
+        &[
+            (80, "80%"),
+            (90, "90%"),
+            (100, "100%"),
+            (110, "110%"),
+            (125, "125%"),
+            (150, "150%"),
+            (175, "175%"),
+        ],
+    );
     cards(
         ui,
         t,
@@ -338,6 +547,28 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme) {
                 "Comfortable",
                 "Larger targets and text",
             ),
+        ],
+    );
+    choice(
+        ui,
+        t,
+        "Toolbar icons",
+        "Glyph style for commands and the sidebar",
+        &mut s.icon_set,
+        &[
+            (IconSet::Classic, "Classic (MDL2)"),
+            (IconSet::Fluent, "Fluent (Windows 11)"),
+        ],
+    );
+    choice(
+        ui,
+        t,
+        "File icons",
+        "Simple icons look uniform; thumbnails still show",
+        &mut s.file_icons,
+        &[
+            (FileIcons::System, "Windows icons"),
+            (FileIcons::Simple, "Simple"),
         ],
     );
     section(ui, "Panes", t);

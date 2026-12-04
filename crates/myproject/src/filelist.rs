@@ -215,7 +215,32 @@ pub(crate) fn paint_icon(ui: &Ui, rect: Rect, e: &Entry, t: &Theme, icons: &Icon
         p if p > 40.0 => 128,
         _ => 0,
     };
-    if let Some(tex) = icons.texture(e, thumb) {
+    let media = matches!(
+        e.extension.as_str(),
+        "jpg"
+            | "jpeg"
+            | "png"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "heic"
+            | "tif"
+            | "tiff"
+            | "ico"
+            | "mp4"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "wmv"
+    );
+    // Simple icons keep picture and video thumbnails but skip Windows' type icons.
+    let tex = if t.simple_icons && !(thumb > 0 && media) {
+        None
+    } else {
+        icons.texture(e, thumb)
+    };
+    if let Some(tex) = tex {
         let size = ui
             .ctx()
             .tex_manager()
