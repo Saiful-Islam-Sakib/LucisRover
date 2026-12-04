@@ -42,6 +42,8 @@ impl App {
         let t = Theme::get(ui.ctx());
         let s = self.active;
         let full = ui.max_rect();
+        crate::chrome::title_area(ui, full);
+        crate::chrome::caption_buttons(ui, full);
         // Brand area over the sidebar.
         let brand = Rect::from_x_y_ranges(
             full.left() + 18.0..=full.left() + sidebar_width,
@@ -68,9 +70,12 @@ impl App {
         let active = tabs.active_index();
         let count = tabs.len();
         let split = self.split;
-        let area = Rect::from_x_y_ranges(brand.right() + 12.0..=full.right() - 8.0, full.y_range());
+        let area = Rect::from_x_y_ranges(
+            brand.right() + 12.0..=full.right() - crate::chrome::BUTTONS_W - 8.0,
+            full.y_range(),
+        );
         let add_w = 36.0;
-        let tab_w = ((area.width() - add_w) / count as f32 - 5.0).clamp(90.0, 220.0);
+        let tab_w = ((area.width() - add_w) / count as f32 - 5.0).clamp(60.0, 220.0);
         let mut x = area.left();
         let tab_h = 36.0;
         let mut child = ui.new_child(UiBuilder::new().max_rect(area));

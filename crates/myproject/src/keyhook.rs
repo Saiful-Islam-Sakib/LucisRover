@@ -48,6 +48,7 @@ pub fn install(window: &impl HasWindowHandle, ctx: &egui::Context) {
     };
     let _ = CTX.set(ctx.clone());
     MAIN.store(h.hwnd.get(), Ordering::Relaxed);
+    crate::chrome::style_window(HWND(h.hwnd.get() as *mut _));
     unsafe {
         let _ = SetWindowSubclass(HWND(h.hwnd.get() as *mut _), Some(subclass), 1, 0);
     }

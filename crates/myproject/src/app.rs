@@ -67,6 +67,7 @@ pub(crate) enum Msg {
     Icon(crate::icons::Key, Option<egui::ColorImage>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
+    TreeChildren(PathBuf, Vec<PathBuf>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -128,6 +129,7 @@ pub struct App {
     split_ratio: f32,
     pub(crate) active: usize,
     pub(crate) places: Option<Places>,
+    pub(crate) tree: crate::navtree::NavTree,
     pub(crate) favorites: Vec<PathBuf>,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
@@ -218,6 +220,7 @@ impl App {
                 0
             },
             places: None,
+            tree: crate::navtree::NavTree::new(),
             favorites: saved.favorites.clone(),
             network_places: saved.network_places.clone(),
             network: Default::default(),
@@ -355,6 +358,13 @@ impl App {
         }
         if !changed {
             return;
+        }
+        let listing_changed = self.applied.as_ref().is_none_or(|a| {
+            a.show_hidden != self.settings.show_hidden
+                || a.show_protected != self.settings.show_protected
+        });
+        if listing_changed {
+            self.tree.invalidate();
         }
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
@@ -584,6 +594,7 @@ impl App {
 
     pub(crate) fn set_show_hidden(&mut self, show: bool) {
         self.settings.show_hidden = show;
+        self.tree.invalidate();
         let ctx = self.ctx.clone();
         self.apply_settings(&ctx);
     }
@@ -852,6 +863,7 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Places(p) => self.places = Some(p),
+                Msg::TreeChildren(p, c) => self.tree.set_children(p, c),
                 Msg::Notice(n) => self.notify(n),
                 Msg::Shell(reply) => match reply {
                     crate::shellmenu::Reply::Run(cmd) => self.run(cmd),
@@ -1221,6 +1233,7 @@ impl eframe::App for App {
         if let Some(s) = &mut self.snapshot {
             s.inject(&ctx);
         }
+        crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         self.update_tabs();
         self.activate_side_under_pointer(&ctx);

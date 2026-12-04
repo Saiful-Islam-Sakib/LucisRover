@@ -8,6 +8,7 @@ use myproject_core::{format::format_size, path::display_path};
 use crate::{
     app::{App, Msg},
     commands::Cmd,
+    navtree::{self, Expand},
     theme::{self, Theme, glyph},
     win::{self, DriveInfo, DriveKind},
 };
@@ -39,6 +40,7 @@ enum PlaceAction {
     Run(Cmd),
     EditPlace(usize),
     RemovePlace(usize),
+    Toggle(String, PathBuf),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -56,19 +58,69 @@ fn drive_glyph(kind: DriveKind) -> char {
     }
 }
 
-/// Shared click handling: click opens, middle-click opens a new tab, right-click shows a menu.
-#[allow(clippy::too_many_arguments)]
+/// What a sidebar row looks like.
+struct Row<'a> {
+    depth: usize,
+    g: char,
+    label: &'a str,
+    selected: bool,
+    badge: Option<&'a str>,
+    expand: Expand,
+    /// Tree key toggled by the chevron.
+    key: Option<String>,
+    folder: bool,
+}
+
+impl<'a> Row<'a> {
+    fn new(depth: usize, g: char, label: &'a str, selected: bool) -> Self {
+        Self {
+            depth,
+            g,
+            label,
+            selected,
+            badge: None,
+            expand: Expand::Leaf,
+            key: None,
+            folder: false,
+        }
+    }
+
+    fn badge(mut self, badge: Option<&'a str>) -> Self {
+        self.badge = badge;
+        self
+    }
+
+    fn expand(mut self, key: String, expand: Expand) -> Self {
+        self.key = Some(key);
+        self.expand = expand;
+        self
+    }
+
+    fn folder(mut self) -> Self {
+        self.folder = true;
+        self
+    }
+}
+
+/// Shared click handling: click opens, middle-click opens a new tab, right-click shows a menu,
+/// the chevron expands.
 fn place_item(
     ui: &mut Ui,
-    g: char,
-    label: &str,
-    selected: bool,
-    badge: Option<&str>,
+    row: Row<'_>,
     path: &std::path::Path,
     action: &mut Option<PlaceAction>,
     extra_menu: impl FnOnce(&mut Ui, &mut Option<PlaceAction>),
 ) -> Response {
-    let resp = theme::side_item(ui, g, label, selected, badge);
+    let (resp, toggled) = navtree::tree_row(
+        ui,
+        row.depth,
+        row.g,
+        row.label,
+        row.selected,
+        row.badge,
+        row.expand,
+        row.folder,
+    );
     if egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
         && !myproject_core::path::is_page(path)
         && !myproject_core::path::is_ftp(path)
@@ -79,8 +131,15 @@ fn place_item(
             *action = Some(PlaceAction::DropHover(p));
         }
     }
-    if resp.middle_clicked() {
+    if toggled && let Some(k) = &row.key {
+        *action = Some(PlaceAction::Toggle(k.clone(), path.to_path_buf()));
+    } else if resp.middle_clicked() {
         *action = Some(PlaceAction::NewTab(path.to_path_buf()));
+    } else if resp.double_clicked()
+        && row.expand != Expand::Leaf
+        && let Some(k) = &row.key
+    {
+        *action = Some(PlaceAction::Toggle(k.clone(), path.to_path_buf()));
     } else if resp.clicked() {
         *action = Some(PlaceAction::Open(path.to_path_buf()));
     }
@@ -91,11 +150,29 @@ fn place_item(
         if ui.button("Open in other pane").clicked() {
             *action = Some(PlaceAction::OtherSide(path.to_path_buf()));
         }
+        if let Some(k) = &row.key
+            && row.expand != Expand::Leaf
+        {
+            let label = if row.expand == Expand::Open {
+                "Collapse"
+            } else {
+                "Expand"
+            };
+            if ui.button(label).clicked() {
+                *action = Some(PlaceAction::Toggle(k.clone(), path.to_path_buf()));
+            }
+        }
         extra_menu(ui, action);
     });
     resp
 }
 
+/// Sections whose rows expand into real folders.
+const SEC_FAV: &str = "fav";
+const SEC_QUICK: &str = "quick";
+const SEC_PC: &str = "pc";
+const SEC_NET: &str = "net";
+const SEC_WSL: &str = "wsl";
 impl App {
     pub(crate) fn load_places(&self) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -126,6 +203,7 @@ impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
         let current = self.location(self.active);
+        self.tree.reveal(current.as_deref());
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
         let full = ui.max_rect();
@@ -141,8 +219,7 @@ impl App {
             .auto_shrink([false, false])
             .show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let favorites_title = "FAVORITES";
-                if theme::side_heading(ui, favorites_title) {
+                if theme::side_heading(ui, "FAVORITES") {
                     if self.favorites.is_empty() {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
@@ -161,12 +238,12 @@ impl App {
                     }
                     let n = self.favorites.len();
                     for (i, p) in self.favorites.iter().enumerate() {
+                        let key = navtree::key(SEC_FAV, p);
+                        let exp = self.tree.folder_state(&key, p);
+                        let name = name_of(p);
                         place_item(
                             ui,
-                            glyph::STAR,
-                            &name_of(p),
-                            is_cur(p),
-                            None,
+                            Row::new(0, glyph::STAR, &name, is_cur(p)).expand(key, exp),
                             p,
                             &mut action,
                             |ui, a| {
@@ -189,6 +266,9 @@ impl App {
                             },
                         )
                         .on_hover_text(display_path(p));
+                        if exp == Expand::Open {
+                            self.folder_children(ui, SEC_FAV, p, 1, current.as_ref(), &mut action);
+                        }
                     }
                 }
 
@@ -207,12 +287,30 @@ impl App {
                 };
                 if theme::side_heading(ui, "QUICK ACCESS") {
                     for (label, g, p) in &places.quick {
-                        place_item(ui, *g, label, is_cur(p), None, p, &mut action, |ui, a| {
-                            if ui.button("Pin to Favorites").clicked() {
-                                *a = Some(PlaceAction::Pin(p.clone()));
-                            }
-                        })
+                        let key = navtree::key(SEC_QUICK, p);
+                        let exp = self.tree.folder_state(&key, p);
+                        place_item(
+                            ui,
+                            Row::new(0, *g, label, is_cur(p)).expand(key, exp),
+                            p,
+                            &mut action,
+                            |ui, a| {
+                                if ui.button("Pin to Favorites").clicked() {
+                                    *a = Some(PlaceAction::Pin(p.clone()));
+                                }
+                            },
+                        )
                         .on_hover_text(display_path(p));
+                        if exp == Expand::Open {
+                            self.folder_children(
+                                ui,
+                                SEC_QUICK,
+                                p,
+                                1,
+                                current.as_ref(),
+                                &mut action,
+                            );
+                        }
                     }
                 }
 
@@ -231,12 +329,10 @@ impl App {
                 };
                 if !frequent.is_empty() && theme::side_heading(ui, "FREQUENT") {
                     for p in &frequent {
+                        let name = name_of(p);
                         place_item(
                             ui,
-                            glyph::FOLDER,
-                            &name_of(p),
-                            is_cur(p),
-                            None,
+                            Row::new(0, glyph::FOLDER, &name, is_cur(p)),
                             p,
                             &mut action,
                             |ui, a| {
@@ -257,12 +353,10 @@ impl App {
 
                 if !self.recent.is_empty() && theme::side_heading(ui, "RECENT") {
                     for p in self.recent.iter().take(RECENT_SHOWN) {
+                        let name = name_of(p);
                         place_item(
                             ui,
-                            glyph::HISTORY,
-                            &name_of(p),
-                            is_cur(p),
-                            None,
+                            Row::new(0, glyph::HISTORY, &name, is_cur(p)),
                             p,
                             &mut action,
                             |ui, a| {
@@ -278,98 +372,120 @@ impl App {
                     }
                 }
 
-                let drives_open = theme::side_heading(ui, "DRIVES");
-                if drives_open {
+                if theme::side_heading(ui, "LOCATIONS") {
+                    // This PC › drives › folders
                     let pc = myproject_core::path::this_pc();
+                    let pc_key = navtree::key(SEC_PC, &pc);
+                    let pc_exp = if self.tree.is_open(&pc_key) {
+                        Expand::Open
+                    } else {
+                        Expand::Closed
+                    };
                     place_item(
                         ui,
-                        glyph::PC,
-                        "This PC",
-                        is_cur(&pc),
-                        None,
+                        Row::new(0, glyph::PC, "This PC", is_cur(&pc)).expand(pc_key, pc_exp),
                         &pc,
                         &mut action,
-                        |_, _| {},
+                        |ui, a| {
+                            if ui.button("Storage and drives…").clicked() {
+                                *a = Some(PlaceAction::Storage);
+                            }
+                            if ui.button("Rescan drives").clicked() {
+                                *a = Some(PlaceAction::Rescan);
+                            }
+                        },
                     )
                     .on_hover_text("Folders, drives and network locations");
-                    for d in &places.drives {
-                        let look = self.drive_look(d.letter, d.kind);
-                        let mut tip = if let Some(network) = &look.network {
-                            format!("Network drive → {network}")
-                        } else if let Some(alias) = &look.alias_of {
-                            format!("Folder alias → {alias} (shares the target's capacity)")
-                        } else if d.filesystem.is_empty() {
-                            "Not ready or unrecognized filesystem".to_owned()
-                        } else {
-                            d.filesystem.clone()
-                        };
-                        let space = d.space.filter(|s| {
-                            s.1 > 0 && look.alias_of.is_none() && look.network.is_none()
-                        });
-                        if let Some((free, total)) = space {
-                            tip.push_str(&format!(
-                                "\n{} free of {}",
-                                format_size(free),
-                                format_size(total)
-                            ));
-                        }
-                        let title = if self.settings.drive_letter_first {
-                            d.title_letter_first()
-                        } else {
-                            d.title()
-                        };
-                        let badge = space.map(|(free, _)| format!("{} free", format_size(free)));
-                        place_item(
-                            ui,
-                            drive_glyph(d.kind),
-                            &title,
-                            is_cur(&d.root),
-                            badge.as_deref(),
-                            &d.root,
-                            &mut action,
-                            |ui, a| {
-                                if look.ejectable && ui.button("Eject").clicked() {
-                                    *a = Some(PlaceAction::Eject(d.letter));
-                                }
-                                if ui.button("Storage and drives…").clicked() {
-                                    *a = Some(PlaceAction::Storage);
-                                }
-                                if ui.button("Rescan drives").clicked() {
-                                    *a = Some(PlaceAction::Rescan);
-                                }
-                            },
-                        )
-                        .on_hover_text(tip);
-                        if let Some((free, total)) = space {
-                            theme::capacity_bar(ui, 1.0 - free as f32 / total as f32, 40.0);
-                        }
-                    }
-                    for d in &places.drives {
-                        let look = self.drive_look(d.letter, d.kind);
-                        if look.ejectable
-                            && theme::side_item(
+                    if pc_exp == Expand::Open {
+                        for d in &places.drives {
+                            let look = self.drive_look(d.letter, d.kind);
+                            let mut tip = if let Some(network) = &look.network {
+                                format!("Network drive → {network}")
+                            } else if let Some(alias) = &look.alias_of {
+                                format!("Folder alias → {alias} (shares the target's capacity)")
+                            } else if d.filesystem.is_empty() {
+                                "Not ready or unrecognized filesystem".to_owned()
+                            } else {
+                                d.filesystem.clone()
+                            };
+                            let space = d.space.filter(|s| {
+                                s.1 > 0 && look.alias_of.is_none() && look.network.is_none()
+                            });
+                            if let Some((free, total)) = space {
+                                tip.push_str(&format!(
+                                    "\n{} free of {}",
+                                    format_size(free),
+                                    format_size(total)
+                                ));
+                            }
+                            let title = if self.settings.drive_letter_first {
+                                d.title_letter_first()
+                            } else {
+                                d.title()
+                            };
+                            let badge = if look.ejecting {
+                                Some("Ejecting…".to_owned())
+                            } else {
+                                space.map(|(free, _)| format!("{} free", format_size(free)))
+                            };
+                            let key = navtree::key(SEC_PC, &d.root);
+                            let exp = self.tree.folder_state(&key, &d.root);
+                            place_item(
                                 ui,
-                                glyph::EJECT,
-                                &format!("Eject {}:", d.letter),
-                                false,
-                                look.ejecting.then_some("…"),
+                                Row::new(1, drive_glyph(d.kind), &title, is_cur(&d.root))
+                                    .badge(badge.as_deref())
+                                    .expand(key, exp),
+                                &d.root,
+                                &mut action,
+                                |ui, a| {
+                                    if look.ejectable && ui.button("Eject").clicked() {
+                                        *a = Some(PlaceAction::Eject(d.letter));
+                                    }
+                                    if look.network.is_some() && ui.button("Disconnect…").clicked()
+                                    {
+                                        *a = Some(PlaceAction::Run(Cmd::DisconnectNetworkDrive));
+                                    }
+                                    if ui.button("Storage and drives…").clicked() {
+                                        *a = Some(PlaceAction::Storage);
+                                    }
+                                    if ui.button("Rescan drives").clicked() {
+                                        *a = Some(PlaceAction::Rescan);
+                                    }
+                                },
                             )
-                            .on_hover_text("Safely remove this drive")
-                            .clicked()
-                            && !look.ejecting
-                        {
-                            action = Some(PlaceAction::Eject(d.letter));
+                            .on_hover_text(tip);
+                            if let Some((free, total)) = space {
+                                theme::capacity_bar(
+                                    ui,
+                                    1.0 - free as f32 / total as f32,
+                                    navtree::label_indent(1),
+                                );
+                            }
+                            if exp == Expand::Open {
+                                self.folder_children(
+                                    ui,
+                                    SEC_PC,
+                                    &d.root,
+                                    2,
+                                    current.as_ref(),
+                                    &mut action,
+                                );
+                            }
                         }
                     }
-                }
-                if theme::side_heading(ui, "NETWORK") {
+
+                    // Network › computers + saved locations
                     let net = myproject_core::path::network();
+                    let net_key = navtree::key(SEC_NET, &net);
+                    let net_exp = if self.tree.is_open(&net_key) {
+                        Expand::Open
+                    } else {
+                        Expand::Closed
+                    };
                     place_item(
                         ui,
-                        glyph::NETWORK,
-                        "Network",
-                        is_cur(&net),
-                        None,
+                        Row::new(0, glyph::NETWORK, "Network", is_cur(&net))
+                            .expand(net_key, net_exp),
                         &net,
                         &mut action,
                         |ui, a| {
@@ -385,42 +501,104 @@ impl App {
                         },
                     )
                     .on_hover_text("Computers on your network, mapped drives and saved locations");
-                    for (i, place) in self.network_places.iter().enumerate() {
-                        let Some(p) = crate::network_ui::place_path(place) else {
-                            continue;
-                        };
-                        place_item(
-                            ui,
-                            crate::network_ui::place_glyph(place),
-                            &place.name,
-                            is_cur(&p),
-                            None,
-                            &p,
-                            &mut action,
-                            |ui, a| {
-                                if ui.button("Edit…").clicked() {
-                                    *a = Some(PlaceAction::EditPlace(i));
-                                }
-                                if ui.button("Remove").clicked() {
-                                    *a = Some(PlaceAction::RemovePlace(i));
-                                }
-                            },
-                        )
-                        .on_hover_text(&place.address);
+                    if net_exp == Expand::Open {
+                        for c in self.network.computers.iter().flatten() {
+                            place_item(
+                                ui,
+                                Row::new(1, glyph::SERVER, &c.name, is_cur(&c.path)),
+                                &c.path,
+                                &mut action,
+                                |_, _| {},
+                            );
+                        }
+                        for (i, place) in self.network_places.iter().enumerate() {
+                            let Some(p) = crate::network_ui::place_path(place) else {
+                                continue;
+                            };
+                            let browsable = !myproject_core::path::is_ftp(&p);
+                            let key = navtree::key(SEC_NET, &p);
+                            let exp = if browsable {
+                                self.tree.folder_state(&key, &p)
+                            } else {
+                                Expand::Leaf
+                            };
+                            place_item(
+                                ui,
+                                Row::new(
+                                    1,
+                                    crate::network_ui::place_glyph(place),
+                                    &place.name,
+                                    is_cur(&p),
+                                )
+                                .expand(key, exp),
+                                &p,
+                                &mut action,
+                                |ui, a| {
+                                    if ui.button("Edit…").clicked() {
+                                        *a = Some(PlaceAction::EditPlace(i));
+                                    }
+                                    if ui.button("Remove").clicked() {
+                                        *a = Some(PlaceAction::RemovePlace(i));
+                                    }
+                                },
+                            )
+                            .on_hover_text(&place.address);
+                            if exp == Expand::Open {
+                                self.folder_children(
+                                    ui,
+                                    SEC_NET,
+                                    &p,
+                                    2,
+                                    current.as_ref(),
+                                    &mut action,
+                                );
+                            }
+                        }
                     }
-                }
-                if !places.wsl.is_empty() && theme::side_heading(ui, "LINUX (WSL)") {
-                    for p in &places.wsl {
-                        place_item(
+
+                    // Linux (WSL) › distros › folders
+                    if !places.wsl.is_empty() {
+                        let wsl = PathBuf::from(r"\\wsl.localhost");
+                        let wsl_key = navtree::key(SEC_WSL, &wsl);
+                        let open = self.tree.is_open(&wsl_key);
+                        let (resp, toggled) = navtree::tree_row(
                             ui,
+                            0,
                             glyph::LINUX,
-                            &name_of(p),
-                            is_cur(p),
+                            "Linux",
+                            false,
                             None,
-                            p,
-                            &mut action,
-                            |_, _| {},
+                            if open { Expand::Open } else { Expand::Closed },
+                            false,
                         );
+                        if toggled || resp.clicked() {
+                            action = Some(PlaceAction::Toggle(wsl_key, wsl.clone()));
+                        }
+                        resp.on_hover_text("Linux distributions (WSL)");
+                        if open {
+                            for p in &places.wsl {
+                                let key = navtree::key(SEC_WSL, p);
+                                let exp = self.tree.folder_state(&key, p);
+                                let name = name_of(p);
+                                place_item(
+                                    ui,
+                                    Row::new(1, glyph::LINUX, &name, is_cur(p)).expand(key, exp),
+                                    p,
+                                    &mut action,
+                                    |_, _| {},
+                                );
+                                if exp == Expand::Open {
+                                    self.folder_children(
+                                        ui,
+                                        SEC_WSL,
+                                        p,
+                                        2,
+                                        current.as_ref(),
+                                        &mut action,
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
                 ui.add_space(8.0);
@@ -453,6 +631,9 @@ impl App {
             action = Some(PlaceAction::Settings);
         }
         ui.allocate_rect(full, egui::Sense::hover());
+        for p in self.tree.take_wanted() {
+            self.load_tree_children(p);
+        }
 
         let s = self.active;
         match action {
@@ -488,7 +669,73 @@ impl App {
             Some(PlaceAction::Run(c)) => self.run(c),
             Some(PlaceAction::EditPlace(i)) => self.open_place_dialog(Some(i)),
             Some(PlaceAction::RemovePlace(i)) => self.remove_place(i),
+            Some(PlaceAction::Toggle(key, p)) => {
+                let folder = !myproject_core::path::is_page(&p)
+                    && p != std::path::Path::new(r"\\wsl.localhost");
+                if myproject_core::path::is_network(&p)
+                    && self.network.computers.is_none()
+                    && !self.tree.is_open(&key)
+                {
+                    self.scan_network();
+                }
+                self.toggle_tree(key, folder.then_some(p));
+            }
             None => {}
+        }
+    }
+}
+
+impl App {
+    /// Subfolder rows under an expanded folder, recursively.
+    fn folder_children(
+        &self,
+        ui: &mut Ui,
+        sec: &str,
+        parent: &std::path::Path,
+        depth: usize,
+        current: Option<&PathBuf>,
+        action: &mut Option<PlaceAction>,
+    ) {
+        let Some(children) = self.tree.children(parent) else {
+            if self.tree.loading(parent) {
+                let t = Theme::get(ui.ctx());
+                ui.horizontal(|ui| {
+                    ui.add_space(navtree::label_indent(depth));
+                    ui.label(
+                        egui::RichText::new("Loading…")
+                            .size(t.small())
+                            .color(t.faint),
+                    );
+                });
+            } else {
+                self.tree.request(parent);
+            }
+            return;
+        };
+        for p in children {
+            let key = navtree::key(sec, p);
+            let exp = self.tree.folder_state(&key, p);
+            let name = name_of(p);
+            let selected = current == Some(p);
+            let resp = place_item(
+                ui,
+                Row::new(depth, glyph::FOLDER_FILL, &name, selected)
+                    .expand(key, exp)
+                    .folder(),
+                p,
+                action,
+                |ui, a| {
+                    if ui.button("Pin to Favorites").clicked() {
+                        *a = Some(PlaceAction::Pin(p.clone()));
+                    }
+                },
+            );
+            if selected && sec == SEC_PC && self.tree.scroll_pending.take() {
+                resp.scroll_to_me(Some(Align::Center));
+            }
+            if exp == Expand::Open {
+                self.folder_children(ui, sec, p, depth + 1, current, action);
+            }
         }
     }
 }

@@ -341,8 +341,28 @@ pub fn icon_font(size: f32) -> FontId {
 }
 
 pub fn paint_glyph(ui: &Ui, center: Pos2, g: char, size: f32, color: Color32) {
+    if g == glyph::FOLDER_FILL {
+        paint_folder_glyph(ui, center, size, color);
+        return;
+    }
     ui.painter()
         .text(center, Align2::CENTER_CENTER, g, icon_font(size), color);
+}
+
+/// A filled folder drawn as shapes: the font's folder glyph is too narrow at small sizes.
+fn paint_folder_glyph(ui: &Ui, center: Pos2, size: f32, color: Color32) {
+    let w = size * 1.1;
+    let h = w * 0.78;
+    let r = Rect::from_center_size(center, Vec2::new(w, h));
+    let rad = (w * 0.1).clamp(1.5, 3.0);
+    let k = |c: u8| (c as f32 * 0.75) as u8;
+    let back = Color32::from_rgb(k(color.r()), k(color.g()), k(color.b()));
+    let tab = Rect::from_min_size(r.min, Vec2::new(w * 0.42, h * 0.3));
+    ui.painter().rect_filled(tab, rad, back);
+    let body_back = Rect::from_min_max(Pos2::new(r.left(), r.top() + h * 0.12), r.max);
+    ui.painter().rect_filled(body_back, rad, back);
+    let front = Rect::from_min_max(Pos2::new(r.left(), r.top() + h * 0.26), r.max);
+    ui.painter().rect_filled(front, rad, color);
 }
 
 /// Single-line text, truncated with an ellipsis to `max_width`.
@@ -373,7 +393,7 @@ pub fn paint_text(
     elided
 }
 
-fn hover_fill(ui: &Ui, rect: Rect, resp: &Response, t: &Theme, radius: u8) {
+pub(crate) fn hover_fill(ui: &Ui, rect: Rect, resp: &Response, t: &Theme, radius: u8) {
     if resp.is_pointer_button_down_on() {
         ui.painter().rect_filled(rect, radius, t.pressed);
     } else if resp.hovered() {

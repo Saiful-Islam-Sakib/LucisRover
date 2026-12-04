@@ -48,7 +48,7 @@ enum ServerState {
 
 #[derive(Default)]
 pub(crate) struct NetworkState {
-    computers: Option<Vec<Computer>>,
+    pub(crate) computers: Option<Vec<Computer>>,
     scanning: bool,
     scans: u32,
     last_scan: Option<Instant>,
@@ -248,7 +248,7 @@ impl App {
         true
     }
 
-    fn scan_network(&mut self) {
+    pub(crate) fn scan_network(&mut self) {
         if self.network.scanning {
             return;
         }

@@ -3,6 +3,7 @@
 mod app;
 mod archive;
 mod archive_ui;
+mod chrome;
 mod commands;
 mod details;
 mod dragdrop;
@@ -11,6 +12,7 @@ mod fonts;
 mod icons;
 mod jobs;
 mod keyhook;
+mod navtree;
 mod network;
 mod network_ui;
 mod ops_ui;
@@ -94,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("myProject")
+            .with_decorations(false)
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([640.0, 400.0]),
         renderer: renderer(),
