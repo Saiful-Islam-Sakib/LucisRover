@@ -71,8 +71,13 @@ impl App {
         }
         let t = Theme::get(ctx);
         let page_id = egui::Id::unique("settings-page");
+        let query_id = egui::Id::unique("settings-query");
+        let rect_id = egui::Id::unique("settings-rect");
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
+        let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
         let mut open = true;
+        let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let had_query = !query.is_empty();
         let before = self.settings.clone();
         let mut plugin_action = None;
         let backdrop_active = self.backdrop_active();
@@ -87,17 +92,19 @@ impl App {
             Some(_) => Color32::from_white_alpha(70),
             None => t.chrome,
         };
-        let size = Vec2::new(
-            760.0_f32.min(screen.width() - 40.0),
-            560.0_f32.min(screen.height() - 40.0),
-        );
+        // Position and size are kept while the app runs; they're clamped to the window.
+        let stored: Option<egui::Rect> = ctx.data(|d| d.get_temp(rect_id));
+        let first = stored.is_none();
+        let mut win = stored.unwrap_or_else(|| default_rect(screen));
+        win = clamp_rect(win, screen);
+        let size = win.size();
         egui::Window::new("Settings")
             .id(egui::Id::unique("settings-window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .fixed_pos(win.min)
             .fixed_size(size)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 egui::Frame::window(&ctx.global_style())
                     .fill(if t.liquid.is_some() {
@@ -112,6 +119,28 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_size(size);
                 let full = ui.max_rect();
+                // Drag the header to move; double-click it to maximize or restore.
+                let head = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), 46.0));
+                let drag = ui
+                    .interact(
+                        head,
+                        egui::Id::unique("settings-drag"),
+                        Sense::click_and_drag(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                if drag.dragged() {
+                    win = win.translate(drag.drag_delta());
+                }
+                if drag.double_clicked() {
+                    let max = screen.shrink(20.0);
+                    win = if (win.width() - max.width()).abs() < 2.0
+                        && (win.height() - max.height()).abs() < 2.0
+                    {
+                        default_rect(screen)
+                    } else {
+                        max
+                    };
+                }
                 let nav = egui::Rect::from_min_size(full.min, Vec2::new(200.0, size.y));
                 ui.painter().rect_filled(
                     nav,
@@ -132,10 +161,23 @@ impl App {
                         .font(FontId::new(18.0, fonts::semibold()))
                         .color(t.text),
                 );
-                c.add_space(14.0);
+                c.add_space(12.0);
+                let search_box = c.add(
+                    egui::TextEdit::singleline(&mut query)
+                        .hint_text("Find a setting")
+                        .desired_width(f32::INFINITY),
+                );
+                if first {
+                    search_box.request_focus();
+                }
+                c.add_space(10.0);
+                let searching = !query.trim().is_empty();
                 for p in Page::ALL {
-                    if theme::side_item(&mut c, p.glyph(), p.label(), page == p, None).clicked() {
+                    if theme::side_item(&mut c, p.glyph(), p.label(), page == p && !searching, None)
+                        .clicked()
+                    {
                         page = p;
+                        query.clear();
                     }
                 }
                 c.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -167,31 +209,53 @@ impl App {
                     egui::UiBuilder::new().max_rect(body.shrink2(Vec2::new(28.0, 20.0))),
                 );
                 c.label(
-                    RichText::new(page.label())
-                        .font(FontId::new(20.0, fonts::semibold()))
-                        .color(t.text),
+                    RichText::new(if searching {
+                        "Search results"
+                    } else {
+                        page.label()
+                    })
+                    .font(FontId::new(20.0, fonts::semibold()))
+                    .color(t.text),
                 );
                 c.add_space(12.0);
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(&mut c, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        let s = &mut self.settings;
                         let content = self.content.shared().cloned();
-                        match page {
-                            Page::Appearance => appearance(ui, s, &t, backdrop_active),
-                            Page::Files => files(ui, s, &t),
-                            Page::Views => views(ui, s, &t),
-                            Page::Behavior => behavior(ui, s, &t),
-                            Page::Search => {
-                                if search(ui, s, &t, content.as_deref()) {
-                                    self.content.rebuild();
+                        let pages: Vec<Page> = if searching {
+                            Page::ALL.to_vec()
+                        } else {
+                            vec![page]
+                        };
+                        filter_begin(if searching { &query } else { "" });
+                        for p in pages {
+                            filter_page(p.label());
+                            let s = &mut self.settings;
+                            match p {
+                                Page::Appearance => appearance(ui, s, &t, backdrop_active),
+                                Page::Files => files(ui, s, &t),
+                                Page::Views => views(ui, s, &t),
+                                Page::Behavior => behavior(ui, s, &t),
+                                Page::Search => {
+                                    if search(ui, s, &t, content.as_deref()) {
+                                        self.content.rebuild();
+                                    }
+                                }
+                                Page::Startup => startup(ui, s, &t),
+                                Page::Plugins => {
+                                    if let Some(a) = plugins_page(ui, s, &t, &self.plugins.all) {
+                                        plugin_action = Some(a);
+                                    }
                                 }
                             }
-                            Page::Startup => startup(ui, s, &t),
-                            Page::Plugins => {
-                                plugin_action = plugins_page(ui, s, &t, &self.plugins.all);
-                            }
+                        }
+                        if filter_end() == 0 {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!("No settings match \"{}\".", query.trim()))
+                                    .color(t.muted),
+                            );
                         }
                         ui.add_space(12.0);
                     });
@@ -202,10 +266,18 @@ impl App {
                 {
                     self.settings_open = false;
                 }
+                win = resize_grips(ui, full, win, &t);
             });
+        ctx.data_mut(|d| {
+            d.insert_temp(rect_id, win);
+            d.insert_temp(query_id, query.clone());
+        });
         ctx.data_mut(|d| d.insert_temp(page_id, page));
-        if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if esc && had_query {
+            ctx.data_mut(|d| d.insert_temp(query_id, String::new()));
+        } else if !open || esc {
             self.settings_open = false;
+            ctx.data_mut(|d| d.remove_temp::<String>(query_id));
         }
         if let Some(a) = plugin_action {
             self.plugin_page_action(a);
@@ -232,50 +304,63 @@ fn plugins_page(
 ) -> Option<crate::plugins_ui::PageAction> {
     use crate::plugins_ui::PageAction;
     let mut action = None;
-    egui::Frame::new()
-        .fill(theme::mix(t.card_fill(), t.warn, 0.12))
-        .corner_radius(t.card_radius() as u8)
-        .inner_margin(egui::Margin::symmetric(14, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(
-                    "Plugins can run programs on your PC, so only turn on plugins you trust. \
+    let intro = shown(
+        ui,
+        t,
+        "plugins trust sandbox webassembly open plugins folder reload install sample plugins",
+    );
+    if intro {
+        egui::Frame::new()
+            .fill(theme::mix(t.card_fill(), t.warn, 0.12))
+            .corner_radius(t.card_radius() as u8)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(
+                        "Plugins can run programs on your PC, so only turn on plugins you trust. \
                      Previews and columns written in WebAssembly run sandboxed: they can't \
                      touch files, the network or other programs.",
-                )
-                .size(t.small())
-                .color(t.text),
-            );
+                    )
+                    .size(t.small())
+                    .color(t.text),
+                );
+            });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if crate::search_ui::ghost_button(
+                ui,
+                t,
+                Some(glyph::FOLDER),
+                "Open plugins folder",
+                false,
+            )
+            .clicked()
+            {
+                action = Some(PageAction::OpenFolder);
+            }
+            if crate::search_ui::ghost_button(ui, t, Some(glyph::REFRESH), "Reload", false)
+                .on_hover_text("Look for new or changed plugins")
+                .clicked()
+            {
+                action = Some(PageAction::Reload);
+            }
+            if crate::search_ui::ghost_button(
+                ui,
+                t,
+                Some(glyph::PLUGIN),
+                "Install sample plugins",
+                false,
+            )
+            .on_hover_text("Copy five example plugins into the plugins folder and turn them on")
+            .clicked()
+            {
+                action = Some(PageAction::InstallSamples);
+            }
         });
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if crate::search_ui::ghost_button(ui, t, Some(glyph::FOLDER), "Open plugins folder", false)
-            .clicked()
-        {
-            action = Some(PageAction::OpenFolder);
-        }
-        if crate::search_ui::ghost_button(ui, t, Some(glyph::REFRESH), "Reload", false)
-            .on_hover_text("Look for new or changed plugins")
-            .clicked()
-        {
-            action = Some(PageAction::Reload);
-        }
-        if crate::search_ui::ghost_button(
-            ui,
-            t,
-            Some(glyph::PLUGIN),
-            "Install sample plugins",
-            false,
-        )
-        .on_hover_text("Copy five example plugins into the plugins folder and turn them on")
-        .clicked()
-        {
-            action = Some(PageAction::InstallSamples);
-        }
-    });
+    }
     section(ui, "INSTALLED", t);
-    if all.is_empty() {
+    if all.is_empty() && !filtering() {
         ui.label(
             RichText::new(
                 "No plugins yet. Put each plugin in its own folder (with a plugin.toml) inside \
@@ -310,6 +395,9 @@ fn plugins_page(
             None => (id.clone(), String::new()),
         };
         let error = p.error.clone();
+        if !shown(ui, t, &format!("{name} {desc}")) {
+            continue;
+        }
         let mut on = s.plugins_enabled.contains(&id);
         let was = on;
         egui::Frame::new()
@@ -361,9 +449,184 @@ fn plural(n: usize, word: &str) -> String {
     }
 }
 
+// ---- search filter --------------------------------------------------------------------
+
+/// While the Settings search box has text, every page is drawn in turn and only the rows that
+/// match are shown, each group under its page and section name.
+#[derive(Default)]
+struct Filter {
+    words: Vec<String>,
+    page: String,
+    section: String,
+    heading_drawn: bool,
+    matches: usize,
+}
+
+thread_local! {
+    static FILTER: std::cell::RefCell<Filter> = Default::default();
+}
+
+fn filter_begin(query: &str) {
+    FILTER.set(Filter {
+        words: query.split_whitespace().map(str::to_lowercase).collect(),
+        ..Default::default()
+    });
+}
+
+fn filter_page(page: &str) {
+    FILTER.with_borrow_mut(|f| {
+        f.page = page.to_owned();
+        f.section.clear();
+        f.heading_drawn = false;
+    });
+}
+
+/// Ends filtering and returns how many items matched.
+fn filter_end() -> usize {
+    FILTER.with_borrow_mut(|f| {
+        f.words.clear();
+        std::mem::take(&mut f.matches)
+    })
+}
+
+fn filtering() -> bool {
+    FILTER.with_borrow(|f| !f.words.is_empty())
+}
+
+fn matches(words: &[String], hay: &str) -> bool {
+    let hay = hay.to_lowercase();
+    words.iter().all(|w| hay.contains(w.as_str()))
+}
+
+/// Whether an item described by `text` should be drawn. When filtering, the first match on a
+/// page also draws the "Page › Section" heading.
+fn shown(ui: &mut Ui, t: &Theme, text: &str) -> bool {
+    let heading = FILTER.with_borrow_mut(|f| {
+        if f.words.is_empty() {
+            return Some(None);
+        }
+        let hay = format!("{} {} {text}", f.page, f.section);
+        if !matches(&f.words, &hay) {
+            return None;
+        }
+        f.matches += 1;
+        let h = if f.heading_drawn {
+            None
+        } else {
+            f.heading_drawn = true;
+            Some(f.page.clone())
+        };
+        Some(h.map(|p| {
+            if f.section.is_empty() {
+                p
+            } else {
+                format!("{p}  ›  {}", f.section)
+            }
+        }))
+    });
+    match heading {
+        None => false,
+        Some(h) => {
+            if let Some(h) = h {
+                ui.add_space(10.0);
+                ui.label(RichText::new(h).size(t.small()).color(t.muted).strong());
+                ui.add_space(2.0);
+            }
+            true
+        }
+    }
+}
+
+// ---- window geometry ------------------------------------------------------------------
+
+const MIN_SIZE: Vec2 = Vec2::new(620.0, 420.0);
+
+fn default_rect(screen: egui::Rect) -> egui::Rect {
+    let size = Vec2::new(760.0, 560.0).min(screen.size() - Vec2::splat(40.0));
+    egui::Rect::from_center_size(screen.center(), size.max(Vec2::splat(200.0)))
+}
+
+/// Keeps the window at least the minimum size, no larger than the app, and on screen.
+fn clamp_rect(r: egui::Rect, screen: egui::Rect) -> egui::Rect {
+    let max = (screen.size() - Vec2::splat(16.0)).max(Vec2::splat(200.0));
+    let size = r.size().max(MIN_SIZE.min(max)).min(max);
+    let mut min = r.min;
+    min.x = min.x.clamp(
+        screen.left() + 8.0,
+        (screen.right() - size.x - 8.0).max(screen.left()),
+    );
+    min.y = min.y.clamp(
+        screen.top() + 8.0,
+        (screen.bottom() - size.y - 8.0).max(screen.top()),
+    );
+    egui::Rect::from_min_size(min, size)
+}
+
+/// Invisible grips on the right and bottom edges plus a visible corner grip.
+fn resize_grips(ui: &mut Ui, full: egui::Rect, mut win: egui::Rect, t: &Theme) -> egui::Rect {
+    let edge = 6.0;
+    let grips = [
+        (
+            "settings-grip-r",
+            egui::Rect::from_min_max(
+                egui::pos2(full.right() - edge, full.top() + 46.0),
+                egui::pos2(full.right(), full.bottom() - 16.0),
+            ),
+            Vec2::new(1.0, 0.0),
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            "settings-grip-b",
+            egui::Rect::from_min_max(
+                egui::pos2(full.left() + 16.0, full.bottom() - edge),
+                egui::pos2(full.right() - 16.0, full.bottom()),
+            ),
+            Vec2::new(0.0, 1.0),
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            "settings-grip-c",
+            egui::Rect::from_min_max(full.max - Vec2::splat(16.0), full.max),
+            Vec2::new(1.0, 1.0),
+            egui::CursorIcon::ResizeNwSe,
+        ),
+    ];
+    for (id, rect, axis, cursor) in grips {
+        let r = ui
+            .interact(rect, egui::Id::unique(id), Sense::drag())
+            .on_hover_cursor(cursor);
+        if r.dragged() {
+            let d = r.drag_delta() * axis;
+            win.max += d;
+        }
+        if id == "settings-grip-c" {
+            let color = if r.hovered() || r.dragged() {
+                t.muted
+            } else {
+                t.faint
+            };
+            for i in 1..=3 {
+                let o = i as f32 * 3.5;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(full.right() - 3.0 - o, full.bottom() - 3.0),
+                        egui::pos2(full.right() - 3.0, full.bottom() - 3.0 - o),
+                    ],
+                    Stroke::new(1.0, color),
+                );
+            }
+        }
+    }
+    win
+}
+
 // ---- building blocks ------------------------------------------------------------------
 
 fn section(ui: &mut Ui, title: &str, t: &Theme) {
+    if filtering() {
+        FILTER.with_borrow_mut(|f| f.section = title.to_owned());
+        return;
+    }
     ui.add_space(10.0);
     ui.label(RichText::new(title).size(t.small()).color(t.muted).strong());
     ui.add_space(2.0);
@@ -371,6 +634,9 @@ fn section(ui: &mut Ui, title: &str, t: &Theme) {
 
 /// One setting row: title and description on the left, a control on the right.
 fn row(ui: &mut Ui, t: &Theme, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+    if !shown(ui, t, &format!("{title} {desc}")) {
+        return;
+    }
     let frame = egui::Frame::new()
         .fill(t.card_fill())
         .corner_radius(t.card_radius() as u8)
@@ -445,6 +711,10 @@ fn choice<T: Copy + PartialEq>(
 
 /// Large selectable cards, used for theme and density.
 fn cards<T: Copy + PartialEq>(ui: &mut Ui, t: &Theme, value: &mut T, options: &[(T, &str, &str)]) {
+    let words: Vec<String> = options.iter().map(|(_, l, d)| format!("{l} {d}")).collect();
+    if !shown(ui, t, &words.join(" ")) {
+        return;
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let w = ((ui.available_width() - 10.0 * (options.len() as f32 - 1.0))
@@ -715,6 +985,10 @@ fn wallpapers(ui: &mut Ui, s: &mut Settings, t: &Theme) {
 
 /// Color-scheme swatches: a miniature window in each scheme's colors.
 fn palettes(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+    let names: Vec<&str> = Palette::ALL.iter().map(|p| p.label()).collect();
+    if !shown(ui, t, &format!("color scheme palette {}", names.join(" "))) {
+        return;
+    }
     let per_row = 4;
     let gap = 10.0;
     let w = ((ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32).max(90.0);
@@ -1234,7 +1508,7 @@ fn search(
         "Text, Office, PDF, RTF and HTML files, for content:word searches",
         &mut s.content_index,
     );
-    if s.content_index && !s.index_enabled {
+    if s.content_index && !s.index_enabled && !filtering() {
         ui.label(
             RichText::new("Needs the instant file name index above.")
                 .size(t.small())
@@ -1274,6 +1548,9 @@ fn search(
             "One per line: a name skips it anywhere; a path (?: = any drive) skips that folder",
             |_| {},
         );
+        if filtering() && !shown(ui, t, "skip these folders exclude") {
+            return rebuild;
+        }
         let mut text = s.content_exclude.join("\n");
         let edit = ui.add(
             egui::TextEdit::multiline(&mut text)
