@@ -1,0 +1,14 @@
+id = "open-in-vscode"
+name = "Open in VS Code"
+version = "1.0.0"
+description = "Opens files or folders in Visual Studio Code. Needs `code` on PATH."
+author = "myProject samples"
+
+[[action]]
+id = "open"
+title = "Open in VS Code"
+icon = "code"
+run = "code"
+args = ["{paths}"]
+show = ["context", "background", "palette", "toolbar"]
+shortcut = "Ctrl+Alt+V"

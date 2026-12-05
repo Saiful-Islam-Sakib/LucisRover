@@ -80,6 +80,8 @@ pub(crate) enum Msg {
     ),
     /// A column view listing finished loading.
     ColumnList(PathBuf, Vec<myproject_core::entry::Entry>),
+    /// A plugin action finished.
+    PluginDone(Box<crate::plugins_ui::PluginDone>),
 }
 
 /// One tab: a folder view plus its change watcher.
@@ -169,6 +171,7 @@ pub struct App {
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
     pub(crate) cloud: crate::cloud_ui::CloudState,
+    pub(crate) plugins: crate::plugins_ui::PluginState,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
@@ -288,6 +291,7 @@ impl App {
             network_places: saved.network_places.clone(),
             network: Default::default(),
             cloud: crate::cloud_ui::CloudState::new(&ctx),
+            plugins: Default::default(),
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
             drag: None,
@@ -373,6 +377,7 @@ impl App {
         }
         app.load_places();
         app.cloud_start();
+        app.plugins_scan();
         app.load_storage();
         app
     }
@@ -475,6 +480,7 @@ impl App {
                 tab.pane.set_options(options);
             }
         }
+        self.plugins_sync();
         self.applied = Some(self.settings.clone());
     }
 
@@ -985,6 +991,7 @@ impl App {
                 Msg::TreeChildren(p, c) => self.tree.set_children(p, c),
                 Msg::ColumnList(p, v) => self.column_cache.set(p, v),
                 Msg::Notice(n) => self.notify(n),
+                Msg::PluginDone(d) => self.plugin_done(*d),
                 Msg::Shell(reply) => match reply {
                     crate::shellmenu::Reply::Run(cmd) => self.run(cmd),
                     crate::shellmenu::Reply::OpenFolder(p) => self.open_folder(self.active, p),
@@ -1123,10 +1130,21 @@ impl App {
         let mut tab_index = None;
         let mut bookmark_key = None;
         let mut workspace_key = None;
+        let plugin_keys = if typing {
+            Vec::new()
+        } else {
+            crate::plugins_ui::shortcuts()
+        };
+        let mut plugin_fired = Vec::new();
         ctx.input_mut(|i| {
             for info in COMMANDS {
                 if (info.global || !typing) && info.keys.iter().any(|k| i.consume_shortcut(k)) {
                     fired.push(info.cmd);
+                }
+            }
+            for (r, sc) in &plugin_keys {
+                if i.consume_shortcut(sc) {
+                    plugin_fired.push(r.clone());
                 }
             }
             if i.pointer.button_pressed(PointerButton::Extra1) {
@@ -1156,6 +1174,9 @@ impl App {
                 }
             }
         });
+        for r in plugin_fired {
+            self.run_plugin(&r, myproject_plugins::Place::Palette);
+        }
         self.by_keyboard = true;
         for cmd in fired {
             self.run(cmd);
@@ -1645,6 +1666,7 @@ impl eframe::App for App {
         if self.ops.modal_open()
             || self.network.modal_open()
             || self.cloud.modal_open()
+            || self.plugins.modal_open()
             || self.batch.is_some()
             || self.dups.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
@@ -1675,6 +1697,7 @@ impl eframe::App for App {
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);
         self.cloud_dialogs(&ctx);
+        self.plugin_dialogs(&ctx);
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
         self.compare_window(&ctx);

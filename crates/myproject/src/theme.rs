@@ -86,6 +86,8 @@ pub mod glyph {
     pub const SYNC: char = '\u{E895}';
     pub const SWAP: char = '\u{E8AB}';
     pub const CLOUD: char = '\u{E753}';
+    pub const PLUGIN: char = '\u{EA86}';
+    pub const CODE: char = '\u{E943}';
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -806,6 +808,15 @@ pub fn mi<'a>(label: impl Into<String>) -> egui::Atoms<'a> {
     });
     egui::IntoAtoms::into_atoms((icon, label))
 }
+/// A context-menu label with a chosen icon (plugin actions bring their own).
+pub fn mi_glyph<'a>(label: impl Into<String>, g: char) -> egui::Atoms<'a> {
+    let label: String = label.into();
+    let icon = egui::Atom::paint(Vec2::splat(16.0), move |ui, a| {
+        paint_glyph(ui, a.rect.center(), g, 14.0, a.fallback_text_color);
+    });
+    egui::IntoAtoms::into_atoms((icon, label))
+}
+
 pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, fonts::icons())
 }

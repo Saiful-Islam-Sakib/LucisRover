@@ -25,16 +25,18 @@ enum Page {
     Behavior,
     Search,
     Startup,
+    Plugins,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [
+    const ALL: [Page; 7] = [
         Page::Appearance,
         Page::Files,
         Page::Views,
         Page::Behavior,
         Page::Search,
         Page::Startup,
+        Page::Plugins,
     ];
 
     fn label(self) -> &'static str {
@@ -45,6 +47,7 @@ impl Page {
             Page::Behavior => "Behavior",
             Page::Search => "Search",
             Page::Startup => "Startup",
+            Page::Plugins => "Plugins",
         }
     }
 
@@ -56,6 +59,7 @@ impl Page {
             Page::Behavior => glyph::OPEN,
             Page::Search => glyph::SEARCH,
             Page::Startup => glyph::HOME,
+            Page::Plugins => glyph::PLUGIN,
         }
     }
 }
@@ -70,6 +74,7 @@ impl App {
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
         let mut open = true;
         let before = self.settings.clone();
+        let mut plugin_action = None;
         let backdrop_active = self.backdrop_active();
         let screen = ctx.content_rect();
         let radius = if t.liquid.is_some() {
@@ -184,6 +189,9 @@ impl App {
                                 }
                             }
                             Page::Startup => startup(ui, s, &t),
+                            Page::Plugins => {
+                                plugin_action = plugins_page(ui, s, &t, &self.plugins.all);
+                            }
                         }
                         ui.add_space(12.0);
                     });
@@ -199,6 +207,9 @@ impl App {
         if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.settings_open = false;
         }
+        if let Some(a) = plugin_action {
+            self.plugin_page_action(a);
+        }
         if self.settings != before {
             self.apply_settings(ctx);
             // A new default view applies to tabs that don't have a remembered view yet.
@@ -210,6 +221,143 @@ impl App {
                 }
             }
         }
+    }
+}
+
+fn plugins_page(
+    ui: &mut Ui,
+    s: &mut Settings,
+    t: &Theme,
+    all: &[myproject_plugins::Plugin],
+) -> Option<crate::plugins_ui::PageAction> {
+    use crate::plugins_ui::PageAction;
+    let mut action = None;
+    egui::Frame::new()
+        .fill(theme::mix(t.card_fill(), t.warn, 0.12))
+        .corner_radius(t.card_radius() as u8)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(
+                    "Plugins can run programs on your PC, so only turn on plugins you trust. \
+                     Previews and columns written in WebAssembly run sandboxed: they can't \
+                     touch files, the network or other programs.",
+                )
+                .size(t.small())
+                .color(t.text),
+            );
+        });
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if crate::search_ui::ghost_button(ui, t, Some(glyph::FOLDER), "Open plugins folder", false)
+            .clicked()
+        {
+            action = Some(PageAction::OpenFolder);
+        }
+        if crate::search_ui::ghost_button(ui, t, Some(glyph::REFRESH), "Reload", false)
+            .on_hover_text("Look for new or changed plugins")
+            .clicked()
+        {
+            action = Some(PageAction::Reload);
+        }
+        if crate::search_ui::ghost_button(
+            ui,
+            t,
+            Some(glyph::PLUGIN),
+            "Install sample plugins",
+            false,
+        )
+        .on_hover_text("Copy five example plugins into the plugins folder and turn them on")
+        .clicked()
+        {
+            action = Some(PageAction::InstallSamples);
+        }
+    });
+    section(ui, "INSTALLED", t);
+    if all.is_empty() {
+        ui.label(
+            RichText::new(
+                "No plugins yet. Put each plugin in its own folder (with a plugin.toml) inside \
+                 the plugins folder, or install the samples to see how they work.",
+            )
+            .size(t.small())
+            .color(t.muted),
+        );
+    }
+    for p in all {
+        let id = p.id();
+        let m = &p.manifest;
+        let (name, desc) = match m {
+            Some(m) => (format!("{}  {}", m.name, m.version), {
+                let mut parts = Vec::new();
+                if !m.actions.is_empty() {
+                    parts.push(plural(m.actions.len(), "action"));
+                }
+                if !m.previews.is_empty() {
+                    parts.push("previews".to_owned());
+                }
+                if !m.columns.is_empty() {
+                    parts.push(plural(m.columns.len(), "column"));
+                }
+                let by = if m.author.is_empty() {
+                    String::new()
+                } else {
+                    format!("By {}. ", m.author)
+                };
+                format!("{}\n{by}Adds: {}", m.description, parts.join(", "))
+            }),
+            None => (id.clone(), String::new()),
+        };
+        let error = p.error.clone();
+        let mut on = s.plugins_enabled.contains(&id);
+        let was = on;
+        egui::Frame::new()
+            .fill(t.card_fill())
+            .corner_radius(t.card_radius() as u8)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    theme::paint_glyph(
+                        ui,
+                        ui.cursor().min + Vec2::new(9.0, 11.0),
+                        glyph::PLUGIN,
+                        16.0,
+                        t.accent,
+                    );
+                    ui.add_space(28.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 80.0).max(180.0));
+                        ui.label(RichText::new(&name).color(t.text).strong());
+                        if !desc.is_empty() {
+                            ui.label(RichText::new(&desc).size(t.small()).color(t.muted));
+                        }
+                        if let Some(e) = &error {
+                            ui.label(RichText::new(e).size(t.small()).color(t.danger));
+                        }
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_enabled_ui(error.is_none(), |ui| switch(ui, &mut on, t));
+                    });
+                });
+            });
+        if on != was {
+            if on {
+                s.plugins_enabled.push(id);
+            } else {
+                s.plugins_enabled.retain(|x| *x != id);
+            }
+        }
+    }
+    action
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
     }
 }
 

@@ -30,6 +30,7 @@ enum StripAction {
     Sort(myproject_core::sort::SortSpec),
     Group(myproject_core::group::GroupBy),
     View(ViewMode),
+    Plugin(crate::plugins_ui::ActionRef),
 }
 
 impl App {
@@ -129,6 +130,7 @@ impl App {
         let sort = self.pane(s).sort();
         let group = self.pane(s).group_by();
         let view = self.sides[s].tabs.active().view;
+        let plugin_buttons = crate::plugins_ui::menu_items(myproject_plugins::Place::Toolbar, None);
         let mut layout = Layout::left_to_right(Align::Center);
         layout.main_wrap = false;
         const PILL_H: f32 = 37.0;
@@ -178,6 +180,22 @@ impl App {
             .clicked()
             {
                 action = Some(StripAction::Cmd(Cmd::Terminal));
+            }
+            if !plugin_buttons.is_empty() && !narrow {
+                theme::group_break(ui, &mut slot, PILL_H);
+                for b in &plugin_buttons {
+                    let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
+                    let hover = match sc {
+                        Some(sc) => format!("{} ({sc}) - {} plugin", b.title, b.plugin_name),
+                        None => format!("{} - {} plugin", b.title, b.plugin_name),
+                    };
+                    if theme::icon_button(ui, b.icon, has_dir)
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        action = Some(StripAction::Plugin(b.r.clone()));
+                    }
+                }
             }
             slot.end_pill(ui, PILL_H, 1.1);
 
@@ -317,6 +335,10 @@ impl App {
             StripAction::Sort(v) => self.set_sort(s, v),
             StripAction::Group(g) => self.set_group(s, g),
             StripAction::View(v) => self.set_view(s, v),
+            StripAction::Plugin(r) => {
+                self.active = s;
+                self.run_plugin(&r, myproject_plugins::Place::Toolbar);
+            }
         }
     }
 

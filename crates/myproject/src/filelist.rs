@@ -63,6 +63,8 @@ struct Outcome {
     drag_start: Option<usize>,
     drop: Option<std::path::PathBuf>,
     tag: Option<crate::tags_ui::TagMenu>,
+    plugin: Option<(crate::plugins_ui::ActionRef, myproject_plugins::Place)>,
+    plugin_column: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -310,6 +312,7 @@ fn item_menu(
     menu: &mut Option<Option<Cmd>>,
     tags: &crate::tags::Tags,
     tag: &mut Option<crate::tags_ui::TagMenu>,
+    plugin: &mut Option<(crate::plugins_ui::ActionRef, myproject_plugins::Place)>,
 ) {
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
@@ -406,6 +409,12 @@ fn item_menu(
             }
         }
     });
+    let target = [myproject_plugins::Item {
+        path: e.path.clone(),
+        is_dir: e.is_dir,
+    }];
+    let actions = crate::plugins_ui::menu_items(myproject_plugins::Place::Context, Some(&target));
+    plugin_menu(ui, &actions, myproject_plugins::Place::Context, plugin);
     ui.separator();
     for (label, cmd) in [
         ("Properties", Cmd::Properties),
@@ -414,6 +423,39 @@ fn item_menu(
         if item(ui, label, Some(cmd)) {
             *menu = Some(Some(cmd));
         }
+    }
+}
+
+/// Plugin actions: inline when there are a few, otherwise in a "Plugins" submenu.
+fn plugin_menu(
+    ui: &mut Ui,
+    actions: &[crate::plugins_ui::MenuItem],
+    place: myproject_plugins::Place,
+    out: &mut Option<(crate::plugins_ui::ActionRef, myproject_plugins::Place)>,
+) {
+    if actions.is_empty() {
+        return;
+    }
+    ui.separator();
+    let mut items = |ui: &mut Ui| {
+        for a in actions {
+            let sc = a
+                .shortcut
+                .map(|k| ui.ctx().format_shortcut(&k))
+                .unwrap_or_default();
+            if ui
+                .add(egui::Button::new(theme::mi_glyph(&a.title, a.icon)).shortcut_text(sc))
+                .on_hover_text(format!("From the {} plugin", a.plugin_name))
+                .clicked()
+            {
+                *out = Some((a.r.clone(), place));
+            }
+        }
+    };
+    if actions.len() <= 4 {
+        items(ui);
+    } else {
+        ui.menu_button(theme::mi_glyph("Plugins", glyph::PLUGIN), items);
     }
 }
 
@@ -511,6 +553,7 @@ impl App {
         let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
         let settings = &self.settings;
         let icons = &self.icons;
+        let plugin_cache = &self.plugins.columns;
         let tags = &self.tags;
         let tips_on = settings.folder_tips;
         let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
@@ -544,14 +587,46 @@ impl App {
         let meta_w = |c: &[f32; 3]| {
             (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
         };
-        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols)).max(MIN_NAME);
+        // Plugin columns sit between Type and Size; they're dropped first when space is short.
+        let mut plugin_cols = if details && show_type {
+            crate::plugins_ui::columns_for(
+                &settings.plugin_columns_hidden,
+                &mut (0..pane.len()).map(|i| pane.entry(i)),
+            )
+        } else {
+            Vec::new()
+        };
+        while !plugin_cols.is_empty()
+            && area.width()
+                - 2.0 * ROW_PAD
+                - meta_w(&cols)
+                - plugin_cols.iter().map(|c| c.width).sum::<f32>()
+                < MIN_NAME + 60.0
+        {
+            plugin_cols.pop();
+        }
+        let plugin_w: f32 = plugin_cols.iter().map(|c| c.width).sum();
+        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols) - plugin_w).max(MIN_NAME);
 
         let mut body = area;
         if details {
             let header = Rect::from_min_size(area.min, Vec2::new(area.width(), HEADER_H));
             body.min.y = header.bottom();
+            let available = if details {
+                crate::plugins_ui::all_columns(&settings.plugin_columns_hidden)
+            } else {
+                Vec::new()
+            };
             Self::header_ui(
-                ui, header, name_w, &mut cols, show_date, show_type, pane, &mut out, t,
+                ui,
+                header,
+                name_w,
+                &mut cols,
+                (show_date, show_type),
+                (&plugin_cols, &available),
+                pane,
+                &mut out,
+                t,
             );
             if cols != settings.columns {
                 out.columns = Some(cols);
@@ -632,6 +707,22 @@ impl App {
                 }
                 if ui.button(theme::mi("Compare folders…")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::CompareFolders));
+                }
+                if let Some(dir) = pane.current() {
+                    let target = [myproject_plugins::Item {
+                        path: dir.to_path_buf(),
+                        is_dir: true,
+                    }];
+                    let actions = crate::plugins_ui::menu_items(
+                        myproject_plugins::Place::Background,
+                        Some(&target),
+                    );
+                    plugin_menu(
+                        ui,
+                        &actions,
+                        myproject_plugins::Place::Background,
+                        &mut out.plugin,
+                    );
                 }
                 ui.separator();
                 if ui.button(theme::mi("Properties")).clicked() {
@@ -911,6 +1002,25 @@ impl App {
                                     );
                                     mx += cols[1];
                                 }
+                                for c in &plugin_cols {
+                                    if c.wants(e)
+                                        && let Some(v) = plugin_cache.value(ui.ctx(), c, e)
+                                    {
+                                        let r = Rect::from_x_y_ranges(
+                                            mx..=mx + c.width - 10.0,
+                                            rect.y_range(),
+                                        );
+                                        theme::paint_text(
+                                            ui,
+                                            r,
+                                            &v,
+                                            meta.clone(),
+                                            t.muted,
+                                            c.right,
+                                        );
+                                    }
+                                    mx += c.width;
+                                }
                                 let r = Rect::from_x_y_ranges(
                                     mx..=rect.right() - ROW_PAD - 7.0,
                                     rect.y_range(),
@@ -1146,7 +1256,14 @@ impl App {
                                 out.menu = Some(Some(Cmd::ShellMenu));
                             } else {
                                 resp.context_menu(|ui| {
-                                    item_menu(ui, e, &mut out.menu, tags, &mut out.tag);
+                                    item_menu(
+                                        ui,
+                                        e,
+                                        &mut out.menu,
+                                        tags,
+                                        &mut out.tag,
+                                        &mut out.plugin,
+                                    );
                                 });
                             }
                         }
@@ -1175,8 +1292,8 @@ impl App {
         header: Rect,
         name_w: f32,
         cols: &mut [f32; 3],
-        show_date: bool,
-        show_type: bool,
+        (show_date, show_type): (bool, bool),
+        (plugin_cols, available): (&[crate::plugins_ui::ColRef], &[(String, String, bool)]),
         pane: &Pane,
         out: &mut Outcome,
         t: &Theme,
@@ -1190,21 +1307,35 @@ impl App {
         let sort = pane.sort();
         let font = FontId::proportional(t.small());
         let mut x = header.left() + ROW_PAD;
-        let mut columns = vec![("Name", SortKey::Name, x, name_w, false, usize::MAX)];
+        // (label, sort key, x, width, right-aligned, resizable column index)
+        #[allow(clippy::type_complexity)]
+        let mut columns: Vec<(&str, Option<SortKey>, f32, f32, bool, Option<usize>)> =
+            vec![("Name", Some(SortKey::Name), x, name_w, false, None)];
         x += name_w;
         if show_date {
-            columns.push(("Date modified", SortKey::Modified, x, cols[0], false, 0));
+            columns.push((
+                "Date modified",
+                Some(SortKey::Modified),
+                x,
+                cols[0],
+                false,
+                Some(0),
+            ));
             x += cols[0];
         }
         if show_type && pane.is_results() {
-            columns.push(("Folder", SortKey::Folder, x, cols[1], false, 1));
+            columns.push(("Folder", Some(SortKey::Folder), x, cols[1], false, Some(1)));
             x += cols[1];
         } else if show_type {
-            columns.push(("Type", SortKey::Type, x, cols[1], false, 1));
+            columns.push(("Type", Some(SortKey::Type), x, cols[1], false, Some(1)));
             x += cols[1];
         }
+        for c in plugin_cols {
+            columns.push((c.title.as_str(), None, x, c.width, c.right, None));
+            x += c.width;
+        }
         let size_w = header.right() - ROW_PAD - x;
-        columns.push(("Size", SortKey::Size, x, size_w, true, 2));
+        columns.push(("Size", Some(SortKey::Size), x, size_w, true, Some(2)));
         let mut group_out = None;
         let mut sort_out = None;
         for (label, key, cx, w, right, ci) in columns {
@@ -1214,7 +1345,7 @@ impl App {
                 ui.painter()
                     .rect_filled(r.shrink2(Vec2::new(0.0, 4.0)), 4, t.hover);
             }
-            let active = sort.key == key;
+            let active = key == Some(sort.key);
             let g = theme::galley(
                 ui,
                 label,
@@ -1244,7 +1375,9 @@ impl App {
                     t.faint,
                 );
             }
-            if resp.clicked() {
+            if resp.clicked()
+                && let Some(key) = key
+            {
                 out.sort = Some(sort.toggled(key));
             }
             resp.context_menu(|ui| {
@@ -1254,9 +1387,23 @@ impl App {
                 ui.menu_button(theme::mi("Group by"), |ui| {
                     group_menu(ui, pane.group_by(), &mut group_out)
                 });
+                if !available.is_empty() {
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new("Plugin columns")
+                            .size(t.small())
+                            .color(t.muted),
+                    );
+                    for (k, title, shown) in available {
+                        let mut on = *shown;
+                        if ui.checkbox(&mut on, title.as_str()).clicked() {
+                            out.plugin_column = Some(k.clone());
+                        }
+                    }
+                }
             });
             // Resize handle on the left edge of each metadata column.
-            if ci != usize::MAX {
+            if let Some(ci) = ci {
                 let handle = Rect::from_center_size(
                     Pos2::new(cx, header.center().y),
                     Vec2::new(8.0, HEADER_H),
@@ -1351,6 +1498,19 @@ impl App {
         if let Some(m) = out.tag {
             self.active = s;
             self.apply_tag_menu(s, m);
+        }
+        if let Some((r, place)) = out.plugin {
+            self.active = s;
+            self.run_plugin(&r, place);
+        }
+        if let Some(key) = out.plugin_column {
+            let hidden = &mut self.settings.plugin_columns_hidden;
+            match hidden.iter().position(|k| *k == key) {
+                Some(i) => {
+                    hidden.remove(i);
+                }
+                None => hidden.push(key),
+            }
         }
     }
 }

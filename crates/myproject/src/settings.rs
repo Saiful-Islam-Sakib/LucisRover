@@ -361,6 +361,11 @@ pub struct Settings {
     pub content_exclude: Vec<String>,
     /// Ask a running Everything for results first (its official IPC).
     pub everything_ipc: bool,
+    // Plugins
+    /// Ids of plugins the user turned on; new plugins start off.
+    pub plugins_enabled: Vec<String>,
+    /// Plugin columns hidden from Details view (`plugin.column`).
+    pub plugin_columns_hidden: Vec<String>,
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
@@ -434,6 +439,8 @@ impl Default for Settings {
                 .map(|s| (*s).to_owned())
                 .collect(),
             everything_ipc: true,
+            plugins_enabled: Vec::new(),
+            plugin_columns_hidden: Vec::new(),
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,

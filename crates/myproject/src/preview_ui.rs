@@ -108,7 +108,7 @@ impl App {
                     });
                     if let Some(modified) = data.modified {
                         ui.label(
-                            RichText::new(format!("Modified: {modified:?}"))
+                            RichText::new(format!("Modified: {}", crate::side::format_time(modified)))
                                 .small()
                                 .weak(),
                         );
@@ -142,6 +142,36 @@ impl App {
                                 for name in names {
                                     ui.label(name.as_str());
                                 }
+                            });
+                        }
+                        PreviewContent::Plugin(source, out) => {
+                            if !out.title.is_empty() {
+                                ui.label(RichText::new(&out.title).strong());
+                            }
+                            if !out.table.is_empty() {
+                                egui::Grid::new("plugin-preview-table")
+                                    .num_columns(2)
+                                    .spacing([16.0, 4.0])
+                                    .show(ui, |ui| {
+                                        for (k, v) in &out.table {
+                                            ui.label(RichText::new(k).weak());
+                                            ui.label(v.as_str());
+                                            ui.end_row();
+                                        }
+                                    });
+                                ui.add_space(6.0);
+                            }
+                            ui.label(RichText::new(format!("Preview by the {source} plugin")).small().weak());
+                            egui::ScrollArea::both().show(ui, |ui| {
+                                let mut text = out.text.as_str();
+                                let edit = egui::TextEdit::multiline(&mut text)
+                                    .desired_width(ui.available_width())
+                                    .interactive(false);
+                                ui.add(if out.mono {
+                                    edit.font(egui::TextStyle::Monospace)
+                                } else {
+                                    edit
+                                });
                             });
                         }
                         PreviewContent::Info(message) => {

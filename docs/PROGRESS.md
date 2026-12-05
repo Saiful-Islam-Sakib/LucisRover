@@ -359,7 +359,7 @@ User feedback: no true dark, no iOS tint, no glass controls, corners too round, 
 - Fix: glass mesh blends in gamma space (linear premultiplied blending turned a 4% haze into ~20% gray).
 - Snapshot harness: new `scroll:x,y,dy` step. WARNING: `delete` steps in snapshots hit real files — use a temp dir.
 ## Next-level features (user picked 10; one commit each)
-Order: batch rename → duplicate finder → color tags → workspaces → git badges → terminal pane → folder sync → content index → cloud → plugins. SQL todos `f-*` mirror this list.
+Order: batch rename → duplicate finder → color tags → workspaces → git badges → terminal pane → folder sync → content index → cloud → plugins. SQL todos `f-*` mirror this list. **All 10 are done.**
 
 ### Batch rename (done)
 - Engine `myproject-ops/src/batch.rs`: find/replace (literal or regex with ``), scope (name/ext/both), template tokens `{name} {n} {n:W} {date} {parent}`, case, extension keep/lower/change, counter start/step. Flags invalid names, in-batch duplicates and clashes with existing files (and items blocked by them). Swaps/chains use a two-phase rename through temp names. 7 unit tests.
@@ -426,6 +426,14 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - UI `myproject/src/cloud_ui.rs`: provider tiles → per-provider form (name, fields, folder, drive letter, connect at startup, read-only, sign in again when editing); errors shown in the dialog; body scrolls in small windows. Sidebar rows show letter badge + status dot; right-click Open / Connect / Disconnect / Edit / Remove. Entry points: sidebar "Add cloud connection…", command palette, This PC background menu.
 - Verified with portable rclone 1.69.1 against local `rclone serve sftp`: tiles, form, save + server check (encrypted config confirmed), wrong password error in the dialog (not saved), sidebar row, mount failure reported when WinFsp is missing.
 - **Needs manual check by the user:** install WinFsp (admin/UAC), then verify a real mount appears as a drive letter, and an OAuth sign-in (Google Drive/OneDrive/Dropbox) in the browser.
+## Plugins (done; awaiting user review)
+- User choices: script actions **and** WebAssembly; every hook (item/background menus, palette + shortcuts, toolbar, previews, list columns); a Settings → Plugins page; sample plugins. Reference: `docs/PLUGINS.md`.
+- Crate `myproject-plugins`: `manifest.rs` (plugin.toml schema + validation), `action.rs` (token expansion, PATH/PATHEXT `which`, `plan` → processes; PowerShell runs without `PSModulePath`), `wasm.rs` (wasmi 2 sandbox: no imports, 1e9 fuel, 256 MiB, 4 MiB output, fresh instance per call), `lib.rs` (`scan`, duplicate ids marked broken). 11 tests, including running the real samples.
+- App `plugins_ui.rs`: global enabled-plugin set (`plugins_enabled` setting; new plugins start off), menu items, shortcuts (built-in shortcuts win), previews (`PreviewContent::Plugin` in Quick Look + details pane), Details-view columns (between Type and Size, dropped first when narrow, header right-click toggles them → `plugin_columns_hidden`), background `ColumnCache` worker, actions run on a thread → `Msg::PluginDone` (notify / clipboard / refresh), confirm dialog, Settings page (trust warning, Open folder / Reload / Install samples, per-plugin cards with switches and errors).
+- Samples in `plugins/samples/` (embedded with `include_bytes!`): image-size (WASM column), hex-view (WASM preview), open-in-vscode, copy-sha256, resize-images. `scripts/build-plugins.ps1` rebuilds the .wasm files; the root workspace excludes `plugins/`.
+- Also fixed: Quick Look showed the modified date as a raw `SystemTime { … }`.
+- Verified by snapshots: Dimensions column, VS Code toolbar button, context menu items with icons and shortcut, hex/PE Quick Look on explorer.exe, Settings → Plugins page, Copy SHA-256 put the right hash on the clipboard.
+- Note: wasmi is slow in debug builds (hex preview takes a few seconds); release is fine.
 ## Bookmarks (done; awaiting user review)
 
 Chrome-like bookmarks replace Favorites. The address-bar star (or Ctrl+D) adds the bookmark and

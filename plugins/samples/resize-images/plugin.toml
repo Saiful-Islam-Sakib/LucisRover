@@ -1,0 +1,16 @@
+id = "resize-images"
+name = "Resize images"
+version = "1.0.0"
+description = "Saves a half-size copy (name-50%.ext) of the selected PNG, JPEG, BMP or GIF images."
+author = "myProject samples"
+
+[[action]]
+id = "half"
+title = "Make half-size copies"
+icon = "image"
+powershell = "resize.ps1"
+targets = "files"
+extensions = ["png", "jpg", "jpeg", "bmp", "gif"]
+confirm = "Make half-size copies of {count} images?"
+refresh = true
+output = "notify"

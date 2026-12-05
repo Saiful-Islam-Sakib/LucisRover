@@ -128,7 +128,10 @@ impl App {
                     );
                     drew = true;
                 }
-                PreviewContent::Text(text) => {
+                PreviewContent::Text(text)
+                | PreviewContent::Plugin(_, myproject_plugins::PreviewOut { text, .. })
+                    if !text.is_empty() =>
+                {
                     let snippet: String = text.lines().take(10).collect::<Vec<_>>().join("\n");
                     let g = theme::galley(
                         &ui,
@@ -204,6 +207,12 @@ impl App {
                     }
                     PreviewContent::Info(i) => rows.push(("Note", i.clone())),
                     PreviewContent::Text(_) => {}
+                    PreviewContent::Plugin(source, out) => {
+                        for (k, v) in &out.table {
+                            rows.push((k.as_str(), v.clone()));
+                        }
+                        rows.push(("Preview by", source.clone()));
+                    }
                 }
             }
             Some(Err(e)) => rows.push(("Error", e.clone())),

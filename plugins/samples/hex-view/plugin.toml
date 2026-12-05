@@ -1,0 +1,10 @@
+id = "hex-view"
+name = "Hex viewer"
+version = "1.0.0"
+description = "Previews binary files as a hex dump, with format details for programs and DLLs."
+author = "myProject samples"
+wasm = "hex_view.wasm"
+
+[[preview]]
+extensions = ["exe", "dll", "sys", "bin", "dat", "ocx", "cpl", "scr", "efi"]
+max_bytes = 65536

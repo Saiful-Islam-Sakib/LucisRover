@@ -1,0 +1,13 @@
+id = "copy-sha256"
+name = "Copy SHA-256"
+version = "1.0.0"
+description = "Copies the SHA-256 hash of the selected files to the clipboard."
+author = "myProject samples"
+
+[[action]]
+id = "copy"
+title = "Copy SHA-256"
+icon = "copy"
+powershell = "hash.ps1"
+targets = "files"
+output = "clipboard"

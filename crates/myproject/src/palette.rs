@@ -58,6 +58,7 @@ enum Target {
     Cmd(Cmd),
     Path(PathBuf),
     Workspace(String),
+    Plugin(crate::plugins_ui::ActionRef),
 }
 
 struct Item {
@@ -95,6 +96,17 @@ impl App {
                     } else {
                         String::new()
                     },
+                });
+            }
+            for a in crate::plugins_ui::menu_items(myproject_plugins::Place::Palette, None) {
+                let detail = match a.shortcut {
+                    Some(k) => self.ctx.format_shortcut(&k),
+                    None => format!("{} plugin", a.plugin_name),
+                };
+                items.push(Item {
+                    target: Target::Plugin(a.r),
+                    label: a.title,
+                    detail,
                 });
             }
         } else {
@@ -336,6 +348,10 @@ impl App {
                 Target::Workspace(n) => {
                     let n = n.clone();
                     self.open_workspace(&n);
+                }
+                Target::Plugin(r) => {
+                    let r = r.clone();
+                    self.run_plugin(&r, myproject_plugins::Place::Palette);
                 }
                 Target::Path(path) => {
                     let s = self.active;
