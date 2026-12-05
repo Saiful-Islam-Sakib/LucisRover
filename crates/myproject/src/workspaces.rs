@@ -483,6 +483,30 @@ impl App {
             8.0,
             t.faint,
         );
+        if crate::win::is_elevated() && text_rect.right() + 90.0 <= rect.right() {
+            // Like Explorer's "(Administrator)", so an elevated window is never mistaken.
+            let x = text_rect.right() + 24.0;
+            let pill =
+                Rect::from_min_size(Pos2::new(x, rect.center().y - 10.0), Vec2::new(66.0, 20.0));
+            ui.painter()
+                .rect_filled(pill, 10, t.warn.gamma_multiply(0.22));
+            theme::paint_glyph(
+                ui,
+                Pos2::new(pill.left() + 11.0, pill.center().y),
+                glyph::SHIELD,
+                11.0,
+                t.warn,
+            );
+            ui.painter().text(
+                Pos2::new(pill.left() + 21.0, pill.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Admin",
+                FontId::proportional(t.small() - 0.5),
+                t.warn,
+            );
+            ui.interact(pill, Id::unique("admin-pill"), Sense::hover())
+                .on_hover_text("This window runs as administrator: file changes aren't limited by your normal permissions");
+        }
         let resp = resp.on_hover_text("Workspaces (Alt+Shift+1…9)");
         let mut action = None;
         egui::Popup::menu(&resp)

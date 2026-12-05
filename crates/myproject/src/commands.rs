@@ -58,6 +58,7 @@ pub enum Cmd {
     CopyToOther,
     MoveToOther,
     OpenSettings,
+    RunAsAdmin,
     ViewDetails,
     ViewSmallIcons,
     ViewMediumIcons,
@@ -334,6 +335,12 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::Reveal, "Show in Windows Explorer", &[], false),
     c(Cmd::RescanDrives, "Rescan drives", &[], false),
     c(Cmd::OpenSettings, "Settings", &[k(CTRL, Key::Comma)], true),
+    c(
+        Cmd::RunAsAdmin,
+        "Open a new window as administrator",
+        &[],
+        true,
+    ),
     c(Cmd::SelectAll, "Select all", &[], false),
     c(
         Cmd::Properties,

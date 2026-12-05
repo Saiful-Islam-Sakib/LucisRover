@@ -105,6 +105,64 @@ pub fn shell_verb(path: &Path, verb: &str) -> Result<(), String> {
     }
 }
 
+/// Whether this process runs with an elevated (administrator) token. Checked once.
+pub fn is_elevated() -> bool {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ELEVATED.get_or_init(|| unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut info = TOKEN_ELEVATION::default();
+        let mut len = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut info as *mut _ as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && info.TokenIsElevated != 0
+    })
+}
+
+/// Starts another window of this app as administrator, opened to `folder`. Shows the UAC
+/// prompt; returns `Ok(false)` if the user declines it. Blocking; call from a worker thread.
+pub fn relaunch_elevated(folder: Option<&Path>) -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find the app: {e}"))?;
+    let exe_w = wide(exe.as_os_str());
+    let params = folder
+        .map(|f| format!("\"{}\"", f.display().to_string().trim_end_matches('\\')))
+        .unwrap_or_default();
+    let params_w = wide(std::ffi::OsStr::new(&params));
+    let code = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        ShellExecuteW(
+            None,
+            windows::core::w!("runas"),
+            PCWSTR(exe_w.as_ptr()),
+            PCWSTR(params_w.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    }
+    .0 as isize;
+    match code {
+        c if c > 32 => Ok(true),
+        5 => Ok(false),
+        c => Err(format!(
+            "Windows couldn't start the app as administrator (code {c})."
+        )),
+    }
+}
+
 /// Opens Windows Explorer with the item selected — an escape hatch for features we don't have yet.
 pub fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
     Command::new("explorer.exe")

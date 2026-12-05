@@ -824,6 +824,7 @@ impl App {
             Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
             Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
             Cmd::OpenStorage => self.open_storage(),
+            Cmd::RunAsAdmin => self.run_as_admin(s),
             Cmd::GoNetwork => self.navigate(s, myproject_core::path::network()),
             Cmd::MapNetworkDrive => self.open_map_dialog(None),
             Cmd::AddCloudConnection => self.open_cloud_dialog(None),
@@ -1298,12 +1299,33 @@ impl App {
         }
     }
 
+    /// Opens this folder in a new elevated window, after the UAC prompt.
+    fn run_as_admin(&mut self, s: usize) {
+        if win::is_elevated() {
+            self.notify("This window is already running as administrator.".to_owned());
+            return;
+        }
+        let folder = self.current(s);
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            if let Err(e) = win::relaunch_elevated(folder.as_deref()) {
+                let _ = tx.send(Msg::Notice(e));
+                ctx.request_repaint();
+            }
+        });
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
         let tab = self.sides[self.active].tabs.active();
+        let app = if win::is_elevated() {
+            "myProject (Administrator)"
+        } else {
+            "myProject"
+        };
         let title = match tab.path() {
-            Some(p) if self.settings.full_path_title => format!("{} — myProject", display_path(p)),
-            Some(_) => format!("{} — myProject", tab.title()),
-            None => "myProject".to_owned(),
+            Some(p) if self.settings.full_path_title => format!("{} — {app}", display_path(p)),
+            Some(_) => format!("{} — {app}", tab.title()),
+            None => app.to_owned(),
         };
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));

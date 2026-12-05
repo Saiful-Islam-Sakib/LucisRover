@@ -63,6 +63,7 @@ pub mod glyph {
     pub const EJECT: char = '\u{F847}';
     pub const SPLIT: char = '\u{E8A1}';
     pub const WARNING: char = '\u{E7BA}';
+    pub const SHIELD: char = '\u{EA18}';
     pub const INFO: char = '\u{E946}';
     pub const LIST: char = '\u{E8FD}';
     pub const GRID: char = '\u{F0E2}';

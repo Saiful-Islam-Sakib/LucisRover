@@ -226,6 +226,7 @@ impl App {
                         ("Find duplicate files…", Cmd::FindDuplicates),
                         ("Compare folders…", Cmd::CompareFolders),
                         ("Compare split panes", Cmd::ComparePanes),
+                        ("Open as administrator", Cmd::RunAsAdmin),
                     ] {
                         if ui
                             .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
