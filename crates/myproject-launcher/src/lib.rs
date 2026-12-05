@@ -131,6 +131,15 @@ impl Layout {
     }
 }
 
+/// The text a release key signs for an update package: the version and the package's SHA-256
+/// (hex), so neither can be swapped for another release's.
+pub fn update_message(version: &str, sha256: &str) -> String {
+    format!(
+        "myProject update\n{version}\n{}",
+        sha256.to_ascii_lowercase()
+    )
+}
+
 /// Compares dotted versions numerically ("0.10.0" > "0.9.2"); a pre-release suffix sorts
 /// before the release ("1.0.0-beta" < "1.0.0").
 pub fn cmp_versions(a: &str, b: &str) -> Ordering {

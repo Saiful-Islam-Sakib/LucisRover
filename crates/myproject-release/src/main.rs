@@ -1,0 +1,101 @@
+//! Release signing for myProject updates.
+//!
+//! ```text
+//! myproject-release keygen <private-key-file> <public-key-file>
+//! myproject-release sign <private-key-file> <version> <package.zip> <update.json> [notes-file]
+//! ```
+//!
+//! `keygen` makes an Ed25519 key pair: keep the private key secret and out of the repository;
+//! the public key goes into `crates\myproject\update-key.pub` so builds can verify updates.
+//! `sign` writes the `update.json` that is published next to the package.
+
+use std::{fs, path::Path, process::ExitCode};
+
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["keygen", private, public] => keygen(Path::new(private), Path::new(public)),
+        ["sign", key, version, zip, out] => sign(key, version, zip, out, None),
+        ["sign", key, version, zip, out, notes] => sign(key, version, zip, out, Some(notes)),
+        _ => Err("usage:\n  myproject-release keygen <private-key-file> <public-key-file>\n  \
+                  myproject-release sign <private-key-file> <version> <package.zip> <update.json> [notes-file]"
+            .to_owned()),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim();
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn keygen(private: &Path, public: &Path) -> Result<(), String> {
+    if private.exists() {
+        return Err(format!(
+            "{} already exists; refusing to overwrite a key.",
+            private.display()
+        ));
+    }
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| format!("no random numbers: {e}"))?;
+    let key = SigningKey::from_bytes(&seed);
+    fs::write(private, hex(&seed)).map_err(|e| format!("{}: {e}", private.display()))?;
+    fs::write(public, hex(key.verifying_key().as_bytes()))
+        .map_err(|e| format!("{}: {e}", public.display()))?;
+    println!(
+        "Private key: {} (keep it secret and backed up)\nPublic key:  {}",
+        private.display(),
+        public.display()
+    );
+    Ok(())
+}
+
+fn sign(key: &str, version: &str, zip: &str, out: &str, notes: Option<&str>) -> Result<(), String> {
+    let seed: [u8; 32] = fs::read_to_string(key)
+        .ok()
+        .and_then(|s| unhex(&s))
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("{key} isn't a private key made by keygen"))?;
+    let key = SigningKey::from_bytes(&seed);
+    let bytes = fs::read(zip).map_err(|e| format!("{zip}: {e}"))?;
+    let sha = hex(&Sha256::digest(&bytes));
+    let signature = key.sign(myproject_launcher::update_message(version, &sha).as_bytes());
+    let notes = match notes {
+        Some(n) => fs::read_to_string(n).map_err(|e| format!("{n}: {e}"))?,
+        None => String::new(),
+    };
+    let name = Path::new(zip)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("bad package name")?;
+    let manifest = serde_json::json!({
+        "version": version,
+        "notes": notes.trim(),
+        "url": name,
+        "sha256": sha,
+        "signature": hex(&signature.to_bytes()),
+    });
+    fs::write(out, serde_json::to_string_pretty(&manifest).unwrap())
+        .map_err(|e| format!("{out}: {e}"))?;
+    println!("Signed {name} ({version}) -> {out}");
+    Ok(())
+}

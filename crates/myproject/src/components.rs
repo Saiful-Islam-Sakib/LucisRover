@@ -517,7 +517,7 @@ fn elevated(exe: &str, args: &str) -> Result<(), String> {
 
 /// Runs a command without a console window and returns its stdout, failing on a non-zero exit
 /// or after `secs` seconds.
-fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
+pub(crate) fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
     let mut child = cmd
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())

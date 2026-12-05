@@ -275,6 +275,27 @@ impl ViewMode {
     }
 }
 
+/// Where updates come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UpdateSource {
+    #[default]
+    GitHub,
+    /// A manifest URL or a folder (`update_custom`).
+    Custom,
+}
+
+/// What happens with updates at startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UpdateCheck {
+    /// Check, and say when a new version is available.
+    #[default]
+    Notify,
+    /// Check and install in the background; the new version opens on the next start.
+    Auto,
+    /// Only when asked in Settings › Updates.
+    Manual,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -369,6 +390,15 @@ pub struct Settings {
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
+    // Updates
+    pub update_source: UpdateSource,
+    /// GitHub repository (`owner/name`); empty = the one the build was made for.
+    pub update_repo: String,
+    /// Manifest URL or folder, used when `update_source` is `Custom`.
+    pub update_custom: String,
+    pub update_check: UpdateCheck,
+    /// Previous versions kept for rolling back (1–10).
+    pub keep_versions: u8,
     /// Widths of the Date modified, Type and Size columns in Details view.
     pub columns: [f32; 3],
 }
@@ -444,6 +474,11 @@ impl Default for Settings {
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
+            update_source: UpdateSource::GitHub,
+            update_repo: String::new(),
+            update_custom: String::new(),
+            update_check: UpdateCheck::Notify,
+            keep_versions: 3,
             columns: DEFAULT_COLUMNS,
         }
     }
@@ -487,6 +522,7 @@ impl Settings {
         }
         self.wallpaper_brightness = self.wallpaper_brightness.clamp(30, 150);
         self.corner_radius = self.corner_radius.min(16);
+        self.keep_versions = self.keep_versions.clamp(1, 10);
         self
     }
 

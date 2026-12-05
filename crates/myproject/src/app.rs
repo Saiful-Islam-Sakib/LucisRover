@@ -173,6 +173,9 @@ pub struct App {
     pub(crate) cloud: crate::cloud_ui::CloudState,
     pub(crate) plugins: crate::plugins_ui::PluginState,
     pub(crate) components: crate::components::Components,
+    pub(crate) updater: crate::update::Updater,
+    /// Start the current version again once this window has closed (after an update).
+    pub(crate) restart_on_exit: bool,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
@@ -297,6 +300,11 @@ impl App {
                 let ctx = ctx.clone();
                 crate::components::Components::new(move || ctx.request_repaint())
             },
+            updater: {
+                let ctx = ctx.clone();
+                crate::update::Updater::new(move || ctx.request_repaint())
+            },
+            restart_on_exit: false,
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
             drag: None,
@@ -381,6 +389,7 @@ impl App {
             }
         }
         app.load_places();
+        app.start_update_check();
         app.cloud_start();
         app.plugins_scan();
         app.load_storage();
@@ -1305,6 +1314,28 @@ impl App {
     }
 
     /// Opens this folder in a new elevated window, after the UAC prompt.
+    /// Startup: tidy old versions, then look for an update unless the user checks by hand.
+    fn start_update_check(&mut self) {
+        use crate::settings::UpdateCheck;
+        if crate::update::layout().is_none() {
+            return;
+        }
+        crate::update::housekeeping(self.settings.keep_versions as usize);
+        if self.settings.update_check != UpdateCheck::Manual {
+            self.updater.check(
+                crate::update::Source::from_settings(&self.settings),
+                self.settings.update_check == UpdateCheck::Auto,
+                true,
+            );
+        }
+    }
+
+    /// Closes this window and starts the current version (the launcher picks it).
+    pub(crate) fn restart_app(&mut self) {
+        self.restart_on_exit = true;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
     fn run_as_admin(&mut self, s: usize) {
         if win::is_elevated() {
             self.notify("This window is already running as administrator.".to_owned());
@@ -1680,6 +1711,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::update::frame_drawn();
+        if let Some(n) = self.updater.take_notice() {
+            self.notify(n);
+        }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         self.drive_box_search();
@@ -1763,5 +1797,10 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(true);
         self.cloud.svc.shutdown();
+        if self.restart_on_exit
+            && let Err(e) = crate::update::spawn_launcher()
+        {
+            crate::win::show_error("myProject couldn't restart", &e.to_string());
+        }
     }
 }
