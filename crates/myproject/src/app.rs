@@ -637,7 +637,7 @@ impl App {
             OpenFolders::SameTab => self.navigate(side, path),
             OpenFolders::NewTab => self.open_tab(side, path, true),
             OpenFolders::NewWindow => {
-                let spawned = std::env::current_exe()
+                let spawned = crate::update::launch_exe()
                     .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
                 if let Err(e) = spawned {
                     self.notify(format!("Couldn't open a new window: {e}"));
@@ -1679,6 +1679,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        crate::update::frame_drawn();
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         self.drive_box_search();

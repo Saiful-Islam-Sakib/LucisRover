@@ -24,3 +24,4 @@ portable-pty = "0.9"
 vt100 = "0.18"
 myproject-content = { version = "0.1.0", path = "../myproject-content" }
 myproject-plugins = { version = "0.1.0", path = "../myproject-plugins" }
+myproject-launcher = { version = "0.1.0", path = "../myproject-launcher" }

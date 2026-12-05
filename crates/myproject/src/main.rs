@@ -51,6 +51,7 @@ mod theme;
 mod thispc;
 mod tips;
 mod topbar;
+mod update;
 mod watch;
 mod win;
 mod winhelper;

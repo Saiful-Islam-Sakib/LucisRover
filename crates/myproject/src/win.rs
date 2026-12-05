@@ -136,7 +136,7 @@ pub fn is_elevated() -> bool {
 /// Starts another window of this app as administrator, opened to `folder`. Shows the UAC
 /// prompt; returns `Ok(false)` if the user declines it. Blocking; call from a worker thread.
 pub fn relaunch_elevated(folder: Option<&Path>) -> Result<bool, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find the app: {e}"))?;
+    let exe = crate::update::launch_exe().map_err(|e| format!("Couldn't find the app: {e}"))?;
     let exe_w = wide(exe.as_os_str());
     let params = folder
         .map(|f| format!("\"{}\"", f.display().to_string().trim_end_matches('\\')))

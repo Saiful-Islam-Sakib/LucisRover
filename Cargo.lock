@@ -2435,6 +2435,7 @@ dependencies = [
  "myproject-content",
  "myproject-core",
  "myproject-index",
+ "myproject-launcher",
  "myproject-ops",
  "myproject-plugins",
  "myproject-storage",
@@ -2484,6 +2485,14 @@ dependencies = [
  "chrono",
  "regex",
  "windows 0.101.0",
+]
+
+[[package]]
+name = "myproject-launcher"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
