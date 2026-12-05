@@ -557,6 +557,11 @@ pub fn winfsp_installed() -> bool {
     if let Some(v) = std::env::var_os("MYPROJECT_WINFSP") {
         return v == "1";
     }
+    winfsp_dll().is_some()
+}
+
+/// WinFsp's main DLL, if WinFsp is installed.
+pub fn winfsp_dll() -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = [r"C:\Program Files (x86)\WinFsp", r"C:\Program Files\WinFsp"]
         .iter()
         .map(PathBuf::from)
@@ -564,7 +569,9 @@ pub fn winfsp_installed() -> bool {
     if let Some(d) = winfsp_dir_from_registry() {
         dirs.insert(0, d);
     }
-    dirs.iter().any(|d| d.join(r"bin\winfsp-x64.dll").is_file())
+    dirs.iter()
+        .map(|d| d.join(r"bin\winfsp-x64.dll"))
+        .find(|p| p.is_file())
 }
 
 fn winfsp_dir_from_registry() -> Option<PathBuf> {
@@ -592,11 +599,14 @@ fn winfsp_dir_from_registry() -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])))
 }
 
-/// Finds rclone.exe: `MYPROJECT_RCLONE`, PATH, then where winget/scoop/choco put it (an install
+/// Finds rclone.exe: `MYPROJECT_RCLONE`, the copy shipped in the app's `tools` folder, PATH, then where winget/scoop/choco put it (an install
 /// made while the app runs isn't on this process's PATH yet).
 pub fn find_rclone() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("MYPROJECT_RCLONE") {
         return Some(PathBuf::from(p)).filter(|p| p.is_file());
+    }
+    if let Some(p) = crate::components::bundled("rclone.exe") {
+        return Some(p);
     }
     let mut cands: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| {

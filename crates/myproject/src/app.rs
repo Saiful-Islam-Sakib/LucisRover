@@ -172,6 +172,7 @@ pub struct App {
     pub(crate) network: crate::network_ui::NetworkState,
     pub(crate) cloud: crate::cloud_ui::CloudState,
     pub(crate) plugins: crate::plugins_ui::PluginState,
+    pub(crate) components: crate::components::Components,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
@@ -292,6 +293,10 @@ impl App {
             network: Default::default(),
             cloud: crate::cloud_ui::CloudState::new(&ctx),
             plugins: Default::default(),
+            components: {
+                let ctx = ctx.clone();
+                crate::components::Components::new(move || ctx.request_repaint())
+            },
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
             drag: None,

@@ -12,6 +12,7 @@ mod cloud_ui;
 mod columns;
 mod commands;
 mod compare_ui;
+mod components;
 mod content_svc;
 mod details;
 mod dragdrop;

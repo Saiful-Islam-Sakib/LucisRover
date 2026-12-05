@@ -26,10 +26,11 @@ enum Page {
     Search,
     Startup,
     Plugins,
+    Components,
 }
 
 impl Page {
-    const ALL: [Page; 7] = [
+    const ALL: [Page; 8] = [
         Page::Appearance,
         Page::Files,
         Page::Views,
@@ -37,6 +38,7 @@ impl Page {
         Page::Search,
         Page::Startup,
         Page::Plugins,
+        Page::Components,
     ];
 
     fn label(self) -> &'static str {
@@ -48,6 +50,7 @@ impl Page {
             Page::Search => "Search",
             Page::Startup => "Startup",
             Page::Plugins => "Plugins",
+            Page::Components => "Components",
         }
     }
 
@@ -60,6 +63,7 @@ impl Page {
             Page::Search => glyph::SEARCH,
             Page::Startup => glyph::HOME,
             Page::Plugins => glyph::PLUGIN,
+            Page::Components => glyph::DOWNLOAD,
         }
     }
 }
@@ -248,6 +252,7 @@ impl App {
                                         plugin_action = Some(a);
                                     }
                                 }
+                                Page::Components => components_page(ui, &t, &self.components),
                             }
                         }
                         if filter_end() == 0 {
@@ -439,6 +444,141 @@ fn plugins_page(
         }
     }
     action
+}
+
+fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components) {
+    use crate::components::Comp;
+    comps.detect(false);
+    let (info, available, busy, message, detected, checked) = {
+        let s = comps.state.lock().unwrap();
+        (
+            s.info.clone(),
+            s.available.clone(),
+            s.busy.clone(),
+            s.message.clone(),
+            s.detected,
+            s.checked_updates,
+        )
+    };
+    if shown(
+        ui,
+        t,
+        "components programs tools install update check for updates winget",
+    ) {
+        ui.label(
+            RichText::new(
+                "Optional programs that some features use. They're installed and updated with \
+                 winget, Windows' package manager; items marked with a shield ask for \
+                 administrator rights.",
+            )
+            .size(t.small())
+            .color(t.muted),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(busy.is_none(), |ui| {
+                if crate::search_ui::ghost_button(
+                    ui,
+                    t,
+                    Some(glyph::REFRESH),
+                    "Check for updates",
+                    false,
+                )
+                .clicked()
+                {
+                    comps.check_updates();
+                }
+                let n = available
+                    .keys()
+                    .filter(|c| info.get(c).is_some_and(|i| i.installed()))
+                    .count();
+                if n > 0
+                    && crate::search_ui::ghost_button(
+                        ui,
+                        t,
+                        Some(glyph::DOWNLOAD),
+                        &format!("Update all ({n})"),
+                        false,
+                    )
+                    .clicked()
+                {
+                    comps.update_all();
+                }
+            });
+        });
+        if let Some(b) = &busy {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(b).size(t.small()).color(t.text));
+            });
+        } else if let Some(m) = &message {
+            let (text, color) = match m {
+                Ok(m) => (m.as_str(), t.muted),
+                Err(e) => (e.as_str(), t.danger),
+            };
+            if !text.is_empty() {
+                ui.label(RichText::new(text).size(t.small()).color(color));
+            }
+        }
+    }
+    section(ui, "COMPONENTS", t);
+    for c in Comp::ALL {
+        let i = info.get(&c).cloned().unwrap_or_default();
+        let status = if !detected {
+            "Checking…".to_owned()
+        } else if let Some(v) = available.get(&c).filter(|_| i.installed()) {
+            format!(
+                "Update available: {} → {v}",
+                i.version.as_deref().unwrap_or("installed")
+            )
+        } else if i.installed() {
+            let v = i
+                .version
+                .as_deref()
+                .map(|v| format!("Version {v}"))
+                .unwrap_or_else(|| "Installed".to_owned());
+            let up = if checked { " · up to date" } else { "" };
+            let b = if i.bundled {
+                " · included with the app"
+            } else {
+                ""
+            };
+            format!("{v}{b}{up}")
+        } else {
+            "Not installed".to_owned()
+        };
+        let desc = format!("{}\n{status}", c.purpose());
+        row(ui, t, c.label(), &desc, |ui| {
+            let action = if !i.installed() {
+                Some("Install")
+            } else if available.contains_key(&c) {
+                Some("Update")
+            } else {
+                None
+            };
+            if let Some(a) = action {
+                let b = ui.add_enabled(busy.is_none() && detected, Button::new(a));
+                let b = if c.needs_admin() {
+                    b.on_hover_text("Windows will ask for administrator permission")
+                } else {
+                    b
+                };
+                if b.clicked() {
+                    comps.install(c);
+                }
+            }
+            if action.is_some() && c.needs_admin() {
+                theme::paint_glyph(
+                    ui,
+                    ui.cursor().right_center() - Vec2::new(10.0, 0.0),
+                    glyph::SHIELD,
+                    12.0,
+                    t.faint,
+                );
+                ui.add_space(20.0);
+            }
+        });
+    }
 }
 
 fn plural(n: usize, word: &str) -> String {
