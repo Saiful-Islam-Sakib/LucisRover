@@ -23,7 +23,7 @@ $tool = Join-Path $root 'target\release\myproject-release.exe'
 cargo build -q --release -p myproject-release --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE) { throw 'build failed' }
 
-function Protect($file) { icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null }
+function Protect($file) { icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W,D)" | Out-Null }
 
 $pub = Join-Path $root 'crates\myproject\update-key.pub'
 if (-not (Test-Path $RootKey)) {

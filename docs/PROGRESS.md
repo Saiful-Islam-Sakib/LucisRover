@@ -483,6 +483,14 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
   refuse older numbers. `scripts\release-key.ps1` rotates the key; `myproject-release
   certify`; `sign --cert`. Release key #1 has been created. Tests in `update.rs`
   (`release_key_rotation`).
+- Release automation (all four options the user picked): `ci.yml` checks on every push; the
+  Release workflow has a one-click patch/minor/major bump (it commits, tags and publishes only
+  after the checks and build pass); release notes come from the commit subjects since the
+  previous tag; `release-key.ps1` commits, sets the `RELEASE_KEY` secret, pushes and offers a
+  release. Tested locally: the bump logic, notes generation, and a rotation to key #2 in a
+  throwaway clone (chain verified independently; a stale key is refused by `sign --cert`).
+  Fixed the key-file permissions to (R,W,D) so retiring a key can rename it. Not tested: the
+  workflows on GitHub (no remote yet).
 
 ## Milestone 1 — Browsing foundation (done)
 

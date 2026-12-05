@@ -85,22 +85,41 @@ Release notes: `scripts\package.ps1 -Notes notes.txt`.
 
 ### Automatic (GitHub Actions)
 
-`.github/workflows/release.yml` builds, signs and publishes a GitHub release when a version tag
-is pushed. It also sets `MYPROJECT_UPDATE_REPO` to the repository, so the app's default update
-source is that repository and nobody needs to set it in Settings.
+Workflows:
+- `.github/workflows/ci.yml` (**Checks**): runs format, clippy (`-D warnings`) and tests on
+  every push and pull request.
+- `.github/workflows/release.yml` (**Release**): runs the same checks first, then builds,
+  signs, makes the installer and publishes a GitHub release. It sets `MYPROJECT_UPDATE_REPO`
+  to the repository, so the app's default update source is that repository and nobody needs
+  to set it in Settings.
+- `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache).
 
 One-time setup:
 1. Push the project to GitHub.
-2. Add the **release** private key (never the root key) as a repository secret, from the PC that has it:
+2. Add the **release** private key (never the root key) as a repository secret, from the PC
+   that has it:
    `Get-Content $env:USERPROFILE\.myproject\release.key -Raw | gh secret set RELEASE_KEY`
    (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
    file's contents as the value). After that, no other PC needs a copy of the release key.
+3. If the branch is protected, allow GitHub Actions to push to it. The Release workflow commits
+   the version bump.
 
-Each release:
-1. Bump `version` in `crates/myproject/Cargo.toml` and commit.
-2. Optional: write release notes in `docs/release-notes/v<version>.md`. They are used for both
-   the release page and the in-app update notes. Without the file, GitHub generates the notes.
-3. `git tag v<version>; git push origin v<version>`. The tag must match the Cargo version.
+**Each release (one click):** Actions > Release > Run workflow > patch / minor / major.
+- The version in `crates/myproject/Cargo.toml` is bumped. After the checks and build succeed,
+  the bump is committed as `Release vX.Y.Z`, tagged and published. If anything fails, nothing
+  is committed or tagged.
+- Release notes, used on the release page and in the app's update notice: the commit
+  subjects since the previous tag. To write your own, add `docs/release-notes/v<version>.md`
+  before running.
+- From the command line: `gh workflow run release.yml -f bump=patch`.
+- A manually pushed tag (`git tag v1.2.3; git push origin v1.2.3`, matching the Cargo version)
+  also releases.
+
+**Rotating the release key:** `scripts\release-key.ps1 -RootKey <path to the offline root.key>`.
+It makes and certifies key #N+1, commits it, and, if the GitHub CLI is signed in, updates the
+`RELEASE_KEY` secret, pushes, and offers to publish a patch release, which retires the old key
+on installed copies. Without the GitHub CLI it prints the remaining two commands. Use
+`-NoPublish` to skip the release prompt.
 
 ### Manual
 
