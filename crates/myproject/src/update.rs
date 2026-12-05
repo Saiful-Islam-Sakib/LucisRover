@@ -215,7 +215,25 @@ pub struct Manifest {
     pub url: String,
     /// SHA-256 of the zip, hex.
     pub sha256: String,
-    /// Ed25519 signature (hex) of [`myproject_launcher::update_message`].
+    /// Ed25519 signature (hex) of [`myproject_launcher::update_message`], by the release key.
+    pub signature: String,
+    /// The release key that made `signature`, certified by the root key. Without one, the
+    /// root key itself must have signed the package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_key: Option<KeyCert>,
+}
+
+/// A release key certified by the root key built into the app (two-level keys: the root key
+/// stays offline and only certifies release keys; release keys sign packages).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyCert {
+    /// Rotation number. Once a copy has seen key N, it refuses keys numbered below N, so a
+    /// leaked old release key stops working after a rotation.
+    pub serial: u32,
+    /// Ed25519 public key, hex.
+    pub key: String,
+    /// Root signature (hex) of [`myproject_launcher::release_key_message`].
     pub signature: String,
 }
 
@@ -396,28 +414,105 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Checks the package's checksum and that the release key signed it.
-pub fn verify(m: &Manifest, package: &[u8], public_key: &str) -> Result<(), String> {
+fn parse_key(hex_key: &str) -> Option<VerifyingKey> {
+    let key: [u8; 32] = unhex(hex_key)?.try_into().ok()?;
+    VerifyingKey::from_bytes(&key).ok()
+}
+
+fn parse_sig(hex_sig: &str) -> Option<Signature> {
+    let sig: [u8; 64] = unhex(hex_sig)?.try_into().ok()?;
+    Some(Signature::from_bytes(&sig))
+}
+
+/// The key that must have signed `m`'s package, and its rotation number: the release key when
+/// the root key certified it and it isn't older than `min_serial`, else the root key itself (0).
+pub fn signing_key(
+    m: &Manifest,
+    root_key: &str,
+    min_serial: u32,
+) -> Result<(VerifyingKey, u32), String> {
+    let root = parse_key(root_key).ok_or(
+        "This build has no update key, so it can't verify updates. Install the new version with its installer.",
+    )?;
+    let Some(cert) = &m.release_key else {
+        return Ok((root, 0));
+    };
+    let key = parse_key(&cert.key)
+        .zip(parse_sig(&cert.signature))
+        .filter(|(_, sig)| {
+            root.verify_strict(
+                myproject_launcher::release_key_message(cert.serial, &cert.key).as_bytes(),
+                sig,
+            )
+            .is_ok()
+        })
+        .map(|(key, _)| key)
+        .ok_or(
+            "The update's signing key isn't certified by the app's author. It was not installed.",
+        )?;
+    if cert.serial < min_serial {
+        return Err(format!(
+            "The update is signed with a retired key (#{}; this copy already trusts #{min_serial}). \
+             It was not installed.",
+            cert.serial
+        ));
+    }
+    Ok((key, cert.serial))
+}
+
+/// Checks the package's checksum and its signature (see [`signing_key`]); returns the
+/// signing key's rotation number.
+pub fn verify(
+    m: &Manifest,
+    package: &[u8],
+    root_key: &str,
+    min_serial: u32,
+) -> Result<u32, String> {
     let sha = hex(&Sha256::digest(package));
     if !sha.eq_ignore_ascii_case(m.sha256.trim()) {
         return Err("The download is damaged (its checksum doesn't match).".to_owned());
     }
-    let key: [u8; 32] = unhex(public_key)
-        .and_then(|k| k.try_into().ok())
-        .ok_or("This build has no update key, so it can't verify updates. Install the new version with its installer.")?;
-    let sig: [u8; 64] = unhex(&m.signature)
-        .and_then(|s| s.try_into().ok())
-        .ok_or("The update isn't signed.")?;
-    let key = VerifyingKey::from_bytes(&key).map_err(|_| "This build's update key is invalid.")?;
+    let (key, serial) = signing_key(m, root_key, min_serial)?;
+    let sig = parse_sig(&m.signature).ok_or("The update isn't signed.")?;
     key.verify_strict(
         myproject_launcher::update_message(&m.version, &sha).as_bytes(),
-        &Signature::from_bytes(&sig),
+        &sig,
     )
+    .map(|()| serial)
     .map_err(|_| {
         "The update's signature doesn't match, so it wasn't published by the app's author. \
          It was not installed."
             .to_owned()
     })
+}
+
+/// Remembers which release key numbers this install still accepts; shared by every version
+/// in the install, so rolling back doesn't bring a retired key back.
+const TRUST: &str = "trust.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Trust {
+    min_key_serial: u32,
+}
+
+fn min_serial(l: &Layout) -> u32 {
+    fs::read_to_string(l.root.join(TRUST))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Trust>(&s).ok())
+        .map_or(0, |t| t.min_key_serial)
+}
+
+/// Retires release keys numbered below `serial` (called only with root-certified numbers).
+fn raise_min_serial(l: &Layout, serial: u32) {
+    if serial > min_serial(l) {
+        let t = Trust {
+            min_key_serial: serial,
+        };
+        if let Ok(s) = serde_json::to_string(&t) {
+            let _ = fs::write(l.root.join(TRUST), s);
+        }
+    }
 }
 
 fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> Result<(), String> {
@@ -426,6 +521,8 @@ fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> 
     if st.current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
         return Ok(());
     }
+    // Refuse a retired or uncertified key before downloading anything.
+    signing_key(m, &public_key(), min_serial(l))?;
     let downloads = l.root.join("downloads");
     fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
     let zip = downloads.join(format!("myproject-{v}.zip"));
@@ -441,7 +538,8 @@ fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> 
     let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&zip);
     progress("Verifying the signature…".to_owned());
-    verify(m, &bytes, &public_key())?;
+    let serial = verify(m, &bytes, &public_key(), min_serial(l))?;
+    raise_min_serial(l, serial);
     progress(format!("Installing myProject {v}…"));
     let tmp = l.app_dir().join(format!("{v}.partial"));
     let _ = fs::remove_dir_all(&tmp);
@@ -534,6 +632,13 @@ impl Updater {
         background: bool,
     ) -> Result<String, String> {
         let (m, base) = fetch_manifest(&source?)?;
+        // A newer root-certified release key retires older ones even before it's used for an
+        // install, so a leaked old key can't be used against this copy afterwards.
+        if let Some(l) = layout()
+            && let Ok((_, serial)) = signing_key(&m, &public_key(), min_serial(l))
+        {
+            raise_min_serial(l, serial);
+        }
         if cmp_versions(&m.version, VERSION) != Ordering::Greater {
             self.state.lock().unwrap().available = None;
             return Ok(format!("myProject {VERSION} is the latest version."));
@@ -585,12 +690,100 @@ mod tests {
                 .to_bytes()),
             ..Default::default()
         };
-        assert_eq!(verify(&m, zip, &public), Ok(()));
-        assert!(verify(&m, b"tampered", &public).is_err());
-        assert!(verify(&m, zip, "").is_err());
+        assert_eq!(verify(&m, zip, &public, 0), Ok(0));
+        assert!(verify(&m, b"tampered", &public, 0).is_err());
+        assert!(verify(&m, zip, "", 0).is_err());
         // A signature for another version can't be reused.
         m.version = "9.9.9".into();
-        assert!(verify(&m, zip, &public).is_err());
+        assert!(verify(&m, zip, &public, 0).is_err());
+    }
+
+    fn cert(root: &SigningKey, serial: u32, key: &SigningKey) -> KeyCert {
+        let key = hex(key.verifying_key().as_bytes());
+        KeyCert {
+            serial,
+            signature: hex(&root
+                .sign(myproject_launcher::release_key_message(serial, &key).as_bytes())
+                .to_bytes()),
+            key,
+        }
+    }
+
+    #[test]
+    fn release_key_rotation() {
+        let root = SigningKey::from_bytes(&[1; 32]);
+        let root_pub = hex(root.verifying_key().as_bytes());
+        let (rel1, rel2) = (
+            SigningKey::from_bytes(&[2; 32]),
+            SigningKey::from_bytes(&[3; 32]),
+        );
+        let zip = b"package bytes";
+        let sha = hex(&Sha256::digest(zip));
+        let signed = |by: &SigningKey, release_key: Option<KeyCert>| Manifest {
+            version: "1.2.0".into(),
+            sha256: sha.clone(),
+            signature: hex(&by
+                .sign(myproject_launcher::update_message("1.2.0", &sha).as_bytes())
+                .to_bytes()),
+            release_key,
+            ..Default::default()
+        };
+        // A certified release key works; the root key can still sign directly.
+        assert_eq!(
+            verify(
+                &signed(&rel1, Some(cert(&root, 1, &rel1))),
+                zip,
+                &root_pub,
+                0
+            ),
+            Ok(1)
+        );
+        assert_eq!(
+            verify(
+                &signed(&rel2, Some(cert(&root, 2, &rel2))),
+                zip,
+                &root_pub,
+                1
+            ),
+            Ok(2)
+        );
+        assert_eq!(verify(&signed(&root, None), zip, &root_pub, 2), Ok(0));
+        // After key 2 was seen, a leaked key 1 is refused even with its valid certificate.
+        assert!(
+            verify(
+                &signed(&rel1, Some(cert(&root, 1, &rel1))),
+                zip,
+                &root_pub,
+                2
+            )
+            .is_err()
+        );
+        // A release key can't certify itself or a successor; only the root key can.
+        assert!(
+            verify(
+                &signed(&rel2, Some(cert(&rel1, 2, &rel2))),
+                zip,
+                &root_pub,
+                0
+            )
+            .is_err()
+        );
+        // Signed by a key other than the certified one.
+        assert!(
+            verify(
+                &signed(&rel2, Some(cert(&root, 1, &rel1))),
+                zip,
+                &root_pub,
+                0
+            )
+            .is_err()
+        );
+        // Without a certificate, a release key is just an unknown key.
+        assert!(verify(&signed(&rel1, None), zip, &root_pub, 0).is_err());
+        // The rotation number is part of what the root signed.
+        let mut c = cert(&root, 1, &rel1);
+        c.serial = 5;
+        assert!(verify(&signed(&rel1, Some(c)), zip, &root_pub, 0).is_err());
     }
 
     #[test]

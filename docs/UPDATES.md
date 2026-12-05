@@ -28,16 +28,42 @@ instead, with a message box explaining why.
 
 Settings > Components shows what is found, the version, and Install/Update buttons.
 
-## Release key (one time)
+## Signing keys (two levels)
 
-```powershell
-scripts\release-key.ps1
-```
+The setup follows the pattern used by The Update Framework (TUF): an offline root key vouches
+for an online release key, so a leaked release key can be replaced without breaking installed
+copies.
 
-This writes the private key to `%USERPROFILE%\.myproject\release.key`, readable only by you.
-Back it up somewhere safe. The public key goes to `crates\myproject\update-key.pub`; commit that
-file. Builds with an empty `update-key.pub` refuse every update. Debug builds also accept the
-`MYPROJECT_UPDATE_KEY` environment variable, for tests.
+| Key | Private half | Public half | Used for |
+|---|---|---|---|
+| Root | `%USERPROFILE%\.myproject\root.key`. Move it **offline** and keep a backup. | `crates\myproject\update-key.pub`, built into the app | Certifying release keys only |
+| Release #N | `%USERPROFILE%\.myproject\release.key`, and the GitHub secret `RELEASE_KEY` | `release\release-key.pub` + `release\release-cert.json` (committed) | Signing every package |
+
+`scripts\release-key.ps1`:
+- **First run:** creates the root key and release key #1.
+- **Every later run:** rotates the release key. It makes key #N+1 and certifies it with the
+  root key, which must be present for this step. The old key is kept as `release-<N>.key`.
+  Commit the new `release\` files, then update the GitHub secret.
+
+`update.json` carries the certificate (`release_key: {serial, key, signature}`). The app:
+1. checks that the built-in root key signed the certificate (`"myProject release key\n<N>\n<key>"`);
+2. checks that the release key signed the package;
+3. records the highest key number it has seen in `<install>\trust.json`, and from then on
+   refuses lower numbers. This happens at every update check, not only on install, so
+   rotating also retires a leaked key on copies that are already up to date. Every version
+   in the install shares the file, so rolling back doesn't revive a retired key.
+
+A manifest without a certificate must be signed by the root key itself, which is useful in an
+emergency.
+
+**If the release key leaks:** run `release-key.ps1` (it needs the root key), commit, update the
+secret, and publish a release. Installed copies refuse the old key as soon as they check for
+updates.
+**If the root key leaks or is lost:** installed copies can't be moved to a new root key. Users
+must install a build with a new `update-key.pub`. Guard the root key accordingly.
+
+Builds with an empty `update-key.pub` refuse every update. Debug builds also accept the
+`MYPROJECT_UPDATE_KEY` environment variable as the root key, for tests.
 
 ## Building a release
 
@@ -49,8 +75,9 @@ Output in `dist\`:
 - `myProject-<v>-setup.exe`: the installer.
 - `myproject-<v>.zip`: the update package. Its root contains `myproject.exe` and
   `myproject-helper.exe`.
-- `update.json`: `{version, notes, url, sha256, signature}`. The signature is Ed25519 over
-  `"myProject update\n<version>\n<sha256>"`.
+- `update.json`: `{version, notes, url, sha256, signature, release_key}`. The signature is
+  Ed25519 over `"myProject update\n<version>\n<sha256>"`, made with the release key.
+  `release_key` is copied from `release\release-cert.json`.
 
 Release notes: `scripts\package.ps1 -Notes notes.txt`.
 
@@ -64,11 +91,10 @@ source is that repository and nobody needs to set it in Settings.
 
 One-time setup:
 1. Push the project to GitHub.
-2. Add the private key as a repository secret, from the PC that has the key:
+2. Add the **release** private key (never the root key) as a repository secret, from the PC that has it:
    `Get-Content $env:USERPROFILE\.myproject\release.key -Raw | gh secret set RELEASE_KEY`
    (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
-   file's contents as the value). After that, no other PC needs a copy of the key. Keep one
-   offline backup anyway.
+   file's contents as the value). After that, no other PC needs a copy of the release key.
 
 Each release:
 1. Bump `version` in `crates/myproject/Cargo.toml` and commit.

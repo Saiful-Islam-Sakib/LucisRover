@@ -476,6 +476,13 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
   built in as the default update source). Test the UAC flows (Run as admin, WinFsp/WSL installs)
   and the installer's winget checkboxes. Untested: Inno's `skipifdoesntexist` on the
   WindowsApps `winget.exe` alias, and the workflow itself (it needs a GitHub remote).
+- Two-level signing keys (user's choice, TUF-style): the embedded `update-key.pub` is the
+  **root** key, kept at `%USERPROFILE%\.myproject\root.key` and meant to live offline. It
+  certifies numbered **release** keys (`release\release-cert.json`, committed). `update.json`
+  carries the certificate. Installs record the highest key number seen in `trust.json` and
+  refuse older numbers. `scripts\release-key.ps1` rotates the key; `myproject-release
+  certify`; `sign --cert`. Release key #1 has been created. Tests in `update.rs`
+  (`release_key_rotation`).
 
 ## Milestone 1 — Browsing foundation (done)
 

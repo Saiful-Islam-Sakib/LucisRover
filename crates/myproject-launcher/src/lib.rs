@@ -140,6 +140,14 @@ pub fn update_message(version: &str, sha256: &str) -> String {
     )
 }
 
+/// The text the root key signs to certify release key number `serial` (its public key, hex).
+pub fn release_key_message(serial: u32, key: &str) -> String {
+    format!(
+        "myProject release key\n{serial}\n{}",
+        key.trim().to_ascii_lowercase()
+    )
+}
+
 /// Compares dotted versions numerically ("0.10.0" > "0.9.2"); a pre-release suffix sorts
 /// before the release ("1.0.0-beta" < "1.0.0").
 pub fn cmp_versions(a: &str, b: &str) -> Ordering {

@@ -58,6 +58,9 @@ Remove-Item $pkg -EA SilentlyContinue
 Compress-Archive "$stage\app\*" $pkg
 $signArgs = @('sign', $KeyFile, $version, $pkg, (Join-Path $dist 'update.json'))
 if ($Notes) { $signArgs += (Resolve-Path $Notes).Path }
+$cert = Join-Path $root 'release\release-cert.json'
+if (Test-Path $cert) { $signArgs += @('--cert', $cert) }
+else { Write-Warning 'release\release-cert.json not found: signing with the key directly (it must be the root key).' }
 & target\release\myproject-release.exe @signArgs
 if ($LASTEXITCODE) { throw 'signing failed' }
 
