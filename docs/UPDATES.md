@@ -56,6 +56,28 @@ Release notes: `scripts\package.ps1 -Notes notes.txt`.
 
 ## Publishing
 
+### Automatic (GitHub Actions)
+
+`.github/workflows/release.yml` builds, signs and publishes a GitHub release when a version tag
+is pushed. It also sets `MYPROJECT_UPDATE_REPO` to the repository, so the app's default update
+source is that repository and nobody needs to set it in Settings.
+
+One-time setup:
+1. Push the project to GitHub.
+2. Add the private key as a repository secret, from the PC that has the key:
+   `Get-Content $env:USERPROFILE\.myproject\release.key -Raw | gh secret set RELEASE_KEY`
+   (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
+   file's contents as the value). After that, no other PC needs a copy of the key. Keep one
+   offline backup anyway.
+
+Each release:
+1. Bump `version` in `crates/myproject/Cargo.toml` and commit.
+2. Optional: write release notes in `docs/release-notes/v<version>.md`. They are used for both
+   the release page and the in-app update notes. Without the file, GitHub generates the notes.
+3. `git tag v<version>; git push origin v<version>`. The tag must match the Cargo version.
+
+### Manual
+
 Settings > Updates > Source:
 - **GitHub Releases** (default): attach `update.json` and the zip to the latest release of
   `owner/repo`. Set the repo in Settings, or at build time with `MYPROJECT_UPDATE_REPO`.

@@ -1,0 +1,79 @@
+# Builds, signs and publishes a release when a version tag is pushed:
+#   git tag v0.1.1 && git push origin v0.1.1
+# The tag must match `version` in crates/myproject/Cargo.toml.
+# Needs the repository secret RELEASE_KEY (contents of release.key). See docs/UPDATES.md.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # Built-in default update source: this repository's GitHub releases.
+      MYPROJECT_UPDATE_REPO: ${{ github.repository }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path crates\myproject\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $version" }
+          if (-not (Get-Content crates\myproject\update-key.pub -Raw).Trim()) { throw 'crates/myproject/update-key.pub is empty' }
+
+      - name: MinGW binutils (dlltool, as)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-binutils
+
+      - name: Rust (GNU toolchain)
+        shell: pwsh
+        run: |
+          "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build, sign and package
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          if (-not $env:RELEASE_KEY) { throw 'Repository secret RELEASE_KEY is not set' }
+          $key = Join-Path $env:RUNNER_TEMP 'release.key'
+          [IO.File]::WriteAllText($key, $env:RELEASE_KEY.Trim())
+          try {
+            $notes = "docs\release-notes\$env:GITHUB_REF_NAME.md"
+            if (Test-Path $notes) { scripts\package.ps1 -KeyFile $key -Notes $notes }
+            else { scripts\package.ps1 -KeyFile $key }
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Publish GitHub release
+        shell: pwsh
+        run: |
+          $notes = "docs\release-notes\$env:GITHUB_REF_NAME.md"
+          $files = Get-ChildItem dist -File | Where-Object Name -match '\.(exe|zip|json)$' | ForEach-Object FullName
+          if (Test-Path $notes) { gh release create $env:GITHUB_REF_NAME @files --title $env:GITHUB_REF_NAME --notes-file $notes }
+          else { gh release create $env:GITHUB_REF_NAME @files --title $env:GITHUB_REF_NAME --generate-notes }
+          if ($LASTEXITCODE) { throw 'gh release create failed' }

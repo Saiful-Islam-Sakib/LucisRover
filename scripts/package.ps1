@@ -39,7 +39,8 @@ $rclone = Join-Path $cache 'rclone.exe'
 if (-not (Test-Path $rclone)) {
     Write-Host 'Downloading rclone...'
     $zip = Join-Path $cache 'rclone.zip'
-    $rel = curl.exe -fsSL https://api.github.com/repos/rclone/rclone/releases/latest | ConvertFrom-Json
+    $auth = if ($env:GITHUB_TOKEN) { @('-H', "Authorization: Bearer $env:GITHUB_TOKEN") } else { @() }
+    $rel = curl.exe -fsSL @auth https://api.github.com/repos/rclone/rclone/releases/latest | ConvertFrom-Json
     $url = ($rel.assets | Where-Object name -like '*-windows-amd64.zip' | Select-Object -First 1).browser_download_url
     if (-not $url) { throw 'rclone release not found' }
     curl.exe -fsSL -o $zip $url

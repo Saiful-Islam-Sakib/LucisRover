@@ -470,9 +470,12 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
   releases because downloads.rclone.org fails TLS on this network), `scripts/release-key.ps1`.
   Verified: package built, silent install, launcher started the app, silent uninstall
   removed everything.
-- **User to do:** run `scripts\release-key.ps1` and commit `update-key.pub`; set the GitHub
-  repo; test the UAC flows (Run as admin, WinFsp/WSL installs) and the installer's winget
-  checkboxes. Untested: Inno's `skipifdoesntexist` on the WindowsApps `winget.exe` alias.
+- **User to do:** commit `update-key.pub` (done: `0a04adf`, key at `%USERPROFILE%\.myproject\release.key`).
+  Push to GitHub, add secret `RELEASE_KEY`, then tag `v<version>` and
+  `.github/workflows/release.yml` builds, signs and publishes the release (the repo name is
+  built in as the default update source). Test the UAC flows (Run as admin, WinFsp/WSL installs)
+  and the installer's winget checkboxes. Untested: Inno's `skipifdoesntexist` on the
+  WindowsApps `winget.exe` alias, and the workflow itself (it needs a GitHub remote).
 
 ## Milestone 1 — Browsing foundation (done)
 
