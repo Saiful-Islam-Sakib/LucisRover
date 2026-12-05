@@ -1,10 +1,19 @@
-# Builds, signs and publishes a release when a version tag is pushed:
-#   git tag v0.1.1 && git push origin v0.1.1
-# The tag must match `version` in crates/myproject/Cargo.toml.
-# Needs the repository secret RELEASE_KEY (contents of release.key). See docs/UPDATES.md.
+# Builds, signs and publishes a release. Two ways to start it:
+#   - One click: Actions > Release > Run workflow, pick patch / minor / major. The version in
+#     crates/myproject/Cargo.toml is bumped, and after checks + build succeed the bump is
+#     committed, tagged and published.
+#   - Tag push: git tag v0.1.1; git push origin v0.1.1 (the tag must match the Cargo version).
+# Needs the repository secret RELEASE_KEY (the release key, never the root key). See docs/UPDATES.md.
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
   push:
     tags: ['v*']
 
@@ -12,42 +21,75 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: checks
     runs-on: windows-latest
     env:
       # Built-in default update source: this repository's GitHub releases.
       MYPROJECT_UPDATE_REPO: ${{ github.repository }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check tag matches Cargo version
-        shell: pwsh
-        run: |
-          $version = (Select-String -Path crates\myproject\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $version" }
-          if (-not (Get-Content crates\myproject\update-key.pub -Raw).Trim()) { throw 'crates/myproject/update-key.pub is empty' }
-
-      - name: MinGW binutils (dlltool, as)
-        id: msys2
-        uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
-          update: false
-          install: mingw-w64-ucrt-x86_64-binutils
+          fetch-depth: 0
 
-      - name: Rust (GNU toolchain)
+      - name: Version
+        id: version
         shell: pwsh
         run: |
-          "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
-          rustup default stable-x86_64-pc-windows-gnu
+          if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_type }}' -ne 'tag') { throw 'Releases are made from tags or the Run workflow button.' }
+          $toml = 'crates\myproject\Cargo.toml'
+          $text = Get-Content $toml -Raw
+          $m = [regex]::Match($text, '(?m)^version = "(\d+)\.(\d+)\.(\d+)[^"]*"')
+          if (-not $m.Success) { throw "No version in $toml" }
+          $cur = "$($m.Groups[1]).$($m.Groups[2]).$($m.Groups[3])"
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            $a, $b, $c = 1..3 | ForEach-Object { [int]$m.Groups[$_].Value }
+            switch ('${{ inputs.bump }}') {
+              'major' { $a++; $b = 0; $c = 0 }
+              'minor' { $b++; $c = 0 }
+              default { $c++ }
+            }
+            $v = "$a.$b.$c"
+            $text = $text.Substring(0, $m.Index) + "version = `"$v`"" + $text.Substring($m.Index + $m.Length)
+            [IO.File]::WriteAllText((Resolve-Path $toml), $text)
+            if (git tag -l "v$v") { throw "Tag v$v already exists" }
+          } else {
+            $v = (Select-String -Path $toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+            if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $v" }
+          }
+          if (-not (Get-Content crates\myproject\update-key.pub -Raw).Trim()) { throw 'crates/myproject/update-key.pub is empty' }
+          "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          Write-Host "Releasing $cur -> $v"
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Release notes
+        shell: pwsh
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          $file = "docs\release-notes\v$v.md"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          if (Test-Path $file) {
+            Copy-Item $file dist\notes.md
+          } else {
+            # Commit subjects since the previous release, without merges and version bumps.
+            $prev = git tag -l 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$v" } | Select-Object -First 1
+            $range = if ($prev) { "$prev..HEAD" } else { 'HEAD' }
+            $lines = git log $range --no-merges --pretty=format:'- %s' |
+              Where-Object { $_ -notmatch '^- Release v\d' } | Select-Object -First 40
+            if (-not $lines) { $lines = @('- Maintenance release.') }
+            [IO.File]::WriteAllLines("$PWD\dist\notes.md", [string[]]$lines)
+          }
+          Get-Content dist\notes.md
+
+      - uses: ./.github/actions/setup
 
       - name: Inno Setup
         shell: pwsh
@@ -62,18 +104,29 @@ jobs:
           $key = Join-Path $env:RUNNER_TEMP 'release.key'
           [IO.File]::WriteAllText($key, $env:RELEASE_KEY.Trim())
           try {
-            $notes = "docs\release-notes\$env:GITHUB_REF_NAME.md"
-            if (Test-Path $notes) { scripts\package.ps1 -KeyFile $key -Notes $notes }
-            else { scripts\package.ps1 -KeyFile $key }
+            Move-Item dist\notes.md "$env:RUNNER_TEMP\notes.md"
+            scripts\package.ps1 -KeyFile $key -Notes "$env:RUNNER_TEMP\notes.md"
           } finally {
             Remove-Item $key -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Commit and tag the version bump
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add crates\myproject\Cargo.toml Cargo.lock
+          git commit -m "Release v$v"
+          git tag "v$v"
+          git push origin "HEAD:${{ github.ref_name }}" "v$v"
+          if ($LASTEXITCODE) { throw 'git push failed (is the branch protected?)' }
+
       - name: Publish GitHub release
         shell: pwsh
         run: |
-          $notes = "docs\release-notes\$env:GITHUB_REF_NAME.md"
+          $v = 'v${{ steps.version.outputs.version }}'
           $files = Get-ChildItem dist -File | Where-Object Name -match '\.(exe|zip|json)$' | ForEach-Object FullName
-          if (Test-Path $notes) { gh release create $env:GITHUB_REF_NAME @files --title $env:GITHUB_REF_NAME --notes-file $notes }
-          else { gh release create $env:GITHUB_REF_NAME @files --title $env:GITHUB_REF_NAME --generate-notes }
+          gh release create $v @files --title $v --notes-file "$env:RUNNER_TEMP\notes.md"
           if ($LASTEXITCODE) { throw 'gh release create failed' }

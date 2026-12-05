@@ -1,8 +1,10 @@
-# Creates update signing keys (two levels, see docs\UPDATES.md).
+﻿# Creates update signing keys (two levels, see docs\UPDATES.md).
 #
 # First run: creates the ROOT key (its public half goes to crates\myproject\update-key.pub and
 # is built into the app), then release key #1. Every later run ROTATES the release key: a new
 # key #N+1, certified by the root key. Installed copies that see #N+1 refuse older keys.
+# Afterwards it commits, updates the GitHub secret RELEASE_KEY, pushes, and offers to publish
+# a release (needs the GitHub CLI signed in; otherwise it prints the remaining steps).
 #
 #   %USERPROFILE%\.myproject\root.key      root private key: keep OFFLINE and backed up; only
 #                                          needed to rotate the release key
@@ -11,7 +13,9 @@
 #   release\release-key.pub, release\release-cert.json   public, committed
 param(
     [string]$RootKey = (Join-Path $env:USERPROFILE '.myproject\root.key'),
-    [string]$ReleaseKey = (Join-Path $env:USERPROFILE '.myproject\release.key')
+    [string]$ReleaseKey = (Join-Path $env:USERPROFILE '.myproject\release.key'),
+    # Don't offer to publish a release after rotating.
+    [switch]$NoPublish
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -51,8 +55,39 @@ Protect $ReleaseKey
 & $tool certify $RootKey $relPub $serial $cert
 if ($LASTEXITCODE) { throw 'certify failed' }
 
+# Finish the job: commit the public files, update the CI secret, push, offer to publish.
+Set-Location $root
+git add release\release-cert.json release\release-key.pub crates\myproject\update-key.pub
+git commit -q -m "Release key #$serial" -m 'Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>'
+if ($LASTEXITCODE) { throw 'git commit failed' }
+Write-Host "Committed release key #$serial."
+
+$ErrorActionPreference = 'Continue'  # native stderr must not abort these probes
+$remote = git remote | Select-Object -First 1
+$gh = Get-Command gh -ErrorAction SilentlyContinue
+$ghOk = $false
+if ($gh -and $remote) { gh auth status *> $null; $ghOk = $LASTEXITCODE -eq 0 }
+$ErrorActionPreference = 'Stop'
+if (-not $ghOk) {
+    Write-Host ''
+    Write-Host 'GitHub CLI not signed in or no git remote; finish these by hand:'
+    Write-Host "  Get-Content '$ReleaseKey' -Raw | gh secret set RELEASE_KEY"
+    Write-Host '  git push'
+} else {
+    Get-Content $ReleaseKey -Raw | gh secret set RELEASE_KEY
+    if ($LASTEXITCODE) { throw 'Updating the RELEASE_KEY secret failed' }
+    Write-Host 'Updated the GitHub secret RELEASE_KEY.'
+    git push -q $remote HEAD
+    if ($LASTEXITCODE) { throw 'git push failed' }
+    $branch = git branch --show-current
+    if ($serial -gt 1 -and -not $NoPublish) {
+        $answer = Read-Host "Publish a patch release now, so installed copies stop trusting key #$($serial - 1)? [Y/n]"
+        if ($answer -notmatch '^[nN]') {
+            gh workflow run release.yml --ref $branch -f bump=patch
+            if ($LASTEXITCODE) { throw 'Starting the release workflow failed' }
+            Write-Host 'Release started: gh run watch'
+        }
+    }
+}
 Write-Host ''
-Write-Host "Release key #$serial is ready. Next:"
-Write-Host '  1. Commit release\release-cert.json, release\release-key.pub (and update-key.pub on the first run).'
-Write-Host "  2. Update the GitHub secret: Get-Content '$ReleaseKey' -Raw | gh secret set RELEASE_KEY"
-Write-Host "  3. Move $RootKey to offline storage (keep a backup); it's only needed for the next rotation."
+Write-Host "Move $RootKey to offline storage (keep a backup); it's only needed for the next rotation."

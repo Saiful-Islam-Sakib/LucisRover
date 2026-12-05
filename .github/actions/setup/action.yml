@@ -1,0 +1,21 @@
+name: Set up build tools
+description: Rust GNU toolchain, MinGW binutils (dlltool, as) and the cargo cache (see docs/BUILDING.md).
+runs:
+  using: composite
+  steps:
+    - name: MinGW binutils
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-binutils
+
+    - name: Rust (GNU toolchain)
+      shell: pwsh
+      run: |
+        "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
+        rustup default stable-x86_64-pc-windows-gnu
+
+    - uses: Swatinem/rust-cache@v2
