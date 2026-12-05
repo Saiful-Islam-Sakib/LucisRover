@@ -73,6 +73,7 @@ pub enum Cmd {
     MapNetworkDrive,
     DisconnectNetworkDrive,
     AddNetworkLocation,
+    AddCloudConnection,
 }
 
 pub struct CmdInfo {
@@ -367,6 +368,7 @@ pub const COMMANDS: &[CmdInfo] = &[
         true,
     ),
     c(Cmd::AddNetworkLocation, "Add network location…", &[], true),
+    c(Cmd::AddCloudConnection, "Add cloud connection…", &[], true),
 ];
 
 pub fn info(cmd: Cmd) -> &'static CmdInfo {

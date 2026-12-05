@@ -7,6 +7,8 @@ mod bookmark_ui;
 mod bookmarks;
 mod boxsearch;
 mod chrome;
+mod cloud;
+mod cloud_ui;
 mod columns;
 mod commands;
 mod compare_ui;

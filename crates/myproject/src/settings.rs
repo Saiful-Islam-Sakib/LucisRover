@@ -346,6 +346,8 @@ pub struct Settings {
     pub side_quick: bool,
     pub side_recent: bool,
     pub side_tags: bool,
+    /// Sidebar CLOUD section.
+    pub side_cloud: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
     pub windows_search: bool,
@@ -421,6 +423,7 @@ impl Default for Settings {
             side_quick: true,
             side_recent: true,
             side_tags: true,
+            side_cloud: true,
             side_workspaces: true,
             side_linux: true,
             windows_search: true,

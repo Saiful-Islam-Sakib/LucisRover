@@ -85,6 +85,7 @@ pub mod glyph {
     pub const COMPARE: char = '\u{E8AB}';
     pub const SYNC: char = '\u{E895}';
     pub const SWAP: char = '\u{E8AB}';
+    pub const CLOUD: char = '\u{E753}';
 }
 
 const fn hex(v: u32) -> Color32 {
@@ -781,6 +782,8 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("disconnect") => glyph::DISCONNECT,
         _ if starts("sign in") || starts("connect") => glyph::SIGN_IN,
         _ if starts("add network") || starts("save as network") => glyph::NETWORK,
+        _ if starts("add cloud") => glyph::CLOUD,
+        _ if l == "cancel" => glyph::CLOSE,
         _ if starts("save search") || starts("search") => glyph::SEARCH,
         _ if starts("storage") => glyph::STORAGE,
         _ if starts("settings") => glyph::SETTINGS,

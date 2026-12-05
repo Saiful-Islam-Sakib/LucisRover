@@ -929,6 +929,32 @@ pub(crate) fn field(
     icon: Option<char>,
     width: f32,
 ) -> Response {
+    field_impl(ui, t, key, text, hint, icon, width, false)
+}
+
+/// [ield] with the text masked, for passwords.
+pub(crate) fn secret_field(
+    ui: &mut Ui,
+    t: &Theme,
+    key: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    field_impl(ui, t, key, text, hint, None, width, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn field_impl(
+    ui: &mut Ui,
+    t: &Theme,
+    key: &str,
+    text: &mut String,
+    hint: &str,
+    icon: Option<char>,
+    width: f32,
+    password: bool,
+) -> Response {
     let id = ui.make_persistent_id(("search-field", key));
     let focused = ui.memory(|m| m.has_focus(id));
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
@@ -963,6 +989,7 @@ pub(crate) fn field(
             ui.add(
                 TextEdit::singleline(text)
                     .id(id)
+                    .password(password)
                     .frame(egui::Frame::NONE)
                     .hint_text(RichText::new(hint).color(t.faint))
                     .align(egui::Align2::LEFT_CENTER)
@@ -1056,7 +1083,7 @@ fn toggle_chip(ui: &mut Ui, t: &Theme, symbol: &str, label: &str, on: &mut bool)
     }
 }
 
-fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) {
+pub(crate) fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(40.0, 20.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -1077,6 +1104,7 @@ fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) {
         if resp.hovered() { 6.0 } else { 5.0 },
         knob,
     );
+    resp
 }
 
 pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {

@@ -864,6 +864,13 @@ fn appearance(ui: &mut Ui, s: &mut Settings, t: &Theme, backdrop_active: bool) {
     toggle(
         ui,
         t,
+        "Cloud",
+        "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive, Dropbox",
+        &mut s.side_cloud,
+    );
+    toggle(
+        ui,
+        t,
         "Workspaces",
         "Saved sets of tabs (shown once you save one)",
         &mut s.side_workspaces,

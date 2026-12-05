@@ -45,6 +45,7 @@ enum PlaceAction {
     Toggle(String, PathBuf),
     Tag(crate::tags_ui::TagSide),
     Workspace(crate::workspaces::WsAction),
+    Cloud(crate::cloud_ui::CloudAction),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -468,6 +469,13 @@ impl App {
                     action = Some(PlaceAction::Tag(a));
                 }
 
+                if self.settings.side_cloud
+                    && theme::side_heading(ui, "CLOUD")
+                    && let Some(a) = self.cloud_section(ui, current.as_ref())
+                {
+                    action = Some(PlaceAction::Cloud(a));
+                }
+
                 if theme::side_heading(ui, "LOCATIONS") {
                     // This PC › drives › folders
                     let pc = myproject_core::path::this_pc();
@@ -735,6 +743,7 @@ impl App {
         match action {
             Some(PlaceAction::Tag(a)) => self.apply_tag_side(a),
             Some(PlaceAction::Workspace(a)) => self.ws_action(a),
+            Some(PlaceAction::Cloud(a)) => self.cloud_action(a),
             Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),

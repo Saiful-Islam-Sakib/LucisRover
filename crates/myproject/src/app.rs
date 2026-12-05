@@ -168,6 +168,7 @@ pub struct App {
     pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
+    pub(crate) cloud: crate::cloud_ui::CloudState,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) visits: Vec<session::Visit>,
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
@@ -286,6 +287,7 @@ impl App {
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
             network: Default::default(),
+            cloud: crate::cloud_ui::CloudState::new(&ctx),
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),
             drag: None,
@@ -370,6 +372,7 @@ impl App {
             }
         }
         app.load_places();
+        app.cloud_start();
         app.load_storage();
         app
     }
@@ -817,6 +820,7 @@ impl App {
             Cmd::OpenStorage => self.open_storage(),
             Cmd::GoNetwork => self.navigate(s, myproject_core::path::network()),
             Cmd::MapNetworkDrive => self.open_map_dialog(None),
+            Cmd::AddCloudConnection => self.open_cloud_dialog(None),
             Cmd::DisconnectNetworkDrive => self.network.disconnect_open = true,
             Cmd::AddNetworkLocation => self.open_place_dialog(None),
             Cmd::Search => self.open_search(),
@@ -1637,8 +1641,10 @@ impl eframe::App for App {
         self.watch_devices(&ctx);
         self.pump_queue();
         self.compare_tick();
+        self.cloud_tick();
         if self.ops.modal_open()
             || self.network.modal_open()
+            || self.cloud.modal_open()
             || self.batch.is_some()
             || self.dups.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
@@ -1668,6 +1674,7 @@ impl eframe::App for App {
         self.settings_window(&ctx);
         self.storage_window(&ctx);
         self.network_dialogs(&ctx);
+        self.cloud_dialogs(&ctx);
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
         self.compare_window(&ctx);
@@ -1704,5 +1711,6 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(true);
+        self.cloud.svc.shutdown();
     }
 }

@@ -192,6 +192,7 @@ impl App {
                     ("Storage and drives…", Cmd::OpenStorage),
                     ("Map network drive…", Cmd::MapNetworkDrive),
                     ("Disconnect network drive…", Cmd::DisconnectNetworkDrive),
+                    ("Add cloud connection…", Cmd::AddCloudConnection),
                 ] {
                     if ui.button(theme::mi(label)).clicked() {
                         act = Some(Act::Cmd(cmd));
