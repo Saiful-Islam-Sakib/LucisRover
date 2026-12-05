@@ -449,6 +449,31 @@ Shortcut **Ctrl+Alt+1..9** (user's choice — Ctrl+1..9 already switches tabs). 
 - `app.rs`: `handle_keys` checks Ctrl+Alt+digit before Ctrl+digit (egui matches Ctrl loosely).
 - Not done: renaming a group in the UI (change a bookmark's folder in the popup instead).
 
+## Installer, updates, rollback, admin, Settings window (done; awaiting user review)
+
+Reference: `docs/UPDATES.md`. User choices: Inno Setup; rclone bundled, with WinFsp,
+Everything, Git and WSL as installer checkboxes plus an in-app Components page; update source
+is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; keep 3 versions;
+"check at startup and tell me".
+- `738ee6a` Settings window: search box (filters rows on every page; "No settings match"),
+  draggable and resizable.
+- `7832067` Run as administrator (`Cmd::RunAsAdmin`, pane `…` menu and palette; UAC
+  relaunch at the same folder; title gets "(Administrator)").
+- `a249df5` Settings > Components: detect, install and update the tools via winget/wsl.
+- `7e4edf5` Launcher crate: versioned `app\<v>` layout, `versions.json`, falls back to the
+  newest good version when one fails to start.
+- `8fd5748` Updater (`update.rs`): check/download/verify (SHA-256 + Ed25519)/extract, config
+  backup, rollback list with "Restart and switch", pruning; `myproject-release` crate
+  (keygen/sign); Settings > Updates page. Verified end to end with a test key and a folder
+  source.
+- `b3b5ab7` `installer/myproject.iss`, `scripts/package.ps1` (rclone is fetched from GitHub
+  releases because downloads.rclone.org fails TLS on this network), `scripts/release-key.ps1`.
+  Verified: package built, silent install, launcher started the app, silent uninstall
+  removed everything.
+- **User to do:** run `scripts\release-key.ps1` and commit `update-key.pub`; set the GitHub
+  repo; test the UAC flows (Run as admin, WinFsp/WSL installs) and the installer's winget
+  checkboxes. Untested: Inno's `skipifdoesntexist` on the WindowsApps `winget.exe` alias.
+
 ## Milestone 1 — Browsing foundation (done)
 
 **Core (`crates/myproject-core`, no dependencies, unit tests in each module):**
