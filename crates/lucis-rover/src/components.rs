@@ -236,13 +236,7 @@ impl Components {
 /// The `tools` folder shipped with the app: next to the exe, or two levels up when the exe
 /// runs from a versioned `app\<version>` folder.
 pub fn bundled_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    [Some(dir), dir.parent().and_then(Path::parent)]
-        .into_iter()
-        .flatten()
-        .map(|d| d.join("tools"))
-        .find(|d| d.is_dir())
+    crate::platform::dirs::AppDirs::bundled_tools()
 }
 
 pub fn bundled(name: &str) -> Option<PathBuf> {

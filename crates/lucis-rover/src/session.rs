@@ -3,12 +3,11 @@
 //! Stored as JSON in `%APPDATA%\LucisRover\session.json`, or next to the executable when a
 //! `portable.txt` file sits beside it (portable mode).
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::platform::dirs::AppDirs;
 
 pub const MAX_RECENT: usize = 30;
 
@@ -57,34 +56,18 @@ impl Session {
     /// The settings folder: `LUCIS_ROVER_CONFIG_DIR` if set (tests), beside the exe in portable
     /// mode, otherwise `%APPDATA%\LucisRover`.
     pub fn dir() -> Option<PathBuf> {
-        if let Some(d) = std::env::var_os("LUCIS_ROVER_CONFIG_DIR") {
-            return Some(d.into());
-        }
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf));
-        if let Some(d) = exe_dir.filter(|d| d.join("portable.txt").is_file()) {
-            return Some(d);
-        }
-        dirs::config_dir().map(|d| d.join("LucisRover"))
+        AppDirs::discover().config
     }
 
     /// Reads a file from the settings folder.
     pub fn read_config(name: &str) -> Option<String> {
-        Self::dir().and_then(|d| fs::read_to_string(d.join(name)).ok())
+        AppDirs::discover().read_config(name)
     }
 
     /// Writes a file in the settings folder atomically (temp file + rename), so a crash never
     /// leaves it half-written.
     pub fn write_config(name: &str, contents: &str) -> std::io::Result<()> {
-        let Some(dir) = Self::dir() else {
-            return Ok(());
-        };
-        fs::create_dir_all(&dir)?;
-        let file = dir.join(name);
-        let tmp = dir.join(format!("{name}.tmp"));
-        fs::write(&tmp, contents)?;
-        fs::rename(&tmp, &file)
+        AppDirs::discover().write_config(name, contents)
     }
 
     /// Loads the saved session; a missing or unreadable file gives the default session.

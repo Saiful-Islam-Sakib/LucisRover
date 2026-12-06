@@ -182,12 +182,9 @@ fn roots() -> Vec<PathBuf> {
 }
 
 fn cache_file() -> Option<PathBuf> {
-    let dir = if std::env::var_os("LUCIS_ROVER_CONFIG_DIR").is_some() {
-        crate::session::Session::dir()?
-    } else {
-        dirs::data_local_dir()?.join("LucisRover")
-    };
-    Some(dir.join("index.bin"))
+    crate::platform::dirs::AppDirs::discover()
+        .cache
+        .map(|dir| dir.join("index.bin"))
 }
 
 fn save(shared: &Shared) {

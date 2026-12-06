@@ -20,8 +20,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::dirs::AppDirs;
 use crate::platform::process::CREATE_NO_WINDOW;
-use crate::session::Session;
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -352,7 +352,8 @@ struct CloudFile {
 }
 
 pub fn load() -> Vec<Conn> {
-    Session::read_config(FILE)
+    AppDirs::discover()
+        .read_config(FILE)
         .and_then(|s| serde_json::from_str::<CloudFile>(&s).ok())
         .map(|f| f.conns)
         .unwrap_or_default()
@@ -363,7 +364,7 @@ pub fn save(conns: &[Conn]) -> std::io::Result<()> {
         version: 1,
         conns: conns.to_vec(),
     };
-    Session::write_config(
+    AppDirs::discover().write_config(
         FILE,
         &serde_json::to_string_pretty(&file).unwrap_or_default(),
     )
@@ -677,7 +678,9 @@ impl Rc {
     /// is encrypted.
     fn open() -> Result<Self, String> {
         let exe = find_rclone().ok_or("rclone isn't installed.")?;
-        let dir = Session::dir().ok_or("There's no settings folder.")?;
+        let dir = AppDirs::discover()
+            .data
+            .ok_or("There's no settings folder.")?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let conf = dir.join(CONF);
         let target = cred_target();
@@ -1002,7 +1005,8 @@ impl Cloud {
                 }
             })
             .collect();
-        let cache = Session::dir()
+        let cache = AppDirs::discover()
+            .data
             .map(|d| d.join("cloud-cache"))
             .unwrap_or_else(std::env::temp_dir);
         let mut cmd = rc.cmd();

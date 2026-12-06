@@ -31,6 +31,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   joins. Hidden plugin actions have a five-minute whole-action deadline and 8 MiB output cap
   (visible launches and long-lived cloud mounts retain their existing lifecycle).
   Four focused process regressions and all 106 runnable app tests pass; strict Clippy is clean.
+- R1.3 directory-policy extraction complete: `AppDirs` owns config/data/cache discovery, atomic
+  config-file access and bundled-tool layout; Session keeps forwarding compatibility methods.
+  Index/content and cloud use the shared policy. External programs' WinGet/Scoop/Everything
+  installation paths deliberately retain their OS-specific discovery (they are not app caches).
+  Existing locations remain unchanged in this commit; portable index placement is the next
+  separate fix. Directory-priority regressions and all 109 runnable app tests pass.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

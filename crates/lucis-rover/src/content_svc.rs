@@ -233,12 +233,9 @@ impl Drop for ContentService {
 }
 
 fn index_dir() -> Option<PathBuf> {
-    let dir = if std::env::var_os("LUCIS_ROVER_CONFIG_DIR").is_some() {
-        crate::session::Session::dir()?
-    } else {
-        dirs::data_local_dir()?.join("LucisRover")
-    };
-    Some(dir.join("content"))
+    crate::platform::dirs::AppDirs::discover()
+        .cache
+        .map(|dir| dir.join("content"))
 }
 
 const COMMIT_EVERY: Duration = Duration::from_secs(15);
