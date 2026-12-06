@@ -137,6 +137,14 @@ pub(crate) fn tree_row(
     let t = Theme::get(ui.ctx());
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), t.side_row), Sense::click());
+    crate::accessibility::set_node(
+        ui,
+        resp.id,
+        egui::accesskit::Role::TreeItem,
+        label,
+        Some(active),
+        (expand != Expand::Leaf).then_some(expand == Expand::Open),
+    );
     let levels = depth.min(MAX_INDENT_LEVELS);
     let indent = rect.left() + 2.0 + levels as f32 * INDENT;
     let chevron = Rect::from_center_size(
@@ -168,6 +176,21 @@ pub(crate) fn tree_row(
     let mut toggled = false;
     if expand != Expand::Leaf {
         let cr = ui.interact(chevron, resp.id.with("chevron"), Sense::click());
+        crate::accessibility::set_node(
+            ui,
+            cr.id,
+            egui::accesskit::Role::DisclosureTriangle,
+            format!(
+                "{} {label}",
+                if expand == Expand::Open {
+                    "Collapse"
+                } else {
+                    "Expand"
+                }
+            ),
+            None,
+            Some(expand == Expand::Open),
+        );
         let color = if cr.hovered() { t.text } else { t.faint };
         theme::paint_glyph(
             ui,

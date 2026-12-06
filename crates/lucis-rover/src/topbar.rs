@@ -65,7 +65,12 @@ impl App {
         let mut x = area.left();
         let tab_h = 36.0;
         let liquid = t.liquid.is_some();
-        let mut child = ui.new_child(UiBuilder::new().max_rect(area));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(area)
+                .accessibility_role(egui::accesskit::Role::TabList)
+                .accessibility_label("Tabs"),
+        );
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let ui = &mut child;
         let item_drag = self.drag.is_some() || self.external_drag.is_some();
@@ -87,6 +92,14 @@ impl App {
                 Sense::click_and_drag(),
             );
             let is_active = i == active;
+            crate::accessibility::set_node(
+                ui,
+                resp.id,
+                egui::accesskit::Role::Tab,
+                tab.title(),
+                Some(is_active),
+                None,
+            );
             let radius = CornerRadius {
                 nw: 7,
                 ne: 7,
@@ -156,6 +169,7 @@ impl App {
                         "Close tab ({})",
                         shortcut_text(ui.ctx(), Cmd::CloseTab)
                     ))
+                    .accessible_name(format!("Close {} tab", tab.title()))
                     .clicked();
             }
             if item_drag && let Some(p) = tab.path().filter(|p| crate::dragdrop::droppable(p)) {
@@ -233,7 +247,8 @@ impl App {
         plus.on_hover_text(format!(
             "New tab ({}). Drop a tab here to move it to the end",
             shortcut_text(ui.ctx(), Cmd::NewTab)
-        ));
+        ))
+        .accessible_name("New tab");
         if drop_on.is_some() {
             self.drop_hover = drop_on;
         }
@@ -306,7 +321,8 @@ impl App {
             let mut jump_back = None;
             let mut jump_fwd = None;
             let back = theme::icon_button(ui, glyph::BACK, h.can_go_back())
-                .on_hover_text("Back (Alt+Left). Right-click for history");
+                .on_hover_text("Back (Alt+Left). Right-click for history")
+                .accessible_name("Back");
             back.context_menu(|ui| {
                 for (i, p) in h.back_entries().enumerate().take(20) {
                     if ui.button(display_path(p)).clicked() {
@@ -315,7 +331,8 @@ impl App {
                 }
             });
             let fwd = theme::icon_button(ui, glyph::FORWARD, h.can_go_forward())
-                .on_hover_text("Forward (Alt+Right). Right-click for history");
+                .on_hover_text("Forward (Alt+Right). Right-click for history")
+                .accessible_name("Forward");
             fwd.context_menu(|ui| {
                 for (i, p) in h.forward_entries().enumerate().take(20) {
                     if ui.button(display_path(p)).clicked() {
@@ -324,9 +341,11 @@ impl App {
                 }
             });
             let up = theme::icon_button(ui, glyph::UP, pane.can_go_up())
-                .on_hover_text("Up to parent folder (Alt+Up)");
-            let refresh =
-                theme::icon_button(ui, glyph::REFRESH, true).on_hover_text("Refresh (F5)");
+                .on_hover_text("Up to parent folder (Alt+Up)")
+                .accessible_name("Up to parent folder");
+            let refresh = theme::icon_button(ui, glyph::REFRESH, true)
+                .on_hover_text("Refresh (F5)")
+                .accessible_name("Refresh");
             slot.end_pill(ui, 38.0, 1.0);
             let pane = self.pane_mut(s);
             if back.clicked() {
@@ -351,15 +370,18 @@ impl App {
             self.filter_box(ui, s, search_w, &t);
             ui.add_space(8.0);
             let slot = theme::GlassSlot::begin(ui);
-            let content =
-                theme::icon_button(ui, glyph::SEARCH_CONTENT, true).on_hover_text(format!(
+            let content = theme::icon_button(ui, glyph::SEARCH_CONTENT, true)
+                .on_hover_text(format!(
                     "Search inside files ({})",
                     shortcut_text(ui.ctx(), Cmd::Search)
-                ));
-            let palette = theme::icon_button(ui, glyph::COMMANDS, true).on_hover_text(format!(
-                "Command palette: run any command by name ({})",
-                shortcut_text(ui.ctx(), Cmd::CommandPalette)
-            ));
+                ))
+                .accessible_name("Search inside files");
+            let palette = theme::icon_button(ui, glyph::COMMANDS, true)
+                .on_hover_text(format!(
+                    "Command palette: run any command by name ({})",
+                    shortcut_text(ui.ctx(), Cmd::CommandPalette)
+                ))
+                .accessible_name("Command palette");
             slot.end_pill(ui, 38.0, 1.0);
             if content.clicked() {
                 self.run(Cmd::Search);
@@ -443,6 +465,11 @@ impl App {
                 },
                 shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
             ))
+            .accessible_name(if fav {
+                "Edit this bookmark"
+            } else {
+                "Bookmark this location"
+            })
             .clicked();
 
         let crumbs = cur.as_deref().map(breadcrumbs).unwrap_or_default();
@@ -525,7 +552,9 @@ impl App {
             }
             let y = rect.center().y - g.size().y / 2.0;
             ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
-            let resp = resp.on_hover_text(display_path(&path));
+            let resp = resp
+                .on_hover_text(display_path(&path))
+                .accessible_name(format!("Open {}", display_path(&path)));
             if resp.middle_clicked() {
                 new_tab = Some(path);
             } else if resp.clicked() {

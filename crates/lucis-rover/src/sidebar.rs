@@ -334,7 +334,9 @@ impl App {
         let mut lui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(list)
-                .layout(Layout::top_down(Align::Min)),
+                .layout(Layout::top_down(Align::Min))
+                .accessibility_role(egui::accesskit::Role::Tree)
+                .accessibility_label("Navigation"),
         );
         ScrollArea::vertical()
             .auto_shrink([false, false])

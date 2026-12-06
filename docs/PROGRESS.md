@@ -335,7 +335,21 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 | 5. Linux partitions (WSL backend; read-write since item 15, Linux metadata/chmod/chown since item 4) | **Implemented**; hardware validation pending (no WSL distro or Linux disk here) |
 | 6. Search & preview | **Done** (index, content search, quick look with code/PDF/media, archives, tags, duplicates, treemap) |
 | 7. Formatting & repartitioning (gated) | **Implemented** (item 14); not yet tried on a real spare disk |
-| 8. Remote locations, custom actions, accessibility, packaging | **Mostly done**: Network page + cloud connections, plugin script actions (`{dir}`/selection tokens), installer + signed updates + rollback, High contrast palette, zoom, AccessKit enabled. Open: custom-drawn rows (file list, tabs, sidebar) set no accessible names (`widget_info`), and nothing was tested with Narrator |
+| 8. Remote locations, custom actions, accessibility, packaging | **Implemented**: Network page + cloud connections, plugin script actions (`{dir}`/selection tokens), installer + signed updates + rollback, High contrast palette, zoom, AccessKit semantics for custom controls. Windows UI Automation tree verified; Narrator-specific interaction remains untested. |
+
+### Milestone 8 accessibility polish
+
+- The file browser is exposed as a named list; each custom file/folder row is a focusable
+  list item with its name, type and selected state. Details-view columns expose column-header
+  roles.
+- Sidebar navigation is a named tree. Rows expose tree-item names, selection and expanded
+  state; custom chevrons expose labelled expand/collapse controls.
+- The tab strip is a named tab list; tabs expose their title and selected state, with named
+  Close-tab and New-tab controls. Breadcrumbs, bookmark star, and icon-only navigation/search
+  controls have accessible names.
+- Verified against the live Windows UI Automation tree: named Navigation/Tree/List/Tabs
+  containers and focusable file rows (including a folder and a file) were present. Narrator
+  itself was not interactively tested.
 
 ### Milestone 4 checkpoint
 

@@ -823,10 +823,15 @@ impl App {
             })
         });
 
-        let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_x_y_ranges(
-            full.left()..=full.right(),
-            body.y_range(),
-        )));
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(Rect::from_x_y_ranges(
+                    full.left()..=full.right(),
+                    body.y_range(),
+                ))
+                .accessibility_role(egui::accesskit::Role::List)
+                .accessibility_label("Files"),
+        );
         let mut scroll = ScrollArea::vertical()
             .id_salt(("list", tab_id))
             .auto_shrink(false);
@@ -919,6 +924,18 @@ impl App {
                                 Sense::click_and_drag(),
                             );
                             let selected = pane.is_selected(pos);
+                            crate::accessibility::set_node(
+                                ui,
+                                resp.id,
+                                egui::accesskit::Role::ListItem,
+                                format!(
+                                    "{} {}",
+                                    if e.is_dir { "Folder" } else { "File" },
+                                    e.display_name
+                                ),
+                                Some(selected),
+                                None,
+                            );
                             let hovered = resp.hovered();
                             let painter = ui.painter();
                             let rr = t.round(5.0, rect.height());
@@ -1445,6 +1462,14 @@ impl App {
         for (label, key, cx, w, right, ci) in columns {
             let r = Rect::from_x_y_ranges(cx..=cx + w, header.y_range());
             let resp = ui.interact(r, ui.scope_id().with(("hdr", label)), Sense::click());
+            crate::accessibility::set_node(
+                ui,
+                resp.id,
+                egui::accesskit::Role::ColumnHeader,
+                label,
+                None,
+                None,
+            );
             if resp.hovered() {
                 ui.painter()
                     .rect_filled(r.shrink2(Vec2::new(0.0, 4.0)), 4, t.hover);
