@@ -385,6 +385,9 @@ fn item_menu(
     if item(ui, "Compress to ZIP file", Some(Cmd::CompressZip)) {
         *menu = Some(Some(Cmd::CompressZip));
     }
+    if item(ui, "Compress to…", Some(Cmd::CompressAs)) {
+        *menu = Some(Some(Cmd::CompressAs));
+    }
     if item(ui, "Add to basket", Some(Cmd::AddToBasket)) {
         *menu = Some(Some(Cmd::AddToBasket));
     }

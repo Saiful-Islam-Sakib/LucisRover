@@ -409,6 +409,9 @@ pub struct Settings {
     pub folder_sizes: bool,
     /// Disk usage shows a sunburst instead of a treemap.
     pub disk_usage_sunburst: bool,
+    /// Last format and level picked in the Compress dialog.
+    pub pack_format: crate::zipjob::PackFormat,
+    pub pack_level: crate::zipjob::PackLevel,
 }
 
 impl Default for Settings {
@@ -492,6 +495,8 @@ impl Default for Settings {
             checksum_algos: vec!["SHA-256".to_owned()],
             folder_sizes: true,
             disk_usage_sunburst: false,
+            pack_format: Default::default(),
+            pack_level: Default::default(),
         }
     }
 }

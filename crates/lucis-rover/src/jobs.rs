@@ -78,6 +78,7 @@ pub(crate) enum What {
     Compress {
         sources: Vec<PathBuf>,
         dest: PathBuf,
+        pack: crate::zipjob::Pack,
     },
     Sync {
         left: PathBuf,
@@ -217,7 +218,7 @@ impl Job {
             What::BatchRename { count, folder, .. } => {
                 format!("Renaming {count} items in {}", folder_name(folder))
             }
-            What::Compress { sources, dest } => {
+            What::Compress { sources, dest, .. } => {
                 format!(
                     "Compressing {} to \"{}\"",
                     items(sources),
@@ -274,7 +275,7 @@ impl Job {
             What::BatchRename { count, folder, .. } => {
                 format!("Renamed {count} items in {}", folder_name(folder))
             }
-            What::Compress { sources, dest } => {
+            What::Compress { sources, dest, .. } => {
                 format!(
                     "Compressed {} to \"{}\"",
                     items(sources),
@@ -653,7 +654,11 @@ impl App {
             self.notify("Select the files or folders to compress.");
             return;
         };
-        self.spawn_zip(What::Compress { sources, dest });
+        self.spawn_zip(What::Compress {
+            sources,
+            dest,
+            pack: crate::zipjob::Pack::default(),
+        });
     }
 
     /// Unpacks each selected archive into a new folder named after it.
@@ -687,9 +692,11 @@ impl App {
                 ctx.request_repaint();
             };
             let report = match &what {
-                What::Compress { sources, dest } => {
-                    crate::zipjob::compress(sources, dest, &control, &mut send)
-                }
+                What::Compress {
+                    sources,
+                    dest,
+                    pack,
+                } => crate::zipjob::compress(sources, dest, pack, &control, &mut send),
                 What::Extract { archive, .. } => {
                     crate::zipjob::extract(archive, &control, &mut send)
                 }

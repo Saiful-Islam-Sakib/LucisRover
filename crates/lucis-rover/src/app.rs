@@ -174,6 +174,7 @@ pub struct App {
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
+    pub(crate) pack: Option<crate::pack_ui::PackDialog>,
     pub(crate) basket: Vec<PathBuf>,
     pub(crate) folder_sizes: crate::foldersize::FolderSizes,
     pub(crate) search_folders: crate::searchfolders::SearchFolders,
@@ -308,6 +309,7 @@ impl App {
             disk_usage: None,
             file_diff: None,
             checksums: None,
+            pack: None,
             basket: saved.basket.clone(),
             basket_rect: None,
             folder_sizes: Default::default(),
@@ -902,6 +904,7 @@ impl App {
                 }
             }
             Cmd::CompressZip => self.compress_selected(s),
+            Cmd::CompressAs => self.compress_as(s),
             Cmd::ExtractAll => self.extract_selected(s),
             Cmd::EjectCurrent => self.eject_current(),
             Cmd::MountImage => {
@@ -1811,6 +1814,7 @@ impl eframe::App for App {
             || self.dups.is_some()
             || self.file_diff.is_some()
             || self.checksums.is_some()
+            || self.pack.is_some()
             || self.search_folders.dialog.is_some()
             || self.props.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
@@ -1848,6 +1852,7 @@ impl eframe::App for App {
         self.compare_window(&ctx);
         self.file_diff_window(&ctx);
         self.checksums_window(&ctx);
+        self.pack_dialog(&ctx);
         self.search_folder_dialog(&ctx);
         self.props_window(&ctx);
         self.tag_editor_window(&ctx);

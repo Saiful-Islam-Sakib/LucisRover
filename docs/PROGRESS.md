@@ -14,6 +14,22 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 12 · Write 7z and tar archives (done)
+- `zipjob.rs`: `compress` takes a `Pack` (format, level, 7z password). Formats: ZIP, 7z (LZMA2,
+  optional AES-256 with encrypted file names), tar, tar.gz, tar.xz, tar.bz2 (`PackFormat`).
+  Levels Fast/Normal/Smallest map to 1/6/9. Source reads go through `Counted` (progress +
+  cancel; errors with `Other`, not `Interrupted`, which readers retry). A file that can't be
+  opened is skipped and reported; a failure mid-entry aborts (tar/7z can't skip a half-written
+  entry) and the partial archive is removed. tar uses GNU headers (long names), 0644/0755.
+- `pack_ui.rs`: "Compress to…" dialog (right-click, palette "Compress to… (7z, tar, …)"): name
+  (typing "x.tar.gz" picks that format), format combo, level, password + Show for 7z, clash and
+  invalid-name checks. Last format/level remembered (`settings.pack_format`/`pack_level`).
+  "Compress to ZIP file" still does the quick one-click ZIP.
+- zstd isn't offered for writing: the pure-Rust `ruzstd` encoder has no streaming mode.
+- Cargo: `sevenz-rust2` gains `compress`, `lzma-rust2` gains `encoder`.
+- Tests: every format round-trips through Extract (including an empty folder); encrypted 7z
+  can't be read without the password.
+
 ### 10 · Persistent, reorderable transfer queue (done)
 - `jobs.rs`: unfinished copy/move jobs (planning, review, queued, running) are written to
   `queue.json` (`SavedTransfer`: kind, sources, dest, policy, verify, interrupted) whenever the

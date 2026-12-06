@@ -1,5 +1,6 @@
-//! Compress to ZIP and Extract all (ZIP, 7z, tar.*), run as background jobs. Both report progress, honor
-//! pause/cancel, remove partial output when cancelled, and undo by recycling what they created.
+//! Compress to ZIP, 7z or tar (plain, gzip, xz, bzip2) and Extract all (ZIP, 7z, tar.*), run as
+//! background jobs. Both report progress, honor pause/cancel, remove partial output when
+//! cancelled, and undo by recycling what they created.
 
 use std::{
     fs::{self, File},
@@ -16,6 +17,7 @@ use lucis_rover_ops::{
     platform::{is_dir_link, remove_all},
     step::Step,
 };
+use serde::{Deserialize, Serialize};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const CHUNK: usize = 256 * 1024;
@@ -30,6 +32,12 @@ const STORED: &[&str] = &[
 
 /// Where "Compress to ZIP" puts the archive: next to the first item, named after it.
 pub(crate) fn zip_destination(sources: &[PathBuf]) -> Option<PathBuf> {
+    let (dir, stem) = pack_name(sources)?;
+    Some(free_path(&dir, &format!("{stem}.zip"), false))
+}
+
+/// The folder an archive of `sources` goes in and the name it gets (without extension).
+pub(crate) fn pack_name(sources: &[PathBuf]) -> Option<(PathBuf, String)> {
     let first = sources.first()?;
     let dir = first.parent()?;
     let stem = if first.is_dir() {
@@ -37,7 +45,7 @@ pub(crate) fn zip_destination(sources: &[PathBuf]) -> Option<PathBuf> {
     } else {
         first.file_stem()?.to_string_lossy().into_owned()
     };
-    Some(free_path(dir, &format!("{stem}.zip"), false))
+    Some((dir.to_path_buf(), stem))
 }
 
 /// `dir\name`, or "name (2)" etc. when that's taken.
@@ -211,10 +219,121 @@ fn gather(run: &mut Run, sources: &[PathBuf]) -> Vec<Item> {
     items
 }
 
-/// Packs `sources` (siblings) into a new ZIP at `dest`.
+/// Archive formats "Compress to…" can write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum PackFormat {
+    #[default]
+    Zip,
+    SevenZ,
+    Tar,
+    TarGz,
+    TarXz,
+    TarBz2,
+}
+
+impl PackFormat {
+    pub const ALL: [Self; 6] = [
+        Self::Zip,
+        Self::SevenZ,
+        Self::Tar,
+        Self::TarGz,
+        Self::TarXz,
+        Self::TarBz2,
+    ];
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Zip => ".zip",
+            Self::SevenZ => ".7z",
+            Self::Tar => ".tar",
+            Self::TarGz => ".tar.gz",
+            Self::TarXz => ".tar.xz",
+            Self::TarBz2 => ".tar.bz2",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Zip => "ZIP — opens everywhere",
+            Self::SevenZ => "7z — smallest, can be encrypted",
+            Self::Tar => "tar — no compression",
+            Self::TarGz => "tar.gz — Linux standard",
+            Self::TarXz => "tar.xz — small, slower",
+            Self::TarBz2 => "tar.bz2",
+        }
+    }
+
+    /// The format whose extension `name` ends with.
+    pub fn of_name(name: &str) -> Option<Self> {
+        let lower = name.to_ascii_lowercase();
+        // Longest first, so "x.tar.gz" isn't taken for plain tar.
+        let mut all = Self::ALL;
+        all.sort_by_key(|f| std::cmp::Reverse(f.ext().len()));
+        all.into_iter().find(|f| lower.ends_with(f.ext()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) enum PackLevel {
+    Fast,
+    #[default]
+    Normal,
+    Best,
+}
+
+impl PackLevel {
+    /// The 0–9 level most compressors understand.
+    fn number(self) -> u32 {
+        match self {
+            Self::Fast => 1,
+            Self::Normal => 6,
+            Self::Best => 9,
+        }
+    }
+}
+
+/// How to compress: format, level and (7z only) a password.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Pack {
+    pub format: PackFormat,
+    pub level: PackLevel,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Pack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pack")
+            .field("format", &self.format)
+            .field("level", &self.level)
+            .field("encrypted", &!self.password.is_empty())
+            .finish()
+    }
+}
+
+/// Reads a source file for an archive writer, counting progress and stopping on cancel.
+struct Counted<'r, 'a> {
+    file: File,
+    run: &'r mut Run<'a>,
+}
+
+impl Read for Counted<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.run.control.checkpoint() {
+            // Not `Interrupted`: readers retry that one.
+            return Err(io::Error::other("cancelled"));
+        }
+        let n = self.file.read(buf)?;
+        self.run.progress.bytes_done += n as u64;
+        self.run.tick(false);
+        Ok(n)
+    }
+}
+
+/// Packs `sources` (siblings) into a new archive at `dest`.
 pub(crate) fn compress(
     sources: &[PathBuf],
     dest: &Path,
+    pack: &Pack,
     control: &Control,
     send: &mut dyn FnMut(&Progress),
 ) -> Report {
@@ -238,16 +357,46 @@ pub(crate) fn compress(
             return run.report;
         }
     };
+    let written = match pack.format {
+        PackFormat::Zip => write_zip(&mut run, &items, file, dest, pack.level),
+        PackFormat::SevenZ => write_7z(&mut run, &items, file, dest, pack),
+        tar => write_tar(&mut run, &items, file, dest, tar, pack.level),
+    };
+    // Some sources may have failed, but an archive with the rest is still useful.
+    run.report.done = u64::from(written > 0 || items.is_empty());
+    run.report.bytes = run.progress.bytes_done;
+    run.finish(dest)
+}
+
+/// Bookkeeping after one item: an error is reported and its bytes counted as done.
+fn item_done(run: &mut Run, item: &Item, result: io::Result<()>, written: &mut u64) {
+    match result {
+        Ok(()) => *written += 1,
+        Err(_) if run.control.is_cancelled() => {}
+        Err(e) => {
+            run.fail("compress", &item.path, &e);
+            run.progress.bytes_done += item.size;
+        }
+    }
+    run.progress.steps_done += 1;
+    run.tick(false);
+}
+
+fn write_zip(run: &mut Run, items: &[Item], file: File, dest: &Path, level: PackLevel) -> u64 {
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let mut written = 0u64;
-    for item in &items {
+    for item in items {
         if run.control.is_cancelled() {
             break;
         }
         run.progress.current = item.path.clone();
+        let method = stored_or_deflated(&item.path);
         let mut options = SimpleFileOptions::default()
-            .compression_method(stored_or_deflated(&item.path))
+            .compression_method(method)
             .large_file(item.size >= u32::MAX as u64);
+        if method == CompressionMethod::Deflated {
+            options = options.compression_level(Some(i64::from(level.number())));
+        }
         if let Some(t) = item.modified.and_then(zip_time) {
             options = options.last_modified_time(t);
         }
@@ -263,34 +412,215 @@ pub(crate) fn compress(
                 Err(e) => Err(e),
             }
         };
-        match result {
-            Ok(()) => written += 1,
-            Err(e) => {
-                run.fail("compress", &item.path, &e);
-                run.progress.bytes_done += item.size;
-            }
-        }
-        run.progress.steps_done += 1;
-        run.tick(false);
+        item_done(run, item, result, &mut written);
     }
-    if !run.control.is_cancelled() {
-        let flushed = zip
-            .finish()
-            .map_err(io::Error::other)
-            .and_then(|mut w| w.flush());
-        if let Err(e) = flushed {
-            run.fail("write", dest, &e);
-            written = 0;
-        }
-    } else {
-        drop(zip);
+    if run.control.is_cancelled() {
+        return 0;
     }
-    // Some sources may have failed, but an archive with the rest is still useful.
-    run.report.done = u64::from(written > 0 || items.is_empty());
-    run.report.bytes = run.progress.bytes_done;
-    run.finish(dest)
+    let flushed = zip
+        .finish()
+        .map_err(io::Error::other)
+        .and_then(|mut w| w.flush());
+    if let Err(e) = flushed {
+        run.fail("write", dest, &e);
+        return 0;
+    }
+    written
 }
 
+fn write_7z(run: &mut Run, items: &[Item], file: File, dest: &Path, pack: &Pack) -> u64 {
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter, encoder_options};
+    let mut sz = match ArchiveWriter::new(BufWriter::new(file)) {
+        Ok(w) => w,
+        Err(e) => {
+            run.fail_text("create", dest, e.to_string());
+            return 0;
+        }
+    };
+    let lzma2 = encoder_options::Lzma2Options::from_level(pack.level.number()).into();
+    if pack.password.is_empty() {
+        sz.set_content_methods(vec![lzma2]);
+    } else {
+        // File names are encrypted too (the writer's default).
+        let aes = encoder_options::AesEncoderOptions::new(pack.password.as_str().into());
+        sz.set_content_methods(vec![aes.into(), lzma2]);
+    }
+    let mut written = 0u64;
+    for item in items {
+        if run.control.is_cancelled() {
+            break;
+        }
+        run.progress.current = item.path.clone();
+        let entry = ArchiveEntry::from_path(&item.path, item.name.clone());
+        let result = if item.dir {
+            sz.push_archive_entry::<File>(entry, None)
+                .map(|_| ())
+                .map_err(|e| io::Error::other(e.to_string()))
+        } else {
+            let file = match File::open(&item.path) {
+                Ok(f) => f,
+                Err(e) => {
+                    item_done(run, item, Err(e), &mut written);
+                    continue;
+                }
+            };
+            sz.push_archive_entry(
+                entry,
+                Some(Counted {
+                    file,
+                    run: &mut *run,
+                }),
+            )
+            .map(|_| ())
+            .map_err(|e| io::Error::other(e.to_string()))
+        };
+        let failed = result.is_err();
+        item_done(run, item, result, &mut written);
+        // The archive can't skip a half-written entry.
+        if failed {
+            return 0;
+        }
+    }
+    if run.control.is_cancelled() {
+        return 0;
+    }
+    if let Err(e) = sz.finish().and_then(|mut w| w.flush()) {
+        run.fail("write", dest, &e);
+        return 0;
+    }
+    written
+}
+
+/// The compression layer under a tar stream.
+enum TarSink {
+    Plain(BufWriter<File>),
+    Gz(flate2::write::GzEncoder<BufWriter<File>>),
+    Xz(Box<lzma_rust2::XzWriter<BufWriter<File>>>),
+    Bz(bzip2::write::BzEncoder<BufWriter<File>>),
+}
+
+impl Write for TarSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(w) => w.write(buf),
+            Self::Gz(w) => w.write(buf),
+            Self::Xz(w) => w.write(buf),
+            Self::Bz(w) => w.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(w) => w.flush(),
+            Self::Gz(w) => w.flush(),
+            Self::Xz(w) => w.flush(),
+            Self::Bz(w) => w.flush(),
+        }
+    }
+}
+
+impl TarSink {
+    fn new(file: File, format: PackFormat, level: PackLevel) -> io::Result<Self> {
+        let out = BufWriter::new(file);
+        let n = level.number();
+        Ok(match format {
+            PackFormat::TarGz => Self::Gz(flate2::write::GzEncoder::new(
+                out,
+                flate2::Compression::new(n),
+            )),
+            PackFormat::TarXz => Self::Xz(Box::new(lzma_rust2::XzWriter::new(
+                out,
+                lzma_rust2::XzOptions::with_preset(n),
+            )?)),
+            PackFormat::TarBz2 => Self::Bz(bzip2::write::BzEncoder::new(
+                out,
+                bzip2::Compression::new(n),
+            )),
+            _ => Self::Plain(out),
+        })
+    }
+
+    /// Ends the compressed stream and flushes the file.
+    fn finish(self) -> io::Result<()> {
+        let mut out = match self {
+            Self::Plain(w) => w,
+            Self::Gz(w) => w.finish()?,
+            Self::Xz(w) => w.finish()?,
+            Self::Bz(w) => w.finish()?,
+        };
+        out.flush()
+    }
+}
+
+fn write_tar(
+    run: &mut Run,
+    items: &[Item],
+    file: File,
+    dest: &Path,
+    format: PackFormat,
+    level: PackLevel,
+) -> u64 {
+    let sink = match TarSink::new(file, format, level) {
+        Ok(s) => s,
+        Err(e) => {
+            run.fail("create", dest, &e);
+            return 0;
+        }
+    };
+    let mut tar = tar::Builder::new(sink);
+    let mut written = 0u64;
+    for item in items {
+        if run.control.is_cancelled() {
+            break;
+        }
+        run.progress.current = item.path.clone();
+        let mut header = tar::Header::new_gnu();
+        let mtime = item
+            .modified
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        header.set_mtime(mtime);
+        let result = if item.dir {
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_mode(0o755);
+            header.set_size(0);
+            tar.append_data(&mut header, format!("{}/", item.name), io::empty())
+        } else {
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_mode(0o644);
+            header.set_size(item.size);
+            let file = match File::open(&item.path) {
+                Ok(f) => f,
+                Err(e) => {
+                    item_done(run, item, Err(e), &mut written);
+                    continue;
+                }
+            };
+            tar.append_data(
+                &mut header,
+                &item.name,
+                Counted {
+                    file,
+                    run: &mut *run,
+                },
+            )
+        };
+        let failed = result.is_err();
+        item_done(run, item, result, &mut written);
+        // A half-written entry leaves the stream unusable.
+        if failed {
+            return 0;
+        }
+    }
+    if run.control.is_cancelled() {
+        return 0;
+    }
+    if let Err(e) = tar.into_inner().and_then(TarSink::finish) {
+        run.fail("write", dest, &e);
+        return 0;
+    }
+    written
+}
 fn stored_or_deflated(path: &Path) -> CompressionMethod {
     let ext = path
         .extension()
@@ -478,7 +808,13 @@ mod tests {
         let control = Control::default();
         let dest = zip_destination(std::slice::from_ref(&src)).unwrap();
         assert_eq!(dest, tmp.path().join("photos.zip"));
-        let report = compress(std::slice::from_ref(&src), &dest, &control, &mut |_| {});
+        let report = compress(
+            std::slice::from_ref(&src),
+            &dest,
+            &Pack::default(),
+            &control,
+            &mut |_| {},
+        );
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(report.results, vec![dest.clone()]);
         assert_eq!(report.undo, vec![Step::Trash(vec![dest.clone()])]);
@@ -544,6 +880,64 @@ mod tests {
     }
 
     #[test]
+    fn every_format_round_trips_through_extract() {
+        let tmp = TempDir::new("zipjob-formats");
+        let src = tmp.path().join("docs");
+        fs::create_dir_all(src.join("inner")).unwrap();
+        fs::write(src.join("a.txt"), "hello").unwrap();
+        fs::write(src.join("inner").join("b.bin"), vec![3u8; 70_000]).unwrap();
+        fs::create_dir_all(src.join("empty")).unwrap();
+        for format in PackFormat::ALL {
+            let dest = tmp.path().join(format!("docs{}", format.ext()));
+            let pack = Pack {
+                format,
+                level: PackLevel::Fast,
+                password: String::new(),
+            };
+            let control = Control::default();
+            let report = compress(
+                std::slice::from_ref(&src),
+                &dest,
+                &pack,
+                &control,
+                &mut |_| {},
+            );
+            assert!(report.errors.is_empty(), "{format:?}: {:?}", report.errors);
+            assert_eq!(report.results, vec![dest.clone()]);
+            assert!(crate::archive::format(&dest).is_some(), "{format:?}");
+
+            let report = extract(&dest, &control, &mut |_| {});
+            assert!(report.errors.is_empty(), "{format:?}: {:?}", report.errors);
+            let root = report.results[0].clone();
+            assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "hello");
+            assert_eq!(fs::read(root.join("inner/b.bin")).unwrap().len(), 70_000);
+            assert!(root.join("empty").is_dir(), "{format:?}");
+            remove_all(&root).unwrap();
+        }
+    }
+
+    #[test]
+    fn encrypted_7z_needs_the_password() {
+        let tmp = TempDir::new("zipjob-7zaes");
+        let src = tmp.path().join("secret.txt");
+        fs::write(&src, "top secret").unwrap();
+        let dest = tmp.path().join("secret.7z");
+        let pack = Pack {
+            format: PackFormat::SevenZ,
+            level: PackLevel::Normal,
+            password: "hunter2".into(),
+        };
+        let report = compress(&[src], &dest, &pack, &Control::default(), &mut |_| {});
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(sevenz_rust2::ArchiveReader::open(&dest, sevenz_rust2::Password::empty()).is_err());
+        let mut reader =
+            sevenz_rust2::ArchiveReader::open(&dest, sevenz_rust2::Password::from("hunter2"))
+                .unwrap();
+        let data = reader.read_file("secret.txt").unwrap();
+        assert_eq!(data, b"top secret");
+    }
+
+    #[test]
     fn cancelled_compress_leaves_nothing_behind() {
         let tmp = TempDir::new("zipjob-cancel");
         let src = tmp.path().join("a.txt");
@@ -551,7 +945,7 @@ mod tests {
         let dest = tmp.path().join("a.zip");
         let control = Control::default();
         control.cancel();
-        let report = compress(&[src], &dest, &control, &mut |_| {});
+        let report = compress(&[src], &dest, &Pack::default(), &control, &mut |_| {});
         assert!(report.cancelled);
         assert!(!dest.exists());
     }
