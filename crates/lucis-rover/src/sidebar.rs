@@ -46,6 +46,7 @@ enum PlaceAction {
     Tag(crate::tags_ui::TagSide),
     Workspace(crate::workspaces::WsAction),
     Cloud(crate::cloud_ui::CloudAction),
+    Basket(crate::basket::BasketAction),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -333,6 +334,9 @@ impl App {
             .auto_shrink([false, false])
             .show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
+                if let Some(a) = self.basket_section(ui) {
+                    action = Some(PlaceAction::Basket(a));
+                }
                 if self.settings.side_workspaces
                     && !self.workspaces.list.is_empty()
                     && theme::side_heading(ui, "WORKSPACES")
@@ -744,6 +748,7 @@ impl App {
             Some(PlaceAction::Tag(a)) => self.apply_tag_side(a),
             Some(PlaceAction::Workspace(a)) => self.ws_action(a),
             Some(PlaceAction::Cloud(a)) => self.cloud_action(a),
+            Some(PlaceAction::Basket(a)) => self.basket_action(a),
             Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),

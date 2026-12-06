@@ -1023,7 +1023,7 @@ impl App {
                 i.modifiers,
             )
         });
-        if files.is_empty() {
+        if files.is_empty() || self.dropped_on_basket(pos, &files) {
             return;
         }
         let s = pos

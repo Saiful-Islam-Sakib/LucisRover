@@ -38,6 +38,8 @@ pub struct Session {
     pub folder_views: Vec<(PathBuf, crate::settings::FolderView)>,
     /// Saved network locations (shares, WebDAV and FTP addresses).
     pub network_places: Vec<NetPlace>,
+    /// Files and folders collected in the sidebar basket.
+    pub basket: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

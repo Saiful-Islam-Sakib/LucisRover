@@ -171,6 +171,9 @@ pub struct App {
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
+    pub(crate) basket: Vec<PathBuf>,
+    /// Where the sidebar basket was drawn, for drops from other apps.
+    pub(crate) basket_rect: Option<egui::Rect>,
     pub(crate) props: Option<crate::props_ui::PropsWindow>,
     /// First file picked for "Compare files", waiting for the second.
     pub(crate) diff_pick: Option<PathBuf>,
@@ -300,6 +303,8 @@ impl App {
             disk_usage: None,
             file_diff: None,
             checksums: None,
+            basket: saved.basket.clone(),
+            basket_rect: None,
             props: None,
             diff_pick: None,
             compare: None,
@@ -935,6 +940,10 @@ impl App {
             Cmd::CompareFolders => self.open_compare(),
             Cmd::CompareFiles => self.compare_files(s),
             Cmd::Checksums => self.open_checksums(s),
+            Cmd::AddToBasket => self.add_selection_to_basket(s),
+            Cmd::BasketCopyHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Copy),
+            Cmd::BasketMoveHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Move),
+            Cmd::ClearBasket => self.basket.clear(),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
             Cmd::ToggleTerminal => self.toggle_terminal(),
@@ -1432,6 +1441,7 @@ impl App {
             show_hidden: self.settings.show_hidden,
             folder_views: self.folder_views.clone(),
             network_places: self.network_places.clone(),
+            basket: self.basket.clone(),
         }
     }
 

@@ -14,6 +14,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 6 · Staging basket (done)
+
+- **BASKET** section at the top of the sidebar, shown only when it has items (or while files are being dragged, so they can be dropped into an empty basket). Kept between runs (`session.json` → `basket`).
+- Add: right-click → **Add to basket**, **Ctrl+B**, the palette, dragging items from a file list onto the section, or dropping files from another app on it (`basket_rect`). Duplicates are skipped ("Already in the basket.").
+- Use: **Copy here** / **Move here** / **Clear** under the list, the palette ("Copy/Move basket items here", "Clear basket"), or the folder background menu ("Copy basket here (N)", "Move basket here (N)"). Transfers go through the normal job system (conflicts, progress, Undo). Moved items leave the basket; copied ones stay. Items already in the destination are skipped; items that no longer exist are dropped with a notice.
+- Basket rows: click opens, right-click → Open / Open containing folder / Remove from basket / Clear; drag a row into a folder, a pane or another app.
+- `basket.rs`; internal drags use the `::basket` drop-hover sentinel handled in `dragdrop.rs`. Verified by screenshots (add with Ctrl+B, de-duplication, persistence after restart, Copy here + Undo toast).
+
 ### 5 · Checksums (done)
 
 - Right-click a file → **Checksums…** (also in the palette). One read computes any of CRC32, MD5, SHA-1, SHA-256, SHA-512, BLAKE3 (ticked choices are remembered in `settings.checksum_algos`; default SHA-256), on a worker thread with a progress bar and Cancel.

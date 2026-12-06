@@ -101,6 +101,10 @@ impl App {
         if !down {
             let drag = self.drag.take().expect("checked above");
             let Some(dest) = target else { return };
+            if crate::basket::is_drop_target(&dest) {
+                self.add_to_basket(drag.paths);
+                return;
+            }
             let kind = effect(&drag.paths, &dest, m);
             match refuse(&drag, &dest, kind) {
                 Some("") => {}
@@ -131,6 +135,9 @@ impl App {
             format!("{n} items")
         };
         let line = match &target {
+            Some(dest) if crate::basket::is_drop_target(dest) => {
+                format!("Add {what} to the basket")
+            }
             Some(dest) => {
                 let kind = effect(&drag.paths, dest, m);
                 match refuse(drag, dest, kind) {

@@ -751,6 +751,9 @@ pub fn menu_glyph(label: &str) -> Option<char> {
     Some(match () {
         _ if starts("open terminal") => glyph::TERMINAL,
         _ if starts("checksums") => glyph::SHIELD,
+        _ if starts("add to basket") => glyph::DOWNLOAD,
+        _ if starts("copy basket") => glyph::COPY,
+        _ if starts("move basket") => glyph::CUT,
         _ if l == "tags" || starts("new tag") || starts("show tagged") => glyph::TAG,
         _ if starts("open in new tab") || starts("new tab") => glyph::ADD,
         _ if starts("open in other pane") || starts("other pane") => glyph::SPLIT,

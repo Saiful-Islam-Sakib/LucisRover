@@ -3,6 +3,7 @@
 mod app;
 mod archive;
 mod archive_ui;
+mod basket;
 mod bookmark_ui;
 mod bookmarks;
 mod boxsearch;

@@ -385,6 +385,9 @@ fn item_menu(
     if item(ui, "Compress to ZIP file", Some(Cmd::CompressZip)) {
         *menu = Some(Some(Cmd::CompressZip));
     }
+    if item(ui, "Add to basket", Some(Cmd::AddToBasket)) {
+        *menu = Some(Some(Cmd::AddToBasket));
+    }
     if item(ui, "Bookmark", Some(Cmd::ToggleFavorite)) {
         *menu = Some(Some(Cmd::ToggleFavorite));
     }
@@ -592,6 +595,7 @@ impl App {
         let plugin_cache = &self.plugins.columns;
         let tags = &self.tags;
         let diff_pick = self.diff_pick.as_deref();
+        let basket_n = self.basket.len();
         let tips_on = settings.folder_tips;
         let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
         let side = &mut self.sides[s];
@@ -727,6 +731,22 @@ impl App {
                         .clicked()
                     {
                         out.background = Some(BgAction::Cmd(cmd));
+                    }
+                }
+                if basket_n > 0 {
+                    for (label, cmd) in [
+                        (
+                            format!("Copy basket here ({basket_n})"),
+                            Cmd::BasketCopyHere,
+                        ),
+                        (
+                            format!("Move basket here ({basket_n})"),
+                            Cmd::BasketMoveHere,
+                        ),
+                    ] {
+                        if ui.button(theme::mi(&label)).clicked() {
+                            out.background = Some(BgAction::Cmd(cmd));
+                        }
                     }
                 }
                 if crate::winops::clipboard_has_files() {
