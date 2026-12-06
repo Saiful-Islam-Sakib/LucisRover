@@ -10,6 +10,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Pre-release legacy-name cleanup (done)
+- Removed former-name settings-folder and cloud-key migration code and the legacy backup
+  ignore rule. Current-name settings, credential targets and signing keys are unchanged.
+- Audited all 183 tracked files, including binary assets: no former-name references remain.
+  Git history is preserved, as requested.
+- Deleted obsolete named build artifacts and cleared the compiler cache: dependencies had
+  baked in the former repository path. Rebuilt the debug app, release app, installer and
+  signed update package from the current path with the existing signing key.
+- Verified 10 generated binaries/manifests and both update-package payloads contain no former
+  name; generated filenames are clean. Release startup, formatting, strict Clippy and all
+  100 runnable app tests pass (5 opt-in tests remain ignored).
+
 ### Repository ignore rules (done)
 - `.gitignore` covers nested Rust build directories, installer output, private signing material,
   local environment files, IDE state and temporary/OS files. Removed the blanket `*.7z` rule
@@ -302,7 +314,7 @@ All five audit gaps are fixed (`g1`–`g5`); the untested hardware/admin paths b
 ### Rename to "Lucis Rover File Manager" (done)
 
 - Display name **Lucis Rover File Manager** (window title, installer, Start menu); short prose name "Lucis Rover"; exe `LucisRover.exe` (`[[bin]]` in `crates/lucis-rover/Cargo.toml`); crates `lucis-rover*`; env vars `LUCIS_ROVER_*`; key folder `%USERPROFILE%\.lucis-rover`; repo folder `C:\source\LucisRover`. Installer AppId GUID unchanged so upgrades replace old installs.
-- Migration on first start (`Session::migrate_legacy`): `%APPDATA%\myProject` and `%LOCALAPPDATA%\myProject` are renamed to `LucisRover` if the new folder doesn't exist. The cloud config key in Credential Manager (`myProject/cloud-config-key`) is copied to the new target on first cloud use (`cloud::legacy_key`). These are the only intentional "myProject" strings left.
+- Pre-release cleanup: former-name settings-folder and cloud-credential migrations were removed because the app has not shipped. Settings/index folders and the cloud credential target use `LucisRover`; existing current-name data and signing keys are unchanged. Git history is preserved.
 - Signed message texts changed ("Lucis Rover update" / "Lucis Rover release key"), so release key #1 was re-certified with the root key; root public key unchanged. Verified: package chain with Python `cryptography`, title, data migration; fmt/clippy/tests pass.
 
 ### Search & preview completion (done)

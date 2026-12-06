@@ -20,7 +20,6 @@ target/
 
 # Signing-key folder backups (e.g. .lucis-rover.zip) must never be committed.
 /.lucis-rover*
-/.myproject*
 
 # Local IDE state; shared editor configuration may be committed.
 .vs/

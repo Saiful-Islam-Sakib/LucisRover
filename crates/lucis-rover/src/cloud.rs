@@ -511,16 +511,11 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 mod cred {
     use windows::{
         Win32::Security::Credentials::{
-            CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW,
-            CredFree, CredReadW, CredWriteW,
+            CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree,
+            CredReadW, CredWriteW,
         },
         core::{PCWSTR, PWSTR},
     };
-
-    pub fn delete(target: &str) {
-        let t = wide(target);
-        let _ = unsafe { CredDeleteW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, None) };
-    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -691,7 +686,7 @@ impl Rc {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let conf = dir.join(CONF);
         let target = cred_target();
-        let key = match cred::read(&target).or_else(|| legacy_key(&target)) {
+        let key = match cred::read(&target) {
             Some(k) if !k.is_empty() => k,
             _ => {
                 if conf.exists() {
@@ -775,15 +770,6 @@ impl Rc {
         }
         Err("rclone kept asking questions; try again.".into())
     }
-}
-
-/// The config key saved under the app's old name ("myProject"); moved to `target` on first use.
-fn legacy_key(target: &str) -> Option<String> {
-    let old = target.replacen(CRED_TARGET, "myProject/cloud-config-key", 1);
-    let key = cred::read(&old).filter(|k| !k.is_empty())?;
-    cred::write(target, &key).ok()?;
-    cred::delete(&old);
-    Some(key)
 }
 
 fn cred_target() -> String {

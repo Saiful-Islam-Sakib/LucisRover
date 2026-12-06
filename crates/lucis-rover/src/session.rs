@@ -69,23 +69,6 @@ impl Session {
         dirs::config_dir().map(|d| d.join("LucisRover"))
     }
 
-    /// The app was called "myProject" before; on the first start after the rename, its settings
-    /// (`%APPDATA%`) and indexes (`%LOCALAPPDATA%`) move to the new folders.
-    pub fn migrate_legacy() {
-        if std::env::var_os("LUCIS_ROVER_CONFIG_DIR").is_some() {
-            return;
-        }
-        for base in [dirs::config_dir(), dirs::data_local_dir()]
-            .into_iter()
-            .flatten()
-        {
-            let (old, new) = (base.join("myProject"), base.join("LucisRover"));
-            if old.is_dir() && !new.exists() {
-                let _ = fs::rename(&old, &new);
-            }
-        }
-    }
-
     /// Reads a file from the settings folder.
     pub fn read_config(name: &str) -> Option<String> {
         Self::dir().and_then(|d| fs::read_to_string(d.join(name)).ok())

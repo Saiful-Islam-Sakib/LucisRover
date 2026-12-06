@@ -84,7 +84,6 @@ use eframe::egui;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
-    session::Session::migrate_legacy();
     update::before_start();
     // Diagnostics for bug reports: `LucisRover --dump-storage out.json`.
     if std::env::args().nth(1).as_deref() == Some("--dump-storage") {
