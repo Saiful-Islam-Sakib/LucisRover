@@ -14,6 +14,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 1 · Sunburst disk-usage view (done)
+
+- Disk usage toolbar: **Treemap | Sunburst** switch (remembered in `settings.disk_usage_sunburst`).
+- Sunburst: up to 6 rings around the zoomed-in folder; slice angle ∝ size; slices under ~0.23° are left out. Each top-level folder gets its own hue and everything inside it shares that colour family (lighter/greyer with depth); files use the file-type colours, "smaller files" grey. Names are drawn on slices with room (dark or light ink by brightness). The centre shows the folder and its size; clicking it goes up.
+- Same interactions as the treemap: hover tooltip (path, size, files, % of the shown folder), click selects (syncs with the list), double-click a folder zooms in, right-click menu (Zoom in / Open / Show in file list / Move to Recycle Bin).
+- `diskusage_ui.rs`: `segs` (slice builder, cached per focus/tree version), `sector`/`fill_sector` (egui meshes), `sun_hit` (polar hit-testing); test `sunburst_slices_share_the_circle_by_size`. Verified by screenshots (repo folder, `C:\Program Files`).
+
 ### 11 · Folder sizes in the Size column (done)
 
 - Details view shows each folder's total size (local drives only — network, FTP and virtual pages are skipped), worked out on a background thread with rayon (`du::folder_size`: links and junctions not followed). "…" shows while a folder is being sized; the hover tip already said "Calculating size…".

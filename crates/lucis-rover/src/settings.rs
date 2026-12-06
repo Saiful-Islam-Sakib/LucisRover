@@ -407,6 +407,8 @@ pub struct Settings {
     pub checksum_algos: Vec<String>,
     /// Work out folder sizes for the Size column (local drives).
     pub folder_sizes: bool,
+    /// Disk usage shows a sunburst instead of a treemap.
+    pub disk_usage_sunburst: bool,
 }
 
 impl Default for Settings {
@@ -489,6 +491,7 @@ impl Default for Settings {
             long_paths_offered: false,
             checksum_algos: vec!["SHA-256".to_owned()],
             folder_sizes: true,
+            disk_usage_sunburst: false,
         }
     }
 }

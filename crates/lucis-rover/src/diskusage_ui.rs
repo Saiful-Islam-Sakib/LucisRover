@@ -64,10 +64,15 @@ pub(crate) struct DiskUsage {
     /// What `cells` was laid out for: (focus, size of the area, tree version).
     laid_out: Option<(Vec<usize>, Vec2, u64)>,
     version: u64,
+    /// Rings instead of rectangles.
+    sunburst: bool,
+    segs: Vec<Seg>,
+    /// What `segs` was built for: (focus, tree version).
+    segs_for: Option<(Vec<usize>, u64)>,
 }
 
 impl DiskUsage {
-    fn new(root: PathBuf, ctx: &egui::Context) -> Self {
+    fn new(root: PathBuf, sunburst: bool, ctx: &egui::Context) -> Self {
         let mut d = Self {
             root,
             scan: None,
@@ -79,6 +84,9 @@ impl DiskUsage {
             cells: Vec::new(),
             laid_out: None,
             version: 0,
+            sunburst,
+            segs: Vec::new(),
+            segs_for: None,
         };
         d.start(ctx);
         d
@@ -256,6 +264,7 @@ enum Act {
     Trash(Vec<usize>),
     Rescan,
     Stop,
+    Chart(bool),
 }
 
 impl App {
@@ -279,7 +288,11 @@ impl App {
     }
 
     pub(crate) fn disk_usage_for(&mut self, root: PathBuf) {
-        self.disk_usage = Some(DiskUsage::new(root, &self.ctx));
+        self.disk_usage = Some(DiskUsage::new(
+            root,
+            self.settings.disk_usage_sunburst,
+            &self.ctx,
+        ));
     }
 
     pub(crate) fn disk_usage_window(&mut self, ctx: &egui::Context) {
@@ -317,6 +330,11 @@ impl App {
             Act::Select(p) => d.selected = Some(p),
             Act::Rescan => d.start(ctx),
             Act::Stop => d.stop(),
+            Act::Chart(sunburst) => {
+                d.sunburst = sunburst;
+                d.menu = None;
+                self.settings.disk_usage_sunburst = sunburst;
+            }
             Act::Open(path) => self.open_files(vec![path]),
             Act::Reveal(path) => {
                 let s = self.active;
@@ -366,7 +384,11 @@ fn body(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>) {
             },
         );
         ui.separator();
-        treemap(ui, d, t, act, size.y);
+        if d.sunburst {
+            sunburst(ui, d, t, act, size.y);
+        } else {
+            treemap(ui, d, t, act, size.y);
+        }
     });
 }
 
@@ -395,6 +417,15 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if d.tree.is_some() && d.scan.is_none() {
+                if ui.selectable_label(d.sunburst, "Sunburst").clicked() && !d.sunburst {
+                    *act = Some(Act::Chart(true));
+                }
+                if ui.selectable_label(!d.sunburst, "Treemap").clicked() && d.sunburst {
+                    *act = Some(Act::Chart(false));
+                }
+                ui.separator();
+            }
             if d.scan.is_some() {
                 if ghost_button(ui, t, None, "Stop", false).clicked() {
                     *act = Some(Act::Stop);
@@ -680,5 +711,349 @@ fn treemap(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, hei
         && let Some(n) = d.tree.as_ref().and_then(|tr| tr.at(&path))
     {
         context_menu(&r, d, &path, n, act);
+    }
+}
+
+/// Folders this many levels below the zoomed-in one fill the sunburst; deeper ones aren't drawn.
+const RINGS: usize = 6;
+/// Slices thinner than this (radians) are left out, with everything inside them.
+const MIN_SWEEP: f32 = 0.004;
+
+/// One slice of the sunburst: the node at `path`, in ring `depth` (1 = innermost), from angle
+/// `a0` to `a1` (radians clockwise from 12 o'clock).
+struct Seg {
+    path: Vec<usize>,
+    depth: usize,
+    a0: f32,
+    a1: f32,
+    kind: Kind,
+    /// Hue of the top-level folder this slice belongs to.
+    hue: f32,
+}
+
+fn segs(
+    node: &Node,
+    path: &[usize],
+    a0: f32,
+    a1: f32,
+    depth: usize,
+    hue: Option<f32>,
+    out: &mut Vec<Seg>,
+) {
+    if node.size == 0 {
+        return;
+    }
+    let mut a = a0;
+    for (i, c) in node.children.iter().enumerate() {
+        let sweep = (a1 - a0) * (c.size as f64 / node.size as f64) as f32;
+        if sweep >= MIN_SWEEP {
+            let p = [path, &[i]].concat();
+            let h = hue.unwrap_or((a + sweep / 2.0) / std::f32::consts::TAU);
+            if c.is_dir() && depth < RINGS {
+                segs(c, &p, a, a + sweep, depth + 1, Some(h), out);
+            }
+            out.push(Seg {
+                path: p,
+                depth,
+                a0: a,
+                a1: a + sweep,
+                kind: c.kind,
+                hue: h,
+            });
+        }
+        a += sweep;
+    }
+}
+
+fn seg_color(s: &Seg, name: &str, t: &Theme) -> Color32 {
+    match s.kind {
+        Kind::File => file_type_color(&ext_of(name), t),
+        Kind::Rest => t.line,
+        Kind::Dir => {
+            let d = s.depth as f32;
+            egui::ecolor::Hsva::new(
+                s.hue,
+                (0.55 - d * 0.05).max(0.2),
+                (0.78 - d * 0.06).max(0.35),
+                1.0,
+            )
+            .into()
+        }
+    }
+}
+
+/// Point at `radius` and `angle` (clockwise from 12 o'clock) around `c`.
+fn polar(c: Pos2, radius: f32, angle: f32) -> Pos2 {
+    let a = angle - std::f32::consts::FRAC_PI_2;
+    c + Vec2::new(a.cos(), a.sin()) * radius
+}
+
+/// The outline of a ring slice, for filling and for outlines.
+fn sector(c: Pos2, ri: f32, ro: f32, a0: f32, a1: f32) -> (Vec<Pos2>, Vec<Pos2>) {
+    let n = ((a1 - a0) * ro / 4.0).ceil().clamp(1.0, 256.0) as usize;
+    let at = |k: usize| a0 + (a1 - a0) * k as f32 / n as f32;
+    let outer = (0..=n).map(|k| polar(c, ro, at(k))).collect();
+    let inner = (0..=n).map(|k| polar(c, ri, at(k))).collect();
+    (inner, outer)
+}
+
+fn fill_sector(mesh: &mut egui::Mesh, inner: &[Pos2], outer: &[Pos2], color: Color32) {
+    let base = mesh.vertices.len() as u32;
+    for (i, o) in inner.iter().zip(outer) {
+        mesh.colored_vertex(*i, color);
+        mesh.colored_vertex(*o, color);
+    }
+    for k in 0..inner.len().saturating_sub(1) as u32 {
+        let i = base + 2 * k;
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 3, i + 2);
+    }
+}
+
+fn outline(inner: &[Pos2], outer: &[Pos2]) -> Vec<Pos2> {
+    outer
+        .iter()
+        .copied()
+        .chain(inner.iter().rev().copied())
+        .collect()
+}
+
+/// What the pointer is over: `None` outside, `Some(None)` the centre, `Some(Some(i))` a slice.
+fn sun_hit(segs: &[Seg], c: Pos2, r0: f32, ring: f32, pos: Pos2) -> Option<Option<usize>> {
+    let v = pos - c;
+    let d = v.length();
+    if d < r0 {
+        return Some(None);
+    }
+    let depth = ((d - r0) / ring) as usize + 1;
+    let angle = (v.y.atan2(v.x) + std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU);
+    segs.iter()
+        .position(|s| s.depth == depth && angle >= s.a0 && angle < s.a1)
+        .map(Some)
+}
+
+fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, height: f32) {
+    let (area, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let key = (d.focus.clone(), d.version);
+    if d.segs_for.as_ref() != Some(&key) {
+        d.segs.clear();
+        if let Some(node) = d.focus_node() {
+            let mut out = Vec::new();
+            segs(
+                node,
+                &d.focus,
+                0.0,
+                std::f32::consts::TAU,
+                1,
+                None,
+                &mut out,
+            );
+            d.segs = out;
+        }
+        d.segs_for = Some(key);
+    }
+    let Some(tree) = &d.tree else { return };
+    let p = ui.painter_at(area);
+    p.rect_filled(area, 4.0, t.surface_bg);
+    let c = area.center();
+    let radius = (area.width().min(area.height()) / 2.0 - 10.0).max(40.0);
+    let rings = d.segs.iter().map(|s| s.depth).max().unwrap_or(1);
+    let r0 = radius * 0.2;
+    let ring = (radius - r0) / rings as f32;
+    let hover = r
+        .hover_pos()
+        .and_then(|pos| sun_hit(&d.segs, c, r0, ring, pos));
+    let name_of = |path: &[usize]| tree.at(path).map(|n| n.name.as_str()).unwrap_or("");
+
+    let mut mesh = egui::Mesh::default();
+    let mut marks = Vec::new();
+    for (i, s) in d.segs.iter().enumerate() {
+        let ri = r0 + ring * (s.depth - 1) as f32 + 0.5;
+        let ro = r0 + ring * s.depth as f32 - 0.5;
+        // A hairline gap between neighbours.
+        let gap = (0.6 / ro).min((s.a1 - s.a0) * 0.2);
+        let (inner, outer) = sector(c, ri, ro, s.a0 + gap / 2.0, s.a1 - gap / 2.0);
+        let mut color = seg_color(s, name_of(&s.path), t);
+        let hovered = hover == Some(Some(i));
+        if hovered {
+            color = color.gamma_multiply(1.25);
+        }
+        fill_sector(&mut mesh, &inner, &outer, color);
+        if hovered || d.selected.as_deref() == Some(&s.path) {
+            let stroke = if hovered {
+                Stroke::new(1.5, Color32::WHITE)
+            } else {
+                Stroke::new(2.0, t.accent)
+            };
+            marks.push(egui::Shape::closed_line(outline(&inner, &outer), stroke));
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+    p.extend(marks);
+
+    // Names on slices with room for them.
+    let font = FontId::proportional(t.small());
+    for s in &d.segs {
+        let mid_r = r0 + ring * (s.depth as f32 - 0.5);
+        let arc = mid_r * (s.a1 - s.a0);
+        if ring < t.small() + 4.0 || arc < 40.0 {
+            continue;
+        }
+        let bg = seg_color(s, name_of(&s.path), t);
+        let ink = if 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32 > 150.0 {
+            Color32::from_gray(20)
+        } else {
+            Color32::WHITE
+        };
+        let galley = p.layout_no_wrap(name_of(&s.path).to_owned(), font.clone(), ink);
+        if galley.size().x + 8.0 > arc.min(ring * 2.5) {
+            continue;
+        }
+        let at = polar(c, mid_r, (s.a0 + s.a1) / 2.0) - galley.size() / 2.0;
+        p.galley(at, galley, ink);
+    }
+
+    // The zoomed-in folder in the middle; clicking it goes up.
+    let center_hover = hover == Some(None);
+    let fill = if center_hover && !d.focus.is_empty() {
+        t.hover
+    } else {
+        t.surface
+    };
+    p.circle(c, r0 - 1.0, fill, Stroke::new(1.0, t.line));
+    if let Some(node) = d.focus_node() {
+        let title = if d.focus.is_empty() {
+            d.root.display().to_string()
+        } else {
+            node.name.clone()
+        };
+        let w = r0 * 1.8;
+        let g1 = p.layout(
+            title,
+            FontId::new(t.small(), crate::fonts::semibold()),
+            t.text,
+            w,
+        );
+        let g2 = p.layout_no_wrap(
+            format_size(node.size),
+            FontId::proportional(t.small()),
+            t.muted,
+        );
+        let h = g1.size().y + g2.size().y;
+        let top = c.y - h / 2.0;
+        let x1 = c.x - g1.size().x / 2.0;
+        let x2 = c.x - g2.size().x / 2.0;
+        let y2 = top + g1.size().y;
+        p.galley(Pos2::new(x1, top), g1, t.text);
+        p.galley(Pos2::new(x2, y2), g2, t.muted);
+    }
+
+    match hover {
+        Some(None) => {
+            if !d.focus.is_empty() {
+                r.clone().on_hover_text_at_pointer("Up one folder");
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                if r.clicked() {
+                    *act = Some(Act::Up);
+                }
+            }
+        }
+        Some(Some(i)) => {
+            let path = d.segs[i].path.clone();
+            if let Some(n) = tree.at(&path) {
+                let (name, size, files, is_dir) = (n.name.clone(), n.size, n.files, n.is_dir());
+                let full = d.path_of(&path);
+                let share = d
+                    .focus_node()
+                    .filter(|f| f.size > 0)
+                    .map(|f| size as f64 * 100.0 / f.size as f64);
+                r.clone().on_hover_ui_at_pointer(|ui| {
+                    ui.label(RichText::new(name).strong());
+                    if let Some(full) = &full {
+                        ui.label(RichText::new(full.display().to_string()).small());
+                    }
+                    let mut line = format!(
+                        "{} · {files} file{}",
+                        format_size(size),
+                        if files == 1 { "" } else { "s" }
+                    );
+                    if let Some(pc) = share {
+                        line.push_str(&format!(" · {pc:.1}%"));
+                    }
+                    ui.label(line);
+                });
+                if r.double_clicked() && is_dir {
+                    *act = Some(Act::Zoom(path));
+                } else if r.clicked() {
+                    *act = Some(Act::Select(path));
+                } else if r.secondary_clicked() {
+                    d.menu = Some(path.clone());
+                    *act = Some(Act::Select(path));
+                }
+            }
+        }
+        None => {}
+    }
+    if let Some(path) = d.menu.clone()
+        && let Some(n) = d.tree.as_ref().and_then(|tr| tr.at(&path))
+    {
+        context_menu(&r, d, &path, n, act);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::TAU;
+
+    fn node(name: &str, kind: Kind, size: u64, children: Vec<Node>) -> Node {
+        Node {
+            name: name.into(),
+            kind,
+            size,
+            files: 1,
+            modified: None,
+            children,
+        }
+    }
+
+    #[test]
+    fn sunburst_slices_share_the_circle_by_size() {
+        let root = node(
+            "root",
+            Kind::Dir,
+            100,
+            vec![
+                node("a", Kind::Dir, 75, vec![node("x", Kind::File, 75, vec![])]),
+                node("b", Kind::File, 25, vec![]),
+                node("tiny", Kind::File, 0, vec![]),
+            ],
+        );
+        let mut out = Vec::new();
+        segs(&root, &[], 0.0, TAU, 1, None, &mut out);
+        let find = |p: &[usize]| out.iter().find(|s| s.path == p).unwrap();
+        let (a, b, x) = (find(&[0]), find(&[1]), find(&[0, 0]));
+        assert!((a.a1 - a.a0 - TAU * 0.75).abs() < 1e-4);
+        assert!((b.a0 - a.a1).abs() < 1e-4 && (b.a1 - TAU).abs() < 1e-4);
+        assert_eq!((x.depth, x.a0, x.a1), (2, a.a0, a.a1));
+        // Children take their folder's colour family.
+        assert_eq!(x.hue, a.hue);
+        assert!(!out.iter().any(|s| s.path == [2]));
+
+        let c = Pos2::new(100.0, 100.0);
+        // Straight down (6 o'clock) is half way round: inside "a", first ring.
+        assert_eq!(
+            sun_hit(&out, c, 10.0, 20.0, Pos2::new(100.0, 125.0)),
+            Some(Some(out.iter().position(|s| s.path == [0]).unwrap()))
+        );
+        assert_eq!(
+            sun_hit(&out, c, 10.0, 20.0, Pos2::new(101.0, 101.0)),
+            Some(None)
+        );
+        // 10 o'clock is in "b" (the last quarter).
+        assert_eq!(
+            sun_hit(&out, c, 10.0, 20.0, Pos2::new(85.0, 92.0)),
+            Some(Some(out.iter().position(|s| s.path == [1]).unwrap()))
+        );
     }
 }
