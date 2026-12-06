@@ -14,6 +14,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 23 · Live compare badges (done)
+- While split panes are being compared, `compare_ui::LiveWatch` watches both roots
+  recursively (access events ignored). After changes settle for 800 ms (`SETTLE`), and when no
+  job is running and no sync preview is open, the panes are compared again in the background.
+- Those automatic rescans are quiet (`quiet_scan`): the bar keeps the current counts instead of
+  the spinner, and the marks switch when the new result arrives.
+- Verified: A | B matched, then `new.txt` was written to B from outside → "1 only right" and a
+  "new" badge appeared with no click. A deep change in `sub\` marked the folder too.
+- Harness note: Ctrl+L doesn't select the old path in scripted runs; send `ctrl+a` before typing.
+
 ### 21 · Redo (done)
 - Ctrl+Y / Ctrl+Shift+Z (palette "Redo last undone file operation"; also in the list's
   background menu and the toolbar "More" menu) puts back the most recently undone operation.

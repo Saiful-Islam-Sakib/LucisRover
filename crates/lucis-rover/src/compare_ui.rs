@@ -6,8 +6,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
@@ -21,6 +23,65 @@ use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{self, Theme, glyph};
 
 const ROW: f32 = 26.0;
+/// Quiet time after the last change before the panes are compared again.
+const SETTLE: Duration = Duration::from_millis(800);
+
+/// Watches both compared folders (with subfolders) so the pane marks follow changes.
+struct LiveWatch {
+    roots: (PathBuf, PathBuf),
+    _watchers: Vec<RecommendedWatcher>,
+    events: Arc<AtomicU64>,
+    seen: u64,
+    /// When the latest change was noticed; cleared once a fresh compare starts.
+    dirty_at: Option<Instant>,
+}
+
+impl LiveWatch {
+    fn new(roots: (PathBuf, PathBuf), ctx: &egui::Context) -> Self {
+        let events = Arc::new(AtomicU64::new(0));
+        let watchers = [&roots.0, &roots.1]
+            .into_iter()
+            .filter_map(|root| {
+                let (events, ctx) = (events.clone(), ctx.clone());
+                let mut w = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
+                    if r.is_ok_and(|e| e.kind.is_access()) {
+                        return;
+                    }
+                    events.fetch_add(1, Ordering::Relaxed);
+                    ctx.request_repaint_after(SETTLE);
+                })
+                .ok()?;
+                w.watch(root, RecursiveMode::Recursive).ok()?;
+                Some(w)
+            })
+            .collect();
+        Self {
+            roots,
+            _watchers: watchers,
+            events,
+            seen: 0,
+            dirty_at: None,
+        }
+    }
+
+    /// True once changes have settled and the panes should be compared again.
+    fn due(&mut self, ctx: &egui::Context) -> bool {
+        let n = self.events.load(Ordering::Relaxed);
+        if n != self.seen {
+            self.seen = n;
+            self.dirty_at = Some(Instant::now());
+        }
+        let Some(at) = self.dirty_at else {
+            return false;
+        };
+        let quiet = at.elapsed();
+        if quiet < SETTLE {
+            ctx.request_repaint_after(SETTLE - quiet);
+            return false;
+        }
+        true
+    }
+}
 
 struct Scan {
     progress: Arc<Progress>,
@@ -60,6 +121,9 @@ pub(crate) struct Compare {
     preview: Option<Preview>,
     /// Compare again once the running sync job finishes.
     rescan_after_jobs: bool,
+    live: Option<LiveWatch>,
+    /// The running scan was started by a change on disk: keep showing the current marks.
+    quiet_scan: bool,
 }
 
 impl Compare {
@@ -82,6 +146,8 @@ impl Compare {
             mode: Mode::TwoWay,
             preview: None,
             rescan_after_jobs: false,
+            live: None,
+            quiet_scan: false,
         }
     }
 
@@ -92,6 +158,7 @@ impl Compare {
         );
         self.preview = None;
         self.error = None;
+        self.quiet_scan = false;
         for (p, which) in [(&l, "left"), (&r, "right")] {
             if p.as_os_str().is_empty() || !p.is_dir() {
                 self.error = Some(format!("The {which} folder doesn't exist."));
@@ -331,6 +398,21 @@ impl App {
                 return;
             }
         }
+        // Follow changes on disk while the panes are marked.
+        let roots = c.roots.clone().filter(|_| c.inplace);
+        if roots.as_ref() != c.live.as_ref().map(|w| &w.roots) {
+            c.live = roots.map(|r| LiveWatch::new(r, &self.ctx));
+        }
+        if let Some(w) = &mut c.live
+            && c.scan.is_none()
+            && c.preview.is_none()
+            && !busy
+            && w.due(&self.ctx)
+        {
+            w.dirty_at = None;
+            c.start(&self.ctx);
+            c.quiet_scan = true;
+        }
         if c.rescan_after_jobs && !busy {
             c.rescan_after_jobs = false;
             c.start(&self.ctx);
@@ -373,7 +455,7 @@ impl App {
         ui.add_space(22.0);
         let mut close = false;
         let mut open = false;
-        if c.scan.is_some() {
+        if c.scan.is_some() && !c.quiet_scan {
             ui.add(egui::Spinner::new().size(14.0));
             ui.label(RichText::new("Comparing the two panes…").color(t.muted));
         } else if let Some(e) = &c.error {
