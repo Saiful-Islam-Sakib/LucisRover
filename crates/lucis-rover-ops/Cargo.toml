@@ -3,11 +3,14 @@ name = "lucis-rover-ops"
 version = "0.1.0"
 edition = "2024"
 
+[lints]
+workspace = true
+
 [dependencies]
-lucis-rover-core = { version = "0.1.0", path = "../lucis-rover-core" }
-rayon = "1"
-regex = "1.11"
-serde = { version = "1.0.229", features = ["derive"] }
-similar = "3.2.1"
-xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+lucis-rover-core.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+similar.workspace = true
+xxhash-rust.workspace = true
 

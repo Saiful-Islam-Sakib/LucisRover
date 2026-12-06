@@ -7,45 +7,48 @@ edition = "2024"
 name = "LucisRover"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
-dirs = "7.0.0"
-eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wgpu"] }
-egui = { version = "0.38.0", default-features = false, features = ["monochrome_emoji_fonts"] }
-image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
-lucis-rover-core = { version = "0.1.0", path = "../lucis-rover-core" }
-lucis-rover-index = { version = "0.1.0", path = "../lucis-rover-index" }
-lucis-rover-ops = { version = "0.1.0", path = "../lucis-rover-ops" }
-lucis-rover-storage = { version = "0.1.0", path = "../lucis-rover-storage" }
-notify = "9.0.0"
-raw-window-handle = "0.6"
-regex = "1.11"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
-windows = { version = "0.101.0", features = ["Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RestartManager", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Ioctl", "Win32_System_IO", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_Wmi", "Win32_System_Variant", "Win32_System_Rpc", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Search", "Win32_System_Services", "Win32_System_LibraryLoader", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Data_Pdf", "Storage_Streams", "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common"] }
-portable-pty = "0.9"
-vt100 = "0.18"
-lucis-rover-content = { version = "0.1.0", path = "../lucis-rover-content" }
-lucis-rover-plugins = { version = "0.1.0", path = "../lucis-rover-plugins" }
-lucis-rover-launcher = { version = "0.1.0", path = "../lucis-rover-launcher" }
-sha2 = "0.11.3"
-ed25519-dalek = "3.0.0"
-sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "bzip2", "compress", "deflate", "ppmd"] }
-lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder", "optimization"] }
-tar = "0.4"
-flate2 = "1.1"
-bzip2 = "0.6"
-syntect = { version = "5", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
-ruzstd = "0.9"
-blake3 = { version = "1.8.9", features = ["pure"] }
-md-5 = "0.11.0"
-sha1 = "0.11.0"
-crc32fast = "1.5.6"
+chrono.workspace = true
+dirs.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+lucis-rover-core.workspace = true
+lucis-rover-index.workspace = true
+lucis-rover-ops.workspace = true
+lucis-rover-storage.workspace = true
+notify.workspace = true
+raw-window-handle.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zip.workspace = true
+windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RestartManager", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Ioctl", "Win32_System_IO", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_Wmi", "Win32_System_Variant", "Win32_System_Rpc", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Search", "Win32_System_Services", "Win32_System_LibraryLoader", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Data_Pdf", "Storage_Streams", "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common"] }
+portable-pty.workspace = true
+vt100.workspace = true
+lucis-rover-content.workspace = true
+lucis-rover-plugins.workspace = true
+lucis-rover-launcher.workspace = true
+sha2.workspace = true
+ed25519-dalek.workspace = true
+sevenz-rust2 = { workspace = true, features = ["aes256", "bzip2", "compress", "deflate", "ppmd"] }
+lzma-rust2 = { workspace = true, features = ["std", "xz", "encoder", "optimization"] }
+tar.workspace = true
+flate2.workspace = true
+bzip2.workspace = true
+syntect.workspace = true
+ruzstd.workspace = true
+blake3.workspace = true
+md-5.workspace = true
+sha1.workspace = true
+crc32fast.workspace = true
 
 [dev-dependencies]
-sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress", "util"] }
-lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
+sevenz-rust2 = { workspace = true, features = ["compress", "util"] }
+lzma-rust2 = { workspace = true, features = ["std", "xz", "encoder"] }
 
 [build-dependencies]
-embed-manifest = "1.5.1"
+embed-manifest.workspace = true

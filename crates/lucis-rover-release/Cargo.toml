@@ -4,9 +4,12 @@ version = "0.1.0"
 edition = "2024"
 description = "Release signing for Lucis Rover updates: key generation and update.json signing"
 
+[lints]
+workspace = true
+
 [dependencies]
-ed25519-dalek = "3.0.0"
-getrandom = "0.4.3"
-lucis-rover-launcher = { version = "0.1.0", path = "../lucis-rover-launcher" }
-serde_json = "1.0.154"
-sha2 = "0.11.3"
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+lucis-rover-launcher.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

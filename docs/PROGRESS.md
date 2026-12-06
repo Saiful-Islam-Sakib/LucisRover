@@ -10,6 +10,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Modular refactor, phases 1-5 (in progress)
+- R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
+  lint policy from the root manifest. Per-crate Windows features and archive feature sets are
+  preserved. Compared Cargo's resolved dependency/feature graph before and after: identical;
+  the lockfile is unchanged. Formatting, strict workspace Clippy and all 219 runnable tests pass
+  (the same five opt-in app tests remain ignored).
+- Next: shared Windows string/process primitives, portable-aware directory policy and reusable
+  widgets, followed by feature/module boundaries. System and regression checks run again after
+  the remaining phases; hardware/admin paths are not claimed tested without exercising them.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
