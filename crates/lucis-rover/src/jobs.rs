@@ -343,6 +343,15 @@ pub(crate) struct Ops {
     /// Close was requested while jobs were running.
     pub confirm_quit: bool,
     pub quitting: bool,
+    /// Closing the programs that lock the file in a job's error.
+    pub closing: Option<Closing>,
+}
+
+/// The "Close programs" step of an error dialog.
+pub(crate) struct Closing {
+    pub job: u64,
+    pub busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    pub error: Option<String>,
 }
 
 impl Ops {

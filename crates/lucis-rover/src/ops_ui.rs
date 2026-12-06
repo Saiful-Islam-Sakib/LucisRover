@@ -429,10 +429,81 @@ impl App {
         let job = &mut self.ops.jobs[i];
         let Some((e, _)) = &job.error else { return };
         let mut choice = None;
+        let closing = &mut self.ops.closing;
+        if closing.as_ref().is_some_and(|c| c.job != job.id) {
+            *closing = None;
+        }
         Modal::new(Id::unique(("error", job.id))).show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.heading("Something went wrong");
             ui.label(e.message());
+            if let Some(c) = closing.as_mut() {
+                if let Some(rx) = &c.busy {
+                    match rx.try_recv() {
+                        Ok(Ok(())) => {
+                            choice = Some(ErrorChoice::Retry);
+                            c.busy = None;
+                        }
+                        Ok(Err(msg)) => {
+                            c.error = Some(msg);
+                            c.busy = None;
+                        }
+                        Err(_) => {
+                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+                if c.busy.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Closing…");
+                    });
+                } else {
+                    ui.label(format!(
+                        "Close {}? Close programs asks them to close, as Windows Update does. \
+                         End programs stops them at once and loses anything unsaved.",
+                        e.holders.join(", ")
+                    ));
+                    if let Some(err) = &c.error {
+                        ui.colored_label(ui.visuals().error_fg_color, err);
+                    }
+                    ui.add_space(6.0);
+                    let mut start = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Close programs").clicked() {
+                            start = Some(false);
+                        }
+                        if ui
+                            .button(
+                                RichText::new("End programs").color(ui.visuals().error_fg_color),
+                            )
+                            .on_hover_text("Stops them immediately, without asking them to save")
+                            .clicked()
+                        {
+                            start = Some(true);
+                        }
+                        if ui.button("Back").clicked() {
+                            start = None;
+                            c.error = Some(String::new());
+                        }
+                    });
+                    if c.error.as_deref() == Some("") {
+                        *closing = None;
+                    } else if let Some(force) = start {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        let path = e.path.clone();
+                        let repaint = ctx.clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::winops::close_lock_holders(&path, force));
+                            repaint.request_repaint();
+                        });
+                        c.error = None;
+                        c.busy = Some(rx);
+                    }
+                }
+                return;
+            }
             if !e.holders.is_empty() {
                 ui.label("Close it there, then choose Try again.");
             }
@@ -443,6 +514,18 @@ impl App {
             ui.horizontal(|ui| {
                 if ui.button("Try again").clicked() {
                     choice = Some(ErrorChoice::Retry);
+                }
+                if !e.holders.is_empty()
+                    && ui
+                        .button("Close programs…")
+                        .on_hover_text("Close the programs that have it open, then try again")
+                        .clicked()
+                {
+                    *closing = Some(crate::jobs::Closing {
+                        job: job.id,
+                        busy: None,
+                        error: None,
+                    });
                 }
                 if ui.button("Skip").clicked() {
                     choice = Some(ErrorChoice::Skip);
@@ -460,6 +543,7 @@ impl App {
             });
         });
         if let Some(c) = choice {
+            self.ops.closing = None;
             if c == ErrorChoice::Cancel {
                 job.control.cancel();
             }

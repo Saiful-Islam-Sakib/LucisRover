@@ -14,6 +14,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 8 · Close the programs that lock a file (done)
+
+- When an operation fails because a file is open elsewhere, the error dialog (which already named the programs via the Restart Manager) has **Close programs…**. It switches to a confirmation listing them with **Close programs** (asks them to close, `RmShutdown` without flags, like Windows Update), **End programs** (`RmForceShutdown`, red, loses unsaved work) and **Back**. It runs on a worker thread with a spinner; on success the step is retried automatically, otherwise the reason is shown and you can force or go back.
+- `winops::close_lock_holders` refuses when the holder is this app, a critical system process or Explorer (closing Explorer would take the shell down). The session code is shared with `lock_holders` through `with_rm_session`. Folders still show no holders (the Restart Manager only tracks files).
+- Note: ending a *console* program closes its console; that's why the test gives its child its own console.
+- Tests: `ends_programs_that_lock_a_file` (`#[ignore]`, real PowerShell child). Verified in the app: a file locked by a hidden PowerShell, Shift+Delete → error → Close programs… → End programs → deleted.
 ### 22 · Recycle Bin for long and special paths (done)
 
 - `SHFileOperationW` can't recycle paths of 260+ characters or names like `CON`/`dot.`. `WinPlatform::trash` now splits the batch: those paths (anything `os_path` would prefix) go through `recycle_directly`, the rest through the shell as before.
