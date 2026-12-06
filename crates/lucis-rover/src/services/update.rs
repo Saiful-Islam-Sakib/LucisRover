@@ -31,7 +31,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Ed25519 public key (hex) that update packages must be signed with; written by
 /// `scripts\release-key.ps1`. A build without one can check for updates but won't install them.
-const PUBLIC_KEY: &str = include_str!("../update-key.pub");
+const PUBLIC_KEY: &str = include_str!(r"..\..\update-key.pub");
 
 fn public_key() -> String {
     // Development builds can be tested against a throwaway key.

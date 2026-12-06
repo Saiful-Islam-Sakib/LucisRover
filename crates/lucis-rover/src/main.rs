@@ -1,30 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod archive;
 mod archive_ui;
 mod basket;
 mod bookmark_ui;
-mod bookmarks;
 mod boxsearch;
-mod checksum;
 mod checksum_ui;
-mod cloud;
 mod cloud_ui;
 mod commands;
 mod compare_ui;
-mod content_svc;
 mod diff_ui;
 mod diskmgmt_ui;
 mod diskusage_ui;
 mod dragdrop;
 mod dups_ui;
 mod everything;
-mod foldersize;
-mod git;
 mod health_ui;
 mod icons;
-mod index_svc;
 mod jobs;
 mod keyhook;
 mod keymap;
@@ -35,36 +27,32 @@ mod ops_ui;
 mod pack_ui;
 mod platform;
 mod plugins_ui;
-mod preview;
 mod preview_ui;
 mod props;
 mod props_ui;
 mod rename_ui;
-mod search;
 mod search_ui;
 mod searchfolders;
-mod session;
-mod settings;
+mod services;
 mod settings_ui;
 mod shellmenu;
 mod snapshot;
 mod storage_ui;
-mod tags;
 mod tags_ui;
-mod tools;
 mod ui;
-mod update;
 mod views;
-mod watch;
 mod win;
 mod winhelper;
 mod winops;
 mod winsearch;
 mod winstorage;
 mod workspaces;
-mod wsl;
-mod zipjob;
 
+pub(crate) use services::stores::{bookmarks, session, settings, tags};
+pub(crate) use services::{
+    archive, checksum, cloud, content_svc, foldersize, git, index_svc, preview, search, tools,
+    update, watch, wsl, zipjob,
+};
 pub(crate) use ui::{accessibility, chrome, fonts, highlight, theme};
 pub(crate) use views::{
     columns, details, filelist, navtree, palette, sidebar, terminal, thispc, tips,

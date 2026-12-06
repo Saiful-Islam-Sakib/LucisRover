@@ -63,6 +63,10 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   keep existing callers consistent; modules used only for `impl App` need no alias.
   Formatting, strict app Clippy and the 109 runnable app regressions pass.
   This is a layout step, not a claim that native calls or feature dependencies are isolated yet.
+- R2.1 service grouping complete: archive/checksum/cloud/index/content/Git/preview/search/tool/
+  update/watch/WSL workers live in `services`; configuration models live in `services/stores`.
+  Existing aliases and JSON formats are retained. The update public-key include still reads
+  the same tracked public key after the move. Strict app Clippy and regressions pass.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
