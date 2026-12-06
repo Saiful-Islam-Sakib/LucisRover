@@ -63,6 +63,7 @@ pub enum Cmd {
     BatchRename,
     NewFolder,
     Undo,
+    Redo,
     Duplicate,
     CreateSymlink,
     CreateHardLink,
@@ -347,6 +348,13 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::CopyItems, "Copy", &[k(CTRL, Key::C)], false),
     c(Cmd::CutItems, "Cut", &[k(CTRL, Key::X)], false),
     c(Cmd::Paste, "Paste", &[k(CTRL, Key::V)], false),
+    // Before Undo: Ctrl+Z also matches Ctrl+Shift+Z.
+    c(
+        Cmd::Redo,
+        "Redo last undone file operation",
+        &[k(CTRL, Key::Y), k(CTRL_SHIFT, Key::Z)],
+        false,
+    ),
     c(
         Cmd::Undo,
         "Undo last file operation",

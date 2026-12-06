@@ -14,6 +14,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 21 · Redo (done)
+- Ctrl+Y / Ctrl+Shift+Z (palette "Redo last undone file operation"; also in the list's
+  background menu and the toolbar "More" menu) puts back the most recently undone operation.
+- `Journal` entries gain `redo` (serde default, so old `journal.json` loads). When an undo
+  succeeds, its own inverse steps become the redo; redoing runs them (`What::Redo`) and
+  stores the new inverse as the entry's undo. Any new operation clears every redo, as in editors.
+- Redo goes oldest-undone first (`next_redo`); the toast after a redo offers Undo again.
+- Redo is listed before Undo in `COMMANDS`: egui's `consume_shortcut` lets Ctrl+Z match Ctrl+Shift+Z.
+- Verified: copy+paste → Ctrl+Z (copy recycled) → restart → Ctrl+Y (copy restored from the
+  Recycle Bin, toast "Redid …"). Journal test extended.
+
 ### 20 · Drop onto tabs and breadcrumbs (done)
 - While dragging items, every tab and breadcrumb that is a real local folder is a drop target
   (same move/copy rules and badge as other targets; `dragdrop::droppable`).

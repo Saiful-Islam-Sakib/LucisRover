@@ -986,6 +986,7 @@ impl App {
             Cmd::CloseWorkspace => self.close_workspace(),
             Cmd::NewFolder => self.new_folder(s),
             Cmd::Undo => self.undo_last(),
+            Cmd::Redo => self.redo_last(),
             Cmd::Duplicate => self.duplicate(s),
             Cmd::CreateSymlink => self.make_links(s, LinkKind::Symbolic, false),
             Cmd::CreateHardLink => self.make_links(s, LinkKind::Hard, false),

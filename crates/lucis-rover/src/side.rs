@@ -210,6 +210,7 @@ impl App {
                         ("Select all", Cmd::SelectAll),
                         ("Copy path", Cmd::CopyPath),
                         ("Undo", Cmd::Undo),
+                        ("Redo", Cmd::Redo),
                     ] {
                         if ui
                             .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))

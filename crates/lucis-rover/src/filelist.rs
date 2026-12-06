@@ -724,6 +724,7 @@ impl App {
                 for (label, cmd) in [
                     ("Paste", Cmd::Paste),
                     ("Undo", Cmd::Undo),
+                    ("Redo", Cmd::Redo),
                     ("New folder", Cmd::NewFolder),
                     ("Select all", Cmd::SelectAll),
                 ] {

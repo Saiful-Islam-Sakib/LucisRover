@@ -59,6 +59,10 @@ pub(crate) enum What {
         entry: u64,
         label: String,
     },
+    Redo {
+        entry: u64,
+        label: String,
+    },
     NewFolder {
         directory: PathBuf,
         path: Option<PathBuf>,
@@ -204,6 +208,7 @@ impl Job {
             What::Trash(p) => format!("Moving {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleting {}", items(p)),
             What::Undo { label, .. } => format!("Undoing \"{label}\""),
+            What::Redo { label, .. } => format!("Redoing \"{label}\""),
             What::NewFolder {
                 directory, path, ..
             } => path.as_ref().map_or_else(
@@ -263,6 +268,7 @@ impl Job {
             What::Trash(p) => format!("Moved {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleted {} permanently", items(p)),
             What::Undo { label, .. } => format!("Undid \"{label}\""),
+            What::Redo { label, .. } => format!("Redid \"{label}\""),
             What::NewFolder { path, .. } => path.as_ref().map_or_else(
                 || "Created a folder".to_owned(),
                 |path| format!("Created folder \"{}\"", display_name(path)),
@@ -945,7 +951,22 @@ impl App {
         match &job.what {
             What::Undo { entry, .. } => {
                 if report.errors.is_empty() && !report.cancelled {
-                    self.ops.journal.mark_undone(*entry);
+                    let redo = if report.undoable {
+                        report.undo.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    self.ops.journal.mark_undone(*entry, redo);
+                }
+            }
+            What::Redo { entry, .. } => {
+                if report.errors.is_empty() && !report.cancelled {
+                    self.ops
+                        .journal
+                        .mark_redone(*entry, report.undo.clone(), report.undoable);
+                    if report.undoable {
+                        undo = Some(*entry);
+                    }
                 }
             }
             _ => {
@@ -1370,6 +1391,23 @@ impl App {
         let (label, steps) = (entry.label.clone(), entry.undo.clone());
         self.ops.toast = None;
         self.start_steps(What::Undo { entry: id, label }, steps, Policy::KeepBoth);
+    }
+
+    /// Ctrl+Y: puts back the operation most recently undone.
+    pub(crate) fn redo_last(&mut self) {
+        let Some(e) = self.ops.journal.next_redo() else {
+            self.notify("Nothing to redo.");
+            return;
+        };
+        let (id, label, steps) = (e.id, e.label.clone(), e.redo.clone());
+        let busy = self.ops.jobs.iter().any(|j| {
+            matches!(&j.what, What::Undo { entry, .. } | What::Redo { entry, .. } if *entry == id)
+        });
+        if busy {
+            return;
+        }
+        self.ops.toast = None;
+        self.start_steps(What::Redo { entry: id, label }, steps, Policy::KeepBoth);
     }
 
     /// Window close with jobs running: ask first; afterwards cancel and close when they stop.
