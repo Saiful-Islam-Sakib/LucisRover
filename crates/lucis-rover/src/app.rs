@@ -158,6 +158,7 @@ pub struct App {
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::columns::ColumnCache,
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,
+    pub(crate) group_rename: Option<crate::sidebar::GroupRename>,
     saved_bookmarks: String,
     pub(crate) tags: crate::tags::Tags,
     saved_tags: String,
@@ -297,6 +298,7 @@ impl App {
             column_cache: Default::default(),
             backdrop: None,
             bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
+            group_rename: None,
             saved_bookmarks: String::new(),
             tags: crate::tags::Tags::load(),
             saved_tags: String::new(),
@@ -1827,6 +1829,7 @@ impl eframe::App for App {
             || self.checksums.is_some()
             || self.pack.is_some()
             || self.search_folders.dialog.is_some()
+            || self.group_rename.is_some()
             || self.props.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
@@ -1866,6 +1869,7 @@ impl eframe::App for App {
         self.checksums_window(&ctx);
         self.pack_dialog(&ctx);
         self.search_folder_dialog(&ctx);
+        self.group_rename_dialog(&ctx);
         self.props_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);

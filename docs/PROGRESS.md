@@ -14,6 +14,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 19 · Rename bookmark group (done)
+- Right-click a bookmark group → "Rename group…" (above Ungroup) opens a small modal
+  (`sidebar.rs` `GroupRename`, `group_rename_dialog`; Enter consumed up front).
+- `Bookmarks::rename_group(from, name)` renames only the last level, keeps subgroups, and
+  refuses empty names, "/" and a name a sibling group already has. Test added.
+- Verified end to end: Work/Clients → Work/Customers saved to `bookmarks.json`.
+
 ### 14 · Format / partition / resize (gated) (done)
 - Off by default: "Disk management" checkbox in the Storage window (`settings.disk_management`).
   When on, non-Windows disks get Format… / Resize… / Delete… per partition, "New partition…" on

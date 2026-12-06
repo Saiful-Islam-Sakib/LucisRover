@@ -33,6 +33,7 @@ enum PlaceAction {
     MoveFavorite(usize, isize),
     EditBookmark(PathBuf, egui::Rect),
     Ungroup(String),
+    RenameGroup(String),
     ClearRecent,
     DropHover(PathBuf),
     Forget(PathBuf),
@@ -209,6 +210,9 @@ impl App {
                 ui.data_mut(|d| d.insert_persisted(id, !open));
             }
             resp.context_menu(|ui| {
+                if ui.button(theme::mi("Rename group…")).clicked() {
+                    *action = Some(PlaceAction::RenameGroup(sub.clone()));
+                }
                 if ui.button(theme::mi("Ungroup")).clicked() {
                     *action = Some(PlaceAction::Ungroup(sub.clone()));
                 }
@@ -775,6 +779,15 @@ impl App {
             Some(PlaceAction::MoveFavorite(i, d)) => self.bookmarks.shift(i, d),
             Some(PlaceAction::EditBookmark(p, at)) => self.edit_bookmark(p, at),
             Some(PlaceAction::Ungroup(f)) => self.bookmarks.rename_folder(&f, ""),
+            Some(PlaceAction::RenameGroup(from)) => {
+                let text = from.rsplit('/').next().unwrap_or(&from).to_owned();
+                self.group_rename = Some(GroupRename {
+                    from,
+                    text,
+                    error: None,
+                    focus: true,
+                });
+            }
             Some(PlaceAction::ClearRecent) => self.recent.clear(),
             Some(PlaceAction::DropHover(p)) => self.drop_hover = Some(p),
             Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
@@ -854,6 +867,54 @@ impl App {
             if exp == Expand::Open {
                 self.folder_children(ui, sec, p, depth + 1, current, action);
             }
+        }
+    }
+}
+
+/// "Rename group…" on a bookmark group.
+pub(crate) struct GroupRename {
+    from: String,
+    text: String,
+    error: Option<String>,
+    focus: bool,
+}
+
+impl App {
+    pub(crate) fn group_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(r) = &mut self.group_rename else {
+            return;
+        };
+        let mut ok = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("group-rename")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.heading("Rename group");
+            ui.add_space(6.0);
+            let edit = ui.add(egui::TextEdit::singleline(&mut r.text).desired_width(f32::INFINITY));
+            if std::mem::take(&mut r.focus) {
+                edit.request_focus();
+            }
+            if let Some(e) = &r.error {
+                ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Rename").clicked() {
+                    ok = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if ok {
+            match self.bookmarks.rename_group(&r.from, &r.text) {
+                Ok(()) => close = true,
+                Err(e) => r.error = Some(e),
+            }
+        }
+        if close || modal.should_close() {
+            self.group_rename = None;
         }
     }
 }

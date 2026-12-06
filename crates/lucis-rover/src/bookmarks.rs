@@ -280,6 +280,32 @@ impl Bookmarks {
         self.items.swap(i, j);
     }
 
+    /// Renames the last level of group `from` (`Work/Clients` → `Work/Customers`), keeping its
+    /// subgroups. Refuses empty names, `/`, and names a sibling group already has.
+    pub fn rename_group(&mut self, from: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the group a name.".into());
+        }
+        if name.contains('/') {
+            return Err("Group names can't contain \"/\".".into());
+        }
+        let parent = from.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        let to = if parent.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{parent}/{name}")
+        };
+        if to == from {
+            return Ok(());
+        }
+        if self.subfolders(parent).contains(&to) {
+            return Err(format!("There's already a group called \"{name}\" here."));
+        }
+        self.rename_folder(from, &to);
+        Ok(())
+    }
+
     /// Renames a group (and its subgroups); `to` empty moves its contents to the parent.
     pub fn rename_folder(&mut self, from: &str, to: &str) {
         let to = normalize_folder(to);
@@ -367,5 +393,25 @@ mod tests {
         assert_eq!(b.items[1].folder, "Jobs/Clients");
         b.rename_folder("Jobs/Clients", "");
         assert_eq!(b.items[1].folder, "Jobs");
+    }
+
+    #[test]
+    fn rename_group_keeps_the_parent_and_refuses_clashes() {
+        let mut b = Bookmarks {
+            version: 1,
+            items: vec![
+                bm(r"C:\1", "Work/Clients"),
+                bm(r"C:\2", "Work/Clients/Old"),
+                bm(r"C:\3", "Work/Internal"),
+            ],
+        };
+        b.rename_group("Work/Clients", " Customers ").unwrap();
+        assert_eq!(b.items[0].folder, "Work/Customers");
+        assert_eq!(b.items[1].folder, "Work/Customers/Old");
+        assert!(b.rename_group("Work/Customers", "Internal").is_err());
+        assert!(b.rename_group("Work/Customers", "a/b").is_err());
+        assert!(b.rename_group("Work", "  ").is_err());
+        b.rename_group("Work", "Jobs").unwrap();
+        assert_eq!(b.items[2].folder, "Jobs/Internal");
     }
 }
