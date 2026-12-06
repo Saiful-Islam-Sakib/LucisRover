@@ -55,6 +55,14 @@ The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` f
 
 Prints private/working-set memory and saves a PNG of the rendered frame. It uses the in-app snapshot because `PrintWindow` / `CopyFromScreen` can't capture OpenGL surfaces in this environment.
 
+Compare a new capture with a saved baseline; pixels are considered changed when any RGB
+channel differs by more than the tolerance:
+
+```powershell
+.\scripts\screenshot-diff.ps1 -Expected .\baseline.png -Actual $env:TEMP\shot.png `
+  -ChannelTolerance 8 -MaxChangedPercent 0.1
+```
+
 Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) with real `WM_KEYDOWN` messages, start the app and run:
 
 ```powershell

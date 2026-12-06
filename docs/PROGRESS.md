@@ -10,6 +10,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Phase 0 safety baseline (R0.1 complete; R0.2 and R0.3 in progress)
+- Before Phase 0, copied the entire clean repository at `5d982ce` to
+  `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
+  9,742,438,159 bytes; the copy includes `.git`, `target` and `dist`.
+- Captured 11 independent UI screenshots: main, dual pane, command palette, Settings, content
+  search, storage, duplicates, disk usage, folder compare, Network and a 100k-file folder.
+  Screenshots and `manifest.json` are outside the repository in the session's
+  `phase0-screenshots` artifact directory. Each screen used a fresh isolated config.
+- Added `scripts/screenshot-diff.ps1` to compare screenshots with configurable per-channel and
+  changed-pixel thresholds. Verified exact self-comparison passes and a deliberately changed
+  pixel fails. Usage is in `docs/BUILDING.md`.
+
 ### Pre-release legacy-name cleanup (done)
 - Removed former-name settings-folder and cloud-key migration code and the legacy backup
   ignore rule. Current-name settings, credential targets and signing keys are unchanged.
