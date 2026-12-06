@@ -10,7 +10,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
-### Phase 0 safety baseline (R0.1 and R0.2 complete; R0.3 in progress)
+### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
   9,742,438,159 bytes; the copy includes `.git`, `target` and `dist`.
@@ -23,6 +23,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   pixel fails. Usage is in `docs/BUILDING.md`.
 - R0.2: see [PERF.md](PERF.md) for five-run startup/memory results, the 4,863-item folder
   measurement, the 100k-file UI/index/search/sort results and their limitations.
+- R0.3: baseline Clippy diagnostics were captured for production targets (`--bins --lib`) and
+  all targets. Production counts: 106 `unwrap_used`, 31 `expect_used`, 213
+  `undocumented_unsafe_blocks`, 77 `too_many_lines` (Clippy's default 100-line threshold), and
+  0 `large_enum_variant`. All-target counts: 657, 60, 427, 154, and 0 respectively.
+- Did not enable these lints in workspace manifests: CI currently runs Clippy with `-D warnings`,
+  so adding warning-level lints would turn existing debt into build failures. Keep the existing
+  CI gate intact; roll these out after reducing the baseline or adding an explicit baseline-aware
+  CI check.
 
 ### Pre-release legacy-name cleanup (done)
 - Removed former-name settings-folder and cloud-key migration code and the legacy backup
