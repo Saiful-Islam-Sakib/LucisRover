@@ -686,8 +686,10 @@ impl App {
 
 /// Runs each process in turn; output is captured unless the action shows a window.
 fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> {
-    use crate::platform::process::CREATE_NO_WINDOW;
-    use std::os::windows::process::CommandExt;
+    use crate::platform::process::capture;
+    use std::time::{Duration, Instant};
+    const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+    let deadline = Instant::now() + Duration::from_secs(5 * 60);
     let mut all = String::new();
     for run in runs {
         let mut cmd = run.command();
@@ -696,15 +698,17 @@ fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> {
                 .map_err(|e| format!("couldn't start {}: {e}", run.program.display()))?;
             continue;
         }
-        cmd.creation_flags(CREATE_NO_WINDOW)
-            .stdin(std::process::Stdio::null());
-        let out = cmd
-            .output()
-            .map_err(|e| format!("couldn't start {}: {e}", run.program.display()))?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        let out = capture(
+            &mut cmd,
+            deadline.saturating_duration_since(Instant::now()),
+            None,
+            MAX_OUTPUT.saturating_sub(all.len()),
+        )
+        .map_err(|error| error.to_string())?;
+        let stdout = out.stdout;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let msg = err
+            let msg = out
+                .stderr
                 .lines()
                 .chain(stdout.lines())
                 .map(str::trim)
@@ -712,6 +716,11 @@ fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> {
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("exit code {}", out.status.code().unwrap_or(-1)));
             return Err(msg);
+        }
+        if stdout.len() > MAX_OUTPUT.saturating_sub(all.len()) {
+            return Err(
+                crate::platform::process::RunError::OutputLimit { limit: MAX_OUTPUT }.to_string(),
+            );
         }
         all.push_str(&stdout);
     }

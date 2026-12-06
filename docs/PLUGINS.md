@@ -9,6 +9,11 @@ A plugin can add:
 
 Actions run as you, with your permissions. Only turn on plugins you trust.
 
+Hidden actions have a five-minute deadline for the whole action and an 8 MiB captured-output
+limit. Exceeding either stops the background command and reports an error, rather than returning
+truncated output as success. Commands explicitly launched with `window = true` remain
+user-controlled and are not subject to capture limits.
+
 ## Manifest
 
 ```toml

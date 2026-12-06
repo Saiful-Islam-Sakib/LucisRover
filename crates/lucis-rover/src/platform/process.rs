@@ -1,65 +1,381 @@
 use std::{
-    io::Read,
-    os::windows::process::CommandExt,
-    process::{Command, Stdio},
+    ffi::OsString,
+    fmt,
+    io::{self, Read},
+    os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use windows::Win32::{
+    Foundation::{ERROR_BROKEN_PIPE, HANDLE},
+    System::{
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, TerminateJobObject,
+        },
+        Pipes::PeekNamedPipe,
+    },
+};
 
-/// Runs a command without a console window and returns its stdout, failing on a non-zero exit
-/// or after `secs` seconds.
-pub(crate) fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) enum RunError {
+    Start {
+        program: OsString,
+        source: io::Error,
+    },
+    Io {
+        operation: &'static str,
+        source: io::Error,
+    },
+    Cancelled,
+    TimedOut,
+    OutputLimit {
+        limit: usize,
+    },
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Start { program, source } => write!(f, "Couldn't start {program:?}: {source}"),
+            Self::Io { operation, source } => write!(f, "Couldn't {operation}: {source}"),
+            Self::Cancelled => f.write_str("Cancelled."),
+            Self::TimedOut => f.write_str("It took too long and was stopped."),
+            Self::OutputLimit { limit } => {
+                write!(f, "Output exceeded the {limit}-byte limit and was stopped.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RunError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Start { source, .. } | Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct Captured {
+    pub status: ExitStatus,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+struct Job(OwnedHandle);
+
+impl Job {
+    fn new() -> io::Result<Self> {
+        // SAFETY: no name/security pointer is supplied; success returns an owned job handle.
+        let handle = unsafe { CreateJobObjectW(None, None) }.map_err(io::Error::other)?;
+        // SAFETY: the newly created handle is valid and has exactly one owner.
+        let job = Self(unsafe { OwnedHandle::from_raw_handle(handle.0) });
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: info has the documented layout and remains alive for the synchronous call.
+        unsafe {
+            SetInformationJobObject(
+                job.handle(),
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            )
+        }
+        .map_err(io::Error::other)?;
+        Ok(job)
+    }
+
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.0.as_raw_handle())
+    }
+
+    fn assign(&self, child: &Child) -> io::Result<()> {
+        // SAFETY: both handles remain owned and valid throughout the call.
+        unsafe { AssignProcessToJobObject(self.handle(), HANDLE(child.as_raw_handle())) }
+            .map_err(io::Error::other)
+    }
+
+    fn stop(&self, child: &mut Child) -> io::Result<()> {
+        // SAFETY: this private job contains only this command and its descendants.
+        unsafe { TerminateJobObject(self.handle(), 1) }.map_err(io::Error::other)?;
+        child.wait().map(|_| ())
+    }
+}
+
+fn failure(operation: &'static str, source: io::Error) -> RunError {
+    RunError::Io { operation, source }
+}
+
+/// Reads only available pipe bytes, so an inherited pipe cannot block the timeout/cancel loop.
+/// The private process job is stopped before returning.
+pub(crate) fn capture(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    max_output: usize,
+) -> Result<Captured, RunError> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(RunError::Cancelled);
+    }
+    if timeout.is_zero() {
+        return Err(RunError::TimedOut);
+    }
+    let started = Instant::now();
+    let job = Job::new().map_err(|e| failure("create a background-process job", e))?;
     let mut child = cmd
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Couldn't start {:?}: {e}", cmd.get_program()))?;
-    let read = |r: Option<Box<dyn Read + Send>>| {
-        thread::spawn(move || {
-            let mut b = Vec::new();
-            if let Some(mut r) = r {
-                let _ = r.read_to_end(&mut b);
+        .map_err(|source| RunError::Start {
+            program: cmd.get_program().to_owned(),
+            source,
+        })?;
+    if let Err(error) = job.assign(&child) {
+        let cleanup = child.kill().and_then(|_| child.wait().map(|_| ()));
+        let source = match cleanup {
+            Ok(()) => error,
+            Err(cleanup) => {
+                io::Error::other(format!("{error}; stopping the child failed: {cleanup}"))
             }
-            String::from_utf8_lossy(&b).into_owned()
-        })
-    };
-    let out = read(child.stdout.take().map(|r| Box::new(r) as _));
-    let err = read(child.stderr.take().map(|r| Box::new(r) as _));
-    let started = Instant::now();
-    let status = loop {
-        if let Ok(Some(st)) = child.try_wait() {
-            break Some(st);
-        }
-        if started.elapsed() > Duration::from_secs(secs) {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    let (out, err) = (
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
+        };
+        return Err(failure("manage the background process", source));
+    }
+    let result = collect(
+        &mut child,
+        timeout.saturating_sub(started.elapsed()),
+        cancel,
+        max_output,
     );
-    match status {
-        Some(st) if st.success() => Ok(out),
-        Some(st) => {
-            let msg = if err.trim().is_empty() { &out } else { &err };
-            let last = msg
-                .lines()
-                .map(str::trim)
-                .rfind(|l| !l.is_empty() && !l.chars().all(|c| "-\\|/ ".contains(c)))
-                .unwrap_or("");
-            Err(if last.is_empty() {
-                format!("It failed (exit code {}).", st.code().unwrap_or(-1))
-            } else {
-                last.to_owned()
-            })
+    if let Err(cleanup) = job.stop(&mut child) {
+        let source = match &result {
+            Ok(_) => cleanup,
+            Err(error) => io::Error::other(format!("{error}; cleanup also failed: {cleanup}")),
+        };
+        return Err(failure("stop the background process", source));
+    }
+    result
+}
+
+fn collect(
+    child: &mut Child,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    max_output: usize,
+) -> Result<Captured, RunError> {
+    let missing_pipe = || {
+        failure(
+            "capture process output",
+            io::Error::other("Missing output pipe"),
+        )
+    };
+    let mut stdout = child.stdout.take().ok_or_else(missing_pipe)?;
+    let mut stderr = child.stderr.take().ok_or_else(missing_pipe)?;
+    let (mut out, mut err, mut total) = (Vec::new(), Vec::new(), 0);
+    let started = Instant::now();
+    let mut status = None;
+    loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RunError::Cancelled);
         }
-        None => Err("It took too long and was stopped.".into()),
+        if started.elapsed() >= timeout {
+            return Err(RunError::TimedOut);
+        }
+        if status.is_none() {
+            status = child
+                .try_wait()
+                .map_err(|e| failure("check the background process", e))?;
+        }
+        let read_out = drain(&mut stdout, &mut out, &mut total, max_output)?;
+        let read_err = drain(&mut stderr, &mut err, &mut total, max_output)?;
+        if let Some(status) = status
+            && !read_out
+            && !read_err
+        {
+            return Ok(Captured {
+                status,
+                stdout: String::from_utf8_lossy(&out).into_owned(),
+                stderr: String::from_utf8_lossy(&err).into_owned(),
+            });
+        }
+        if !read_out && !read_err {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn drain(
+    pipe: &mut (impl Read + AsRawHandle),
+    bytes: &mut Vec<u8>,
+    total: &mut usize,
+    limit: usize,
+) -> Result<bool, RunError> {
+    let mut available = 0;
+    // SAFETY: this is a live pipe with one reader. Only the available-byte count is requested.
+    if let Err(error) = unsafe {
+        PeekNamedPipe(
+            HANDLE(pipe.as_raw_handle()),
+            None,
+            0,
+            None,
+            Some(&mut available),
+            None,
+        )
+    } {
+        if error.code() == ERROR_BROKEN_PIPE.to_hresult() {
+            return Ok(false);
+        }
+        return Err(failure("inspect process output", io::Error::other(error)));
+    }
+    if available == 0 {
+        return Ok(false);
+    }
+    let mut buffer = [0; 16 * 1024];
+    let count = (available as usize).min(buffer.len());
+    let read = pipe
+        .read(&mut buffer[..count])
+        .map_err(|e| failure("read process output", e))?;
+    if read > limit.saturating_sub(*total) {
+        return Err(RunError::OutputLimit { limit });
+    }
+    bytes.extend_from_slice(&buffer[..read]);
+    *total += read;
+    Ok(read != 0)
+}
+
+pub(crate) fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
+    let captured = capture(cmd, Duration::from_secs(secs), None, MAX_OUTPUT)
+        .map_err(|error| error.to_string())?;
+    if captured.status.success() {
+        return Ok(captured.stdout);
+    }
+    let msg = if captured.stderr.trim().is_empty() {
+        &captured.stdout
+    } else {
+        &captured.stderr
+    };
+    let last = msg
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty() && !l.chars().all(|c| "-\\|/ ".contains(c)))
+        .unwrap_or("");
+    Err(if last.is_empty() {
+        format!(
+            "It failed (exit code {}).",
+            captured.status.code().unwrap_or(-1)
+        )
+    } else {
+        last.to_owned()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn sleep_command() -> Command {
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 30",
+        ]);
+        cmd
+    }
+
+    #[test]
+    fn captures_both_streams_and_nonzero_status() {
+        let mut cmd = Command::new("cmd.exe");
+        cmd.args(["/D", "/C", "(echo stdout)&(echo stderr 1>&2)&exit /B 7"]);
+        let out = capture(&mut cmd, Duration::from_secs(10), None, 1024).unwrap();
+        assert_eq!(out.status.code(), Some(7));
+        assert!(out.stdout.contains("stdout"));
+        assert!(out.stderr.contains("stderr"));
+    }
+
+    #[test]
+    fn timeout_and_cancellation_stop_running_commands() {
+        let started = Instant::now();
+        assert!(matches!(
+            capture(
+                &mut Command::new("must-not-be-started"),
+                Duration::ZERO,
+                None,
+                1024
+            ),
+            Err(RunError::TimedOut)
+        ));
+        assert!(matches!(
+            capture(&mut sleep_command(), Duration::from_millis(100), None, 1024),
+            Err(RunError::TimedOut)
+        ));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let setter = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(
+            capture(
+                &mut sleep_command(),
+                Duration::from_secs(10),
+                Some(&cancel),
+                1024
+            ),
+            Err(RunError::Cancelled)
+        ));
+        setter.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn refuses_excess_output_instead_of_truncating_success() {
+        let mut cmd = Command::new("cmd.exe");
+        cmd.args(["/D", "/C", "for /L %i in (1,1,10000) do @echo output"]);
+        assert!(matches!(
+            capture(&mut cmd, Duration::from_secs(10), None, 1024),
+            Err(RunError::OutputLimit { limit: 1024 })
+        ));
+    }
+
+    #[test]
+    fn inherited_pipe_does_not_hang_and_descendant_is_stopped() {
+        use windows::Win32::{
+            Foundation::WAIT_OBJECT_0,
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile", "-NonInteractive", "-Command",
+            "$p = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -NoNewWindow -PassThru; Write-Output $p.Id",
+        ]);
+        let started = Instant::now();
+        let output = capture(&mut cmd, Duration::from_secs(10), None, 1024).unwrap();
+        assert!(output.status.success(), "{}", output.stderr);
+        let pid: u32 = output.stdout.trim().parse().unwrap();
+        // SAFETY: this only opens a synchronization handle for the child started by this test.
+        if let Ok(handle) = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) } {
+            // SAFETY: this successful OpenProcess handle now has one RAII owner.
+            let handle = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+            // SAFETY: the owned handle is valid and the wait is bounded.
+            let status = unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), 2000) };
+            assert_eq!(status, WAIT_OBJECT_0);
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

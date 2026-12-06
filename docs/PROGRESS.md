@@ -25,6 +25,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Main/Settings captures differ only at the elapsed-listing text and blinking search caret
   (170/238 pixels respectively), not layout. These measured volatile regions must be explicitly
   excluded from strict pixel gates rather than misreported as zero-difference captures.
+- R1 process-policy fix complete: external-tool checks, short rclone commands and hidden plugin
+  actions share bounded pipe capture with explicit wait/read/cleanup errors. Timeout and
+  cancellation stop the private command job; descendants retaining a pipe no longer hang reader
+  joins. Hidden plugin actions have a five-minute whole-action deadline and 8 MiB output cap
+  (visible launches and long-lived cloud mounts retain their existing lifecycle).
+  Four focused process regressions and all 106 runnable app tests pass; strict Clippy is clean.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

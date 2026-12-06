@@ -13,10 +13,7 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::AtomicBool},
     thread,
     time::{Duration, Instant},
 };
@@ -825,49 +822,20 @@ fn parse_token(out: &str) -> Option<String> {
 
 /// Runs a command without a console window, with a timeout and an optional cancel flag.
 fn run(mut cmd: Command, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<String, String> {
-    cmd.creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Couldn't start rclone: {e}"))?;
-    let drain = |r: Option<Box<dyn Read + Send>>| {
-        thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(mut r) = r {
-                let mut b = Vec::new();
-                let _ = r.read_to_end(&mut b);
-                s = String::from_utf8_lossy(&b).into_owned();
-            }
-            s
-        })
-    };
-    let out = drain(child.stdout.take().map(|r| Box::new(r) as _));
-    let err = drain(child.stderr.take().map(|r| Box::new(r) as _));
-    let started = Instant::now();
-    let status = loop {
-        if let Ok(Some(st)) = child.try_wait() {
-            break Some(st);
-        }
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Cancelled.".into());
-        }
-        if started.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        thread::sleep(Duration::from_millis(100));
-    };
-    let out = out.join().unwrap_or_default();
-    let err = err.join().unwrap_or_default();
-    match status {
-        Some(st) if st.success() => Ok(out),
-        Some(_) => Err(clean_error(if err.trim().is_empty() { &out } else { &err })),
-        None => Err("The server didn't answer in time.".into()),
+    use crate::platform::process::{MAX_OUTPUT, RunError, capture};
+    let out = capture(&mut cmd, timeout, cancel, MAX_OUTPUT).map_err(|error| match error {
+        RunError::Start { source, .. } => format!("Couldn't start rclone: {source}"),
+        RunError::TimedOut => "The server didn't answer in time.".into(),
+        other => other.to_string(),
+    })?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(clean_error(if out.stderr.trim().is_empty() {
+            &out.stdout
+        } else {
+            &out.stderr
+        }))
     }
 }
 
