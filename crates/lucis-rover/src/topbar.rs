@@ -68,7 +68,7 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(area));
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let ui = &mut child;
-        let item_drag = self.drag.is_some();
+        let item_drag = self.drag.is_some() || self.external_drag.is_some();
         let mut drop_on = None;
         let mut spring = None;
         for (i, tab) in tabs.iter().enumerate() {
@@ -489,7 +489,7 @@ impl App {
         let mut x = avail.left();
         let mut target = None;
         let mut new_tab = None;
-        let item_drag = self.drag.is_some();
+        let item_drag = self.drag.is_some() || self.external_drag.is_some();
         let mut drop_on = None;
         if truncated {
             theme::paint_text(

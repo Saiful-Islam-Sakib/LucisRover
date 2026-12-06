@@ -199,19 +199,12 @@ impl App {
         }
         let rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         self.basket_rect = Some(rect);
-        if dragging {
+        if dragging || external {
             let mut hover = None;
             crate::dragdrop::target(ui, rect, Path::new(DROP_TARGET), &mut hover);
             if hover.is_some() {
                 action = Some(BasketAction::DropHover);
             }
-        } else if external && ui.rect_contains_pointer(rect) {
-            ui.painter().rect_stroke(
-                rect,
-                5,
-                egui::Stroke::new(2.0, t.accent),
-                egui::StrokeKind::Inside,
-            );
         }
         action
     }

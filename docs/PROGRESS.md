@@ -50,6 +50,16 @@ for the sunburst. One commit each; todos `g*`, `k1-shortcuts`, `s1-sunburst-colo
 - Summaries come from the scanned tree (`Summary::add`); the "smaller files" lump counts as Other.
 #### Address box selects the path (done)
 - Ctrl+L / Alt+D / clicking the address box selects the whole path, so typing replaces it.
+
+#### Drops from Explorer target what's under the pointer (done)
+- winit reports no pointer position during OLE drags, so `dragdrop::track_external_drag`
+  feeds egui the cursor (`GetCursorPos` + `ScreenToClient`) and Ctrl/Shift state while files hover.
+- `App.external_drag` opens the same drop targets as in-app drags: folder rows, tabs (with
+  spring-loading), breadcrumbs, sidebar entries and the basket. The badge shows
+  "Move/Copy X to "dest"" or "Can't drop here"; the old full-pane overlay is gone.
+- `handle_drops` uses the hovered target (`drop_hover`); otherwise it falls back to the pane's folder.
+- Harness steps `hover-file:a;b` and `drop-file`. Verified: drop on a folder row and on a breadcrumb.
+
 ### Final audit after the batch
 - 16 (Btrfs/XFS beyond WSL): skipped by the user. Btrfs/XFS still work through WSL 2 mounts.
 - Gaps found:

@@ -601,7 +601,11 @@ impl App {
         let basket_n = self.basket.len();
         let folder_sizes = &self.folder_sizes;
         let tips_on = settings.folder_tips;
-        let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
+        let dragging = self
+            .drag
+            .as_ref()
+            .map(|d| d.paths.as_slice())
+            .or(self.external_drag.as_deref());
         let side = &mut self.sides[s];
         let tab_id = side.tabs.active().id;
         let pane = &side.tabs.active().pane;

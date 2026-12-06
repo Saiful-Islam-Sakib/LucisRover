@@ -724,37 +724,6 @@ impl App {
             self.ops.toast = None;
         }
     }
-
-    /// While files are dragged over the window from Explorer.
-    pub(crate) fn drop_overlay(&self, ctx: &egui::Context) {
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        if !hovering {
-            return;
-        }
-        let s = self.active;
-        let rect = self.sides[s].rect;
-        if !rect.is_finite() {
-            return;
-        }
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            Id::unique("drop"),
-        ));
-        painter.rect_filled(rect, 4.0, Color32::from_black_alpha(120));
-        let dest = self
-            .current(s)
-            .map(|p| display_name(&p))
-            .unwrap_or_default();
-        painter.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            format!(
-                "Drop to put here: \"{dest}\"\nSame drive moves, another drive copies.\nHold Ctrl to copy, Shift to move."
-            ),
-            egui::FontId::proportional(18.0),
-            Color32::WHITE,
-        );
-    }
 }
 
 fn list_paths(ui: &mut Ui, paths: &[std::path::PathBuf]) {

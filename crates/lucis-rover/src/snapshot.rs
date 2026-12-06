@@ -3,7 +3,8 @@
 //!
 //! `LUCIS_ROVER_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
 //! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330`, `dclick:400,300` or
-//! `scroll:400,300,-600`; `click-down:x,y|move:x,y|click-up:x,y` drags. Events are injected
+//! `scroll:400,300,-600`; `click-down:x,y|move:x,y|click-up:x,y` drags; `hover-file:a;b`,`move:x,y`,`drop-file`
+//! imitate files dragged in from Explorer. Events are injected
 //! straight into egui, so this works even when the window can't take OS focus (CI,
 //! background sessions).
 
@@ -32,6 +33,8 @@ pub struct Snapshot {
     steps: Vec<String>,
     next_step: usize,
     last_step: Instant,
+    /// Files "dragged in from Explorer" by a `hover-file:` step.
+    hovered: Vec<PathBuf>,
 }
 
 impl Snapshot {
@@ -64,11 +67,17 @@ impl Snapshot {
             steps,
             next_step: 0,
             last_step: Instant::now(),
+            hovered: Vec::new(),
         })
     }
 
     /// Adds the next scripted step to this frame's raw input.
     pub fn inject(&mut self, raw: &mut egui::RawInput) {
+        raw.hovered_files
+            .extend(self.hovered.iter().map(|p| egui::HoveredFile {
+                path: Some(p.clone()),
+                mime: String::new(),
+            }));
         let Some(step) = self.steps.get(self.next_step) else {
             return;
         };
@@ -77,6 +86,18 @@ impl Snapshot {
         }
         self.next_step += 1;
         self.last_step = Instant::now();
+        if let Some(list) = step.strip_prefix("hover-file:") {
+            self.hovered = list.split(';').map(PathBuf::from).collect();
+            return;
+        }
+        if step == "drop-file" {
+            raw.hovered_files.clear();
+            raw.dropped_files = std::mem::take(&mut self.hovered)
+                .into_iter()
+                .map(|p| std::sync::Arc::new(ScriptFile(p)) as egui::DroppedFileHandle)
+                .collect();
+            return;
+        }
         let events = parse_step(step);
         if events.is_empty() {
             eprintln!("LUCIS_ROVER_TEST_KEYS: can't parse step {step:?}");
@@ -98,6 +119,20 @@ impl Snapshot {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(cb));
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+
+/// A file "dropped" by a `drop-file` step.
+#[derive(Debug)]
+struct ScriptFile(PathBuf);
+
+impl egui::DroppedFile for ScriptFile {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
     }
 }
 

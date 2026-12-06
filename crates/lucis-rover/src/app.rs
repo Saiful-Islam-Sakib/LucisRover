@@ -206,6 +206,8 @@ pub struct App {
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
     pub(crate) drag: Option<crate::dragdrop::ItemDrag>,
     pub(crate) drop_hover: Option<PathBuf>,
+    /// Files being dragged over the window from another app.
+    pub(crate) external_drag: Option<Vec<PathBuf>>,
     /// A tab an item drag is resting on (tab id, since when), to open it after a moment.
     pub(crate) tab_spring: Option<(u64, Instant)>,
     pub(crate) settings: Settings,
@@ -349,6 +351,7 @@ impl App {
             visits: saved.visits.clone(),
             drag: None,
             drop_hover: None,
+            external_drag: None,
             tab_spring: None,
             saved_settings: settings.to_json(),
             settings,
@@ -1823,6 +1826,15 @@ impl eframe::App for App {
         self.activate_side_under_pointer(&ctx);
         self.check_close(&ctx);
         self.handle_drops(&ctx);
+        self.external_drag = ctx.input(|i| {
+            (!i.raw.hovered_files.is_empty()).then(|| {
+                i.raw
+                    .hovered_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
+            })
+        });
         self.watch_devices(&ctx);
         self.pump_queue();
         self.compare_tick();
@@ -1889,7 +1901,7 @@ impl eframe::App for App {
         self.ops_dialogs(&ctx);
         self.toast(&ctx);
         self.update_item_drag(&ctx);
-        self.drop_overlay(&ctx);
+        self.external_drag_badge(&ctx);
         crate::theme::glass_pass(&ctx);
 
         let loading = self
@@ -1909,6 +1921,8 @@ impl eframe::App for App {
         crate::keyhook::inject(ctx, raw);
         if let Some(s) = &mut self.snapshot {
             s.inject(raw);
+        } else {
+            crate::dragdrop::track_external_drag(ctx, raw);
         }
     }
 

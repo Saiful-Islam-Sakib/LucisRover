@@ -129,7 +129,8 @@ fn place_item(
         row.expand,
         row.folder,
     );
-    if egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
+    if (egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
+        || ui.ctx().input(|i| !i.raw.hovered_files.is_empty()))
         && !lucis_rover_core::path::is_page(path)
         && !lucis_rover_core::path::is_ftp(path)
     {

@@ -11,10 +11,12 @@ use lucis_rover_ops::plan::{Kind, display_name};
 use windows::{
     Win32::{
         Foundation::POINT,
+        Graphics::Gdi::ScreenToClient,
         System::{
             Com::{CoTaskMemFree, IDataObject},
             Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
         },
+        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT},
         UI::Shell::{
             BHID_DataObject, Common::ITEMIDLIST, IShellItemArray,
             SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
@@ -63,7 +65,7 @@ fn volume(p: &Path) -> Option<String> {
 
 /// What a plain drop does, as in Explorer: Ctrl copies, Shift moves, otherwise the same drive
 /// moves and another drive copies.
-fn effect(paths: &[PathBuf], dest: &Path, m: egui::Modifiers) -> Kind {
+pub(crate) fn effect(paths: &[PathBuf], dest: &Path, m: egui::Modifiers) -> Kind {
     if m.ctrl {
         Kind::Copy
     } else if m.shift || paths.first().and_then(|p| volume(p)) == volume(dest) {
@@ -74,7 +76,7 @@ fn effect(paths: &[PathBuf], dest: &Path, m: egui::Modifiers) -> Kind {
 }
 
 /// Why `paths` can't be dropped on `dest`, if they can't.
-fn refuse(drag: &ItemDrag, dest: &Path, kind: Kind) -> Option<&'static str> {
+pub(crate) fn refuse(drag: &ItemDrag, dest: &Path, kind: Kind) -> Option<&'static str> {
     if drag.paths.iter().any(|p| dest.starts_with(p)) {
         Some("A folder can't be put inside itself.")
     } else if kind == Kind::Move && drag.from.as_deref() == Some(dest) {
@@ -163,28 +165,117 @@ impl App {
             None => format!("{what}\nDrag out of the window to drop in another app"),
         };
         let Some(p) = pos else { return };
-        let t = Theme::get(ctx);
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Tooltip,
-            Id::unique("item-drag"),
-        ));
-        let galley = painter.layout_no_wrap(line, FontId::proportional(t.small() + 1.0), t.text);
-        let rect = Rect::from_min_size(p + egui::vec2(18.0, 18.0), galley.size())
-            .expand2(egui::vec2(10.0, 6.0));
-        painter.rect(
-            rect,
-            6,
-            t.glass_fill(),
-            Stroke::new(1.0, t.line),
-            StrokeKind::Outside,
-        );
-        painter.galley(
-            rect.min + egui::vec2(10.0, 6.0),
-            galley,
-            Color32::PLACEHOLDER,
-        );
+        badge(ctx, p, line);
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         ctx.request_repaint();
+    }
+
+    /// While files from another app hover over the window: what dropping them here would do.
+    pub(crate) fn external_drag_badge(&self, ctx: &egui::Context) {
+        let Some(paths) = &self.external_drag else {
+            return;
+        };
+        let (Some(pos), m) = ctx.input(|i| (i.pointer.hover_pos(), i.modifiers)) else {
+            return;
+        };
+        let n = paths.len();
+        let what = if n == 1 {
+            format!("\"{}\"", display_name(&paths[0]))
+        } else {
+            format!("{n} items")
+        };
+        let dest = self.drop_hover.clone().or_else(|| {
+            let s = (0..2)
+                .find(|&s| (self.split || s == 0) && self.sides[s].rect.contains(pos))
+                .unwrap_or(self.active);
+            self.current(s)
+        });
+        let line = match dest {
+            Some(dest) if crate::basket::is_drop_target(&dest) => {
+                format!("Add {what} to the basket")
+            }
+            Some(dest) => {
+                let kind = effect(paths, &dest, m);
+                let from = paths
+                    .first()
+                    .and_then(|p| p.parent())
+                    .map(Path::to_path_buf);
+                let drag = ItemDrag {
+                    paths: paths.clone(),
+                    from,
+                };
+                match refuse(&drag, &dest, kind) {
+                    Some(_) => format!("{what}\nCan't drop here"),
+                    None => format!(
+                        "{} {what} to \"{}\"\nCtrl copies, Shift moves",
+                        if kind == Kind::Copy { "Copy" } else { "Move" },
+                        display_name(&dest)
+                    ),
+                }
+            }
+            None => format!("{what}\nDrop on a folder, tab or the file list"),
+        };
+        badge(ctx, pos, line);
+    }
+}
+
+/// The note that follows the pointer during a drag.
+fn badge(ctx: &egui::Context, p: egui::Pos2, line: String) {
+    let t = Theme::get(ctx);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        Id::unique("item-drag"),
+    ));
+    let galley = painter.layout_no_wrap(line, FontId::proportional(t.small() + 1.0), t.text);
+    let rect = Rect::from_min_size(p + egui::vec2(18.0, 18.0), galley.size())
+        .expand2(egui::vec2(10.0, 6.0));
+    painter.rect(
+        rect,
+        6,
+        t.glass_fill(),
+        Stroke::new(1.0, t.line),
+        StrokeKind::Outside,
+    );
+    painter.galley(
+        rect.min + egui::vec2(10.0, 6.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+}
+
+/// While files from another app hover over the window, Windows sends no mouse moves or key
+/// presses to it, so feed egui the real pointer position and Ctrl/Shift state each frame. The
+/// ordinary drop targets (folder rows, tabs, breadcrumbs, sidebar) then work for them too.
+pub(crate) fn track_external_drag(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    if raw.hovered_files.is_empty() && raw.dropped_files.is_empty() {
+        return;
+    }
+    let hwnd = crate::keyhook::main_window();
+    let mut pt = POINT::default();
+    unsafe {
+        if hwnd.0.is_null()
+            || GetCursorPos(&mut pt).is_err()
+            || !ScreenToClient(hwnd, &mut pt).as_bool()
+        {
+            return;
+        }
+        let down = |vk: u16| GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0;
+        let mut m = egui::Modifiers::NONE;
+        if down(VK_CONTROL.0) {
+            m = m.plus(egui::Modifiers::CTRL).plus(egui::Modifiers::COMMAND);
+        }
+        if down(VK_SHIFT.0) {
+            m = m.plus(egui::Modifiers::SHIFT);
+        }
+        raw.events.push(egui::Event::ModifiersChanged(m));
+    }
+    let ppp = ctx.pixels_per_point();
+    raw.events.push(egui::Event::PointerMoved(egui::pos2(
+        pt.x as f32 / ppp,
+        pt.y as f32 / ppp,
+    )));
+    if !raw.hovered_files.is_empty() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(40));
     }
 }
 

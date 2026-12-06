@@ -1235,6 +1235,27 @@ impl App {
         if files.is_empty() || self.dropped_on_basket(pos, &files) {
             return;
         }
+        // The folder, tab or breadcrumb under the pointer, as found while the files hovered.
+        if let Some(dest) = self.drop_hover.clone() {
+            if crate::basket::is_drop_target(&dest) {
+                self.add_to_basket(files);
+                return;
+            }
+            let kind = crate::dragdrop::effect(&files, &dest, m);
+            let from = files
+                .first()
+                .and_then(|p| p.parent())
+                .map(Path::to_path_buf);
+            let drag = crate::dragdrop::ItemDrag { paths: files, from };
+            match crate::dragdrop::refuse(&drag, &dest, kind) {
+                Some("") => {}
+                Some(why) => self.notify(why),
+                None => {
+                    self.start_transfer(Some(kind), drag.paths, dest, false);
+                }
+            }
+            return;
+        }
         let s = pos
             .and_then(|p| {
                 (0..2).find(|&s| (self.split || s == 0) && self.sides[s].rect.contains(p))
