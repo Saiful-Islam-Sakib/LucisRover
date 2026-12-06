@@ -21,13 +21,13 @@ Crates are added as milestones need them. Current crates are marked **(exists)**
 
 | Crate | Responsibility |
 |---|---|
-| `myproject` **(exists)** | UI binary (eframe/egui + glow): panes, tabs, command palette, rendering; `win.rs` holds Win32 helpers until `winshell` is split out |
-| `myproject-core` **(exists)** | Listing, panes (navigation, history, selection, sorting, filtering), path parsing, errors; no UI or Win32 code |
+| `lucis-rover` **(exists)** | UI binary (eframe/egui + glow): panes, tabs, command palette, rendering; `win.rs` holds Win32 helpers until `winshell` is split out |
+| `lucis-rover-core` **(exists)** | Listing, panes (navigation, history, selection, sorting, filtering), path parsing, errors; no UI or Win32 code |
 | `providers` | `LocationProvider` trait + implementations |
-| `myproject-ops` **(exists)** | Operation planner (dry run), transfer queue, verification, undo journal |
+| `lucis-rover-ops` **(exists)** | Operation planner (dry run), transfer queue, verification, undo journal |
 | `index` | MFT/USN indexer and search |
-| `myproject-storage` **(exists)** | Disk/partition/volume model, filesystem detection, helper protocol |
-| `myproject-helper` **(exists)** | Elevated binary for validated Windows mount-point and WSL physical-disk attach/detach requests |
+| `lucis-rover-storage` **(exists)** | Disk/partition/volume model, filesystem detection, helper protocol |
+| `lucis-rover-helper` **(exists)** | Elevated binary for validated Windows mount-point and WSL physical-disk attach/detach requests |
 | `winshell` | Win32/COM adapters: shell menus, icons, Recycle Bin, Restart Manager, clipboard, drag & drop |
 
 ## Location providers
@@ -48,7 +48,7 @@ Implementations: `WindowsFs` (Win32, `\\?\` long paths), `LinuxMount` (Linux vol
 
 Windows has no in-box ext4/Btrfs driver, so access goes through pluggable backends that each report capabilities:
 
-1. **WSL 2 mount backend (first).** The elevated helper attaches `\\.\PHYSICALDRIVEn` with `wsl --mount ... --bare`; inside a selected, normal WSL distribution, the app identifies the disk and partition using `lsblk` JSON and mounts only an exact, unambiguous match under `/mnt/myproject` with filesystem-specific read-only/no-recovery options. Windows opens it at `\\wsl.localhost\<distro>\mnt\myproject\...`. Do not pass `--options ro` to `wsl --mount`: generic read-only options are unsupported there. This initial backend remains read-only; write access requires later consistency testing and an explicit safety design.
+1. **WSL 2 mount backend (first).** The elevated helper attaches `\\.\PHYSICALDRIVEn` with `wsl --mount ... --bare`; inside a selected, normal WSL distribution, the app identifies the disk and partition using `lsblk` JSON and mounts only an exact, unambiguous match under `/mnt/lucis-rover` with filesystem-specific read-only/no-recovery options. Windows opens it at `\\wsl.localhost\<distro>\mnt\lucis-rover\...`. Do not pass `--options ro` to `wsl --mount`: generic read-only options are unsupported there. This initial backend remains read-only; write access requires later consistency testing and an explicit safety design.
    Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. It never takes a disk offline, formats, or repartitions it.
 2. **Userspace library backend (research spike).** Read/write ext4 directly from the raw partition via a library such as `lwext4` (FFI). Targets the same-disk dual-boot case. Write stays disabled until it passes journal/consistency testing on disposable images.
 3. **Third-party drivers (detect only).** If WinBtrfs or a commercial ext4 driver is installed, treat its drive letter as a normal volume and report it.
@@ -70,12 +70,12 @@ Write access is enabled per backend only after randomized operation runs on disp
 
 ## Rendering
 
-- eframe with the **glow (OpenGL)** renderer by default. With wgpu/Direct3D 12 the GPU driver alone committed ~290 MB of private memory; glow runs at ~40 MB. `MYPROJECT_RENDERER=wgpu` switches back (forced to DX12 + low-power GPU because an Intel Vulkan driver crashes during device creation).
+- eframe with the **glow (OpenGL)** renderer by default. With wgpu/Direct3D 12 the GPU driver alone committed ~290 MB of private memory; glow runs at ~40 MB. `LUCIS_ROVER_RENDERER=wgpu` switches back (forced to DX12 + low-power GPU because an Intel Vulkan driver crashes during device creation).
 - Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
 
 ## Persistence
 
-Settings, workspaces, tags, undo journal, transfer queue: SQLite in `%APPDATA%\myProject` (or beside the exe in portable mode).
+Settings, workspaces, tags, undo journal, transfer queue: SQLite in `%APPDATA%\LucisRover` (or beside the exe in portable mode).
 
 ## Milestones
 

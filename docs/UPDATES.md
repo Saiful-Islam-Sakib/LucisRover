@@ -2,17 +2,17 @@
 
 ## Install layout
 
-The Inno Setup installer (`installer/myproject.iss`) installs per user to
-`%LOCALAPPDATA%\Programs\myProject` (or Program Files when run for all users):
+The Inno Setup installer (`installer/lucis-rover.iss`) installs per user to
+`%LOCALAPPDATA%\Programs\LucisRover` (or Program Files when run for all users):
 
 ```
-myProject.exe            launcher (crates/myproject-launcher)
+LucisRover.exe            launcher (crates/lucis-rover-launcher)
 versions.json            {"current": "0.1.0", "bad": []}
-app\<version>\           myproject.exe, myproject-helper.exe, config-backup\
+app\<version>\           LucisRover.exe, lucis-rover-helper.exe, config-backup\
 tools\rclone.exe         bundled
 ```
 
-The launcher starts `app\<current>\myproject.exe`. If that version fails to start (it
+The launcher starts `app\<current>\LucisRover.exe`. If that version fails to start (it
 never writes `.started-ok`), it is added to `bad` and the newest good version is started
 instead, with a message box explaining why.
 
@@ -36,8 +36,8 @@ copies.
 
 | Key | Private half | Public half | Used for |
 |---|---|---|---|
-| Root | `%USERPROFILE%\.myproject\root.key`. Move it **offline** and keep a backup. | `crates\myproject\update-key.pub`, built into the app | Certifying release keys only |
-| Release #N | `%USERPROFILE%\.myproject\release.key`, and the GitHub secret `RELEASE_KEY` | `release\release-key.pub` + `release\release-cert.json` (committed) | Signing every package |
+| Root | `%USERPROFILE%\.lucis-rover\root.key`. Move it **offline** and keep a backup. | `crates\lucis-rover\update-key.pub`, built into the app | Certifying release keys only |
+| Release #N | `%USERPROFILE%\.lucis-rover\release.key`, and the GitHub secret `RELEASE_KEY` | `release\release-key.pub` + `release\release-cert.json` (committed) | Signing every package |
 
 `scripts\release-key.ps1`:
 - **First run:** creates the root key and release key #1.
@@ -46,7 +46,7 @@ copies.
   Commit the new `release\` files, then update the GitHub secret.
 
 `update.json` carries the certificate (`release_key: {serial, key, signature}`). The app:
-1. checks that the built-in root key signed the certificate (`"myProject release key\n<N>\n<key>"`);
+1. checks that the built-in root key signed the certificate (`"Lucis Rover release key\n<N>\n<key>"`);
 2. checks that the release key signed the package;
 3. records the highest key number it has seen in `<install>\trust.json`, and from then on
    refuses lower numbers. This happens at every update check, not only on install, so
@@ -63,20 +63,20 @@ updates.
 must install a build with a new `update-key.pub`. Guard the root key accordingly.
 
 Builds with an empty `update-key.pub` refuse every update. Debug builds also accept the
-`MYPROJECT_UPDATE_KEY` environment variable as the root key, for tests.
+`LUCIS_ROVER_UPDATE_KEY` environment variable as the root key, for tests.
 
 ## Building a release
 
-1. Bump `version` in `crates/myproject/Cargo.toml`.
+1. Bump `version` in `crates/lucis-rover/Cargo.toml`.
 2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
    Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 Output in `dist\`:
-- `myProject-<v>-setup.exe`: the installer.
-- `myproject-<v>.zip`: the update package. Its root contains `myproject.exe` and
-  `myproject-helper.exe`.
+- `LucisRover-<v>-setup.exe`: the installer.
+- `lucis-rover-<v>.zip`: the update package. Its root contains `LucisRover.exe` and
+  `lucis-rover-helper.exe`.
 - `update.json`: `{version, notes, url, sha256, signature, release_key}`. The signature is
-  Ed25519 over `"myProject update\n<version>\n<sha256>"`, made with the release key.
+  Ed25519 over `"Lucis Rover update\n<version>\n<sha256>"`, made with the release key.
   `release_key` is copied from `release\release-cert.json`.
 
 Release notes: `scripts\package.ps1 -Notes notes.txt`.
@@ -89,7 +89,7 @@ Workflows:
 - `.github/workflows/ci.yml` (**Checks**): runs format, clippy (`-D warnings`) and tests on
   every push and pull request.
 - `.github/workflows/release.yml` (**Release**): runs the same checks first, then builds,
-  signs, makes the installer and publishes a GitHub release. It sets `MYPROJECT_UPDATE_REPO`
+  signs, makes the installer and publishes a GitHub release. It sets `LUCIS_ROVER_UPDATE_REPO`
   to the repository, so the app's default update source is that repository and nobody needs
   to set it in Settings.
 - `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache).
@@ -98,14 +98,14 @@ One-time setup:
 1. Push the project to GitHub.
 2. Add the **release** private key (never the root key) as a repository secret, from the PC
    that has it:
-   `Get-Content $env:USERPROFILE\.myproject\release.key -Raw | gh secret set RELEASE_KEY`
+   `Get-Content $env:USERPROFILE\.lucis-rover\release.key -Raw | gh secret set RELEASE_KEY`
    (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
    file's contents as the value). After that, no other PC needs a copy of the release key.
 3. If the branch is protected, allow GitHub Actions to push to it. The Release workflow commits
    the version bump.
 
 **Each release (one click):** Actions > Release > Run workflow > patch / minor / major.
-- The version in `crates/myproject/Cargo.toml` is bumped. After the checks and build succeed,
+- The version in `crates/lucis-rover/Cargo.toml` is bumped. After the checks and build succeed,
   the bump is committed as `Release vX.Y.Z`, tagged and published. If anything fails, nothing
   is committed or tagged.
 - Release notes, used on the release page and in the app's update notice: the commit
@@ -125,7 +125,7 @@ on installed copies. Without the GitHub CLI it prints the remaining two commands
 
 Settings > Updates > Source:
 - **GitHub Releases** (default): attach `update.json` and the zip to the latest release of
-  `owner/repo`. Set the repo in Settings, or at build time with `MYPROJECT_UPDATE_REPO`.
+  `owner/repo`. Set the repo in Settings, or at build time with `LUCIS_ROVER_UPDATE_REPO`.
 - **URL**: a web folder containing `update.json` (or the full `.json` URL). `url` in the
   manifest can be relative to that folder.
 - **Folder**: a local or network folder with the same two files.

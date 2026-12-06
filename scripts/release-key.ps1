@@ -1,31 +1,31 @@
 ﻿# Creates update signing keys (two levels, see docs\UPDATES.md).
 #
-# First run: creates the ROOT key (its public half goes to crates\myproject\update-key.pub and
+# First run: creates the ROOT key (its public half goes to crates\lucis-rover\update-key.pub and
 # is built into the app), then release key #1. Every later run ROTATES the release key: a new
 # key #N+1, certified by the root key. Installed copies that see #N+1 refuse older keys.
 # Afterwards it commits, updates the GitHub secret RELEASE_KEY, pushes, and offers to publish
 # a release (needs the GitHub CLI signed in; otherwise it prints the remaining steps).
 #
-#   %USERPROFILE%\.myproject\root.key      root private key: keep OFFLINE and backed up; only
+#   %USERPROFILE%\.lucis-rover\root.key      root private key: keep OFFLINE and backed up; only
 #                                          needed to rotate the release key
-#   %USERPROFILE%\.myproject\release.key   release private key: signs packages (GitHub secret
+#   %USERPROFILE%\.lucis-rover\release.key   release private key: signs packages (GitHub secret
 #                                          RELEASE_KEY); a rotated key is kept as release-<N>.key
 #   release\release-key.pub, release\release-cert.json   public, committed
 param(
-    [string]$RootKey = (Join-Path $env:USERPROFILE '.myproject\root.key'),
-    [string]$ReleaseKey = (Join-Path $env:USERPROFILE '.myproject\release.key'),
+    [string]$RootKey = (Join-Path $env:USERPROFILE '.lucis-rover\root.key'),
+    [string]$ReleaseKey = (Join-Path $env:USERPROFILE '.lucis-rover\release.key'),
     # Don't offer to publish a release after rotating.
     [switch]$NoPublish
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$tool = Join-Path $root 'target\release\myproject-release.exe'
-cargo build -q --release -p myproject-release --manifest-path (Join-Path $root 'Cargo.toml')
+$tool = Join-Path $root 'target\release\lucis-rover-release.exe'
+cargo build -q --release -p lucis-rover-release --manifest-path (Join-Path $root 'Cargo.toml')
 if ($LASTEXITCODE) { throw 'build failed' }
 
 function Protect($file) { icacls $file /inheritance:r /grant:r "$($env:USERNAME):(R,W,D)" | Out-Null }
 
-$pub = Join-Path $root 'crates\myproject\update-key.pub'
+$pub = Join-Path $root 'crates\lucis-rover\update-key.pub'
 if (-not (Test-Path $RootKey)) {
     if ((Get-Content $pub -Raw -EA SilentlyContinue)) {
         throw "$pub already holds a root public key, but $RootKey is missing. Restore root.key from your backup; making a new root key would break updates for installed copies."
@@ -57,7 +57,7 @@ if ($LASTEXITCODE) { throw 'certify failed' }
 
 # Finish the job: commit the public files, update the CI secret, push, offer to publish.
 Set-Location $root
-git add release\release-cert.json release\release-key.pub crates\myproject\update-key.pub
+git add release\release-cert.json release\release-key.pub crates\lucis-rover\update-key.pub
 git commit -q -m "Release key #$serial" -m 'Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>'
 if ($LASTEXITCODE) { throw 'git commit failed' }
 Write-Host "Committed release key #$serial."

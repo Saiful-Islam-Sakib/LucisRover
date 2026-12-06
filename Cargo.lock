@@ -2414,6 +2414,119 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucis-rover"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "ed25519-dalek",
+ "eframe",
+ "egui",
+ "image",
+ "lucis-rover-content",
+ "lucis-rover-core",
+ "lucis-rover-index",
+ "lucis-rover-launcher",
+ "lucis-rover-ops",
+ "lucis-rover-plugins",
+ "lucis-rover-storage",
+ "notify",
+ "portable-pty",
+ "raw-window-handle",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "vt100",
+ "windows 0.101.0",
+ "zip",
+]
+
+[[package]]
+name = "lucis-rover-content"
+version = "0.1.0"
+dependencies = [
+ "pdf-extract",
+ "quick-xml 0.42.0",
+ "tantivy",
+ "zip",
+]
+
+[[package]]
+name = "lucis-rover-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+]
+
+[[package]]
+name = "lucis-rover-helper"
+version = "0.1.0"
+dependencies = [
+ "lucis-rover-index",
+ "lucis-rover-storage",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "lucis-rover-index"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "regex",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "lucis-rover-launcher"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lucis-rover-ops"
+version = "0.1.0"
+dependencies = [
+ "lucis-rover-core",
+ "regex",
+ "serde",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "lucis-rover-plugins"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+ "wasmi",
+]
+
+[[package]]
+name = "lucis-rover-release"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "lucis-rover-launcher",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "lucis-rover-storage"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2521,119 +2634,6 @@ name = "murmurhash32"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8afc6df942f4c022d70c5725e18df1a705773870e5b7f96fde94ca0334ce77a"
-
-[[package]]
-name = "myproject"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs",
- "ed25519-dalek",
- "eframe",
- "egui",
- "image",
- "myproject-content",
- "myproject-core",
- "myproject-index",
- "myproject-launcher",
- "myproject-ops",
- "myproject-plugins",
- "myproject-storage",
- "notify",
- "portable-pty",
- "raw-window-handle",
- "regex",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "vt100",
- "windows 0.101.0",
- "zip",
-]
-
-[[package]]
-name = "myproject-content"
-version = "0.1.0"
-dependencies = [
- "pdf-extract",
- "quick-xml 0.42.0",
- "tantivy",
- "zip",
-]
-
-[[package]]
-name = "myproject-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
-]
-
-[[package]]
-name = "myproject-helper"
-version = "0.1.0"
-dependencies = [
- "myproject-index",
- "myproject-storage",
- "serde_json",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "myproject-index"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "regex",
- "windows 0.101.0",
-]
-
-[[package]]
-name = "myproject-launcher"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "myproject-ops"
-version = "0.1.0"
-dependencies = [
- "myproject-core",
- "regex",
- "serde",
- "xxhash-rust",
-]
-
-[[package]]
-name = "myproject-plugins"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "toml",
- "wasmi",
-]
-
-[[package]]
-name = "myproject-release"
-version = "0.1.0"
-dependencies = [
- "ed25519-dalek",
- "getrandom 0.4.3",
- "myproject-launcher",
- "serde_json",
- "sha2 0.11.3",
-]
-
-[[package]]
-name = "myproject-storage"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "naga"

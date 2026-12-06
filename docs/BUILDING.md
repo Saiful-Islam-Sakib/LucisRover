@@ -30,22 +30,22 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\winlibs\ming
 cargo build --workspace          # builds the app and its adjacent elevated helper
 cargo build --workspace --release
 cargo fmt --all; cargo clippy --workspace --all-targets; cargo test --workspace
-.\target\release\myproject.exe "C:\some\folder"   # optional start folder
-.\target\release\myproject.exe --dump-storage $env:TEMP\myproject-storage.json
+.\target\release\LucisRover.exe "C:\some\folder"   # optional start folder
+.\target\release\LucisRover.exe --dump-storage $env:TEMP\lucis-rover-storage.json
 ```
 
-The helper is `myproject-helper.exe` and must remain beside `myproject.exe` for mount-point actions. Its launch prompts for UAC only when an action requires it.
+The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` for mount-point actions. Its launch prompts for UAC only when an action requires it.
 
 ## Environment switches
 
 | Variable | Effect |
 |---|---|
-| `MYPROJECT_RENDERER=wgpu` | Use the wgpu renderer instead of OpenGL (glow) |
-| `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only with `MYPROJECT_RENDERER=wgpu`; default DX12 + low power) |
-| `MYPROJECT_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
-| `MYPROJECT_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
-| `MYPROJECT_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
-| `MYPROJECT_CONFIG_DIR=dir` | Use another folder for `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
+| `LUCIS_ROVER_RENDERER=wgpu` | Use the wgpu renderer instead of OpenGL (glow) |
+| `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only with `LUCIS_ROVER_RENDERER=wgpu`; default DX12 + low power) |
+| `LUCIS_ROVER_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
+| `LUCIS_ROVER_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
+| `LUCIS_ROVER_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
+| `LUCIS_ROVER_CONFIG_DIR=dir` | Use another folder for `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
 
 ## UI smoke test
 
@@ -61,4 +61,4 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-The real Recycle Bin test is ignored by default: `cargo test -p myproject winops -- --include-ignored`. If the snapshot run ends in `TIMEOUT`, a job was still running (the app asks before quitting); the BMP is still written.
+The real Recycle Bin test is ignored by default: `cargo test -p lucis-rover winops -- --include-ignored`. If the snapshot run ends in `TIMEOUT`, a job was still running (the app asks before quitting); the BMP is still written.

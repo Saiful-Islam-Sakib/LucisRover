@@ -1,0 +1,628 @@
+//! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
+
+use lucis_rover_ops::{names::same_path, platform::Platform, step::Ticket};
+use std::{
+    ffi::{OsString, c_void},
+    fs, io,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, HWND, POINT},
+        Storage::FileSystem::{
+            COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS,
+            COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW, GetDiskFreeSpaceExW,
+            GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+            LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
+        },
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
+                OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE},
+            RestartManager::{
+                CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
+                RmStartSession,
+            },
+        },
+        UI::Shell::{
+            DROPFILES, DragQueryFileW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+            FOF_SILENT, FOF_WANTNUKEWARNING, HDROP, SHFILEOPSTRUCTW, SHFileOperationW,
+        },
+    },
+    core::{PCWSTR, PWSTR, w},
+};
+
+const DRIVE_FIXED: u32 = 3;
+
+/// NUL-terminated UTF-16 path, with the `\\?\` prefix when it's too long for plain Win32 calls.
+fn wide_path(path: &Path) -> Vec<u16> {
+    let text = path.as_os_str();
+    let long = text.len() >= 248 && path.is_absolute();
+    let mut out: Vec<u16> = Vec::with_capacity(text.len() + 9);
+    let s = path.to_string_lossy();
+    if long && !s.starts_with(r"\\?\") {
+        if let Some(unc) = s.strip_prefix(r"\\") {
+            out.extend(r"\\?\UNC\".encode_utf16());
+            out.extend(unc.encode_utf16());
+        } else {
+            out.extend(r"\\?\".encode_utf16());
+            out.extend(text.encode_wide());
+        }
+    } else {
+        out.extend(text.encode_wide());
+    }
+    out.push(0);
+    out
+}
+
+fn from_wide(buf: &[u16]) -> String {
+    String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())])
+}
+
+fn io_error(e: windows::core::Error) -> io::Error {
+    let code = e.code().0 as u32;
+    if code & 0xFFFF_0000 == 0x8007_0000 {
+        io::Error::from_raw_os_error((code & 0xFFFF) as i32)
+    } else {
+        io::Error::other(e.message())
+    }
+}
+
+/// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
+pub fn volume_root(path: &Path) -> Option<PathBuf> {
+    let p = wide_path(path);
+    let mut buf = [0u16; 1024];
+    unsafe { GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut buf) }.ok()?;
+    Some(PathBuf::from(from_wide(&buf)))
+}
+
+pub struct WinPlatform;
+
+impl Platform for WinPlatform {
+    fn volume_id(&self, path: &Path) -> Option<String> {
+        let root = volume_root(path)?;
+        let r = wide_path(&root);
+        let mut name = [0u16; 64];
+        if unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(r.as_ptr()), &mut name) }.is_ok() {
+            Some(from_wide(&name))
+        } else {
+            Some(root.to_string_lossy().to_lowercase())
+        }
+    }
+
+    fn free_space(&self, path: &Path) -> Option<u64> {
+        let p = wide_path(path);
+        let mut free = 0u64;
+        unsafe { GetDiskFreeSpaceExW(PCWSTR(p.as_ptr()), Some(&mut free), None, None) }.ok()?;
+        Some(free)
+    }
+
+    fn copy_file(
+        &self,
+        src: &Path,
+        dst: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> io::Result<u64> {
+        struct Ctx<'a> {
+            progress: &'a mut dyn FnMut(u64) -> bool,
+        }
+        unsafe extern "system" fn routine(
+            _total: i64,
+            transferred: i64,
+            _stream_size: i64,
+            _stream_transferred: i64,
+            _stream: u32,
+            _reason: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+            _src: HANDLE,
+            _dst: HANDLE,
+            data: *const c_void,
+        ) -> COPYPROGRESSROUTINE_PROGRESS {
+            let ctx = unsafe { &mut *(data as *mut Ctx) };
+            if (ctx.progress)(transferred as u64) {
+                PROGRESS_CONTINUE
+            } else {
+                PROGRESS_CANCEL
+            }
+        }
+        let size = fs::metadata(src)?.len();
+        // Unbuffered I/O for big files: faster and doesn't flush everything else out of the cache.
+        let mut flags = COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_ALLOW_DECRYPTED_DESTINATION;
+        if size >= 256 << 20 {
+            flags |= COPY_FILE_NO_BUFFERING;
+        }
+        let (s, d) = (wide_path(src), wide_path(dst));
+        let mut ctx = Ctx { progress };
+        let result = unsafe {
+            CopyFileExW(
+                PCWSTR(s.as_ptr()),
+                PCWSTR(d.as_ptr()),
+                Some(routine),
+                Some(&mut ctx as *mut Ctx as *const c_void),
+                None,
+                flags,
+            )
+        };
+        match result {
+            Ok(()) => Ok(size),
+            Err(e) => {
+                let err = io_error(e);
+                if err.raw_os_error() == Some(1235) {
+                    Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    fn can_trash(&self, path: &Path) -> bool {
+        let Some(root) = volume_root(path) else {
+            return false;
+        };
+        let r = wide_path(&root);
+        unsafe { GetDriveTypeW(PCWSTR(r.as_ptr())) == DRIVE_FIXED }
+    }
+
+    fn trash(&self, paths: &[PathBuf]) -> io::Result<Vec<Ticket>> {
+        let since = SystemTime::now() - Duration::from_secs(2);
+        // The Recycle Bin records long names, so 8.3 forms (C:\Users\SAIFUL~1) wouldn't match.
+        let paths: Vec<PathBuf> = paths.iter().map(|p| long_path(p)).collect();
+        let mut from: Vec<u16> = Vec::new();
+        for p in &paths {
+            from.extend(p.as_os_str().encode_wide());
+            from.push(0);
+        }
+        from.push(0);
+        let mut op = SHFILEOPSTRUCTW {
+            hwnd: HWND::default(),
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(from.as_ptr()),
+            // Recycle silently, but still warn if something is too big for the Recycle Bin.
+            fFlags: (FOF_ALLOWUNDO
+                | FOF_NOCONFIRMATION
+                | FOF_NOERRORUI
+                | FOF_SILENT
+                | FOF_WANTNUKEWARNING)
+                .0 as u16,
+            ..Default::default()
+        };
+        let code = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            SHFileOperationW(&mut op)
+        };
+        if code != 0 {
+            return Err(shell_error(code));
+        }
+        if op.fAnyOperationsAborted.as_bool() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+        }
+        Ok(find_tickets(&paths, since))
+    }
+
+    fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
+        let (original, _) = read_info_file(&ticket.handle).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the item is no longer in the Recycle Bin",
+            )
+        })?;
+        if !same_path(&original, &long_path(&ticket.original)) {
+            return Err(io::Error::other("the Recycle Bin entry changed"));
+        }
+        let name = ticket
+            .handle
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("$I"))
+            .ok_or_else(|| io::Error::other("unexpected Recycle Bin entry"))?;
+        let data = ticket.handle.with_file_name(format!("$R{name}"));
+        fs::rename(&data, dst)?;
+        let _ = fs::remove_file(&ticket.handle);
+        Ok(())
+    }
+
+    fn lock_holders(&self, path: &Path) -> Vec<String> {
+        if path.is_dir() {
+            return Vec::new();
+        }
+        let mut session = 0u32;
+        let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        if unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) }.0 != 0 {
+            return Vec::new();
+        }
+        let p = wide_path(path);
+        let files = [PCWSTR(p.as_ptr())];
+        let mut out = Vec::new();
+        if unsafe { RmRegisterResources(session, Some(&files), None, None) }.0 == 0 {
+            let mut infos = vec![RM_PROCESS_INFO::default(); 8];
+            loop {
+                let (mut needed, mut count, mut reasons) = (0u32, infos.len() as u32, 0u32);
+                let r = unsafe {
+                    RmGetList(
+                        session,
+                        &mut needed,
+                        &mut count,
+                        Some(infos.as_mut_ptr()),
+                        &mut reasons,
+                    )
+                };
+                if r == ERROR_MORE_DATA {
+                    infos.resize(needed as usize + 4, RM_PROCESS_INFO::default());
+                    continue;
+                }
+                if r.0 == 0 {
+                    out = infos[..count as usize]
+                        .iter()
+                        .map(|i| {
+                            format!(
+                                "{} (PID {})",
+                                from_wide(&i.strAppName),
+                                i.Process.dwProcessId
+                            )
+                        })
+                        .collect();
+                }
+                break;
+            }
+        }
+        unsafe {
+            let _ = RmEndSession(session);
+        }
+        out
+    }
+}
+
+/// Expands 8.3 short names. The path's parent must exist; the name itself may not.
+fn long_path(path: &Path) -> PathBuf {
+    let try_long = |p: &Path| -> Option<PathBuf> {
+        let w = wide_path(p);
+        let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), None) };
+        if n == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; n as usize];
+        let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
+        (n > 0 && n < buf.len()).then(|| {
+            let s = from_wide(&buf[..n]);
+            PathBuf::from(match s.strip_prefix(r"\\?\UNC\") {
+                Some(rest) => format!(r"\\{rest}"),
+                None => s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s),
+            })
+        })
+    };
+    if let Some(p) = try_long(path) {
+        return p;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => {
+            try_long(parent).map_or_else(|| path.to_path_buf(), |p| p.join(name))
+        }
+        _ => path.to_path_buf(),
+    }
+}
+
+/// SHFileOperation returns its own DE_* codes for some failures; translate the common ones.
+fn shell_error(code: i32) -> io::Error {
+    match code {
+        0x78 | 0x86 => io::Error::from_raw_os_error(5),
+        0x7C | 0x402 => io::Error::from_raw_os_error(2),
+        0x71..=0x8F | 0x400..=0x4FF | 0x10000 => {
+            io::Error::other(format!("the shell reported error 0x{code:X}"))
+        }
+        c => io::Error::from_raw_os_error(c),
+    }
+}
+
+/// Finds the Recycle Bin entries just created for `paths` (newest `$I` file per original path).
+fn find_tickets(paths: &[PathBuf], since: SystemTime) -> Vec<Ticket> {
+    let mut roots: Vec<PathBuf> = paths.iter().filter_map(|p| volume_root(p)).collect();
+    roots.sort();
+    roots.dedup();
+    let mut best: Vec<Option<(SystemTime, PathBuf)>> = vec![None; paths.len()];
+    for root in roots {
+        let Ok(sids) = fs::read_dir(root.join("$Recycle.Bin")) else {
+            continue;
+        };
+        for sid in sids.flatten() {
+            let Ok(items) = fs::read_dir(sid.path()) else {
+                continue;
+            };
+            for item in items.flatten() {
+                let name = item.file_name();
+                if !name.to_string_lossy().starts_with("$I") {
+                    continue;
+                }
+                let Some(modified) = item.metadata().ok().and_then(|m| m.modified().ok()) else {
+                    continue;
+                };
+                if modified < since {
+                    continue;
+                }
+                let Some((original, _)) = read_info_file(&item.path()) else {
+                    continue;
+                };
+                if let Some(i) = paths.iter().position(|p| same_path(p, &original))
+                    && best[i].as_ref().is_none_or(|(t, _)| modified > *t)
+                {
+                    best[i] = Some((modified, item.path()));
+                }
+            }
+        }
+    }
+    paths
+        .iter()
+        .zip(best)
+        .filter_map(|(p, b)| {
+            b.map(|(_, handle)| Ticket {
+                original: p.clone(),
+                handle,
+            })
+        })
+        .collect()
+}
+
+/// Parses a Recycle Bin `$I` file: (original path, deletion FILETIME).
+fn read_info_file(path: &Path) -> Option<(PathBuf, i64)> {
+    let data = fs::read(path).ok()?;
+    let le64 = |i: usize| Some(i64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?));
+    let version = le64(0)?;
+    let deleted = le64(16)?;
+    let name_bytes = match version {
+        1 => data.get(24..)?,
+        2 => {
+            let chars = u32::from_le_bytes(data.get(24..28)?.try_into().ok()?) as usize;
+            data.get(28..28 + chars * 2)?
+        }
+        _ => return None,
+    };
+    let wide: Vec<u16> = name_bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&c| c != 0)
+        .collect();
+    Some((PathBuf::from(OsString::from_wide(&wide)), deleted))
+}
+
+fn open_clipboard() -> bool {
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
+
+fn drop_effect_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) }
+}
+
+fn global_with(bytes: &[u8]) -> Option<HGLOBAL> {
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len()).ok()?;
+        let ptr = GlobalLock(h) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(h));
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let _ = GlobalUnlock(h);
+        Some(h)
+    }
+}
+
+/// Puts files on the clipboard the way Explorer does, so pasting works in either app.
+pub fn set_clipboard_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
+    let header = DROPFILES {
+        pFiles: std::mem::size_of::<DROPFILES>() as u32,
+        pt: POINT::default(),
+        fNC: false.into(),
+        fWide: true.into(),
+    };
+    let mut bytes: Vec<u8> = unsafe {
+        std::slice::from_raw_parts(
+            &header as *const DROPFILES as *const u8,
+            std::mem::size_of::<DROPFILES>(),
+        )
+    }
+    .to_vec();
+    for p in paths {
+        for unit in p.as_os_str().encode_wide().chain([0]) {
+            bytes.extend(unit.to_le_bytes());
+        }
+    }
+    bytes.extend([0, 0]);
+    let effect = if cut {
+        DROPEFFECT_MOVE.0
+    } else {
+        DROPEFFECT_COPY.0 | 4 // copy | link, like Explorer
+    };
+    let (Some(files), Some(effect)) = (global_with(&bytes), global_with(&effect.to_le_bytes()))
+    else {
+        return Err("Out of memory.".into());
+    };
+    if !open_clipboard() {
+        unsafe {
+            let _ = GlobalFree(Some(files));
+            let _ = GlobalFree(Some(effect));
+        }
+        return Err("Another program is using the clipboard.".into());
+    }
+    let ok = unsafe {
+        EmptyClipboard().is_ok()
+            && SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(files.0))).is_ok()
+            && SetClipboardData(drop_effect_format(), Some(HANDLE(effect.0))).is_ok()
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err("Couldn't put the files on the clipboard.".into())
+    }
+}
+
+pub fn clipboard_has_files() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok()
+}
+
+/// Files on the clipboard (from this app or Explorer) and whether they were cut.
+pub fn clipboard_files() -> Option<(Vec<PathBuf>, bool)> {
+    if !clipboard_has_files() || !open_clipboard() {
+        return None;
+    }
+    let result = unsafe {
+        GetClipboardData(CF_HDROP.0 as u32).ok().map(|h| {
+            let hdrop = HDROP(h.0);
+            let count = DragQueryFileW(hdrop, u32::MAX, None);
+            let paths: Vec<PathBuf> = (0..count)
+                .map(|i| {
+                    let len = DragQueryFileW(hdrop, i, None) as usize;
+                    let mut buf = vec![0u16; len + 1];
+                    DragQueryFileW(hdrop, i, Some(&mut buf));
+                    PathBuf::from(OsString::from_wide(&buf[..len]))
+                })
+                .collect();
+            let mut cut = false;
+            if let Ok(h) = GetClipboardData(drop_effect_format()) {
+                let ptr = GlobalLock(HGLOBAL(h.0)) as *const u32;
+                if !ptr.is_null() {
+                    let effect = ptr.read_unaligned();
+                    cut = effect & DROPEFFECT_MOVE.0 != 0 && effect & DROPEFFECT_COPY.0 == 0;
+                    let _ = GlobalUnlock(HGLOBAL(h.0));
+                }
+            }
+            (paths, cut)
+        })
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    result
+}
+
+/// Text on the clipboard; copied files come back as quoted paths (for pasting into a shell).
+pub fn clipboard_text() -> Option<String> {
+    if let Some((paths, _)) = clipboard_files() {
+        let quoted: Vec<String> = paths
+            .iter()
+            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
+            .collect();
+        return Some(quoted.join(" "));
+    }
+    const CF_UNICODETEXT: u32 = 13;
+    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_err() || !open_clipboard() {
+        return None;
+    }
+    let text = unsafe {
+        GetClipboardData(CF_UNICODETEXT).ok().and_then(|h| {
+            let ptr = GlobalLock(HGLOBAL(h.0)) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            Some(s)
+        })
+    };
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    text
+}
+
+/// Empties the clipboard (after a cut-and-paste, like Explorer).
+pub fn clear_clipboard() {
+    if open_clipboard() {
+        unsafe {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_info_files() {
+        let dir = std::env::temp_dir().join(format!("mp-info-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let original: Vec<u16> = r"C:\Users\x\report.txt".encode_utf16().chain([0]).collect();
+        let mut data = Vec::new();
+        data.extend(2i64.to_le_bytes());
+        data.extend(1234i64.to_le_bytes());
+        data.extend(99i64.to_le_bytes());
+        data.extend((original.len() as u32).to_le_bytes());
+        data.extend(original.iter().flat_map(|c| c.to_le_bytes()));
+        let file = dir.join("$IABC123.txt");
+        fs::write(&file, data).unwrap();
+        let (path, time) = read_info_file(&file).unwrap();
+        assert_eq!(path, PathBuf::from(r"C:\Users\x\report.txt"));
+        assert_eq!(time, 99);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn same_volume_ids_for_one_drive() {
+        let p = WinPlatform;
+        let temp = std::env::temp_dir();
+        assert!(p.volume_id(&temp).is_some());
+        assert_eq!(
+            p.volume_id(&temp),
+            p.volume_id(&temp.join("does-not-exist"))
+        );
+        assert!(p.free_space(&temp).unwrap() > 0);
+    }
+
+    #[test]
+    fn copies_with_progress_and_refuses_to_overwrite() {
+        let dir = std::env::temp_dir().join(format!("mp-copy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (src, dst) = (dir.join("a.bin"), dir.join("b.bin"));
+        fs::write(&src, vec![7u8; 300_000]).unwrap();
+        let mut last = 0;
+        let n = WinPlatform
+            .copy_file(&src, &dst, &mut |done| {
+                last = done;
+                true
+            })
+            .unwrap();
+        assert_eq!((n, last), (300_000, 300_000));
+        assert_eq!(fs::read(&dst).unwrap().len(), 300_000);
+        assert!(WinPlatform.copy_file(&src, &dst, &mut |_| true).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Touches the real Recycle Bin, so it only runs on request: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn trash_and_restore_round_trip() {
+        let p = WinPlatform;
+        let dir = std::env::temp_dir().join(format!("mp-trash-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("recycle me.txt");
+        fs::write(&file, "hello").unwrap();
+        assert!(p.can_trash(&file));
+        let tickets = p.trash(std::slice::from_ref(&file)).unwrap();
+        assert!(!file.exists());
+        assert_eq!(tickets.len(), 1);
+        p.restore(&tickets[0], &file).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
+        let _ = fs::remove_dir_all(dir);
+    }
+}

@@ -1,4 +1,4 @@
-"""Real-input UI test helper: sends key presses to a running myproject window through its
+"""Real-input UI test helper: sends key presses to a running Lucis Rover window through its
 message loop (WM_KEYDOWN/UP plus a shared keyboard state for Ctrl/Shift), so the full
 winit -> keyhook -> egui path is exercised. Works even when the desktop is locked and
 SendInput/SendKeys can't reach the window.

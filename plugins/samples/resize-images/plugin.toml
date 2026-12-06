@@ -2,7 +2,7 @@ id = "resize-images"
 name = "Resize images"
 version = "1.0.0"
 description = "Saves a half-size copy (name-50%.ext) of the selected PNG, JPEG, BMP or GIF images."
-author = "myProject samples"
+author = "Lucis Rover samples"
 
 [[action]]
 id = "half"

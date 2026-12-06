@@ -10,6 +10,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Rename to "Lucis Rover File Manager" (done)
+
+- Display name **Lucis Rover File Manager** (window title, installer, Start menu); short prose name "Lucis Rover"; exe `LucisRover.exe` (`[[bin]]` in `crates/lucis-rover/Cargo.toml`); crates `lucis-rover*`; env vars `LUCIS_ROVER_*`; key folder `%USERPROFILE%\.lucis-rover`; repo folder `C:\source\LucisRover`. Installer AppId GUID unchanged so upgrades replace old installs.
+- Migration on first start (`Session::migrate_legacy`): `%APPDATA%\myProject` and `%LOCALAPPDATA%\myProject` are renamed to `LucisRover` if the new folder doesn't exist. The cloud config key in Credential Manager (`myProject/cloud-config-key`) is copied to the new target on first cloud use (`cloud::legacy_key`). These are the only intentional "myProject" strings left.
+- Signed message texts changed ("Lucis Rover update" / "Lucis Rover release key"), so release key #1 was re-certified with the root key; root public key unchanged. Verified: package chain with Python `cryptography`, title, data migration; fmt/clippy/tests pass.
+
 | Milestone | Status |
 |---|---|
 | 1. Browsing foundation | **Done** |
@@ -152,7 +158,7 @@ Progress notes for each item are appended below as they land.
   it walks the folder and says why. Names are re-checked with `filter::matches` so wildcard rules
   match the walk; content uses the index's word search (finds Office/PDF text too). Hidden/system
   items are filtered by attributes. To test the live path: start WSearch and run
-  `cargo test -p myproject winsearch -- --include-ignored`.
+  `cargo test -p lucis-rover winsearch -- --include-ignored`.
 - **v2-dragdrop — landed.** `dragdrop.rs`: rows drag selected items; folder rows, the list body
   and sidebar places are drop targets (accent outline + badge "Move/Copy … to …"). Ctrl = copy,
   Shift = move, default = move on same volume else copy (Explorer rules); dropping a folder into
@@ -197,7 +203,7 @@ All five user-approved items, in `network.rs` (Win32 backend) and `network_ui.rs
    (`\\host@SSL@port\DavWWWRoot\path`), shown in sidebar + Network page, Edit/Remove menus.
 
 Limitations: **FTP isn't browsable in-app** (not a filesystem) — `ftp://` opens in Explorer.
-Command line accepts pages too (`myproject.exe network`, `myproject.exe \\server`).
+Command line accepts pages too (`LucisRover.exe network`, `LucisRover.exe \\server`).
 Verified: fmt, clippy, tests (77 passed), release snapshots of the Network page, `\\localhost`,
 Map dialog and Add-location dialog. **Untested** (no LAN/WebDAV here): discovery finding real
 computers, credential prompt, mapping/disconnecting a real share, WebDAV (needs WebClient service).
@@ -234,7 +240,7 @@ an Everything-compatible query syntax).
    chevrons; the last column previews the cursor folder's contents or a file's icon/kind/size/date.
    Click in a parent column = go there and select (`Pane::navigate_selecting`); Left = parent,
    Right = enter folder. Verified by snapshot.
-5. **Instant search** (done). Crate `crates/myproject-index` (clean-room, no Everything code):
+5. **Instant search** (done). Crate `crates/lucis-rover-index` (clean-room, no Everything code):
    - `store.rs`: compact index (one name arena + 40-byte `Rec` per item: parent, flags, size,
      mtime, ctime), `search(query, scope, visibility, cancel)`, `sort` (name sort uses an 8-byte
      lowercase prefix key). `walk.rs`: parallel walker + `fixed_drives()` (skips subst drives).
@@ -246,17 +252,17 @@ an Everything-compatible query syntax).
    - `ntfs.rs`: MFT enumeration via `FSCTL_ENUM_USN_DATA` (needs admin) — used only by the
      optional "Fast first index (administrator)" setting through the elevated helper
      (`--index-pipe CD <pipe>`, one UAC prompt). **Not yet tested elevated.**
-   - App: `index_svc.rs` loads the cache (`%LOCALAPPDATA%\myProject\index.bin`, or the config dir
-     when `MYPROJECT_CONFIG_DIR` is set), watches roots with `notify` (dirty folders rescanned every
+   - App: `index_svc.rs` loads the cache (`%LOCALAPPDATA%\LucisRover\index.bin`, or the config dir
+     when `LUCIS_ROVER_CONFIG_DIR` is set), watches roots with `notify` (dirty folders rescanned every
      second, overflow → rebuild), rebuilds in the background 20 s after start, swaps + replays
      changes, saves every 5 min and on exit. (The separate instant-search window, `quick_ui.rs`, was
      replaced by the toolbar search box in UI v4 — see below.)
    - Settings → Search and history: "Instant file name index", "Fast first index (administrator)".
-   - Benchmark (`cargo run --release -p myproject-index --example bench -- C:\ "*.dll"`), C:, 827k
+   - Benchmark (`cargo run --release -p lucis-rover-index --example bench -- C:\ "*.dll"`), C:, 827k
      items: walk 10–21 s, cache 57 MB, save 50 ms, load 70–90 ms, `*.dll` 24 ms, `report` 27 ms,
      `windows\system32\*.exe` 100 ms, empty query sorted by name 420 ms.
-   - Snapshot testing: `MYPROJECT_INDEX_ROOTS="<dir>\"` limits roots; `MYPROJECT_SNAPSHOT_DELAY` is
-     in ms; `MYPROJECT_TEST_KEYS="ctrl+f|text:*.txt"`.
+   - Snapshot testing: `LUCIS_ROVER_INDEX_ROOTS="<dir>\"` limits roots; `LUCIS_ROVER_SNAPSHOT_DELAY` is
+     in ms; `LUCIS_ROVER_TEST_KEYS="ctrl+f|text:*.txt"`.
 
 ## UI v4 batch — menu icons, dark menus, WSL, sidebar toggles, search box, gloss (done)
 
@@ -322,7 +328,7 @@ Date modified, Size, Case-sensitive / whole word**; glass = **acrylic** (stronge
    Windows Search (`winsearch::build_sql`) gets `System.Kind`/`FileExtension`, `System.Size`,
    `System.DateModified` (UTC) clauses; Match case/regex bypass the index.
 3. `Backdrop` now defaults to **Acrylic** (Win11 22H2+; older systems fall back silently).
-   Note: `MYPROJECT_SNAPSHOT` can't capture the DWM backdrop, so translucent areas look grey in
+   Note: `LUCIS_ROVER_SNAPSHOT` can't capture the DWM backdrop, so translucent areas look grey in
    snapshots; a real screen capture looks right.
 4. **Reverted** (user: "side bar and top bar was nicer before"): `Backdrop` default is `None` again.
 
@@ -362,21 +368,21 @@ User feedback: no true dark, no iOS tint, no glass controls, corners too round, 
 Order: batch rename → duplicate finder → color tags → workspaces → git badges → terminal pane → folder sync → content index → cloud → plugins. SQL todos `f-*` mirror this list. **All 10 are done.**
 
 ### Batch rename (done)
-- Engine `myproject-ops/src/batch.rs`: find/replace (literal or regex with ``), scope (name/ext/both), template tokens `{name} {n} {n:W} {date} {parent}`, case, extension keep/lower/change, counter start/step. Flags invalid names, in-batch duplicates and clashes with existing files (and items blocked by them). Swaps/chains use a two-phase rename through temp names. 7 unit tests.
-- Dialog `myproject/src/rename_ui.rs`: live preview table; Ctrl+Enter or the Rename button applies through the job system, so Ctrl+Z undoes the whole batch.
+- Engine `lucis-rover-ops/src/batch.rs`: find/replace (literal or regex with ``), scope (name/ext/both), template tokens `{name} {n} {n:W} {date} {parent}`, case, extension keep/lower/change, counter start/step. Flags invalid names, in-batch duplicates and clashes with existing files (and items blocked by them). Swaps/chains use a two-phase rename through temp names. 7 unit tests.
+- Dialog `lucis-rover/src/rename_ui.rs`: live preview table; Ctrl+Enter or the Rename button applies through the job system, so Ctrl+Z undoes the whole batch.
 - Entry points: Ctrl+Shift+F2, context menu "Batch rename…", command palette, and **F2 with several items selected** (replaces Explorer-style numbering).
 - Verified by snapshot run: 7 files renamed, then Ctrl+Z restored all names.
 
 ### Duplicate finder (done)
-- Engine `myproject-ops/src/dups.rs`: walk (skips symlinks/junctions, optionally hidden/system) → group by size → XXH3 of the first 64 KiB → full XXH3-128 only for big files that still match. Hashing runs on up to 8 threads; `Progress` atomics give stage/bytes and a cancel flag. 2 unit tests.
-- Dialog `myproject/src/dups_ui.rs`: scans the selected folders (or the current one) in the background with a progress bar; min-size filter and hidden toggle rescan; groups sorted by wasted space; auto-select keep newest/oldest/shortest path; refuses to delete a group where every copy is ticked; "Move to Recycle Bin" runs a normal Trash job (Undo works); double-click a row shows it in its folder.
+- Engine `lucis-rover-ops/src/dups.rs`: walk (skips symlinks/junctions, optionally hidden/system) → group by size → XXH3 of the first 64 KiB → full XXH3-128 only for big files that still match. Hashing runs on up to 8 threads; `Progress` atomics give stage/bytes and a cancel flag. 2 unit tests.
+- Dialog `lucis-rover/src/dups_ui.rs`: scans the selected folders (or the current one) in the background with a progress bar; min-size filter and hidden toggle rescan; groups sorted by wasted space; auto-select keep newest/oldest/shortest path; refuses to delete a group where every copy is ticked; "Move to Recycle Bin" runs a normal Trash job (Undo works); double-click a row shows it in its folder.
 - Entry points: folder background right-click "Find duplicate files…", ⋯ menu, command palette.
 - Verified by snapshot: 3 identical JPGs found, 2 recycled, 1 kept.
 
 ### File tags (done)
 - User choices: central store `tags.json` in the settings folder (works on any drive/filesystem); 7 Finder colours (renamable) + unlimited custom named tags (colour optional, hollow dot when none); sidebar TAGS section with a Settings toggle (Sidebar → Tags, `side_tags`).
-- Store `myproject/src/tags.rs`: keyed by lower-cased path; `set/create/edit/delete/count/matching/moved`; `rev` bumps on every change. `split_query` parses `tag:red`, `tag:"Project X";blue` (`;` = OR, several `tag:` terms = AND). 3 unit tests.
-- UI `myproject/src/tags_ui.rs`: dots in every view (details: right end of the name column; small icons/columns: before the chevron; tiles: top-right), item right-click "Tags" submenu with ticks (applies to the whole selection), New/Edit tag dialog (name + palette + no colour; Delete when editing), sidebar section with counts (click = show tagged items; right-click edit/delete/new).
+- Store `lucis-rover/src/tags.rs`: keyed by lower-cased path; `set/create/edit/delete/count/matching/moved`; `rev` bumps on every change. `split_query` parses `tag:red`, `tag:"Project X";blue` (`;` = OR, several `tag:` terms = AND). 3 unit tests.
+- UI `lucis-rover/src/tags_ui.rs`: dots in every view (details: right end of the name column; small icons/columns: before the chevron; tiles: top-right), item right-click "Tags" submenu with ticks (applies to the whole selection), New/Edit tag dialog (name + palette + no colour; Delete when editing), sidebar section with counts (click = show tagged items; right-click edit/delete/new).
 - Search: `tag:` terms in the search box (boxsearch.rs) list tagged items from every drive ("Tagged items" heading, full parent path in the Folder column); remaining text filters them with the normal query language.
 - Moves/renames done in the app carry tags (`finish_job` replays `Step::Move` undo steps), and undo moves them back. Not tracked: changes by other programs; deleted items keep their entry (hidden from results, still counted).
 - Verified by snapshots: dots, submenu toggle, New tag dialog, sidebar click → results, F2 rename kept tags.
@@ -402,10 +408,10 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Verified by snapshot: oh-my-posh prompt renders; `Get-Location` output appears; opening `docs` auto-cds the shell.
 ## Folder compare & sync (done; awaiting user review)
 
-- Core: `crates/myproject-ops/src/compare.rs` (`compare`, `plan`, `steps`; 6 tests). Compares by size + modified time (2 s tolerance), with an optional content hash. Names pair case-insensitively; links and junctions are not followed.
+- Core: `crates/lucis-rover-ops/src/compare.rs` (`compare`, `plan`, `steps`; 6 tests). Compares by size + modified time (2 s tolerance), with an optional content hash. Names pair case-insensitively; links and junctions are not followed.
 - States: same, only-left, only-right, left/right newer, differ, conflict (file vs folder).
 - Sync modes: two-way, update L→R, mirror L→R, mirror R→L. Mirror deletes go to the Recycle Bin. A review screen with per-item checkboxes always appears before syncing.
-- UI: `crates/myproject/src/compare_ui.rs`.
+- UI: `crates/lucis-rover/src/compare_ui.rs`.
   - In place: command "Compare split panes" (palette / More menu) shows a compare bar above the split panes and new/newer/older/differs pills on each entry.
   - Window: "Compare folders…" (palette, More menu, background context menu) opens a diff tree with chevrons, options, count pills, a mode combo and Preview → Sync now.
 - The sync runs as a job (`What::Sync`, overwrite policy) and rescans when it finishes.
@@ -413,7 +419,7 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Nits: in-place badges refresh only after a rescan (refresh button, folder change or sync).
 ## Content search (done; awaiting user review)
 - User choices: text + Office (docx/xlsx/pptx/odt) + PDF + RTF/HTML; both the main search box (`content:` prefix) and the drawer, each showing the matching line; live updates; Everything's official IPC when running + our own index; whole drives.
-- Crate `myproject-content`: `extract.rs` (format readers) and `store.rs` (on-disk index). Service `myproject/src/content_svc.rs`: builds/diffs the index in the background, `covers(folder)` (rejects folders with an excluded name in their path), query helpers, `Snippets` (background reader of matching lines, `get()` → `None` while reading).
+- Crate `lucis-rover-content`: `extract.rs` (format readers) and `store.rs` (on-disk index). Service `lucis-rover/src/content_svc.rs`: builds/diffs the index in the background, `covers(folder)` (rejects folders with an excluded name in their path), query helpers, `Snippets` (background reader of matching lines, `get()` → `None` while reading).
 - `everything.rs`: IPC client (`query`, `scope`) and `status(ctx)`, a cache refreshed every 3 s off the UI thread.
 - Engine order: our index (if ready and covering the folder) → Everything → walk that extracts files on the fly. The drawer skips the indexes for regex / match case / whole word and walks. The meta line says "from the index" when an index answered.
 - Snippets: drawer rows (second line + tooltip), list row tooltip, status bar for the cursor row.
@@ -422,13 +428,13 @@ Order: batch rename → duplicate finder → color tags → workspaces → git b
 - Harness note: put `move:x,y` before `click:` right after a dialog opens; otherwise a press can start an OLE drag that blocks the test.
 ## Cloud connections (done; awaiting user review)
 - User choices: all 7 providers (SFTP, FTP/FTPS, WebDAV, S3 and compatibles, Google Drive, OneDrive, Dropbox); secrets protected through Windows Credential Manager; sidebar CLOUD section with a Settings toggle (Sidebar → Cloud, `side_cloud`); approach A = **rclone + WinFsp** mounts on drive letters (so every program sees them), auto-reconnect at startup.
-- Backend `myproject/src/cloud.rs`: connection list `cloud.json` (non-secret fields only). rclone config `cloud-rclone.conf` is **encrypted by rclone**; its random key lives in Credential Manager (`myProject/cloud-config-key`), passed via `RCLONE_CONFIG_PASS`. Passwords are stored with `--obscure` inside that encrypted file. Mount: `rclone mount ID:root L: --network-mode --volname \\cloud\<Name> --vfs-cache-mode full …` in a kill-on-close job object; the app polls for `L:\` (45 s) and a watcher reports a crashed mount. OAuth (Drive/OneDrive/Dropbox) uses `rclone authorize` (browser sign-in), then answers rclone's follow-up questions with defaults. Save = create/update + `lsjson` check; a new remote is deleted if the check fails. Tool detection: env `MYPROJECT_RCLONE` / `MYPROJECT_WINFSP`, PATH, WinGet, scoop, choco, Program Files; "Install with winget" (`Rclone.Rclone`, `WinFsp.WinFsp`, UAC prompt).
-- UI `myproject/src/cloud_ui.rs`: provider tiles → per-provider form (name, fields, folder, drive letter, connect at startup, read-only, sign in again when editing); errors shown in the dialog; body scrolls in small windows. Sidebar rows show letter badge + status dot; right-click Open / Connect / Disconnect / Edit / Remove. Entry points: sidebar "Add cloud connection…", command palette, This PC background menu.
+- Backend `lucis-rover/src/cloud.rs`: connection list `cloud.json` (non-secret fields only). rclone config `cloud-rclone.conf` is **encrypted by rclone**; its random key lives in Credential Manager (`Lucis Rover/cloud-config-key`), passed via `RCLONE_CONFIG_PASS`. Passwords are stored with `--obscure` inside that encrypted file. Mount: `rclone mount ID:root L: --network-mode --volname \\cloud\<Name> --vfs-cache-mode full …` in a kill-on-close job object; the app polls for `L:\` (45 s) and a watcher reports a crashed mount. OAuth (Drive/OneDrive/Dropbox) uses `rclone authorize` (browser sign-in), then answers rclone's follow-up questions with defaults. Save = create/update + `lsjson` check; a new remote is deleted if the check fails. Tool detection: env `LUCIS_ROVER_RCLONE` / `LUCIS_ROVER_WINFSP`, PATH, WinGet, scoop, choco, Program Files; "Install with winget" (`Rclone.Rclone`, `WinFsp.WinFsp`, UAC prompt).
+- UI `lucis-rover/src/cloud_ui.rs`: provider tiles → per-provider form (name, fields, folder, drive letter, connect at startup, read-only, sign in again when editing); errors shown in the dialog; body scrolls in small windows. Sidebar rows show letter badge + status dot; right-click Open / Connect / Disconnect / Edit / Remove. Entry points: sidebar "Add cloud connection…", command palette, This PC background menu.
 - Verified with portable rclone 1.69.1 against local `rclone serve sftp`: tiles, form, save + server check (encrypted config confirmed), wrong password error in the dialog (not saved), sidebar row, mount failure reported when WinFsp is missing.
 - **Needs manual check by the user:** install WinFsp (admin/UAC), then verify a real mount appears as a drive letter, and an OAuth sign-in (Google Drive/OneDrive/Dropbox) in the browser.
 ## Plugins (done; awaiting user review)
 - User choices: script actions **and** WebAssembly; every hook (item/background menus, palette + shortcuts, toolbar, previews, list columns); a Settings → Plugins page; sample plugins. Reference: `docs/PLUGINS.md`.
-- Crate `myproject-plugins`: `manifest.rs` (plugin.toml schema + validation), `action.rs` (token expansion, PATH/PATHEXT `which`, `plan` → processes; PowerShell runs without `PSModulePath`), `wasm.rs` (wasmi 2 sandbox: no imports, 1e9 fuel, 256 MiB, 4 MiB output, fresh instance per call), `lib.rs` (`scan`, duplicate ids marked broken). 11 tests, including running the real samples.
+- Crate `lucis-rover-plugins`: `manifest.rs` (plugin.toml schema + validation), `action.rs` (token expansion, PATH/PATHEXT `which`, `plan` → processes; PowerShell runs without `PSModulePath`), `wasm.rs` (wasmi 2 sandbox: no imports, 1e9 fuel, 256 MiB, 4 MiB output, fresh instance per call), `lib.rs` (`scan`, duplicate ids marked broken). 11 tests, including running the real samples.
 - App `plugins_ui.rs`: global enabled-plugin set (`plugins_enabled` setting; new plugins start off), menu items, shortcuts (built-in shortcuts win), previews (`PreviewContent::Plugin` in Quick Look + details pane), Details-view columns (between Type and Size, dropped first when narrow, header right-click toggles them → `plugin_columns_hidden`), background `ColumnCache` worker, actions run on a thread → `Msg::PluginDone` (notify / clipboard / refresh), confirm dialog, Settings page (trust warning, Open folder / Reload / Install samples, per-plugin cards with switches and errors).
 - Samples in `plugins/samples/` (embedded with `include_bytes!`): image-size (WASM column), hex-view (WASM preview), open-in-vscode, copy-sha256, resize-images. `scripts/build-plugins.ps1` rebuilds the .wasm files; the root workspace excludes `plugins/`.
 - Also fixed: Quick Look showed the modified date as a raw `SystemTime { … }`.
@@ -463,24 +469,24 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
 - `7e4edf5` Launcher crate: versioned `app\<v>` layout, `versions.json`, falls back to the
   newest good version when one fails to start.
 - `8fd5748` Updater (`update.rs`): check/download/verify (SHA-256 + Ed25519)/extract, config
-  backup, rollback list with "Restart and switch", pruning; `myproject-release` crate
+  backup, rollback list with "Restart and switch", pruning; `lucis-rover-release` crate
   (keygen/sign); Settings > Updates page. Verified end to end with a test key and a folder
   source.
-- `b3b5ab7` `installer/myproject.iss`, `scripts/package.ps1` (rclone is fetched from GitHub
+- `b3b5ab7` `installer/lucis-rover.iss`, `scripts/package.ps1` (rclone is fetched from GitHub
   releases because downloads.rclone.org fails TLS on this network), `scripts/release-key.ps1`.
   Verified: package built, silent install, launcher started the app, silent uninstall
   removed everything.
-- **User to do:** commit `update-key.pub` (done: `0a04adf`, key at `%USERPROFILE%\.myproject\release.key`).
+- **User to do:** commit `update-key.pub` (done: `0a04adf`, key at `%USERPROFILE%\.lucis-rover\release.key`).
   Push to GitHub, add secret `RELEASE_KEY`, then tag `v<version>` and
   `.github/workflows/release.yml` builds, signs and publishes the release (the repo name is
   built in as the default update source). Test the UAC flows (Run as admin, WinFsp/WSL installs)
   and the installer's winget checkboxes. Untested: Inno's `skipifdoesntexist` on the
   WindowsApps `winget.exe` alias, and the workflow itself (it needs a GitHub remote).
 - Two-level signing keys (user's choice, TUF-style): the embedded `update-key.pub` is the
-  **root** key, kept at `%USERPROFILE%\.myproject\root.key` and meant to live offline. It
+  **root** key, kept at `%USERPROFILE%\.lucis-rover\root.key` and meant to live offline. It
   certifies numbered **release** keys (`release\release-cert.json`, committed). `update.json`
   carries the certificate. Installs record the highest key number seen in `trust.json` and
-  refuse older numbers. `scripts\release-key.ps1` rotates the key; `myproject-release
+  refuse older numbers. `scripts\release-key.ps1` rotates the key; `lucis-rover-release
   certify`; `sign --cert`. Release key #1 has been created. Tests in `update.rs`
   (`release_key_rotation`).
 - Release automation (all four options the user picked): `ci.yml` checks on every push; the
@@ -494,13 +500,13 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
 
 ## Milestone 1 — Browsing foundation (done)
 
-**Core (`crates/myproject-core`, no dependencies, unit tests in each module):**
+**Core (`crates/lucis-rover-core`, no dependencies, unit tests in each module):**
 - `listing.rs`: background directory lister; streams batches; only the latest request is delivered (stale results dropped).
 - `pane.rs`: navigation (back/forward/up/refresh), view rebuild (throttled while loading), sort, filter, hidden toggle, Explorer-like selection (click/Ctrl/Shift, cursor, type-ahead).
 - `path.rs`: address-bar input resolution (quotes, `%VAR%`, `~`, `/`, `D:`, relative, `..`), breadcrumbs, `\\?\` display stripping.
 - `entry.rs`, `sort.rs` (natural sort, folders first), `filter.rs` (substring or `*`/`?`), `format.rs`, `history.rs`, `error.rs` (Win32 errors → plain-language messages).
 
-**UI (`crates/myproject`):**
+**UI (`crates/lucis-rover`):**
 - Toolbar (back/forward with history menus on right-click, up, refresh), breadcrumb address bar (click or Ctrl+L / Alt+D to type), filter box (Ctrl+F).
 - Sidebar: Quick access, drives with usage bars, WSL distros (loaded off the UI thread).
 - Virtualized sortable table, hidden/system items dimmed, context menu (Open, Copy path/name, Show in Explorer), status bar (counts, selection size, load time, warnings), error panel (Retry / Go back / Open file).
@@ -515,7 +521,7 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
 
 - [x] core `tabs.rs`: generic `TabSet<T>` (open, close, reopen closed, move, cycle) + tests
 - [x] core `fuzzy.rs`: subsequence fuzzy scorer (words in any order) + tests; `path.rs` `wsl_location
-- [x] app `session.rs`: `%APPDATA%\myProject\session.json` (tabs per side, active side, split + ratio, favorites, recent, hidden toggle); `MYPROJECT_CONFIG_DIR` overrides the folder
+- [x] app `session.rs`: `%APPDATA%\LucisRover\session.json` (tabs per side, active side, split + ratio, favorites, recent, hidden toggle); `LUCIS_ROVER_CONFIG_DIR` overrides the folder
 - [x] app `watch.rs`: `notify` watcher per visible tab, debounced refresh that keeps the selection
 - [x] UI split into modules: `side.rs` (tab bar, toolbar, table, status bar per side), `sidebar.rs`, `commands.rs` (single command table = shortcuts + palette), `palette.rs`; dual pane with draggable splitter (double-click resets)
 - [x] favorites (Ctrl+D / ☆ button, right-click to unpin or reorder) and recent folders in the sidebar
@@ -525,15 +531,15 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
 
 **Shortcuts added:** Ctrl+T / Ctrl+W / Ctrl+Shift+T (new, close, reopen tab), Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PgUp/PgDn, Ctrl+1…9, Ctrl+Enter (open folder in new tab), middle-click (new tab), Ctrl+\ or F3 (dual pane), F6 (switch side), Ctrl+Shift+U (swap sides), Ctrl+Shift+O (show folder in other side), Ctrl+D (favorite), Ctrl+Shift+` (terminal), Ctrl+Shift+C (copy path), Ctrl+P / Ctrl+Shift+P, Esc in the filter clears it.
 
-**Testing hooks:** `MYPROJECT_TEST_KEYS="ctrl+p|text:prog fi|enter"` injects key steps (used by `scripts/screenshot.ps1 -Keys`), `MYPROJECT_SNAPSHOT_DELAY` (ms), `MYPROJECT_CONFIG_DIR`. Scripted checks that passed: go-to fuzzy + Enter, Ctrl+Enter new tab + favorite, palette toggles split, tab ops, typed path completion, hidden toggle, Esc clears the filter, even split layout, stable sidebar width. Memory stays ~41 MB private.
+**Testing hooks:** `LUCIS_ROVER_TEST_KEYS="ctrl+p|text:prog fi|enter"` injects key steps (used by `scripts/screenshot.ps1 -Keys`), `LUCIS_ROVER_SNAPSHOT_DELAY` (ms), `LUCIS_ROVER_CONFIG_DIR`. Scripted checks that passed: go-to fuzzy + Enter, Ctrl+Enter new tab + favorite, palette toggles split, tab ops, typed path completion, hidden toggle, Esc clears the filter, even split layout, stable sidebar width. Memory stays ~41 MB private.
 
 **Bugs found and fixed while testing:** first-frame page-size overflow (Rect::NOTHING), `"C:\"` CLI arg arriving as `C:"`, extra home tab when started with a folder, sidebar width creep (full-width progress bar in a resizable panel), uneven split widths, egui 0.38 `TextEdit` `has_focus()` returning false (use `memory.has_focus(id)`).
 ## Milestone 3 — Safe file operations (done)
 
-Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp folders). Every operation is a list of primitive `Step`s (MkDir, Copy, Move, Link, RemoveDirIfEmpty, Trash, Restore, Delete). The planner builds them (dry run), the executor runs them on a worker thread and records the inverse steps, the journal keeps those for undo. OS services come through the `Platform` trait (Windows impl in the app).
+Design: new crate `crates/lucis-rover-ops` (platform-neutral, tested with temp folders). Every operation is a list of primitive `Step`s (MkDir, Copy, Move, Link, RemoveDirIfEmpty, Trash, Restore, Delete). The planner builds them (dry run), the executor runs them on a worker thread and records the inverse steps, the journal keeps those for undo. OS services come through the `Platform` trait (Windows impl in the app).
 
 - [x] (a) ops crate: `plan.rs` (dry run: totals, conflicts, free space, into-itself, "X - Copy" when duplicating in place, same-drive move = renames with folder merge), `exec.rs` (progress, pause/cancel via `Control`, conflict policies Ask/Skip/Overwrite/KeepBoth/ReplaceOlder, retry/skip/skip-all/cancel on errors, cross-drive move = copy + delete, XXH3 verify, overwritten files go to the Recycle Bin so undo restores them, undo compaction), `journal.rs`, `names.rs` (Windows name rules, unique names), `verify.rs`; core `FsErrorKind` gained InUse/DiskFull/AlreadyExists/Cancelled + `reason()`. 17 tests.
-- [x] (b) Windows platform in the app (`crates/myproject/src/winops.rs`; paths are expanded from 8.3 short names before recycling because `$I` files store long names; real Recycle Bin test is `#[ignore]`, run with `cargo test -p myproject winops -- --include-ignored`): CopyFileExW with progress/cancel, Recycle Bin (SHFileOperationW; tickets = `$I` files in `$Recycle.Bin\<SID>`; restore = rename `$R`→original), "has Recycle Bin" check (fixed drives only), Restart Manager lock holders, free space, volume ids (GetVolumePathNameW), CF_HDROP clipboard with Preferred DropEffect (Explorer interop)
+- [x] (b) Windows platform in the app (`crates/lucis-rover/src/winops.rs`; paths are expanded from 8.3 short names before recycling because `$I` files store long names; real Recycle Bin test is `#[ignore]`, run with `cargo test -p lucis-rover winops -- --include-ignored`): CopyFileExW with progress/cancel, Recycle Bin (SHFileOperationW; tickets = `$I` files in `$Recycle.Bin\<SID>`; restore = rename `$R`→original), "has Recycle Bin" check (fixed drives only), Restart Manager lock holders, free space, volume ids (GetVolumePathNameW), CF_HDROP clipboard with Preferred DropEffect (Explorer interop)
 - [x] (c) UI (`jobs.rs` = job model/queue/commands, `ops_ui.rs` = transfer panel + dialogs + toast + drop overlay + inline rename field, `keyhook.rs`): F2 inline rename (stem pre-selected, invalid names rejected in place), Ctrl+Shift+N / toolbar `+📁` new folder (named inline), Del → Recycle Bin, Shift+Del permanent (confirm; also when the drive has no Recycle Bin), Ctrl+C/X/V with real CF_HDROP (works with Explorer both ways), Duplicate, Copy/Move to the other pane, files dropped from Explorer (Ctrl = copy, Shift = move, else Explorer's same-drive rule), review dialog when there are conflicts/problems/not enough space (policy radios, verify checkbox, Enter = Start), conflict dialog (sizes, dates, "(newer)", apply to all), error dialog (Try again / Skip / Skip all / Cancel, names the programs holding a file), transfer panel (progress, speed, ETA, pause/resume, cancel, "Start now" for queued jobs; one running job per volume, different volumes in parallel), toast with Undo, Ctrl+Z (undoes the latest journal entry), journal persisted to `journal.json`, closing while jobs run asks first; results are selected after each operation. Context menu gained Cut/Copy/Paste/Duplicate/Rename/Delete/Delete permanently/Copy or Move to other pane.
 - [x] (d) verified: fmt + clippy clean, 37 tests + 1 ignored (real Recycle Bin), release build, scripted UI runs (new folder + name, F2, Ctrl+C/V duplicate, Del, Ctrl+Z restore, Shift+Del dialog, paste from a .NET-set clipboard → review → conflict dialog, 3 GB copy → transfer panel at ~845 MB/s, cut + paste into a subfolder), and real Win32 key messages through `scripts/sendkeys.py` (Down, Ctrl+C → Explorer-readable clipboard, Ctrl+V of a files-only clipboard, Ctrl+Z, Shift+Del).
 
@@ -544,7 +550,7 @@ Design: new crate `crates/myproject-ops` (platform-neutral, tested with temp fol
 **Bugs found and fixed while testing:** first new folder was "New folder (2)" (numbering started at 2), 8.3 short paths from other apps' clipboard data shown in the panel, "1 files"/"1 items"/"already exist" grammar.
 ## Milestone 4 — Storage dashboard & Windows mounts (implemented; hardware validation pending)
 
-Design: new crate `crates/myproject-storage` (platform-neutral: model + filesystem detection from raw superblock bytes, tested with synthetic images). Windows enumeration lives in the app (`winstorage.rs`) and works **unelevated**: disks/partitions via `\\.\PhysicalDriveN` opened with zero access + IOCTL_STORAGE_QUERY_PROPERTY / IOCTL_DISK_GET_DRIVE_GEOMETRY_EX / IOCTL_DISK_GET_DRIVE_LAYOUT_EX (all FILE_ANY_ACCESS); volumes via FindFirstVolumeW + GetVolumePathNamesForVolumeNameW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS; health/media type via WMI `MSFT_PhysicalDisk`; `subst` via QueryDosDeviceW. Reading raw sectors (to identify Linux filesystems precisely) needs admin, so unelevated the partition type GUID/MBR id is used ("Linux filesystem"), and the elevated helper refines it later. Privileged actions (drive letters, folder mount points; M5: wsl --mount) go through `crates/myproject-helper`, started on demand with UAC and talking JSON lines over a named pipe the app creates.
+Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesystem detection from raw superblock bytes, tested with synthetic images). Windows enumeration lives in the app (`winstorage.rs`) and works **unelevated**: disks/partitions via `\\.\PhysicalDriveN` opened with zero access + IOCTL_STORAGE_QUERY_PROPERTY / IOCTL_DISK_GET_DRIVE_GEOMETRY_EX / IOCTL_DISK_GET_DRIVE_LAYOUT_EX (all FILE_ANY_ACCESS); volumes via FindFirstVolumeW + GetVolumePathNamesForVolumeNameW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS; health/media type via WMI `MSFT_PhysicalDisk`; `subst` via QueryDosDeviceW. Reading raw sectors (to identify Linux filesystems precisely) needs admin, so unelevated the partition type GUID/MBR id is used ("Linux filesystem"), and the elevated helper refines it later. Privileged actions (drive letters, folder mount points; M5: wsl --mount) go through `crates/lucis-rover-helper`, started on demand with UAC and talking JSON lines over a named pipe the app creates.
 
 - [x] (a) storage crate: model types, filesystem detection (ext2/3/4, Btrfs, XFS, swap, LUKS, LVM, NTFS, FAT12/16/32, exFAT, ReFS, ISO 9660, UDF), GPT/MBR partition type names, tests
 - [x] (b) Windows enumeration (`winstorage.rs`): disks, partitions, volumes, mount points, bus/removable/media type, health, subst and network drives; labels `subst` capacity correctly

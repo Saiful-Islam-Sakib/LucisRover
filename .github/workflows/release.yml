@@ -1,6 +1,6 @@
 # Builds, signs and publishes a release. Two ways to start it:
 #   - One click: Actions > Release > Run workflow, pick patch / minor / major. The version in
-#     crates/myproject/Cargo.toml is bumped, and after checks + build succeed the bump is
+#     crates/lucis-rover/Cargo.toml is bumped, and after checks + build succeed the bump is
 #     committed, tagged and published.
 #   - Tag push: git tag v0.1.1; git push origin v0.1.1 (the tag must match the Cargo version).
 # Needs the repository secret RELEASE_KEY (the release key, never the root key). See docs/UPDATES.md.
@@ -33,7 +33,7 @@ jobs:
     runs-on: windows-latest
     env:
       # Built-in default update source: this repository's GitHub releases.
-      MYPROJECT_UPDATE_REPO: ${{ github.repository }}
+      LUCIS_ROVER_UPDATE_REPO: ${{ github.repository }}
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_type }}' -ne 'tag') { throw 'Releases are made from tags or the Run workflow button.' }
-          $toml = 'crates\myproject\Cargo.toml'
+          $toml = 'crates\lucis-rover\Cargo.toml'
           $text = Get-Content $toml -Raw
           $m = [regex]::Match($text, '(?m)^version = "(\d+)\.(\d+)\.(\d+)[^"]*"')
           if (-not $m.Success) { throw "No version in $toml" }
@@ -66,7 +66,7 @@ jobs:
             $v = (Select-String -Path $toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
             if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $v" }
           }
-          if (-not (Get-Content crates\myproject\update-key.pub -Raw).Trim()) { throw 'crates/myproject/update-key.pub is empty' }
+          if (-not (Get-Content crates\lucis-rover\update-key.pub -Raw).Trim()) { throw 'crates/lucis-rover/update-key.pub is empty' }
           "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "Releasing $cur -> $v"
 
@@ -117,7 +117,7 @@ jobs:
           $v = '${{ steps.version.outputs.version }}'
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add crates\myproject\Cargo.toml Cargo.lock
+          git add crates\lucis-rover\Cargo.toml Cargo.lock
           git commit -m "Release v$v"
           git tag "v$v"
           git push origin "HEAD:${{ github.ref_name }}" "v$v"

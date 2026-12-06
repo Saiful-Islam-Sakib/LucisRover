@@ -1,0 +1,14 @@
+//! Platform-neutral state and filesystem logic for Lucis Rover. No UI code lives here.
+
+pub mod entry;
+pub mod error;
+pub mod filter;
+pub mod format;
+pub mod fuzzy;
+pub mod group;
+pub mod history;
+pub mod listing;
+pub mod pane;
+pub mod path;
+pub mod sort;
+pub mod tabs;

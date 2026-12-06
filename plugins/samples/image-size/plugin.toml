@@ -2,7 +2,7 @@ id = "image-size"
 name = "Image dimensions"
 version = "1.0.0"
 description = "Adds a Dimensions column (width × height) for PNG, JPEG, GIF, BMP, WebP and ICO files. Reads only the file header."
-author = "myProject samples"
+author = "Lucis Rover samples"
 wasm = "image_size.wasm"
 
 [[column]]

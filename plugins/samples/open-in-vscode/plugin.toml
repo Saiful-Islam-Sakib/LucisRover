@@ -2,7 +2,7 @@ id = "open-in-vscode"
 name = "Open in VS Code"
 version = "1.0.0"
 description = "Opens files or folders in Visual Studio Code. Needs `code` on PATH."
-author = "myProject samples"
+author = "Lucis Rover samples"
 
 [[action]]
 id = "open"
