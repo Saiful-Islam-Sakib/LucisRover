@@ -1,1 +1,11 @@
+pub(crate) mod columns;
+pub(crate) mod details;
+pub(crate) mod filelist;
+pub(crate) mod navtree;
+pub(crate) mod palette;
 pub(crate) mod pane_view;
+pub(crate) mod sidebar;
+pub(crate) mod terminal;
+pub(crate) mod thispc;
+pub(crate) mod tips;
+pub(crate) mod topbar;

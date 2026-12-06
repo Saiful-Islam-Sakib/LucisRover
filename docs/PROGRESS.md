@@ -58,6 +58,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Phase 1's final gate passes formatting, strict locked/offline workspace Clippy and all
   228 runnable workspace regressions; five opt-in app tests remain ignored.
   Module/type visibility and existing Settings labels are unchanged.
+- R2.1 presentation grouping complete: shared presentation foundations are under `ui`, and
+  pane/navigation/file-list/terminal components are under `views`. Temporary root re-exports
+  keep existing callers consistent; modules used only for `impl App` need no alias.
+  Formatting, strict app Clippy and the 109 runnable app regressions pass.
+  This is a layout step, not a claim that native calls or feature dependencies are isolated yet.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

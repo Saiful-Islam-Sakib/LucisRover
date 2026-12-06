@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod accessibility;
 mod app;
 mod archive;
 mod archive_ui;
@@ -10,38 +9,30 @@ mod bookmarks;
 mod boxsearch;
 mod checksum;
 mod checksum_ui;
-mod chrome;
 mod cloud;
 mod cloud_ui;
-mod columns;
 mod commands;
 mod compare_ui;
 mod content_svc;
-mod details;
 mod diff_ui;
 mod diskmgmt_ui;
 mod diskusage_ui;
 mod dragdrop;
 mod dups_ui;
 mod everything;
-mod filelist;
 mod foldersize;
-mod fonts;
 mod git;
 mod health_ui;
-mod highlight;
 mod icons;
 mod index_svc;
 mod jobs;
 mod keyhook;
 mod keymap;
 mod media;
-mod navtree;
 mod network;
 mod network_ui;
 mod ops_ui;
 mod pack_ui;
-mod palette;
 mod platform;
 mod plugins_ui;
 mod preview;
@@ -56,17 +47,11 @@ mod session;
 mod settings;
 mod settings_ui;
 mod shellmenu;
-mod sidebar;
 mod snapshot;
 mod storage_ui;
 mod tags;
 mod tags_ui;
-mod terminal;
-mod theme;
-mod thispc;
-mod tips;
 mod tools;
-mod topbar;
 mod ui;
 mod update;
 mod views;
@@ -79,6 +64,11 @@ mod winstorage;
 mod workspaces;
 mod wsl;
 mod zipjob;
+
+pub(crate) use ui::{accessibility, chrome, fonts, highlight, theme};
+pub(crate) use views::{
+    columns, details, filelist, navtree, palette, sidebar, terminal, thispc, tips,
+};
 
 use std::path::PathBuf;
 
