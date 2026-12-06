@@ -3,11 +3,12 @@
 
 use std::path::PathBuf;
 
-use egui::{Color32, FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
+use egui::{FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
 
 use crate::app::App;
 use crate::tags::{self, PALETTE, TagDef};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::widgets::swatch;
 
 const DOT_R: f32 = 4.5;
 const DOT_STEP: f32 = 7.0;
@@ -233,7 +234,7 @@ impl App {
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if editing
-                    && crate::search_ui::ghost_button(
+                    && crate::ui::widgets::ghost_button(
                         ui,
                         &t,
                         Some(glyph::DELETE),
@@ -245,11 +246,11 @@ impl App {
                     delete = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::search_ui::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                    if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
                         close = true;
                     }
                     ui.add_space(6.0);
-                    if crate::search_ui::primary_button(
+                    if crate::ui::widgets::primary_button(
                         ui,
                         &t,
                         glyph::CHECK,
@@ -361,32 +362,5 @@ impl App {
             TagSide::Delete(n) => self.tags.delete(&n),
             TagSide::New => self.open_tag_editor(None, Vec::new()),
         }
-    }
-}
-
-fn swatch(ui: &mut Ui, t: &Theme, c: Option<[u8; 3]>, label: &str, value: &mut Option<[u8; 3]>) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-    let center = rect.center();
-    let selected = *value == c;
-    if selected {
-        ui.painter()
-            .circle_stroke(center, 12.5, Stroke::new(2.0, t.accent));
-    }
-    match c {
-        Some([r, g, b]) => {
-            ui.painter()
-                .circle_filled(center, 9.0, Color32::from_rgb(r, g, b));
-        }
-        None => {
-            ui.painter()
-                .circle_stroke(center, 8.5, Stroke::new(1.5, t.muted));
-            ui.painter().line_segment(
-                [center + Vec2::new(-5.0, 5.0), center + Vec2::new(5.0, -5.0)],
-                Stroke::new(1.5, t.muted),
-            );
-        }
-    }
-    if resp.on_hover_text(label).clicked() {
-        *value = c;
     }
 }

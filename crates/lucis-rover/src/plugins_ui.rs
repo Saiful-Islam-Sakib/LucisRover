@@ -667,11 +667,11 @@ impl App {
             ui.label(RichText::new(&c.text).color(t.muted));
             ui.add_space(16.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::search_ui::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
                     close = true;
                 }
                 ui.add_space(6.0);
-                if crate::search_ui::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
+                if crate::ui::widgets::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
                     go = true;
                 }
             });

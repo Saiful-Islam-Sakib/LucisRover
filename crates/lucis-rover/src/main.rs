@@ -68,6 +68,7 @@ mod theme;
 mod thispc;
 mod tips;
 mod topbar;
+mod ui;
 mod update;
 mod watch;
 mod win;

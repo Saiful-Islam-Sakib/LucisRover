@@ -20,8 +20,8 @@ use lucis_rover_ops::textdiff::{self, Diff, Kind, Options, Text};
 use crate::app::App;
 use crate::compare_ui::{amber, green, red};
 use crate::highlight::{self, Span};
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::widgets::{ghost_button, pill, primary_button};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// Unchanged lines kept around each block when only differences are shown.
@@ -813,15 +813,6 @@ fn toolbar(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
             }
         });
     });
-}
-
-fn pill(ui: &mut Ui, label: &str, c: Color32, t: &Theme) {
-    let font = FontId::proportional(t.font - 2.5);
-    let g = theme::galley(ui, label, font, c, f32::INFINITY);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(g.size().x + 14.0, 20.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, t.round(5.0, 20.0), c.gamma_multiply(0.16));
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, c);
 }
 
 fn mono(t: &Theme) -> FontId {

@@ -9,10 +9,10 @@ use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, FontId, Pos2, Rect, Ui, Vec2};
+use egui::{Color32, Ui};
 
 use crate::app::Msg;
-use crate::theme::{self, Theme};
+use crate::theme::Theme;
 
 /// Minimum time between `git status` runs for one repository.
 const MIN_REFRESH: Duration = Duration::from_secs(3);
@@ -339,20 +339,9 @@ pub fn badge(ui: &Ui, right: f32, y: f32, st: Option<GitStatus>, is_dir: bool, t
     };
     let c = st.color(t);
     if is_dir {
-        ui.painter()
-            .circle_filled(Pos2::new(right - 4.0, y), 3.0, c.gamma_multiply(0.9));
-        return 14.0;
+        return crate::ui::widgets::badge_dot(ui, right, y, 3.0, c.gamma_multiply(0.9));
     }
-    let r = Rect::from_center_size(Pos2::new(right - 6.0, y), Vec2::new(12.0, 16.0));
-    theme::paint_text(
-        ui,
-        r,
-        st.letter(),
-        FontId::monospace(t.font - 2.0),
-        c,
-        false,
-    );
-    16.0
+    crate::ui::widgets::letter_badge(ui, right, y, st.letter(), c, t)
 }
 
 #[cfg(test)]

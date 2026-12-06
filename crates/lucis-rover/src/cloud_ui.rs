@@ -14,8 +14,8 @@ use crate::{
     app::App,
     cloud::{self, Cloud, Conn, FieldKind, Kind, Status, Task},
     fonts,
-    search_ui::{field, ghost_button, primary_button, secret_field, switch},
     theme::{self, Theme, glyph},
+    ui::widgets::{field, ghost_button, primary_button, secret_field, switch},
 };
 
 const GREEN: Color32 = Color32::from_rgb(52, 199, 89);
@@ -745,7 +745,7 @@ fn provider_tiles(ui: &mut Ui, t: &Theme) -> Option<Kind> {
                 let fill = if resp.hovered() {
                     t.hover
                 } else {
-                    crate::search_ui::field_fill(t)
+                    crate::ui::widgets::field_fill(t)
                 };
                 let radius = t.round(9.0, rect.height());
                 theme::gloss_fill(ui.painter(), rect, radius, fill, t);

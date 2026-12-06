@@ -11,8 +11,8 @@ use crate::{
     app::App,
     bookmarks::{Bookmark, Tag},
     fonts,
-    search_ui::{chip, field, field_fill, ghost_button, heading, primary_button},
     theme::{self, Theme, glyph},
+    ui::widgets::{chip, field, field_fill, ghost_button, heading, primary_button},
 };
 
 const WIDTH: f32 = 384.0;

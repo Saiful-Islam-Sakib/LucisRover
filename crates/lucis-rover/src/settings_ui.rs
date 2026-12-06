@@ -16,6 +16,8 @@ use crate::{
     theme::{self, Theme, glyph},
 };
 
+use crate::ui::widgets::plain_switch as switch;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
     #[default]
@@ -361,7 +363,7 @@ fn plugins_page(
             });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if crate::search_ui::ghost_button(
+            if crate::ui::widgets::ghost_button(
                 ui,
                 t,
                 Some(glyph::FOLDER),
@@ -372,13 +374,13 @@ fn plugins_page(
             {
                 action = Some(PageAction::OpenFolder);
             }
-            if crate::search_ui::ghost_button(ui, t, Some(glyph::REFRESH), "Reload", false)
+            if crate::ui::widgets::ghost_button(ui, t, Some(glyph::REFRESH), "Reload", false)
                 .on_hover_text("Look for new or changed plugins")
                 .clicked()
             {
                 action = Some(PageAction::Reload);
             }
-            if crate::search_ui::ghost_button(
+            if crate::ui::widgets::ghost_button(
                 ui,
                 t,
                 Some(glyph::PLUGIN),
@@ -505,7 +507,7 @@ fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(busy.is_none(), |ui| {
-                if crate::search_ui::ghost_button(
+                if crate::ui::widgets::ghost_button(
                     ui,
                     t,
                     Some(glyph::REFRESH),
@@ -521,7 +523,7 @@ fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components
                     .filter(|c| info.get(c).is_some_and(|i| i.installed()))
                     .count();
                 if n > 0
-                    && crate::search_ui::ghost_button(
+                    && crate::ui::widgets::ghost_button(
                         ui,
                         t,
                         Some(glyph::DOWNLOAD),
@@ -731,7 +733,7 @@ fn updates_page(
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_enabled_ui(busy.is_none(), |ui| {
-                        use crate::search_ui::ghost_button;
+                        use crate::ui::widgets::ghost_button;
                         if ready.is_some() {
                             if ghost_button(ui, t, Some(glyph::REFRESH), "Restart now", false)
                                 .clicked()
@@ -1117,9 +1119,7 @@ fn section(ui: &mut Ui, title: &str, t: &Theme) {
         FILTER.with_borrow_mut(|f| f.section = title.to_owned());
         return;
     }
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).size(t.small()).color(t.muted).strong());
-    ui.add_space(2.0);
+    crate::ui::widgets::section(ui, t, title, t.muted);
 }
 
 /// One setting row: title and description on the left, a control on the right.
@@ -1127,47 +1127,7 @@ fn row(ui: &mut Ui, t: &Theme, title: &str, desc: &str, control: impl FnOnce(&mu
     if !shown(ui, t, &format!("{title} {desc}")) {
         return;
     }
-    let frame = egui::Frame::new()
-        .fill(t.card_fill())
-        .corner_radius(t.card_radius() as u8)
-        .inner_margin(egui::Margin::symmetric(14, 10));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 200.0).max(180.0));
-                ui.label(RichText::new(title).color(t.text));
-                if !desc.is_empty() {
-                    ui.label(RichText::new(desc).size(t.small()).color(t.muted));
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), control);
-        });
-    });
-}
-
-fn switch(ui: &mut Ui, on: &mut bool, t: &Theme) {
-    let size = Vec2::new(40.0, 20.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-    }
-    let k = ui.ctx().animate_bool(resp.id, *on);
-    let fill = if *on { t.accent } else { Color32::TRANSPARENT };
-    let stroke = if *on {
-        Stroke::NONE
-    } else {
-        Stroke::new(1.0, t.muted)
-    };
-    ui.painter()
-        .rect(rect, 10, fill, stroke, egui::StrokeKind::Inside);
-    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, k);
-    let knob = if *on { t.on_accent() } else { t.muted };
-    ui.painter().circle_filled(
-        egui::pos2(x, rect.center().y),
-        if resp.hovered() { 6.0 } else { 5.0 },
-        knob,
-    );
+    crate::ui::widgets::setting_row(ui, t, title, desc, control);
 }
 
 fn toggle(ui: &mut Ui, t: &Theme, title: &str, desc: &str, on: &mut bool) {
@@ -2263,7 +2223,7 @@ fn keyboard(ui: &mut Ui, s: &mut Settings, t: &Theme, edit: &mut ShortcutEdit) {
             );
         }
         if !s.shortcuts.is_empty()
-            && crate::search_ui::ghost_button(
+            && crate::ui::widgets::ghost_button(
                 ui,
                 t,
                 Some(glyph::REFRESH),

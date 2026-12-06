@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::App;
 use crate::navtree::{self, Expand};
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::widgets::{ghost_button, primary_button};
 
 const FILE: &str = "search-folders.json";
 

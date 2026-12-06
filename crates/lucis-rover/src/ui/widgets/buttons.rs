@@ -1,0 +1,84 @@
+use eframe::egui::{self, Color32, FontId, Pos2, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+
+use crate::{
+    fonts,
+    theme::{self, Theme, glyph},
+};
+
+use super::field_fill;
+
+pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
+    let font = FontId::new(t.label(), fonts::semibold());
+    let fg = t.on_accent();
+    let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
+    let size = Vec2::new(lab.size().x + 52.0, 34.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if resp.is_pointer_button_down_on() {
+        theme::mix(t.accent, Color32::BLACK, 0.15)
+    } else if resp.hovered() {
+        theme::mix(t.accent, Color32::WHITE, 0.08)
+    } else {
+        t.accent
+    };
+    ui.painter().rect_filled(rect, 8, fill);
+    theme::sheen(ui.painter(), rect, 8.0, t, 1.6, true);
+    theme::paint_glyph(
+        ui,
+        Pos2::new(rect.left() + 20.0, rect.center().y),
+        g,
+        12.0,
+        fg,
+    );
+    ui.painter().galley(
+        Pos2::new(rect.left() + 34.0, rect.center().y - lab.size().y / 2.0),
+        lab,
+        fg,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(crate) fn ghost_button(
+    ui: &mut Ui,
+    t: &Theme,
+    g: Option<char>,
+    label: &str,
+    chevron: bool,
+) -> Response {
+    let font = FontId::proportional(t.label());
+    let fg = if ui.is_enabled() { t.text } else { t.faint };
+    let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
+    let mut w = lab.size().x + 24.0;
+    if g.is_some() {
+        w += 20.0;
+    }
+    if chevron {
+        w += 14.0;
+    }
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
+    let fill = if resp.hovered() {
+        t.hover
+    } else {
+        field_fill(t)
+    };
+    theme::gloss_fill(ui.painter(), rect, 8.0, fill, t);
+    ui.painter()
+        .rect_stroke(rect, 8, Stroke::new(1.0, t.line), StrokeKind::Inside);
+    let mut x = rect.left() + 12.0;
+    if let Some(g) = g {
+        theme::paint_glyph(ui, Pos2::new(x + 7.0, rect.center().y), g, 13.0, t.muted);
+        x += 20.0;
+    }
+    let lw = lab.size().x;
+    ui.painter()
+        .galley(Pos2::new(x, rect.center().y - lab.size().y / 2.0), lab, fg);
+    if chevron {
+        theme::paint_glyph(
+            ui,
+            Pos2::new(x + lw + 10.0, rect.center().y + 1.0),
+            glyph::CHEVRON_DOWN,
+            8.0,
+            t.muted,
+        );
+    }
+    resp
+}

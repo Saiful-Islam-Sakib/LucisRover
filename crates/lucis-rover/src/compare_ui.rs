@@ -19,8 +19,8 @@ use lucis_rover_ops::exec::Policy;
 
 use crate::app::App;
 use crate::jobs::What;
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::widgets::{ghost_button, pill_at as pill, primary_button};
 
 const ROW: f32 = 26.0;
 /// Quiet time after the last change before the panes are compared again.
@@ -313,22 +313,9 @@ pub(crate) fn badge(
         return 0.0;
     };
     if is_dir && state == State::Differ {
-        ui.painter()
-            .circle_filled(Pos2::new(right - 4.0, y), 3.5, c);
-        return 14.0;
+        return crate::ui::widgets::badge_dot(ui, right, y, 3.5, c);
     }
     pill(ui, right, y, label, c, t) + 6.0
-}
-
-fn pill(ui: &Ui, right: f32, y: f32, label: &str, c: Color32, t: &Theme) -> f32 {
-    let font = FontId::proportional(t.font - 3.0);
-    let g = theme::galley(ui, label, font, c, f32::INFINITY);
-    let size = Vec2::new(g.size().x + 12.0, 17.0);
-    let r = Rect::from_min_size(Pos2::new(right - size.x, y - size.y / 2.0), size);
-    ui.painter()
-        .rect_filled(r, t.round(5.0, size.y), c.gamma_multiply(0.16));
-    ui.painter().galley(r.center() - g.size() / 2.0, g, c);
-    size.x
 }
 
 impl App {
@@ -1096,13 +1083,5 @@ fn preview(
 }
 
 fn card(ui: &mut Ui, t: &Theme, min_h: f32, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
-        .fill(t.card_fill())
-        .corner_radius(t.card_radius())
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(min_h);
-            add(ui);
-        });
+    crate::ui::widgets::card(ui, t, min_h, egui::Margin::symmetric(10, 8), add);
 }

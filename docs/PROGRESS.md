@@ -16,8 +16,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   preserved. Compared Cargo's resolved dependency/feature graph before and after: identical;
   the lockfile is unchanged. Formatting, strict workspace Clippy and all 219 runnable tests pass
   (the same five opt-in app tests remain ignored).
-- Next: shared Windows string/process primitives, portable-aware directory policy and reusable
-  widgets, followed by feature/module boundaries. System and regression checks run again after
+- Next: naming cleanup and feature/module boundaries. System and regression checks run again after
   the remaining phases; hardware/admin paths are not claimed tested without exercising them.
 - R1.2 complete: one Windows string module now serves the app's plain strings and extended
   Win32 paths without conflating their semantics; hidden-console flags and the existing tool
@@ -45,6 +44,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   marker, then self-closed successfully. Unchanged default settings are intentionally not saved
   until edited. The first cold debug-copy launch exceeded the 30-second smoke timeout; the
   diagnostic retry displayed its window and completed normally.
+- R1.4 shared widgets complete: buttons, fields, headings, chips/pills, switches, cards/empty
+  states, rows, badges and swatches live in `ui/widgets`, not the search feature. Existing visual
+  variants (card margins, plain/gloss switches, pill sizes) are preserved; feature-specific
+  filtering/status decisions remain thin adapters. Strict Clippy and app regressions pass.
+  Ten pre/post scenarios have zero nonvolatile pixel differences; the verification manifest
+  records the limited live Home-folder metadata and accessed-time exclusions.
+  An existing checksum-window auto-size placement race reproduced with the same unchanged
+  binary: repeat captures match each of the two placements exactly. It is not a widget regression.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

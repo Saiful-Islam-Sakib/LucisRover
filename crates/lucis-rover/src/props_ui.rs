@@ -2,16 +2,16 @@
 //! hard links, link targets, alternate data streams, attribute flags, owner, who has it open),
 //! with a button for Windows' own Properties dialog.
 
-use eframe::egui::{self, Id, Key, Modifiers, RichText, ScrollArea, Sense, Vec2};
+use eframe::egui::{self, Id, Key, Modifiers, RichText, ScrollArea};
 use lucis_rover_core::{format::format_size, path::display_path};
 use std::path::PathBuf;
 
 use crate::{
     app::App,
     props::{self, FLAGS, Gather, HIDDEN, READONLY},
-    search_ui::{ghost_button, primary_button},
     side::format_time,
-    theme::{self, Theme, glyph},
+    theme::{Theme, glyph},
+    ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 
 pub(crate) struct PropsWindow {
@@ -201,27 +201,8 @@ impl App {
     }
 }
 
-fn chip(ui: &mut egui::Ui, t: &Theme, label: &str) -> egui::Response {
-    let font = egui::FontId::proportional(t.font - 2.0);
-    let g = theme::galley(ui, label, font, t.text, f32::INFINITY);
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(g.size().x + 16.0, 22.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, t.round(6.0, 22.0), t.accent.gamma_multiply(0.18));
-    ui.painter()
-        .galley(rect.center() - g.size() / 2.0, g, t.text);
-    r
-}
-
 fn section(ui: &mut egui::Ui, t: &Theme, title: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).size(t.small()).strong().color(t.faint));
-    ui.add_space(2.0);
-}
-
-fn row(ui: &mut egui::Ui, t: &Theme, label: &str, value: impl FnOnce(&mut egui::Ui)) {
-    ui.label(RichText::new(label).color(t.muted));
-    ui.horizontal_wrapped(value);
-    ui.end_row();
+    crate::ui::widgets::section(ui, t, title, t.faint);
 }
 
 fn grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {

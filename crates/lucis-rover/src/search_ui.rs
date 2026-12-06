@@ -12,8 +12,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Key, Layout, Pos2, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    self, Align, FontId, Key, Layout, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +21,7 @@ use crate::{
     fonts,
     search::{FileKind, SearchOptions, SearchReport, SearchRequest, SearchResult},
     theme::{self, Theme, glyph},
+    ui::widgets::{chip, field, ghost_button, heading, primary_button, switch},
 };
 
 pub(crate) const DRAWER_W: f32 = 392.0;
@@ -909,109 +909,6 @@ fn filters_header(ui: &mut Ui, t: &Theme, f: &Form, collapsed: bool) -> bool {
         .clicked()
 }
 
-pub(crate) fn heading(ui: &mut Ui, t: &Theme, label: &str) {
-    ui.add_space(14.0);
-    ui.label(
-        RichText::new(label.to_uppercase())
-            .font(FontId::new(t.small() - 0.5, fonts::semibold()))
-            .color(t.muted),
-    );
-    ui.add_space(5.0);
-}
-
-/// A rounded text field with an optional leading icon; the border lights up while focused.
-pub(crate) fn field(
-    ui: &mut Ui,
-    t: &Theme,
-    key: &str,
-    text: &mut String,
-    hint: &str,
-    icon: Option<char>,
-    width: f32,
-) -> Response {
-    field_impl(ui, t, key, text, hint, icon, width, false)
-}
-
-/// [ield] with the text masked, for passwords.
-pub(crate) fn secret_field(
-    ui: &mut Ui,
-    t: &Theme,
-    key: &str,
-    text: &mut String,
-    hint: &str,
-    width: f32,
-) -> Response {
-    field_impl(ui, t, key, text, hint, None, width, true)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn field_impl(
-    ui: &mut Ui,
-    t: &Theme,
-    key: &str,
-    text: &mut String,
-    hint: &str,
-    icon: Option<char>,
-    width: f32,
-    password: bool,
-) -> Response {
-    let id = ui.make_persistent_id(("search-field", key));
-    let focused = ui.memory(|m| m.has_focus(id));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
-    let fill = field_fill(t);
-    let fr = t.round(7.0, rect.height());
-    ui.painter().rect(
-        rect,
-        fr,
-        fill,
-        Stroke::new(
-            if focused { 1.5 } else { 1.0 },
-            if focused { t.accent } else { t.line },
-        ),
-        StrokeKind::Inside,
-    );
-    theme::sheen(ui.painter(), rect, fr, t, 0.35, false);
-    let mut left = rect.left() + 12.0;
-    if let Some(g) = icon {
-        theme::paint_glyph(
-            ui,
-            Pos2::new(left + 7.0, rect.center().y),
-            g,
-            13.0,
-            if focused { t.accent } else { t.muted },
-        );
-        left += 22.0;
-    }
-    let inner = Rect::from_x_y_ranges(left..=rect.right() - 8.0, rect.y_range());
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    child
-        .centered_and_justified(|ui| {
-            ui.add(
-                TextEdit::singleline(text)
-                    .id(id)
-                    .password(password)
-                    .frame(egui::Frame::NONE)
-                    .hint_text(RichText::new(hint).color(t.faint))
-                    .align(egui::Align2::LEFT_CENTER)
-                    .desired_width(inner.width()),
-            )
-        })
-        .inner
-}
-
-pub(crate) fn field_fill(t: &Theme) -> Color32 {
-    if t.liquid.is_some() {
-        return if t.dark {
-            Color32::from_black_alpha(56)
-        } else {
-            Color32::from_white_alpha(120)
-        };
-    }
-    let s = t.surface;
-    let a = if t.dark { 0.55 } else { 0.8 };
-    Color32::from_rgba_unmultiplied(s.r(), s.g(), s.b(), (a * 255.0) as u8)
-}
-
 fn range_fields(
     ui: &mut Ui,
     t: &Theme,
@@ -1048,139 +945,12 @@ fn chips(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// A pill that shows a choice; the chosen one is tinted with the accent.
-pub(crate) fn chip(ui: &mut Ui, t: &Theme, label: &str, on: bool) -> Response {
-    let font = FontId::proportional(t.small() + 1.0);
-    let color = if on { t.accent } else { t.text };
-    let g = theme::galley(ui, label, font, color, f32::INFINITY);
-    let size = Vec2::new(g.size().x + 24.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let radius = CornerRadius::same(14);
-    if on {
-        theme::gloss_fill(ui.painter(), rect, 14.0, t.accent_soft, t);
-        ui.painter()
-            .rect_stroke(rect, radius, Stroke::new(1.0, t.accent), StrokeKind::Inside);
-    } else {
-        let fill = if resp.hovered() {
-            t.hover
-        } else {
-            field_fill(t)
-        };
-        theme::gloss_fill(ui.painter(), rect, 14.0, fill, t);
-        ui.painter()
-            .rect_stroke(rect, radius, Stroke::new(1.0, t.line), StrokeKind::Inside);
-    }
-    ui.painter()
-        .galley(rect.center() - g.size() / 2.0, g, color);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// An on/off chip with a short monospace symbol, like the find bars in code editors.
 fn toggle_chip(ui: &mut Ui, t: &Theme, symbol: &str, label: &str, on: &mut bool) {
     let text = format!("{symbol}  {label}");
     if chip(ui, t, &text, *on).clicked() {
         *on = !*on;
     }
-}
-
-pub(crate) fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(40.0, 20.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-    }
-    let k = ui.ctx().animate_bool(resp.id, *on);
-    let (fill, stroke) = if *on {
-        (t.accent, Stroke::NONE)
-    } else {
-        (Color32::TRANSPARENT, Stroke::new(1.0, t.muted))
-    };
-    ui.painter()
-        .rect(rect, 10, fill, stroke, StrokeKind::Inside);
-    theme::sheen(ui.painter(), rect, 10.0, t, 0.6, false);
-    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, k);
-    let knob = if *on { t.on_accent() } else { t.muted };
-    ui.painter().circle_filled(
-        Pos2::new(x, rect.center().y),
-        if resp.hovered() { 6.0 } else { 5.0 },
-        knob,
-    );
-    resp
-}
-
-pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
-    let font = FontId::new(t.label(), fonts::semibold());
-    let fg = t.on_accent();
-    let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
-    let size = Vec2::new(lab.size().x + 52.0, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if resp.is_pointer_button_down_on() {
-        theme::mix(t.accent, Color32::BLACK, 0.15)
-    } else if resp.hovered() {
-        theme::mix(t.accent, Color32::WHITE, 0.08)
-    } else {
-        t.accent
-    };
-    ui.painter().rect_filled(rect, 8, fill);
-    theme::sheen(ui.painter(), rect, 8.0, t, 1.6, true);
-    theme::paint_glyph(
-        ui,
-        Pos2::new(rect.left() + 20.0, rect.center().y),
-        g,
-        12.0,
-        fg,
-    );
-    ui.painter().galley(
-        Pos2::new(rect.left() + 34.0, rect.center().y - lab.size().y / 2.0),
-        lab,
-        fg,
-    );
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub(crate) fn ghost_button(
-    ui: &mut Ui,
-    t: &Theme,
-    g: Option<char>,
-    label: &str,
-    chevron: bool,
-) -> Response {
-    let font = FontId::proportional(t.label());
-    let fg = if ui.is_enabled() { t.text } else { t.faint };
-    let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
-    let mut w = lab.size().x + 24.0;
-    if g.is_some() {
-        w += 20.0;
-    }
-    if chevron {
-        w += 14.0;
-    }
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
-    let fill = if resp.hovered() {
-        t.hover
-    } else {
-        field_fill(t)
-    };
-    theme::gloss_fill(ui.painter(), rect, 8.0, fill, t);
-    ui.painter()
-        .rect_stroke(rect, 8, Stroke::new(1.0, t.line), StrokeKind::Inside);
-    let mut x = rect.left() + 12.0;
-    if let Some(g) = g {
-        theme::paint_glyph(ui, Pos2::new(x + 7.0, rect.center().y), g, 13.0, t.muted);
-        x += 20.0;
-    }
-    let lw = lab.size().x;
-    ui.painter()
-        .galley(Pos2::new(x, rect.center().y - lab.size().y / 2.0), lab, fg);
-    if chevron {
-        theme::paint_glyph(
-            ui,
-            Pos2::new(x + lw + 10.0, rect.center().y + 1.0),
-            glyph::CHEVRON_DOWN,
-            8.0,
-            t.muted,
-        );
-    }
-    resp
 }
 
 fn result_row(ui: &mut Ui, t: &Theme, res: &SearchResult, selected: bool) -> Response {

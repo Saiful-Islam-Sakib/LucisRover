@@ -8,8 +8,8 @@ use lucis_rover_ops::names::invalid_name_reason;
 
 use crate::app::App;
 use crate::jobs::What;
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{Theme, glyph};
+use crate::ui::widgets::{ghost_button, primary_button};
 use crate::zipjob::{Pack, PackFormat, PackLevel, pack_name};
 
 pub(crate) struct PackDialog {

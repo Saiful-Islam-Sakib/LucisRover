@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use eframe::egui::{self, Color32, FontId, Id, Rect, Stroke, StrokeKind};
+use eframe::egui::{self, Id, Rect, Stroke, StrokeKind};
 use lucis_rover_ops::plan::{Kind, display_name};
 use windows::{
     Win32::{
@@ -218,26 +218,7 @@ impl App {
 
 /// The note that follows the pointer during a drag.
 fn badge(ctx: &egui::Context, p: egui::Pos2, line: String) {
-    let t = Theme::get(ctx);
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        Id::unique("item-drag"),
-    ));
-    let galley = painter.layout_no_wrap(line, FontId::proportional(t.small() + 1.0), t.text);
-    let rect = Rect::from_min_size(p + egui::vec2(18.0, 18.0), galley.size())
-        .expand2(egui::vec2(10.0, 6.0));
-    painter.rect(
-        rect,
-        6,
-        t.glass_fill(),
-        Stroke::new(1.0, t.line),
-        StrokeKind::Outside,
-    );
-    painter.galley(
-        rect.min + egui::vec2(10.0, 6.0),
-        galley,
-        Color32::PLACEHOLDER,
-    );
+    crate::ui::widgets::pointer_badge(ctx, p, line, Id::unique("item-drag"));
 }
 
 /// While files from another app hover over the window, Windows sends no mouse moves or key

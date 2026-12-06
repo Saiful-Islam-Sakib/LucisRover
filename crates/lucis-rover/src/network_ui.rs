@@ -27,6 +27,8 @@ use crate::{
     win::DriveKind,
 };
 
+use crate::ui::widgets::section_with as section;
+
 /// Discovery fills in over a few seconds, so the page looks again a couple of times.
 const RESCAN_AFTER: Duration = Duration::from_secs(5);
 const AUTO_SCANS: u32 = 3;
@@ -146,18 +148,6 @@ fn default_place_name(address: &str) -> String {
 
 fn valid_place(address: &str) -> bool {
     network::remote_from_input(address).is_some() || mpath::is_ftp(Path::new(address.trim()))
-}
-
-fn section(ui: &mut Ui, title: &str, t: &Theme, extra: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(title)
-                .font(FontId::new(t.font, fonts::semibold()))
-                .color(t.muted),
-        );
-        extra(ui);
-    });
-    ui.add_space(6.0);
 }
 
 fn cards(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {

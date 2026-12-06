@@ -13,8 +13,8 @@ use lucis_rover_ops::{names, osfs};
 use crate::app::App;
 use crate::checksum::{self, Algo};
 use crate::compare_ui::{green, red};
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
 type Done = (usize, Vec<Algo>, Result<Vec<String>, String>);
 
@@ -628,17 +628,5 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                 *act = Some(Act::Close);
             }
         });
-    });
-}
-
-fn badge(ui: &mut Ui, g: char, text: &str, color: egui::Color32) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(
-            RichText::new(g.to_string())
-                .font(theme::icon_font(14.0))
-                .color(color),
-        );
-        ui.label(RichText::new(text).color(color).strong());
     });
 }

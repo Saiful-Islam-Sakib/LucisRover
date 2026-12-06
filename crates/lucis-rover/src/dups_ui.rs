@@ -14,8 +14,8 @@ use lucis_rover_ops::step::Step;
 
 use crate::app::App;
 use crate::jobs::What;
-use crate::search_ui::{ghost_button, primary_button};
 use crate::theme::{Theme, glyph};
+use crate::ui::widgets::{ghost_button, primary_button};
 
 const MIN_SIZES: [(&str, u64); 6] = [
     ("Any size", 1),
@@ -348,21 +348,18 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
 fn empty(ui: &mut Ui, t: &Theme, files: u64, took: Duration, freed: u64) {
     card(ui, t, 140.0, |ui| {
         ui.add_space(40.0);
-        ui.vertical_centered(|ui| {
-            let (title, sub) = if freed > 0 {
-                (
-                    "All duplicates cleaned up".to_owned(),
-                    format!("{} moved to the Recycle Bin", format_size(freed)),
-                )
-            } else {
-                (
-                    "No duplicates found".to_owned(),
-                    format!("Compared {files} files in {:.1} s", took.as_secs_f32()),
-                )
-            };
-            ui.label(RichText::new(title).size(t.label() + 3.0));
-            ui.label(RichText::new(sub).color(t.muted));
-        });
+        let (title, sub) = if freed > 0 {
+            (
+                "All duplicates cleaned up".to_owned(),
+                format!("{} moved to the Recycle Bin", format_size(freed)),
+            )
+        } else {
+            (
+                "No duplicates found".to_owned(),
+                format!("Compared {files} files in {:.1} s", took.as_secs_f32()),
+            )
+        };
+        crate::ui::widgets::empty_state(ui, t, &title, &sub);
     });
 }
 
@@ -553,13 +550,5 @@ fn footer(
 }
 
 fn card(ui: &mut Ui, t: &Theme, min_h: f32, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
-        .fill(t.card_fill())
-        .corner_radius(t.card_radius())
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(min_h);
-            add(ui);
-        });
+    crate::ui::widgets::card(ui, t, min_h, egui::Margin::symmetric(12, 8), add);
 }

@@ -17,8 +17,8 @@ use lucis_rover_ops::step::Step;
 
 use crate::app::App;
 use crate::jobs::What;
-use crate::search_ui::ghost_button;
 use crate::theme::{self, Theme, file_type_color, glyph};
+use crate::ui::widgets::ghost_button;
 
 /// Folders deeper than this below the zoomed-in one are drawn as one block.
 const MAX_DEPTH: usize = 8;
