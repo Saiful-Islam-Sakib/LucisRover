@@ -38,6 +38,16 @@ for the sunburst. One commit each; todos `g*`, `k1-shortcuts`, `s1-sunburst-colo
 - Verified: Ctrl+X on Refresh refused; Ctrl+T offered "Move it here" → saved
   `NewTab: [], Refresh: [F5, Ctrl+R, Ctrl+T]` and Ctrl+T refreshed; F3 focused search.
 
+#### Sunburst colours (done)
+- Disk usage → Sunburst has **Color by**: file type (default), size or age, saved as
+  `settings.disk_usage_color`. A legend sits top-left of the chart.
+  - Type: every slice takes the colour of its main category by bytes (Video, Images, Audio,
+    Documents, Archives, Disk images, Code and builds, Programs, Other); mixed folders fade to
+    grey. The legend lists each category's share and size in the zoomed-in folder.
+  - Size: blue (a sliver of this folder) → red (15%+), log scale.
+  - Age: newest change inside — green this week … red untouched for 3+ years.
+  - Rings darken slightly outwards; tooltips add "Mostly video (72%) · newest change 5 years ago".
+- Summaries come from the scanned tree (`Summary::add`); the "smaller files" lump counts as Other.
 #### Address box selects the path (done)
 - Ctrl+L / Alt+D / clicking the address box selects the whole path, so typing replaces it.
 ### Final audit after the batch

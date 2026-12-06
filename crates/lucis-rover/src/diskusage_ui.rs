@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::{
     Align, Align2, Color32, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
@@ -18,7 +18,7 @@ use lucis_rover_ops::step::Step;
 use crate::app::App;
 use crate::jobs::What;
 use crate::search_ui::ghost_button;
-use crate::theme::{Theme, file_type_color, glyph};
+use crate::theme::{self, Theme, file_type_color, glyph};
 
 /// Folders deeper than this below the zoomed-in one are drawn as one block.
 const MAX_DEPTH: usize = 8;
@@ -69,10 +69,14 @@ pub(crate) struct DiskUsage {
     segs: Vec<Seg>,
     /// What `segs` was built for: (focus, tree version).
     segs_for: Option<(Vec<usize>, u64)>,
+    /// What the sunburst's colours mean.
+    color_by: ColorBy,
+    /// Bytes per file category in the zoomed-in folder, for the legend.
+    legend: Summary,
 }
 
 impl DiskUsage {
-    fn new(root: PathBuf, sunburst: bool, ctx: &egui::Context) -> Self {
+    fn new(root: PathBuf, sunburst: bool, color_by: ColorBy, ctx: &egui::Context) -> Self {
         let mut d = Self {
             root,
             scan: None,
@@ -87,6 +91,8 @@ impl DiskUsage {
             sunburst,
             segs: Vec::new(),
             segs_for: None,
+            color_by,
+            legend: Summary::default(),
         };
         d.start(ctx);
         d
@@ -265,6 +271,7 @@ enum Act {
     Rescan,
     Stop,
     Chart(bool),
+    ColorBy(ColorBy),
 }
 
 impl App {
@@ -291,6 +298,7 @@ impl App {
         self.disk_usage = Some(DiskUsage::new(
             root,
             self.settings.disk_usage_sunburst,
+            self.settings.disk_usage_color,
             &self.ctx,
         ));
     }
@@ -334,6 +342,10 @@ impl App {
                 d.sunburst = sunburst;
                 d.menu = None;
                 self.settings.disk_usage_sunburst = sunburst;
+            }
+            Act::ColorBy(c) => {
+                d.color_by = c;
+                self.settings.disk_usage_color = c;
             }
             Act::Open(path) => self.open_files(vec![path]),
             Act::Reveal(path) => {
@@ -418,6 +430,20 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if d.tree.is_some() && d.scan.is_none() {
+                if d.sunburst {
+                    let mut c = d.color_by;
+                    egui::ComboBox::from_id_salt("du-color-by")
+                        .selected_text(format!("Color by {}", c.label()))
+                        .show_ui(ui, |ui| {
+                            for o in ColorBy::ALL {
+                                ui.selectable_value(&mut c, o, o.label())
+                                    .on_hover_text(o.hint());
+                            }
+                        });
+                    if c != d.color_by {
+                        *act = Some(Act::ColorBy(c));
+                    }
+                }
                 if ui.selectable_label(d.sunburst, "Sunburst").clicked() && !d.sunburst {
                     *act = Some(Act::Chart(true));
                 }
@@ -726,9 +752,13 @@ struct Seg {
     depth: usize,
     a0: f32,
     a1: f32,
-    kind: Kind,
-    /// Hue of the top-level folder this slice belongs to.
-    hue: f32,
+    /// Main file category below this slice and its share of the bytes.
+    cat: Cat,
+    cat_share: f32,
+    /// Newest modification time below this slice.
+    newest: Option<SystemTime>,
+    /// Share of the zoomed-in folder's size.
+    share: f32,
 }
 
 fn segs(
@@ -737,7 +767,7 @@ fn segs(
     a0: f32,
     a1: f32,
     depth: usize,
-    hue: Option<f32>,
+    total: u64,
     out: &mut Vec<Seg>,
 ) {
     if node.size == 0 {
@@ -748,37 +778,324 @@ fn segs(
         let sweep = (a1 - a0) * (c.size as f64 / node.size as f64) as f32;
         if sweep >= MIN_SWEEP {
             let p = [path, &[i]].concat();
-            let h = hue.unwrap_or((a + sweep / 2.0) / std::f32::consts::TAU);
             if c.is_dir() && depth < RINGS {
-                segs(c, &p, a, a + sweep, depth + 1, Some(h), out);
+                segs(c, &p, a, a + sweep, depth + 1, total, out);
             }
+            let mut sum = Summary::default();
+            sum.add(c);
+            let (cat, cat_share) = sum.main();
             out.push(Seg {
                 path: p,
                 depth,
                 a0: a,
                 a1: a + sweep,
-                kind: c.kind,
-                hue: h,
+                cat,
+                cat_share,
+                newest: sum.newest,
+                share: (c.size as f64 / total.max(1) as f64) as f32,
             });
         }
         a += sweep;
     }
 }
 
-fn seg_color(s: &Seg, name: &str, t: &Theme) -> Color32 {
-    match s.kind {
-        Kind::File => file_type_color(&ext_of(name), t),
-        Kind::Rest => t.line,
-        Kind::Dir => {
-            let d = s.depth as f32;
-            egui::ecolor::Hsva::new(
-                s.hue,
-                (0.55 - d * 0.05).max(0.2),
-                (0.78 - d * 0.06).max(0.35),
-                1.0,
-            )
-            .into()
+/// What the sunburst's colours show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ColorBy {
+    #[default]
+    Type,
+    Size,
+    Age,
+}
+
+impl ColorBy {
+    const ALL: [ColorBy; 3] = [ColorBy::Type, ColorBy::Size, ColorBy::Age];
+
+    fn label(self) -> &'static str {
+        match self {
+            ColorBy::Type => "file type",
+            ColorBy::Size => "size",
+            ColorBy::Age => "age",
         }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            ColorBy::Type => "What kind of files take the space: videos, photos, archives…",
+            ColorBy::Size => "Hot colours for the biggest share of this folder",
+            ColorBy::Age => "When the newest file inside was changed; red = untouched for years",
+        }
+    }
+}
+
+/// File categories, by extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cat {
+    Video,
+    Images,
+    Audio,
+    Documents,
+    Archives,
+    DiskImages,
+    Code,
+    Apps,
+    Other,
+}
+
+const CATS: [Cat; 9] = [
+    Cat::Video,
+    Cat::Images,
+    Cat::Audio,
+    Cat::Documents,
+    Cat::Archives,
+    Cat::DiskImages,
+    Cat::Code,
+    Cat::Apps,
+    Cat::Other,
+];
+
+impl Cat {
+    fn of(ext: &str) -> Cat {
+        match ext {
+            "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm" | "m4v" | "flv" | "mpg" | "mpeg"
+            | "ts" | "m2ts" | "3gp" => Cat::Video,
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "heic" | "heif"
+            | "tif" | "tiff" | "raw" | "cr2" | "nef" | "arw" | "dng" | "psd" | "avif" => {
+                Cat::Images
+            }
+            "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" | "wma" | "opus" | "aiff" => Cat::Audio,
+            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "odp"
+            | "rtf" | "txt" | "md" | "csv" | "epub" | "one" | "pst" | "ost" => Cat::Documents,
+            "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" | "xz" | "bz2" | "zst" | "cab" | "lz"
+            | "lzma" => Cat::Archives,
+            "iso" | "img" | "vhd" | "vhdx" | "vmdk" | "vdi" | "qcow2" | "wim" | "esd" => {
+                Cat::DiskImages
+            }
+            "rs" | "c" | "h" | "cpp" | "hpp" | "cs" | "js" | "tsx" | "jsx" | "py" | "go"
+            | "java" | "json" | "toml" | "yaml" | "yml" | "xml" | "html" | "css" | "sh" | "ps1"
+            | "bat" | "cmd" | "sql" | "rlib" | "rmeta" | "o" | "obj" | "pdb" | "lib" | "a"
+            | "class" | "jar" | "pyc" => Cat::Code,
+            "exe" | "msi" | "dll" | "sys" | "appx" | "msix" | "apk" | "so" => Cat::Apps,
+            _ => Cat::Other,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Cat::Video => "Video",
+            Cat::Images => "Images",
+            Cat::Audio => "Audio",
+            Cat::Documents => "Documents",
+            Cat::Archives => "Archives",
+            Cat::DiskImages => "Disk images",
+            Cat::Code => "Code and builds",
+            Cat::Apps => "Programs",
+            Cat::Other => "Other",
+        }
+    }
+
+    fn color(self) -> Color32 {
+        let v = match self {
+            Cat::Video => 0xE5534B,
+            Cat::Images => 0x3FB950,
+            Cat::Audio => 0xDB61A2,
+            Cat::Documents => 0x4C9AFF,
+            Cat::Archives => 0xA371F7,
+            Cat::DiskImages => 0xF0883E,
+            Cat::Code => 0x2DB5A8,
+            Cat::Apps => 0xD4A72C,
+            Cat::Other => 0x8B949E,
+        };
+        Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+}
+
+/// Bytes per category and the newest change below a node.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Summary {
+    bytes: [u64; 9],
+    newest: Option<SystemTime>,
+}
+
+impl Summary {
+    fn add(&mut self, n: &Node) {
+        match n.kind {
+            Kind::Dir => {
+                for c in &n.children {
+                    self.add(c);
+                }
+                if self.newest.is_none() {
+                    self.newest = n.modified;
+                }
+            }
+            Kind::File | Kind::Rest => {
+                let cat = if n.kind == Kind::File {
+                    Cat::of(&ext_of(&n.name))
+                } else {
+                    Cat::Other
+                };
+                self.bytes[CATS.iter().position(|c| *c == cat).unwrap_or(8)] += n.size;
+                if n.modified > self.newest {
+                    self.newest = n.modified;
+                }
+            }
+        }
+    }
+
+    /// The category with the most bytes and its share.
+    fn main(&self) -> (Cat, f32) {
+        let total: u64 = self.bytes.iter().sum();
+        let (i, b) = self
+            .bytes
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, b)| **b)
+            .unwrap_or((8, &0));
+        (
+            CATS[i],
+            if total == 0 {
+                1.0
+            } else {
+                *b as f32 / total as f32
+            },
+        )
+    }
+}
+
+fn rgb(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// Blue (a sliver of this folder) → red (a fifth or more), on a log scale.
+fn heat(share: f32) -> Color32 {
+    const STOPS: [u32; 5] = [0x388BFD, 0x2DB5A8, 0xD4A72C, 0xF0883E, 0xE5534B];
+    let pc = (share * 100.0).max(0.1);
+    let x = ((pc.log10() + 1.0) / (20f32.log10() + 1.0)).clamp(0.0, 1.0);
+    let f = x * (STOPS.len() - 1) as f32;
+    let i = (f as usize).min(STOPS.len() - 2);
+    theme::mix(rgb(STOPS[i]), rgb(STOPS[i + 1]), f - i as f32)
+}
+
+const AGES: [(u64, &str, u32); 5] = [
+    (7, "Changed this week", 0x3FB950),
+    (31, "Changed this month", 0x8DD06A),
+    (365, "Changed this year", 0xD4A72C),
+    (3 * 365, "Changed 1–3 years ago", 0xF0883E),
+    (u64::MAX, "Untouched for 3+ years", 0xE5534B),
+];
+
+fn age_days(t: Option<SystemTime>) -> Option<u64> {
+    let t = t?;
+    Some(
+        SystemTime::now()
+            .duration_since(t)
+            .map_or(0, |d| d.as_secs() / 86_400),
+    )
+}
+
+fn age_color(t: Option<SystemTime>) -> Color32 {
+    match age_days(t) {
+        Some(d) => rgb(AGES
+            .iter()
+            .find(|(max, ..)| d < *max)
+            .map_or(0xE5534B, |a| a.2)),
+        None => rgb(0x8B949E),
+    }
+}
+
+fn age_text(t: Option<SystemTime>) -> String {
+    match age_days(t) {
+        None => "unknown".into(),
+        Some(0) => "today".into(),
+        Some(1) => "yesterday".into(),
+        Some(d) if d < 60 => format!("{d} days ago"),
+        Some(d) if d < 730 => format!("{} months ago", d / 30),
+        Some(d) => format!("{} years ago", d / 365),
+    }
+}
+
+/// Darker towards the outside so the rings stay apart.
+fn shade(c: Color32, depth: usize) -> Color32 {
+    let f = (1.0 - 0.07 * (depth as f32 - 1.0)).max(0.62);
+    let m = |v: u8| (v as f32 * f) as u8;
+    Color32::from_rgb(m(c.r()), m(c.g()), m(c.b()))
+}
+
+fn seg_color(s: &Seg, by: ColorBy, t: &Theme) -> Color32 {
+    let c = match by {
+        ColorBy::Type => {
+            let c = s.cat.color();
+            // Mixed folders fade towards grey: the stronger the colour, the purer the content.
+            let mixed = ((0.6 - s.cat_share) / 0.6).clamp(0.0, 1.0) * 0.75;
+            theme::mix(c, t.muted, mixed)
+        }
+        ColorBy::Size => heat(s.share),
+        ColorBy::Age => age_color(s.newest),
+    };
+    shade(c, s.depth)
+}
+
+/// Swatches explaining the colours, top-left of the chart.
+fn legend(p: &egui::Painter, area: Rect, d: &DiskUsage, t: &Theme) {
+    let rows: Vec<(Color32, String)> = match d.color_by {
+        ColorBy::Type => {
+            let total: u64 = d.legend.bytes.iter().sum::<u64>().max(1);
+            let mut v: Vec<(u64, Cat)> = CATS
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (d.legend.bytes[i], *c))
+                .filter(|(b, _)| *b > 0)
+                .collect();
+            v.sort_by_key(|a| std::cmp::Reverse(a.0));
+            v.into_iter()
+                .take(8)
+                .map(|(b, c)| {
+                    let pc = b as f64 * 100.0 / total as f64;
+                    (
+                        c.color(),
+                        format!("{}  {pc:.0}%  {}", c.label(), format_size(b)),
+                    )
+                })
+                .collect()
+        }
+        ColorBy::Size => [
+            (0.002, "under 1% of this folder"),
+            (0.02, "1–5%"),
+            (0.08, "5–15%"),
+            (0.25, "over 15%"),
+        ]
+        .into_iter()
+        .map(|(s, l)| (heat(s), l.to_owned()))
+        .collect(),
+        ColorBy::Age => AGES
+            .iter()
+            .map(|(_, l, c)| (rgb(*c), (*l).to_owned()))
+            .collect(),
+    };
+    let font = FontId::proportional(t.small());
+    let line = t.small() + 6.0;
+    let width = rows
+        .iter()
+        .map(|(_, l)| p.layout_no_wrap(l.clone(), font.clone(), t.text).size().x)
+        .fold(0.0, f32::max);
+    let panel = Rect::from_min_size(
+        area.min + Vec2::splat(4.0),
+        Vec2::new(width + 28.0, rows.len() as f32 * line + 10.0),
+    );
+    p.rect_filled(panel, 6.0, t.surface_bg.gamma_multiply(0.85));
+    let mut y = area.top() + 10.0;
+    let x = area.left() + 10.0;
+    for (c, label) in rows {
+        let sw = Rect::from_min_size(Pos2::new(x, y + 2.0), Vec2::splat(10.0));
+        p.rect_filled(sw, 2.0, c);
+        p.text(
+            Pos2::new(x + 16.0, y),
+            Align2::LEFT_TOP,
+            label,
+            font.clone(),
+            t.text,
+        );
+        y += line;
     }
 }
 
@@ -845,10 +1162,13 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
                 0.0,
                 std::f32::consts::TAU,
                 1,
-                None,
+                node.size,
                 &mut out,
             );
+            let mut legend = Summary::default();
+            legend.add(node);
             d.segs = out;
+            d.legend = legend;
         }
         d.segs_for = Some(key);
     }
@@ -873,7 +1193,7 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
         // A hairline gap between neighbours.
         let gap = (0.6 / ro).min((s.a1 - s.a0) * 0.2);
         let (inner, outer) = sector(c, ri, ro, s.a0 + gap / 2.0, s.a1 - gap / 2.0);
-        let mut color = seg_color(s, name_of(&s.path), t);
+        let mut color = seg_color(s, d.color_by, t);
         let hovered = hover == Some(Some(i));
         if hovered {
             color = color.gamma_multiply(1.25);
@@ -890,6 +1210,7 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
     }
     p.add(egui::Shape::mesh(mesh));
     p.extend(marks);
+    legend(&p, area, d, t);
 
     // Names on slices with room for them.
     let font = FontId::proportional(t.small());
@@ -899,7 +1220,7 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
         if ring < t.small() + 4.0 || arc < 40.0 {
             continue;
         }
-        let bg = seg_color(s, name_of(&s.path), t);
+        let bg = seg_color(s, d.color_by, t);
         let ink = if 0.299 * bg.r() as f32 + 0.587 * bg.g() as f32 + 0.114 * bg.b() as f32 > 150.0 {
             Color32::from_gray(20)
         } else {
@@ -960,6 +1281,7 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
         }
         Some(Some(i)) => {
             let path = d.segs[i].path.clone();
+            let (cat, cat_share, newest) = (d.segs[i].cat, d.segs[i].cat_share, d.segs[i].newest);
             if let Some(n) = tree.at(&path) {
                 let (name, size, files, is_dir) = (n.name.clone(), n.size, n.files, n.is_dir());
                 let full = d.path_of(&path);
@@ -981,6 +1303,16 @@ fn sunburst(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>, he
                         line.push_str(&format!(" · {pc:.1}%"));
                     }
                     ui.label(line);
+                    let kind = if is_dir {
+                        format!(
+                            "Mostly {} ({:.0}%)",
+                            cat.label().to_lowercase(),
+                            cat_share * 100.0
+                        )
+                    } else {
+                        cat.label().to_owned()
+                    };
+                    ui.label(format!("{kind} · newest change {}", age_text(newest)));
                 });
                 if r.double_clicked() && is_dir {
                     *act = Some(Act::Zoom(path));
@@ -1024,20 +1356,38 @@ mod tests {
             Kind::Dir,
             100,
             vec![
-                node("a", Kind::Dir, 75, vec![node("x", Kind::File, 75, vec![])]),
-                node("b", Kind::File, 25, vec![]),
+                node(
+                    "a",
+                    Kind::Dir,
+                    75,
+                    vec![node("x.mp4", Kind::File, 75, vec![])],
+                ),
+                node("b.zip", Kind::File, 25, vec![]),
                 node("tiny", Kind::File, 0, vec![]),
             ],
         );
         let mut out = Vec::new();
-        segs(&root, &[], 0.0, TAU, 1, None, &mut out);
+        segs(&root, &[], 0.0, TAU, 1, 100, &mut out);
         let find = |p: &[usize]| out.iter().find(|s| s.path == p).unwrap();
         let (a, b, x) = (find(&[0]), find(&[1]), find(&[0, 0]));
         assert!((a.a1 - a.a0 - TAU * 0.75).abs() < 1e-4);
         assert!((b.a0 - a.a1).abs() < 1e-4 && (b.a1 - TAU).abs() < 1e-4);
         assert_eq!((x.depth, x.a0, x.a1), (2, a.a0, a.a1));
-        // Children take their folder's colour family.
-        assert_eq!(x.hue, a.hue);
+        // Colours come from what's inside: the folder is all video, the file an archive.
+        assert_eq!((a.cat, a.cat_share, a.share), (Cat::Video, 1.0, 0.75));
+        assert_eq!(b.cat, Cat::Archives);
+        assert!(heat(0.001) != heat(0.5));
+        let mut mixed = Summary::default();
+        mixed.add(&node(
+            "m",
+            Kind::Dir,
+            10,
+            vec![
+                node("p.jpg", Kind::File, 6, vec![]),
+                node("q.pdf", Kind::File, 4, vec![]),
+            ],
+        ));
+        assert_eq!(mixed.main(), (Cat::Images, 0.6));
         assert!(!out.iter().any(|s| s.path == [2]));
 
         let c = Pos2::new(100.0, 100.0);
