@@ -10,7 +10,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
-### Current batch (in progress) — gap list from the 2026-12-06 audit
+### Batch from the 2026-12-06 audit (done; 16 skipped by the user)
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
@@ -332,9 +332,10 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
 | 3. Safe file operations | **Done** |
 | 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
-| 5. Linux partitions (read-only WSL backend) | **Implemented; manual validation pending** |
+| 5. Linux partitions (WSL backend; read-write since item 15, Linux metadata/chmod/chown since item 4) | **Implemented**; hardware validation pending (no WSL distro or Linux disk here) |
 | 6. Search & preview | **Done** (index, content search, quick look with code/PDF/media, archives, tags, duplicates, treemap) |
-| 7–8 | Not started |
+| 7. Formatting & repartitioning (gated) | **Implemented** (item 14); not yet tried on a real spare disk |
+| 8. Remote locations, custom actions, accessibility, packaging | **Mostly done**: Network page + cloud connections, plugin script actions (`{dir}`/selection tokens), installer + signed updates + rollback, High contrast palette, zoom, AccessKit enabled. Open: custom-drawn rows (file list, tabs, sidebar) set no accessible names (`widget_info`), and nothing was tested with Narrator |
 
 ### Milestone 4 checkpoint
 
@@ -345,7 +346,7 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 - Resumed after interruption: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**51 passed, 1 ignored**), and `cargo build --workspace --release` passed. Release `--dump-storage` returned 1 disk, 3 volumes, 1 `subst` alias; the storage-dashboard screenshot rendered correctly at 1800 × 1140 (~40 MB private memory).
 - Exercised the **actual helper process and named-pipe protocol** with an invalid volume identifier; it returned a structured error without touching a disk. Unit tests cover malformed/versioned requests and mount-point path validation. Corrected mount-point enumeration to grow the buffer and unused-letter detection to consult Windows' actual drive mask.
 - **Not yet verified:** an actual UAC elevation/mount/unmount cycle on a disposable VHD, ISO/VHD mount or detach, and USB/optical safe eject. Do not treat these as hardware-certified. Test only with expendable media, with the user's authorization; never mutate the shared machine's real partitions.
-- Milestone 5 is now in progress; the read-only design and current verification limits are recorded below.
+- Milestone 5 came next; its first (read-only) design and verification limits are recorded below. It became read-write later (item 15).
 
 ## Milestone 5 — Linux partitions through WSL 2 (implemented; manual validation pending)
 
@@ -357,33 +358,33 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 - Verified: WSL distribution parsing, internal-distro filtering, WSL 2 kernel identification, exact `lsblk` disk/partition matching, Linux device/path validation, filesystem option selection, helper protocol round trips, and all workspace tests. `cargo fmt --all`, strict workspace Clippy, `cargo test --workspace` (**54 passed, 1 ignored**), and `cargo build --workspace --release` pass. The release storage inventory smoke test reports 1 disk and 3 volumes; the release dashboard screenshot shows the expected “install a normal WSL 2 distribution” state.
 - Safe-point note: no physical disk was attached, mounted, detached, formatted, or repartitioned. Proceed to Milestone 6 while leaving hardware/UAC validation for the user's manual test.
 
-## Milestone 6 — Search & preview (in progress)
+## Milestone 6 — Search & preview (done)
 
 - Discovery found no whole-drive index, recursive/content search, quick-look viewer, archive browser, file tags, duplicate finder, or disk-usage view. Current-folder filtering and command-palette fuzzy matching already exist.
-- Added asynchronous recursive name/content search: case-insensitive substring or regex, name globs, hidden-file toggle, cancellation, 1,000-result cap, bounded 8 MiB UTF-8 reads, binary/large-file skip counts, and visible traversal errors. Directory symlinks are not followed. Up to 50 saved search definitions persist in a separate JSON settings file and can be reloaded in the search window; they are not yet virtual folder locations.
-- Added Spacebar quick look for folders, UTF-8 text, and common images. Text, image file size, and decoded pixel count are bounded. PDF/audio/video currently show basic file metadata and open-with guidance; they do not render pages or probe media streams.
-- Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Other archive formats and extraction are not implemented.
-- `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
+- Added asynchronous recursive name/content search: case-insensitive substring or regex, name globs, hidden-file toggle, cancellation, 1,000-result cap, bounded 8 MiB UTF-8 reads, binary/large-file skip counts, and visible traversal errors. Directory symlinks are not followed. Up to 50 saved search definitions persist in a separate JSON settings file and can be reloaded in the search window; they became virtual folders later (`3ce41bd`).
+- Added Spacebar quick look for folders, UTF-8 text, and common images. Text, image file size, and decoded pixel count are bounded. At this stage PDF/audio/video showed only metadata; `8211ba9` later added PDF pages, video frames and media properties.
+- Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Extract all (`4042edc`), 7z/tar reading (`8211ba9`) and writing (`58d6e2c`) came later.
+- `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. (Obsolete since `361f9f7`: `keymap::consume` matches exactly, so order no longer matters.) UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
 - Verified: `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**59 passed, 1 ignored**), and `cargo build --workspace --release`. Focused tests cover search, preview, ZIP listing, and traversal filtering. Screenshot smoke checks show the search dialog opening via `Ctrl+Shift+F`, the normal file pane, and a sample ZIP listing (~40 MB private memory).
 - Completed later (see "Search & preview completion" below and the Everything-style index, tags and duplicate-finder sections): USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted code preview, PDF/audio/video/photo preview, and 7z/tar archives.
 
-## File-manager reliability and Explorer integration (in progress)
+## File-manager reliability and Explorer integration (done)
 
 - Added Windows "Open with..." to the context menu and command palette for a single selected file. The shell's `openas` verb runs on a worker thread; the command palette entry was screenshot-tested, but the interactive Windows chooser was not automated.
 - New-folder path probing, directory creation, and inline rename now use background operation jobs and the existing undo journal. Completion refreshes/selects the result; successful folder creation still opens inline rename, and failed or cancelled renames restore the edit field when the original folder is still active.
 - Job completion now avoids replacing a newer inline edit or opening a stale rename field after navigating away; a focused unit test covers those pane/edit-state guards.
 - UI smoke test created and renamed a folder successfully. `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**60 passed, 1 ignored**), and `cargo build --workspace --release` pass.
-- Continue with async error/cancel UI tests, Explorer drag-out, native shell menus, and the remaining reliability issues below.
+- Followed up later: native shell menus (`96ceb10`), drag-out to other apps (`2033cc5`), and the error dialog with Try again / Skip / Cancel (Milestone 3 (c) notes).
 
 ## UI/UX — rejected redesign and reset
 
 - The user rejected the browsing redesign in `6af035c`. Reverted only that checkpoint; all file-manager functionality through `92c03d0` remains intact.
 - Do not treat the rejected light palette, hand-drawn icons, spacing, or toolbar as an approved design system.
 - The user requested research into attractive Windows and Linux file managers and a custom design inspired by their best elements. Agree on a visual mockup before implementing another UI overhaul.
-- UI implementation follow-ups are paused until that direction is approved. The release executable has been rebuilt and its startup screenshot confirms the pre-redesign UI; manual runs no longer show the rejected redesign.
+- UI implementation follow-ups were paused until a direction was approved (it was: see UI v2). The release executable has been rebuilt and its startup screenshot confirms the pre-redesign UI; manual runs no longer show the rejected redesign.
 - Revert checkpoint: `2046880`; the application sources match the pre-redesign reliability checkpoint.
 
-### Reference research (direction approved; mockup approval pending)
+### Reference research (direction and mockup approved; built as UI v2)
 
 - Visually reviewed official screenshots, not just search descriptions: [Files for Windows](https://files.community/screenshots/home/hero-app-light.webp), its [dark toolbar/list](https://files.community/screenshots/home/feature-dualpane-dark.webp), [GNOME Files list view](https://static.gnome.org/appdata/gnome-48/files/list.png), [Dolphin](https://cdn.kde.org/screenshots/dolphin/dolphin.png), and [File Pilot](https://filepilot.tech/Assets/SplashProgressive.jpg).
 - Use Files as the primary Windows visual reference: recognizable file-type icons, readable typography, restrained selection, tabs, and an organized sidebar. Do not copy its branding/assets or add decorative backgrounds.
@@ -480,18 +481,19 @@ Progress notes for each item are appended below as they land.
   open in the pane under the pointer.
   Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window. Drop-in was
   not re-tested by hand in the UI v2 round.
-  Not yet: tabs/breadcrumbs as drop targets; drop-in onto a specific folder row.
+  Done later: tabs/breadcrumbs as drop targets (`63a4d57`); drop-in from Explorer onto a folder row,
+  tab or breadcrumb (`ba7446d`).
 - **Network locations / mapped drives** — mapped network drives appear in the sidebar (tooltip
   "Network drive → \\server\share") and in This PC's "Network locations" group; `\\server\share
-  paths open from the address bar. Not covered: browsing the Network neighbourhood or saved
-  network-place shortcuts.
+  paths open from the address bar. Network page, server shares, map/disconnect and saved network
+  locations came later (`debd4a1`, see "Network").
 - **Share / Send to** — come from the native Windows menu (`shellmenu.rs`, "Show more options" or
   Shift+right-click), so they match Explorer, including third-party Send to targets.
 - **v2-verify — done.** fmt, clippy `-D warnings`, `cargo test --workspace` (74 passed, 2 ignored),
   `cargo build --release` (16.1 MB exe, ~120 MB working set at startup) and a release smoke run.
-  Known gaps to pick up next: checkbox-column gap in checkbox mode; shell menu on cross-folder
-  search results only gets the first folder's items; Windows Search index path untested (WSearch
-  stopped on the dev machine); tabs/breadcrumbs aren't drop targets.
+  Gaps noted then, all fixed since: checkbox-column gap (`cea6129`), shell menu on cross-folder
+  search results (`a79fdce`), tabs/breadcrumbs as drop targets (`63a4d57`). Still untested: the
+  Windows Search index path (WSearch stopped on the dev machine).
 
 ## Network (done; awaiting user's manual test)
 
@@ -763,7 +765,7 @@ Shortcut **Ctrl+Alt+1..9** (user's choice — Ctrl+1..9 already switches tabs). 
   collapsible groups (Library glyph, context "Ungroup"), rows with color dot + shortcut badge,
   context menu Edit/Move up/Move down/Remove. File-list/tree context "Bookmark" / "Add bookmark".
 - `app.rs`: `handle_keys` checks Ctrl+Alt+digit before Ctrl+digit (egui matches Ctrl loosely).
-- Not done: renaming a group in the UI (change a bookmark's folder in the popup instead).
+- Renaming a group was added later (item 19, `d0bbd76`).
 
 ## Installer, updates, rollback, admin, Settings window (done; awaiting user review)
 
