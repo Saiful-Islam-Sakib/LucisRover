@@ -40,7 +40,44 @@ impl App {
     pub(crate) fn transfers_panel(&mut self, ui: &mut Ui) {
         let mut cancel = None;
         let mut force = None;
+        let mut reorder = None;
+        self.saved_transfers(ui);
+        let queued = self.ops.queued();
+        if queued > 0 || self.ops.held {
+            ui.horizontal(|ui| {
+                let held = self.ops.held;
+                let text = match (queued, held) {
+                    (0, _) => "Queue on hold".to_owned(),
+                    (n, true) => format!(
+                        "{} waiting — queue on hold",
+                        count(n as u64, "transfer", "transfers")
+                    ),
+                    (n, false) => format!("{} waiting", count(n as u64, "transfer", "transfers")),
+                };
+                ui.label(RichText::new(text).weak());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (label, tip) = if held {
+                        ("▶ Run queue", "Let waiting transfers start")
+                    } else {
+                        (
+                            "⏸ Hold queue",
+                            "Keep waiting transfers from starting; running ones go on",
+                        )
+                    };
+                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                        self.set_queue_held(!held);
+                    }
+                });
+            });
+        }
+        let mut position = 0;
         for job in self.ops.active() {
+            let nth = if job.phase == Phase::Queued {
+                position += 1;
+                position
+            } else {
+                0
+            };
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(job.title()).strong());
@@ -56,13 +93,30 @@ impl App {
                             job.control.set_paused(!paused);
                         }
                     }
-                    if job.phase == Phase::Queued
-                        && ui
+                    if job.phase == Phase::Queued {
+                        if ui
                             .small_button("Start now")
                             .on_hover_text("Run at the same time as the transfer using this drive")
                             .clicked()
-                    {
-                        force = Some(job.id);
+                        {
+                            force = Some(job.id);
+                        }
+                        if queued > 1 {
+                            if ui
+                                .add_enabled(nth < queued, Button::new("▼").small())
+                                .on_hover_text("Later in the queue")
+                                .clicked()
+                            {
+                                reorder = Some((job.id, false));
+                            }
+                            if ui
+                                .add_enabled(nth > 1, Button::new("▲").small())
+                                .on_hover_text("Earlier in the queue")
+                                .clicked()
+                            {
+                                reorder = Some((job.id, true));
+                            }
+                        }
                     }
                 });
             });
@@ -74,9 +128,12 @@ impl App {
                     });
                 }
                 Phase::Queued => {
-                    ui.label(
-                        RichText::new("Waiting for the transfer that's using this drive").weak(),
-                    );
+                    let text = if self.ops.held && !job.forced() {
+                        format!("#{nth} in the queue — on hold")
+                    } else {
+                        format!("#{nth} in the queue — waiting for the transfer using this drive")
+                    };
+                    ui.label(RichText::new(text).weak());
                 }
                 Phase::Running | Phase::Review => {
                     let p = &job.progress;
@@ -132,9 +189,72 @@ impl App {
         if let Some(id) = force {
             self.force_start(id);
         }
+        if let Some((id, up)) = reorder {
+            self.move_queued(id, up);
+        }
         if self.ops.busy() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// Transfers left unfinished when the app last closed.
+    fn saved_transfers(&mut self, ui: &mut Ui) {
+        if self.ops.saved.is_empty() {
+            return;
+        }
+        let mut resume = false;
+        let mut discard = None;
+        let n = self.ops.saved.len() as u64;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} left unfinished last time",
+                    count(n, "transfer", "transfers")
+                ))
+                .strong(),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .small_button("Discard")
+                    .on_hover_text("Forget them")
+                    .clicked()
+                {
+                    discard = Some(None);
+                }
+                if ui
+                    .small_button("Resume")
+                    .on_hover_text("Plan them again and start; files already copied are skipped")
+                    .clicked()
+                {
+                    resume = true;
+                }
+            });
+        });
+        for (i, t) in self.ops.saved.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut text = t.title();
+                if t.interrupted {
+                    text.push_str(" (interrupted)");
+                }
+                ui.add(egui::Label::new(RichText::new(text).weak()).truncate())
+                    .on_hover_text(display_path(&t.dest));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("✕")
+                        .on_hover_text("Forget this one")
+                        .clicked()
+                    {
+                        discard = Some(Some(i));
+                    }
+                });
+            });
+        }
+        ui.separator();
+        if resume {
+            self.resume_saved();
+        } else if let Some(which) = discard {
+            self.discard_saved(which);
         }
     }
 
@@ -159,7 +279,10 @@ impl App {
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading("Transfers are still running");
-            ui.label("Closing now cancels them. Files already copied stay where they are.");
+            ui.label(
+                "Closing now stops them. Files already copied stay where they are, and the \
+                 unfinished transfers are listed next time so you can resume them.",
+            );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Cancel transfers and close").clicked() {
@@ -298,6 +421,11 @@ impl App {
                     "Keep both (number the new ones)",
                 );
                 ui.radio_value(&mut o.policy, Policy::Skip, "Skip them");
+                ui.radio_value(
+                    &mut o.policy,
+                    Policy::SkipSame,
+                    "Skip files already there (same size and date), ask about the rest",
+                );
             }
             if !plan.is_empty() && plan.write_bytes > 0 {
                 ui.add_space(4.0);

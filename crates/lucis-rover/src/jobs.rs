@@ -25,6 +25,7 @@ use lucis_rover_ops::{
     platform::Platform,
     step::{LinkKind, Step},
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     app::{App, Msg},
@@ -33,6 +34,7 @@ use crate::{
 };
 
 const JOURNAL_FILE: &str = "journal.json";
+const QUEUE_FILE: &str = "queue.json";
 pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
 
 pub(crate) enum JobEvent {
@@ -123,6 +125,39 @@ pub(crate) struct Job {
     pub apply_all: bool,
     /// A paste after Cut: the clipboard is cleared once the move succeeds.
     from_cut: bool,
+    /// Copy or move as asked (`None`: decided by the drives), kept for the saved queue.
+    requested: Option<Kind>,
+    /// "Start now": runs even while the queue is on hold or the drive is busy.
+    forced: bool,
+}
+
+/// An unfinished transfer kept in `queue.json` so it survives closing the app.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SavedTransfer {
+    pub kind: Option<Kind>,
+    pub sources: Vec<PathBuf>,
+    pub dest: PathBuf,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub verify: bool,
+    /// It was running when the app closed, so part of it may already be done.
+    #[serde(default)]
+    pub interrupted: bool,
+}
+
+impl SavedTransfer {
+    pub fn title(&self) -> String {
+        let verb = match self.kind {
+            Some(Kind::Move) => "Move",
+            _ => "Copy",
+        };
+        format!(
+            "{verb} {} to {}",
+            items(&self.sources),
+            folder_name(&self.dest)
+        )
+    }
 }
 
 impl Job {
@@ -143,6 +178,8 @@ impl Job {
             error: None,
             apply_all: false,
             from_cut: false,
+            requested: None,
+            forced: false,
         }
     }
 
@@ -273,6 +310,10 @@ impl Job {
         self.conflict.is_some() || self.error.is_some()
     }
 
+    pub fn forced(&self) -> bool {
+        self.forced
+    }
+
     /// Seconds left at the current speed.
     pub fn eta(&self) -> Option<f64> {
         let left = self
@@ -377,6 +418,12 @@ pub(crate) struct Ops {
     pub quitting: bool,
     /// Closing the programs that lock the file in a job's error.
     pub closing: Option<Closing>,
+    /// Transfers left unfinished last time, waiting for Resume or Discard.
+    pub saved: Vec<SavedTransfer>,
+    /// Queue on hold: queued transfers wait until it's released.
+    pub held: bool,
+    /// What `queue.json` holds now.
+    queue_json: String,
 }
 
 /// The "Close programs" step of an error dialog.
@@ -391,9 +438,69 @@ impl Ops {
         let journal = Session::read_config(JOURNAL_FILE)
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let queue_json = Session::read_config(QUEUE_FILE).unwrap_or_default();
+        let saved = serde_json::from_str(&queue_json).unwrap_or_default();
         Self {
             journal,
+            saved,
+            queue_json,
             ..Self::default()
+        }
+    }
+
+    /// The transfer panel has something to show.
+    pub fn panel_visible(&self) -> bool {
+        !self.saved.is_empty() || self.active().next().is_some()
+    }
+
+    pub fn queued(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|j| j.phase == Phase::Queued)
+            .count()
+    }
+
+    /// Transfers that aren't finished: restored but not resumed, waiting, or running.
+    fn unfinished(&self) -> Vec<SavedTransfer> {
+        let mut list = self.saved.clone();
+        for j in &self.jobs {
+            let What::Transfer {
+                kind,
+                sources,
+                dest,
+            } = &j.what
+            else {
+                continue;
+            };
+            if j.control.is_cancelled() {
+                continue;
+            }
+            list.push(SavedTransfer {
+                kind: if j.phase == Phase::Planning {
+                    j.requested
+                } else {
+                    Some(*kind)
+                },
+                sources: sources.clone(),
+                dest: dest.clone(),
+                policy: j.options.policy,
+                verify: j.options.verify,
+                interrupted: j.phase == Phase::Running,
+            });
+        }
+        list
+    }
+
+    /// Writes `queue.json` when the unfinished transfers changed.
+    fn save_queue(&mut self) {
+        if self.quitting {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&self.unfinished()) else {
+            return;
+        };
+        if json != self.queue_json && Session::write_config(QUEUE_FILE, &json).is_ok() {
+            self.queue_json = json;
         }
     }
 
@@ -480,10 +587,10 @@ impl App {
         sources: Vec<PathBuf>,
         dest: PathBuf,
         from_cut: bool,
-    ) {
+    ) -> Option<u64> {
         if sources.is_empty() {
             self.notify("Select something first.");
-            return;
+            return None;
         }
         let what = What::Transfer {
             kind: kind.unwrap_or(Kind::Copy),
@@ -493,6 +600,7 @@ impl App {
         let i = self.add_job(what, Phase::Planning);
         let job = &mut self.ops.jobs[i];
         job.from_cut = from_cut;
+        job.requested = kind;
         let (id, control) = (job.id, job.control.clone());
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
@@ -509,6 +617,8 @@ impl App {
             let _ = tx.send(Msg::Job(id, JobEvent::Planned(Box::new(plan), volumes)));
             ctx.request_repaint();
         });
+        self.ops.save_queue();
+        Some(id)
     }
 
     /// Runs prepared steps in the background right away (recycle, delete, undo).
@@ -596,16 +706,77 @@ impl App {
             job.phase = Phase::Queued;
         }
         self.pump_queue();
+        self.ops.save_queue();
     }
 
     pub(crate) fn drop_job(&mut self, id: u64) {
         self.ops.jobs.retain(|j| j.id != id);
+        self.ops.save_queue();
+    }
+
+    /// Restarts the transfers saved last time, in their order. Each is planned again; one that
+    /// was interrupted skips the files it already copied.
+    pub(crate) fn resume_saved(&mut self) {
+        for t in std::mem::take(&mut self.ops.saved) {
+            let Some(id) = self.start_transfer(t.kind, t.sources, t.dest, false) else {
+                continue;
+            };
+            if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id) {
+                job.options.verify = t.verify;
+                job.options.policy = if t.interrupted && t.policy == Policy::Ask {
+                    Policy::SkipSame
+                } else {
+                    t.policy
+                };
+            }
+        }
+        self.ops.save_queue();
+    }
+
+    /// Forgets one saved transfer, or all of them.
+    pub(crate) fn discard_saved(&mut self, index: Option<usize>) {
+        match index {
+            Some(i) if i < self.ops.saved.len() => {
+                self.ops.saved.remove(i);
+            }
+            _ => self.ops.saved.clear(),
+        }
+        self.ops.save_queue();
+    }
+
+    /// Swaps a queued transfer with the previous (`up`) or next queued one: on a shared drive
+    /// the earlier one runs first.
+    pub(crate) fn move_queued(&mut self, id: u64, up: bool) {
+        let jobs = &mut self.ops.jobs;
+        let Some(i) = jobs.iter().position(|j| j.id == id) else {
+            return;
+        };
+        let other = if up {
+            jobs[..i].iter().rposition(|j| j.phase == Phase::Queued)
+        } else {
+            jobs[i + 1..]
+                .iter()
+                .position(|j| j.phase == Phase::Queued)
+                .map(|k| i + 1 + k)
+        };
+        if let Some(k) = other {
+            jobs.swap(i, k);
+            self.ops.save_queue();
+        }
+    }
+
+    pub(crate) fn set_queue_held(&mut self, held: bool) {
+        self.ops.held = held;
+        self.pump_queue();
     }
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
+        let mut started = false;
         for i in 0..self.ops.jobs.len() {
-            if self.ops.jobs[i].phase != Phase::Queued {
+            if self.ops.jobs[i].phase != Phase::Queued
+                || (self.ops.held && !self.ops.jobs[i].forced)
+            {
                 continue;
             }
             let vols = &self.ops.jobs[i].volumes;
@@ -620,7 +791,12 @@ impl App {
                     .map(|p| std::mem::take(&mut p.steps))
                     .unwrap_or_default();
                 self.spawn_execute(i, steps);
+                started = true;
             }
+        }
+        // Runs every frame: only write when a transfer started.
+        if started {
+            self.ops.save_queue();
         }
     }
 
@@ -630,6 +806,7 @@ impl App {
             && self.ops.jobs[i].phase == Phase::Queued
         {
             self.ops.jobs[i].volumes.clear();
+            self.ops.jobs[i].forced = true;
             self.pump_queue();
         }
     }
@@ -669,9 +846,11 @@ impl App {
                 job.plan = Some(*plan);
                 if review {
                     job.phase = Phase::Review;
+                    self.ops.save_queue();
                 } else {
                     job.phase = Phase::Queued;
                     self.pump_queue();
+                    self.ops.save_queue();
                 }
             }
             JobEvent::NewFolderReady(path) => {
@@ -710,6 +889,7 @@ impl App {
                 let job = self.ops.jobs.remove(i);
                 self.finish_job(job, *report);
                 self.pump_queue();
+                self.ops.save_queue();
             }
         }
     }
@@ -1193,7 +1373,9 @@ impl App {
         }
     }
 
+    /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
+        self.ops.save_queue();
         self.ops.confirm_quit = false;
         self.ops.quitting = true;
         for job in &mut self.ops.jobs {
@@ -1228,5 +1410,33 @@ mod tests {
         ));
         assert!(!should_open_inline_rename(Some(parent), parent, true));
         assert!(!should_open_inline_rename(None, parent, false));
+    }
+
+    #[test]
+    fn unfinished_transfers_are_saved_in_order() {
+        use super::*;
+        let transfer = |kind, name: &str| What::Transfer {
+            kind,
+            sources: vec![PathBuf::from(format!(r"C:\src\{name}"))],
+            dest: PathBuf::from(r"D:\dst"),
+        };
+        let mut ops = Ops::default();
+        let mut planning = Job::new(1, transfer(Kind::Copy, "a"), Phase::Planning);
+        planning.requested = None;
+        let mut running = Job::new(2, transfer(Kind::Move, "b"), Phase::Running);
+        running.options.verify = true;
+        let cancelled = Job::new(3, transfer(Kind::Copy, "c"), Phase::Queued);
+        cancelled.control.cancel();
+        let trash = Job::new(4, What::Trash(vec![]), Phase::Running);
+        ops.jobs = vec![planning, running, cancelled, trash];
+        let saved = ops.unfinished();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].kind, None);
+        assert!(!saved[0].interrupted);
+        assert_eq!(saved[1].kind, Some(Kind::Move));
+        assert!(saved[1].interrupted && saved[1].verify);
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: Vec<SavedTransfer> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, saved);
     }
 }

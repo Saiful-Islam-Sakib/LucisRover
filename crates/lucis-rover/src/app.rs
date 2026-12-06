@@ -1615,7 +1615,7 @@ impl App {
                 bottom: 10,
             }))
             .show(ui, |ui| self.sidebar(ui));
-        if self.ops.active().next().is_some() {
+        if self.ops.panel_visible() {
             Panel::bottom("transfers")
                 .frame(Frame::new().fill(t.chrome_bg).inner_margin(10))
                 .show(ui, |ui| self.transfers_panel(ui));
@@ -1705,7 +1705,7 @@ impl App {
                 bottom: 2,
             }))
             .show(ui, |ui| self.nav_row(ui));
-        if self.ops.active().next().is_some() {
+        if self.ops.panel_visible() {
             Panel::bottom("transfers")
                 .frame(Frame::new().inner_margin(egui::Margin {
                     left: gap,

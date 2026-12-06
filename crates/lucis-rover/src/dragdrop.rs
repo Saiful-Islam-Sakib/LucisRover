@@ -109,7 +109,9 @@ impl App {
             match refuse(&drag, &dest, kind) {
                 Some("") => {}
                 Some(why) => self.notify(why),
-                None => self.start_transfer(Some(kind), drag.paths, dest, false),
+                None => {
+                    self.start_transfer(Some(kind), drag.paths, dest, false);
+                }
             }
             return;
         }

@@ -27,6 +27,9 @@ pub enum Policy {
     KeepBoth,
     /// Replace only when the incoming item is newer.
     ReplaceOlder,
+    /// Skip files already at the destination with the same size and date (what an
+    /// interrupted copy left behind); ask about the rest.
+    SkipSame,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,7 +532,8 @@ impl Executor<'_> {
             dst_is_dir: dst_meta.is_dir(),
         };
         let resolution = match self.policy {
-            Policy::Ask => {
+            Policy::SkipSame if same_file(&conflict) => Resolution::Skip,
+            Policy::Ask | Policy::SkipSame => {
                 let (r, all) = self.observer.conflict(&conflict);
                 if all {
                     self.policy = r.into();
@@ -732,6 +736,20 @@ impl Executor<'_> {
 
 /// For undoing copies: recycle each folder this run created as a whole instead of file by file,
 /// and do all recycling before restoring replaced items.
+/// Both sides are files of the same size modified at the same time (within FAT's 2 s).
+fn same_file(c: &Conflict) -> bool {
+    if c.src_is_dir || c.dst_is_dir || c.src_size != c.dst_size {
+        return false;
+    }
+    match (c.src_modified, c.dst_modified) {
+        (Some(s), Some(d)) => {
+            let gap = s.duration_since(d).or_else(|_| d.duration_since(s));
+            gap.is_ok_and(|g| g <= Duration::from_secs(2))
+        }
+        _ => false,
+    }
+}
+
 fn compact_undo(undo: &mut Vec<Step>) {
     if undo
         .iter()
@@ -1000,6 +1018,30 @@ mod tests {
             fs::read_to_string(t.path().join("dst/a.txt")).unwrap(),
             "old a"
         );
+    }
+
+    #[test]
+    fn skip_same_resumes_an_interrupted_copy() {
+        let (t, platform) = setup("exec-skipsame");
+        let sources = [t.path().join("src/a.txt"), t.path().join("src/sub")];
+        let dest = t.path().join("dst");
+        let steps = plan(Kind::Copy, &sources, &dest, &platform, &Control::default()).steps;
+        run(steps.clone(), &platform, &mut Answers::default());
+        fs::write(dest.join("sub/b.txt"), "half").unwrap();
+        let options = Options {
+            policy: Policy::SkipSame,
+            verify: false,
+        };
+        let report = execute(
+            steps,
+            &platform,
+            options,
+            &Control::default(),
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(fs::read_to_string(dest.join("sub/b.txt")).unwrap(), "b");
     }
 
     #[test]

@@ -14,6 +14,22 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 10 · Persistent, reorderable transfer queue (done)
+- `jobs.rs`: unfinished copy/move jobs (planning, review, queued, running) are written to
+  `queue.json` (`SavedTransfer`: kind, sources, dest, policy, verify, interrupted) whenever the
+  set changes (`Ops::save_queue`, skipped once quitting so cancel-on-close doesn't erase it).
+  User-cancelled jobs aren't saved. On start they show in the transfer panel as "N transfers left
+  unfinished last time" with Resume / Discard / per-item ✕; Resume re-plans them in order.
+- New `Policy::SkipSame` (ops `exec.rs`): skips files already at the destination with the same
+  size and date (±2 s), asks about the rest. Interrupted jobs resume with it when they were on
+  "Ask"; also offered in the review dialog. Test `skip_same_resumes_an_interrupted_copy`.
+- Queue controls: "N waiting" header with Hold queue / Run queue (`Ops.held`; "Start now" still
+  overrides via `Job.forced`), ▲/▼ on queued jobs (`move_queued` swaps with the neighbouring
+  queued job; `pump_queue` already runs in list order), "#n in the queue" status.
+- Quit dialog says unfinished transfers will be offered next time.
+- `start_transfer` now returns the job id. Test `unfinished_transfers_are_saved_in_order`.
+- Not live-tested: reordering two transfers on one busy drive (needs a long real copy).
+
 ### 2 · Saved searches as virtual folders (done)
 
 - Any search-box query (full query language: `ext:pdf dm:thisyear`, `size:>1gb`, `tag:red`, `content:"budget"`…) can be saved: **Save search** link in the results status bar, or the palette "Save search as virtual folder…". A dialog asks for the name (defaults to the query) and lets the query be edited.
