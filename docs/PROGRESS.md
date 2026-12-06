@@ -10,7 +10,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
-### Phase 0 safety baseline (R0.1 complete; R0.2 and R0.3 in progress)
+### Phase 0 safety baseline (R0.1 and R0.2 complete; R0.3 in progress)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
   9,742,438,159 bytes; the copy includes `.git`, `target` and `dist`.
@@ -21,6 +21,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Added `scripts/screenshot-diff.ps1` to compare screenshots with configurable per-channel and
   changed-pixel thresholds. Verified exact self-comparison passes and a deliberately changed
   pixel fails. Usage is in `docs/BUILDING.md`.
+- R0.2: see [PERF.md](PERF.md) for five-run startup/memory results, the 4,863-item folder
+  measurement, the 100k-file UI/index/search/sort results and their limitations.
 
 ### Pre-release legacy-name cleanup (done)
 - Removed former-name settings-folder and cloud-key migration code and the legacy backup
