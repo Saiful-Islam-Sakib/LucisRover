@@ -67,6 +67,10 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   update/watch/WSL workers live in `services`; configuration models live in `services/stores`.
   Existing aliases and JSON formats are retained. The update public-key include still reads
   the same tracked public key after the move. Strict app Clippy and regressions pass.
+- R2.1 Windows integration grouping complete: native shell/storage/search/network/media
+  bridges are under `platform`; texture-cache ownership remains in `ui/icons`, and drag/drop
+  interaction remains in `views`. Native/UI bridge separation and safety enforcement are
+  still Phase 4 work. Strict app Clippy and regressions pass.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -1,5 +1,6 @@
 pub(crate) mod columns;
 pub(crate) mod details;
+pub(crate) mod dragdrop;
 pub(crate) mod filelist;
 pub(crate) mod navtree;
 pub(crate) mod palette;
