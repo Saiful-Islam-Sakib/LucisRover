@@ -1,4 +1,4 @@
-//! Read-only Linux partition access through WSL 2.
+//! Linux partition access through WSL 2: read-only by default, read-write when asked.
 
 use std::{
     os::windows::process::CommandExt,
@@ -51,11 +51,14 @@ fn parse_distributions(bytes: &[u8]) -> Vec<String> {
     names
 }
 
+/// Mounts a Linux partition in `distro` and returns its Windows path and whether it ended up
+/// writable (an existing mount is reused as it is).
 pub fn mount_partition(
     distro: &str,
     disk: &Disk,
     partition: &Partition,
-) -> Result<PathBuf, String> {
+    writable: bool,
+) -> Result<(PathBuf, bool), String> {
     validate_distro(distro)?;
     verify_wsl2(distro)?;
     let mount_point = mount_point(disk.number, partition.number);
@@ -80,13 +83,16 @@ pub fn mount_partition(
     let result = (|| {
         let (device, fs) = linux_partition(distro, disk, partition)?;
         if !ensure_mountpoint_available(distro, &device, &mount_point)? {
-            let options = mount_options(&fs)?;
+            let options = mount_options(&fs, writable)?;
             run_linux(
                 distro,
                 &["mount", "-t", &fs, "-o", options, &device, &mount_point],
             )?;
         }
-        Ok(mount_path(distro, disk.number, partition.number))
+        Ok((
+            mount_path(distro, disk.number, partition.number),
+            is_writable(distro, &mount_point)?,
+        ))
     })();
     let error = match result {
         Ok(path) => return Ok(path),
@@ -174,6 +180,72 @@ pub fn unmount_partition(
     Ok("Linux partition unmounted and disk detached from WSL.".into())
 }
 
+/// Switches a mounted partition between read-only and read-write (unmount, then mount again
+/// with the other options; on failure the old mode is restored). Returns the new mode.
+pub fn remount_partition(
+    distro: &str,
+    disk: &Disk,
+    partition: &Partition,
+    writable: bool,
+) -> Result<(PathBuf, bool), String> {
+    validate_distro(distro)?;
+    verify_wsl2(distro)?;
+    let (device, fs) = linux_partition(distro, disk, partition)?;
+    let mount_point = mount_point(disk.number, partition.number);
+    if !ensure_mountpoint_available(distro, &device, &mount_point)? {
+        return Err("The partition isn't mounted any more; mount it again.".to_owned());
+    }
+    let was = is_writable(distro, &mount_point)?;
+    let path = mount_path(distro, disk.number, partition.number);
+    if was == writable {
+        return Ok((path, was));
+    }
+    run_linux(distro, &["umount", &mount_point])?;
+    let mount = |w: bool| {
+        run_linux(
+            distro,
+            &[
+                "mount",
+                "-t",
+                &fs,
+                "-o",
+                mount_options(&fs, w)?,
+                &device,
+                &mount_point,
+            ],
+        )
+    };
+    if let Err(error) = mount(writable) {
+        return match mount(was) {
+            Ok(_) => Err(error),
+            Err(again) => Err(format!(
+                "{error} Mounting it again as before also failed ({again}); mount it from Storage."
+            )),
+        };
+    }
+    Ok((path, is_writable(distro, &mount_point)?))
+}
+
+/// Whether the mount at `mount_point` accepts writes.
+fn is_writable(distro: &str, mount_point: &str) -> Result<bool, String> {
+    let options = run_linux(
+        distro,
+        &[
+            "findmnt",
+            "-rn",
+            "--mountpoint",
+            mount_point,
+            "-o",
+            "OPTIONS",
+        ],
+    )?;
+    Ok(is_rw_options(options.trim()))
+}
+
+fn is_rw_options(options: &str) -> bool {
+    options.split(',').next() == Some("rw")
+}
+
 fn verify_wsl2(distro: &str) -> Result<(), String> {
     let release = run_linux(distro, &["uname", "-r"])?;
     if is_wsl2_kernel(&release) {
@@ -206,7 +278,7 @@ fn linux_partition(
         .as_deref()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    mount_options(&fs)?;
+    mount_options(&fs, false)?;
     let device = format!("/dev/{}", safe_device_name(&part.name)?);
     Ok((device, fs))
 }
@@ -362,8 +434,11 @@ pub(crate) fn decode_output(bytes: &[u8]) -> String {
     }
 }
 
-fn mount_options(fs: &str) -> Result<&'static str, String> {
+/// Read-only mounts also skip journal replay so nothing at all is written. Read-write mounts
+/// replay the journal like Linux would.
+fn mount_options(fs: &str, writable: bool) -> Result<&'static str, String> {
     match fs {
+        "ext2" | "ext3" | "ext4" | "btrfs" | "xfs" | "f2fs" if writable => Ok("rw,noatime"),
         "ext2" => Ok("ro"),
         "ext3" | "ext4" => Ok("ro,noload"),
         "btrfs" => Ok("ro,nologreplay"),
@@ -447,11 +522,15 @@ mod tests {
         let mut ambiguous = devices.clone();
         ambiguous.push(devices[0].clone());
         assert!(find_disk(&ambiguous, 1000).is_err());
-        assert_eq!(mount_options("ext4"), Ok("ro,noload"));
-        assert_eq!(mount_options("btrfs"), Ok("ro,nologreplay"));
-        assert_eq!(mount_options("xfs"), Ok("ro,norecovery"));
-        assert_eq!(mount_options("f2fs"), Ok("ro,norecovery"));
-        assert!(mount_options("crypto_LUKS").is_err());
+        assert_eq!(mount_options("ext4", false), Ok("ro,noload"));
+        assert_eq!(mount_options("btrfs", false), Ok("ro,nologreplay"));
+        assert_eq!(mount_options("xfs", false), Ok("ro,norecovery"));
+        assert_eq!(mount_options("f2fs", false), Ok("ro,norecovery"));
+        assert_eq!(mount_options("ext4", true), Ok("rw,noatime"));
+        assert!(mount_options("crypto_LUKS", false).is_err());
+        assert!(mount_options("crypto_LUKS", true).is_err());
+        assert!(is_rw_options("rw,noatime,errors=remount-ro"));
+        assert!(!is_rw_options("ro,noload"));
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub(crate) enum Msg {
         lucis_rover_storage::Disk,
         lucis_rover_storage::Partition,
         String,
-        Result<PathBuf, String>,
+        Result<(PathBuf, bool), String>,
     ),
     LinuxUnmounted(
         lucis_rover_storage::Disk,

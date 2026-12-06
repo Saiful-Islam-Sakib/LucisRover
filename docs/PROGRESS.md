@@ -14,6 +14,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 15 · Linux partitions read-write (done; hardware validation pending)
+
+- Storage dashboard: unmounted Linux partitions offer **Mount read-only** (unchanged) and **Mount read-write…**; mounted ones show "read-only"/"read-write" with **Make writable…** / **Make read-only**. Read-write always goes through a confirmation: other OS / hibernated Linux warning, Linux owners and permissions apply, unmount before unplugging.
+- `wsl::mount_partition(.., writable)` uses `rw,noatime` (journal replay allowed) for ext2/3/4, Btrfs, XFS, F2FS; read-only keeps the no-replay options. The real mode is read back with `findmnt -o OPTIONS` (`is_rw_options`) and stored per mount (`LinuxMount.writable`, `#[serde(default)]` for old records). `wsl::remount_partition` switches modes by unmount + mount and restores the previous mode if the new mount fails.
+- Tests: `mount_options` for both modes, `is_rw_options`. Not exercised for real: this PC has no Linux partition or WSL distribution (same as the read-only path).
 ### 3 · Our own Properties window (done)
 
 - **Alt+Enter / Properties** now opens our window (`props_ui.rs`, data in `props.rs`, gathered on a worker thread; Esc closes). **Windows Properties…** in the window, in right-click → More, and in the palette ("Windows Properties (Explorer's dialog)", `Cmd::WindowsProperties`) still opens Explorer's dialog for sharing, security tabs, previous versions and shell-extension tabs.

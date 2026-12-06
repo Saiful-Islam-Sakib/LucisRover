@@ -48,6 +48,8 @@ struct LinuxMount {
     disk_serial: String,
     partition_number: u32,
     distro: String,
+    #[serde(default)]
+    writable: bool,
 }
 
 enum Action {
@@ -57,8 +59,12 @@ enum Action {
     Select(u32, usize),
     AddMountPoint(String),
     RemoveMountPoint(String),
-    MountLinux(Disk, Partition, String),
+    /// The last field: read-write.
+    MountLinux(Disk, Partition, String, bool),
+    RemountLinux(Disk, Partition, String, bool),
     UnmountLinux(Disk, Partition, String),
+    /// Ask before mounting (or switching) read-write; the last field: already mounted.
+    ConfirmWritable(Disk, Partition, String, bool),
 }
 
 #[derive(Clone)]
@@ -70,6 +76,12 @@ enum StorageDialog {
         use_folder: bool,
     },
     RemoveMountPoint(String),
+    LinuxWritable {
+        disk: Box<Disk>,
+        partition: Box<Partition>,
+        distro: String,
+        remount: bool,
+    },
 }
 
 /// How the sidebar should present a drive letter.
@@ -234,26 +246,38 @@ impl App {
         disk: Disk,
         partition: Partition,
         distro: String,
-        result: Result<PathBuf, String>,
+        result: Result<(PathBuf, bool), String>,
     ) {
         let pair = (disk.number, partition.number);
         self.storage.linux_busy.retain(|item| *item != pair);
         match result {
-            Ok(path) => {
-                self.storage
+            Ok((path, writable)) => {
+                let before = self
+                    .storage
                     .linux_mounts
-                    .retain(|record| (record.disk_number, record.partition_number) != pair);
+                    .iter()
+                    .position(|record| (record.disk_number, record.partition_number) == pair)
+                    .map(|i| self.storage.linux_mounts.remove(i));
                 self.storage.linux_mounts.push(LinuxMount {
                     disk_number: disk.number,
                     disk_size: disk.size,
                     disk_serial: disk.serial,
                     partition_number: partition.number,
                     distro,
+                    writable,
                 });
                 if let Err(error) = self.save_linux_mounts() {
                     self.notify(error);
                 }
-                self.navigate(self.active, path);
+                if before.is_some() {
+                    self.notify(if writable {
+                        "The Linux partition is now read-write."
+                    } else {
+                        "The Linux partition is now read-only."
+                    });
+                } else {
+                    self.navigate(self.active, path);
+                }
             }
             Err(error) => self.notify(error),
         }
@@ -287,7 +311,14 @@ impl App {
         }
     }
 
-    fn start_linux_mount(&mut self, disk: Disk, partition: Partition, distro: String) {
+    fn start_linux_mount(
+        &mut self,
+        disk: Disk,
+        partition: Partition,
+        distro: String,
+        writable: bool,
+        remount: bool,
+    ) {
         if self
             .storage
             .linux_busy
@@ -300,7 +331,11 @@ impl App {
             .push((disk.number, partition.number));
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
-            let result = crate::wsl::mount_partition(&distro, &disk, &partition);
+            let result = if remount {
+                crate::wsl::remount_partition(&distro, &disk, &partition, writable)
+            } else {
+                crate::wsl::mount_partition(&distro, &disk, &partition, writable)
+            };
             if tx
                 .send(Msg::LinuxMounted(disk, partition, distro, result))
                 .is_ok()
@@ -616,8 +651,19 @@ impl App {
                 Action::RemoveMountPoint(path) => {
                     self.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
                 }
-                Action::MountLinux(disk, partition, distro) => {
-                    self.start_linux_mount(disk, partition, distro);
+                Action::MountLinux(disk, partition, distro, writable) => {
+                    self.start_linux_mount(disk, partition, distro, writable, false);
+                }
+                Action::RemountLinux(disk, partition, distro, writable) => {
+                    self.start_linux_mount(disk, partition, distro, writable, true);
+                }
+                Action::ConfirmWritable(disk, partition, distro, remount) => {
+                    self.storage.dialog = Some(StorageDialog::LinuxWritable {
+                        disk: Box::new(disk),
+                        partition: Box::new(partition),
+                        distro,
+                        remount,
+                    });
                 }
                 Action::UnmountLinux(disk, partition, distro) => {
                     self.start_linux_unmount(disk, partition, distro);
@@ -634,9 +680,11 @@ impl App {
         let mut open = true;
         let mut cancel = false;
         let mut request = None;
+        let mut linux_write = None;
         let title = match dialog {
             StorageDialog::AddMountPoint { .. } => "Add mount point",
             StorageDialog::RemoveMountPoint(_) => "Remove mount point",
+            StorageDialog::LinuxWritable { .. } => "Write to a Linux partition?",
         };
         egui::Window::new(title)
             .open(&mut open)
@@ -694,6 +742,44 @@ impl App {
                         cancel = true;
                     }
                 }
+                StorageDialog::LinuxWritable {
+                    disk,
+                    partition,
+                    distro,
+                    remount,
+                } => {
+                    ui.set_max_width(460.0);
+                    ui.label(
+                        "Changes are written by WSL's Linux kernel, the same driver Linux uses, \
+                         so ext4, Btrfs, XFS and F2FS are handled properly. Before you continue:",
+                    );
+                    ui.add_space(4.0);
+                    for line in [
+                        "• No other system may have this partition open. If Linux on this disk \
+                         is hibernated or suspended, shut it down first, or its data can be lost.",
+                        "• Files keep their Linux owners and permissions: you can change only \
+                         what your WSL user may change.",
+                        "• Unmount before unplugging the disk or starting Linux from it.",
+                    ] {
+                        ui.label(line);
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let label = if *remount {
+                            "Make writable"
+                        } else {
+                            "Mount read-write"
+                        };
+                        if ui.button(label).clicked() {
+                            linux_write =
+                                Some((disk.clone(), partition.clone(), distro.clone(), *remount));
+                            cancel = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                }
                 StorageDialog::RemoveMountPoint(path) => {
                     ui.label(format!(
                         "Remove {path}? This does not delete the volume's data."
@@ -712,6 +798,9 @@ impl App {
                 }
             });
         open &= !cancel;
+        if let Some((disk, partition, distro, remount)) = linux_write {
+            self.start_linux_mount(*disk, *partition, distro, true, remount);
+        }
         if !open || request.is_some() {
             self.storage.dialog = None;
         } else {
@@ -912,10 +1001,42 @@ fn partition_row(
                 if ui.small_button("Open Linux").clicked() {
                     actions.push(Action::Open(path));
                 }
+                ui.label(
+                    RichText::new(if mount.writable {
+                        "read-write"
+                    } else {
+                        "read-only"
+                    })
+                    .small()
+                    .weak(),
+                );
+                if mount.writable {
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Make read-only"))
+                        .clicked()
+                    {
+                        actions.push(Action::RemountLinux(
+                            disk.clone(),
+                            part.clone(),
+                            distro.clone(),
+                            false,
+                        ));
+                    }
+                } else if ui
+                    .add_enabled(!busy, egui::Button::new("Make writable…"))
+                    .clicked()
+                {
+                    actions.push(Action::ConfirmWritable(
+                        disk.clone(),
+                        part.clone(),
+                        distro.clone(),
+                        true,
+                    ));
+                }
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new(if busy { "Unmounting…" } else { "Unmount" }),
+                        egui::Button::new(if busy { "Working…" } else { "Unmount" }),
                     )
                     .clicked()
                 {
@@ -924,6 +1045,7 @@ fn partition_row(
             } else {
                 let blocked = linux_mount_block(snap, disk, part);
                 let enabled = !busy && st.selected_distro.is_some() && blocked.is_none();
+                let why = blocked.unwrap_or("Select a normal WSL 2 distribution first.");
                 if ui
                     .add_enabled(
                         enabled,
@@ -933,9 +1055,7 @@ fn partition_row(
                             "Mount read-only"
                         }),
                     )
-                    .on_disabled_hover_text(
-                        blocked.unwrap_or("Select a normal WSL 2 distribution first."),
-                    )
+                    .on_disabled_hover_text(why)
                     .clicked()
                     && let Some(distro) = &st.selected_distro
                 {
@@ -943,6 +1063,21 @@ fn partition_row(
                         disk.clone(),
                         part.clone(),
                         distro.clone(),
+                        false,
+                    ));
+                }
+                if !busy
+                    && ui
+                        .add_enabled(enabled, egui::Button::new("Mount read-write…"))
+                        .on_disabled_hover_text(why)
+                        .clicked()
+                    && let Some(distro) = &st.selected_distro
+                {
+                    actions.push(Action::ConfirmWritable(
+                        disk.clone(),
+                        part.clone(),
+                        distro.clone(),
+                        false,
                     ));
                 }
             }
