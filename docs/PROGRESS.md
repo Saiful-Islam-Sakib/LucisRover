@@ -71,6 +71,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   bridges are under `platform`; texture-cache ownership remains in `ui/icons`, and drag/drop
   interaction remains in `views`. Native/UI bridge separation and safety enforcement are
   still Phase 4 work. Strict app Clippy and regressions pass.
+- R2.1 feature grouping complete: feature-owned modules live in named `features` folders;
+  operation control and its view share the jobs folder. Plugin sample includes are anchored
+  to the Cargo manifest, preserving their payloads through later moves.
+  The layout gate passes strict workspace Clippy, all 228 runnable tests and the app build.
+  Main, command palette and Settings captures match their references pixel-for-pixel.
+  The initial palette capture used Go to folder's Ctrl+P, not Ctrl+Shift+P; Settings initially
+  differed only at its deliberately focused search field. Correct command input and matching
+  baseline focus give zero raw differences, without exclusions. Evidence is in the session's
+  `refactor-screenshots/r2-layout` artifact.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

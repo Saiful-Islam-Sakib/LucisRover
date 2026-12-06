@@ -1,40 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod archive_ui;
-mod basket;
-mod bookmark_ui;
-mod boxsearch;
-mod checksum_ui;
-mod cloud_ui;
 mod commands;
-mod compare_ui;
-mod diff_ui;
-mod diskmgmt_ui;
-mod diskusage_ui;
-mod dups_ui;
-mod health_ui;
-mod jobs;
+mod features;
 mod keymap;
-mod network_ui;
-mod ops_ui;
-mod pack_ui;
 mod platform;
-mod plugins_ui;
-mod preview_ui;
-mod props_ui;
-mod rename_ui;
-mod search_ui;
-mod searchfolders;
 mod services;
-mod settings_ui;
 mod snapshot;
-mod storage_ui;
-mod tags_ui;
 mod ui;
 mod views;
-mod workspaces;
 
+pub(crate) use features::{
+    archive::view as archive_ui, basket, bookmarks::view as bookmark_ui, box_search as boxsearch,
+    checksum::view as checksum_ui, cloud::view as cloud_ui, compare::view as compare_ui,
+    diff::view as diff_ui, disk_management::view as diskmgmt_ui, disk_usage::view as diskusage_ui,
+    duplicates::view as dups_ui, health::view as health_ui, jobs, jobs::view as ops_ui,
+    network::view as network_ui, pack::view as pack_ui, plugins::view as plugins_ui,
+    preview::view as preview_ui, properties::view as props_ui, rename::view as rename_ui,
+    search::view as search_ui, search_folders as searchfolders, settings::view as settings_ui,
+    storage::view as storage_ui, tags::view as tags_ui, workspaces,
+};
 pub(crate) use platform::{
     everything, keyhook, media, network, props, shellmenu, win, winhelper, winops, winsearch,
     winstorage,

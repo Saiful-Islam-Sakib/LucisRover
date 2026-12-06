@@ -1,6 +1,8 @@
 //! File operations in the background: planning, a transfer queue that runs one job per drive at a
 //! time, questions to the user (name clashes, errors), results, and the undo journal.
-//! The dialogs and the transfer panel are drawn in `ops_ui.rs`.
+//! The dialogs and the transfer panel are drawn in `view.rs`.
+
+pub(crate) mod view;
 
 use std::{
     path::{Path, PathBuf},

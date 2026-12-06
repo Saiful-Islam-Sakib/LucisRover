@@ -412,47 +412,74 @@ const SAMPLES: &[(&str, &str, &[u8])] = &[
     (
         "image-size",
         "plugin.toml",
-        include_bytes!("../../../plugins/samples/image-size/plugin.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\image-size\plugin.toml"
+        )),
     ),
     (
         "image-size",
         "image_size.wasm",
-        include_bytes!("../../../plugins/samples/image-size/image_size.wasm"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\image-size\image_size.wasm"
+        )),
     ),
     (
         "hex-view",
         "plugin.toml",
-        include_bytes!("../../../plugins/samples/hex-view/plugin.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\hex-view\plugin.toml"
+        )),
     ),
     (
         "hex-view",
         "hex_view.wasm",
-        include_bytes!("../../../plugins/samples/hex-view/hex_view.wasm"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\hex-view\hex_view.wasm"
+        )),
     ),
     (
         "open-in-vscode",
         "plugin.toml",
-        include_bytes!("../../../plugins/samples/open-in-vscode/plugin.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\open-in-vscode\plugin.toml"
+        )),
     ),
     (
         "copy-sha256",
         "plugin.toml",
-        include_bytes!("../../../plugins/samples/copy-sha256/plugin.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\copy-sha256\plugin.toml"
+        )),
     ),
     (
         "copy-sha256",
         "hash.ps1",
-        include_bytes!("../../../plugins/samples/copy-sha256/hash.ps1"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\copy-sha256\hash.ps1"
+        )),
     ),
     (
         "resize-images",
         "plugin.toml",
-        include_bytes!("../../../plugins/samples/resize-images/plugin.toml"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\resize-images\plugin.toml"
+        )),
     ),
     (
         "resize-images",
         "resize.ps1",
-        include_bytes!("../../../plugins/samples/resize-images/resize.ps1"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            r"\..\..\plugins\samples\resize-images\resize.ps1"
+        )),
     ),
 ];
 
