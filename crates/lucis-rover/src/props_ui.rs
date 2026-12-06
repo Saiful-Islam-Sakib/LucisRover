@@ -18,6 +18,18 @@ pub(crate) struct PropsWindow {
     pub paths: Vec<PathBuf>,
     gather: Gather,
     message: Option<String>,
+    linux: Option<LinuxEdit>,
+}
+
+/// The chmod/chown editor's state for a file inside WSL.
+struct LinuxEdit {
+    base: crate::wsl::LinuxMeta,
+    mode: u32,
+    user: String,
+    group: String,
+    recursive: bool,
+    as_root: bool,
+    busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
 }
 
 enum Act {
@@ -26,6 +38,7 @@ enum Act {
     Refresh,
     Attr(u32, bool),
     Unblock,
+    ApplyLinux,
     OpenTarget(PathBuf),
     Copy(String),
 }
@@ -58,6 +71,7 @@ impl App {
             gather: Gather::start(paths.clone(), move || ctx.request_repaint()),
             paths,
             message: None,
+            linux: None,
         });
     }
 
@@ -143,6 +157,27 @@ impl App {
                     }
                 }
             },
+            Act::ApplyLinux => {
+                let Some(e) = &mut w.linux else { return };
+                let Some((distro, path)) = crate::wsl::linux_location(&paths[0]) else {
+                    return;
+                };
+                let mode = (e.mode != e.base.mode).then_some(e.mode);
+                let owner = (e.user != e.base.user || e.group != e.base.group)
+                    .then(|| (e.user.trim().to_owned(), e.group.trim().to_owned()));
+                let (recursive, as_root) = (e.recursive, e.as_root);
+                let (tx, rx) = std::sync::mpsc::channel();
+                let repaint = ctx.clone();
+                std::thread::spawn(move || {
+                    let owner = owner.as_ref().map(|(u, g)| (u.as_str(), g.as_str()));
+                    let r =
+                        crate::wsl::set_linux_meta(&distro, &path, mode, owner, recursive, as_root);
+                    let _ = tx.send(r);
+                    repaint.request_repaint();
+                });
+                e.busy = Some(rx);
+                w.message = None;
+            }
             Act::Unblock => match props::unblock(&paths[0]) {
                 Err(e) => w.message = Some(format!("Couldn't unblock it: {e}")),
                 Ok(()) => self.open_properties(paths),
@@ -313,6 +348,11 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
         return;
     };
 
+    if let Some(meta) = &i.linux {
+        linux_section(ui, w, t, meta, act);
+        return;
+    }
+
     section(ui, t, "ATTRIBUTES");
     ui.horizontal(|ui| {
         for (flag, label) in [(READONLY, "Read-only"), (HIDDEN, "Hidden")] {
@@ -405,6 +445,160 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
                     ui.label(i.holders.join(", "));
                 }
             });
+        }
+    });
+}
+
+fn linux_section(
+    ui: &mut egui::Ui,
+    w: &mut PropsWindow,
+    t: &Theme,
+    meta: &Result<crate::wsl::LinuxMeta, String>,
+    act: &mut Option<Act>,
+) {
+    use crate::wsl::{mode_text, valid_account};
+    section(ui, t, "LINUX");
+    let m = match meta {
+        Ok(m) => m,
+        Err(e) => {
+            ui.colored_label(t.danger, format!("Couldn't read Linux details: {e}"));
+            return;
+        }
+    };
+    grid(ui, "props-linux", |ui| {
+        row(ui, t, "Kind", |ui| {
+            ui.label(m.kind.as_str());
+        });
+        row(ui, t, "Permissions", |ui| {
+            ui.label(RichText::new(format!("{}  ({:04o})", mode_text(m.mode), m.mode)).monospace());
+        });
+        row(ui, t, "Owner", |ui| {
+            ui.label(format!("{} (uid {})", m.user, m.uid));
+        });
+        row(ui, t, "Group", |ui| {
+            ui.label(format!("{} (gid {})", m.group, m.gid));
+        });
+        if let Some(target) = &m.target {
+            row(ui, t, "Points to", |ui| {
+                ui.label(RichText::new(target).monospace());
+            });
+        }
+        row(ui, t, "Inode", |ui| {
+            ui.label(format!("{} · {} hard link(s)", m.inode, m.links));
+        });
+        row(ui, t, "File system", |ui| {
+            ui.label(format!("{} · names are case-sensitive", m.fs));
+        });
+        for (k, v) in &m.xattrs {
+            row(ui, t, "Attribute", |ui| {
+                ui.label(
+                    RichText::new(format!("{k} = {v}"))
+                        .monospace()
+                        .size(t.small()),
+                );
+            });
+        }
+    });
+
+    let e = w.linux.get_or_insert_with(|| LinuxEdit {
+        base: m.clone(),
+        mode: m.mode,
+        user: m.user.clone(),
+        group: m.group.clone(),
+        recursive: false,
+        as_root: false,
+        busy: None,
+    });
+    if let Some(rx) = &e.busy {
+        match rx.try_recv() {
+            Ok(Ok(())) => {
+                e.busy = None;
+                *act = Some(Act::Refresh);
+            }
+            Ok(Err(msg)) => {
+                e.busy = None;
+                w.message = Some(msg);
+            }
+            Err(_) => {}
+        }
+    }
+    section(ui, t, "CHANGE PERMISSIONS AND OWNER");
+    egui::Grid::new("props-chmod")
+        .num_columns(4)
+        .spacing([18.0, 4.0])
+        .show(ui, |ui| {
+            ui.label("");
+            for h in ["Read", "Write", "Execute"] {
+                ui.label(RichText::new(h).color(t.muted));
+            }
+            ui.end_row();
+            for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                ui.label(RichText::new(who).color(t.muted));
+                for bit in [4u32, 2, 1] {
+                    let mask = bit << shift;
+                    let mut on = e.mode & mask != 0;
+                    if ui.checkbox(&mut on, "").changed() {
+                        e.mode ^= mask;
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    ui.horizontal(|ui| {
+        for (mask, label, tip) in [
+            (0o4000, "Set user ID", "Runs as the file's owner"),
+            (
+                0o2000,
+                "Set group ID",
+                "Runs as the group; in folders, new items get the folder's group",
+            ),
+            (
+                0o1000,
+                "Sticky",
+                "In folders: only owners can delete or rename their items",
+            ),
+        ] {
+            let mut on = e.mode & mask != 0;
+            if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+                e.mode ^= mask;
+            }
+        }
+    });
+    ui.label(
+        RichText::new(format!("{}  ({:04o})", mode_text(e.mode), e.mode))
+            .monospace()
+            .color(t.muted),
+    );
+    ui.horizontal(|ui| {
+        ui.label("Owner");
+        ui.add(egui::TextEdit::singleline(&mut e.user).desired_width(110.0));
+        ui.label("Group");
+        ui.add(egui::TextEdit::singleline(&mut e.group).desired_width(110.0));
+    });
+    ui.horizontal(|ui| {
+        if m.kind == "directory" {
+            ui.checkbox(&mut e.recursive, "Also everything inside");
+        }
+        ui.checkbox(&mut e.as_root, "As root")
+            .on_hover_text("Needed to change the owner, or files you don't own");
+    });
+    let accounts_ok = valid_account(e.user.trim()) && valid_account(e.group.trim());
+    let changed = e.mode != e.base.mode || e.user != e.base.user || e.group != e.base.group;
+    ui.horizontal(|ui| {
+        let busy = e.busy.is_some();
+        if ui
+            .add_enabled(changed && accounts_ok && !busy, egui::Button::new("Apply"))
+            .on_disabled_hover_text(if accounts_ok {
+                "Nothing changed yet"
+            } else {
+                "Owner and group must be Linux names (lower case) or numbers"
+            })
+            .clicked()
+        {
+            *act = Some(Act::ApplyLinux);
+        }
+        if busy {
+            ui.spinner();
         }
     });
 }

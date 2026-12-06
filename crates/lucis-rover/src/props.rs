@@ -108,6 +108,8 @@ pub struct Item {
     pub streams: Vec<(String, u64)>,
     pub owner: Option<String>,
     pub holders: Vec<String>,
+    /// Mode bits, owner and so on for files inside WSL (`\\wsl.localhost\…`).
+    pub linux: Option<Result<crate::wsl::LinuxMeta, String>>,
 }
 
 /// Running totals for folders and multiple items.
@@ -230,6 +232,10 @@ pub fn item(path: &Path) -> Item {
     }
     if it.attrs & REPARSE != 0 {
         it.reparse = Some(reparse(path));
+    }
+    if let Some((distro, p)) = crate::wsl::linux_location(path) {
+        it.linux = Some(crate::wsl::linux_meta(&distro, &p));
+        return it;
     }
     it.streams = streams(path);
     it.owner = owner(path);

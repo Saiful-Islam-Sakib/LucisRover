@@ -491,6 +491,183 @@ fn safe_device_name(name: &str) -> Result<&str, String> {
     }
 }
 
+/// Linux metadata for one path inside a WSL distribution (also our mounted partitions).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LinuxMeta {
+    /// Permission bits including setuid/setgid/sticky (`0o7777`).
+    pub mode: u32,
+    pub kind: String,
+    pub uid: u32,
+    pub user: String,
+    pub gid: u32,
+    pub group: String,
+    pub inode: u64,
+    pub links: u64,
+    pub fs: String,
+    pub target: Option<String>,
+    pub xattrs: Vec<(String, String)>,
+}
+
+/// `\\wsl.localhost\Ubuntu\home\me` → ("Ubuntu", "/home/me"). Also accepts `\\wsl$\`.
+pub fn linux_location(path: &std::path::Path) -> Option<(String, String)> {
+    let s = path.to_string_lossy();
+    let lower = s.to_ascii_lowercase();
+    let rest = [
+        r"\\wsl.localhost\",
+        r"\\wsl$\",
+        r"\\?\unc\wsl.localhost\",
+        r"\\?\unc\wsl$\",
+    ]
+    .iter()
+    .find(|p| lower.starts_with(*p))
+    .map(|p| &s[p.len()..])?;
+    let (distro, tail) = rest.split_once('\\').unwrap_or((rest, ""));
+    if distro.is_empty() {
+        return None;
+    }
+    Some((
+        distro.to_owned(),
+        format!("/{}", tail.trim_end_matches('\\').replace('\\', "/")),
+    ))
+}
+
+const META_SCRIPT: &str = r#"stat -c '%f|%F|%u|%U|%g|%G|%i|%h' -- "$1" || exit 1
+echo '--fs'; stat -f -c %T -- "$1"
+echo '--link'; [ -L "$1" ] && readlink -- "$1"
+echo '--xattr'; command -v getfattr >/dev/null 2>&1 && getfattr --absolute-names -d -m - -- "$1" 2>/dev/null
+true"#;
+
+pub fn linux_meta(distro: &str, path: &str) -> Result<LinuxMeta, String> {
+    validate_distro(distro)?;
+    let out = run_linux(distro, &["sh", "-c", META_SCRIPT, "sh", path])?;
+    parse_meta(&out).ok_or_else(|| format!("Unexpected output from stat: {}", out.trim()))
+}
+
+fn parse_meta(out: &str) -> Option<LinuxMeta> {
+    let mut lines = out.lines();
+    let f: Vec<&str> = lines.next()?.split('|').collect();
+    if f.len() != 8 {
+        return None;
+    }
+    let mut m = LinuxMeta {
+        mode: u32::from_str_radix(f[0], 16).ok()? & 0o7777,
+        kind: f[1].to_owned(),
+        uid: f[2].parse().ok()?,
+        user: f[3].to_owned(),
+        gid: f[4].parse().ok()?,
+        group: f[5].to_owned(),
+        inode: f[6].parse().ok()?,
+        links: f[7].parse().ok()?,
+        ..Default::default()
+    };
+    let mut section = "";
+    for line in lines {
+        match line {
+            "--fs" | "--link" | "--xattr" => section = line,
+            "" => {}
+            _ => match section {
+                "--fs" => m.fs = line.to_owned(),
+                "--link" => m.target = Some(line.to_owned()),
+                "--xattr" if !line.starts_with('#') => {
+                    let (k, v) = line.split_once('=').unwrap_or((line, ""));
+                    m.xattrs
+                        .push((k.to_owned(), v.trim_matches('"').to_owned()));
+                }
+                _ => {}
+            },
+        }
+    }
+    Some(m)
+}
+
+/// `rwxr-xr-x` (with s/S/t/T for the special bits), as `ls -l` shows it.
+pub fn mode_text(mode: u32) -> String {
+    let bit = |m: u32, c: char| if mode & m != 0 { c } else { '-' };
+    let exec =
+        |x: u32, special: u32, on: char, off: char| match (mode & x != 0, mode & special != 0) {
+            (true, true) => on,
+            (false, true) => off,
+            (true, false) => 'x',
+            (false, false) => '-',
+        };
+    [
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        exec(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        exec(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        exec(0o001, 0o1000, 't', 'T'),
+    ]
+    .iter()
+    .collect()
+}
+
+/// A user or group as `chown` accepts it: a Linux name or a number.
+pub fn valid_account(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && (name.chars().all(|c| c.is_ascii_digit())
+            || (name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                && name.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.')
+                })))
+}
+
+/// Runs `chmod` and/or `chown` on a Linux path, as the distribution's default user or as root.
+pub fn set_linux_meta(
+    distro: &str,
+    path: &str,
+    mode: Option<u32>,
+    owner: Option<(&str, &str)>,
+    recursive: bool,
+    as_root: bool,
+) -> Result<(), String> {
+    validate_distro(distro)?;
+    let run = |args: &[&str]| -> Result<(), String> {
+        let mut cmd = Command::new("wsl.exe");
+        cmd.args(["--distribution", distro]);
+        if as_root {
+            cmd.args(["--user", "root"]);
+        }
+        let out = cmd
+            .arg("--exec")
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Couldn't start WSL command: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(process_message(&out))
+        }
+    };
+    let r = if recursive { Some("-R") } else { None };
+    if let Some(mode) = mode {
+        let m = format!("{:o}", mode & 0o7777);
+        let args: Vec<&str> = ["chmod"]
+            .into_iter()
+            .chain(r)
+            .chain([m.as_str(), "--", path])
+            .collect();
+        run(&args)?;
+    }
+    if let Some((user, group)) = owner {
+        if !valid_account(user) || !valid_account(group) {
+            return Err("Owner and group must be Linux names or numbers.".to_owned());
+        }
+        let spec = format!("{user}:{group}");
+        let args: Vec<&str> = ["chown"]
+            .into_iter()
+            .chain(r)
+            .chain([spec.as_str(), "--", path])
+            .collect();
+        run(&args)?;
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,5 +719,44 @@ mod tests {
         assert!(safe_device_name("../../etc/passwd").is_err());
         assert!(validate_distro("../Ubuntu").is_err());
         assert!(validate_distro(r"..\Ubuntu").is_err());
+    }
+
+    #[test]
+    fn reads_linux_locations_and_metadata() {
+        use std::path::Path;
+        assert_eq!(
+            linux_location(Path::new(r"\\wsl.localhost\Ubuntu\home\me\a b.txt")),
+            Some(("Ubuntu".to_owned(), "/home/me/a b.txt".to_owned()))
+        );
+        assert_eq!(
+            linux_location(Path::new(r"\\WSL$\Debian")),
+            Some(("Debian".to_owned(), "/".to_owned()))
+        );
+        assert_eq!(linux_location(Path::new(r"C:\Users")), None);
+        let out = "41ed|directory|1000|me|1000|me|1234|3\n--fs\next2/ext3\n--link\n--xattr\n# file: /x\nuser.note=\"hi\"\n";
+        let m = parse_meta(out).unwrap();
+        assert_eq!(
+            (m.mode, m.kind.as_str(), m.uid, m.links),
+            (0o755, "directory", 1000, 3)
+        );
+        assert_eq!(m.fs, "ext2/ext3");
+        assert_eq!(m.target, None);
+        assert_eq!(m.xattrs, vec![("user.note".to_owned(), "hi".to_owned())]);
+        let link = parse_meta(
+            "a1ff|symbolic link|0|root|0|root|9|1\n--fs\nbtrfs\n--link\n../t\n--xattr\n",
+        )
+        .unwrap();
+        assert_eq!(link.target.as_deref(), Some("../t"));
+        assert_eq!(mode_text(0o755), "rwxr-xr-x");
+        assert_eq!(mode_text(0o4755), "rwsr-xr-x");
+        assert_eq!(mode_text(0o1777), "rwxrwxrwt");
+        assert_eq!(mode_text(0o2640), "rw-r-S---");
+        assert!(valid_account("www-data") && valid_account("1000") && valid_account("_apt"));
+        assert!(
+            !valid_account("Root")
+                && !valid_account("a:b")
+                && !valid_account("-r")
+                && !valid_account("")
+        );
     }
 }
