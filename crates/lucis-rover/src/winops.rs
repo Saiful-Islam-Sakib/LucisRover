@@ -40,23 +40,11 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
-/// NUL-terminated UTF-16 path, with the `\\?\` prefix when it's too long for plain Win32 calls.
+/// NUL-terminated UTF-16 path, with the `\\?\` prefix when it's too long for plain Win32 calls or
+/// has a component Win32 would otherwise mangle (`CON`, a trailing dot or space).
 fn wide_path(path: &Path) -> Vec<u16> {
-    let text = path.as_os_str();
-    let long = text.len() >= 248 && path.is_absolute();
-    let mut out: Vec<u16> = Vec::with_capacity(text.len() + 9);
-    let s = path.to_string_lossy();
-    if long && !s.starts_with(r"\\?\") {
-        if let Some(unc) = s.strip_prefix(r"\\") {
-            out.extend(r"\\?\UNC\".encode_utf16());
-            out.extend(unc.encode_utf16());
-        } else {
-            out.extend(r"\\?\".encode_utf16());
-            out.extend(text.encode_wide());
-        }
-    } else {
-        out.extend(text.encode_wide());
-    }
+    let p = lucis_rover_core::path::os_path(path);
+    let mut out: Vec<u16> = p.as_os_str().encode_wide().collect();
     out.push(0);
     out
 }
@@ -79,7 +67,15 @@ pub fn volume_root(path: &Path) -> Option<PathBuf> {
     let p = wide_path(path);
     let mut buf = [0u16; 1024];
     unsafe { GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut buf) }.ok()?;
-    Some(PathBuf::from(from_wide(&buf)))
+    Some(plain_path(from_wide(&buf)))
+}
+
+/// Drops the `\\?\` prefix [`wide_path`] may have added, so results look like ordinary paths.
+fn plain_path(s: String) -> PathBuf {
+    PathBuf::from(match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s),
+    })
 }
 
 pub struct WinPlatform;
@@ -288,13 +284,7 @@ fn long_path(path: &Path) -> PathBuf {
         }
         let mut buf = vec![0u16; n as usize];
         let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
-        (n > 0 && n < buf.len()).then(|| {
-            let s = from_wide(&buf[..n]);
-            PathBuf::from(match s.strip_prefix(r"\\?\UNC\") {
-                Some(rest) => format!(r"\\{rest}"),
-                None => s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s),
-            })
-        })
+        (n > 0 && n < buf.len()).then(|| plain_path(from_wide(&buf[..n])))
     };
     if let Some(p) = try_long(path) {
         return p;

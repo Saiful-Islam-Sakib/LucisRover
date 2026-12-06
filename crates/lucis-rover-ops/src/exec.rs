@@ -1,3 +1,4 @@
+use crate::osfs;
 use crate::{
     names::{UniqueStyle, same_path, unique_path},
     plan::{self, Kind, display_name},
@@ -8,7 +9,7 @@ use crate::{
 use lucis_rover_core::error::{FsError, FsErrorKind};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime},
@@ -397,7 +398,7 @@ impl Executor<'_> {
                 Ok(Outcome::Done)
             }
             Step::RemoveDirIfEmpty(dir) => {
-                if fs::remove_dir(dir).is_ok() {
+                if osfs::remove_dir(dir).is_ok() {
                     self.undo.push(Step::MkDir(dir.clone()));
                 }
                 Ok(Outcome::Done)
@@ -405,7 +406,7 @@ impl Executor<'_> {
             Step::Trash(paths) => {
                 let existing: Vec<PathBuf> = paths
                     .iter()
-                    .filter(|p| fs::symlink_metadata(p).is_ok())
+                    .filter(|p| osfs::symlink_metadata(p).is_ok())
                     .cloned()
                     .collect();
                 if let Some(first) = existing.first() {
@@ -421,8 +422,8 @@ impl Executor<'_> {
                 for ticket in tickets {
                     let original = &ticket.original;
                     let parent = original.parent().unwrap_or(original);
-                    fs::create_dir_all(parent).map_err(fail("restore", original))?;
-                    let dst = if fs::symlink_metadata(original).is_ok() {
+                    osfs::create_dir_all(parent).map_err(fail("restore", original))?;
+                    let dst = if osfs::symlink_metadata(original).is_ok() {
                         let name = display_name(original);
                         unique_path(parent, &name, false, UniqueStyle::Numbered)
                     } else {
@@ -445,7 +446,7 @@ impl Executor<'_> {
     }
 
     fn mkdir(&mut self, dir: &Path) -> Result<Outcome, Failure> {
-        match fs::symlink_metadata(dir) {
+        match osfs::symlink_metadata(dir) {
             Ok(meta) if meta.is_dir() => {
                 // Merge into the existing folder.
                 self.results.push(dir.to_path_buf());
@@ -454,13 +455,13 @@ impl Executor<'_> {
                 // A file is in the way: create the folder under a numbered name instead.
                 let parent = dir.parent().unwrap_or(dir);
                 let new = unique_path(parent, &display_name(dir), true, UniqueStyle::Numbered);
-                fs::create_dir(&new).map_err(fail("create the folder", &new))?;
+                osfs::create_dir(&new).map_err(fail("create the folder", &new))?;
                 self.remaps.push((dir.to_path_buf(), new.clone()));
                 self.undo.push(Step::RemoveDirIfEmpty(new.clone()));
                 self.results.push(new);
             }
             Err(_) => {
-                fs::create_dir(dir).map_err(fail("create the folder", dir))?;
+                osfs::create_dir(dir).map_err(fail("create the folder", dir))?;
                 self.undo.push(Step::RemoveDirIfEmpty(dir.to_path_buf()));
                 self.results.push(dir.to_path_buf());
             }
@@ -470,13 +471,13 @@ impl Executor<'_> {
 
     /// Settles a name clash at `dst`. `None` means skip this item.
     fn resolve(&mut self, src: &Path, dst: &Path) -> Result<Option<PathBuf>, Failure> {
-        let Ok(dst_meta) = fs::symlink_metadata(dst) else {
+        let Ok(dst_meta) = osfs::symlink_metadata(dst) else {
             return Ok(Some(dst.to_path_buf()));
         };
         if same_path(src, dst) {
             return Ok(Some(dst.to_path_buf()));
         }
-        let src_meta = fs::symlink_metadata(src).map_err(fail("read", src))?;
+        let src_meta = osfs::symlink_metadata(src).map_err(fail("read", src))?;
         let conflict = Conflict {
             src: src.to_path_buf(),
             dst: dst.to_path_buf(),
@@ -561,11 +562,11 @@ impl Executor<'_> {
             match same {
                 Ok(true) => {}
                 Ok(false) => {
-                    let _ = fs::remove_file(dst);
+                    let _ = osfs::remove_file(dst);
                     return Err(Failure::Verify(src.to_path_buf()));
                 }
                 Err(e) => {
-                    let _ = fs::remove_file(dst);
+                    let _ = osfs::remove_file(dst);
                     return Err(fail("verify the copy of", src)(e));
                 }
             }
@@ -577,12 +578,13 @@ impl Executor<'_> {
         if src == dst {
             return Ok(Outcome::Done);
         }
-        let src_meta = fs::symlink_metadata(src).map_err(fail("move", src))?;
+        let src_meta = osfs::symlink_metadata(src).map_err(fail("move", src))?;
         let real_dir = src_meta.is_dir() && !is_dir_link(&src_meta);
-        if real_dir && !same_path(src, dst) && fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
+        if real_dir && !same_path(src, dst) && osfs::symlink_metadata(dst).is_ok_and(|m| m.is_dir())
+        {
             // Folder onto an existing folder: merge the contents.
             let mut steps = Vec::new();
-            for entry in fs::read_dir(src).map_err(fail("move", src))? {
+            for entry in osfs::read_dir(src).map_err(fail("move", src))? {
                 let entry = entry.map_err(fail("move", src))?;
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 steps.push(Step::Move {
@@ -599,7 +601,7 @@ impl Executor<'_> {
         let Some(dst) = self.resolve(src, dst)? else {
             return Ok(Outcome::Skipped);
         };
-        match fs::rename(src, &dst) {
+        match osfs::rename(src, &dst) {
             Ok(()) => {}
             // ERROR_NOT_SAME_DEVICE: different drives, so copy then delete.
             Err(e) if e.raw_os_error() == Some(17) => {
@@ -744,6 +746,7 @@ mod tests {
     use super::*;
     use crate::{plan::plan, step::Ticket, testutil::TempDir};
     use std::cell::RefCell;
+    use std::fs;
 
     /// Platform whose "Recycle Bin" is a folder, so undo flows can be tested.
     struct BinPlatform {

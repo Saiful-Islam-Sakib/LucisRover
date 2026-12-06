@@ -1,8 +1,8 @@
 //! Bounded quick-look extraction for folders, text, code, images, and (through Windows) media and
 //! document thumbnails and properties.
 
+use lucis_rover_ops::osfs;
 use std::{
-    fs,
     io::Read,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -35,7 +35,7 @@ pub(crate) enum PreviewContent {
 }
 
 pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
-    let metadata = fs::symlink_metadata(&path)
+    let metadata = osfs::symlink_metadata(&path)
         .map_err(|error| format!("Couldn't inspect {}: {error}", path.display()))?;
     let is_link = metadata.file_type().is_symlink();
     let is_pdf = path
@@ -94,8 +94,8 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
 }
 
 fn folder_preview(path: &Path) -> Result<PreviewContent, String> {
-    let entries =
-        fs::read_dir(path).map_err(|error| format!("Couldn't read {}: {error}", path.display()))?;
+    let entries = osfs::read_dir(path)
+        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))?;
     let mut names = Vec::new();
     for entry in entries.take(100) {
         let entry = entry.map_err(|error| format!("Couldn't read a folder entry: {error}"))?;
@@ -162,8 +162,8 @@ fn text_preview(path: &Path) -> Result<PreviewContent, String> {
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path)
-        .map_err(|error| format!("Couldn't open {}: {error}", path.display()))?;
+    let file =
+        osfs::open(path).map_err(|error| format!("Couldn't open {}: {error}", path.display()))?;
     let mut bytes = Vec::new();
     file.take(limit + 1)
         .read_to_end(&mut bytes)

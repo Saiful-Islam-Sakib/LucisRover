@@ -357,6 +357,12 @@ impl App {
         if !restore_errors.is_empty() {
             app.notify(restore_errors.join("\n"));
         }
+        if !app.settings.long_paths_offered && !crate::components::long_paths_enabled() {
+            app.settings.long_paths_offered = true;
+            app.notify(
+                "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.",
+            );
+        }
         app.apply_settings(&app.ctx.clone());
         let fresh = saved.sides.is_empty();
         let home = match app.settings.startup {

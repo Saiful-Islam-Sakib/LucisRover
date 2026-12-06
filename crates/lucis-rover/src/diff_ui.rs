@@ -3,6 +3,7 @@
 //! block can be copied to the other side and saved (encoding and line endings preserved).
 //! Binary files get an aligned hex view with the differing bytes marked.
 
+use lucis_rover_ops::osfs;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -298,7 +299,7 @@ impl FileDiff {
             return;
         }
         // Don't overwrite changes made by another program since the file was opened.
-        let now = std::fs::metadata(&f.path).and_then(|m| m.modified()).ok();
+        let now = osfs::metadata(&f.path).and_then(|m| m.modified()).ok();
         if now.is_some() && now != f.modified {
             self.status = Some(format!(
                 "{} was changed by another program after it was opened. Reload it before saving.",
@@ -306,10 +307,10 @@ impl FileDiff {
             ));
             return;
         }
-        match std::fs::write(&f.path, textdiff::encode(&f.text)) {
+        match osfs::write(&f.path, textdiff::encode(&f.text)) {
             Ok(()) => {
                 f.dirty = false;
-                let md = std::fs::metadata(&f.path).ok();
+                let md = osfs::metadata(&f.path).ok();
                 f.modified = md.as_ref().and_then(|m| m.modified().ok());
                 f.size = md.map_or(f.size, |m| m.len());
                 self.saved = true;
@@ -374,7 +375,7 @@ fn name(p: &Path) -> String {
 fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
     let mut raw = Vec::new();
     for p in paths {
-        let md = match std::fs::metadata(p) {
+        let md = match osfs::metadata(p) {
             Ok(m) => m,
             Err(e) => return Loaded::Error(format!("Can't open {}: {e}", p.display())),
         };
@@ -391,7 +392,7 @@ fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
                 format_size(md.len())
             ));
         }
-        match std::fs::read(p) {
+        match osfs::read(p) {
             Ok(b) => raw.push((b, md.len(), md.modified().ok())),
             Err(e) => return Loaded::Error(format!("Can't read {}: {e}", p.display())),
         }

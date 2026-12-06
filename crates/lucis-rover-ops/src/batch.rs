@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
 
-use crate::names::{invalid_name_reason, split_ext};
+use crate::names::{invalid_name_reason, special_name_warning, split_ext};
 use crate::step::Step;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -289,7 +289,8 @@ pub fn preview(
             };
             let status = if new == old {
                 Status::Unchanged
-            } else if let Some(r) = invalid_name_reason(&new) {
+            } else if let Some(r) = invalid_name_reason(&new).or_else(|| special_name_warning(&new))
+            {
                 Status::Invalid(r)
             } else {
                 Status::Ok

@@ -3,6 +3,7 @@
 //! "Extract all" and "Open" use. Every entry name goes through [`safe_archive_name`], and links
 //! and device entries are skipped, so nothing is written outside the destination folder.
 
+use lucis_rover_ops::osfs;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -125,7 +126,7 @@ pub(crate) enum Next {
 }
 
 fn open(path: &Path) -> Result<File, String> {
-    File::open(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+    osfs::open(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
 }
 
 fn decoder(codec: Codec, file: File) -> Box<dyn Read> {
@@ -304,7 +305,7 @@ pub(crate) fn catalog(
             name: single_name(path),
             is_dir: false,
             size: None,
-            modified: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+            modified: osfs::metadata(path).and_then(|m| m.modified()).ok(),
         }),
     }
     Ok(cat)
@@ -439,7 +440,7 @@ pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(
                 name: single_name(path),
                 is_dir: false,
                 size: None,
-                modified: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
+                modified: osfs::metadata(path).and_then(|m| m.modified()).ok(),
             };
             each(Visit::File(entry, &mut decoder(codec, open(path)?)));
         }

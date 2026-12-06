@@ -2,6 +2,7 @@
 //! (same, only on one side, newer on one side, different), plans a sync for a chosen mode
 //! and turns the plan into executor [`Step`]s.
 
+use crate::osfs;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -223,7 +224,7 @@ fn files(a: &Meta, b: &Meta, lp: &Path, rp: &Path, opts: &Options, progress: &Pr
 }
 
 fn list(dir: &Path, opts: &Options) -> Vec<(String, Meta)> {
-    let Ok(rd) = fs::read_dir(dir) else {
+    let Ok(rd) = osfs::read_dir(dir) else {
         return Vec::new();
     };
     rd.flatten()

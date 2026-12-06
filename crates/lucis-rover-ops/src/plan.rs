@@ -1,3 +1,4 @@
+use crate::osfs;
 use crate::{
     exec::Control,
     names::{UniqueStyle, is_within, same_path, unique_path},
@@ -116,7 +117,7 @@ pub fn plan(
         if control.is_cancelled() {
             break;
         }
-        let meta = match fs::symlink_metadata(src) {
+        let meta = match osfs::symlink_metadata(src) {
             Ok(m) => m,
             Err(e) => {
                 p.plan
@@ -171,7 +172,7 @@ pub(crate) fn walk_steps(kind: Kind, src: &Path, dst: &Path, control: &Control) 
             free_space: None,
         },
     };
-    if let Ok(meta) = fs::symlink_metadata(src) {
+    if let Ok(meta) = osfs::symlink_metadata(src) {
         p.walk(src, dst.to_path_buf(), &meta, false);
     }
     p.plan.steps
@@ -189,7 +190,7 @@ impl Planner<'_> {
         self.control.count_planned();
         let is_dir = meta.is_dir();
         let size = if is_dir { 0 } else { meta.len() };
-        match fs::symlink_metadata(&dst) {
+        match osfs::symlink_metadata(&dst) {
             Ok(existing) if !same_path(src, &dst) => {
                 if is_dir && existing.is_dir() {
                     for (child, child_meta) in self.children(src) {
@@ -225,7 +226,7 @@ impl Planner<'_> {
             return;
         }
         self.control.count_planned();
-        let exists = !dst_parent_new && fs::symlink_metadata(&dst).is_ok();
+        let exists = !dst_parent_new && osfs::symlink_metadata(&dst).is_ok();
         if meta.file_type().is_symlink() {
             if exists {
                 self.plan.conflicts.push((src.to_path_buf(), dst.clone()));
@@ -267,7 +268,7 @@ impl Planner<'_> {
 
     fn children(&mut self, dir: &Path) -> Vec<(PathBuf, fs::Metadata)> {
         let mut out = Vec::new();
-        match fs::read_dir(dir) {
+        match osfs::read_dir(dir) {
             Ok(rd) => {
                 for entry in rd {
                     match entry.and_then(|e| Ok((e.path(), e.metadata()?))) {

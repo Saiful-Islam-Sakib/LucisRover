@@ -1,6 +1,10 @@
+use crate::osfs;
 use std::path::{Path, PathBuf};
 
-/// Why a name can't be used for a file or folder on Windows, or `None` when it's fine.
+/// Why a name can't be used for a file or folder at all, or `None` when it's fine.
+///
+/// Device names (`CON`, `nul.txt`) and names ending in a dot or space are allowed: NTFS
+/// stores them and we reach them through `\\?\` paths. See [`special_name_warning`].
 pub fn invalid_name_reason(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() {
         return Some("The name can't be empty.");
@@ -14,27 +18,17 @@ pub fn invalid_name_reason(name: &str) -> Option<&'static str> {
     {
         return Some("A name can't contain any of these characters: < > : \" / \\ | ? *");
     }
-    if name.ends_with('.') || name.ends_with(' ') {
-        return Some("A name can't end with a dot or a space.");
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or(name)
-        .trim_end()
-        .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit()
-            && stem.as_bytes()[3] != b'0');
-    if reserved {
-        return Some("This name is reserved by Windows for a device.");
-    }
     if name.chars().count() > 255 {
         return Some("The name is longer than 255 characters.");
     }
     None
+}
+
+/// A warning for names that work here but that Explorer and most other programs can't open.
+pub fn special_name_warning(name: &str) -> Option<&'static str> {
+    lucis_rover_core::path::is_special_name(name).then_some(
+        "Device names (CON, NUL, COM1…) and names ending in a dot or space work here, but Explorer and most other apps can't open them.",
+    )
 }
 
 /// Splits "report.final.pdf" into ("report.final", ".pdf"). Folders and dotfiles have no extension.
@@ -69,7 +63,7 @@ pub fn unique_path(dir: &Path, name: &str, is_dir: bool, style: UniqueStyle) -> 
     let first = if style == UniqueStyle::Numbered { 2 } else { 1 };
     (first..)
         .map(|n| dir.join(candidate(n)))
-        .find(|p| std::fs::symlink_metadata(p).is_err())
+        .find(|p| osfs::symlink_metadata(p).is_err())
         .expect("an unused name exists")
 }
 
@@ -97,11 +91,14 @@ mod tests {
         assert!(invalid_name_reason("report.txt").is_none());
         assert!(invalid_name_reason(".gitignore").is_none());
         assert!(invalid_name_reason("a:b").is_some());
-        assert!(invalid_name_reason("trailing.").is_some());
-        assert!(invalid_name_reason("CON").is_some());
-        assert!(invalid_name_reason("com1.txt").is_some());
-        assert!(invalid_name_reason("COM0").is_none());
-        assert!(invalid_name_reason("console").is_none());
+        assert!(invalid_name_reason("trailing.").is_none());
+        assert!(special_name_warning("trailing.").is_some());
+        assert!(special_name_warning("CON").is_some());
+        assert!(special_name_warning("report.txt").is_none());
+        assert!(invalid_name_reason("CON").is_none());
+        assert!(invalid_name_reason("com1.txt").is_none());
+
+        assert!(special_name_warning("console").is_none());
         assert!(invalid_name_reason("  ").is_some());
     }
 

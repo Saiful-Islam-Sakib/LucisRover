@@ -97,7 +97,7 @@ fn list(
             wake();
         }
     };
-    let iter = match fs::read_dir(&path) {
+    let iter = match fs::read_dir(crate::path::os_path(&path)) {
         Ok(it) => it,
         Err(e) => {
             if alive() {
@@ -117,7 +117,7 @@ fn list(
         if !alive() {
             return;
         }
-        match item.and_then(|de| Entry::from_dir_entry(&de)) {
+        match item.and_then(|de| Entry::from_dir_entry_in(&de, &path)) {
             Ok(e) => batch.push(e),
             Err(_) => skipped += 1,
         }
@@ -187,5 +187,23 @@ mod tests {
         let (_, err) = collect(&lister, id);
         assert_eq!(err.unwrap().kind, crate::error::FsErrorKind::NotADirectory);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lists_folders_with_special_names() {
+        use crate::path::os_path;
+        let base = std::env::temp_dir().join(format!("mp-list-special-{}", std::process::id()));
+        let dir = base.join("dot.");
+        fs::create_dir_all(os_path(&dir)).unwrap();
+        fs::write(os_path(&dir.join("CON")), b"x").unwrap();
+        let lister = Lister::new(|| {});
+        let id = lister.request(dir.clone());
+        let (entries, err) = collect(&lister, id);
+        assert!(err.is_none(), "{err:?}");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, dir.join("CON"));
+        assert!(Entry::from_path(&entries[0].path).is_ok_and(|e| e.size == Some(1)));
+        fs::remove_dir_all(os_path(&base)).unwrap();
     }
 }

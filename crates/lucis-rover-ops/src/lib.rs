@@ -8,6 +8,7 @@ pub mod dups;
 pub mod exec;
 pub mod journal;
 pub mod names;
+pub mod osfs;
 pub mod plan;
 pub mod platform;
 pub mod step;

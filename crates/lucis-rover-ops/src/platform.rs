@@ -1,3 +1,4 @@
+use crate::osfs;
 use crate::step::Ticket;
 use std::{
     fs, io,
@@ -69,9 +70,9 @@ pub fn copy_file_chunked(
     dst: &Path,
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> io::Result<u64> {
-    let mut input = fs::File::open(src)?;
+    let mut input = osfs::open(src)?;
     let meta = input.metadata()?;
-    let mut output = fs::File::create(dst)?;
+    let mut output = osfs::create(dst)?;
     let mut buf = vec![0u8; CHUNK];
     let mut copied = 0u64;
     let result = (|| {
@@ -92,11 +93,11 @@ pub fn copy_file_chunked(
     drop(output);
     match result {
         Ok(n) => {
-            fs::set_permissions(dst, meta.permissions())?;
+            osfs::set_permissions(dst, meta.permissions())?;
             Ok(n)
         }
         Err(e) => {
-            let _ = fs::remove_file(dst);
+            let _ = osfs::remove_file(dst);
             Err(e)
         }
     }
@@ -104,30 +105,30 @@ pub fn copy_file_chunked(
 
 /// Deletes a file, link or whole folder tree permanently, clearing read-only flags as needed.
 pub fn remove_all(path: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
+    let meta = osfs::symlink_metadata(path)?;
     if is_dir_link(&meta) {
-        return fs::remove_dir(path);
+        return osfs::remove_dir(path);
     }
     if meta.is_dir() {
-        for entry in fs::read_dir(path)? {
+        for entry in osfs::read_dir(path)? {
             remove_all(&entry?.path())?;
         }
-        retry_writable(path, |p| fs::remove_dir(p))
+        retry_writable(path, osfs::remove_dir)
     } else {
-        retry_writable(path, |p| fs::remove_file(p))
+        retry_writable(path, osfs::remove_file)
     }
 }
 
 fn retry_writable(path: &Path, f: fn(&Path) -> io::Result<()>) -> io::Result<()> {
     match f(path) {
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            let mut perms = fs::symlink_metadata(path)?.permissions();
+            let mut perms = osfs::symlink_metadata(path)?.permissions();
             if !perms.readonly() {
                 return Err(e);
             }
             #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
-            fs::set_permissions(path, perms)?;
+            osfs::set_permissions(path, perms)?;
             f(path)
         }
         r => r,
@@ -150,10 +151,10 @@ pub fn is_dir_link(meta: &fs::Metadata) -> bool {
 
 /// Recreates the link at `src` (not its target) at `dst`.
 pub fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
-    let target = fs::read_link(src)?;
+    let target = osfs::read_link(src)?;
     #[cfg(windows)]
     {
-        if is_dir_link(&fs::symlink_metadata(src)?) {
+        if is_dir_link(&osfs::symlink_metadata(src)?) {
             std::os::windows::fs::symlink_dir(target, dst)
         } else {
             std::os::windows::fs::symlink_file(target, dst)

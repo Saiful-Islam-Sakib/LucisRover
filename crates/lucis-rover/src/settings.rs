@@ -401,6 +401,8 @@ pub struct Settings {
     pub keep_versions: u8,
     /// Widths of the Date modified, Type and Size columns in Details view.
     pub columns: [f32; 3],
+    /// Whether we've already pointed out that Windows' long-path switch is off.
+    pub long_paths_offered: bool,
 }
 
 impl Default for Settings {
@@ -480,6 +482,7 @@ impl Default for Settings {
             update_check: UpdateCheck::Notify,
             keep_versions: 3,
             columns: DEFAULT_COLUMNS,
+            long_paths_offered: false,
         }
     }
 }

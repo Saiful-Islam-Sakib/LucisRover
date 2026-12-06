@@ -1,4 +1,4 @@
-﻿; Inno Setup script for Lucis Rover. Build it with scripts\package.ps1, which stages the files
+; Inno Setup script for Lucis Rover. Build it with scripts\package.ps1, which stages the files
 ; and passes /DAppVersion and /DStage.
 ;
 ; Layout (per user, no administrator rights needed):
@@ -47,6 +47,8 @@ Name: "everything"; Description: "Everything: instant whole-PC search results"; 
 Name: "git"; Description: "Git: status badges in repositories"; GroupDescription: "Optional components (installed with winget; you can add them later in Settings › Components):"; Flags: unchecked
 Name: "wsl"; Description: "Windows Subsystem for Linux: Linux folders and ext4 drives"; GroupDescription: "Optional components (installed with winget; you can add them later in Settings › Components):"; Flags: unchecked
 
+Name: "longpaths"; Description: "Allow paths longer than 260 characters in every app (Windows setting; asks for administrator rights)"; GroupDescription: "Windows settings:"; Check: LongPathsOff
+
 [Files]
 Source: "{#Stage}\LucisRover.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\app\*"; DestDir: "{app}\app\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -61,6 +63,7 @@ Filename: "{localappdata}\Microsoft\WindowsApps\winget.exe"; Parameters: "instal
 Filename: "{localappdata}\Microsoft\WindowsApps\winget.exe"; Parameters: "install -e --id voidtools.Everything --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"; StatusMsg: "Installing Everything…"; Tasks: everything; Flags: runhidden waituntilterminated skipifdoesntexist
 Filename: "{localappdata}\Microsoft\WindowsApps\winget.exe"; Parameters: "install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"; StatusMsg: "Installing Git…"; Tasks: git; Flags: runhidden waituntilterminated skipifdoesntexist
 Filename: "{sys}\wsl.exe"; Parameters: "--install --no-distribution"; StatusMsg: "Installing Windows Subsystem for Linux…"; Tasks: wsl; Verb: "runas"; Flags: shellexec waituntilterminated skipifdoesntexist
+Filename: "{sys}\reg.exe"; Parameters: "add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"; StatusMsg: "Allowing long paths…"; Tasks: longpaths; Verb: "runas"; Flags: shellexec runhidden waituntilterminated
 Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
@@ -71,6 +74,14 @@ Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\launcher.log"
 
 [Code]
+// Only offer the long-path switch when it isn't already on.
+function LongPathsOff: Boolean;
+var
+  Value: Cardinal;
+begin
+  Result := not (RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Control\FileSystem', 'LongPathsEnabled', Value) and (Value = 1));
+end;
+
 // Points the launcher at the version just installed (and forgets it ever failing), keeping
 // older versions that updates installed so they can still be rolled back to.
 procedure CurStepChanged(CurStep: TSetupStep);

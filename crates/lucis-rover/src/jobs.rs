@@ -20,7 +20,7 @@ use lucis_rover_ops::{
         Resolution, StepError,
     },
     journal::Journal,
-    names::{UniqueStyle, invalid_name_reason, same_path, unique_path},
+    names::{UniqueStyle, invalid_name_reason, same_path, special_name_warning, unique_path},
     plan::{self, Kind, Plan, display_name},
     platform::Platform,
     step::Step,
@@ -996,8 +996,8 @@ impl App {
             return true;
         };
         let old = display_name(&r.path);
-        // Windows drops trailing spaces and dots, so do it visibly.
-        let new = r.text.trim().trim_end_matches('.').to_owned();
+        // Surrounding whitespace is almost always a typo; trailing dots are kept on purpose.
+        let new = r.text.trim().to_owned();
         if new == old || new.is_empty() {
             return true;
         }
@@ -1008,6 +1008,9 @@ impl App {
         };
         if let Some(reason) = invalid_name_reason(&new) {
             return keep(self, reason.to_owned(), r);
+        }
+        if let Some(warning) = special_name_warning(&new) {
+            self.notify(warning.to_owned());
         }
         let Some(parent) = r.path.parent() else {
             return true;

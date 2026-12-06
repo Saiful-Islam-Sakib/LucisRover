@@ -10,6 +10,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Current batch (in progress) — gap list from the 2026-12-06 audit
+
+User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
+
+### 9 · Long paths and special names (done)
+
+- `lucis_rover_core::path::os_path` adds `\\?\` (or `\\?\UNC\`) when a path is 248+ characters **or** has a component Win32 would mangle: device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1-9`, `LPT1-9`, including superscript digits, with or without an extension) and names ending in a dot or space (`is_special_name`). Std only does the long-path half by itself.
+- `lucis-rover-ops/src/osfs.rs` wraps every `std::fs` call the ops crate makes (copy/move/delete/plan/verify/compare/names) so they go through `os_path`; its `DirEntry::path()` keeps the caller's ordinary form. Core listing (`read_dir`, `Entry::from_path`, new `Entry::from_dir_entry_in`), preview, archive open, diff load/save and details use it too. `winops::wide_path` uses `os_path`; results from `GetVolumePathNameW`/`GetLongPathNameW` are un-prefixed by `plain_path`.
+- Names: `invalid_name_reason` now only rejects truly impossible names (empty, `.`/`..`, `<>:"/\|?*`, control chars, >255). Special names are allowed with a warning (`names::special_name_warning`) on rename; batch rename still refuses them (likely accidents). Inline rename no longer strips trailing dots.
+- **Long paths on by default**: every exe (app, launcher, helper) embeds a manifest with `longPathAware` (crate `embed-manifest`, pure Rust — no windres; also declares PerMonitorV2 DPI, which winit set anyway). The installer has a "Windows settings" task, checked by default and only shown when off, that runs `reg add …\FileSystem /v LongPathsEnabled /d 1` elevated. Settings › Components › Windows settings shows the state with a "Turn on" button (UAC); on first start with it off the app says so once (`settings.long_paths_offered`).
+- Tests: `os_paths_for_special_names` (core), `lists_folders_with_special_names` (core listing: a folder named `dot.` holding `CON`), osfs round trip with `CON`, `nul.txt`, `dot.` and a 300+ character path, updated `validates_names`. Installer compiles with ISCC. App launch verified by screenshot. Note: the agent shell blocks `\\?\` paths, so manual checks with such folders are for the user.
 ### File diff and toolbar buttons (done)
 
 - **Compare files** (`lucis-rover-ops/src/textdiff.rs` engine + 6 tests, `diff_ui.rs` window), Beyond Compare style:

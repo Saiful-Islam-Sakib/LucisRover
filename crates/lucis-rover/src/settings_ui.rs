@@ -593,6 +593,34 @@ fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components
             }
         });
     }
+    section(ui, "WINDOWS SETTINGS", t);
+    if shown(ui, t, "long paths 260 characters MAX_PATH LongPathsEnabled") {
+        let on = crate::components::long_paths_enabled();
+        let desc = if on {
+            "On: paths longer than 260 characters work here and in other programs."
+        } else {
+            "Off: Lucis Rover still handles long paths itself, but programs it opens them in may fail."
+        };
+        row(ui, t, "Long paths", desc, |ui| {
+            if !on {
+                if ui
+                    .add_enabled(busy.is_none(), Button::new("Turn on"))
+                    .on_hover_text("Windows will ask for administrator permission")
+                    .clicked()
+                {
+                    comps.enable_long_paths();
+                }
+                theme::paint_glyph(
+                    ui,
+                    ui.cursor().right_center() - Vec2::new(10.0, 0.0),
+                    glyph::SHIELD,
+                    12.0,
+                    t.faint,
+                );
+                ui.add_space(20.0);
+            }
+        });
+    }
 }
 
 pub(crate) enum UpdateAction {

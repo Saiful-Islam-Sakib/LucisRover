@@ -471,6 +471,47 @@ fn install(c: Comp, info: &Info) -> Result<(), String> {
     }
 }
 
+/// Whether Windows' system-wide `LongPathsEnabled` switch is on. The app's manifest already opts
+/// in, so with it on every path length works, including in programs we start.
+pub fn long_paths_enabled() -> bool {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+    use windows::core::w;
+    let mut v: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\FileSystem"),
+            w!("LongPathsEnabled"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut v).cast()),
+            Some(&mut size),
+        )
+    };
+    ok.is_ok() && v == 1
+}
+
+impl Components {
+    /// Turns on `LongPathsEnabled` (asks for administrator rights).
+    pub fn enable_long_paths(&self) {
+        self.start(
+            "Allowing long paths… Windows will ask for permission.",
+            |_| {
+                elevated(
+                    "reg.exe",
+                    r"add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f",
+                )?;
+                if long_paths_enabled() {
+                    Ok("Long paths are on. Programs started from now on can use them.".to_owned())
+                } else {
+                    Err("Windows didn't save the setting.".to_owned())
+                }
+            },
+        );
+    }
+}
+
 /// Runs a program as administrator (UAC prompt) and waits for it.
 fn elevated(exe: &str, args: &str) -> Result<(), String> {
     use windows::{

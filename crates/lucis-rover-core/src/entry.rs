@@ -32,9 +32,16 @@ impl Entry {
         Ok(Self::build(de.metadata()?, de.file_name(), de.path()))
     }
 
+    /// Like [`Self::from_dir_entry`], but the path is built from `parent` so a listing read through
+    /// a `\\?\` path still shows the ordinary form.
+    pub fn from_dir_entry_in(de: &fs::DirEntry, parent: &std::path::Path) -> io::Result<Self> {
+        let name = de.file_name();
+        Ok(Self::build(de.metadata()?, name.clone(), parent.join(name)))
+    }
+
     /// Builds an entry for a single path (not following links), e.g. a search hit.
     pub fn from_path(path: &std::path::Path) -> io::Result<Self> {
-        let md = fs::symlink_metadata(path)?;
+        let md = fs::symlink_metadata(crate::path::os_path(path))?;
         let name = path
             .file_name()
             .map(OsString::from)

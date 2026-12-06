@@ -1,10 +1,11 @@
-use std::{fs, io, io::Read, path::Path};
+use crate::osfs;
+use std::{io, io::Read, path::Path};
 use xxhash_rust::xxh3::Xxh3;
 
 /// XXH3-128 of a file's contents. `keep_going()` is polled between chunks; returning false
 /// aborts with `ErrorKind::Interrupted`.
 pub fn hash_file(path: &Path, keep_going: &mut dyn FnMut() -> bool) -> io::Result<u128> {
-    let mut file = fs::File::open(path)?;
+    let mut file = osfs::open(path)?;
     let mut hasher = Xxh3::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
@@ -21,7 +22,7 @@ pub fn hash_file(path: &Path, keep_going: &mut dyn FnMut() -> bool) -> io::Resul
 
 /// Whether two files have identical contents (sizes compared first).
 pub fn same_contents(a: &Path, b: &Path, keep_going: &mut dyn FnMut() -> bool) -> io::Result<bool> {
-    if fs::metadata(a)?.len() != fs::metadata(b)?.len() {
+    if osfs::metadata(a)?.len() != osfs::metadata(b)?.len() {
         return Ok(false);
     }
     Ok(hash_file(a, keep_going)? == hash_file(b, keep_going)?)
@@ -30,6 +31,7 @@ pub fn same_contents(a: &Path, b: &Path, keep_going: &mut dyn FnMut() -> bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn compares_contents() {

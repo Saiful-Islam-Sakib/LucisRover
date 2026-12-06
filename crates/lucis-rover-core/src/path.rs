@@ -269,6 +269,63 @@ pub fn normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// True for a file name Win32 treats specially unless the path is verbatim (`\\?\`): device
+/// names (`CON`, `nul.txt`, `COM1`…) and names ending in a dot or a space.
+pub fn is_special_name(name: &str) -> bool {
+    if name.ends_with('.') && name != "." && name != ".." || name.ends_with(' ') {
+        return true;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end()
+        .to_ascii_uppercase();
+    let digit =
+        |s: &str| s.len() == 4 && matches!(s.as_bytes()[3], b'1'..=b'9' | 0xB9 | 0xB2 | 0xB3);
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ((stem.starts_with("COM") || stem.starts_with("LPT")) && digit(&stem))
+}
+
+/// The path to hand to file APIs: the verbatim `\\?\` form when the plain one wouldn't work —
+/// longer than Win32's legacy limit, or with a part named like a device or ending in a dot or
+/// space. Other paths are returned unchanged. Relative paths are left alone.
+pub fn os_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    use std::borrow::Cow;
+    let s = path.as_os_str();
+    let mut comps = path.components();
+    let needs = s.len() >= 248
+        || comps
+            .any(|c| matches!(c, Component::Normal(n) if is_special_name(&n.to_string_lossy())));
+    if !needs || !path.is_absolute() {
+        return Cow::Borrowed(path);
+    }
+    match path.components().next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Verbatim(_) | Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(..) => {
+                Cow::Borrowed(path)
+            }
+            Prefix::DeviceNS(_) => Cow::Borrowed(path),
+            Prefix::UNC(..) => {
+                let t = path.to_string_lossy();
+                Cow::Owned(PathBuf::from(format!(
+                    r"\\?\UNC\{}",
+                    t.trim_start_matches('\\').replace('/', "\\")
+                )))
+            }
+            Prefix::Disk(_) => {
+                // Verbatim paths aren't normalised by Windows, so do it here.
+                let n = normalize(path);
+                let t = n.to_string_lossy().replace('/', "\\");
+                Cow::Owned(PathBuf::from(format!(r"\\?\{t}")))
+            }
+        },
+        _ => Cow::Borrowed(path),
+    }
+}
+
 /// Path text for display: hides the `\\?\` long-path prefix.
 pub fn display_path(path: &Path) -> String {
     if is_this_pc(path) {
@@ -400,6 +457,24 @@ mod tests {
             .map(|c| c.0)
             .collect();
         assert_eq!(labels, ["Network", "srv", "share", "a"]);
+    }
+
+    #[test]
+    fn os_paths_for_special_names() {
+        let os = |s: &str| os_path(Path::new(s)).to_string_lossy().into_owned();
+        assert_eq!(os(r"C:\a\b.txt"), r"C:\a\b.txt");
+        assert_eq!(os(r"C:\a\CON"), r"\\?\C:\a\CON");
+        assert_eq!(os(r"C:\a\nul.txt\x"), r"\\?\C:\a\nul.txt\x");
+        assert_eq!(os(r"C:\a\trailing."), r"\\?\C:\a\trailing.");
+        assert_eq!(os(r"C:\a\space \..\x"), r"\\?\C:\a\x");
+        assert_eq!(os(r"\\srv\share\COM1"), r"\\?\UNC\srv\share\COM1");
+        assert_eq!(os(r"\\?\C:\CON"), r"\\?\C:\CON");
+        let long = format!(r"C:\{}\f", "d".repeat(260));
+        assert!(os(&long).starts_with(r"\\?\C:\ddd"));
+        assert!(
+            !is_special_name("console") && !is_special_name("COM0") && is_special_name("lpt9.log")
+        );
+        assert!(!is_special_name(".gitignore") && !is_special_name(".."));
     }
 
     #[test]

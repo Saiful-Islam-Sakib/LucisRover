@@ -196,7 +196,10 @@ impl App {
                 if let Some(m) = d.modified {
                     rows.push(("Modified", format_time(m)));
                 }
-                if let Some(c) = std::fs::metadata(&path).ok().and_then(|m| m.created().ok()) {
+                if let Some(c) = lucis_rover_ops::osfs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.created().ok())
+                {
                     rows.push(("Created", format_time(c)));
                 }
                 match &d.content {
