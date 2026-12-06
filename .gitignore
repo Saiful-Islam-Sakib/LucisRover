@@ -1,9 +1,44 @@
-/target
+# Rust build output, including standalone plugin builds.
+target/
+*.rs.bk
+*.profraw
+*.profdata
 
-/dist
+# Installer staging, downloads, and release packages.
+/dist/
+
+# Private signing keys and local credentials. Public keys/certificates stay tracked.
 *.key
+*.pfx
+*.p12
+*.private.pem
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 
-*.7z
 # Signing-key folder backups (e.g. .lucis-rover.zip) must never be committed.
 /.lucis-rover*
 /.myproject*
+
+# Local IDE state; shared editor configuration may be committed.
+.vs/
+.idea/
+.vscode/.history/
+
+# Logs, editor backups, and temporary files.
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# Operating-system metadata.
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Keep Cargo.lock, public signing files, sample .wasm files, and archive fixtures.

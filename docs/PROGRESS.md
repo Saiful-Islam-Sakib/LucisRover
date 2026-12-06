@@ -10,6 +10,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### Repository ignore rules (done)
+- `.gitignore` covers nested Rust build directories, installer output, private signing material,
+  local environment files, IDE state and temporary/OS files. Removed the blanket `*.7z` rule
+  so archive fixtures can be committed. Lockfiles, public signing files and sample WASM stay tracked.
+- Verified 16 ignore/keep cases and confirmed no tracked files match the ignore rules.
+
 ### Batch from the 2026-12-06 audit (done; 16 skipped by the user)
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
