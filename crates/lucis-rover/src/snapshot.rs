@@ -3,8 +3,9 @@
 //!
 //! `LUCIS_ROVER_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
 //! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330`, `dclick:400,300` or
-//! `scroll:400,300,-600`. Events are injected straight into egui, so this works
-//! even when the window can't take OS focus (CI, background sessions).
+//! `scroll:400,300,-600`; `click-down:x,y|move:x,y|click-up:x,y` drags. Events are injected
+//! straight into egui, so this works even when the window can't take OS focus (CI,
+//! background sessions).
 
 use std::{
     io::{self, Write},
@@ -17,6 +18,11 @@ use eframe::egui::{self, ColorImage, Event, Key, Modifiers, ScreenshotCallback, 
 
 const FIRST_STEP: Duration = Duration::from_millis(1500);
 const STEP_GAP: Duration = Duration::from_millis(350);
+
+/// Input is scripted: the real mouse isn't over the window, so item drags stay inside the app.
+pub fn scripted() -> bool {
+    std::env::var_os("LUCIS_ROVER_TEST_KEYS").is_some()
+}
 
 pub struct Snapshot {
     out: PathBuf,

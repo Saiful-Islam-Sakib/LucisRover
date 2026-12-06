@@ -45,6 +45,15 @@ pub(crate) fn target(ui: &egui::Ui, rect: Rect, path: &Path, hover: &mut Option<
     }
 }
 
+/// Whether items can be dropped into p: a real folder, not a page (This PC, Network, a
+/// server) or an FTP location.
+pub(crate) fn droppable(p: &Path) -> bool {
+    !lucis_rover_core::path::is_page(p) && !lucis_rover_core::path::is_ftp(p) && p.is_dir()
+}
+
+/// How long a dragged item has to rest on a tab before the tab opens.
+pub(crate) const SPRING_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
+
 fn volume(p: &Path) -> Option<String> {
     match p.components().next()? {
         Component::Prefix(prefix) => Some(prefix.as_os_str().to_string_lossy().to_lowercase()),
@@ -182,6 +191,9 @@ impl App {
 /// Whether the window under the mouse is ours (another app's window may overlap the app while
 /// the pointer is still inside our client area).
 fn ours_under_cursor() -> bool {
+    if crate::snapshot::scripted() {
+        return true;
+    }
     unsafe {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_err() {

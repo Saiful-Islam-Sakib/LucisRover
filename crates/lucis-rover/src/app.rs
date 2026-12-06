@@ -204,6 +204,8 @@ pub struct App {
     /// Items being dragged inside the window, and the drop target under the pointer this frame.
     pub(crate) drag: Option<crate::dragdrop::ItemDrag>,
     pub(crate) drop_hover: Option<PathBuf>,
+    /// A tab an item drag is resting on (tab id, since when), to open it after a moment.
+    pub(crate) tab_spring: Option<(u64, Instant)>,
     pub(crate) settings: Settings,
     applied: Option<Settings>,
     theme_poll: Instant,
@@ -344,6 +346,7 @@ impl App {
             visits: saved.visits.clone(),
             drag: None,
             drop_hover: None,
+            tab_spring: None,
             saved_settings: settings.to_json(),
             settings,
             applied: None,

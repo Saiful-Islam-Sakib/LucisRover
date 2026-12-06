@@ -68,6 +68,9 @@ impl App {
         let mut child = ui.new_child(UiBuilder::new().max_rect(area));
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let ui = &mut child;
+        let item_drag = self.drag.is_some();
+        let mut drop_on = None;
+        let mut spring = None;
         for (i, tab) in tabs.iter().enumerate() {
             let rect = if liquid {
                 Rect::from_center_size(
@@ -155,6 +158,12 @@ impl App {
                     ))
                     .clicked();
             }
+            if item_drag && let Some(p) = tab.path().filter(|p| crate::dragdrop::droppable(p)) {
+                crate::dragdrop::target(ui, rect, p, &mut drop_on);
+                if i != active && ui.rect_contains_pointer(rect) {
+                    spring = Some((tab.id, i));
+                }
+            }
             resp.dnd_set_drag_payload(TabDrag { side: s, index: i });
             if resp.dnd_hover_payload::<TabDrag>().is_some() {
                 ui.painter().vline(
@@ -225,6 +234,27 @@ impl App {
             "New tab ({}). Drop a tab here to move it to the end",
             shortcut_text(ui.ctx(), Cmd::NewTab)
         ));
+        if drop_on.is_some() {
+            self.drop_hover = drop_on;
+        }
+        // Resting a dragged item on a tab opens it, so the drop can go further in.
+        match (spring, self.tab_spring) {
+            (Some((id, i)), Some((sid, since))) if id == sid => {
+                if since.elapsed() >= crate::dragdrop::SPRING_DELAY {
+                    self.sides[s].tabs.activate(i);
+                    self.tab_spring = None;
+                } else {
+                    ui.ctx()
+                        .request_repaint_after(crate::dragdrop::SPRING_DELAY);
+                }
+            }
+            (Some((id, _)), _) => {
+                self.tab_spring = Some((id, std::time::Instant::now()));
+                ui.ctx()
+                    .request_repaint_after(crate::dragdrop::SPRING_DELAY);
+            }
+            (None, _) => self.tab_spring = None,
+        }
 
         let Some(action) = action else { return };
         match action {
@@ -450,6 +480,8 @@ impl App {
         let mut x = avail.left();
         let mut target = None;
         let mut new_tab = None;
+        let item_drag = self.drag.is_some();
+        let mut drop_on = None;
         if truncated {
             theme::paint_text(
                 ui,
@@ -476,6 +508,9 @@ impl App {
             let w = g.size().x + 10.0;
             let r = Rect::from_x_y_ranges(x..=x + w, rect.top() + 4.0..=rect.bottom() - 4.0);
             let resp = ui.interact(r, ui.scope_id().with(("crumb", s, i)), Sense::click());
+            if item_drag && crate::dragdrop::droppable(&path) {
+                crate::dragdrop::target(ui, r, &path, &mut drop_on);
+            }
             if resp.hovered() {
                 theme::gloss_fill(ui.painter(), r, t.round(4.0, r.height()), t.hover, t);
             }
@@ -488,6 +523,9 @@ impl App {
                 target = Some(path);
             }
             x += w + 8.0;
+        }
+        if drop_on.is_some() {
+            self.drop_hover = drop_on;
         }
         let edit = bg.clicked();
         bg.on_hover_text(
