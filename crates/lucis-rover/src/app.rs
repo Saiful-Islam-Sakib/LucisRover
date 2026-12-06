@@ -107,6 +107,9 @@ impl Tab {
     }
 
     pub fn title(&self) -> String {
+        if let Some(label) = &self.search.label {
+            return label.clone();
+        }
         match self.path() {
             Some(p) if lucis_rover_core::path::is_this_pc(p) => "This PC".into(),
             Some(p) if lucis_rover_core::path::is_network(p) => "Network".into(),
@@ -173,6 +176,7 @@ pub struct App {
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
     pub(crate) basket: Vec<PathBuf>,
     pub(crate) folder_sizes: crate::foldersize::FolderSizes,
+    pub(crate) search_folders: crate::searchfolders::SearchFolders,
     /// Where the sidebar basket was drawn, for drops from other apps.
     pub(crate) basket_rect: Option<egui::Rect>,
     pub(crate) props: Option<crate::props_ui::PropsWindow>,
@@ -307,6 +311,7 @@ impl App {
             basket: saved.basket.clone(),
             basket_rect: None,
             folder_sizes: Default::default(),
+            search_folders: crate::searchfolders::SearchFolders::load(),
             props: None,
             diff_pick: None,
             compare: None,
@@ -387,7 +392,18 @@ impl App {
             let tabs: Vec<Tab> = state
                 .tabs
                 .into_iter()
-                .map(|p| app.make_tab(p, true))
+                .enumerate()
+                .map(|(k, p)| {
+                    let query = state.searches.get(k).filter(|q| !q.is_empty());
+                    let label = query.and_then(|q| app.search_folders.name_of(&p, q));
+                    let mut tab = app.make_tab(p, true);
+                    if let (Some(q), Some(label)) = (query, label) {
+                        tab.search.text = q.clone();
+                        tab.search.label = Some(label);
+                        tab.search.now();
+                    }
+                    tab
+                })
                 .collect();
             let first = match (&open, fresh && i == 0) {
                 (Some(p), true) => p.clone(),
@@ -947,6 +963,7 @@ impl App {
             Cmd::BasketCopyHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Copy),
             Cmd::BasketMoveHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Move),
             Cmd::ClearBasket => self.basket.clear(),
+            Cmd::SaveSearch => self.save_search_dialog(s),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
             Cmd::ToggleTerminal => self.toggle_terminal(),
@@ -1432,6 +1449,17 @@ impl App {
                         .filter_map(|t| t.path().map(Path::to_path_buf))
                         .collect(),
                     active: s.tabs.active_index(),
+                    searches: s
+                        .tabs
+                        .iter()
+                        .map(|t| {
+                            if t.search.label.is_some() {
+                                t.search.text.clone()
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .collect(),
                 })
                 .collect(),
             split: self.split,
@@ -1783,6 +1811,7 @@ impl eframe::App for App {
             || self.dups.is_some()
             || self.file_diff.is_some()
             || self.checksums.is_some()
+            || self.search_folders.dialog.is_some()
             || self.props.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
@@ -1819,6 +1848,7 @@ impl eframe::App for App {
         self.compare_window(&ctx);
         self.file_diff_window(&ctx);
         self.checksums_window(&ctx);
+        self.search_folder_dialog(&ctx);
         self.props_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);

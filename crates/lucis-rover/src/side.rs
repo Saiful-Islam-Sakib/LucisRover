@@ -353,7 +353,9 @@ impl App {
         let dim = self.split && self.active != s;
         let base = rect.top() + 20.0;
         let tagged = pane.is_results() && crate::tags::is_tag_query(&tab.search.text);
-        let heading = if tagged {
+        let heading = if let Some(label) = &tab.search.label {
+            label.clone()
+        } else if tagged {
             "Tagged items".to_owned()
         } else if pane.is_results() {
             format!("Results in {}", tab.title())
@@ -489,6 +491,17 @@ impl App {
                 ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                 ui.label(text("Searching…".to_owned()));
             }
+            let mut save = false;
+            if search.label.is_none()
+                && st.is_some_and(|s| s.error.is_none())
+                && !search.text.trim().is_empty()
+            {
+                dot(ui);
+                save = ui
+                    .link(RichText::new("Save search").size(t.small()))
+                    .on_hover_text("Keep this search in the sidebar; it opens like a folder with the latest results")
+                    .clicked();
+            }
             if !search.content_terms.is_empty()
                 && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
                 && let Some(Some(line)) =
@@ -512,6 +525,9 @@ impl App {
                             .color(t.faint),
                     );
                 });
+            }
+            if save {
+                self.save_search_dialog(s);
             }
             return;
         }

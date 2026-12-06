@@ -47,6 +47,7 @@ enum PlaceAction {
     Workspace(crate::workspaces::WsAction),
     Cloud(crate::cloud_ui::CloudAction),
     Basket(crate::basket::BasketAction),
+    SearchFolder(crate::searchfolders::SfAction),
 }
 
 fn name_of(p: &std::path::Path) -> String {
@@ -362,6 +363,12 @@ impl App {
                         });
                     }
                     self.bookmark_group(ui, "", 0, current.as_ref(), &mut action);
+                }
+                if !self.search_folders.list.is_empty()
+                    && theme::side_heading(ui, "SEARCHES")
+                    && let Some(a) = self.search_folders_section(ui)
+                {
+                    action = Some(PlaceAction::SearchFolder(a));
                 }
                 let Some(places) = &self.places else {
                     ui.add_space(12.0);
@@ -749,6 +756,7 @@ impl App {
             Some(PlaceAction::Workspace(a)) => self.ws_action(a),
             Some(PlaceAction::Cloud(a)) => self.cloud_action(a),
             Some(PlaceAction::Basket(a)) => self.basket_action(a),
+            Some(PlaceAction::SearchFolder(a)) => self.search_folder_action(a),
             Some(PlaceAction::Open(p)) if p.is_file() => self.open_files(vec![p]),
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),

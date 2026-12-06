@@ -46,6 +46,7 @@ mod props_ui;
 mod rename_ui;
 mod search;
 mod search_ui;
+mod searchfolders;
 mod session;
 mod settings;
 mod settings_ui;

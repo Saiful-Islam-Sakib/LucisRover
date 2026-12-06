@@ -17,6 +17,8 @@ pub const MAX_RECENT: usize = 30;
 pub struct SideState {
     pub tabs: Vec<PathBuf>,
     pub active: usize,
+    /// Per tab: the query of the saved search it shows (empty for plain folders).
+    pub searches: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -222,6 +224,7 @@ mod tests {
             sides: vec![SideState {
                 tabs: vec![r"C:\a".into(), r"D:\b c".into()],
                 active: 1,
+                ..Default::default()
             }],
             split: true,
             favorites: vec![r"C:\fav".into()],

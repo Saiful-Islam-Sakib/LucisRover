@@ -14,6 +14,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 2 · Saved searches as virtual folders (done)
+
+- Any search-box query (full query language: `ext:pdf dm:thisyear`, `size:>1gb`, `tag:red`, `content:"budget"`…) can be saved: **Save search** link in the results status bar, or the palette "Save search as virtual folder…". A dialog asks for the name (defaults to the query) and lets the query be edited.
+- Saved searches appear under **SEARCHES** in the sidebar (after Bookmarks; hidden when there are none). Click opens in the current tab, middle-click / menu opens a new tab; menu: Rename or edit…, Remove saved search. Hover shows query and folder.
+- An opened saved search behaves like a folder: the tab title and the heading show its name, results stay live (refreshed from the file-name index as files change), all file operations work on them. Editing the query in the box turns it back into an ordinary search; Esc leaves it.
+- Tabs showing a saved search are restored after a restart (`SideState.searches`, only for searches that still exist). Renaming/editing updates open tabs; removing un-labels them.
+- `searchfolders.rs` (`search-folders.json`), `BoxSearch.label`; test `names_and_lookup`. Verified by screenshots (save via palette + Enter, sidebar entry, restart restore with a newly added matching file). The search drawer's own saved searches are unchanged.
+
 ### 1 · Sunburst disk-usage view (done)
 
 - Disk usage toolbar: **Treemap | Sunburst** switch (remembered in `settings.disk_usage_sunburst`).

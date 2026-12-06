@@ -36,6 +36,7 @@ pub enum Cmd {
     BasketCopyHere,
     BasketMoveHere,
     ClearBasket,
+    SaveSearch,
     ComparePanes,
     SaveWorkspace,
     ToggleTerminal,
@@ -294,6 +295,7 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::BasketCopyHere, "Copy basket items here", &[], true),
     c(Cmd::BasketMoveHere, "Move basket items here", &[], true),
     c(Cmd::ClearBasket, "Clear basket", &[], true),
+    c(Cmd::SaveSearch, "Save search as virtual folder…", &[], true),
     c(Cmd::ComparePanes, "Compare split panes", &[], true),
     c(Cmd::SaveWorkspace, "Save tabs as workspace…", &[], true),
     c(

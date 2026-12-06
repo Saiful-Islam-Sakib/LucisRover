@@ -84,6 +84,8 @@ pub(crate) struct BoxSearch {
     pub status: Option<Status>,
     /// The `content:` terms of the shown results (for matching-line snippets).
     pub content_terms: Vec<String>,
+    /// Name of the saved search (virtual folder) this tab shows.
+    pub label: Option<String>,
 }
 
 /// What the status bar says about the shown results.
@@ -108,6 +110,7 @@ pub(crate) struct Found {
 impl BoxSearch {
     pub fn edited(&mut self) {
         self.edited = Some(Instant::now());
+        self.label = None;
     }
 
     /// Searches right away (Enter) instead of waiting for the typing pause.
@@ -122,6 +125,7 @@ impl BoxSearch {
         self.sent = None;
         self.status = None;
         self.content_terms.clear();
+        self.label = None;
     }
 
     fn stop(&mut self) {
