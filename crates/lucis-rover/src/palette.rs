@@ -75,9 +75,10 @@ impl App {
         };
         let mut items: Vec<Item> = Vec::new();
         if commands {
+            let keymap = crate::keymap::get(&self.ctx);
             for c in COMMANDS {
-                let detail = c
-                    .keys
+                let detail = keymap
+                    .keys(c.cmd)
                     .first()
                     .map(|k| self.ctx.format_shortcut(k))
                     .unwrap_or_default();

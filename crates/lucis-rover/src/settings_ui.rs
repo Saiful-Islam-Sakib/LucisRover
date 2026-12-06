@@ -23,6 +23,7 @@ enum Page {
     Files,
     Views,
     Behavior,
+    Keyboard,
     Search,
     Startup,
     Plugins,
@@ -31,11 +32,12 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::Appearance,
         Page::Files,
         Page::Views,
         Page::Behavior,
+        Page::Keyboard,
         Page::Search,
         Page::Startup,
         Page::Plugins,
@@ -49,6 +51,7 @@ impl Page {
             Page::Files => "Files and folders",
             Page::Views => "Views and sorting",
             Page::Behavior => "Behavior",
+            Page::Keyboard => "Keyboard shortcuts",
             Page::Search => "Search",
             Page::Startup => "Startup",
             Page::Plugins => "Plugins",
@@ -63,6 +66,7 @@ impl Page {
             Page::Files => glyph::FOLDER,
             Page::Views => glyph::SORT,
             Page::Behavior => glyph::OPEN,
+            Page::Keyboard => glyph::COMMANDS,
             Page::Search => glyph::SEARCH,
             Page::Startup => glyph::HOME,
             Page::Plugins => glyph::PLUGIN,
@@ -75,6 +79,7 @@ impl Page {
 impl App {
     pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
+            self.shortcut_edit = ShortcutEdit::default();
             return;
         }
         let t = Theme::get(ctx);
@@ -84,6 +89,14 @@ impl App {
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
         let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
         let mut open = true;
+        let plugin_keys = plugin_shortcuts();
+        // While a shortcut is being recorded, every key goes to it (Esc cancels).
+        capture_shortcut(
+            ctx,
+            &mut self.settings,
+            &mut self.shortcut_edit,
+            &plugin_keys,
+        );
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let had_query = !query.is_empty();
         let before = self.settings.clone();
@@ -246,6 +259,7 @@ impl App {
                                 Page::Files => files(ui, s, &t),
                                 Page::Views => views(ui, s, &t),
                                 Page::Behavior => behavior(ui, s, &t),
+                                Page::Keyboard => keyboard(ui, s, &t, &mut self.shortcut_edit),
                                 Page::Search => {
                                     if search(ui, s, &t, content.as_deref()) {
                                         self.content.rebuild();
@@ -2092,4 +2106,259 @@ fn startup(ui: &mut Ui, s: &mut Settings, t: &Theme) {
         "Reopen the tabs and split layout from last time",
         &mut s.restore_tabs,
     );
+}
+
+// ---- keyboard shortcuts ---------------------------------------------------------------
+
+/// State of the Keyboard shortcuts page.
+#[derive(Default)]
+pub(crate) struct ShortcutEdit {
+    /// Command waiting for a key press.
+    pub capturing: Option<crate::commands::Cmd>,
+    /// (command, chord, the command that has it now), waiting for "Move it here".
+    pending: Option<(
+        crate::commands::Cmd,
+        egui::KeyboardShortcut,
+        crate::commands::Cmd,
+    )>,
+    /// Why the last chord was refused, shown under its command.
+    message: Option<(crate::commands::Cmd, String)>,
+}
+
+fn plugin_shortcuts() -> Vec<(String, egui::KeyboardShortcut)> {
+    crate::plugins_ui::shortcuts()
+        .into_iter()
+        .map(|(r, sc)| (format!("{} › {}", r.plugin, r.action), sc))
+        .collect()
+}
+
+fn set_keys(s: &mut Settings, cmd: crate::commands::Cmd, keys: &[egui::KeyboardShortcut]) {
+    use crate::keymap::{cmd_id, same, to_text};
+    let defaults = crate::commands::info(cmd).keys;
+    let is_default =
+        keys.len() == defaults.len() && keys.iter().zip(defaults).all(|(a, b)| same(a, b));
+    if is_default {
+        s.shortcuts.remove(&cmd_id(cmd));
+    } else {
+        s.shortcuts
+            .insert(cmd_id(cmd), keys.iter().map(to_text).collect());
+    }
+}
+
+fn current_keys(s: &Settings, cmd: crate::commands::Cmd) -> Vec<egui::KeyboardShortcut> {
+    crate::keymap::Keymap::new(&s.shortcuts).keys(cmd).to_vec()
+}
+
+/// Moves `sc` to `cmd`, taking it from whichever command had it.
+fn assign(s: &mut Settings, cmd: crate::commands::Cmd, sc: egui::KeyboardShortcut) {
+    let km = crate::keymap::Keymap::new(&s.shortcuts);
+    if let Some(other) = km.owner(&sc, cmd) {
+        let rest: Vec<_> = km
+            .keys(other)
+            .iter()
+            .filter(|k| !crate::keymap::same(k, &sc))
+            .copied()
+            .collect();
+        set_keys(s, other, &rest);
+    }
+    let mut keys = current_keys(s, cmd);
+    if !keys.iter().any(|k| crate::keymap::same(k, &sc)) {
+        keys.push(sc);
+    }
+    set_keys(s, cmd, &keys);
+}
+
+/// Records the next key press for the command being edited.
+fn capture_shortcut(
+    ctx: &egui::Context,
+    s: &mut Settings,
+    edit: &mut ShortcutEdit,
+    plugins: &[(String, egui::KeyboardShortcut)],
+) {
+    let Some(cmd) = edit.capturing else { return };
+    let pressed = ctx.input_mut(|i| {
+        let mut found = None;
+        i.events.retain(|e| match e {
+            egui::Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                if found.is_none() {
+                    // With Shift, the logical key may be a symbol ("@" for 2): use the key's
+                    // position instead.
+                    let key = if modifiers.shift {
+                        physical_key.unwrap_or(*key)
+                    } else {
+                        *key
+                    };
+                    found = Some((key, *modifiers));
+                }
+                false
+            }
+            egui::Event::Key { .. } | egui::Event::Text(_) => false,
+            _ => true,
+        });
+        found
+    });
+    let Some((key, m)) = pressed else { return };
+    edit.capturing = None;
+    if key == egui::Key::Escape && !m.ctrl && !m.command && !m.shift && !m.alt {
+        return;
+    }
+    let sc = crate::keymap::chord(m.ctrl || m.command, m.shift, m.alt, key);
+    let km = crate::keymap::Keymap::new(&s.shortcuts);
+    if km.keys(cmd).iter().any(|k| crate::keymap::same(k, &sc)) {
+        return;
+    }
+    match crate::keymap::check(&km, cmd, &sc, plugins) {
+        None => {
+            let mut keys = current_keys(s, cmd);
+            keys.push(sc);
+            set_keys(s, cmd, &keys);
+            edit.message = None;
+        }
+        Some(crate::keymap::Problem::Taken(other)) => {
+            edit.pending = Some((cmd, sc, other));
+            edit.message = None;
+        }
+        Some(p) => edit.message = Some((cmd, p.message(&sc))),
+    }
+}
+
+fn keyboard(ui: &mut Ui, s: &mut Settings, t: &Theme, edit: &mut ShortcutEdit) {
+    use crate::keymap::{Keymap, to_text};
+    let km = Keymap::new(&s.shortcuts);
+    if shown(
+        ui,
+        t,
+        "keyboard shortcuts keys hotkeys change reset conflicts fixed ctrl 1 9 tabs bookmarks",
+    ) {
+        ui.label(
+            RichText::new(
+                "Click + to record a new shortcut, or a shortcut to remove it. Keys Windows \
+                 reserves (Alt+F4, Alt+Tab, Ctrl+Esc…), keys text boxes need, and fixed keys \
+                 are refused: Ctrl+1…9 switch tabs, Ctrl+Alt+1…9 open bookmarks, Alt+Shift+1…9 \
+                 open workspaces, and arrows, Enter, Backspace and Esc work the file list.",
+            )
+            .size(t.small())
+            .color(t.muted),
+        );
+        ui.add_space(4.0);
+        for (sc, cmds) in km.clashes() {
+            let names: Vec<&str> = cmds
+                .iter()
+                .map(|c| crate::commands::info(*c).label)
+                .collect();
+            ui.label(
+                RichText::new(format!(
+                    "{} is set for {}; only the first one works.",
+                    to_text(&sc),
+                    names.join(" and ")
+                ))
+                .size(t.small())
+                .color(t.warn),
+            );
+        }
+        if !s.shortcuts.is_empty()
+            && crate::search_ui::ghost_button(
+                ui,
+                t,
+                Some(glyph::REFRESH),
+                "Reset all shortcuts",
+                false,
+            )
+            .clicked()
+        {
+            s.shortcuts.clear();
+            *edit = ShortcutEdit::default();
+        }
+    }
+    section(ui, "Commands", t);
+    for (info, keys) in km.iter() {
+        let cmd = info.cmd;
+        let texts: Vec<String> = keys.iter().map(to_text).collect();
+        if !shown(
+            ui,
+            t,
+            &format!("{} {} shortcut", info.label, texts.join(" ")),
+        ) {
+            continue;
+        }
+        let changed = s.shortcuts.contains_key(&crate::keymap::cmd_id(cmd));
+        let frame = egui::Frame::new()
+            .fill(t.card_fill())
+            .corner_radius(t.card_radius() as u8)
+            .inner_margin(egui::Margin::symmetric(14, 6));
+        frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(info.label).color(t.text));
+                if changed {
+                    ui.label(RichText::new("changed").size(t.small()).color(t.accent));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if changed
+                        && theme::icon_button(ui, glyph::REFRESH, true)
+                            .on_hover_text("Back to the default")
+                            .clicked()
+                    {
+                        s.shortcuts.remove(&crate::keymap::cmd_id(cmd));
+                        edit.message = None;
+                    }
+                    if edit.capturing == Some(cmd) {
+                        ui.label(
+                            RichText::new("Press a shortcut… (Esc cancels)")
+                                .size(t.small())
+                                .color(t.accent),
+                        );
+                    } else if ui
+                        .add(Button::new("+").min_size(Vec2::new(26.0, 22.0)))
+                        .on_hover_text("Add a shortcut")
+                        .clicked()
+                    {
+                        edit.capturing = Some(cmd);
+                        edit.pending = None;
+                        edit.message = None;
+                    }
+                    for (i, text) in texts.iter().enumerate().rev() {
+                        if ui
+                            .add(Button::new(RichText::new(text).size(t.small() + 1.0)))
+                            .on_hover_text("Click to remove")
+                            .clicked()
+                        {
+                            let mut rest = keys.to_vec();
+                            rest.remove(i);
+                            set_keys(s, cmd, &rest);
+                        }
+                    }
+                });
+            });
+            if let Some((c, msg)) = &edit.message
+                && *c == cmd
+            {
+                ui.label(RichText::new(msg).size(t.small()).color(t.danger));
+            }
+            if let Some((c, sc, other)) = edit.pending
+                && c == cmd
+            {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(crate::keymap::Problem::Taken(other).message(&sc))
+                            .size(t.small())
+                            .color(t.warn),
+                    );
+                    if ui.button("Move it here").clicked() {
+                        assign(s, cmd, sc);
+                        edit.pending = None;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        edit.pending = None;
+                    }
+                });
+            }
+        });
+    }
 }

@@ -22,7 +22,7 @@ use lucis_rover_core::{
 };
 
 use crate::{
-    commands::{COMMANDS, Cmd},
+    commands::Cmd,
     palette::{Palette, PaletteMode},
     session::{self, Session, SideState},
     settings::{FolderView, OpenFolders, Settings, Startup, ThemeChoice, ViewMode},
@@ -159,6 +159,8 @@ pub struct App {
     pub(crate) column_cache: crate::columns::ColumnCache,
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,
     pub(crate) group_rename: Option<crate::sidebar::GroupRename>,
+    /// Recording or confirming a shortcut on the Keyboard settings page.
+    pub(crate) shortcut_edit: crate::settings_ui::ShortcutEdit,
     saved_bookmarks: String,
     pub(crate) tags: crate::tags::Tags,
     saved_tags: String,
@@ -301,6 +303,7 @@ impl App {
             backdrop: None,
             bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
             group_rename: None,
+            shortcut_edit: Default::default(),
             saved_bookmarks: String::new(),
             tags: crate::tags::Tags::load(),
             saved_tags: String::new(),
@@ -491,6 +494,9 @@ impl App {
     /// system theme is re-read every couple of seconds so switching Windows' mode follows along.
     pub(crate) fn apply_settings(&mut self, ctx: &egui::Context) {
         let changed = self.applied.as_ref() != Some(&self.settings);
+        if self.applied.as_ref().map(|a| &a.shortcuts) != Some(&self.settings.shortcuts) {
+            crate::keymap::install(ctx, crate::keymap::Keymap::new(&self.settings.shortcuts));
+        }
         let s = &self.settings;
         let poll = (s.theme == ThemeChoice::System
             || s.accent == crate::settings::AccentSource::Windows)
@@ -1236,9 +1242,10 @@ impl App {
             crate::plugins_ui::shortcuts()
         };
         let mut plugin_fired = Vec::new();
+        let keymap = crate::keymap::get(ctx);
         ctx.input_mut(|i| {
-            for info in COMMANDS {
-                if (info.global || !typing) && info.keys.iter().any(|k| i.consume_shortcut(k)) {
+            for (info, keys) in keymap.iter() {
+                if (info.global || !typing) && keys.iter().any(|k| crate::keymap::consume(i, k)) {
                     fired.push(info.cmd);
                 }
             }
@@ -1358,8 +1365,6 @@ impl App {
                 p.cursor_to(0, shift, ctrl);
             } else if i.key_pressed(Key::End) && !p.is_empty() {
                 p.cursor_to(p.len() - 1, shift, ctrl);
-            } else if i.consume_key(Modifiers::COMMAND, Key::A) {
-                p.select_all();
             } else if i.consume_key(Modifiers::COMMAND, Key::Space) {
                 p.toggle_at_cursor();
             } else if i.key_pressed(Key::Enter) {
@@ -1838,6 +1843,7 @@ impl eframe::App for App {
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
             || self.ws_dialog.is_some()
+            || self.shortcut_edit.capturing.is_some()
         {
             // Dialogs own the keyboard.
         } else if self.palette.is_some() {

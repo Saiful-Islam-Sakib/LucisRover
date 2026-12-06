@@ -34,6 +34,7 @@ mod icons;
 mod index_svc;
 mod jobs;
 mod keyhook;
+mod keymap;
 mod media;
 mod navtree;
 mod network;

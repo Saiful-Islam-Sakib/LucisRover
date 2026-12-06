@@ -14,6 +14,32 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### Gap batch (after the final audit)
+User asked to fix the audit gaps, plus configurable shortcuts with conflict checks and colours
+for the sunburst. One commit each; todos `g*`, `k1-shortcuts`, `s1-sunburst-colors`.
+
+#### Keyboard shortcuts settings, F3 fix (done)
+- Settings → **Keyboard shortcuts**: every command with its keys as chips (click to remove),
+  **+** records a new chord (Esc cancels), ↺ resets one command, "Reset all shortcuts".
+  The Settings search finds commands by name or key.
+- `keymap.rs`: live `Keymap` = `COMMANDS` defaults + `settings.shortcuts` (command name →
+  chord list, e.g. `"Refresh": ["F5","Ctrl+T"]`; only changed commands are saved). Installed in
+  egui temp data from `apply_settings`; `shortcut_text`, the palette and `handle_keys` use it.
+- Matching is now **exact** (`keymap::consume`): extra Shift/Alt no longer trigger the shorter
+  chord, so `COMMANDS` order no longer matters.
+- `keymap::check` refuses: keys Windows reserves (Alt+F4, Alt+Tab, Alt+Esc, Ctrl+Esc,
+  Ctrl+Shift+Esc, Ctrl+Alt+Del, Alt+Space, F10); fixed app keys (Ctrl/Ctrl+Alt/Alt+Shift + 1…9,
+  list arrows/PgUp/PgDn/Home/End, Enter, Backspace, Esc, Tab, Ctrl+Space); plain letters
+  (type-to-jump); text-editing keys for commands that also work while typing; plugin chords.
+  A chord another command has offers **Move it here**. Hand-edited clashes are listed in red.
+- F3 now only opens the search box (as in Explorer); dual pane keeps Ctrl+\. Ctrl+A is the
+  Select all command's default instead of a hard-coded list key.
+- Tests: defaults are valid and clash-free, chord text round-trips, each refusal kind.
+- Verified: Ctrl+X on Refresh refused; Ctrl+T offered "Move it here" → saved
+  `NewTab: [], Refresh: [F5, Ctrl+R, Ctrl+T]` and Ctrl+T refreshed; F3 focused search.
+
+#### Address box selects the path (done)
+- Ctrl+L / Alt+D / clicking the address box selects the whole path, so typing replaces it.
 ### Final audit after the batch
 - 16 (Btrfs/XFS beyond WSL): skipped by the user. Btrfs/XFS still work through WSL 2 mounts.
 - Gaps found:
@@ -780,7 +806,7 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
 - [x] command palette (Ctrl+Shift+P) and go-to (Ctrl+P): favorites, recent, open tabs, quick access, drives, WSL, subfolders of the current folder, plus typed-path autocompletion (`C:\Win` → children)
 - [x] verified: fmt, clippy (0 warnings), 17 tests, release build, scripted UI tests
 
-**Shortcuts added:** Ctrl+T / Ctrl+W / Ctrl+Shift+T (new, close, reopen tab), Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PgUp/PgDn, Ctrl+1…9, Ctrl+Enter (open folder in new tab), middle-click (new tab), Ctrl+\ or F3 (dual pane), F6 (switch side), Ctrl+Shift+U (swap sides), Ctrl+Shift+O (show folder in other side), Ctrl+D (favorite), Ctrl+Shift+` (terminal), Ctrl+Shift+C (copy path), Ctrl+P / Ctrl+Shift+P, Esc in the filter clears it.
+**Shortcuts added:** Ctrl+T / Ctrl+W / Ctrl+Shift+T (new, close, reopen tab), Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PgUp/PgDn, Ctrl+1…9, Ctrl+Enter (open folder in new tab), middle-click (new tab), Ctrl+\ (dual pane; F3 later went to the search box only), F6 (switch side), Ctrl+Shift+U (swap sides), Ctrl+Shift+O (show folder in other side), Ctrl+D (favorite), Ctrl+Shift+` (terminal), Ctrl+Shift+C (copy path), Ctrl+P / Ctrl+Shift+P, Esc in the filter clears it.
 
 **Testing hooks:** `LUCIS_ROVER_TEST_KEYS="ctrl+p|text:prog fi|enter"` injects key steps (used by `scripts/screenshot.ps1 -Keys`), `LUCIS_ROVER_SNAPSHOT_DELAY` (ms), `LUCIS_ROVER_CONFIG_DIR`. Scripted checks that passed: go-to fuzzy + Enter, Ctrl+Enter new tab + favorite, palette toggles split, tab ops, typed path completion, hidden toggle, Esc clears the filter, even split layout, stable sidebar width. Memory stays ~41 MB private.
 

@@ -414,6 +414,9 @@ pub struct Settings {
     pub pack_level: crate::zipjob::PackLevel,
     /// Format / partition buttons in the Storage window.
     pub disk_management: bool,
+    /// Shortcut changes by command name (`Refresh`), e.g. `["Ctrl+R"]`; empty = no shortcut.
+    /// Commands not listed keep their defaults.
+    pub shortcuts: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
@@ -500,6 +503,7 @@ impl Default for Settings {
             pack_format: Default::default(),
             pack_level: Default::default(),
             disk_management: false,
+            shortcuts: Default::default(),
         }
     }
 }

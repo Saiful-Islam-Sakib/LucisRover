@@ -1,5 +1,5 @@
-//! Every user action, its label, and its default shortcuts. The keymap, menus and command palette
-//! all read from [`COMMANDS`], so a shortcut shown in the UI is always the one that works.
+//! Every user action, its label, and its default shortcuts. The live keymap (`keymap.rs`) starts
+//! from these and applies the user's changes; menus and the palette show what it holds.
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 
@@ -126,7 +126,6 @@ const fn c(
     }
 }
 
-/// egui ignores extra Shift/Alt when matching, so shortcuts with more modifiers come first.
 pub const COMMANDS: &[CmdInfo] = &[
     c(
         Cmd::CommandPalette,
@@ -271,7 +270,7 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(
         Cmd::ToggleSplit,
         "Toggle dual pane",
-        &[k(CTRL, Key::Backslash), k(NONE, Key::F3)],
+        &[k(CTRL, Key::Backslash)],
         true,
     ),
     c(
@@ -348,7 +347,6 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::CopyItems, "Copy", &[k(CTRL, Key::C)], false),
     c(Cmd::CutItems, "Cut", &[k(CTRL, Key::X)], false),
     c(Cmd::Paste, "Paste", &[k(CTRL, Key::V)], false),
-    // Before Undo: Ctrl+Z also matches Ctrl+Shift+Z.
     c(
         Cmd::Redo,
         "Redo last undone file operation",
@@ -395,7 +393,7 @@ pub const COMMANDS: &[CmdInfo] = &[
         &[],
         true,
     ),
-    c(Cmd::SelectAll, "Select all", &[], false),
+    c(Cmd::SelectAll, "Select all", &[k(CTRL, Key::A)], false),
     c(
         Cmd::Properties,
         "Properties of selected items",
@@ -445,10 +443,10 @@ pub fn info(cmd: Cmd) -> &'static CmdInfo {
         .expect("every command is listed")
 }
 
-/// Human-readable first shortcut, e.g. "Ctrl+Shift+P".
+/// Human-readable first shortcut, e.g. "Ctrl+Shift+P", as currently set in Settings.
 pub fn shortcut_text(ctx: &egui::Context, cmd: Cmd) -> String {
-    info(cmd)
-        .keys
+    crate::keymap::get(ctx)
+        .keys(cmd)
         .first()
         .map(|s| ctx.format_shortcut(s))
         .unwrap_or_default()
