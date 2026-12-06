@@ -405,6 +405,8 @@ pub struct Settings {
     pub long_paths_offered: bool,
     /// Algorithms ticked in the Checksums window, by name ("SHA-256", "BLAKE3", …).
     pub checksum_algos: Vec<String>,
+    /// Work out folder sizes for the Size column (local drives).
+    pub folder_sizes: bool,
 }
 
 impl Default for Settings {
@@ -486,6 +488,7 @@ impl Default for Settings {
             columns: DEFAULT_COLUMNS,
             long_paths_offered: false,
             checksum_algos: vec!["SHA-256".to_owned()],
+            folder_sizes: true,
         }
     }
 }

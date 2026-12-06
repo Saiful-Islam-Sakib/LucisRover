@@ -596,6 +596,7 @@ impl App {
         let tags = &self.tags;
         let diff_pick = self.diff_pick.as_deref();
         let basket_n = self.basket.len();
+        let folder_sizes = &self.folder_sizes;
         let tips_on = settings.folder_tips;
         let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
         let side = &mut self.sides[s];
@@ -1101,7 +1102,13 @@ impl App {
                                 theme::paint_text(
                                     ui,
                                     r,
-                                    &e.size.map(format_size).unwrap_or_default(),
+                                    &match e.size {
+                                        Some(s) => format_size(s),
+                                        None if e.is_dir && folder_sizes.pending(&e.path) => {
+                                            "…".to_owned()
+                                        }
+                                        None => String::new(),
+                                    },
                                     meta,
                                     t.muted,
                                     true,

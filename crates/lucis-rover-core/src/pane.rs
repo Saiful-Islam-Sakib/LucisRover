@@ -14,7 +14,7 @@ use crate::{
     path::{
         is_drive_root, is_network, is_page, is_this_pc, network, server_of, share_server, this_pc,
     },
-    sort::{SortOptions, SortSpec, compare_with},
+    sort::{SortKey, SortOptions, SortSpec, compare_with},
 };
 
 const NONE: usize = usize::MAX;
@@ -248,6 +248,35 @@ impl Pane {
         self.cursor = None;
         self.anchor = None;
         self.view_dirty = false;
+    }
+
+    /// Fills in folder sizes worked out elsewhere (`size_of` is `None` when unknown). Returns
+    /// true if any changed; the view is re-sorted when its order or groups depend on size.
+    pub fn set_dir_sizes(&mut self, size_of: impl Fn(&Path) -> Option<u64>) -> bool {
+        let mut changed = false;
+        for e in &mut self.entries {
+            if e.is_dir
+                && !e.is_link
+                && let Some(s) = size_of(&e.path)
+                && e.size != Some(s)
+            {
+                e.size = Some(s);
+                changed = true;
+            }
+        }
+        if changed && (self.sort.key == SortKey::Size || self.group_by == GroupBy::Size) {
+            self.view_dirty = true;
+        }
+        changed
+    }
+
+    /// Clears the folder sizes `stale` picks (they're shown blank until worked out again).
+    pub fn forget_dir_sizes(&mut self, stale: impl Fn(&Path) -> bool) {
+        for e in &mut self.entries {
+            if e.is_dir && e.size.is_some() && stale(&e.path) {
+                e.size = None;
+            }
+        }
     }
 
     /// Applies finished background work. Returns true if anything changed.
@@ -774,6 +803,34 @@ mod tests {
         wait(&mut p);
         assert!(!p.is_results());
         assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+    }
+
+    #[test]
+    fn folder_sizes_fill_in_and_resort() {
+        let t = fixture("dirsize");
+        fs::create_dir_all(t.0.join("zz")).unwrap();
+        let mut p = Pane::new(|| {});
+        p.set_sort(SortSpec {
+            key: SortKey::Size,
+            ascending: false,
+        });
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let dirs = |p: &Pane| names(p).into_iter().take(2).collect::<Vec<_>>();
+        let zz = t.0.join("zz");
+        assert!(p.set_dir_sizes(|d| Some(if d == zz { 500 } else { 1 })));
+        p.update_view();
+        assert_eq!(dirs(&p), ["zz", "dir"]);
+        assert!(!p.set_dir_sizes(|d| Some(if d == zz { 500 } else { 1 })));
+        p.forget_dir_sizes(|d| d == zz);
+        assert_eq!(
+            (0..p.len())
+                .map(|i| p.entry(i))
+                .find(|e| e.path == zz)
+                .unwrap()
+                .size,
+            None
+        );
     }
 
     #[test]

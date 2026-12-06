@@ -1816,6 +1816,13 @@ fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
     toggle(
         ui,
         t,
+        "Folder sizes",
+        "Show the size of folders in the Size column (local drives; worked out in the background)",
+        &mut s.folder_sizes,
+    );
+    toggle(
+        ui,
+        t,
         "Git status",
         "Mark changed, new and ignored files in Git repositories (needs Git installed)",
         &mut s.git_status,

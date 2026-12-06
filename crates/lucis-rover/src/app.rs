@@ -172,6 +172,7 @@ pub struct App {
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
     pub(crate) basket: Vec<PathBuf>,
+    pub(crate) folder_sizes: crate::foldersize::FolderSizes,
     /// Where the sidebar basket was drawn, for drops from other apps.
     pub(crate) basket_rect: Option<egui::Rect>,
     pub(crate) props: Option<crate::props_ui::PropsWindow>,
@@ -305,6 +306,7 @@ impl App {
             checksums: None,
             basket: saved.basket.clone(),
             basket_rect: None,
+            folder_sizes: Default::default(),
             props: None,
             diff_pick: None,
             compare: None,
@@ -771,6 +773,7 @@ impl App {
                 self.git.forget_roots();
                 if let Some(dir) = self.current(s) {
                     self.icons.forget_files(&dir);
+                    self.folder_sizes_refresh(&dir);
                 } else if let Some(p) = self.location(s) {
                     self.refresh_page(&p);
                 } else {
@@ -1770,6 +1773,7 @@ impl eframe::App for App {
         self.watch_devices(&ctx);
         self.pump_queue();
         self.compare_tick();
+        self.folder_sizes_tick(&ctx);
         self.cloud_tick();
         if self.ops.modal_open()
             || self.network.modal_open()

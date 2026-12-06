@@ -81,7 +81,7 @@ fn size_group(e: &Entry) -> Group {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
     const GB: u64 = 1024 * MB;
-    let Some(size) = e.size else {
+    let Some(size) = e.size.filter(|_| !e.is_dir) else {
         return Group::new(0, "Folders");
     };
     let (rank, label) = match size {

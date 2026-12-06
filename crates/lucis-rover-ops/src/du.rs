@@ -198,6 +198,33 @@ fn scan_dir(dir: &Path, name: String, modified: Option<SystemTime>, p: &Progress
     }
 }
 
+/// Total bytes of the files below `dir`, for the Size column. Links and junctions aren't followed
+/// and unreadable folders count as empty. `None` once `stop()` returns true.
+pub fn folder_size(dir: &Path, stop: &(dyn Fn() -> bool + Sync)) -> Option<u64> {
+    if stop() {
+        return None;
+    }
+    let mut bytes = 0u64;
+    let mut dirs = Vec::new();
+    if let Ok(rd) = crate::osfs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let (Ok(ft), Ok(meta)) = (entry.file_type(), entry.metadata()) else {
+                continue;
+            };
+            if ft.is_dir() {
+                dirs.push(entry.path());
+            } else if ft.is_file() {
+                bytes += meta.len();
+            }
+        }
+    }
+    let below: Option<u64> = dirs
+        .into_par_iter()
+        .map(|d| folder_size(&d, stop))
+        .try_reduce(|| 0, |a, b| Some(a + b));
+    Some(bytes + below?)
+}
+
 /// A rectangle in a treemap: `x, y, w, h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -340,6 +367,8 @@ mod tests {
             tree.full_path(&root, &[0, 0]),
             Some(root.join("big").join("a.bin"))
         );
+        assert_eq!(folder_size(&root, &|| false), Some(5000 + many_total));
+        assert_eq!(folder_size(&root, &|| true), None);
 
         tree.remove(&[0, 0]).unwrap();
         assert_eq!(tree.size, many_total);

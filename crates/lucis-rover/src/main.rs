@@ -24,6 +24,7 @@ mod dragdrop;
 mod dups_ui;
 mod everything;
 mod filelist;
+mod foldersize;
 mod fonts;
 mod git;
 mod highlight;

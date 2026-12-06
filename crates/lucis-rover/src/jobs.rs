@@ -715,6 +715,7 @@ impl App {
     }
 
     fn finish_job(&mut self, mut job: Job, report: Report) {
+        self.folder_sizes_changed(&report.undo);
         // Tags follow moved and renamed items (and come back when a move is undone).
         if !self.tags.is_empty() {
             for step in report.undo.iter().rev() {

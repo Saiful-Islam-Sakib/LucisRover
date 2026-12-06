@@ -14,6 +14,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 11 · Folder sizes in the Size column (done)
+
+- Details view shows each folder's total size (local drives only — network, FTP and virtual pages are skipped), worked out on a background thread with rayon (`du::folder_size`: links and junctions not followed). "…" shows while a folder is being sized; the hover tip already said "Calculating size…".
+- Sizes go into `Entry.size`, so **sort by size**, the selection total in the status bar ("4 selected, 4.0 MB") and the details panel include folders. Group by size still keeps folders in "Folders".
+- `foldersize.rs`: LIFO queue (the listing's top folders first), only visible folders of the shown tab(s) are sized, work on folders that left the screen stops, cache (max 100k) with a 10-minute freshness (re-sized when shown again; old value stays meanwhile).
+- Invalidation: finished operations drop every ancestor of each path they touched (`touched_ancestors` over the job's undo steps); F5 drops everything below and above the folder. Panes blank those sizes (`Pane::forget_dir_sizes`) until re-worked out.
+- Settings › (file list) **Folder sizes** toggle (`settings.folder_sizes`, default on). Core: `Pane::set_dir_sizes` (re-sorts when sorting/grouping by size) + test; ops: `du::folder_size` (test added to the du scan test); app test `touched_folders_include_every_ancestor`. Verified by screenshots (test folder, and `C:\` filling in top-down without blocking the UI).
+
 ### 6 · Staging basket (done)
 
 - **BASKET** section at the top of the sidebar, shown only when it has items (or while files are being dragged, so they can be dropped into an empty basket). Kept between runs (`session.json` → `basket`).
