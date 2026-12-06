@@ -76,6 +76,7 @@ pub enum Cmd {
     SelectAll,
     Properties,
     FolderProperties,
+    WindowsProperties,
     ShellMenu,
     FolderShellMenu,
     GoNetwork,
@@ -382,6 +383,12 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(
         Cmd::FolderProperties,
         "Properties of this folder",
+        &[],
+        false,
+    ),
+    c(
+        Cmd::WindowsProperties,
+        "Windows Properties (Explorer's dialog)",
         &[],
         false,
     ),

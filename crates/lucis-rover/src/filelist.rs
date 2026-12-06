@@ -435,6 +435,7 @@ fn item_menu(
             ("Copy name", Cmd::CopyName),
             ("Delete permanently", Cmd::DeletePermanently),
             ("Show in Windows Explorer", Cmd::Reveal),
+            ("Windows Properties", Cmd::WindowsProperties),
         ] {
             if item(ui, label, Some(cmd)) {
                 *menu = Some(Some(cmd));

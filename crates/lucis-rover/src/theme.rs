@@ -778,7 +778,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("refresh") || starts("rescan") || starts("retry") || starts("try again") => {
             glyph::REFRESH
         }
-        _ if starts("properties") => glyph::PROPERTIES,
+        _ if starts("properties") || starts("windows properties") => glyph::PROPERTIES,
         _ if starts("show more") => '\u{E8A7}',
         _ if l == "more" => glyph::MORE,
         _ if l == "view" => glyph::VIEW,

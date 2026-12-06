@@ -14,6 +14,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 3 · Our own Properties window (done)
+
+- **Alt+Enter / Properties** now opens our window (`props_ui.rs`, data in `props.rs`, gathered on a worker thread; Esc closes). **Windows Properties…** in the window, in right-click → More, and in the palette ("Windows Properties (Explorer's dialog)", `Cmd::WindowsProperties`) still opens Explorer's dialog for sharing, security tabs, previous versions and shell-extension tabs.
+- Shows: name, type, location (Copy path), size with exact bytes, **size on disk** (files: `FileStandardInfo.AllocationSize`; folders and multiple items: walked in the background with live totals, compressed/sparse files asked via `GetCompressedFileSizeW`, others rounded to clusters, online-only cloud files count 0) and "saves X", contents count and unreadable items, created/modified/accessed.
+- Attributes: Read-only and Hidden toggles (apply immediately, panes refresh), plus chips for Archive, System, Compressed, Encrypted, Sparse, Offline, Not indexed, Integrity, Always keep on this device, Online-only (with explanations on hover).
+- Links: reparse kind (symbolic link, junction, cloud placeholder, dedup, WOF/CompactOS, app execution alias, Unix socket, WSL special file, or the raw tag), target with **Go there** and "missing" when broken, **hard-link count**, file ID + volume serial.
+- **Alternate data streams** with sizes; `Zone.Identifier` is explained and has **Unblock**.
+- Owner (`GetNamedSecurityInfoW` + `LookupAccountSidW`) and the programs that have the file open (Restart Manager).
+- Test: `props::tests::reads_links_streams_and_sizes` (hard-link count, ADS listing and unblock, read-only toggle, folder totals). Verified by screenshots for a file (hard link, ADS) and a folder with 11k files.
 ### 7 · Create symbolic links, hard links and junctions (done)
 
 - New steps in `lucis-rover-ops/src/step.rs`: `Step::MakeLink { target, link, kind: LinkKind }` and `Step::Unlink(path)`. Undoing a symbolic link or junction is `Unlink` (removes only the link, refuses real files/folders); undoing `Unlink` recreates the same link (so redo will work too). Undoing a **hard link** recycles that name instead, since it may be the last name by then. An existing name is never overwritten.

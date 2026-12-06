@@ -170,6 +170,7 @@ pub struct App {
     pub(crate) disk_usage: Option<crate::diskusage_ui::DiskUsage>,
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
+    pub(crate) props: Option<crate::props_ui::PropsWindow>,
     /// First file picked for "Compare files", waiting for the second.
     pub(crate) diff_pick: Option<PathBuf>,
     pub(crate) star_rect: Rect,
@@ -297,6 +298,7 @@ impl App {
             dups: None,
             disk_usage: None,
             file_diff: None,
+            props: None,
             diff_pick: None,
             compare: None,
             star_rect: Rect::NOTHING,
@@ -946,24 +948,33 @@ impl App {
             Cmd::CopyToOther => self.send_to_other_side(s, lucis_rover_ops::plan::Kind::Copy),
             Cmd::MoveToOther => self.send_to_other_side(s, lucis_rover_ops::plan::Kind::Move),
             Cmd::RescanDrives => self.rescan_devices(),
-            Cmd::Properties | Cmd::FolderProperties | Cmd::ShellMenu | Cmd::FolderShellMenu => {
-                let items = matches!(cmd, Cmd::Properties | Cmd::ShellMenu);
+            Cmd::Properties => {
+                let mut paths = self.selected_paths(s);
+                if paths.is_empty() {
+                    paths.extend(self.current(s));
+                }
+                self.open_properties(paths);
+            }
+            Cmd::FolderProperties => {
+                let paths = self.current(s).into_iter().collect();
+                self.open_properties(paths);
+            }
+            Cmd::WindowsProperties | Cmd::ShellMenu | Cmd::FolderShellMenu => {
+                let items = matches!(cmd, Cmd::WindowsProperties | Cmd::ShellMenu);
                 if let Some(target) = self.shell_target(s, items) {
                     use crate::shellmenu::Request;
-                    self.shell
-                        .send(if matches!(cmd, Cmd::Properties | Cmd::FolderProperties) {
-                            Request::Verb {
-                                target,
-                                verb: "properties",
-                            }
-                        } else {
-                            Request::Menu {
-                                target,
-                                extended: self.ctx.input(|i| i.modifiers.shift)
-                                    && !self.by_keyboard,
-                                at: self.by_keyboard.then(|| self.menu_anchor(s, items)),
-                            }
-                        });
+                    self.shell.send(if cmd == Cmd::WindowsProperties {
+                        Request::Verb {
+                            target,
+                            verb: "properties",
+                        }
+                    } else {
+                        Request::Menu {
+                            target,
+                            extended: self.ctx.input(|i| i.modifiers.shift) && !self.by_keyboard,
+                            at: self.by_keyboard.then(|| self.menu_anchor(s, items)),
+                        }
+                    });
                 }
             }
         }
@@ -1754,6 +1765,7 @@ impl eframe::App for App {
             || self.batch.is_some()
             || self.dups.is_some()
             || self.file_diff.is_some()
+            || self.props.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
             || self.ws_dialog.is_some()
@@ -1788,6 +1800,7 @@ impl eframe::App for App {
         self.disk_usage_window(&ctx);
         self.compare_window(&ctx);
         self.file_diff_window(&ctx);
+        self.props_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);
         self.preview_window(&ctx);

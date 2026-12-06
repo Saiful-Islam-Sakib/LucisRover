@@ -37,6 +37,8 @@ mod palette;
 mod plugins_ui;
 mod preview;
 mod preview_ui;
+mod props;
+mod props_ui;
 mod rename_ui;
 mod search;
 mod search_ui;
