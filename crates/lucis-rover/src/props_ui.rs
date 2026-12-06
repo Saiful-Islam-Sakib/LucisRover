@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use crate::{
     app::App,
     props::{self, FLAGS, Gather, HIDDEN, READONLY},
-    side::format_time,
     theme::{Theme, glyph},
+    ui::formatting::format_time,
     ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 

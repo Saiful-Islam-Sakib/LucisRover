@@ -1,5 +1,6 @@
 //! Application state and coordination: sides (panes) holding tabs, session persistence,
-//! keyboard dispatch and commands. Rendering lives in `side.rs`, `sidebar.rs` and `palette.rs`.
+//! keyboard dispatch and commands. Rendering lives in `views\pane_view.rs`, `sidebar.rs` and
+//! `palette.rs`.
 
 use std::{
     path::{Path, PathBuf},
@@ -197,7 +198,7 @@ pub struct App {
     pub(crate) network: crate::network_ui::NetworkState,
     pub(crate) cloud: crate::cloud_ui::CloudState,
     pub(crate) plugins: crate::plugins_ui::PluginState,
-    pub(crate) components: crate::components::Components,
+    pub(crate) components: crate::tools::Components,
     pub(crate) updater: crate::update::Updater,
     /// Start the current version again once this window has closed (after an update).
     pub(crate) restart_on_exit: bool,
@@ -340,7 +341,7 @@ impl App {
             plugins: Default::default(),
             components: {
                 let ctx = ctx.clone();
-                crate::components::Components::new(move || ctx.request_repaint())
+                crate::tools::Components::new(move || ctx.request_repaint())
             },
             updater: {
                 let ctx = ctx.clone();
@@ -395,7 +396,7 @@ impl App {
         if !restore_errors.is_empty() {
             app.notify(restore_errors.join("\n"));
         }
-        if !app.settings.long_paths_offered && !crate::components::long_paths_enabled() {
+        if !app.settings.long_paths_offered && !crate::tools::long_paths_enabled() {
             app.settings.long_paths_offered = true;
             app.notify(
                 "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.",

@@ -16,7 +16,7 @@ use lucis_rover_ops::{
 use crate::{
     app::App,
     jobs::{Phase, Rename, TOAST_TIME, What, items},
-    side::format_time,
+    ui::formatting::format_time,
 };
 
 const MAX_LISTED: usize = 6;

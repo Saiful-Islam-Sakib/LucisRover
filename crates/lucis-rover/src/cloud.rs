@@ -601,7 +601,7 @@ pub fn find_rclone() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUCIS_ROVER_RCLONE") {
         return Some(PathBuf::from(p)).filter(|p| p.is_file());
     }
-    if let Some(p) = crate::components::bundled("rclone.exe") {
+    if let Some(p) = crate::tools::bundled("rclone.exe") {
         return Some(p);
     }
     let mut cands: Vec<PathBuf> = std::env::var_os("PATH")

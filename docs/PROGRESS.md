@@ -16,7 +16,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   preserved. Compared Cargo's resolved dependency/feature graph before and after: identical;
   the lockfile is unchanged. Formatting, strict workspace Clippy and all 219 runnable tests pass
   (the same five opt-in app tests remain ignored).
-- Next: naming cleanup and feature/module boundaries. System and regression checks run again after
+- Next: Phase 2 feature/module boundaries. System and regression checks run again after
   the remaining phases; hardware/admin paths are not claimed tested without exercising them.
 - R1.2 complete: one Windows string module now serves the app's plain strings and extended
   Win32 paths without conflating their semantics; hidden-console flags and the existing tool
@@ -52,6 +52,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   records the limited live Home-folder metadata and accessed-time exclusions.
   An existing checksum-window auto-size placement race reproduced with the same unchanged
   binary: repeat captures match each of the two placements exactly. It is not a widget regression.
+- R1.5 naming cleanup complete: external-tool management is `tools`, and pane rendering is
+  `views/pane_view`. The shared absolute timestamp formatter moved to `ui/formatting`, so
+  Properties, operations and previews no longer depend on the pane renderer.
+  Phase 1's final gate passes formatting, strict locked/offline workspace Clippy and all
+  228 runnable workspace regressions; five opt-in app tests remain ignored.
+  Module/type visibility and existing Settings labels are unchanged.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

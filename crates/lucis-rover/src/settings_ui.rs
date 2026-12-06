@@ -476,8 +476,8 @@ fn plugins_page(
     action
 }
 
-fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components) {
-    use crate::components::Comp;
+fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::tools::Components) {
+    use crate::tools::Comp;
     comps.detect(false);
     let (info, available, busy, message, detected, checked) = {
         let s = comps.state.lock().unwrap();
@@ -611,7 +611,7 @@ fn components_page(ui: &mut Ui, t: &Theme, comps: &crate::components::Components
     }
     section(ui, "WINDOWS SETTINGS", t);
     if shown(ui, t, "long paths 260 characters MAX_PATH LongPathsEnabled") {
-        let on = crate::components::long_paths_enabled();
+        let on = crate::tools::long_paths_enabled();
         let desc = if on {
             "On: paths longer than 260 characters work here and in other programs."
         } else {

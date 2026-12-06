@@ -1,8 +1,6 @@
 //! Rendering of one side (pane) in the approved design: command strip, folder title, the file
 //! list (see `filelist.rs`), optional details pane, and the status bar.
 
-use std::time::SystemTime;
-
 use eframe::egui::{
     self, Align, Button, FontId, Layout, Popup, PopupCloseBehavior, Pos2, Rect, RichText, Sense,
     Stroke, Ui, UiBuilder, Vec2,
@@ -784,11 +782,4 @@ impl App {
             Some(c) => self.run(c),
         }
     }
-}
-
-/// Absolute date and time, for dialogs that compare files precisely.
-pub(crate) fn format_time(t: SystemTime) -> String {
-    chrono::DateTime::<chrono::Local>::from(t)
-        .format("%Y-%m-%d %H:%M")
-        .to_string()
 }

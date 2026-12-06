@@ -119,7 +119,7 @@ impl App {
                     });
                     if let Some(modified) = data.modified {
                         ui.label(
-                            RichText::new(format!("Modified: {}", crate::side::format_time(modified)))
+                            RichText::new(format!("Modified: {}", crate::ui::formatting::format_time(modified)))
                                 .small()
                                 .weak(),
                         );

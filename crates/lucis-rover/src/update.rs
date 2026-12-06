@@ -394,7 +394,7 @@ fn curl(url: &str, out: Option<&Path>, secs: u64) -> Result<String, String> {
         c.arg("-o").arg(o);
     }
     c.arg(url);
-    crate::components::output(&mut c, secs)
+    crate::tools::output(&mut c, secs)
 }
 
 // ---- verification and install ---------------------------------------------------------
