@@ -388,6 +388,15 @@ impl App {
             let resp = resp.inner;
             if std::mem::take(&mut self.sides[s].focus_address) {
                 resp.request_focus();
+                // Like Explorer: the whole path is selected, so typing replaces it.
+                if let Some(mut st) = TextEdit::load_state(ui.ctx(), resp.id) {
+                    let n = text.chars().count();
+                    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(n),
+                    )));
+                    st.store(ui.ctx(), resp.id);
+                }
             }
             if resp.lost_focus() {
                 let text = self.sides[s].address.take().unwrap_or_default();
