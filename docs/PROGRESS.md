@@ -22,7 +22,8 @@ User asked for all of these, one commit each, then a fresh audit. Order: 9 long 
   - Ctrl+L / Alt+D opens the address box without selecting the path (Explorer selects it).
   - F3 is bound to both the search box and Toggle dual pane.
   - Older notes: checkbox-column gap in checkbox mode; the native shell menu on cross-folder
-    search results only gets the first folder's items; Network-neighbourhood browsing.
+    search results only gets the first folder's items (`shellmenu.rs` binds to one parent).
+  - F3 never toggles dual pane: Filter is listed first in `COMMANDS` and consumes it.
 - Untested here (no hardware, admin rights or WSL distro): elevated SMART, disk management
   on a real spare disk, WSL Linux mounts and chmod/chown, UAC ISO/VHD and eject, elevated
   fast MFT index, symlink creation without Developer Mode, Windows Search index path.
