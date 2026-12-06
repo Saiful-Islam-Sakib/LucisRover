@@ -14,6 +14,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 22 · Recycle Bin for long and special paths (done)
+
+- `SHFileOperationW` can't recycle paths of 260+ characters or names like `CON`/`dot.`. `WinPlatform::trash` now splits the batch: those paths (anything `os_path` would prefix) go through `recycle_directly`, the rest through the shell as before.
+- `recycle_directly` does what the shell does: finds the user's SID (`GetTokenInformation(TokenUser)` + `ConvertSidToStringSidW`), writes a version-2 `$I` record (`info_file_bytes`: header, size — folder sizes summed — FILETIME, path) into `<volume>\$Recycle.Bin\<SID>`, then renames the item to the matching `$R` name (random 6-character id, original extension). If the rename fails the `$I` is removed. If the bin folder doesn't exist yet it refuses with a message (we don't create it with guessed permissions).
+- Restore and `$I` reading go through `osfs`, so these items come back too. Explorer lists them; it may not be able to restore them itself.
+- Tests: `info_files_round_trip`; `recycles_and_restores_long_and_special_paths` (real Recycle Bin, `#[ignore]` like the existing trash test; passes with `--include-ignored`).
 ### 9 · Long paths and special names (done)
 
 - `lucis_rover_core::path::os_path` adds `\\?\` (or `\\?\UNC\`) when a path is 248+ characters **or** has a component Win32 would mangle: device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1-9`, `LPT1-9`, including superscript digits, with or without an extension) and names ending in a dot or space (`is_special_name`). Std only does the long-path half by itself.

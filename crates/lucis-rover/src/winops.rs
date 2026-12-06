@@ -1,6 +1,6 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
-use lucis_rover_ops::{names::same_path, platform::Platform, step::Ticket};
+use lucis_rover_ops::{names::same_path, osfs, platform::Platform, step::Ticket};
 use std::{
     ffi::{OsString, c_void},
     fs, io,
@@ -169,6 +169,22 @@ impl Platform for WinPlatform {
         let since = SystemTime::now() - Duration::from_secs(2);
         // The Recycle Bin records long names, so 8.3 forms (C:\Users\SAIFUL~1) wouldn't match.
         let paths: Vec<PathBuf> = paths.iter().map(|p| long_path(p)).collect();
+        // The shell can't recycle paths it can't name (260+ characters, `CON`, a trailing dot);
+        // those go into the Recycle Bin folder directly.
+        let (own, shell): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
+            matches!(
+                lucis_rover_core::path::os_path(p),
+                std::borrow::Cow::Owned(_)
+            )
+        });
+        let mut tickets = Vec::new();
+        for p in &own {
+            tickets.push(recycle_directly(p)?);
+        }
+        if shell.is_empty() {
+            return Ok(tickets);
+        }
+        let paths = shell;
         let mut from: Vec<u16> = Vec::new();
         for p in &paths {
             from.extend(p.as_os_str().encode_wide());
@@ -198,7 +214,10 @@ impl Platform for WinPlatform {
         if op.fAnyOperationsAborted.as_bool() {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
-        Ok(find_tickets(&paths, since))
+        Ok(tickets
+            .into_iter()
+            .chain(find_tickets(&paths, since))
+            .collect())
     }
 
     fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
@@ -218,8 +237,8 @@ impl Platform for WinPlatform {
             .and_then(|n| n.strip_prefix("$I"))
             .ok_or_else(|| io::Error::other("unexpected Recycle Bin entry"))?;
         let data = ticket.handle.with_file_name(format!("$R{name}"));
-        fs::rename(&data, dst)?;
-        let _ = fs::remove_file(&ticket.handle);
+        osfs::rename(&data, dst)?;
+        let _ = osfs::remove_file(&ticket.handle);
         Ok(())
     }
 
@@ -357,9 +376,134 @@ fn find_tickets(paths: &[PathBuf], since: SystemTime) -> Vec<Ticket> {
         .collect()
 }
 
+/// Moves `path` into this user's `$Recycle.Bin` folder the way the shell does: a `$R…` data item
+/// plus a `$I…` record of where it came from. Used for paths the shell can't handle; Explorer
+/// lists these, though it may not be able to restore them (we can).
+fn recycle_directly(path: &Path) -> io::Result<Ticket> {
+    let root = volume_root(path).ok_or_else(|| io::Error::other("no volume for this path"))?;
+    let sid = user_sid().ok_or_else(|| io::Error::other("couldn't read the user's SID"))?;
+    let bin = root.join("$Recycle.Bin").join(sid);
+    if !osfs::exists(&bin) {
+        return Err(io::Error::other(
+            "this drive's Recycle Bin hasn't been set up yet; delete permanently instead",
+        ));
+    }
+    let md = osfs::symlink_metadata(path)?;
+    let ext = if md.is_dir() {
+        String::new()
+    } else {
+        path.extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default()
+    };
+    let size = if md.is_dir() {
+        tree_size(path)
+    } else {
+        md.len()
+    };
+    let (info, data) = loop {
+        let id = random_id();
+        let info = bin.join(format!("$I{id}{ext}"));
+        let data = bin.join(format!("$R{id}{ext}"));
+        if !osfs::exists(&info) && !osfs::exists(&data) {
+            break (info, data);
+        }
+    };
+    osfs::write(&info, info_file_bytes(path, size, SystemTime::now()))?;
+    if let Err(e) = osfs::rename(path, &data) {
+        let _ = osfs::remove_file(&info);
+        return Err(e);
+    }
+    Ok(Ticket {
+        original: path.to_path_buf(),
+        handle: info,
+    })
+}
+
+/// A version 2 `$I` record: header, size, deletion time, then the original path.
+fn info_file_bytes(original: &Path, size: u64, when: SystemTime) -> Vec<u8> {
+    // FILETIME: 100 ns ticks since 1601-01-01.
+    const EPOCH_GAP: u64 = 11_644_473_600;
+    let since = when
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let filetime =
+        (since.as_secs() + EPOCH_GAP) * 10_000_000 + u64::from(since.subsec_nanos() / 100);
+    let name: Vec<u16> = original.as_os_str().encode_wide().chain([0]).collect();
+    let mut out = Vec::with_capacity(28 + name.len() * 2);
+    out.extend(2i64.to_le_bytes());
+    out.extend(size.to_le_bytes());
+    out.extend(filetime.to_le_bytes());
+    out.extend((name.len() as u32).to_le_bytes());
+    for c in name {
+        out.extend(c.to_le_bytes());
+    }
+    out
+}
+
+fn random_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let mut n = RandomState::new().hash_one(SystemTime::now());
+    (0..6)
+        .map(|_| {
+            let d = (n % 36) as u8;
+            n /= 36;
+            (if d < 10 { b'0' + d } else { b'A' + d - 10 }) as char
+        })
+        .collect()
+}
+
+fn tree_size(dir: &Path) -> u64 {
+    let Ok(items) = osfs::read_dir(dir) else {
+        return 0;
+    };
+    items
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => tree_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// The current user's SID as text ("S-1-5-21-…"), the name of their Recycle Bin folder.
+fn user_sid() -> Option<String> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HLOCAL, LocalFree},
+        Security::{
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        let mut len = 0;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buf.as_mut_ptr().cast()),
+            len,
+            &mut len,
+        );
+        let _ = CloseHandle(token);
+        ok.ok()?;
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+        let sid = text.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+        sid
+    }
+}
+
 /// Parses a Recycle Bin `$I` file: (original path, deletion FILETIME).
 fn read_info_file(path: &Path) -> Option<(PathBuf, i64)> {
-    let data = fs::read(path).ok()?;
+    let data = osfs::read(path).ok()?;
     let le64 = |i: usize| Some(i64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?));
     let version = le64(0)?;
     let deleted = le64(16)?;
@@ -614,5 +758,38 @@ mod tests {
         p.restore(&tickets[0], &file).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn info_files_round_trip() {
+        let original = Path::new(r"C:\some\deep\folder\name.txt");
+        let bytes = info_file_bytes(original, 42, SystemTime::UNIX_EPOCH);
+        let path = std::env::temp_dir().join(format!("mp-info-rt-{}", std::process::id()));
+        fs::write(&path, bytes).unwrap();
+        let (p, when) = read_info_file(&path).unwrap();
+        assert_eq!(p, original);
+        assert_eq!(when, 116_444_736_000_000_000);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn recycles_and_restores_long_and_special_paths() {
+        let p = WinPlatform;
+        let dir = std::env::temp_dir().join(format!("mp-trash-long-{}", std::process::id()));
+        let deep = dir.join("d".repeat(120)).join("e".repeat(120));
+        osfs::create_dir_all(&deep).unwrap();
+        let long = deep.join("long file.txt");
+        let special = dir.join("CON");
+        osfs::write(&long, "long").unwrap();
+        osfs::write(&special, "special").unwrap();
+        let tickets = p.trash(&[long.clone(), special.clone()]).unwrap();
+        assert_eq!(tickets.len(), 2);
+        assert!(!osfs::exists(&long) && !osfs::exists(&special));
+        for t in &tickets {
+            p.restore(t, &t.original).unwrap();
+        }
+        assert_eq!(osfs::read(&long).unwrap(), b"long");
+        assert_eq!(osfs::read(&special).unwrap(), b"special");
+        let _ = fs::remove_dir_all(lucis_rover_core::path::os_path(&dir));
     }
 }
