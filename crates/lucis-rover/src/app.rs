@@ -49,6 +49,12 @@ pub(crate) enum Msg {
     Storage(Box<lucis_rover_storage::Snapshot>),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
+    /// Disk number, the report, and whether it came from the elevated helper.
+    DriveHealth(
+        u32,
+        Result<lucis_rover_storage::smart::SmartReport, String>,
+        bool,
+    ),
     WslDistros(Result<Vec<String>, String>),
     LinuxMounted(
         lucis_rover_storage::Disk,
@@ -220,6 +226,7 @@ pub struct App {
     save_error_shown: bool,
     pub(crate) ops: crate::jobs::Ops,
     pub(crate) storage: crate::storage_ui::Storage,
+    pub(crate) drive_health: Option<crate::health_ui::HealthView>,
     pub(crate) search: crate::search_ui::SearchState,
     pub(crate) index: crate::index_svc::IndexService,
     pub(crate) content: crate::content_svc::ContentService,
@@ -358,6 +365,7 @@ impl App {
             save_error_shown: false,
             ops: crate::jobs::Ops::load(),
             storage: crate::storage_ui::Storage::default(),
+            drive_health: None,
             search: crate::search_ui::SearchState::default(),
             index: Default::default(),
             content: Default::default(),
@@ -1095,6 +1103,9 @@ impl App {
                     }
                     Err(error) => self.notify(error),
                 },
+                Msg::DriveHealth(disk, result, admin) => {
+                    self.drive_health_loaded(disk, result, admin)
+                }
                 Msg::WslDistros(result) => self.wsl_distros_loaded(result),
                 Msg::LinuxMounted(disk, partition, distro, result) => {
                     self.linux_mounted(disk, partition, distro, result)
@@ -1843,6 +1854,7 @@ impl eframe::App for App {
         self.bookmark_popup(&ctx);
         self.settings_window(&ctx);
         self.storage_window(&ctx);
+        self.drive_health_window(&ctx);
         self.network_dialogs(&ctx);
         self.cloud_dialogs(&ctx);
         self.plugin_dialogs(&ctx);

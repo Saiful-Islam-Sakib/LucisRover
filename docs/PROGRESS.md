@@ -14,6 +14,23 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 13 · SMART / drive health details (done)
+- `lucis-rover-storage/src/smart.rs`: `SmartReport` (temperature + limits, life used, spare,
+  power-on hours, power cycles, unsafe shutdowns, data read/written, media/error-log counts,
+  read/write errors, start-stop and load-unload cycles, time over temperature limits),
+  `from_nvme_log` (NVMe log page 2), `ReliabilityCounters` → report, `merge`, `verdict`
+  (critical-warning bits explained) and `rows` with Normal/Warning/Bad levels.
+- `winstorage.rs`: `drive_health(disk)` without admin: NVMe health log through
+  `IOCTL_STORAGE_QUERY_PROPERTY` / `StorageDeviceProtocolSpecificProperty` (output buffer must be
+  ≥ the request, else error 87) plus `StorageDeviceTemperatureProperty` (temperature and
+  warning/critical limits; works for many SATA/USB drives too).
+- Helper protocol v3: read-only `ReadDriveHealth { disk_number }` runs
+  `Get-StorageReliabilityCounter` (hidden PowerShell) and returns a JSON `SmartReport`.
+- `health_ui.rs`: "Drive health" window from the "Health…" button on each disk card in Storage:
+  verdict, coloured table, "Read more (administrator)…" (UAC, merges Windows' counters), Refresh.
+- Verified live on this PC's NVMe drive (no admin). The admin path is untested here (no UAC
+  approval available in this session); its JSON parsing is unit-tested.
+
 ### 12 · Write 7z and tar archives (done)
 - `zipjob.rs`: `compress` takes a `Pack` (format, level, 7z password). Formats: ZIP, 7z (LZMA2,
   optional AES-256 with encrypted file names), tar, tar.gz, tar.xz, tar.bz2 (`PackFormat`).

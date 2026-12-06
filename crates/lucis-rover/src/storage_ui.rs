@@ -57,6 +57,8 @@ enum Action {
     Eject(char),
     Rescan,
     Select(u32, usize),
+    /// Open the drive-health window: disk number and title.
+    Health(u32, String),
     AddMountPoint(String),
     RemoveMountPoint(String),
     /// The last field: read-write.
@@ -633,6 +635,7 @@ impl App {
                 Action::Eject(l) => self.eject_drive(l),
                 Action::Rescan => self.rescan_devices(),
                 Action::Select(d, i) => self.storage.selected = Some((d, i)),
+                Action::Health(d, title) => self.open_drive_health(d, title),
                 Action::AddMountPoint(volume) => {
                     let letter = self
                         .storage
@@ -861,6 +864,14 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
             let (h, c) = health_text(disk.health);
             if !h.is_empty() {
                 ui.label(RichText::new(h).color(c));
+            }
+            if disk.bus != BusKind::FileBacked
+                && ui
+                    .small_button("Health…")
+                    .on_hover_text("Temperature, wear, power-on time and error counters (SMART)")
+                    .clicked()
+            {
+                actions.push(Action::Health(disk.number, disk.title()));
             }
             if ejectable_disk(disk)
                 && let Some(l) = disk

@@ -40,8 +40,9 @@ use windows::{
                 IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
                 PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT, PARTITION_STYLE_MBR,
                 PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-                STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
-                VOLUME_DISK_EXTENTS,
+                STORAGE_PROPERTY_QUERY, STORAGE_TEMPERATURE_DATA_DESCRIPTOR, StorageDeviceProperty,
+                StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
+                StorageDeviceTemperatureProperty, VOLUME_DISK_EXTENTS,
             },
             Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
             Threading::{
@@ -765,4 +766,78 @@ pub fn eject(letter: char) -> Result<(), String> {
         msg.push_str(" Close files and windows that use the drive, then try again.");
     }
     Err(msg)
+}
+
+/// Drive health readable without admin rights: the NVMe health log, plus the temperature and its
+/// limits from the storage stack (most SATA and USB drives report at least that).
+pub fn drive_health(disk: u32) -> lucis_rover_storage::smart::SmartReport {
+    use lucis_rover_storage::smart::SmartReport;
+    let mut report = nvme_health_log(disk)
+        .and_then(|log| SmartReport::from_nvme_log(&log))
+        .unwrap_or_default();
+    if let Some(h) = open_device(&format!(r"\\.\PhysicalDrive{disk}"))
+        && let Some(out) = ioctl(
+            &h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&property_query(StorageDeviceTemperatureProperty)),
+        )
+        && let Some(d) = read::<STORAGE_TEMPERATURE_DATA_DESCRIPTOR>(&out, 0)
+    {
+        let sane = |t: i16| (t > 0 && t < 200).then_some(i32::from(t));
+        if d.InfoCount > 0 {
+            report.temperature_c = report
+                .temperature_c
+                .or_else(|| sane(d.TemperatureInfo[0].Temperature));
+        }
+        report.temperature_warning_c = sane(d.WarningTemperature);
+        report.temperature_critical_c = sane(d.CriticalTemperature);
+    }
+    report
+}
+
+/// The NVMe SMART / health log (log page 2), read through the storage stack without admin rights.
+fn nvme_health_log(disk: u32) -> Option<Vec<u8>> {
+    const PROTOCOL_TYPE_NVME: u32 = 3;
+    const NVME_DATA_TYPE_LOG_PAGE: u32 = 2;
+    const HEALTH_LOG: u32 = 2;
+    const DATA_OFFSET: u32 = 40; // size of STORAGE_PROTOCOL_SPECIFIC_DATA
+    const LEN: u32 = 512;
+    let h = open_device(&format!(r"\\.\PhysicalDrive{disk}"))?;
+    // STORAGE_PROPERTY_QUERY whose AdditionalParameters hold STORAGE_PROTOCOL_SPECIFIC_DATA.
+    let mut q = vec![0u8; 8 + DATA_OFFSET as usize + LEN as usize];
+    let fields = [
+        StorageDeviceProtocolSpecificProperty.0 as u32,
+        PropertyStandardQuery.0 as u32,
+        PROTOCOL_TYPE_NVME,
+        NVME_DATA_TYPE_LOG_PAGE,
+        HEALTH_LOG,
+        0,
+        DATA_OFFSET,
+        LEN,
+    ];
+    for (i, v) in fields.iter().enumerate() {
+        q[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    // The output must be at least as large as the request, or the driver says "invalid parameter".
+    let mut buf = vec![0u64; 1024 / 8];
+    let mut got = 0u32;
+    unsafe {
+        DeviceIoControl(
+            h.0,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(q.as_ptr() as *const c_void),
+            q.len() as u32,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            (buf.len() * 8) as u32,
+            Some(&mut got),
+            None,
+        )
+        .ok()?;
+    }
+    let out = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, got as usize) };
+    // STORAGE_PROTOCOL_DATA_DESCRIPTOR: Version, Size, then the protocol data header again.
+    let offset: u32 = read(out, 8 + 16)?;
+    let len: u32 = read(out, 8 + 20)?;
+    let start = 8 + offset as usize;
+    out.get(start..start + len as usize).map(<[u8]>::to_vec)
 }

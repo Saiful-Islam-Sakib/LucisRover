@@ -5,6 +5,7 @@ pub mod detect;
 pub mod helper;
 pub mod model;
 pub mod parttype;
+pub mod smart;
 
 pub use detect::{FsInfo, FsKind, PROBE_LEN, detect_fs};
 pub use model::*;

@@ -27,6 +27,7 @@ mod filelist;
 mod foldersize;
 mod fonts;
 mod git;
+mod health_ui;
 mod highlight;
 mod icons;
 mod index_svc;

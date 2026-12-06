@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const HELPER_PROTOCOL_VERSION: u32 = 2;
+pub const HELPER_PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelperRequest {
@@ -24,6 +24,11 @@ pub enum HelperAction {
         disk_number: u32,
     },
     DetachLinuxDisk {
+        disk_number: u32,
+    },
+    /// Read-only: Windows' storage reliability counters for one disk. The response message is a
+    /// JSON [crate::smart::SmartReport].
+    ReadDriveHealth {
         disk_number: u32,
     },
 }
@@ -61,6 +66,7 @@ mod tests {
         for action in [
             HelperAction::AttachLinuxDisk { disk_number: 4 },
             HelperAction::DetachLinuxDisk { disk_number: 4 },
+            HelperAction::ReadDriveHealth { disk_number: 1 },
         ] {
             let request = HelperRequest {
                 version: HELPER_PROTOCOL_VERSION,

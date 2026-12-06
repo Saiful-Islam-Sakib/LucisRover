@@ -142,6 +142,12 @@ fn process_request(request: HelperRequest) -> HelperResponse {
             message: format!("Unsupported helper protocol version {}.", request.version),
         };
     }
+    if let HelperAction::ReadDriveHealth { disk_number } = request.action {
+        return match read_drive_health(disk_number) {
+            Ok(message) => HelperResponse { ok: true, message },
+            Err(message) => HelperResponse { ok: false, message },
+        };
+    }
     let success_message = match &request.action {
         HelperAction::AttachLinuxDisk { .. } => "The physical disk is attached to WSL.",
         HelperAction::DetachLinuxDisk { .. } => "The physical disk is detached from WSL.",
@@ -155,6 +161,7 @@ fn process_request(request: HelperRequest) -> HelperResponse {
         HelperAction::RemoveMountPoint { mount_point } => remove_mount_point(&mount_point),
         HelperAction::AttachLinuxDisk { disk_number } => attach_linux_disk(disk_number),
         HelperAction::DetachLinuxDisk { disk_number } => detach_linux_disk(disk_number),
+        HelperAction::ReadDriveHealth { .. } => unreachable!("answered above"),
     };
     match result {
         Ok(()) => HelperResponse {
@@ -163,6 +170,38 @@ fn process_request(request: HelperRequest) -> HelperResponse {
         },
         Err(message) => HelperResponse { ok: false, message },
     }
+}
+
+/// Reads Windows' reliability counters for one disk (needs admin) and returns them as a JSON
+/// `SmartReport`. Read-only.
+fn read_drive_health(disk_number: u32) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = format!(
+        "$d = Get-PhysicalDisk | Where-Object {{ $_.DeviceId -eq '{disk_number}' }}; \
+         if (-not $d) {{ exit 2 }}; \
+         $d | Get-StorageReliabilityCounter | Select-Object Temperature, TemperatureMax, \
+         Wear, PowerOnHours, ReadErrorsTotal, ReadErrorsUncorrected, WriteErrorsTotal, \
+         WriteErrorsUncorrected, StartStopCycleCount, LoadUnloadCycleCount | \
+         ConvertTo-Json -Compress"
+    );
+    let output = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Couldn't start PowerShell to read the drive's health: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Windows couldn't read this drive's health counters. {}",
+            process_message(&output.stderr, &output.stdout)
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let counters: lucis_rover_storage::smart::ReliabilityCounters =
+        serde_json::from_str(text.trim())
+            .map_err(|_| "This drive doesn't report health counters to Windows.".to_owned())?;
+    let report = lucis_rover_storage::smart::SmartReport::from(counters);
+    serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
 fn attach_linux_disk(disk_number: u32) -> Result<(), String> {
