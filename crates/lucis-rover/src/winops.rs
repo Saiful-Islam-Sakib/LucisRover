@@ -48,18 +48,7 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
-/// NUL-terminated UTF-16 path, with the `\\?\` prefix when it's too long for plain Win32 calls or
-/// has a component Win32 would otherwise mangle (`CON`, a trailing dot or space).
-fn wide_path(path: &Path) -> Vec<u16> {
-    let p = lucis_rover_core::path::os_path(path);
-    let mut out: Vec<u16> = p.as_os_str().encode_wide().collect();
-    out.push(0);
-    out
-}
-
-fn from_wide(buf: &[u16]) -> String {
-    String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())])
-}
+use crate::platform::wstr::{from_wide, wide_path};
 
 fn io_error(e: windows::core::Error) -> io::Error {
     let code = e.code().0 as u32;
@@ -605,7 +594,7 @@ fn info_file_bytes(original: &Path, size: u64, when: SystemTime) -> Vec<u8> {
         .unwrap_or_default();
     let filetime =
         (since.as_secs() + EPOCH_GAP) * 10_000_000 + u64::from(since.subsec_nanos() / 100);
-    let name: Vec<u16> = original.as_os_str().encode_wide().chain([0]).collect();
+    let name = crate::platform::wstr::wide(original);
     let mut out = Vec::with_capacity(28 + name.len() * 2);
     out.extend(2i64.to_le_bytes());
     out.extend(size.to_le_bytes());
@@ -949,7 +938,7 @@ mod tests {
         // Its own (hidden) console: ending a console program closes the console it is attached to.
         let mut child = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-Command", &script])
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::platform::process::CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
         let start = std::time::Instant::now();

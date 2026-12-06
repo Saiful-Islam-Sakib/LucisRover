@@ -1,10 +1,7 @@
 //! Dragging items: inside the app onto folders, panes and sidebar places, and out to other apps
 //! (Explorer, the desktop, mail, editors) through OLE once the pointer leaves the window.
 
-use std::{
-    os::windows::ffi::OsStrExt,
-    path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path, PathBuf};
 
 use eframe::egui::{self, Color32, FontId, Id, Rect, Stroke, StrokeKind};
 use lucis_rover_ops::plan::{Kind, display_name};
@@ -309,7 +306,7 @@ pub(crate) fn drag_out(paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
     unsafe {
         let mut pidls = Vec::new();
         for p in paths {
-            let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+            let wide = crate::platform::wstr::wide(p);
             let mut pidl = std::ptr::null_mut();
             SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
                 .map_err(|e| format!("Windows can't find \"{}\": {}", p.display(), e.message()))?;

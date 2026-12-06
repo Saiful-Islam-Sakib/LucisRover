@@ -59,13 +59,7 @@ use windows::{
     core::{BSTR, PCWSTR, PWSTR, w},
 };
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-fn from_wide(b: &[u16]) -> String {
-    String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
-}
+use crate::platform::wstr::{from_wide, wide};
 
 /// Closes the handle on drop.
 struct Handle(HANDLE);
@@ -474,7 +468,7 @@ fn mappings() -> Vec<Mapping> {
             continue;
         }
         let letter = (b'A' + i) as char;
-        let dev = wide(&format!("{letter}:"));
+        let dev = wide(format!("{letter}:"));
         let mut target = [0u16; 1024];
         let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) };
         let target = if n > 0 {
@@ -494,7 +488,7 @@ fn mappings() -> Vec<Mapping> {
             });
             continue;
         }
-        let root = wide(&format!("{letter}:\\"));
+        let root = wide(format!("{letter}:\\"));
         if drive_type(PCWSTR(root.as_ptr())) == DriveType::Network {
             let mut remote = [0u16; 1024];
             let mut len = remote.len() as u32;

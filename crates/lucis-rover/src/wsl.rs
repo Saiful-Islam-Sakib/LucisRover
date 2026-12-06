@@ -9,7 +9,7 @@ use std::{
 use lucis_rover_storage::{Disk, Partition};
 use serde::Deserialize;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::platform::process::CREATE_NO_WINDOW;
 
 #[derive(Debug, Clone, Deserialize)]
 struct BlockDevice {

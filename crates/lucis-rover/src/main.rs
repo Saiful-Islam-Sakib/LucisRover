@@ -43,6 +43,7 @@ mod network_ui;
 mod ops_ui;
 mod pack_ui;
 mod palette;
+mod platform;
 mod plugins_ui;
 mod preview;
 mod preview_ui;

@@ -19,6 +19,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Next: shared Windows string/process primitives, portable-aware directory policy and reusable
   widgets, followed by feature/module boundaries. System and regression checks run again after
   the remaining phases; hardware/admin paths are not claimed tested without exercising them.
+- R1.2 complete: one Windows string module now serves the app's plain strings and extended
+  Win32 paths without conflating their semantics; hidden-console flags and the existing tool
+  capture function live in `platform/process`. Strict Clippy and 102 runnable app tests pass.
+  Main/Settings captures differ only at the elapsed-listing text and blinking search caret
+  (170/238 pixels respectively), not layout. These measured volatile regions must be explicitly
+  excluded from strict pixel gates rather than misreported as zero-difference captures.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

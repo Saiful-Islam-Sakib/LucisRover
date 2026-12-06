@@ -686,8 +686,8 @@ impl App {
 
 /// Runs each process in turn; output is captured unless the action shows a window.
 fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> {
+    use crate::platform::process::CREATE_NO_WINDOW;
     use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut all = String::new();
     for run in runs {
         let mut cmd = run.command();

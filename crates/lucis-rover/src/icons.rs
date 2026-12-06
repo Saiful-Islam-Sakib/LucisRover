@@ -5,7 +5,6 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
 };
@@ -13,7 +12,7 @@ use std::{
 use eframe::egui::{self, ColorImage, TextureHandle, TextureId, TextureOptions};
 use lucis_rover_core::entry::Entry;
 
-use crate::app::Msg;
+use crate::{app::Msg, platform::wstr::wide};
 
 const WORKERS: usize = 2;
 /// Pending requests beyond this are dropped (oldest first); they're asked for again if still visible.
@@ -190,10 +189,6 @@ fn start_workers(tx: std::sync::mpsc::Sender<Msg>, ctx: egui::Context) -> Queue 
             });
     }
     queue
-}
-
-fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
-    s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 pub(crate) mod shell {

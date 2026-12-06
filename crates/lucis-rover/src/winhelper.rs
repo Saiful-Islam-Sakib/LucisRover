@@ -113,8 +113,8 @@ fn launch_elevated(mode: &str) -> Result<File, String> {
     }
     let pipe = Pipe(pipe);
 
-    let helper_w = wide(&helper.to_string_lossy());
-    let params_w = wide(&format!("{mode} {pipe_name}"));
+    let helper_w = wide(helper.to_string_lossy().as_ref());
+    let params_w = wide(format!("{mode} {pipe_name}"));
     let mut launch = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -177,6 +177,4 @@ fn connect_with_timeout(pipe: HANDLE) -> Result<(), String> {
     Ok(())
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
+use crate::platform::wstr::wide;

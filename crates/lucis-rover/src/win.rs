@@ -1,10 +1,7 @@
 //! Thin wrappers over Win32 APIs used by the UI.
 
 use std::{
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        process::CommandExt,
-    },
+    os::windows::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -27,9 +24,7 @@ use windows::{
     core::PCWSTR,
 };
 
-fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
-    s.encode_wide().chain(std::iter::once(0)).collect()
-}
+use crate::platform::wstr::wide;
 
 /// Expands 8.3 short names (`SAIFUL~1`) to long names. Returns the input if it can't.
 pub fn long_path(path: PathBuf) -> PathBuf {

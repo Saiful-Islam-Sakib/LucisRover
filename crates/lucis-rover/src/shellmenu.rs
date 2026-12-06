@@ -6,8 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicIsize, Ordering},
@@ -16,6 +15,7 @@ use std::{
     thread,
 };
 
+use crate::platform::wstr::wide;
 use eframe::egui;
 use windows::{
     Win32::{
@@ -246,10 +246,6 @@ fn reply(r: Reply) {
             h.ctx.request_repaint();
         }
     });
-}
-
-fn wide(p: &Path) -> Vec<u16> {
-    p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
 struct Pidl(*mut ITEMIDLIST);

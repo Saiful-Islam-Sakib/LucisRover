@@ -4,7 +4,7 @@
 
 use lucis_rover_ops::{osfs, platform::Platform, step::LinkKind};
 use std::{
-    os::windows::{ffi::OsStrExt, fs::MetadataExt},
+    os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -31,6 +31,8 @@ use windows::{
     },
     core::{PCWSTR, PWSTR},
 };
+
+use crate::platform::wstr::wide_path as wide;
 
 pub const READONLY: u32 = 0x1;
 pub const HIDDEN: u32 = 0x2;
@@ -172,14 +174,6 @@ impl Gather {
         });
         Self { state, stop }
     }
-}
-
-fn wide(p: &Path) -> Vec<u16> {
-    lucis_rover_core::path::os_path(p)
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect()
 }
 
 /// Everything about one item (not following links).
@@ -369,7 +363,7 @@ fn cluster(path: &Path) -> u64 {
     let Some(root) = crate::winops::volume_root(path) else {
         return 4096;
     };
-    let w: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
+    let w = crate::platform::wstr::wide(&root);
     let (mut spc, mut bps, mut free, mut total) = (0u32, 0u32, 0u32, 0u32);
     let ok = unsafe {
         GetDiskFreeSpaceW(

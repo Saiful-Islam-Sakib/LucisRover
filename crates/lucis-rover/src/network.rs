@@ -2,11 +2,9 @@
 //! the same discovery as Explorer), a computer's shared folders, signing in to protected shares,
 //! and mapping/disconnecting network drives. Everything here blocks; call it from worker threads.
 
-use std::{
-    ffi::OsStr,
-    os::windows::ffi::OsStrExt,
-    path::{Component, Path, PathBuf, Prefix},
-};
+use std::path::{Component, Path, PathBuf, Prefix};
+
+use crate::platform::wstr::wide;
 
 use windows::{
     Win32::{
@@ -39,10 +37,6 @@ const ERROR_ALREADY_ASSIGNED: u32 = 85;
 const ERROR_BAD_NET_NAME: u32 = 67;
 const STYPE_MASK: u32 = 0xFF;
 const STYPE_DISKTREE: u32 = 0;
-
-fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(Some(0)).collect()
-}
 
 fn from_ptr(p: PWSTR) -> String {
     if p.is_null() {
@@ -155,7 +149,7 @@ impl NetError {
 
 /// The folders `server` shares (disk shares only; printers and IPC are skipped).
 pub fn shares(server: &str) -> Result<Vec<Share>, NetError> {
-    let name = wide(&format!(r"\\{server}"));
+    let name = wide(format!(r"\\{server}"));
     let mut out = Vec::new();
     let mut resume = 0u32;
     loop {
@@ -290,7 +284,7 @@ fn connect(
 
 /// Disconnects a mapped drive and forgets it at sign-in. With `force`, open files are closed.
 pub fn disconnect(letter: char, force: bool) -> Result<(), NetError> {
-    let name = wide(&format!("{letter}:"));
+    let name = wide(format!("{letter}:"));
     let r = unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, force) };
     check(r)
 }

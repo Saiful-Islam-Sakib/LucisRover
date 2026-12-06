@@ -23,11 +23,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::platform::process::CREATE_NO_WINDOW;
 use crate::session::Session;
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CRED_TARGET: &str = "LucisRover/cloud-config-key";
 /// winget package ids.
 pub const RCLONE_PKG: &str = "Rclone.Rclone";
@@ -509,6 +509,8 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 
 /// Windows Credential Manager (generic credentials).
 mod cred {
+    use crate::platform::wstr::wide;
+
     use windows::{
         Win32::Security::Credentials::{
             CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree,
@@ -516,10 +518,6 @@ mod cred {
         },
         core::{PCWSTR, PWSTR},
     };
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
 
     pub fn read(target: &str) -> Option<String> {
         let t = wide(target);

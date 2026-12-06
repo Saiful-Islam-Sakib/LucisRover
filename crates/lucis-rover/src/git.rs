@@ -239,7 +239,7 @@ fn run_status(root: &Path) -> Result<Repo, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::platform::process::CREATE_NO_WINDOW);
     }
     let out = cmd.output().map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {

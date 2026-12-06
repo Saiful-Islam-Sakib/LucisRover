@@ -1,0 +1,38 @@
+use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path};
+
+pub(crate) fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
+    value.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// Retains the extended prefix needed for long paths and names Win32 would otherwise mangle.
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    wide(lucis_rover_core::path::os_path(path).as_os_str())
+}
+
+pub(crate) fn from_wide(value: &[u16]) -> String {
+    let end = value.iter().position(|&c| c == 0).unwrap_or(value.len());
+    String::from_utf16_lossy(&value[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    use super::*;
+
+    #[test]
+    fn preserves_non_unicode_windows_names() {
+        let name = OsString::from_wide(&[0xd800, b'x' as u16]);
+        assert_eq!(wide(&name), [0xd800, b'x' as u16, 0]);
+    }
+
+    #[test]
+    fn path_encoding_keeps_extended_name_semantics() {
+        let path = Path::new(r"C:\folder\CON");
+        assert_eq!(
+            wide_path(path),
+            wide(lucis_rover_core::path::os_path(path).as_os_str())
+        );
+        assert!(from_wide(&wide_path(path)).starts_with(r"\\?\"));
+    }
+}

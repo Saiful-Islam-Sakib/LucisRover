@@ -266,7 +266,6 @@ pub(crate) fn pdf_page(_: &Path, _: u32) -> Option<(image::RgbaImage, u32)> {
 
 #[cfg(windows)]
 pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
-    use std::os::windows::ffi::OsStrExt;
     use windows::{
         Win32::{
             Foundation::PROPERTYKEY,
@@ -314,11 +313,7 @@ pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
     ];
 
     crate::icons::shell::init_thread();
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide = crate::platform::wstr::wide(path);
     let store: IPropertyStore = match unsafe {
         SHGetPropertyStoreFromParsingName(
             PCWSTR(wide.as_ptr()),
