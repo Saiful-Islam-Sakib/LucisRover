@@ -37,6 +37,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   installation paths deliberately retain their OS-specific discovery (they are not app caches).
   Existing locations remain unchanged in this commit; portable index placement is the next
   separate fix. Directory-priority regressions and all 109 runnable app tests pass.
+- Portable-cache fix complete: portable name (`index.bin`) and content (`content`) indexes now
+  stay beside the executable, including when no Windows profile directories are available.
+  Test overrides still take precedence; installed-mode locations are unchanged. Existing local
+  caches are left intact for installed copies; the portable copy rebuilds its own caches.
+  A separately launched portable executable produced both indexes and its session beside the
+  marker, then self-closed successfully. Unchanged default settings are intentionally not saved
+  until edited. The first cold debug-copy launch exceeded the 30-second smoke timeout; the
+  diagnostic retry displayed its window and completed normally.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

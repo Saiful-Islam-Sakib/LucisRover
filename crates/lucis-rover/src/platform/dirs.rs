@@ -31,11 +31,13 @@ impl AppDirs {
         roaming: Option<PathBuf>,
         local: Option<PathBuf>,
     ) -> Self {
-        let config = config_override
+        let cache = config_override
             .clone()
+            .or_else(|| portable.clone())
+            .or_else(|| local.map(|dir| dir.join("LucisRover")));
+        let config = config_override
             .or(portable)
             .or_else(|| roaming.map(|dir| dir.join("LucisRover")));
-        let cache = config_override.or_else(|| local.map(|dir| dir.join("LucisRover")));
         Self {
             data: config.clone(),
             config,
@@ -112,5 +114,8 @@ mod tests {
         );
         assert_eq!(dirs.config, Some(r"E:\portable".into()));
         assert_eq!(dirs.data, dirs.config);
+        assert_eq!(dirs.cache, dirs.config);
+        let without_profile = AppDirs::resolve(None, Some(r"E:\portable".into()), None, None);
+        assert_eq!(without_profile.cache, Some(r"E:\portable".into()));
     }
 }
