@@ -14,6 +14,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 5 · Checksums (done)
+
+- Right-click a file → **Checksums…** (also in the palette). One read computes any of CRC32, MD5, SHA-1, SHA-256, SHA-512, BLAKE3 (ticked choices are remembered in `settings.checksum_algos`; default SHA-256), on a worker thread with a progress bar and Cancel.
+- Each digest is selectable with a copy button; "Copy all" copies a list; "Save .sha256 list" (or .md5/.sha1/.sha512/.b3/.sfv) writes a `sha256sum`-style list next to the files (never overwrites; relative `/` names).
+- **Compare with**: paste a digest (case, spaces, `0x` and `:` ignored) → "Matches name (algorithm)" with the digest highlighted, or "No match". Two selected files → "The files are identical / different".
+- Opening Checksums on a checksum list (`*.sha256`, `*.md5`, `*.sha1`, `*.sha512`, `*.b3`, `*.sfv`, `SHA256SUMS`, `*.sha256sum`, …) verifies it: GNU, BSD (`SHA256 (name) = …`) and SFV formats; each file OK / FAILED (with the expected digest) / Missing, plus totals.
+- `checksum.rs` (engine, 5 tests incl. known vectors for all six algorithms) and `checksum_ui.rs`. Crates: `blake3` (feature `pure`, no C compiler on this toolchain), `md-5`, `sha1`, `crc32fast`. Verified by screenshots (two identical files, list with OK/failed/missing, pasted match).
+
 ### 4 · Linux metadata view and chmod/chown editor (done; needs a WSL distribution to validate)
 
 - For anything under `\\wsl.localhost\<distro>\…` or `\\wsl$\…` (distributions and our mounted Linux partitions), the Properties window replaces the Windows sections with **LINUX**: kind, permissions (`rwxr-xr-x (0755)`, with s/S/t/T), owner and group with uid/gid, symlink target as stored, inode and hard-link count, file system type ("names are case-sensitive"), and extended attributes (when `getfattr` exists).

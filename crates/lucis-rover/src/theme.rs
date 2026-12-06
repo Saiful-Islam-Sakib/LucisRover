@@ -750,6 +750,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
     let starts = |p: &str| l.starts_with(p);
     Some(match () {
         _ if starts("open terminal") => glyph::TERMINAL,
+        _ if starts("checksums") => glyph::SHIELD,
         _ if l == "tags" || starts("new tag") || starts("show tagged") => glyph::TAG,
         _ if starts("open in new tab") || starts("new tab") => glyph::ADD,
         _ if starts("open in other pane") || starts("other pane") => glyph::SPLIT,

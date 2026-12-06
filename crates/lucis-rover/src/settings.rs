@@ -403,6 +403,8 @@ pub struct Settings {
     pub columns: [f32; 3],
     /// Whether we've already pointed out that Windows' long-path switch is off.
     pub long_paths_offered: bool,
+    /// Algorithms ticked in the Checksums window, by name ("SHA-256", "BLAKE3", …).
+    pub checksum_algos: Vec<String>,
 }
 
 impl Default for Settings {
@@ -483,6 +485,7 @@ impl Default for Settings {
             keep_versions: 3,
             columns: DEFAULT_COLUMNS,
             long_paths_offered: false,
+            checksum_algos: vec!["SHA-256".to_owned()],
         }
     }
 }

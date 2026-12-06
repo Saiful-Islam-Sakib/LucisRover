@@ -370,6 +370,9 @@ fn item_menu(
         if item(ui, &compare, Some(Cmd::CompareFiles)) {
             *menu = Some(Some(Cmd::CompareFiles));
         }
+        if item(ui, "Checksums…", Some(Cmd::Checksums)) {
+            *menu = Some(Some(Cmd::Checksums));
+        }
         if crate::archive::is_supported(&e.path)
             && item(ui, "Browse archive", Some(Cmd::BrowseArchive))
         {

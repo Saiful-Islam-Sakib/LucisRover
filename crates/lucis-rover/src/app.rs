@@ -170,6 +170,7 @@ pub struct App {
     pub(crate) disk_usage: Option<crate::diskusage_ui::DiskUsage>,
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
+    pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
     pub(crate) props: Option<crate::props_ui::PropsWindow>,
     /// First file picked for "Compare files", waiting for the second.
     pub(crate) diff_pick: Option<PathBuf>,
@@ -298,6 +299,7 @@ impl App {
             dups: None,
             disk_usage: None,
             file_diff: None,
+            checksums: None,
             props: None,
             diff_pick: None,
             compare: None,
@@ -932,6 +934,7 @@ impl App {
             Cmd::DiskUsage => self.open_disk_usage(s),
             Cmd::CompareFolders => self.open_compare(),
             Cmd::CompareFiles => self.compare_files(s),
+            Cmd::Checksums => self.open_checksums(s),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
             Cmd::ToggleTerminal => self.toggle_terminal(),
@@ -1765,6 +1768,7 @@ impl eframe::App for App {
             || self.batch.is_some()
             || self.dups.is_some()
             || self.file_diff.is_some()
+            || self.checksums.is_some()
             || self.props.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
@@ -1800,6 +1804,7 @@ impl eframe::App for App {
         self.disk_usage_window(&ctx);
         self.compare_window(&ctx);
         self.file_diff_window(&ctx);
+        self.checksums_window(&ctx);
         self.props_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);

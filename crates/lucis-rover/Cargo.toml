@@ -38,6 +38,10 @@ flate2 = "1.1"
 bzip2 = "0.6"
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 ruzstd = "0.9"
+blake3 = { version = "1.8.9", features = ["pure"] }
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+crc32fast = "1.5.6"
 
 [dev-dependencies]
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress", "util"] }

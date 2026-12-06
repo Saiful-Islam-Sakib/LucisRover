@@ -6,6 +6,8 @@ mod archive_ui;
 mod bookmark_ui;
 mod bookmarks;
 mod boxsearch;
+mod checksum;
+mod checksum_ui;
 mod chrome;
 mod cloud;
 mod cloud_ui;
