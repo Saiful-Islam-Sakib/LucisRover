@@ -1307,10 +1307,25 @@ impl App {
                                 resp
                             };
 
+                            // The whole strip left of the icon toggles, so there's no dead gap
+                            // between the box and the icon in list views.
+                            let box_hit = if details {
+                                Rect::from_x_y_ranges(
+                                    rect.left()..=rect.left() + ROW_PAD + 26.0,
+                                    rect.y_range(),
+                                )
+                            } else if one_line {
+                                Rect::from_x_y_ranges(
+                                    rect.left()..=rect.left() + 30.0,
+                                    rect.y_range(),
+                                )
+                            } else {
+                                box_rect.expand(4.0)
+                            };
                             let in_box = checkboxes
                                 && resp
                                     .interact_pointer_pos()
-                                    .is_some_and(|p| box_rect.expand(4.0).contains(p));
+                                    .is_some_and(|p| box_hit.contains(p));
                             if resp.double_clicked() && !single && !in_box {
                                 out.action = Some(RowAction::Activate(pos));
                             } else if resp.middle_clicked() && e.is_dir {

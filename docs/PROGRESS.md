@@ -67,6 +67,12 @@ for the sunburst. One commit each; todos `g*`, `k1-shortcuts`, `s1-sunburst-colo
 - Ignored test `one_menu_covers_items_from_several_folders` (it uses the clipboard): the shell's
   own Copy verb puts files from two folders on the clipboard. Run it with `-- --ignored`.
 
+#### Checkbox column has no dead gap (done)
+- In Details/List views the whole strip left of the icon toggles the item; before, clicks between
+  the 16 px box and the icon replaced the selection. Verified: box click + gap click = 2 selected.
+
+All five audit gaps are fixed (`g1`–`g5`); the untested hardware/admin paths below remain.
+
 ### Final audit after the batch
 - 16 (Btrfs/XFS beyond WSL): skipped by the user. Btrfs/XFS still work through WSL 2 mounts.
 - Gaps found:
