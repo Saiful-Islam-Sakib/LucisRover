@@ -31,6 +31,8 @@ use windows::{
     core::PCWSTR,
 };
 
+mod diskadmin;
+
 fn main() {
     if let Err(error) = serve() {
         eprintln!("{error}");
@@ -142,8 +144,17 @@ fn process_request(request: HelperRequest) -> HelperResponse {
             message: format!("Unsupported helper protocol version {}.", request.version),
         };
     }
-    if let HelperAction::ReadDriveHealth { disk_number } = request.action {
-        return match read_drive_health(disk_number) {
+    let answer = match &request.action {
+        HelperAction::ReadDriveHealth { disk_number } => Some(read_drive_health(*disk_number)),
+        HelperAction::FormatPartition { .. }
+        | HelperAction::CreatePartition { .. }
+        | HelperAction::DeletePartition { .. }
+        | HelperAction::ResizePartition { .. }
+        | HelperAction::InitializeDisk { .. } => Some(diskadmin::run(&request.action)),
+        _ => None,
+    };
+    if let Some(answer) = answer {
+        return match answer {
             Ok(message) => HelperResponse { ok: true, message },
             Err(message) => HelperResponse { ok: false, message },
         };
@@ -161,7 +172,7 @@ fn process_request(request: HelperRequest) -> HelperResponse {
         HelperAction::RemoveMountPoint { mount_point } => remove_mount_point(&mount_point),
         HelperAction::AttachLinuxDisk { disk_number } => attach_linux_disk(disk_number),
         HelperAction::DetachLinuxDisk { disk_number } => detach_linux_disk(disk_number),
-        HelperAction::ReadDriveHealth { .. } => unreachable!("answered above"),
+        _ => unreachable!("answered above"),
     };
     match result {
         Ok(()) => HelperResponse {

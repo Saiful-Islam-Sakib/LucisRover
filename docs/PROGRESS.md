@@ -14,6 +14,27 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 User asked for all of these, one commit each, then a fresh audit. Order: 9 long paths + reserved names (long paths on by default) → 22 recycle >260 chars → 8 close locking programs → 7 create links → 3 own Properties window (with "Windows Properties" option) → 15 Linux read-write → 4 Linux metadata + chmod/chown → 5 checksums → 6 staging basket → 11 folder-size column → 1 sunburst → 2 saved searches as virtual folders → 10 persistent/reorderable queue → 12 write 7z/tar → 13 SMART → 14 format/repartition (gated) → 19 rename bookmark group → 20 drop on tabs/breadcrumbs → 21 redo → 23 live compare badges → then 16 (Btrfs/XFS, user unsure) → final audit. Session todos `b*` mirror this list; each item's entry below is added when it's committed.
 
+### 14 · Format / partition / resize (gated) (done)
+- Off by default: "Disk management" checkbox in the Storage window (`settings.disk_management`).
+  When on, non-Windows disks get Format… / Resize… / Delete… per partition, "New partition…" on
+  unallocated space (aligned to 1 MiB, ≥ 16 MB) and "Initialize disk…" (GPT) on blank disks.
+  The disk Windows runs from (`diskmgmt_ui::is_windows_disk`: EFI/MSR/recovery partitions or the
+  `%SystemRoot%` volume) shows "can't be changed here"; system partitions get no buttons.
+- `diskmgmt_ui.rs`: dialog with size (GB), file system (NTFS/exFAT/FAT32/ReFS), label, quick
+  format; Format/Delete/Initialize need "ERASE" typed. Checks labels (per-FS length and
+  characters), FAT32 ≤ 32 GB, sizes, and resize bounds before asking for admin.
+- Helper protocol v4 (`DiskRef {number,size}`, `PartRef {disk,number,offset,length}`,
+  `FsChoice`, `label_problem`). `lucis-rover-helper/src/diskadmin.rs` runs the Storage cmdlets
+  (Format-Volume, New-Partition, Remove-Partition, Resize-Partition with
+  Get-PartitionSupportedSize bounds, Initialize-Disk) with every value passed through
+  environment variables (never in the script text), re-checks disk size and partition
+  offset/size against the live disk, and refuses boot/system disks, read-only disks and
+  system/reserved/recovery partitions (plus the helper's own system-disk check).
+- Tests: request building/validation (app), env-only values and refusals (helper), protocol
+  round-trip and label rules (storage).
+- NOT run against any disk (by design; this PC has only the Windows disk, which is protected).
+  Try it first on a spare USB stick or a VHDX attached in Disk Management.
+
 ### 13 · SMART / drive health details (done)
 - `lucis-rover-storage/src/smart.rs`: `SmartReport` (temperature + limits, life used, spare,
   power-on hours, power cycles, unsafe shutdowns, data read/written, media/error-log counts,

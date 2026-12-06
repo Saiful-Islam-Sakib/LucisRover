@@ -38,6 +38,9 @@ pub(crate) struct Storage {
     rescan_at: Option<Instant>,
     selected: Option<(u32, usize)>,
     dialog: Option<StorageDialog>,
+    /// Disk management is switched on (mirrors `settings.disk_management`).
+    manage: bool,
+    disk_op: Option<crate::diskmgmt_ui::DiskOp>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -59,6 +62,7 @@ enum Action {
     Select(u32, usize),
     /// Open the drive-health window: disk number and title.
     Health(u32, String),
+    DiskOp(crate::diskmgmt_ui::DiskOpKind),
     AddMountPoint(String),
     RemoveMountPoint(String),
     /// The last field: read-write.
@@ -554,6 +558,7 @@ impl App {
         }
         let mut open = true;
         let mut actions = Vec::new();
+        self.storage.manage = self.settings.disk_management;
         egui::Window::new("Storage")
             .open(&mut open)
             .default_size([820.0, 560.0])
@@ -600,6 +605,23 @@ impl App {
                         );
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut self.settings.disk_management, "Disk management")
+                        .on_hover_text(
+                            "Show Format, New partition, Resize and Delete. The disk Windows "
+                                .to_owned()
+                                + "runs from is never offered. Each change asks for administrator "
+                                + "permission.",
+                        );
+                    if self.settings.disk_management {
+                        ui.label(
+                            RichText::new(
+                                "Formatting and deleting erase data. Back up first.",
+                            )
+                            .color(ui.visuals().warn_fg_color),
+                        );
+                    }
+                });
                 if let Some(error) = &self.storage.wsl_error {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                 } else if !self.storage.wsl_loading && self.storage.wsl_distros.is_empty() {
@@ -636,6 +658,9 @@ impl App {
                 Action::Rescan => self.rescan_devices(),
                 Action::Select(d, i) => self.storage.selected = Some((d, i)),
                 Action::Health(d, title) => self.open_drive_health(d, title),
+                Action::DiskOp(kind) => {
+                    self.storage.disk_op = Some(crate::diskmgmt_ui::DiskOp::new(kind));
+                }
                 Action::AddMountPoint(volume) => {
                     let letter = self
                         .storage
@@ -674,6 +699,11 @@ impl App {
             }
         }
         self.storage_dialog(ctx);
+        if let Some(mut op) = self.storage.disk_op.take()
+            && self.disk_op_dialog(ctx, &mut op)
+        {
+            self.storage.disk_op = Some(op);
+        }
     }
 
     fn storage_dialog(&mut self, ctx: &egui::Context) {
@@ -898,6 +928,24 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
         if let Some(img) = &disk.image {
             ui.label(RichText::new(format!("Image file: {img}")).small().weak());
         }
+        let managed = st.manage && !crate::diskmgmt_ui::is_windows_disk(snap, disk);
+        if st.manage && !managed {
+            ui.label(
+                RichText::new("Windows runs from this disk, so it can't be changed here.")
+                    .small()
+                    .weak(),
+            );
+        }
+        if managed
+            && disk.style == PartitionStyle::Raw
+            && disk.partitions.is_empty()
+            && ui.button("Initialize disk…").clicked()
+        {
+            actions.push(Action::DiskOp(crate::diskmgmt_ui::DiskOpKind::Initialize {
+                disk: crate::diskmgmt_ui::disk_ref(disk),
+                title: disk.title(),
+            }));
+        }
         let segs = disk.segments();
         partition_bar(ui, snap, disk, &segs, st, actions);
         ui.add_space(4.0);
@@ -912,13 +960,30 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                 ui.end_row();
                 for seg in &segs {
                     match *seg {
-                        Segment::Free { length, .. } => {
+                        Segment::Free { offset, length } => {
                             swatch_label(ui, FREE_COLOR, "Unallocated".into());
                             ui.label("Free space");
                             ui.label(format_size(length));
                             ui.label("");
                             ui.label(RichText::new("Not part of any partition").weak());
-                            ui.label("");
+                            match crate::diskmgmt_ui::aligned_free(offset, length) {
+                                Some((offset, max))
+                                    if managed
+                                        && disk.style != PartitionStyle::Raw
+                                        && ui.small_button("New partition…").clicked() =>
+                                {
+                                    actions.push(Action::DiskOp(
+                                        crate::diskmgmt_ui::DiskOpKind::Create {
+                                            disk: crate::diskmgmt_ui::disk_ref(disk),
+                                            offset,
+                                            max,
+                                        },
+                                    ));
+                                }
+                                _ => {
+                                    ui.label("");
+                                }
+                            }
                         }
                         Segment::Partition(i) => {
                             partition_row(ui, snap, disk, i, st, actions);
@@ -958,7 +1023,7 @@ fn partition_row(
         let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
         ui.painter()
             .rect_filled(r, 2.0, color_for(snap, disk, part));
-        ui.selectable_label(selected, name)
+        ui.selectable_label(selected, name.as_str())
     });
     if resp.inner.clicked() {
         actions.push(Action::Select(disk.number, i));
@@ -1091,6 +1156,31 @@ fn partition_row(
                         false,
                     ));
                 }
+            }
+        }
+        if st.manage && !part.ptype.is_system() && !crate::diskmgmt_ui::is_windows_disk(snap, disk)
+        {
+            use crate::diskmgmt_ui::{DiskOpKind, free_after, part_ref};
+            let pr = part_ref(disk, part);
+            if ui.small_button("Format…").clicked() {
+                actions.push(Action::DiskOp(DiskOpKind::Format {
+                    part: pr,
+                    name: name.clone(),
+                }));
+            }
+            if ui.small_button("Resize…").clicked() {
+                actions.push(Action::DiskOp(DiskOpKind::Resize {
+                    part: pr,
+                    name: name.clone(),
+                    used: vol.and_then(|v| v.space).map(|(free, total)| total - free),
+                    max: part.length + free_after(disk, i),
+                }));
+            }
+            if ui.small_button("Delete…").clicked() {
+                actions.push(Action::DiskOp(DiskOpKind::Delete {
+                    part: pr,
+                    name: name.clone(),
+                }));
             }
         }
         if let Some(v) = vol {

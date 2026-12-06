@@ -412,6 +412,8 @@ pub struct Settings {
     /// Last format and level picked in the Compress dialog.
     pub pack_format: crate::zipjob::PackFormat,
     pub pack_level: crate::zipjob::PackLevel,
+    /// Format / partition buttons in the Storage window.
+    pub disk_management: bool,
 }
 
 impl Default for Settings {
@@ -497,6 +499,7 @@ impl Default for Settings {
             disk_usage_sunburst: false,
             pack_format: Default::default(),
             pack_level: Default::default(),
+            disk_management: false,
         }
     }
 }
