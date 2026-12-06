@@ -60,6 +60,13 @@ for the sunburst. One commit each; todos `g*`, `k1-shortcuts`, `s1-sunburst-colo
 - `handle_drops` uses the hovered target (`drop_hover`); otherwise it falls back to the pane's folder.
 - Harness steps `hover-file:a;b` and `drop-file`. Verified: drop on a folder row and on a breadcrumb.
 
+#### Windows menu for items in several folders (done)
+- `shellmenu::context_menu`: when the items don't share a parent (search results), it binds
+  to the Desktop folder with absolute IDs, so one native menu covers every selected item.
+  `shell_target` no longer drops the other folders' items.
+- Ignored test `one_menu_covers_items_from_several_folders` (it uses the clipboard): the shell's
+  own Copy verb puts files from two folders on the clipboard. Run it with `-- --ignored`.
+
 ### Final audit after the batch
 - 16 (Btrfs/XFS beyond WSL): skipped by the user. Btrfs/XFS still work through WSL 2 mounts.
 - Gaps found:

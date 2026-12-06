@@ -1052,7 +1052,7 @@ impl App {
         ((p.x * ppp) as i32, (p.y * ppp) as i32)
     }
 
-    /// The selected items (one folder's worth, as the shell requires) or else the current folder.
+    /// The selected items (from any number of folders) or else the current folder.
     fn shell_target(&mut self, s: usize, items: bool) -> Option<crate::shellmenu::Target> {
         use crate::shellmenu::Target;
         if items {
@@ -1061,22 +1061,8 @@ impl App {
                 .selected_entries()
                 .map(|e| e.path.clone())
                 .collect();
-            if let Some(parent) = selected
-                .first()
-                .and_then(|p| p.parent())
-                .map(Path::to_path_buf)
-            {
-                let total = selected.len();
-                let same: Vec<PathBuf> = selected
-                    .into_iter()
-                    .filter(|p| p.parent() == Some(parent.as_path()))
-                    .collect();
-                if same.len() < total {
-                    self.notify(
-                        "Windows shows one folder's items at a time; using the first folder's.",
-                    );
-                }
-                return Some(Target::Items(same));
+            if !selected.is_empty() {
+                return Some(Target::Items(selected));
             }
         }
         match self.location(s) {

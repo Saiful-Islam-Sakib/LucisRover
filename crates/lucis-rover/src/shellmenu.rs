@@ -29,7 +29,8 @@ use windows::{
                 BHID_SFViewObject, CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL,
                 CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, Common::ITEMIDLIST,
                 GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILFindLastID, IShellFolder,
-                IShellItem, SHBindToParent, SHCreateItemFromParsingName, SHParseDisplayName,
+                IShellItem, SHBindToParent, SHCreateItemFromParsingName, SHGetDesktopFolder,
+                SHParseDisplayName,
             },
             WindowsAndMessaging::{
                 CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -88,7 +89,7 @@ fn apply_menu_theme() {
     }
 }
 pub enum Target {
-    /// Items in one folder (the shell can only build one menu per parent folder).
+    /// Items, in one folder or spread over several (e.g. search results).
     Items(Vec<PathBuf>),
     /// The folder background: New ▸, Paste, Properties of the folder itself, ...
     Background(PathBuf),
@@ -270,13 +271,24 @@ unsafe fn context_menu(hwnd: HWND, target: &Target) -> Result<IContextMenu, Stri
                         .map_err(|e| format!("Windows can't find \"{}\": {e}", p.display()))?;
                     pidls.push(Pidl(pidl));
                 }
-                let first = pidls.first().ok_or("Select something first.")?;
-                let folder: IShellFolder =
-                    SHBindToParent(first.0, None).map_err(|e| e.message())?;
-                let children: Vec<*const ITEMIDLIST> = pidls
-                    .iter()
-                    .map(|p| ILFindLastID(p.0) as *const _)
-                    .collect();
+                let first = items.first().ok_or("Select something first.")?;
+                let one_folder = items.iter().all(|p| p.parent() == first.parent());
+                // Items from several folders (search results): the Desktop folder accepts
+                // absolute IDs, like Explorer's search view, so one menu covers them all.
+                let (folder, children): (IShellFolder, Vec<*const ITEMIDLIST>) = if one_folder {
+                    (
+                        SHBindToParent(pidls[0].0, None).map_err(|e| e.message())?,
+                        pidls
+                            .iter()
+                            .map(|p| ILFindLastID(p.0) as *const _)
+                            .collect(),
+                    )
+                } else {
+                    (
+                        SHGetDesktopFolder().map_err(|e| e.message())?,
+                        pidls.iter().map(|p| p.0 as *const _).collect(),
+                    )
+                };
                 folder
                     .GetUIObjectOf(hwnd, &children, None)
                     .map_err(|e| e.message())
@@ -486,5 +498,52 @@ unsafe fn invoke(
             e.message()
         )),
         Ok(()) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Touches the real clipboard, so it only runs on request.
+    #[test]
+    #[ignore]
+    fn one_menu_covers_items_from_several_folders() {
+        let root = std::env::temp_dir().join("lr_shellmenu_test");
+        let files = [
+            root.join("one").join("a.txt"),
+            root.join("two").join("b.txt"),
+        ];
+        for f in &files {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "x").unwrap();
+        }
+        let target = Target::Items(files.to_vec());
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+            let menu = context_menu(HWND::default(), &target).unwrap();
+            let popup = Menu(CreatePopupMenu().unwrap());
+            menu.QueryContextMenu(popup.0, 0, FIRST_ID, LAST_ID, CMF_NORMAL)
+                .ok()
+                .unwrap();
+            invoke(&menu, Invoke::Verb("copy"), &target, POINT::default()).unwrap();
+            // The shell renders the clipboard lazily; flushing makes CF_HDROP readable.
+            windows::Win32::System::Ole::OleFlushClipboard().unwrap();
+        }
+        let (copied, cut) = crate::winops::clipboard_files().unwrap();
+        assert!(!cut);
+        // Compare the tails: the temp folder may come back in its long or 8.3 form.
+        let tail = |p: &PathBuf| {
+            p.iter()
+                .rev()
+                .take(2)
+                .map(|s| s.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            copied.iter().map(tail).collect::<Vec<_>>(),
+            files.iter().map(tail).collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
