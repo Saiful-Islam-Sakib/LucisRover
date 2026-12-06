@@ -10,6 +10,7 @@ pub(crate) mod search;
 pub(crate) mod stores;
 pub(crate) mod tools;
 pub(crate) mod update;
+pub(crate) mod wake;
 pub(crate) mod watch;
 pub(crate) mod wsl;
 pub(crate) mod zipjob;

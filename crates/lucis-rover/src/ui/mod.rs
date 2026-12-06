@@ -4,5 +4,6 @@ pub(crate) mod fonts;
 pub(crate) mod formatting;
 pub(crate) mod highlight;
 pub(crate) mod icons;
+pub(crate) mod repaint;
 pub(crate) mod theme;
 pub(crate) mod widgets;

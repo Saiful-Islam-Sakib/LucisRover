@@ -1,178 +1,23 @@
 //! "Find duplicate files": scans the current folder (or the selected folders) in the
 //! background, lists groups of identical files and sends the ticked copies to the Recycle Bin.
-
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{Id, Modal, RichText, Sense, Ui};
 use lucis_rover_core::format::format_size;
-use lucis_rover_ops::dups::{self, Group, Options, Progress};
+use lucis_rover_ops::dups::Group;
 use lucis_rover_ops::exec::Policy;
 use lucis_rover_ops::step::Step;
 
 use crate::app::App;
 use crate::jobs::What;
 use crate::theme::{Theme, glyph};
+use crate::ui::repaint::wake;
 use crate::ui::widgets::{ghost_button, primary_button};
 
-const MIN_SIZES: [(&str, u64); 6] = [
-    ("Any size", 1),
-    ("1 KB or larger", 1 << 10),
-    ("100 KB or larger", 100 << 10),
-    ("1 MB or larger", 1 << 20),
-    ("10 MB or larger", 10 << 20),
-    ("100 MB or larger", 100 << 20),
-];
-
-struct Scan {
-    progress: Arc<Progress>,
-    result: Arc<Mutex<Option<Vec<Group>>>>,
-    started: Instant,
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.progress.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
-pub(crate) struct DupFinder {
-    roots: Vec<PathBuf>,
-    min_size: usize,
-    include_hidden: bool,
-    scan: Option<Scan>,
-    /// Set once a scan has finished: (files looked at, time taken).
-    done: Option<(u64, Duration)>,
-    groups: Vec<Group>,
-    marked: Vec<Vec<bool>>,
-    /// Bytes sent to the Recycle Bin from this dialog.
-    freed: u64,
-}
-
-impl DupFinder {
-    fn start(&mut self, ctx: &egui::Context) {
-        let progress = Arc::new(Progress::default());
-        let result = Arc::new(Mutex::new(None));
-        let opts = Options {
-            min_size: MIN_SIZES[self.min_size].1,
-            include_hidden: self.include_hidden,
-        };
-        let (p, r, roots, ctx) = (
-            progress.clone(),
-            result.clone(),
-            self.roots.clone(),
-            ctx.clone(),
-        );
-        std::thread::spawn(move || {
-            let groups = dups::find(&roots, &opts, &p);
-            if !p.cancel.load(Ordering::Relaxed) {
-                *r.lock().expect("not poisoned") = Some(groups);
-                ctx.request_repaint();
-            }
-        });
-        self.scan = Some(Scan {
-            progress,
-            result,
-            started: Instant::now(),
-        });
-        self.done = None;
-        self.freed = 0;
-        self.groups.clear();
-        self.marked.clear();
-    }
-
-    fn poll(&mut self) {
-        let Some(scan) = &self.scan else {
-            return;
-        };
-        let Some(groups) = scan.result.lock().expect("not poisoned").take() else {
-            return;
-        };
-        let files = scan.progress.files_seen.load(Ordering::Relaxed);
-        self.done = Some((files, scan.started.elapsed()));
-        self.marked = groups.iter().map(|g| vec![false; g.files.len()]).collect();
-        self.groups = groups;
-        self.scan = None;
-        self.keep(Keep::Newest);
-    }
-
-    /// Ticks every file except the one `rule` keeps in each group.
-    fn keep(&mut self, rule: Keep) {
-        for (g, marks) in self.groups.iter().zip(&mut self.marked) {
-            let keep = match rule {
-                Keep::None => {
-                    marks.iter_mut().for_each(|m| *m = false);
-                    continue;
-                }
-                Keep::Newest => (0..g.files.len()).max_by_key(|&i| g.files[i].modified),
-                Keep::Oldest => (0..g.files.len()).min_by_key(|&i| g.files[i].modified),
-                Keep::ShortestPath => {
-                    (0..g.files.len()).min_by_key(|&i| (g.files[i].path.as_os_str().len(), i))
-                }
-            };
-            for (i, m) in marks.iter_mut().enumerate() {
-                *m = Some(i) != keep;
-            }
-        }
-    }
-
-    fn marked_paths(&self) -> Vec<PathBuf> {
-        self.groups
-            .iter()
-            .zip(&self.marked)
-            .flat_map(|(g, m)| {
-                g.files
-                    .iter()
-                    .zip(m)
-                    .filter(|(_, m)| **m)
-                    .map(|(f, _)| f.path.clone())
-            })
-            .collect()
-    }
-
-    /// Groups where every copy is ticked: deleting would lose the file entirely.
-    fn all_marked_groups(&self) -> usize {
-        self.marked.iter().filter(|m| m.iter().all(|&x| x)).count()
-    }
-
-    fn remove(&mut self, gone: &[PathBuf]) {
-        for (g, m) in self.groups.iter_mut().zip(&mut self.marked) {
-            let mut i = 0;
-            while i < g.files.len() {
-                if gone.contains(&g.files[i].path) {
-                    self.freed += g.size;
-                    g.files.remove(i);
-                    m.remove(i);
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        let keep: Vec<bool> = self.groups.iter().map(|g| g.files.len() > 1).collect();
-        let mut it = keep.iter();
-        self.groups.retain(|_| *it.next().expect("same length"));
-        let mut it = keep.iter();
-        self.marked.retain(|_| *it.next().expect("same length"));
-    }
-
-    fn display(&self, p: &Path) -> String {
-        self.roots
-            .iter()
-            .find_map(|r| p.strip_prefix(r).ok())
-            .map(|rel| rel.display().to_string())
-            .unwrap_or_else(|| p.display().to_string())
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Keep {
-    Newest,
-    Oldest,
-    ShortestPath,
-    None,
-}
+pub(crate) use super::state::DupFinder;
+use super::state::*;
 
 enum Row {
     Header(usize),
@@ -207,7 +52,7 @@ impl App {
             marked: Vec::new(),
             freed: 0,
         };
-        d.start(&self.ctx);
+        d.start(&wake(&self.ctx));
         self.dups = Some(d);
     }
 
@@ -289,7 +134,7 @@ fn options_row(ui: &mut Ui, d: &mut DupFinder, t: &Theme) {
         ui.add_space(8.0);
         ui.checkbox(&mut d.include_hidden, "Include hidden and system files");
         if before != (d.min_size, d.include_hidden) {
-            d.start(ui.ctx());
+            d.start(&wake(ui.ctx()));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if d.scan.is_some() {
@@ -298,7 +143,7 @@ fn options_row(ui: &mut Ui, d: &mut DupFinder, t: &Theme) {
                     d.done = Some((0, Duration::ZERO));
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
-                d.start(ui.ctx());
+                d.start(&wake(ui.ctx()));
             }
         });
     });

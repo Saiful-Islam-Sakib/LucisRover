@@ -80,6 +80,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   differed only at its deliberately focused search field. Correct command input and matching
   baseline focus give zero raw differences, without exclusions. Evidence is in the session's
   `refactor-screenshots/r2-layout` artifact.
+- R2.2 duplicate state complete: scan ownership, keep rules, marked-path selection and deletion
+  accounting live in `features/duplicates/state`; rendering and app forwarding stay in the view.
+  State no longer imports egui. A shared duration-aware wake callback preserves immediate and
+  delayed repaint requests without coupling workers to the renderer.
+  Two focused regressions cover deterministic keep rules, whole-group deletion detection and
+  marker/space-accounting alignment. Strict app Clippy and those regressions pass.
+  Raw scan threads and mutex polling remain intentionally unchanged until Phase 3.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
