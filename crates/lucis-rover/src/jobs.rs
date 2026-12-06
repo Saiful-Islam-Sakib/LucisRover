@@ -23,7 +23,7 @@ use lucis_rover_ops::{
     names::{UniqueStyle, invalid_name_reason, same_path, special_name_warning, unique_path},
     plan::{self, Kind, Plan, display_name},
     platform::Platform,
-    step::Step,
+    step::{LinkKind, Step},
 };
 
 use crate::{
@@ -86,6 +86,11 @@ pub(crate) enum What {
         archive: PathBuf,
         /// Chosen by the worker (it depends on the archive's contents).
         dest: Option<PathBuf>,
+    },
+    Links {
+        kind: LinkKind,
+        count: usize,
+        folder: PathBuf,
     },
 }
 
@@ -188,6 +193,15 @@ impl Job {
                 folder_name(left),
                 folder_name(right)
             ),
+            What::Links {
+                kind,
+                count,
+                folder,
+            } => format!(
+                "Creating {} in {}",
+                links_phrase(*kind, *count),
+                folder_name(folder)
+            ),
         }
     }
 
@@ -243,6 +257,15 @@ impl Job {
                 folder_name(left),
                 folder_name(right)
             ),
+            What::Links {
+                kind,
+                count,
+                folder,
+            } => format!(
+                "Created {} in {}",
+                links_phrase(*kind, *count),
+                folder_name(folder)
+            ),
         }
     }
 
@@ -291,6 +314,15 @@ impl Job {
 }
 
 /// `"name"` for one item, `N items` otherwise.
+/// "a symbolic link", "3 junctions".
+fn links_phrase(kind: LinkKind, count: usize) -> String {
+    if count == 1 {
+        format!("a {}", kind.noun())
+    } else {
+        format!("{count} {}s", kind.noun())
+    }
+}
+
 pub(crate) fn items(paths: &[PathBuf]) -> String {
     match paths {
         [one] => format!("\"{}\"", display_name(one)),
@@ -904,6 +936,77 @@ impl App {
             let paths = self.selected_paths(s);
             self.start_transfer(Some(Kind::Copy), paths, dest, false);
         }
+    }
+
+    /// Links to the selection next to it ("name - Link"), or with `paste`, links in the current
+    /// folder to the files on the clipboard (same names).
+    pub(crate) fn make_links(&mut self, s: usize, kind: LinkKind, paste: bool) {
+        let Some(folder) = self.current(s) else {
+            return;
+        };
+        let targets: Vec<PathBuf> = if paste {
+            match winops::clipboard_files() {
+                Some((paths, _)) if !paths.is_empty() => {
+                    paths.into_iter().map(crate::win::long_path).collect()
+                }
+                _ => {
+                    self.notify("Copy the files or folders to link to first.");
+                    return;
+                }
+            }
+        } else {
+            self.selected_paths(s)
+        };
+        let platform = WinPlatform;
+        let mut steps = Vec::new();
+        let mut refused = Vec::new();
+        for target in targets {
+            let is_dir = lucis_rover_ops::osfs::metadata(&target).is_ok_and(|m| m.is_dir());
+            let why_not = match kind {
+                LinkKind::Hard if is_dir => Some("hard links can only be made to files"),
+                LinkKind::Hard if platform.volume_id(&target) != platform.volume_id(&folder) => {
+                    Some("a hard link must be on the same drive as its file")
+                }
+                LinkKind::Junction if !is_dir => Some("junctions can only point to folders"),
+                _ => None,
+            };
+            if let Some(why) = why_not {
+                refused.push(format!("{}: {why}", display_name(&target)));
+                continue;
+            }
+            let name = display_name(&target);
+            let name = if paste {
+                name
+            } else {
+                let (stem, ext) = lucis_rover_ops::names::split_ext(&name, is_dir);
+                format!("{stem} - Link{ext}")
+            };
+            let free = folder.join(&name);
+            let link = if lucis_rover_ops::osfs::symlink_metadata(&free).is_err() {
+                free
+            } else {
+                unique_path(&folder, &name, is_dir, UniqueStyle::Numbered)
+            };
+            steps.push(Step::MakeLink { target, link, kind });
+        }
+        if !refused.is_empty() {
+            self.notify(refused.join("\n"));
+        }
+        if steps.is_empty() {
+            if refused.is_empty() {
+                self.notify("Select the items to link to first.");
+            }
+            return;
+        }
+        self.start_steps(
+            What::Links {
+                kind,
+                count: steps.len(),
+                folder,
+            },
+            steps,
+            Policy::Skip,
+        );
     }
 
     /// Files dropped from Explorer: same drive moves, another drive copies (as in Explorer).

@@ -1,6 +1,11 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
-use lucis_rover_ops::{names::same_path, osfs, platform::Platform, step::Ticket};
+use lucis_rover_ops::{
+    names::same_path,
+    osfs,
+    platform::Platform,
+    step::{LinkKind, Ticket},
+};
 use std::{
     ffi::{OsString, c_void},
     fs, io,
@@ -13,9 +18,11 @@ use windows::{
         Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, HWND, POINT},
         Storage::FileSystem::{
             COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS,
-            COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW, GetDiskFreeSpaceExW,
+            COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
+            FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetDiskFreeSpaceExW,
             GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
             LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
+            WIN32_FIND_DATAW,
         },
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
@@ -254,6 +261,110 @@ impl Platform for WinPlatform {
         })
         .unwrap_or_default()
     }
+
+    fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
+        match kind {
+            LinkKind::Junction => create_junction(target, link),
+            _ => lucis_rover_ops::platform::make_link(kind, target, link),
+        }
+    }
+
+    fn link_kind(&self, path: &Path) -> Option<LinkKind> {
+        let mut data = WIN32_FIND_DATAW::default();
+        let p = wide_path(path);
+        let h = unsafe { FindFirstFileW(PCWSTR(p.as_ptr()), &mut data) }.ok()?;
+        unsafe {
+            let _ = FindClose(h);
+        }
+        if data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
+            return None;
+        }
+        match data.dwReserved0 {
+            IO_REPARSE_TAG_MOUNT_POINT => Some(LinkKind::Junction),
+            IO_REPARSE_TAG_SYMLINK => Some(LinkKind::Symbolic),
+            _ => None,
+        }
+    }
+}
+
+const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+
+/// Makes `link` a new folder that redirects to the folder `target` (a mount-point reparse
+/// point, like `mklink /J`). Works without special rights, but only for local drives.
+fn create_junction(target: &Path, link: &Path) -> io::Result<()> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, GENERIC_WRITE},
+        Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_NONE,
+            OPEN_EXISTING,
+        },
+        System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_REPARSE_POINT},
+    };
+    let target = osfs::plain(std::path::absolute(target)?);
+    let t = target.to_string_lossy().into_owned();
+    if t.starts_with(r"\\") {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a junction can only point to a folder on a local drive (use a symbolic link)",
+        ));
+    }
+    if !osfs::metadata(&target).is_ok_and(|m| m.is_dir()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a junction must point to an existing folder",
+        ));
+    }
+    let subst: Vec<u16> = format!(r"\??\{t}").encode_utf16().collect();
+    let print: Vec<u16> = t.encode_utf16().collect();
+    let path_bytes = (subst.len() + print.len() + 2) * 2;
+    let mut buf: Vec<u8> = Vec::with_capacity(16 + path_bytes);
+    buf.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+    buf.extend(((8 + path_bytes) as u16).to_le_bytes());
+    buf.extend(0u16.to_le_bytes());
+    buf.extend(0u16.to_le_bytes());
+    buf.extend(((subst.len() * 2) as u16).to_le_bytes());
+    buf.extend(((subst.len() * 2 + 2) as u16).to_le_bytes());
+    buf.extend(((print.len() * 2) as u16).to_le_bytes());
+    for c in subst.iter().chain(&[0]).chain(&print).chain(&[0]) {
+        buf.extend(c.to_le_bytes());
+    }
+    osfs::create_dir(link)?;
+    let result = (|| {
+        let p = wide_path(link);
+        let h = unsafe {
+            CreateFileW(
+                PCWSTR(p.as_ptr()),
+                GENERIC_WRITE.0,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                None,
+            )
+        }
+        .map_err(io_error)?;
+        let r = unsafe {
+            DeviceIoControl(
+                h,
+                FSCTL_SET_REPARSE_POINT,
+                Some(buf.as_ptr().cast()),
+                buf.len() as u32,
+                None,
+                0,
+                None,
+                None,
+            )
+        };
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+        r.map_err(io_error)
+    })();
+    if result.is_err() {
+        let _ = osfs::remove_dir(link);
+    }
+    result
 }
 
 /// A program the Restart Manager says has a file open.
@@ -850,6 +961,63 @@ mod tests {
         assert!(child.wait().is_ok());
         assert!(WinPlatform.lock_holders(&file).is_empty());
         fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn junctions_are_made_undone_and_redone() {
+        use lucis_rover_ops::{
+            exec::{
+                Control, ErrorChoice, Observer, Options, Progress, Resolution, StepError, execute,
+            },
+            step::Step,
+        };
+        struct Quiet;
+        impl Observer for Quiet {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &lucis_rover_ops::exec::Conflict) -> (Resolution, bool) {
+                (Resolution::Skip, false)
+            }
+            fn error(&mut self, e: &StepError) -> ErrorChoice {
+                panic!("{}", e.message());
+            }
+        }
+        let run = |steps| {
+            execute(
+                steps,
+                &WinPlatform,
+                Options::default(),
+                &Control::default(),
+                &mut Quiet,
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("mp-junction-{}", std::process::id()));
+        let target = dir.join("real folder");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("inside.txt"), "inside").unwrap();
+        let link = dir.join("jump");
+        let make = vec![Step::MakeLink {
+            target: target.clone(),
+            link: link.clone(),
+            kind: LinkKind::Junction,
+        }];
+        let made = run(make.clone());
+        assert_eq!(
+            fs::read_to_string(link.join("inside.txt")).unwrap(),
+            "inside"
+        );
+        assert_eq!(WinPlatform.link_kind(&link), Some(LinkKind::Junction));
+        assert_eq!(WinPlatform.link_kind(&target), None);
+        let undone = run(made.undo);
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert!(target.join("inside.txt").exists());
+        assert_eq!(undone.undo, make);
+        run(undone.undo);
+        assert_eq!(
+            fs::read_to_string(link.join("inside.txt")).unwrap(),
+            "inside"
+        );
+        fs::remove_dir(&link).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

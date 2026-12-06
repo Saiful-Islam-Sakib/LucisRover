@@ -7,7 +7,17 @@ use std::fs::{self, File, Metadata, Permissions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lucis_rover_core::path::os_path;
+pub use lucis_rover_core::path::os_path;
+
+/// Drops a `\\?\` prefix from a drive path (as `read_link` returns for junctions).
+pub fn plain(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy().into_owned();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        Some(rest) if rest.starts_with(r"UNC\") => PathBuf::from(format!(r"\\{}", &rest[4..])),
+        _ => p,
+    }
+}
 
 pub fn symlink_metadata(p: &Path) -> io::Result<Metadata> {
     fs::symlink_metadata(os_path(p))

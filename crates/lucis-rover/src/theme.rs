@@ -761,7 +761,7 @@ pub fn menu_glyph(label: &str) -> Option<char> {
         _ if starts("unpin") || starts("remove") => glyph::UNPIN,
         _ if starts("mount") => glyph::DISC,
         _ if starts("eject") => glyph::EJECT,
-        _ if starts("copy path") => '\u{E71B}',
+        _ if starts("copy path") || starts("create link") || starts("paste as link") => '\u{E71B}',
         _ if starts("move to recycle") || starts("delete") => glyph::DELETE,
         _ if starts("move to other") => '\u{E8DE}',
         _ if starts("move up") || l == "up" || starts("go back") => glyph::UP,

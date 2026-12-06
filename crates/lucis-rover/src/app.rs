@@ -31,6 +31,7 @@ use crate::{
     watch::FolderWatch,
     win,
 };
+use lucis_rover_ops::step::LinkKind;
 
 const THEME_POLL: Duration = Duration::from_secs(2);
 pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
@@ -936,6 +937,12 @@ impl App {
             Cmd::NewFolder => self.new_folder(s),
             Cmd::Undo => self.undo_last(),
             Cmd::Duplicate => self.duplicate(s),
+            Cmd::CreateSymlink => self.make_links(s, LinkKind::Symbolic, false),
+            Cmd::CreateHardLink => self.make_links(s, LinkKind::Hard, false),
+            Cmd::CreateJunction => self.make_links(s, LinkKind::Junction, false),
+            Cmd::PasteSymlink => self.make_links(s, LinkKind::Symbolic, true),
+            Cmd::PasteHardLink => self.make_links(s, LinkKind::Hard, true),
+            Cmd::PasteJunction => self.make_links(s, LinkKind::Junction, true),
             Cmd::CopyToOther => self.send_to_other_side(s, lucis_rover_ops::plan::Kind::Copy),
             Cmd::MoveToOther => self.send_to_other_side(s, lucis_rover_ops::plan::Kind::Move),
             Cmd::RescanDrives => self.rescan_devices(),

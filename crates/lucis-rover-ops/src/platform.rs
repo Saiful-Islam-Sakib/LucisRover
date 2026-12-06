@@ -1,5 +1,5 @@
 use crate::osfs;
-use crate::step::Ticket;
+use crate::step::{LinkKind, Ticket};
 use std::{
     fs, io,
     io::{Read, Write},
@@ -55,6 +55,51 @@ pub trait Platform {
     /// Programs that have `path` open, e.g. "WINWORD.EXE (Microsoft Word, PID 4242)".
     fn lock_holders(&self, _path: &Path) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Creates a link at `link` to `target`. Junctions need the Windows implementation.
+    fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
+        make_link(kind, target, link)
+    }
+
+    /// Whether `path` is a symbolic link or junction (hard links look like ordinary files).
+    fn link_kind(&self, path: &Path) -> Option<LinkKind> {
+        osfs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.file_type().is_symlink())
+            .map(|_| LinkKind::Symbolic)
+    }
+}
+
+/// Portable link creation: symbolic and hard links.
+pub fn make_link(kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
+    let (t, l) = (osfs::os_path(target), osfs::os_path(link));
+    match kind {
+        LinkKind::Hard => fs::hard_link(t, l),
+        #[cfg(windows)]
+        LinkKind::Symbolic => {
+            let r = if osfs::metadata(target).is_ok_and(|m| m.is_dir()) {
+                std::os::windows::fs::symlink_dir(target, l)
+            } else {
+                std::os::windows::fs::symlink_file(target, l)
+            };
+            r.map_err(|e| {
+                if e.raw_os_error() == Some(1314) {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "creating symbolic links needs Developer Mode or administrator rights (a junction or hard link doesn't)",
+                    )
+                } else {
+                    e
+                }
+            })
+        }
+        #[cfg(not(windows))]
+        LinkKind::Symbolic => std::os::unix::fs::symlink(target, l),
+        LinkKind::Junction => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "junctions can only be made on Windows",
+        )),
     }
 }
 

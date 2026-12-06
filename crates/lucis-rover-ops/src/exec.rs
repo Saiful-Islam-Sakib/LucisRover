@@ -3,7 +3,7 @@ use crate::{
     names::{UniqueStyle, same_path, unique_path},
     plan::{self, Kind, display_name},
     platform::{Platform, copy_link, is_dir_link, remove_all},
-    step::Step,
+    step::{LinkKind, Step},
     verify,
 };
 use lucis_rover_core::error::{FsError, FsErrorKind};
@@ -401,6 +401,46 @@ impl Executor<'_> {
                 if osfs::remove_dir(dir).is_ok() {
                     self.undo.push(Step::MkDir(dir.clone()));
                 }
+                Ok(Outcome::Done)
+            }
+            Step::MakeLink { target, link, kind } => {
+                if osfs::symlink_metadata(link).is_ok() {
+                    return Err(fail("create a link at", link)(io::Error::from(
+                        io::ErrorKind::AlreadyExists,
+                    )));
+                }
+                self.platform
+                    .create_link(*kind, target, link)
+                    .map_err(fail("create a link at", link))?;
+                // Undoing a hard link recycles that name; it may be the last one by then.
+                self.undo.push(match kind {
+                    LinkKind::Hard => Step::Trash(vec![link.clone()]),
+                    _ => Step::Unlink(link.clone()),
+                });
+                self.results.push(link.clone());
+                Ok(Outcome::Done)
+            }
+            Step::Unlink(link) => {
+                let Some(kind) = self.platform.link_kind(link) else {
+                    return Err(fail("remove the link", link)(io::Error::other(
+                        "it is no longer a link",
+                    )));
+                };
+                let target = osfs::read_link(link)
+                    .map(osfs::plain)
+                    .map_err(fail("read the link", link))?;
+                let md = osfs::symlink_metadata(link).map_err(fail("remove the link", link))?;
+                if is_dir_link(&md) {
+                    osfs::remove_dir(link)
+                } else {
+                    osfs::remove_file(link)
+                }
+                .map_err(fail("remove the link", link))?;
+                self.undo.push(Step::MakeLink {
+                    target,
+                    link: link.clone(),
+                    kind,
+                });
                 Ok(Outcome::Done)
             }
             Step::Trash(paths) => {
@@ -830,6 +870,73 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[test]
+    fn hard_links_are_made_and_undone_by_recycling() {
+        let (t, platform) = setup("exec-hardlink");
+        let link = t.path().join("dst/a link.txt");
+        let report = run(
+            vec![Step::MakeLink {
+                target: t.path().join("src/a.txt"),
+                link: link.clone(),
+                kind: LinkKind::Hard,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty());
+        assert_eq!(fs::read_to_string(&link).unwrap(), "new a");
+        assert_eq!(report.undo, vec![Step::Trash(vec![link.clone()])]);
+        // An existing name is never overwritten.
+        let again = run(
+            vec![Step::MakeLink {
+                target: t.path().join("src/sub/b.txt"),
+                link: link.clone(),
+                kind: LinkKind::Hard,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert_eq!(again.errors.len(), 1);
+        assert_eq!(fs::read_to_string(&link).unwrap(), "new a");
+    }
+
+    #[test]
+    fn symbolic_links_undo_and_redo_without_touching_the_target() {
+        let (t, platform) = setup("exec-symlink");
+        let target = t.path().join("src/sub");
+        let link = t.path().join("dst/sub link");
+        let make = vec![Step::MakeLink {
+            target: target.clone(),
+            link: link.clone(),
+            kind: LinkKind::Symbolic,
+        }];
+        let report = run(make.clone(), &platform, &mut Answers::default());
+        if report
+            .errors
+            .first()
+            .is_some_and(|e| e.detail.contains("Developer Mode"))
+        {
+            eprintln!("skipped: this account can't create symbolic links");
+            return;
+        }
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read_to_string(link.join("b.txt")).unwrap(), "b");
+        assert_eq!(report.undo, vec![Step::Unlink(link.clone())]);
+        let undo = run(report.undo, &platform, &mut Answers::default());
+        assert!(undo.errors.is_empty());
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert!(target.join("b.txt").exists());
+        assert_eq!(undo.undo, make);
+        // Unlink refuses real folders.
+        let refuse = run(
+            vec![Step::Unlink(target.clone())],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert_eq!(refuse.errors.len(), 1);
+        assert!(target.join("b.txt").exists());
     }
 
     #[test]

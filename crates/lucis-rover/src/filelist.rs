@@ -404,6 +404,24 @@ fn item_menu(
     if item(ui, "Duplicate", None) {
         *menu = Some(Some(Cmd::Duplicate));
     }
+    ui.menu_button(theme::mi("Create link"), |ui| {
+        let kinds: &[(&str, Cmd, &str)] = if e.is_dir {
+            &[
+                ("Symbolic link", Cmd::CreateSymlink, "Works anywhere, including network folders; needs Developer Mode or administrator rights"),
+                ("Junction", Cmd::CreateJunction, "A folder that leads to this one; local drives only, no special rights needed"),
+            ]
+        } else {
+            &[
+                ("Symbolic link", Cmd::CreateSymlink, "Points to this file by path; needs Developer Mode or administrator rights"),
+                ("Hard link", Cmd::CreateHardLink, "A second name for the same file on this drive; edits show in both"),
+            ]
+        };
+        for &(label, cmd, tip) in kinds {
+            if ui.button(theme::mi(label)).on_hover_text(tip).clicked() {
+                *menu = Some(Some(cmd));
+            }
+        }
+    });
     ui.menu_button(theme::mi("Other pane"), |ui| {
         if ui.button(theme::mi("Copy to other pane")).clicked() {
             *menu = Some(Some(Cmd::CopyToOther));
@@ -706,6 +724,19 @@ impl App {
                     {
                         out.background = Some(BgAction::Cmd(cmd));
                     }
+                }
+                if crate::winops::clipboard_has_files() {
+                    ui.menu_button(theme::mi("Paste as link"), |ui| {
+                        for (label, cmd) in [
+                            ("Symbolic link", Cmd::PasteSymlink),
+                            ("Hard link (files)", Cmd::PasteHardLink),
+                            ("Junction (folders)", Cmd::PasteJunction),
+                        ] {
+                            if ui.button(theme::mi(label)).clicked() {
+                                out.background = Some(BgAction::Cmd(cmd));
+                            }
+                        }
+                    });
                 }
                 ui.separator();
                 if ui
