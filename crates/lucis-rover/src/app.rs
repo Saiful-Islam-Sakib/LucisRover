@@ -168,6 +168,9 @@ pub struct App {
     pub(crate) dups: Option<crate::dups_ui::DupFinder>,
     pub(crate) disk_usage: Option<crate::diskusage_ui::DiskUsage>,
     pub(crate) compare: Option<crate::compare_ui::Compare>,
+    pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
+    /// First file picked for "Compare files", waiting for the second.
+    pub(crate) diff_pick: Option<PathBuf>,
     pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
     pub(crate) network: crate::network_ui::NetworkState,
@@ -292,6 +295,8 @@ impl App {
             batch: None,
             dups: None,
             disk_usage: None,
+            file_diff: None,
+            diff_pick: None,
             compare: None,
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
@@ -917,6 +922,7 @@ impl App {
             Cmd::FindDuplicates => self.open_find_duplicates(s),
             Cmd::DiskUsage => self.open_disk_usage(s),
             Cmd::CompareFolders => self.open_compare(),
+            Cmd::CompareFiles => self.compare_files(s),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
             Cmd::ToggleTerminal => self.toggle_terminal(),
@@ -1734,6 +1740,7 @@ impl eframe::App for App {
             || self.plugins.modal_open()
             || self.batch.is_some()
             || self.dups.is_some()
+            || self.file_diff.is_some()
             || self.compare.as_ref().is_some_and(|c| c.window)
             || self.tag_editor.is_some()
             || self.ws_dialog.is_some()
@@ -1767,6 +1774,7 @@ impl eframe::App for App {
         self.dups_window(&ctx);
         self.disk_usage_window(&ctx);
         self.compare_window(&ctx);
+        self.file_diff_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);
         self.preview_window(&ctx);

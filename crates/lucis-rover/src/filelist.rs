@@ -313,6 +313,7 @@ fn item_menu(
     tags: &crate::tags::Tags,
     tag: &mut Option<crate::tags_ui::TagMenu>,
     plugin: &mut Option<(crate::plugins_ui::ActionRef, lucis_rover_plugins::Place)>,
+    diff_pick: Option<&std::path::Path>,
 ) {
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
@@ -358,6 +359,16 @@ fn item_menu(
     } else {
         if item(ui, "Open with…", Some(Cmd::OpenWith)) {
             *menu = Some(Some(Cmd::OpenWith));
+        }
+        let compare = match diff_pick {
+            Some(p) if p != e.path => format!(
+                "Compare with \u{201C}{}\u{201D}",
+                p.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            _ => "Compare files".to_owned(),
+        };
+        if item(ui, &compare, Some(Cmd::CompareFiles)) {
+            *menu = Some(Some(Cmd::CompareFiles));
         }
         if crate::archive::is_supported(&e.path)
             && item(ui, "Browse archive", Some(Cmd::BrowseArchive))
@@ -558,6 +569,7 @@ impl App {
         let icons = &self.icons;
         let plugin_cache = &self.plugins.columns;
         let tags = &self.tags;
+        let diff_pick = self.diff_pick.as_deref();
         let tips_on = settings.folder_tips;
         let dragging = self.drag.as_ref().map(|d| d.paths.as_slice());
         let side = &mut self.sides[s];
@@ -1269,6 +1281,7 @@ impl App {
                                         tags,
                                         &mut out.tag,
                                         &mut out.plugin,
+                                        diff_pick,
                                     );
                                 });
                             }

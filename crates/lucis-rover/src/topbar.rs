@@ -314,10 +314,28 @@ impl App {
             }
             ui.add_space(12.0);
             let search_w = if narrow { 150.0 } else { 244.0 };
-            let address_w = (ui.available_width() - search_w - 14.0).max(120.0);
+            let tools_w = 2.0 * 32.0 + 2.0 + 10.0;
+            let address_w = (ui.available_width() - search_w - tools_w - 14.0).max(120.0);
             self.address_box(ui, s, address_w, &t);
             ui.add_space(14.0);
             self.filter_box(ui, s, search_w, &t);
+            ui.add_space(8.0);
+            let slot = theme::GlassSlot::begin(ui);
+            let content =
+                theme::icon_button(ui, glyph::SEARCH_CONTENT, true).on_hover_text(format!(
+                    "Search inside files ({})",
+                    shortcut_text(ui.ctx(), Cmd::Search)
+                ));
+            let palette = theme::icon_button(ui, glyph::COMMANDS, true).on_hover_text(format!(
+                "Command palette: run any command by name ({})",
+                shortcut_text(ui.ctx(), Cmd::CommandPalette)
+            ));
+            slot.end_pill(ui, 38.0, 1.0);
+            if content.clicked() {
+                self.run(Cmd::Search);
+            } else if palette.clicked() {
+                self.run(Cmd::CommandPalette);
+            }
         });
     }
 

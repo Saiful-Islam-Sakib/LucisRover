@@ -25,6 +25,11 @@ pub mod glyph {
     pub const CHEVRON_RIGHT: char = '\u{E76C}';
     pub const CHEVRON_DOWN: char = '\u{E70D}';
     pub const CHEVRON_UP: char = '\u{E70E}';
+    pub const CHEVRON_LEFT: char = '\u{E76B}';
+    pub const DOWN: char = '\u{E74B}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const COMMANDS: char = '\u{E945}';
+    pub const SEARCH_CONTENT: char = '\u{E71E}';
     pub const SEARCH: char = '\u{E721}';
     pub const ADD: char = '\u{E710}';
     pub const CLOSE: char = '\u{E8BB}';

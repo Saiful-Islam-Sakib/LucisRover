@@ -80,6 +80,40 @@ pub(crate) fn spans(path: &Path, text: &str, dark: bool) -> Option<Vec<Span>> {
     Some(out)
 }
 
+/// [`spans`] split per line, with ranges relative to each line; lines past the highlighting
+/// limit get no spans (drawn plain).
+pub(crate) fn line_spans(path: &Path, lines: &[String], dark: bool) -> Option<Vec<Vec<Span>>> {
+    let text = lines.join("\n");
+    let all = spans(path, &text, dark)?;
+    let mut out = vec![Vec::new(); lines.len()];
+    let mut start = 0;
+    let mut it = all.into_iter().peekable();
+    for (n, line) in lines.iter().enumerate() {
+        let end = start + line.len();
+        while let Some(s) = it.peek_mut() {
+            if s.range.start >= end {
+                break;
+            }
+            let (a, b) = (s.range.start.max(start), s.range.end.min(end));
+            if a < b {
+                out[n].push(Span {
+                    range: a - start..b - start,
+                    color: s.color,
+                    italic: s.italic,
+                });
+            }
+            if s.range.end <= end + 1 {
+                it.next();
+            } else {
+                s.range.start = end + 1;
+                break;
+            }
+        }
+        start = end + 1;
+    }
+    Some(out)
+}
+
 /// A layout job for `text` coloured by `spans`; anything past the last span is `plain`.
 pub(crate) fn job(text: &str, spans: &[Span], font: FontId, plain: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -119,5 +153,18 @@ mod tests {
         assert!(colors.len() >= 3, "{colors:?}");
         assert!(spans(Path::new("notes.txt"), "just words", true).is_none());
         assert!(spans(Path::new("script"), "#!/bin/bash\necho hi\n", true).is_some());
+    }
+
+    #[test]
+    fn line_spans_cover_each_line() {
+        let lines: Vec<String> = ["fn a() {", "    let s = \"x\";", "}"]
+            .map(str::to_owned)
+            .to_vec();
+        let per = line_spans(Path::new("a.rs"), &lines, true).unwrap();
+        assert_eq!(per.len(), 3);
+        for (l, s) in lines.iter().zip(&per) {
+            assert_eq!(s.first().unwrap().range.start, 0);
+            assert_eq!(s.last().unwrap().range.end, l.len());
+        }
     }
 }

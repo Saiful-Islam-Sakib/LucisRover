@@ -11,6 +11,7 @@ pub mod names;
 pub mod plan;
 pub mod platform;
 pub mod step;
+pub mod textdiff;
 pub mod verify;
 
 #[cfg(test)]

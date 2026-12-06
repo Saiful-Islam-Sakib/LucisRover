@@ -10,6 +10,20 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+### File diff and toolbar buttons (done)
+
+- **Compare files** (`lucis-rover-ops/src/textdiff.rs` engine + 6 tests, `diff_ui.rs` window), Beyond Compare style:
+  - Side-by-side, aligned lines (Patience diff via `similar`, 2 s limit then "approximate"), line numbers, red = only left, green = only right, amber = changed, with the changed **words** highlighted inside the line and syntax colours kept (`highlight::line_spans`).
+  - Prev/next difference (F7/F8 or Alt+Up/Down), "Difference n of m", added/removed/changed pills, an overview bar on the right (click/drag to jump), Shift+wheel scrolls sideways.
+  - Options: ignore whitespace, ignore case, only differences (3 lines of context; gaps are clickable to expand).
+  - Merge: ›/‹ arrows on each block copy it to the other side; Undo (Ctrl+Z), Save per side or Ctrl+S, asks on close/reload with unsaved changes. Saving keeps the encoding (UTF-8, UTF-8 BOM, UTF-16 LE/BE) and main line ending, and refuses if the file changed on disk since it was opened. Files with undecodable bytes are read-only.
+  - Binary files (NUL in the first 8 KB): aligned hex + ASCII view with differing bytes marked, "N bytes differ · first at 0x…", next/prev jumps between rows with differences. Limit 64 MB per file.
+  - Entry points: right-click a file → "Compare files" (two selected files; one selected in each pane; a file and its namesake in the other pane; otherwise it is *picked* and the next file's menu shows `Compare with "name"`), the palette ("Compare files…" opens an empty window with path fields), and **double-click a file in Compare folders** (the folder window steps aside and comes back on close, rescanning if a file was saved).
+  - The window owns the keyboard while open (app shortcuts like Ctrl+Z don't fire behind it).
+- **Toolbar**: two buttons right of the search box — Search inside files (Ctrl+Shift+F) and Command palette (Ctrl+Shift+P).
+- Test harness: `dclick:x,y` step in `LUCIS_ROVER_TEST_KEYS`. Debug builds load syntect grammars on first use (~1 s), so scripted clicks right after opening a diff need wait steps (`move:` repeats).
+- Verified by screenshots: text diff with word highlights, block copy (dirty marker, Save, Undo), hex view with F8, only-differences gaps, double-click from Compare folders and Esc back to it, toolbar buttons.
+
 ### Rename to "Lucis Rover File Manager" (done)
 
 - Display name **Lucis Rover File Manager** (window title, installer, Start menu); short prose name "Lucis Rover"; exe `LucisRover.exe` (`[[bin]]` in `crates/lucis-rover/Cargo.toml`); crates `lucis-rover*`; env vars `LUCIS_ROVER_*`; key folder `%USERPROFILE%\.lucis-rover`; repo folder `C:\source\LucisRover`. Installer AppId GUID unchanged so upgrades replace old installs.

@@ -59,6 +59,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [NEW] **Undo journal:** undo for rename/move/copy/new-folder/trash; clearly marked when undo is impossible
 - [NEW] **Staging basket:** collect files from many folders, then act on them together
 - [LX] Folder compare and one-way/two-way sync preview (Krusader-style); never deletes on destination without explicit confirmation
+- [NEW] File content diff (Beyond Compare-style): side-by-side text with word-level highlights, copy blocks between sides and save; hex compare for binary files
 - [LX] Create symlinks, hard links, junctions from the UI
 - [NEW] "Why can't I delete/eject this?" — Windows Restart Manager lists locking processes, with an option to close them
 - [NEW] Handle names Explorer struggles with: reserved names (`CON`, `aux.txt`), trailing dots/spaces, >260-char paths (via `\\?\` paths)

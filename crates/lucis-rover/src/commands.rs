@@ -30,6 +30,7 @@ pub enum Cmd {
     FindDuplicates,
     DiskUsage,
     CompareFolders,
+    CompareFiles,
     ComparePanes,
     SaveWorkspace,
     ToggleTerminal,
@@ -275,6 +276,7 @@ pub const COMMANDS: &[CmdInfo] = &[
     c(Cmd::FindDuplicates, "Find duplicate files…", &[], true),
     c(Cmd::DiskUsage, "Disk usage (treemap)…", &[], true),
     c(Cmd::CompareFolders, "Compare folders…", &[], true),
+    c(Cmd::CompareFiles, "Compare files…", &[], false),
     c(Cmd::ComparePanes, "Compare split panes", &[], true),
     c(Cmd::SaveWorkspace, "Save tabs as workspace…", &[], true),
     c(

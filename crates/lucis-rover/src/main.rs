@@ -15,6 +15,7 @@ mod compare_ui;
 mod components;
 mod content_svc;
 mod details;
+mod diff_ui;
 mod diskusage_ui;
 mod dragdrop;
 mod dups_ui;

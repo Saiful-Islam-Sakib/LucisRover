@@ -2,7 +2,8 @@
 //! seconds after startup and exits. Needed because PrintWindow can't capture OpenGL surfaces.
 //!
 //! `LUCIS_ROVER_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
-//! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330` or `scroll:400,300,-600`. Events are injected straight into egui, so this works
+//! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330`, `dclick:400,300` or
+//! `scroll:400,300,-600`. Events are injected straight into egui, so this works
 //! even when the window can't take OS focus (CI, background sessions).
 
 use std::{
@@ -98,6 +99,16 @@ impl Snapshot {
 fn parse_step(step: &str) -> Vec<Event> {
     if let Some(text) = step.strip_prefix("text:") {
         return vec![Event::Text(text.to_owned())];
+    }
+    // `dclick:x,y` double-clicks: both clicks in one frame, as steps are further apart than
+    // egui's double-click time.
+    if let Some(xy) = step.strip_prefix("dclick:") {
+        let click = parse_step(&format!("click-down:{xy}"));
+        if click.is_empty() {
+            return Vec::new();
+        }
+        let up = parse_step(&format!("click-up:{xy}"));
+        return [click.clone(), up.clone(), click, up].concat();
     }
     // `scroll:x,y,dy` wheels by `dy` points at x,y (negative scrolls down).
     if let Some(args) = step.strip_prefix("scroll:") {

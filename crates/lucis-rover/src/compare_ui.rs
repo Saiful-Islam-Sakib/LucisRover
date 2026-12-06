@@ -159,6 +159,15 @@ impl Compare {
         self.counts().iter().sum()
     }
 
+    /// Shows the window again after a file diff opened from it; compares again if a file was
+    /// saved there.
+    pub(crate) fn reopen(&mut self, ctx: &egui::Context, rescan: bool) {
+        self.window = true;
+        if rescan {
+            self.start(ctx);
+        }
+    }
+
     /// The comparison as seen from pane `side` showing `folder`.
     pub(crate) fn view(&self, side: usize, folder: Option<&Path>) -> Option<PaneView<'_>> {
         let (l, r) = self.roots.as_ref().filter(|_| self.inplace)?;
@@ -194,11 +203,15 @@ fn rgb(t: &Theme, dark: u32, light: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-fn green(t: &Theme) -> Color32 {
+pub(crate) fn green(t: &Theme) -> Color32 {
     rgb(t, 0x73C991, 0x107C10)
 }
 
-fn amber(t: &Theme) -> Color32 {
+pub(crate) fn red(t: &Theme) -> Color32 {
+    rgb(t, 0xF47067, 0xC42B1C)
+}
+
+pub(crate) fn amber(t: &Theme) -> Color32 {
     rgb(t, 0xE2C08D, 0x895503)
 }
 
@@ -414,6 +427,7 @@ impl App {
             return;
         }
         let mut close = false;
+        let mut open_file: Option<PathBuf> = None;
         let mut sync: Option<Vec<lucis_rover_ops::step::Step>> = None;
         let r = Modal::new(Id::unique("compare-folders")).show(ctx, |ui| {
             ui.set_width(940.0);
@@ -458,12 +472,20 @@ impl App {
                         &format!("{n} items compared in {:.1} s", took.as_secs_f32()),
                     );
                 } else {
-                    tree(ui, c, &t);
+                    tree(ui, c, &t, &mut open_file);
                 }
                 ui.add_space(10.0);
                 footer(ui, c, &t, &mut close);
             }
         });
+        if let Some(rel) = open_file
+            && let Some((l, r)) = c.roots.clone()
+        {
+            // The compare window is modal, so step aside while the files are compared.
+            c.window = false;
+            self.compare_files_for(l.join(&rel), r.join(&rel), true);
+            return;
+        }
         if close || (r.should_close() && c.preview.is_none()) {
             c.window = false;
             if !c.inplace {
@@ -638,7 +660,7 @@ fn visible(c: &Compare) -> Vec<usize> {
     out
 }
 
-fn tree(ui: &mut Ui, c: &mut Compare, t: &Theme) {
+fn tree(ui: &mut Ui, c: &mut Compare, t: &Theme, open_file: &mut Option<PathBuf>) {
     let rows = visible(c);
     let (l, r) = c.roots.clone().unwrap_or_default();
     card(ui, t, 0.0, |ui| {
@@ -755,7 +777,16 @@ fn tree(ui: &mut Ui, c: &mut Compare, t: &Theme) {
                     .size()
                     .x + 12.0;
                     pill(ui, center + pw / 2.0, y, label, col, t);
-                    resp.on_hover_text(it.rel.display().to_string());
+                    let both_files =
+                        matches!((it.left, it.right), (Some(a), Some(b)) if !a.is_dir && !b.is_dir);
+                    if both_files && resp.double_clicked() {
+                        *open_file = Some(it.rel.clone());
+                    }
+                    resp.on_hover_text(if both_files {
+                        format!("{}\nDouble-click to compare the contents", it.rel.display())
+                    } else {
+                        it.rel.display().to_string()
+                    });
                 }
             });
         if let Some(p) = toggle
