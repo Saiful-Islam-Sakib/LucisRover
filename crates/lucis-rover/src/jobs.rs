@@ -505,7 +505,7 @@ impl App {
         self.spawn_zip(What::Compress { sources, dest });
     }
 
-    /// Unpacks each selected ZIP into a new folder named after it.
+    /// Unpacks each selected archive into a new folder named after it.
     pub(crate) fn extract_selected(&mut self, s: usize) {
         let archives: Vec<PathBuf> = self
             .pane(s)
@@ -514,7 +514,7 @@ impl App {
             .map(|e| e.path.clone())
             .collect();
         if archives.is_empty() {
-            self.notify("Select a ZIP archive to extract.");
+            self.notify("Select an archive (ZIP, 7z, tar…) to extract.");
         }
         for archive in archives {
             self.spawn_zip(What::Extract {
@@ -524,7 +524,7 @@ impl App {
         }
     }
 
-    fn spawn_zip(&mut self, what: What) {
+    pub(crate) fn spawn_zip(&mut self, what: What) {
         let i = self.add_job(what.clone(), Phase::Running);
         let job = &mut self.ops.jobs[i];
         job.started = Some(Instant::now());

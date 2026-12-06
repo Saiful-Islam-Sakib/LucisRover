@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 lucis-rover-core = { version = "0.1.0", path = "../lucis-rover-core" }
+rayon = "1"
 regex = "1.11"
 serde = { version = "1.0.229", features = ["derive"] }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }

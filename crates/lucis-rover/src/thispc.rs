@@ -32,6 +32,7 @@ enum Act {
     Storage,
     Properties(PathBuf),
     ShellMenu(PathBuf),
+    DiskUsage(PathBuf),
     Cmd(Cmd),
 }
 
@@ -262,6 +263,7 @@ impl App {
             Some(Act::Eject(letter)) => self.eject_drive(letter),
             Some(Act::Disconnect(letter)) => self.disconnect_drive(letter, false),
             Some(Act::Storage) => self.open_storage(),
+            Some(Act::DiskUsage(p)) => self.disk_usage_for(p),
             Some(Act::Properties(p)) => self.shell.send(Request::Verb {
                 target: Target::Items(vec![p]),
                 verb: "properties",
@@ -329,6 +331,9 @@ fn paint_card(
             if ui.button(theme::mi("Storage and drives…")).clicked() {
                 *act = Some(Act::Storage);
             }
+        }
+        if ui.button(theme::mi("Disk usage…")).clicked() {
+            *act = Some(Act::DiskUsage(p.clone()));
         }
         ui.separator();
         if ui.button(theme::mi("Properties")).clicked() {

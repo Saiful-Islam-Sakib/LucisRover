@@ -65,7 +65,7 @@ pub(crate) enum Msg {
     /// Search-box results for a tab: (tab id, generation, results).
     BoxSearch(u64, u64, Box<Result<crate::boxsearch::Found, String>>),
     PreviewCompleted(u64, Result<crate::preview::PreviewData, String>),
-    ArchiveLoaded(u64, Result<crate::archive::ArchiveListing, String>),
+    ArchiveLoaded(u64, Result<std::sync::Arc<crate::archive::Catalog>, String>),
     FolderTip(PathBuf, String),
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Icon(crate::icons::Key, Option<egui::ColorImage>),
@@ -166,6 +166,7 @@ pub struct App {
     pub(crate) bm_popup: Option<crate::bookmark_ui::BmPopup>,
     pub(crate) batch: Option<crate::rename_ui::BatchRename>,
     pub(crate) dups: Option<crate::dups_ui::DupFinder>,
+    pub(crate) disk_usage: Option<crate::diskusage_ui::DiskUsage>,
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) star_rect: Rect,
     pub(crate) network_places: Vec<session::NetPlace>,
@@ -290,6 +291,7 @@ impl App {
             bm_popup: None,
             batch: None,
             dups: None,
+            disk_usage: None,
             compare: None,
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
@@ -856,7 +858,7 @@ impl App {
                 if let Some(path) = path {
                     self.open_archive(path);
                 } else {
-                    self.notify("Select a ZIP archive to browse.");
+                    self.notify("Select an archive (ZIP, 7z, tar…) to browse.");
                 }
             }
             Cmd::CompressZip => self.compress_selected(s),
@@ -913,6 +915,7 @@ impl App {
             Cmd::Rename => self.begin_rename(s),
             Cmd::BatchRename => self.open_batch_rename(s),
             Cmd::FindDuplicates => self.open_find_duplicates(s),
+            Cmd::DiskUsage => self.open_disk_usage(s),
             Cmd::CompareFolders => self.open_compare(),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
@@ -1762,6 +1765,7 @@ impl eframe::App for App {
         self.plugin_dialogs(&ctx);
         self.batch_rename_window(&ctx);
         self.dups_window(&ctx);
+        self.disk_usage_window(&ctx);
         self.compare_window(&ctx);
         self.tag_editor_window(&ctx);
         self.ws_dialog_window(&ctx);

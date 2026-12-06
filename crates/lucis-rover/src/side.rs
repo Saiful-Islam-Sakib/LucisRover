@@ -225,6 +225,7 @@ impl App {
                         ("Command palette", Cmd::CommandPalette),
                         ("Storage and drives", Cmd::OpenStorage),
                         ("Find duplicate files…", Cmd::FindDuplicates),
+                        ("Disk usage…", Cmd::DiskUsage),
                         ("Compare folders…", Cmd::CompareFolders),
                         ("Compare split panes", Cmd::ComparePanes),
                         ("Open as administrator", Cmd::RunAsAdmin),

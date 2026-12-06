@@ -16,6 +16,33 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Migration on first start (`Session::migrate_legacy`): `%APPDATA%\myProject` and `%LOCALAPPDATA%\myProject` are renamed to `LucisRover` if the new folder doesn't exist. The cloud config key in Credential Manager (`myProject/cloud-config-key`) is copied to the new target on first cloud use (`cloud::legacy_key`). These are the only intentional "myProject" strings left.
 - Signed message texts changed ("Lucis Rover update" / "Lucis Rover release key"), so release key #1 was re-certified with the root key; root public key unchanged. Verified: package chain with Python `cryptography`, title, data migration; fmt/clippy/tests pass.
 
+### Search & preview completion (done)
+
+Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already done in `1e9a371`, `d79780c` and `4944277`).
+
+- **Archives** (`archive.rs`): one format layer for ZIP, 7z (`sevenz-rust2`, including AES, BZip2, Deflate and PPMd), tar, tar.gz/tgz, tar.xz/txz (`lzma-rust2`), tar.bz2/tbz2 and tar.zst/tzst (`ruzstd`, multi-frame), plus single `.gz`/`.xz`/`.bz2`/`.zst` files. All pure Rust.
+  - `catalog()` lists entries once; `children()` builds a folder view; `walk()` streams entries for extraction.
+  - `safe_archive_name` rejects absolute paths, `..`, Windows-invalid characters (`:` blocks `C:x` and alternate data streams), and parts ending in a dot or space (`.. ` would mean `..`). Tar symlinks, hard links and device entries are skipped and counted.
+  - Archive browser: the catalog is read once on a worker, so navigation is instant. Double-click a file to open a temporary copy (`%TEMP%\LucisRover\archive-<hash>`). It has an **Extract all** button.
+  - **Extract all** (`zipjob::extract`) handles every format with progress, cancel, undo, and the single-root-folder rule. It names the folder after the archive (`src.tar.gz` → `src`).
+- **Disk usage** (`lucis-rover-ops/src/du.rs`, `diskusage_ui.rs`):
+  - The scan runs in parallel with rayon and doesn't follow links or junctions. Each folder keeps its 64 largest files, and the rest become one "N smaller files" node, so whole drives fit in memory.
+  - The window shows a sorted list with bars next to a squarified treemap coloured by file type (`theme::file_type_color`). It has folder headers, a hover tooltip, double-click to zoom, a breadcrumb and Up. Right-click gives Open, Show in file list and Move to Recycle Bin, and the tree updates.
+  - Opened from the command palette ("Disk usage (treemap)…"), the folder and background context menus, the ⋯ menu, and This PC drive cards.
+- **Code preview** (`highlight.rs`): syntect with pure-Rust `regex-fancy`, default grammars and themes (base16-ocean.dark / InspiredGitHub).
+  - Highlighting runs on the preview worker, capped at 512 KB / 10k lines; the rest stays plain.
+  - The coloured galley is laid out once per preview, not every frame. Files are detected by extension, special names (`Makefile`) or the shebang line.
+- **Media and documents** (`media.rs`):
+  - Quick Look and the details pane show Windows property-system values, the same as Explorer's Details pane: duration, artist, album, frame size and rate, bit rates, camera, exposure, date taken, pages, and so on. Windows formats them.
+  - Video, audio, HEIC/RAW and Office files show a shell thumbnail with `SIIGBF_THUMBNAILONLY`, never a generic icon.
+  - PDF page 1 is rendered by Windows' built-in engine (`Windows.Data.Pdf`) through `PdfCreateRenderer` on a **WARP (software) Direct2D device**.
+    - The default `RenderToStreamAsync` path picks the GPU. Combined with our OpenGL UI, it crashed the Intel D3D driver (`igd10um64gen11.dll`) at process exit (`0xC0000005`).
+    - WARP avoids GPU drivers entirely. It runs on a fresh MTA thread with `CoUninitialize`.
+- Verified:
+  - `cargo fmt`, strict workspace Clippy and `cargo test --workspace` pass. New tests cover format detection, unsafe names, ZIP/tar.gz/tar.xz/tbz2/tar.zst (two frames)/7z/.gz listing and extraction, treemap layout (area, no overlap, aspect ratio), the du scan (sums, small-file collapse, removal), highlighting, the PDF render (exact size, white background) and WAV properties.
+  - Screenshots: the treemap on a 312 MB demo tree (with the right-click menu), the tar.xz browser (symlink skipped), Rust highlighting, a WMV frame with properties, and a PDF first page with page count. The app exits with code 0 after a PDF preview.
+- After moving the repository folder, Cargo can reuse builds with the old path baked in (`env!("CARGO_MANIFEST_DIR")` in the plugin test). `cargo clean -p lucis-rover-plugins`, or a full `cargo clean`, fixes it.
+
 | Milestone | Status |
 |---|---|
 | 1. Browsing foundation | **Done** |
@@ -23,7 +50,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 | 3. Safe file operations | **Done** |
 | 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
 | 5. Linux partitions (read-only WSL backend) | **Implemented; manual validation pending** |
-| 6. Search & preview | **In progress** (recursive search, quick look, ZIP browsing) |
+| 6. Search & preview | **Done** (index, content search, quick look with code/PDF/media, archives, tags, duplicates, treemap) |
 | 7–8 | Not started |
 
 ### Milestone 4 checkpoint
@@ -55,7 +82,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Other archive formats and extraction are not implemented.
 - `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
 - Verified: `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**59 passed, 1 ignored**), and `cargo build --workspace --release`. Focused tests cover search, preview, ZIP listing, and traversal filtering. Screenshot smoke checks show the search dialog opening via `Ctrl+Shift+F`, the normal file pane, and a sample ZIP listing (~40 MB private memory).
-- Still planned for this milestone: USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted/code preview, richer PDF/audio/video metadata, and 7z/tar-family archive support. The recursive search fallback is the only whole-drive discovery option today; it can be slow on large/network locations.
+- Completed later (see "Search & preview completion" below and the Everything-style index, tags and duplicate-finder sections): USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted code preview, PDF/audio/video/photo preview, and 7z/tar archives.
 
 ## File-manager reliability and Explorer integration (in progress)
 

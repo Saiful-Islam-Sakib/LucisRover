@@ -1,4 +1,4 @@
-//! Compress to ZIP and Extract all, run as background jobs. Both report progress, honor
+//! Compress to ZIP and Extract all (ZIP, 7z, tar.*), run as background jobs. Both report progress, honor
 //! pause/cancel, remove partial output when cancelled, and undo by recycling what they created.
 
 use std::{
@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use chrono::{Datelike, Local, TimeZone, Timelike};
+use chrono::{Datelike, Local, Timelike};
 use lucis_rover_core::error::{FsError, FsErrorKind};
 use lucis_rover_ops::{
     exec::{Control, Progress, Report, StepError},
@@ -16,7 +16,7 @@ use lucis_rover_ops::{
     platform::{is_dir_link, remove_all},
     step::Step,
 };
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const CHUNK: usize = 256 * 1024;
 const TICK: Duration = Duration::from_millis(80);
@@ -143,20 +143,6 @@ fn zip_time(t: SystemTime) -> Option<zip::DateTime> {
         t.second() as u8,
     )
     .ok()
-}
-
-fn system_time(t: zip::DateTime) -> Option<SystemTime> {
-    let local = Local
-        .with_ymd_and_hms(
-            t.year().into(),
-            t.month().into(),
-            t.day().into(),
-            t.hour().into(),
-            t.minute().into(),
-            t.second().into(),
-        )
-        .earliest()?;
-    Some(local.into())
 }
 
 /// One file or folder to put in the archive.
@@ -317,8 +303,8 @@ fn stored_or_deflated(path: &Path) -> CompressionMethod {
     }
 }
 
-/// Unpacks `archive` into a new folder next to it, named after the archive (or after its single
-/// top-level folder). Entries with unsafe paths (absolute, `..`) are skipped.
+/// Unpacks `archive` (any [`crate::archive::Format`]) into a new folder next to it, named after
+/// the archive (or after its single top-level folder). Unsafe names, links and devices are skipped.
 pub(crate) fn extract(
     archive: &Path,
     control: &Control,
@@ -331,32 +317,46 @@ pub(crate) fn extract(
         last: Instant::now(),
         send,
     };
-    let mut zip =
-        match File::open(archive).and_then(|f| ZipArchive::new(f).map_err(io::Error::other)) {
-            Ok(z) => z,
-            Err(e) => {
-                run.fail("open", archive, &e);
-                return run.report;
-            }
-        };
-    run.progress.steps_total = zip.len() as u64;
-    run.progress.bytes_total = (0..zip.len())
-        .filter_map(|i| zip.by_index_raw(i).ok().map(|f| f.size()))
-        .sum();
+    run.progress.current = archive.to_path_buf();
     run.tick(true);
-    let names: Vec<String> = (0..zip.len())
-        .filter_map(|i| {
-            let f = zip.by_index_raw(i).ok()?;
-            crate::archive::safe_archive_name(f.name())
-        })
-        .collect();
+    // ZIP and 7z have a directory up front; tar is read through once here.
+    let catalog = match crate::archive::catalog(archive, usize::MAX, &|| !control.is_cancelled()) {
+        Ok(c) => c,
+        Err(reason) => {
+            run.fail_text("open", archive, reason);
+            return run.report;
+        }
+    };
+    if control.is_cancelled() {
+        run.report.cancelled = true;
+        return run.report;
+    }
+    run.progress.steps_total = catalog.entries.len() as u64;
+    run.progress.bytes_total = catalog.entries.iter().filter_map(|e| e.size).sum();
+    run.tick(true);
+    let names: Vec<String> = catalog.entries.into_iter().map(|e| e.name).collect();
     let root = single_root(&names).map(str::to_owned);
-    let folder = root.clone().unwrap_or_else(|| {
-        archive.file_stem().map_or_else(
-            || "Extracted".to_owned(),
-            |s| s.to_string_lossy().into_owned(),
-        )
-    });
+    let stem = || {
+        let name = archive
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        // "src.tar.gz" -> "src"
+        let lower = name.to_ascii_lowercase();
+        let cut = [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"]
+            .iter()
+            .find(|s| lower.ends_with(*s))
+            .map_or_else(
+                || name.rfind('.').unwrap_or(name.len()),
+                |s| name.len() - s.len(),
+            );
+        let stem = name[..cut].trim_end_matches(['.', ' ']);
+        if stem.is_empty() {
+            "Extracted".to_owned()
+        } else {
+            stem.to_owned()
+        }
+    };
+    let folder = root.clone().unwrap_or_else(stem);
     let dest = free_path(archive.parent().unwrap_or(Path::new(".")), &folder, true);
     let dest = dest.as_path();
     if let Err(e) = fs::create_dir(dest) {
@@ -364,28 +364,27 @@ pub(crate) fn extract(
         return run.report;
     }
     let mut written = 0u64;
-    for i in 0..zip.len() {
+    let mut cancelled = false;
+    let walked = crate::archive::walk(archive, &mut |visit| {
+        use crate::archive::{Next, Visit};
         if !run.control.checkpoint() {
-            break;
+            cancelled = true;
+            return Next::Stop;
         }
-        run.progress.steps_done += 1;
-        let mut entry = match zip.by_index(i) {
-            Ok(e) => e,
-            Err(e) => {
-                let reason = match e {
-                    zip::result::ZipError::UnsupportedArchive(m) if m.contains("assword") => {
-                        "it's protected with a password".to_owned()
-                    }
-                    other => other.to_string(),
-                };
-                run.fail_text("extract", &archive.join(format!("#{i}")), reason);
-                continue;
+        let (entry, reader) = match visit {
+            Visit::Skipped => {
+                run.report.skipped += 1;
+                return Next::Continue;
             }
+            Visit::Error(name, reason) => {
+                run.fail_text("extract", &archive.join(name), reason);
+                return Next::Continue;
+            }
+            Visit::Dir(e) => (e, None),
+            Visit::File(e, r) => (e, Some(r)),
         };
-        let Some(mut name) = crate::archive::safe_archive_name(entry.name()) else {
-            run.report.skipped += 1;
-            continue;
-        };
+        run.progress.steps_done += 1;
+        let mut name = entry.name;
         if let Some(root) = &root {
             match name
                 .strip_prefix(root.as_str())
@@ -393,41 +392,51 @@ pub(crate) fn extract(
             {
                 Some(rest) => name = rest.to_owned(),
                 // The root folder's own entry.
-                None => continue,
+                None => return Next::Continue,
             }
         }
         let target = name.split('/').fold(dest.to_path_buf(), |p, c| p.join(c));
         run.progress.current = target.clone();
-        if entry.is_dir() {
+        let Some(reader) = reader else {
             if let Err(e) = fs::create_dir_all(&target) {
                 run.fail("create", &target, &e);
             }
-            continue;
-        }
-        let size = entry.size();
-        let modified = entry.last_modified().and_then(system_time);
+            return Next::Continue;
+        };
         let result = (|| {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
             let mut out = BufWriter::new(File::create_new(&target)?);
-            let done = run.pump(&mut entry, &mut out)?;
+            let done = run.pump(reader, &mut out)?;
             let file = out.into_inner().map_err(|e| e.into_error())?;
-            if let Some(t) = modified {
+            if let Some(t) = entry.modified {
                 let _ = file.set_modified(t);
             }
             Ok::<bool, io::Error>(done)
         })();
         match result {
-            Ok(true) => written += 1,
-            Ok(false) => break,
+            Ok(true) => {
+                written += 1;
+                Next::Continue
+            }
+            Ok(false) => {
+                cancelled = true;
+                Next::Stop
+            }
             Err(e) => {
                 run.fail("extract", &target, &e);
-                run.progress.bytes_done += size;
+                run.progress.bytes_done += entry.size.unwrap_or(0);
+                Next::Continue
             }
         }
+    });
+    if let Err(reason) = walked
+        && !cancelled
+    {
+        run.fail_text("extract", archive, reason);
     }
-    run.report.done = u64::from(written > 0 || zip.is_empty());
+    run.report.done = u64::from(written > 0 || names.is_empty());
     run.report.bytes = run.progress.bytes_done;
     run.finish(dest)
 }
@@ -503,6 +512,26 @@ mod tests {
         assert_eq!(report.skipped, 1);
         assert!(out.join("ok.txt").exists());
         assert!(!tmp.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn extracts_tar_gz_into_a_folder_named_after_it() {
+        use crate::archive::tests::{gzip, sample_tar};
+        let tmp = TempDir::new("zipjob-tgz");
+        let archive = tmp.path().join("src.tar.gz");
+        fs::write(&archive, gzip(&sample_tar())).unwrap();
+        let report = extract(&archive, &Control::default(), &mut |_| {});
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        // The unsafe "../outside.txt" and the symlink are skipped.
+        assert_eq!(report.skipped, 2);
+        // Everything lives in "docs/", so that's the folder.
+        let root = tmp.path().join("docs");
+        assert_eq!(report.results, vec![root.clone()]);
+        assert_eq!(
+            fs::read_to_string(root.join("readme.txt")).unwrap(),
+            "read me"
+        );
+        assert!(!tmp.path().join("outside.txt").exists());
     }
 
     #[test]

@@ -4,3 +4,6 @@
 *.key
 
 *.7z
+# Signing-key folder backups (e.g. .lucis-rover.zip) must never be committed.
+/.lucis-rover*
+/.myproject*

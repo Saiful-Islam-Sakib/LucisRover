@@ -3,6 +3,7 @@
 
 pub mod batch;
 pub mod compare;
+pub mod du;
 pub mod dups;
 pub mod exec;
 pub mod journal;

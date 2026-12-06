@@ -352,12 +352,15 @@ fn item_menu(
         if item(ui, "Open in other pane", None) {
             *menu = Some(Some(Cmd::ShowInOtherSide));
         }
+        if item(ui, "Disk usage…", Some(Cmd::DiskUsage)) {
+            *menu = Some(Some(Cmd::DiskUsage));
+        }
     } else {
         if item(ui, "Open with…", Some(Cmd::OpenWith)) {
             *menu = Some(Some(Cmd::OpenWith));
         }
         if crate::archive::is_supported(&e.path)
-            && item(ui, "Browse ZIP archive", Some(Cmd::BrowseArchive))
+            && item(ui, "Browse archive", Some(Cmd::BrowseArchive))
         {
             *menu = Some(Some(Cmd::BrowseArchive));
         }
@@ -704,6 +707,9 @@ impl App {
                 }
                 if ui.button(theme::mi("Find duplicate files…")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::FindDuplicates));
+                }
+                if ui.button(theme::mi("Disk usage…")).clicked() {
+                    out.background = Some(BgAction::Cmd(Cmd::DiskUsage));
                 }
                 if ui.button(theme::mi("Compare folders…")).clicked() {
                     out.background = Some(BgAction::Cmd(Cmd::CompareFolders));

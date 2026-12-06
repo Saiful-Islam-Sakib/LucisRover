@@ -1,8 +1,8 @@
 //! Spacebar quick-look window for asynchronous text, image, and folder previews.
 
-use std::{path::PathBuf, thread};
+use std::{path::PathBuf, sync::Arc, thread};
 
-use eframe::egui::{self, RichText, TextureHandle};
+use eframe::egui::{self, Galley, RichText, TextureHandle};
 
 use crate::{
     app::{App, Msg},
@@ -16,6 +16,8 @@ pub(crate) struct PreviewState {
     loading: bool,
     data: Option<PreviewData>,
     texture: Option<TextureHandle>,
+    /// Laid-out highlighted code, built once per preview.
+    code: Option<Arc<Galley>>,
     error: Option<String>,
 }
 
@@ -51,7 +53,7 @@ impl App {
         match result {
             Ok(data) => {
                 self.preview.texture = match &data.content {
-                    PreviewContent::Image(image) => {
+                    PreviewContent::Image(image) | PreviewContent::Thumbnail(image) => {
                         let size = [image.width() as usize, image.height() as usize];
                         let pixels = image.as_raw();
                         Some(self.ctx.load_texture(
@@ -59,6 +61,15 @@ impl App {
                             egui::ColorImage::from_rgba_unmultiplied(size, pixels),
                             egui::TextureOptions::LINEAR,
                         ))
+                    }
+                    _ => None,
+                };
+                self.preview.code = match &data.content {
+                    PreviewContent::Code(text, spans) => {
+                        let font = egui::TextStyle::Monospace.resolve(&self.ctx.global_style());
+                        let plain = crate::theme::Theme::get(&self.ctx).text;
+                        let job = crate::highlight::job(text, spans, font, plain);
+                        Some(self.ctx.fonts_mut(|f| f.layout_job(job)))
                     }
                     _ => None,
                 };
@@ -113,6 +124,18 @@ impl App {
                                 .weak(),
                         );
                     }
+                    if !data.props.is_empty() {
+                        egui::Grid::new("quick-look-props")
+                            .num_columns(2)
+                            .spacing([16.0, 2.0])
+                            .show(ui, |ui| {
+                                for (label, value) in &data.props {
+                                    ui.label(RichText::new(*label).small().weak());
+                                    ui.label(RichText::new(value).small());
+                                    ui.end_row();
+                                }
+                            });
+                    }
                     ui.separator();
                     match &mut data.content {
                         PreviewContent::Text(text) => {
@@ -125,7 +148,14 @@ impl App {
                                 );
                             });
                         }
-                        PreviewContent::Image(_) => {
+                        PreviewContent::Code(..) => {
+                            if let Some(galley) = &self.preview.code {
+                                egui::ScrollArea::both().show(ui, |ui| {
+                                    ui.add(egui::Label::new(galley.clone()).selectable(true));
+                                });
+                            }
+                        }
+                        PreviewContent::Image(_) | PreviewContent::Thumbnail(_) => {
                             if let Some(texture) = &self.preview.texture {
                                 let available = ui.available_size();
                                 let image_size = texture.resolution_vec2();
@@ -207,9 +237,18 @@ impl PreviewState {
         self.loading = true;
         self.data = None;
         self.texture = None;
+        self.code = None;
         self.error = None;
+        let dark = crate::theme::Theme::get(&ctx).dark;
         thread::spawn(move || {
-            let result = crate::preview::load(path);
+            let result = crate::preview::load(path).map(|mut data| {
+                if let PreviewContent::Text(text) = &mut data.content
+                    && let Some(spans) = crate::highlight::spans(&data.path, text, dark)
+                {
+                    data.content = PreviewContent::Code(std::mem::take(text), spans);
+                }
+                data
+            });
             if tx.send(Msg::PreviewCompleted(id, result)).is_ok() {
                 ctx.request_repaint();
             }

@@ -1515,10 +1515,9 @@ pub fn capacity_bar(ui: &mut Ui, used: f32, indent: f32) {
     ui.painter().rect_filled(fill, 2, color);
 }
 
-/// Fallback artwork for files before (or without) the shell's icon: a small page with the
-/// extension, tinted by file category.
-pub fn paint_file_badge(ui: &Ui, rect: Rect, ext: &str, t: &Theme) {
-    let color = match ext {
+/// The colour of a file category (archives, images, code, media, programs), by extension.
+pub fn file_type_color(ext: &str, t: &Theme) -> Color32 {
+    match ext {
         "pdf" => hex(0xc26060),
         "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" | "zst" => hex(0x9a79b9),
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "heic" | "tif"
@@ -1531,7 +1530,13 @@ pub fn paint_file_badge(ui: &Ui, rect: Rect, ext: &str, t: &Theme) {
         }
         "exe" | "msi" | "dll" => hex(0x6c7a89),
         _ => t.muted,
-    };
+    }
+}
+
+/// Fallback artwork for files before (or without) the shell's icon: a small page with the
+/// extension, tinted by file category.
+pub fn paint_file_badge(ui: &Ui, rect: Rect, ext: &str, t: &Theme) {
+    let color = file_type_color(ext, t);
     let h = rect.height() * 0.92;
     let page = Rect::from_center_size(rect.center(), Vec2::new(h * 0.76, h));
     let fold = (h * 0.26).round();

@@ -196,7 +196,7 @@ fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-mod shell {
+pub(crate) mod shell {
     use std::{ffi::c_void, mem::size_of, path::Path};
 
     use eframe::egui::ColorImage;
@@ -213,7 +213,7 @@ mod shell {
                 Shell::{
                     IShellItemImageFactory, SHCreateItemFromParsingName, SHFILEINFOW, SHGFI_ICON,
                     SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SIIGBF_BIGGERSIZEOK,
-                    SIIGBF_RESIZETOFIT,
+                    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
                 },
                 WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
             },
@@ -271,17 +271,25 @@ mod shell {
     }
 
     pub fn thumbnail(path: &Path, size: u32) -> Option<ColorImage> {
+        shell_image(path, size, false)
+    }
+
+    /// A real thumbnail (PDF page, video frame, album art), never the file type's icon.
+    pub fn thumbnail_only(path: &Path, size: u32) -> Option<ColorImage> {
+        shell_image(path, size, true)
+    }
+
+    fn shell_image(path: &Path, size: u32, only_thumbnail: bool) -> Option<ColorImage> {
         let w = wide(path.as_os_str());
+        let mut flags = SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK;
+        if only_thumbnail {
+            flags |= SIIGBF_THUMBNAILONLY;
+        }
         unsafe {
             let factory: IShellItemImageFactory =
                 SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).ok()?;
             let s = size as i32;
-            let bmp = factory
-                .GetImage(
-                    SIZE { cx: s, cy: s },
-                    SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK,
-                )
-                .ok()?;
+            let bmp = factory.GetImage(SIZE { cx: s, cy: s }, flags).ok()?;
             let img = bitmap_pixels(bmp).map(|(w, h, mut px)| {
                 // Photos often come back with an empty alpha channel.
                 if px.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {

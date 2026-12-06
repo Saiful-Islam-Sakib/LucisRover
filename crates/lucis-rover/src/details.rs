@@ -109,7 +109,7 @@ impl App {
         let mut drew = false;
         if let Some(Ok(data)) = &self.details.data {
             match &data.content {
-                PreviewContent::Image(img) => {
+                PreviewContent::Image(img) | PreviewContent::Thumbnail(img) => {
                     let tex = self.details.texture.get_or_insert_with(|| {
                         let size = [img.width() as usize, img.height() as usize];
                         let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
@@ -129,6 +129,7 @@ impl App {
                     drew = true;
                 }
                 PreviewContent::Text(text)
+                | PreviewContent::Code(text, _)
                 | PreviewContent::Plugin(_, lucis_rover_plugins::PreviewOut { text, .. })
                     if !text.is_empty() =>
                 {
@@ -206,12 +207,18 @@ impl App {
                         rows.push(("Dimensions", format!("{} × {}", img.width(), img.height())))
                     }
                     PreviewContent::Info(i) => rows.push(("Note", i.clone())),
-                    PreviewContent::Text(_) => {}
+                    PreviewContent::Thumbnail(_) => {}
+                    PreviewContent::Text(_) | PreviewContent::Code(..) => {}
                     PreviewContent::Plugin(source, out) => {
                         for (k, v) in &out.table {
                             rows.push((k.as_str(), v.clone()));
                         }
                         rows.push(("Preview by", source.clone()));
+                    }
+                }
+                for (label, value) in &d.props {
+                    if !rows.iter().any(|(l, _)| l == label) {
+                        rows.push((label, value.clone()));
                     }
                 }
             }

@@ -1,4 +1,5 @@
-//! Bounded quick-look extraction for folders, text, and common image formats.
+//! Bounded quick-look extraction for folders, text, code, images, and (through Windows) media and
+//! document thumbnails and properties.
 
 use std::{
     fs,
@@ -16,11 +17,17 @@ pub(crate) struct PreviewData {
     pub size: Option<u64>,
     pub modified: Option<SystemTime>,
     pub content: PreviewContent,
+    /// Media and document details from Windows (artist, duration, camera, pages…).
+    pub props: Vec<(&'static str, String)>,
 }
 
 pub(crate) enum PreviewContent {
     Text(String),
+    /// Source code or markup, with syntax colours.
+    Code(String, Vec<crate::highlight::Span>),
     Image(image::RgbaImage),
+    /// A Windows shell thumbnail (PDF page, video frame, album art): not the file's real size.
+    Thumbnail(image::RgbaImage),
     Folder(Vec<String>),
     Info(String),
     /// From a plugin: (plugin name, what it returned).
@@ -31,6 +38,10 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
     let metadata = fs::symlink_metadata(&path)
         .map_err(|error| format!("Couldn't inspect {}: {error}", path.display()))?;
     let is_link = metadata.file_type().is_symlink();
+    let is_pdf = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let mut pdf_pages = None;
     let size = (!metadata.is_dir()).then_some(metadata.len());
     let content = if metadata.is_dir() {
         folder_preview(&path)?
@@ -45,20 +56,40 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
         }
     } else if is_image(&path) {
         image_preview(&path, metadata.len())?
+    } else if is_pdf && let Some((page, pages)) = crate::media::pdf_page(&path, 900) {
+        pdf_pages = Some(pages);
+        PreviewContent::Thumbnail(page)
+    } else if let Some(thumb) = crate::media::wants_shell_thumbnail(&path)
+        .then(|| crate::media::thumbnail(&path, 768))
+        .flatten()
+    {
+        PreviewContent::Thumbnail(thumb)
     } else if let Some(kind) = metadata_only_kind(&path) {
+        let verb = if kind == "PDF" { "view" } else { "play" };
         PreviewContent::Info(format!(
-            "{kind} metadata preview. Size and modified time are shown above; open the file for full playback or rendering."
+            "{kind} file. Windows has no thumbnail for it; open the file to {verb} it."
         ))
     } else if metadata.len() > MAX_TEXT_BYTES {
         PreviewContent::Info("Preview limited to text files up to 2 MiB.".into())
     } else {
         text_preview(&path)?
     };
+    let mut props = if !metadata.is_dir() && !is_link && crate::media::has_properties(&path) {
+        crate::media::properties(&path)
+    } else {
+        Vec::new()
+    };
+    if let Some(n) = pdf_pages
+        && !props.iter().any(|(l, _)| *l == "Pages")
+    {
+        props.push(("Pages", n.to_string()));
+    }
     Ok(PreviewData {
         path,
         size,
         modified: metadata.modified().ok(),
         content,
+        props,
     })
 }
 
