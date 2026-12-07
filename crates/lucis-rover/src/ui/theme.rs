@@ -1,6 +1,8 @@
 //! The visual design from `design/ui-mockup.html`: light/dark palettes and compact/comfortable
 //! density applied to egui's style, plus the small painted widgets the browsing UI is built from.
 
+pub(crate) mod status;
+
 use std::sync::Arc;
 
 use eframe::egui::{

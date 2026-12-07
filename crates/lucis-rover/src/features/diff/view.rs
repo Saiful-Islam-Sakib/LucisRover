@@ -3,11 +3,7 @@
 //! block can be copied to the other side and saved (encoding and line endings preserved).
 //! Binary files get an aligned hex view with the differing bytes marked.
 
-use lucis_rover_ops::osfs;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::path::PathBuf;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -15,101 +11,19 @@ use egui::{
     Ui, UiBuilder, Vec2,
 };
 use lucis_rover_core::format::{format_size, format_time};
-use lucis_rover_ops::textdiff::{self, Diff, Kind, Options, Text};
+use lucis_rover_ops::textdiff::{Kind, Options};
 
 use crate::app::App;
-use crate::compare_ui::{amber, green, red};
-use crate::highlight::{self, Span};
+use crate::services::highlight::Span;
 use crate::theme::{self, Theme, glyph};
 use crate::ui::repaint::wake;
+use crate::ui::theme::status::{amber, green, red};
 use crate::ui::widgets::{ghost_button, pill, primary_button};
 
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// Unchanged lines kept around each block when only differences are shown.
-const CONTEXT: usize = 3;
-const HEX_ROW: usize = 16;
+pub(crate) use super::state::FileDiff;
+use super::state::*;
+
 const OVERVIEW_W: f32 = 12.0;
-
-struct File {
-    path: PathBuf,
-    text: Text,
-    spans: Vec<Vec<Span>>,
-    size: u64,
-    modified: Option<SystemTime>,
-    dirty: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Disp {
-    Row(usize),
-    /// Hidden unchanged rows: (first row, count).
-    Gap(usize, usize),
-}
-
-struct TextView {
-    files: [File; 2],
-    diff: Diff,
-    disp: Vec<Disp>,
-    /// Display index of every row (a hidden row maps to its gap).
-    disp_of_row: Vec<usize>,
-    /// Longest line, in characters, for sideways scrolling.
-    widest: usize,
-}
-
-struct Binary {
-    data: [Vec<u8>; 2],
-    meta: [(u64, Option<SystemTime>); 2],
-    /// Hex rows containing a difference.
-    diff_rows: Vec<usize>,
-    differing: u64,
-    first: Option<usize>,
-}
-
-enum Loaded {
-    Text(Box<[File; 2]>, Diff),
-    Binary(Binary),
-    Error(String),
-}
-
-enum Content {
-    Empty,
-    Loading(Arc<Mutex<Option<Loaded>>>),
-    Text(Box<TextView>),
-    Binary(Binary),
-    Error(String),
-}
-
-struct Snap {
-    lines: [Vec<String>; 2],
-    spans: [Vec<Vec<Span>>; 2],
-    dirty: [bool; 2],
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Pending {
-    Close,
-    Reload,
-}
-
-pub(crate) struct FileDiff {
-    paths: [String; 2],
-    content: Content,
-    opts: Options,
-    only_diffs: bool,
-    expanded: HashSet<usize>,
-    /// Current block (text) or difference row index (binary).
-    current: Option<usize>,
-    /// Display row to scroll to next frame.
-    jump: Option<usize>,
-    hscroll: f32,
-    undo: Vec<Snap>,
-    confirm: Option<Pending>,
-    status: Option<String>,
-    /// Opened from "Compare folders": go back there when closed.
-    pub(crate) back_to_compare: bool,
-    /// A file was saved, so a folder comparison is out of date.
-    pub(crate) saved: bool,
-}
 
 enum Act {
     Next,
@@ -124,331 +38,6 @@ enum Act {
     Reload,
     Swap,
     Close,
-}
-
-impl FileDiff {
-    fn new(a: Option<PathBuf>, b: Option<PathBuf>, ctx: &egui::Context) -> Self {
-        let s = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
-        let mut d = Self {
-            paths: [s(a), s(b)],
-            content: Content::Empty,
-            opts: Options::default(),
-            only_diffs: false,
-            expanded: HashSet::new(),
-            current: None,
-            jump: None,
-            hscroll: 0.0,
-            undo: Vec::new(),
-            confirm: None,
-            status: None,
-            back_to_compare: false,
-            saved: false,
-        };
-        if d.paths.iter().all(|p| !p.trim().is_empty()) {
-            d.load(ctx);
-        }
-        d
-    }
-
-    fn dirty(&self) -> bool {
-        matches!(&self.content, Content::Text(v) if v.files.iter().any(|f| f.dirty))
-    }
-
-    fn load(&mut self, ctx: &egui::Context) {
-        let paths = self
-            .paths
-            .clone()
-            .map(|p| PathBuf::from(p.trim().trim_matches('"')));
-        let slot = Arc::new(Mutex::new(None));
-        let (out, opts, dark, ctx) = (slot.clone(), self.opts, Theme::get(ctx).dark, ctx.clone());
-        std::thread::spawn(move || {
-            let r = load(&paths, opts, dark);
-            *out.lock().expect("not poisoned") = Some(r);
-            ctx.request_repaint();
-        });
-        self.content = Content::Loading(slot);
-        self.undo.clear();
-        self.current = None;
-        self.expanded.clear();
-        self.hscroll = 0.0;
-        self.status = None;
-    }
-
-    fn poll(&mut self) {
-        let Content::Loading(slot) = &self.content else {
-            return;
-        };
-        let Some(r) = slot.lock().expect("not poisoned").take() else {
-            return;
-        };
-        self.content = match r {
-            Loaded::Text(files, diff) => {
-                let mut v = TextView {
-                    files: *files,
-                    diff,
-                    disp: Vec::new(),
-                    disp_of_row: Vec::new(),
-                    widest: 0,
-                };
-                v.rebuild(self.only_diffs, &self.expanded);
-                Content::Text(Box::new(v))
-            }
-            Loaded::Binary(b) => Content::Binary(b),
-            Loaded::Error(e) => Content::Error(e),
-        };
-        self.jump_to(0);
-    }
-
-    /// Moves to block `i` (or the first difference) and scrolls it into view.
-    fn jump_to(&mut self, i: usize) {
-        match &self.content {
-            Content::Text(v) if !v.diff.hunks.is_empty() => {
-                let i = i.min(v.diff.hunks.len() - 1);
-                self.current = Some(i);
-                self.jump = Some(v.disp_of_row[v.diff.hunks[i].rows.start]);
-            }
-            Content::Binary(b) if !b.diff_rows.is_empty() => {
-                let i = i.min(b.diff_rows.len() - 1);
-                self.current = Some(i);
-                self.jump = Some(b.diff_rows[i]);
-            }
-            _ => self.current = None,
-        }
-    }
-
-    fn count(&self) -> usize {
-        match &self.content {
-            Content::Text(v) => v.diff.hunks.len(),
-            Content::Binary(b) => b.diff_rows.len(),
-            _ => 0,
-        }
-    }
-
-    fn rediff(&mut self) {
-        if let Content::Text(v) = &mut self.content {
-            v.diff = textdiff::diff(&v.files[0].text.lines, &v.files[1].text.lines, &self.opts);
-            v.rebuild(self.only_diffs, &self.expanded);
-            let n = v.diff.hunks.len();
-            self.current = self.current.filter(|_| n > 0).map(|c| c.min(n - 1));
-        }
-    }
-
-    fn copy(&mut self, h: usize, to_right: bool) {
-        let Content::Text(v) = &mut self.content else {
-            return;
-        };
-        let Some(hunk) = v.diff.hunks.get(h).cloned() else {
-            return;
-        };
-        let target = usize::from(to_right);
-        if v.files[target].text.lossy {
-            self.status = Some(
-                "That file has characters that can't be saved back unchanged, so it's read-only."
-                    .into(),
-            );
-            return;
-        }
-        self.undo.push(Snap {
-            lines: [0, 1].map(|k| v.files[k].text.lines.clone()),
-            spans: [0, 1].map(|k| v.files[k].spans.clone()),
-            dirty: [0, 1].map(|k| v.files[k].dirty),
-        });
-        let [l, r] = &mut v.files;
-        textdiff::copy_hunk(&mut l.text.lines, &mut r.text.lines, &hunk, to_right);
-        if to_right {
-            let src = l.spans[hunk.left.clone()].to_vec();
-            r.spans.splice(hunk.right.clone(), src);
-        } else {
-            let src = r.spans[hunk.right.clone()].to_vec();
-            l.spans.splice(hunk.left.clone(), src);
-        }
-        v.files[target].dirty = true;
-        self.rediff();
-        // Stay on the next block where this one was.
-        if let Content::Text(v) = &self.content
-            && !v.diff.hunks.is_empty()
-        {
-            self.current = Some(h.min(v.diff.hunks.len() - 1));
-        }
-    }
-
-    fn undo(&mut self) {
-        let Content::Text(v) = &mut self.content else {
-            return;
-        };
-        let Some(s) = self.undo.pop() else { return };
-        let [l0, l1] = s.lines;
-        let [s0, s1] = s.spans;
-        for (f, (lines, spans, dirty)) in v
-            .files
-            .iter_mut()
-            .zip([(l0, s0, s.dirty[0]), (l1, s1, s.dirty[1])])
-        {
-            f.text.lines = lines;
-            f.spans = spans;
-            f.dirty = dirty;
-        }
-        self.rediff();
-    }
-
-    fn save(&mut self, side: usize) {
-        let Content::Text(v) = &mut self.content else {
-            return;
-        };
-        let f = &mut v.files[side];
-        if !f.dirty {
-            return;
-        }
-        // Don't overwrite changes made by another program since the file was opened.
-        let now = osfs::metadata(&f.path).and_then(|m| m.modified()).ok();
-        if now.is_some() && now != f.modified {
-            self.status = Some(format!(
-                "{} was changed by another program after it was opened. Reload it before saving.",
-                name(&f.path)
-            ));
-            return;
-        }
-        match osfs::write(&f.path, textdiff::encode(&f.text)) {
-            Ok(()) => {
-                f.dirty = false;
-                let md = osfs::metadata(&f.path).ok();
-                f.modified = md.as_ref().and_then(|m| m.modified().ok());
-                f.size = md.map_or(f.size, |m| m.len());
-                self.saved = true;
-                self.status = Some(format!("Saved {}", name(&f.path)));
-            }
-            Err(e) => self.status = Some(format!("Couldn't save {}: {e}", name(&f.path))),
-        }
-    }
-}
-
-impl TextView {
-    fn rebuild(&mut self, only_diffs: bool, expanded: &HashSet<usize>) {
-        let rows = &self.diff.rows;
-        let mut keep = vec![!only_diffs || self.diff.hunks.is_empty(); rows.len()];
-        if !keep.first().copied().unwrap_or(true) {
-            for h in &self.diff.hunks {
-                let a = h.rows.start.saturating_sub(CONTEXT);
-                let b = (h.rows.end + CONTEXT).min(rows.len());
-                keep[a..b].iter_mut().for_each(|k| *k = true);
-            }
-        }
-        self.disp.clear();
-        self.disp_of_row = vec![0; rows.len()];
-        let mut i = 0;
-        while i < rows.len() {
-            if keep[i] {
-                self.disp_of_row[i] = self.disp.len();
-                self.disp.push(Disp::Row(i));
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < rows.len() && !keep[i] {
-                i += 1;
-            }
-            if expanded.contains(&start) {
-                for r in start..i {
-                    self.disp_of_row[r] = self.disp.len();
-                    self.disp.push(Disp::Row(r));
-                }
-            } else {
-                self.disp_of_row[start..i].fill(self.disp.len());
-                self.disp.push(Disp::Gap(start, i - start));
-            }
-        }
-        self.widest = self
-            .files
-            .iter()
-            .flat_map(|f| f.text.lines.iter())
-            .map(|l| l.chars().count() + 3 * l.matches('\t').count())
-            .max()
-            .unwrap_or(0);
-    }
-}
-
-fn name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
-}
-
-fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
-    let mut raw = Vec::new();
-    for p in paths {
-        let md = match osfs::metadata(p) {
-            Ok(m) => m,
-            Err(e) => return Loaded::Error(format!("Can't open {}: {e}", p.display())),
-        };
-        if md.is_dir() {
-            return Loaded::Error(format!(
-                "{} is a folder. Use \"Compare folders\" for folders.",
-                p.display()
-            ));
-        }
-        if md.len() > MAX_BYTES {
-            return Loaded::Error(format!(
-                "{} is {}, too big to compare here (the limit is 64 MB).",
-                name(p),
-                format_size(md.len())
-            ));
-        }
-        match osfs::read(p) {
-            Ok(b) => raw.push((b, md.len(), md.modified().ok())),
-            Err(e) => return Loaded::Error(format!("Can't read {}: {e}", p.display())),
-        }
-    }
-    let Ok([(a, sa, ma), (b, sb, mb)]) = <[_; 2]>::try_from(raw) else {
-        return Loaded::Error("Pick two files.".into());
-    };
-    if textdiff::is_binary(&a) || textdiff::is_binary(&b) {
-        return Loaded::Binary(Binary::new([a, b], [(sa, ma), (sb, mb)]));
-    }
-    let file = |p: &Path, bytes: &[u8], size, modified| {
-        let text = textdiff::decode(bytes);
-        let spans = highlight::line_spans(p, &text.lines, dark)
-            .unwrap_or_else(|| vec![Vec::new(); text.lines.len()]);
-        File {
-            path: p.to_path_buf(),
-            text,
-            spans,
-            size,
-            modified,
-            dirty: false,
-        }
-    };
-    let files = [file(&paths[0], &a, sa, ma), file(&paths[1], &b, sb, mb)];
-    let diff = textdiff::diff(&files[0].text.lines, &files[1].text.lines, &opts);
-    Loaded::Text(Box::new(files), diff)
-}
-
-impl Binary {
-    fn new(data: [Vec<u8>; 2], meta: [(u64, Option<SystemTime>); 2]) -> Self {
-        let [a, b] = &data;
-        let n = a.len().max(b.len());
-        let mut diff_rows = Vec::new();
-        let mut differing = 0u64;
-        for row in 0..n.div_ceil(HEX_ROW) {
-            let r = row * HEX_ROW..((row + 1) * HEX_ROW).min(n);
-            let d = r.filter(|&i| a.get(i) != b.get(i)).count();
-            if d > 0 {
-                differing += d as u64;
-                diff_rows.push(row);
-            }
-        }
-        let first = textdiff::first_difference(a, b);
-        Self {
-            data,
-            meta,
-            diff_rows,
-            differing,
-            first,
-        }
-    }
-
-    fn rows(&self) -> usize {
-        self.data[0].len().max(self.data[1].len()).div_ceil(HEX_ROW)
-    }
 }
 
 impl App {
@@ -492,11 +81,21 @@ impl App {
         };
         let (a, b) = pair.unzip();
         self.diff_pick = None;
-        self.file_diff = Some(FileDiff::new(a, b, &self.ctx));
+        self.file_diff = Some(FileDiff::new(
+            a,
+            b,
+            &wake(&self.ctx),
+            Theme::get(&self.ctx).dark,
+        ));
     }
 
     pub(crate) fn compare_files_for(&mut self, a: PathBuf, b: PathBuf, from_compare: bool) {
-        let mut d = FileDiff::new(Some(a), Some(b), &self.ctx);
+        let mut d = FileDiff::new(
+            Some(a),
+            Some(b),
+            &wake(&self.ctx),
+            Theme::get(&self.ctx).dark,
+        );
         d.back_to_compare = from_compare;
         self.file_diff = Some(d);
     }
@@ -575,7 +174,7 @@ impl App {
                     match p {
                         Pending::Close => return self.close_file_diff(),
                         Pending::Reload => {
-                            d.load(ctx);
+                            d.load(&wake(ctx), t.dark);
                         }
                     }
                 }
@@ -613,14 +212,14 @@ impl App {
                 if d.dirty() {
                     d.confirm = Some(Pending::Reload);
                 } else {
-                    d.load(ctx);
+                    d.load(&wake(ctx), t.dark);
                 }
             }
             Act::Reload => {
                 if d.dirty() {
                     d.confirm = Some(Pending::Reload);
                 } else {
-                    d.load(ctx);
+                    d.load(&wake(ctx), t.dark);
                 }
             }
             Act::Close => {

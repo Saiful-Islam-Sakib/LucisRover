@@ -5,7 +5,7 @@ use eframe::egui::{
     text::{LayoutJob, TextFormat},
 };
 
-pub(crate) use crate::services::highlight::{Span, line_spans, spans};
+pub(crate) use crate::services::highlight::{Span, spans};
 
 /// A layout job for `text` coloured by `spans`; anything past the last span is `plain`.
 pub(crate) fn job(text: &str, spans: &[Span], font: FontId, plain: Color32) -> LayoutJob {

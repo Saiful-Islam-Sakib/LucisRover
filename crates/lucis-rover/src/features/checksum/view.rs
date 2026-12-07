@@ -10,9 +10,9 @@ use lucis_rover_core::format::format_size;
 
 use crate::app::App;
 use crate::checksum::{self, Algo};
-use crate::compare_ui::{green, red};
 use crate::theme::{self, Theme, glyph};
 use crate::ui::repaint::wake;
+use crate::ui::theme::status::{green, red};
 use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
 pub(crate) use super::state::Checksums;

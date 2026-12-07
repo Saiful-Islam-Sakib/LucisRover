@@ -17,33 +17,13 @@ use crate::app::App;
 use crate::jobs::What;
 use crate::theme::{self, Theme, glyph};
 use crate::ui::repaint::wake;
+use crate::ui::theme::status::{amber, blue, green};
 use crate::ui::widgets::{ghost_button, pill_at as pill, primary_button};
 
 pub(crate) use super::state::Compare;
 use super::state::*;
 
 const ROW: f32 = 26.0;
-
-fn rgb(t: &Theme, dark: u32, light: u32) -> Color32 {
-    let v = if t.dark { dark } else { light };
-    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
-pub(crate) fn green(t: &Theme) -> Color32 {
-    rgb(t, 0x73C991, 0x107C10)
-}
-
-pub(crate) fn red(t: &Theme) -> Color32 {
-    rgb(t, 0xF47067, 0xC42B1C)
-}
-
-pub(crate) fn amber(t: &Theme) -> Color32 {
-    rgb(t, 0xE2C08D, 0x895503)
-}
-
-fn blue(t: &Theme) -> Color32 {
-    rgb(t, 0x6CB6FF, 0x0062C4)
-}
 
 /// Label and colour for an entry in pane `side` (0 = left).
 fn pane_label(state: State, side: usize, t: &Theme) -> Option<(&'static str, Color32)> {

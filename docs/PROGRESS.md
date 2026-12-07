@@ -122,6 +122,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Isolated Quick Look and two-file comparison captures show the intended syntax/difference
   views and match their pre-extraction references with zero raw changed pixels (no masks).
   Evidence is in the session's `refactor-screenshots/code-before` and `code-rgb` artifacts.
+- R2.2 file-diff state complete: text/binary loading, difference projection, copying, undo
+  and save guards are separated from rendering and use renderer-independent syntax spans.
+  The view supplies dark-mode and wake values. Shared comparison/checksum status colours
+  moved to `ui/theme/status`, removing cross-feature colour-helper imports.
+  Two new regressions cover both copy directions/undo (including syntax and dirty state)
+  and expanding hidden context without breaking difference-to-scroll mapping.
+  Six focused comparison/checksum regressions and strict app Clippy pass. The built file-diff
+  window still matches its reference with zero raw changed pixels.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
