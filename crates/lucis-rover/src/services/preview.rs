@@ -24,7 +24,7 @@ pub(crate) struct PreviewData {
 pub(crate) enum PreviewContent {
     Text(String),
     /// Source code or markup, with syntax colours.
-    Code(String, Vec<crate::highlight::Span>),
+    Code(String, Vec<super::highlight::Span>),
     Image(image::RgbaImage),
     /// A Windows shell thumbnail (PDF page, video frame, album art): not the file's real size.
     Thumbnail(image::RgbaImage),

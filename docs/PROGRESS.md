@@ -115,6 +115,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   search, queue ordering, workspace persistence and inline-rename ownership.
   Formatting and strict app Clippy pass. Persistence recovery and controller decoupling remain
   Phase 3 work; the current queue's silent save-failure behavior was not changed in this move.
+- R2 rendering boundary complete: syntax parsing/spans live in `services/highlight` as RGB
+  arrays; `ui/highlight` builds renderer layout jobs. Preview data no longer imports UI spans.
+  Existing syntax/line-span tests and a focused style/tail adapter regression pass; strict app
+  Clippy and the app build pass.
+  Isolated Quick Look and two-file comparison captures show the intended syntax/difference
+  views and match their pre-extraction references with zero raw changed pixels (no masks).
+  Evidence is in the session's `refactor-screenshots/code-before` and `code-rgb` artifacts.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -912,7 +912,10 @@ fn line_job(
             0.0,
             TextFormat {
                 font_id: font.clone(),
-                color: span.map_or(plain, |s| s.color),
+                color: span.map_or(plain, |s| {
+                    let [r, g, b] = s.color;
+                    Color32::from_rgb(r, g, b)
+                }),
                 italics: span.is_some_and(|s| s.italic),
                 background: if marks.iter().any(at) {
                     mark_bg
