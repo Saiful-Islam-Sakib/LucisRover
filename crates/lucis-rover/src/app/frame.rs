@@ -58,6 +58,7 @@ impl eframe::App for App {
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         self.poll_places();
+        self.begin_details_frame();
         self.poll_tree_children();
         self.poll_job_workers();
         self.poll_archive_workers();
@@ -97,6 +98,7 @@ impl eframe::App for App {
             self.classic_layout(ui, &t);
         }
         self.column_cache.end_frame();
+        self.end_details_frame();
         self.show_overlays(&ctx);
         self.finish_quit();
         self.toast(&ctx);

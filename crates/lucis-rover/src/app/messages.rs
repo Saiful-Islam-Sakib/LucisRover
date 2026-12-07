@@ -30,7 +30,6 @@ pub(crate) enum Msg {
     ),
     SearchCompleted(Box<crate::search::SearchReport>),
     FolderTip(PathBuf, String),
-    DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     /// `git status` finished for a work tree.
@@ -82,7 +81,6 @@ impl App {
                 }
                 Msg::SearchCompleted(report) => self.search_completed(*report),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
-                Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
                 Msg::Network(m) => self.network_msg(m),
                 Msg::Git(root, r, took) => self.git.finished(root, r, took),
             }

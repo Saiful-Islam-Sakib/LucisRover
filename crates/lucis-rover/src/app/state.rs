@@ -169,7 +169,7 @@ pub struct App {
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
     pub(crate) tips: crate::tips::FolderTips,
-    pub(crate) details: crate::details::DetailsState,
+    pub(crate) details: [crate::details::DetailsState; 2],
     pub(crate) icons: crate::icons::Icons,
     pub(crate) shell: crate::shellmenu::ShellHost,
     /// Set while running commands fired by the keyboard.

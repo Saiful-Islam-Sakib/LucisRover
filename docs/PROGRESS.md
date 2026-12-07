@@ -32,7 +32,9 @@ keyboard ownership and rendering order. Toolbar name/tag/content searches now ow
 and bounded result snapshots. Navigation-tree child requests now have a headless owned cache,
 actual-exit projection, scoped F5/listing/operation refresh and explicit failure/retry states;
 Quick Access/drive/WSL discovery now owns one coalescing task with retained snapshots and
-explicit Retry. Feature-model composition and other workers remain.
+explicit Retry. Details previews now have renderer-independent, per-pane request/data
+ownership; hidden pending requests cancel while accepted caches remain reusable.
+Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -1072,6 +1074,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `Expected`/`Actual` parameters, without recapturing. Evidence:
   `refactor-places-tasks/reuse-verification.json`. Details/completion/hover metadata workers
   and the remaining Phase 3-5/final gates are still incomplete.
+
+- Details previews now have renderer-independent data/request ownership, composed with
+  per-pane texture caches. Shared latest-only queries reject old A-to-B-to-A results and
+  retain actual-exit ownership; hidden/narrow/inactive panes cancel pending reads, and
+  reopening resumes an interrupted read without erasing accepted cached data. Separate
+  pane owners prevent one pane replacing the other's request. Global path-only details
+  messages/raw worker threads are removed. Load/infrastructure/retired failures are explicit;
+  cancellation checks surround the existing bounded loader, not its native/plugin calls.
+  Three added cases and all **10 selected details/preview/overlay cases**, formatting,
+  strict app all-target Clippy, app build and whitespace pass (2537). The isolated native
+  selected-file details scene has **zero raw changed pixels**, no masks; both fixture
+  SHA-256 values are unchanged (2538; `refactor-details-tasks/verification.json`).
+  Same-path F5/watcher freshness and remaining synchronous details metadata reads are
+  separately tracked, not silently included in this ownership migration. Completion,
+  hover summaries and the remaining Phase 3-5/final gates are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

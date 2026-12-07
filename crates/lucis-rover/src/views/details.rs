@@ -6,43 +6,46 @@ use eframe::egui::{self, Align, FontId, Layout, RichText, ScrollArea, TextureHan
 use lucis_rover_core::format::{format_size, format_time};
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     fonts,
-    preview::{PreviewContent, PreviewData},
+    preview::PreviewContent,
+    services::details::Details,
     theme::{self, Theme, glyph},
+    ui::repaint::wake,
 };
 
 #[derive(Default)]
 pub(crate) struct DetailsState {
-    path: Option<PathBuf>,
-    data: Option<Result<PreviewData, String>>,
+    model: Details,
     texture: Option<TextureHandle>,
+    seen: bool,
 }
 
 impl App {
-    pub(crate) fn details_loaded(&mut self, path: PathBuf, result: Result<PreviewData, String>) {
-        if self.details.path.as_deref() == Some(path.as_path()) {
-            self.details.texture = None;
-            self.details.data = Some(result);
+    pub(crate) fn begin_details_frame(&mut self) {
+        let mut notices = Vec::new();
+        for details in &mut self.details {
+            details.seen = false;
+            notices.extend(details.model.poll());
+        }
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 
-    fn request_details(&mut self, path: Option<PathBuf>) {
-        if self.details.path == path {
-            return;
+    pub(crate) fn end_details_frame(&mut self) {
+        for details in &mut self.details {
+            if !details.seen {
+                details.model.suspend();
+            }
         }
-        self.details = DetailsState {
-            path: path.clone(),
-            ..Default::default()
-        };
-        if let Some(path) = path {
-            let tx = self.tx.clone();
-            let ctx = self.ctx.clone();
-            std::thread::spawn(move || {
-                let result = crate::preview::load(path.clone());
-                let _ = tx.send(Msg::DetailsLoaded(path, result));
-                ctx.request_repaint();
-            });
+    }
+
+    fn request_details(&mut self, side: usize, path: Option<PathBuf>) {
+        let details = &mut self.details[side];
+        details.seen = true;
+        if details.model.request(path, &wake(&self.ctx)) {
+            details.texture = None;
         }
     }
 
@@ -63,7 +66,8 @@ impl App {
                     .map(Path::to_path_buf)
             })
         };
-        self.request_details(target.clone());
+        self.request_details(s, target.clone());
+        let details = &mut self.details[s];
 
         let inner = ui.max_rect().shrink2(Vec2::new(18.0, 16.0));
         let mut ui = ui.new_child(
@@ -107,10 +111,10 @@ impl App {
             .rect_filled(rect, t.card_radius(), t.card_fill());
         let ctx = ui.ctx().clone();
         let mut drew = false;
-        if let Some(Ok(data)) = &self.details.data {
+        if let Some(Ok(data)) = details.model.data() {
             match &data.content {
                 PreviewContent::Image(img) | PreviewContent::Thumbnail(img) => {
-                    let tex = self.details.texture.get_or_insert_with(|| {
+                    let tex = details.texture.get_or_insert_with(|| {
                         let size = [img.width() as usize, img.height() as usize];
                         let ci = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
                         ctx.load_texture("details-preview", ci, egui::TextureOptions::LINEAR)
@@ -177,7 +181,7 @@ impl App {
         ui.add_space(10.0);
 
         let mut rows: Vec<(&str, String)> = Vec::new();
-        match &self.details.data {
+        match details.model.data() {
             Some(Ok(d)) => {
                 let kind = if path.is_dir() {
                     "File folder".to_owned()
