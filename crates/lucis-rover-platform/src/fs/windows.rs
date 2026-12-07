@@ -15,16 +15,16 @@ use windows::{
     Win32::{
         Foundation::{GENERIC_READ, HANDLE},
         Storage::FileSystem::{
-            CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_FLAG_DELETE,
-            FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
-            FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO,
-            FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_DELETE,
-            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
-            FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, FileRenameInfo,
-            FileStandardInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-            MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile, SetFileInformationByHandle,
-            VOLUME_NAME_GUID,
+            CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
+            FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0,
+            FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FILE_STANDARD_INFO, FileDispositionInfo, FileDispositionInfoEx, FileIdInfo,
+            FileRenameInfo, FileStandardInfo, GetFileInformationByHandleEx,
+            GetFinalPathNameByHandleW, MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile,
+            SetFileInformationByHandle, VOLUME_NAME_GUID,
         },
     },
     core::PCWSTR,
@@ -215,6 +215,23 @@ impl FileReference {
 
     pub fn matches_path(&self, path: &Path) -> io::Result<bool> {
         Ok(identity(&open(path, FILE_READ_ATTRIBUTES.0, SHARE_ALL)?)? == self.identity)
+    }
+
+    /// Pins an ordinary pathname entry during a handoff without blocking readers or writers.
+    pub fn pin_path(&self, path: &Path) -> io::Result<Self> {
+        let pinned = reference(open(
+            path,
+            GENERIC_READ.0,
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0),
+        )?)?;
+        if pinned.identity != self.identity
+            || pinned.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        {
+            return Err(io::Error::other(
+                "the confirmed entry was replaced or changed into a reparse point; it was not opened",
+            ));
+        }
+        Ok(pinned)
     }
 
     pub fn is_removed(&self) -> io::Result<bool> {

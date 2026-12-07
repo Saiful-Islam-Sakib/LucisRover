@@ -26,6 +26,8 @@ requests, shared visible-pane retention and refresh-safe generations. Shell icon
 bounded owned requests, native resource guards and refresh/eviction-safe texture identities.
 Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
+Archive-browser Open uses unique owned temporary trees and guarded handoff/cleanup; its raw
+browser/open worker lifecycles are the next item.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -865,6 +867,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   privilege-unavailable symbolic tests do not establish an actual symbolic round trip.
   Archive-browser extraction, other workers, legacy history, persistence recovery and the
   remaining Phase 3-5/final workspace/system gates are still pending.
+
+- R3 temporary archive-output ownership complete: two owned red cases proved opening the same
+  entry overwrote edits in an earlier copy and corrupt streams left partial files (2453).
+  Every Open now reserves a new create-only temporary root. Existing output code creates
+  descendants relative to retained creator handles, never replacement paths. Actual creator
+  references survive codec/cancellation failures and children-first exact cleanup; foreign
+  replacements/children are preserved and cleanup errors are explicit.
+  Archive catalog/Open readers retain the actual opened file with ordinary writers excluded
+  during decoding. Completed temporary files release writer handles before handoff. Short
+  identity-checked read leases pin ordinary output names while allowing external reads/writes.
+  Failed handoffs clean owned data; unknown launch effects retain the copy and warn. Accepted
+  copies stay in the user's temporary storage for the external app to read/edit, rather than
+  being deleted on browser/app close. This deliberately does not implement a cache-eviction
+  policy for accepted external copies or control asynchronous external-app behavior.
+  A shared bounded archive pump now handles cancellation separately from retriable Interrupted
+  errors. The first implementation's cancellation test caught an Interrupted retry-spin; only
+  that owned test process was stopped and its specifically resolved fixture removed. A native
+  test also proved metadata-only handles did not enforce deletion sharing; real read access
+  now pins names. Root replacement is injected before child creation, since ordinary Windows
+  directory rename refuses the completed tree's retained child handles (2455-2463).
+  Nine added cases cover independent opened copies, real partial output, cancellation/panics,
+  failed/unknown/accepted handoffs, file/root replacement, native source/parent names and actual
+  reader sharing. **204 selected cases pass / three ignored** (106 Ops, 23 platform, 75 app
+  archive/native/job/refresh), with formatting, strict platform/app all-target Clippy, app build
+  and whitespace checks (2463-2464). No actual default-app launch, real Bin, admin change or
+  unrelated process termination was used. Unix path pinning fails explicitly and was not run.
+  Archive browser/open named-task ownership remains next; symbolic ownership, other workers,
+  legacy history/persistence and the remaining Phase 3-5/final system gates are still pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -8,13 +8,16 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, BufRead, BufReader, Read},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use chrono::{Local, TimeZone};
 
 pub(crate) mod output;
+pub(super) mod stream;
+mod temporary;
+pub(crate) use temporary::extract_one;
 
 /// Most entries the archive browser loads.
 pub(crate) const BROWSE_LIMIT: usize = 200_000;
@@ -107,7 +110,7 @@ pub(crate) struct Catalog {
     pub truncated: bool,
 }
 
-/// What [`walk`] hands to its callback.
+/// What [`walk_file`] hands to its callback.
 pub(crate) enum Visit<'a> {
     Dir(RawEntry),
     File(RawEntry, &'a mut dyn Read),
@@ -117,7 +120,7 @@ pub(crate) enum Visit<'a> {
     Error(String, String),
 }
 
-/// What the callback asks [`walk`] to do next.
+/// What the callback asks [`walk_file`] to do next.
 #[derive(PartialEq, Eq)]
 pub(crate) enum Next {
     Continue,
@@ -125,7 +128,9 @@ pub(crate) enum Next {
 }
 
 fn open(path: &Path) -> Result<File, String> {
-    osfs::open(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+    osfs::open(path)
+        .and_then(|file| lucis_rover_platform::fs::FileReference::from_file(&file)?.read_snapshot())
+        .map_err(|e| format!("Couldn't open {}: {e}", path.display()))
 }
 
 fn decoder(codec: Codec, file: File) -> Box<dyn Read> {
@@ -350,11 +355,7 @@ fn tar_entry<R: Read>(entry: &tar::Entry<R>) -> TarKind {
     })
 }
 
-/// Streams every entry of `path` through `each`, in archive order.
-pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(), String> {
-    walk_file(path, open(path)?, each)
-}
-
+/// Streams every entry of the opened archive through `each`, in archive order.
 pub(crate) fn walk_file(
     path: &Path,
     file: File,
@@ -549,46 +550,10 @@ pub(crate) fn safe_archive_name(raw_name: &str) -> Option<String> {
     }
 }
 
-/// Where "Open" puts a file from inside an archive: a per-archive temp folder.
-pub(crate) fn temp_dir_for(archive: &Path) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    archive.hash(&mut h);
-    std::env::temp_dir()
-        .join("LucisRover")
-        .join(format!("archive-{:016x}", h.finish()))
-}
-
-/// Extracts the single file `name` from `archive` into `dir`, returning its path.
-pub(crate) fn extract_one(archive: &Path, name: &str, dir: &Path) -> Result<PathBuf, String> {
-    let target = name.split('/').fold(dir.to_path_buf(), |p, c| p.join(c));
-    let mut result = Err(format!("{name} wasn't found in the archive."));
-    walk(archive, &mut |visit| match visit {
-        Visit::File(entry, reader) if entry.name == name => {
-            result = (|| {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                let mut out = File::create(&target)?;
-                io::copy(reader, &mut out)?;
-                Ok(target.clone())
-            })()
-            .map_err(|e: io::Error| format!("Couldn't extract {name}: {e}"));
-            Next::Stop
-        }
-        Visit::Error(n, reason) if n == name => {
-            result = Err(format!("Couldn't extract {name}: {reason}"));
-            Next::Stop
-        }
-        _ => Next::Continue,
-    })?;
-    result
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::io::Write;
+    use std::{io::Write, path::PathBuf};
 
     pub(crate) struct Temp(pub PathBuf);
 
@@ -714,9 +679,8 @@ pub(crate) mod tests {
         assert_eq!(cat.skipped, 2);
         assert_eq!(cat.entries.len(), 1);
         assert_eq!(cat.entries[0].name, "docs/readme.txt");
-        let dir = t.0.join("out");
-        let file = extract_one(&path, "docs/readme.txt", &dir).unwrap();
-        assert_eq!(std::fs::read(file).unwrap(), b"read me");
+        let file = extract_one(&path, "docs/readme.txt", &t.0, &|| true).unwrap();
+        assert_eq!(std::fs::read(file.path()).unwrap(), b"read me");
     }
 
     #[test]
@@ -754,8 +718,48 @@ pub(crate) mod tests {
         let cat = catalog(&path, BROWSE_LIMIT, &|| true).unwrap();
         assert_eq!(cat.entries.len(), 1);
         assert_eq!(cat.entries[0].name, "notes.txt");
-        let file = extract_one(&path, "notes.txt", &t.0.join("o")).unwrap();
-        assert_eq!(std::fs::read(file).unwrap(), b"hello");
+        let file = extract_one(&path, "notes.txt", &t.0, &|| true).unwrap();
+        assert_eq!(std::fs::read(file.path()).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn opening_the_same_archive_entry_never_overwrites_an_earlier_copy() {
+        let temp = Temp::new("archive-open-unique");
+        let archive = temp.0.join("notes.txt.gz");
+        std::fs::write(&archive, gzip(b"archive bytes")).unwrap();
+        let dir = temp.0.join("open");
+        std::fs::create_dir(&dir).unwrap();
+        let extracted = extract_one(&archive, "notes.txt", &dir, &|| true).unwrap();
+        let first = extracted.path().to_path_buf();
+        extracted
+            .open_with(|path| {
+                std::fs::write(path, b"edited outside the archive")
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let second = extract_one(&archive, "notes.txt", &dir, &|| true).unwrap();
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            b"edited outside the archive"
+        );
+        assert_ne!(first, second.path());
+        assert_eq!(std::fs::read(second.path()).unwrap(), b"archive bytes");
+    }
+
+    #[test]
+    fn failed_single_file_extraction_removes_only_its_partial_output() {
+        let temp = Temp::new("archive-open-partial");
+        let archive = temp.0.join("notes.txt.gz");
+        let mut bytes = gzip(b"partial output");
+        bytes.truncate(bytes.len() - 4);
+        std::fs::write(&archive, bytes).unwrap();
+        let dir = temp.0.join("open");
+        std::fs::create_dir(&dir).unwrap();
+        let foreign = dir.join("foreign.txt");
+        std::fs::write(&foreign, b"foreign bytes").unwrap();
+        assert!(extract_one(&archive, "notes.txt", &dir, &|| true).is_err());
+        assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[test]
@@ -768,7 +772,7 @@ pub(crate) mod tests {
         sevenz_rust2::compress_to_path(&src, &path).unwrap();
         let cat = catalog(&path, BROWSE_LIMIT, &|| true).unwrap();
         assert!(cat.entries.iter().any(|e| e.name == "inner/a.txt"));
-        let file = extract_one(&path, "inner/a.txt", &t.0.join("o")).unwrap();
-        assert_eq!(std::fs::read_to_string(file).unwrap(), "seven");
+        let file = extract_one(&path, "inner/a.txt", &t.0, &|| true).unwrap();
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "seven");
     }
 }

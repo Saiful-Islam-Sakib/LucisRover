@@ -50,6 +50,13 @@ impl FileReference {
         Ok(Self::open(path)?.identity == self.identity)
     }
 
+    pub fn pin_path(&self, _path: &Path) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "pathname entry pinning isn't supported by this adapter",
+        ))
+    }
+
     pub fn is_removed(&self) -> io::Result<bool> {
         Ok(self.file.metadata()?.nlink() == 0)
     }

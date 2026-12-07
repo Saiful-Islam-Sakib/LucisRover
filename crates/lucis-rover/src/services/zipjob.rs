@@ -25,7 +25,8 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::archive::output::{Outputs, diagnostic};
 
-const CHUNK: usize = 256 * 1024;
+#[cfg(test)]
+use crate::archive::stream::COPY_CHUNK as CHUNK;
 const TICK: Duration = Duration::from_millis(80);
 
 /// Already-compressed formats are stored as-is: deflating them wastes time for nothing.
@@ -147,19 +148,11 @@ impl<'a> Run<'a> {
 
     /// Copies `from` to `to` in chunks. `Ok(false)` means cancelled.
     fn pump(&mut self, from: &mut dyn Read, to: &mut dyn Write) -> io::Result<bool> {
-        let mut buf = vec![0; CHUNK];
-        loop {
-            if !self.control.checkpoint() {
-                return Ok(false);
-            }
-            let n = from.read(&mut buf)?;
-            if n == 0 {
-                return Ok(true);
-            }
-            to.write_all(&buf[..n])?;
-            self.progress.bytes_done += n as u64;
+        let control = self.control;
+        crate::archive::stream::pump(from, to, &|| control.checkpoint(), &mut |written| {
+            self.progress.bytes_done += written;
             self.tick(false);
-        }
+        })
     }
 
     /// Cleanup and history use actual creator objects, never recursive pathname deletion.

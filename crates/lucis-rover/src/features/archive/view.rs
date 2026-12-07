@@ -43,9 +43,9 @@ impl App {
         };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
-            let dir = crate::archive::temp_dir_for(&archive);
-            let result = crate::archive::extract_one(&archive, &name, &dir)
-                .and_then(|f| crate::win::shell_open(&f));
+            let result =
+                crate::archive::extract_one(&archive, &name, &std::env::temp_dir(), &|| true)
+                    .and_then(|file| file.open_with(crate::win::shell_open));
             if let Err(e) = result {
                 let _ = tx.send(Msg::Notice(e));
                 ctx.request_repaint();

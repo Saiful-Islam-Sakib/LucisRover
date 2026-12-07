@@ -109,6 +109,35 @@ impl Outputs {
         self.entries[index].complete = true;
     }
 
+    pub(super) fn references(&mut self) -> io::Result<Vec<(PathBuf, FileReference)>> {
+        self.entries
+            .iter_mut()
+            .map(|output| {
+                Ok((
+                    output.path.clone(),
+                    FileReference::from_file(output.creator.file_mut())?,
+                ))
+            })
+            .collect()
+    }
+
+    pub(super) fn rollback(self) -> Vec<String> {
+        let mut report = Report::default();
+        self.finish(&mut report, true);
+        report
+            .warnings
+            .into_iter()
+            .map(|warning| {
+                format!(
+                    "{} {}: {}",
+                    warning.action,
+                    warning.path.display(),
+                    warning.reason
+                )
+            })
+            .collect()
+    }
+
     pub(crate) fn finish(self, report: &mut Report, rollback: bool) {
         let mut retained = false;
         for (index, output) in self.entries.into_iter().enumerate().rev() {
