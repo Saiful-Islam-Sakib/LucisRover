@@ -48,6 +48,7 @@ impl App {
             include_hidden: false,
             scan: None,
             done: None,
+            error: None,
             groups: Vec::new(),
             marked: Vec::new(),
             freed: 0,
@@ -81,7 +82,9 @@ impl App {
             ui.add_space(10.0);
             options_row(ui, d, &t);
             ui.add_space(10.0);
-            if let Some(scan) = &d.scan {
+            if let Some(error) = &d.error {
+                ui.label(RichText::new(error).color(t.warn));
+            } else if let Some(scan) = &d.scan {
                 scanning(ui, scan, &t);
             } else if d.groups.is_empty() {
                 let (files, took) = d.done.unwrap_or_default();

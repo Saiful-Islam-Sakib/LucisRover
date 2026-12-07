@@ -80,7 +80,7 @@ pub(super) struct Scan {
 
 impl Drop for Scan {
     fn drop(&mut self) {
-        self.progress.cancel.store(true, Ordering::Relaxed);
+        self.progress.cancel.cancel();
     }
 }
 

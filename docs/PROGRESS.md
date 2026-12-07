@@ -11,9 +11,9 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Status
 
 ### Modular refactor, phases 1-5 (in progress)
-**Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum and Quick Look
-migrations are complete; other workers and architectural seams remain. Phases 4-5 and the
-final system/regression gate are still pending.
+**Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
+duplicate-scan migrations are complete; other workers and architectural seams remain.
+Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
   lint policy from the root manifest. Per-crate Windows features and archive feature sets are
@@ -264,6 +264,20 @@ final system/regression gate are still pending.
   Quick Look matches the fresh pre-migration capture with zero raw changed pixels and
   zero channel tolerance, without masks. Evidence: `refactor-preview-tasks/before.png`
   and `after.png`. Duplicate/comparison/disk-usage scan ownership is next.
+- R3 duplicate-scan task migration complete: an owned named task replaces the raw thread
+  and result mutex. Shared duplicate/comparison progress uses the same cancellation token
+  as task ownership; comparison's existing worker is only adapted to that token API here.
+  Retired scans cancel without waiting, and late output cannot update the model.
+  Spawn/panic failures are displayed explicitly rather than becoming an empty success
+  or a permanently running scan. Successful counts, groups and automatic keep rules remain.
+  Three new state regressions and twenty focused app/Core/ops regressions pass with
+  formatting, strict all-target Clippy for those packages and the app build.
+  A real two-copy scan shows one group and the same keep selection, matching its baseline
+  with zero raw changed pixels/no masks. Fixture hashes are unchanged. The fixture is
+  outside the repository so changing Git-status text does not invalidate the comparison.
+  Evidence: `refactor-duplicates-tasks/before.png`, `after.png` and `fixture-digests.json`.
+  Owned fixture: `C:\source\LucisRover-refactor-duplicates-9bc05773`.
+  Folder comparison and disk usage task ownership remain next.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

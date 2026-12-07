@@ -6,8 +6,10 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::SystemTime;
+
+use lucis_rover_core::tasks::CancelToken;
 
 const HEAD: usize = 64 * 1024;
 
@@ -54,12 +56,12 @@ pub struct Progress {
     pub files_seen: AtomicU64,
     pub bytes_total: AtomicU64,
     pub bytes_done: AtomicU64,
-    pub cancel: AtomicBool,
+    pub cancel: CancelToken,
 }
 
 impl Progress {
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
     }
 }
 
@@ -305,7 +307,7 @@ mod tests {
         };
         assert!(find(&[p.to_path_buf()], &opts, &Progress::default()).is_empty());
         let cancelled = Progress::default();
-        cancelled.cancel.store(true, Ordering::Relaxed);
+        cancelled.cancel.cancel();
         assert!(find(&[p.to_path_buf()], &Options::default(), &cancelled).is_empty());
     }
 }

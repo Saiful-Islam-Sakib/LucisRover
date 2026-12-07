@@ -106,7 +106,7 @@ fn walk(
     progress: &Progress,
     out: &mut Vec<Item>,
 ) -> Option<bool> {
-    if progress.cancel.load(Ordering::Relaxed) {
+    if progress.cancel.is_cancelled() {
         return None;
     }
     // Windows names are case-insensitive: pair entries by lower-cased name.
@@ -213,7 +213,7 @@ fn files(a: &Meta, b: &Meta, lp: &Path, rp: &Path, opts: &Options, progress: &Pr
     progress
         .bytes_total
         .fetch_add(a.size * 2, Ordering::Relaxed);
-    let keep_going = &mut || !progress.cancel.load(Ordering::Relaxed);
+    let keep_going = &mut || !progress.cancel.is_cancelled();
     let ha = crate::verify::hash_file(lp, keep_going);
     let hb = crate::verify::hash_file(rp, keep_going);
     progress.bytes_done.fetch_add(a.size * 2, Ordering::Relaxed);
@@ -613,7 +613,7 @@ mod tests {
     fn cancel_returns_none() {
         let (_t, l, r) = setup();
         let p = Progress::default();
-        p.cancel.store(true, Ordering::Relaxed);
+        p.cancel.cancel();
         assert!(compare(&l, &r, &Options::default(), &p).is_none());
     }
 }
