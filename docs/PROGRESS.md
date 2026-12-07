@@ -348,6 +348,14 @@ Phases 4-5 and the final system/regression gate are still pending.
   pass with formatting, strict app all-target Clippy and the build.
   The native syntax/difference view matches the prior I/O-fix reference exactly, without
   masks (`refactor-diff-tasks/after.png`). Protected saves off the UI thread are next.
+- Saved-undo dirty-state fix complete: reproduced Undo restoring an obsolete clean flag
+  after a copied difference was saved. Undo snapshots now retain the saved content baseline;
+  if it changed, restored text is compared against the current saved bytes instead.
+  Undo before saving still restores the original dirty flags, including mixed line endings
+  that would otherwise be normalized by encoding. The real-file regression saves, undoes,
+  then saves the original bytes back successfully. Both added regressions and all twelve
+  app comparison tests pass with formatting, strict app all-target Clippy and the build.
+  Next: owned protected save tasks, including uncertain-write outcomes and shutdown ownership.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

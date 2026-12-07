@@ -92,6 +92,7 @@ pub(super) struct Snap {
     pub(super) lines: [Vec<String>; 2],
     pub(super) spans: [Vec<Vec<Span>>; 2],
     pub(super) dirty: [bool; 2],
+    saved_hashes: [[u8; 32]; 2],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -257,6 +258,7 @@ impl FileDiff {
             lines: [0, 1].map(|k| v.files[k].text.lines.clone()),
             spans: [0, 1].map(|k| v.files[k].spans.clone()),
             dirty: [0, 1].map(|k| v.files[k].dirty),
+            saved_hashes: [0, 1].map(|k| v.files[k].original_hash),
         });
         let [l, r] = &mut v.files;
         textdiff::copy_hunk(&mut l.text.lines, &mut r.text.lines, &hunk, to_right);
@@ -284,14 +286,19 @@ impl FileDiff {
         let Some(s) = self.undo.pop() else { return };
         let [l0, l1] = s.lines;
         let [s0, s1] = s.spans;
-        for (f, (lines, spans, dirty)) in v
+        for (side, (f, (lines, spans, dirty))) in v
             .files
             .iter_mut()
             .zip([(l0, s0, s.dirty[0]), (l1, s1, s.dirty[1])])
+            .enumerate()
         {
             f.text.lines = lines;
             f.spans = spans;
-            f.dirty = dirty;
+            f.dirty = if f.original_hash == s.saved_hashes[side] {
+                dirty
+            } else {
+                <[u8; 32]>::from(Sha256::digest(textdiff::encode(&f.text))) != f.original_hash
+            };
         }
         self.rediff();
     }
@@ -880,6 +887,39 @@ mod tests {
                 .starts_with("Saved right.rs")
         );
         assert_eq!(fs::read(right).unwrap(), b"second\n");
+    }
+
+    #[test]
+    fn undoing_a_saved_copy_marks_the_restored_content_dirty_and_can_save_it() {
+        let (temp, mut comparison) = on_disk("left\n", "right\n");
+        let right = temp.0.join("right.rs");
+        comparison.copy(0, true);
+        comparison.save(1);
+        assert!(!comparison.dirty());
+        assert_eq!(fs::read(&right).unwrap(), b"left\n");
+        comparison.undo();
+        assert!(
+            comparison.dirty(),
+            "undo restored an obsolete pre-save clean flag"
+        );
+        comparison.save(1);
+        assert!(!comparison.dirty());
+        assert_eq!(fs::read(right).unwrap(), b"right\n");
+    }
+
+    #[test]
+    fn undo_before_save_preserves_the_clean_state_of_mixed_line_endings() {
+        let mut comparison = comparison("same\r\nleft\nlast\r\n", "same\r\nright\nlast\r\n");
+        comparison.copy(0, true);
+        comparison.undo();
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        assert!(
+            view.files
+                .iter()
+                .all(|file| file.text.mixed_eol && !file.dirty)
+        );
     }
 
     #[cfg(windows)]
