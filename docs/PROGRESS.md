@@ -482,6 +482,26 @@ Phases 4-5 and the final system/regression gate are still pending.
   Partial-history behavior is deliberately not changed in this refactor; the next separate
   safety item can now exercise the exact production completion policy without constructing App.
 
+- Partial operation history is retained: three owned red cases proved confirmed recycle
+  receipts were dropped when no whole step completed and partial Undo/Redo queued completed
+  data again. Reports now retain remaining work separately from confirmed inverse operations.
+  Already-absent Trash targets stay settled across retries, without being claimed as recycled.
+  Cancellation preserves unattempted work; empty-folder cleanup failures are no longer
+  silently counted as successful removal.
+  Journal completion accumulates confirmed inverses across attempts, persists its partial
+  direction and retries only remaining tickets/paths. Legacy journals without that field
+  remain readable. Intervening operations retain unfinished Undo inverses and preserve partial
+  Redo effects as a live history entry. Unknown mutations block automatic history replay rather
+  than skipping past their effects. Partial Undo/Redo notices are explicit.
+  Seven added regressions cover actual file restoration/recycling, persisted continuation,
+  cancellation, intervening changes, unknown effects and recreated initially-absent paths.
+  All 106 selected operation/native/job cases pass (three ignored), with formatting, strict
+  selected-package all-target Clippy, app build and whitespace checks (shell 2388).
+  Ops tests inherit the existing workspace JSON dependency as a dev-only dependency; no
+  package versions changed. Only owned files/fake-bin data were mutated.
+  Copy verification/partial-write effects and remaining worker, persistence and architectural
+  seams are separate tracked work; this is not completion of Phase 3 or the final system gate.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -182,6 +182,10 @@ pub struct Report {
     pub errors: Vec<StepError>,
     /// Post-mutation diagnostics that do not invalidate confirmed completion or its inverse.
     pub warnings: Vec<StepError>,
+    /// Work not completed, excluding confirmed mutations and already-absent Trash targets.
+    pub remaining: Vec<Step>,
+    /// A permanent or unconfirmed mutation prevents safely reversing the whole run.
+    pub irreversible: bool,
     pub cancelled: bool,
     pub bytes: u64,
     /// Top-level items created at the destination (to select them afterwards).
@@ -235,12 +239,30 @@ pub fn execute(
 enum Outcome {
     Done,
     Skipped,
+    Unchanged,
 }
 
 #[derive(Default)]
 struct TrashState {
     confirmed: HashSet<PathBuf>,
+    absent: HashSet<PathBuf>,
     uncertain: HashSet<PathBuf>,
+}
+
+impl TrashState {
+    fn remaining(&self, step: &Step) -> Option<Step> {
+        match step {
+            Step::Trash(paths) => {
+                let paths: Vec<_> = paths
+                    .iter()
+                    .filter(|path| !self.confirmed.contains(*path) && !self.absent.contains(*path))
+                    .cloned()
+                    .collect();
+                (!paths.is_empty()).then_some(Step::Trash(paths))
+            }
+            _ => Some(step.clone()),
+        }
+    }
 }
 
 enum Failure {
@@ -289,21 +311,30 @@ struct Executor<'a> {
 
 impl Executor<'_> {
     fn run(&mut self, steps: Vec<Step>, top: bool) {
-        for step in steps {
+        let mut steps = steps.into_iter();
+        while let Some(step) = steps.next() {
             if self.report.cancelled || !self.control.checkpoint() {
                 self.report.cancelled = true;
+                let remaining: Vec<_> = std::iter::once(step)
+                    .chain(steps)
+                    .map(|step| self.remap(step))
+                    .collect();
+                self.report.remaining.extend(remaining);
                 break;
             }
             let step = self.remap(step);
             let base = self.progress.bytes_done;
             if self.in_skipped_dir(&step) {
                 self.report.skipped += 1;
+                self.report.remaining.push(step.clone());
             } else {
                 if let Some(subject) = step.subject() {
                     self.progress.current = subject.to_path_buf();
                 }
                 self.report_progress(true);
-                self.attempt_with_retry(&step);
+                if let Some(remaining) = self.attempt_with_retry(&step) {
+                    self.report.remaining.push(remaining);
+                }
             }
             self.progress.bytes_done = self.progress.bytes_done.max(base + step.bytes());
             if top {
@@ -313,25 +344,29 @@ impl Executor<'_> {
         }
     }
 
-    fn attempt_with_retry(&mut self, step: &Step) {
+    fn attempt_with_retry(&mut self, step: &Step) -> Option<Step> {
         let mut trash = TrashState::default();
         loop {
             if !self.control.checkpoint() {
                 self.report.cancelled = true;
-                return;
+                return trash.remaining(step);
             }
             let failure = match self.attempt(step, &mut trash) {
                 Ok(Outcome::Done) => {
                     self.report.done += 1;
-                    return;
+                    return None;
                 }
                 Ok(Outcome::Skipped) => {
                     self.report.skipped += 1;
-                    return;
+                    return trash.remaining(step);
+                }
+                Ok(Outcome::Unchanged) => {
+                    self.report.skipped += 1;
+                    return None;
                 }
                 Err(Failure::Cancelled) => {
                     self.report.cancelled = true;
-                    return;
+                    return trash.remaining(step);
                 }
                 Err(f) => f,
             };
@@ -353,7 +388,7 @@ impl Executor<'_> {
                 }
             }
             self.report.errors.push(error);
-            return;
+            return trash.remaining(step);
         }
     }
 
@@ -421,12 +456,17 @@ impl Executor<'_> {
                 self.results.push(dst);
                 Ok(Outcome::Done)
             }
-            Step::RemoveDirIfEmpty(dir) => {
-                if osfs::remove_dir(dir).is_ok() {
+            Step::RemoveDirIfEmpty(dir) => match osfs::remove_dir(dir) {
+                Ok(()) => {
                     self.undo.push(Step::MkDir(dir.clone()));
+                    Ok(Outcome::Done)
                 }
-                Ok(Outcome::Done)
-            }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Outcome::Unchanged),
+                Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                    Ok(Outcome::Skipped)
+                }
+                Err(error) => Err(fail("remove the empty folder", dir)(error)),
+            },
             Step::MakeLink { target, link, kind } => {
                 if osfs::symlink_metadata(link).is_ok() {
                     return Err(fail("create a link at", link)(io::Error::from(
@@ -472,12 +512,17 @@ impl Executor<'_> {
                 let mut seen = HashSet::new();
                 for path in paths {
                     self.require_known_trash(path, trash)?;
-                    if trash.confirmed.contains(path) || !seen.insert(path) {
+                    if trash.confirmed.contains(path)
+                        || trash.absent.contains(path)
+                        || !seen.insert(path)
+                    {
                         continue;
                     }
                     match osfs::symlink_metadata(path) {
                         Ok(_) => existing.push(path.clone()),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            trash.absent.insert(path.clone());
+                        }
                         Err(error) => {
                             return Err(fail("move to the Recycle Bin", path)(error));
                         }
@@ -486,7 +531,7 @@ impl Executor<'_> {
                 if !existing.is_empty() {
                     self.recycle(&existing, "move to the Recycle Bin", trash)?;
                 } else if !paths.iter().any(|path| trash.confirmed.contains(path)) {
-                    return Ok(Outcome::Skipped);
+                    return Ok(Outcome::Unchanged);
                 }
                 Ok(Outcome::Done)
             }
@@ -878,6 +923,7 @@ impl Executor<'_> {
         undo.reverse();
         compact_undo(&mut undo);
         let mut report = self.report;
+        report.irreversible = !self.undoable;
         report.undoable = self.undoable && !undo.is_empty();
         report.undo = undo;
         report.results = top_level(self.results);
@@ -954,6 +1000,7 @@ fn top_level(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use crate::{
+        journal::Journal,
         plan::plan,
         platform::{RestoreReceipt, TrashReceipt, TrashResult},
         step::Ticket,
@@ -1168,6 +1215,345 @@ mod tests {
         assert_eq!(report.errors.len(), 1);
         assert!(report.errors[0].detail.contains("no-replace"));
         assert!(report.undo.is_empty());
+    }
+
+    #[test]
+    fn partial_history_records_recycled_items_even_without_a_completed_whole_step() {
+        let (temp, bin) = setup("exec-partial-history-record");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let report = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &FaultBin::new(&bin, Fault::Fail),
+            &mut Answers::default(),
+        );
+        assert_eq!(report.done, 0);
+        assert!(!first.exists() && second.exists());
+        let mut journal = Journal::default();
+        let id = journal.record("Partial recycle".into(), &report).unwrap();
+        let entry = journal.next_undo().unwrap();
+        assert_eq!(entry.id, id);
+        let undo = run(entry.undo.clone(), &bin, &mut Answers::default());
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        journal.finish_undo(id, &undo);
+        assert!(journal.next_undo().is_none());
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn partial_history_undo_retries_only_unrestored_tickets_and_keeps_all_redo() {
+        struct BlockedRestore<'a> {
+            bin: &'a BinPlatform,
+            blocked: PathBuf,
+        }
+        impl Platform for BlockedRestore<'_> {
+            fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
+                if ticket.original == self.blocked {
+                    Err(io::ErrorKind::PermissionDenied.into())
+                } else {
+                    self.bin.restore(ticket, dst)
+                }
+            }
+        }
+        let (temp, bin) = setup("exec-partial-history-undo");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Recycle two files".into(), &recycled)
+            .unwrap();
+        let partial = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &BlockedRestore {
+                bin: &bin,
+                blocked: first.clone(),
+            },
+            &mut Answers::default(),
+        );
+        assert_eq!(partial.done, 1);
+        assert_eq!(partial.errors.len(), 1);
+        assert!(!first.exists());
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+        journal.finish_undo(id, &partial);
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let [Step::Restore(tickets)] = journal.next_undo().unwrap().undo.as_slice() else {
+            panic!("remaining restore tickets were lost");
+        };
+        assert_eq!(tickets.len(), 1, "already-restored data was queued again");
+        assert_eq!(tickets[0].original, first);
+        let new_path = temp.path().join("new-copy.txt");
+        let new_copy = run(
+            vec![Step::Copy {
+                src: second.clone(),
+                dst: new_path.clone(),
+                size: 1,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        let new_id = journal.record("New copy".into(), &new_copy).unwrap();
+        let undo_new = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(new_id, &undo_new);
+        assert!(!new_path.exists());
+        assert_eq!(journal.next_undo().unwrap().id, id);
+        let complete = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+        journal.finish_undo(id, &complete);
+        assert!(journal.next_undo().is_none());
+        let redo = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        assert!(!first.exists() && !second.exists());
+        assert!(journal.finish_redo(id, &redo));
+        let restored = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn partial_history_redo_keeps_prior_receipts_and_retries_only_remaining_paths() {
+        let (temp, bin) = setup("exec-partial-history-redo");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Recycle two files".into(), &recycled)
+            .unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(id, &undo);
+        let partial = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &FaultBin::new(&bin, Fault::Fail),
+            &mut Answers::default(),
+        );
+        assert_eq!(partial.done, 0);
+        assert_eq!(partial.errors.len(), 1);
+        journal.finish_redo(id, &partial);
+        assert!(
+            journal.next_undo().is_none(),
+            "partial Redo must not be skipped"
+        );
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let [Step::Trash(paths)] = journal.next_redo().unwrap().redo.as_slice() else {
+            panic!("remaining redo paths were lost");
+        };
+        assert_eq!(paths.len(), 1, "already-recycled paths were queued again");
+        assert!(paths[0].exists());
+        let complete = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+        assert!(journal.finish_redo(id, &complete));
+        assert!(!first.exists() && !second.exists());
+        let restored = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn partial_history_cancelled_undo_retains_unattempted_tickets() {
+        struct CancelAfterRestore<'a> {
+            bin: &'a BinPlatform,
+            control: &'a Control,
+        }
+        impl Platform for CancelAfterRestore<'_> {
+            fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
+                let receipt = self.bin.restore(ticket, dst)?;
+                self.control.cancel();
+                Ok(receipt)
+            }
+        }
+        let (temp, bin) = setup("exec-partial-history-cancel");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Recycle two files".into(), &recycled)
+            .unwrap();
+        let control = Control::default();
+        let partial = execute(
+            journal.next_undo().unwrap().undo.clone(),
+            &CancelAfterRestore {
+                bin: &bin,
+                control: &control,
+            },
+            Options::default(),
+            &control,
+            &mut Answers::default(),
+        );
+        assert!(partial.cancelled && partial.errors.is_empty());
+        assert_eq!(partial.done, 1);
+        journal.finish_undo(id, &partial);
+        let complete = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+        journal.finish_undo(id, &complete);
+        assert!(journal.next_undo().is_none());
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn partial_history_new_change_keeps_the_inverse_of_a_partial_redo() {
+        let (temp, bin) = setup("exec-partial-history-new-change");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Recycle two files".into(), &recycled)
+            .unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(id, &undo);
+        let partial = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &FaultBin::new(&bin, Fault::Fail),
+            &mut Answers::default(),
+        );
+        journal.finish_redo(id, &partial);
+        let source = if first.exists() { &first } else { &second };
+        let copied = temp.path().join("new-copy.txt");
+        let copy = run(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: copied.clone(),
+                size: 5,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        let new_id = journal.record("New copy".into(), &copy).unwrap();
+        let undo_copy = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(new_id, &undo_copy);
+        assert!(!copied.exists());
+        let entry = journal.next_undo().unwrap();
+        assert_eq!(entry.id, id);
+        let restored = run(entry.undo.clone(), &bin, &mut Answers::default());
+        assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn partial_history_unknown_redo_effects_block_automatic_history_replay() {
+        let (temp, bin) = setup("exec-partial-history-unknown");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![first.clone(), second.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Recycle two files".into(), &recycled)
+            .unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(id, &undo);
+        let unknown = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &FaultBin::new(&bin, Fault::MissingReceipt),
+            &mut Answers::default(),
+        );
+        assert!(!unknown.uncertain_trash.is_empty());
+        journal.finish_redo(id, &unknown);
+        assert!(journal.next_redo().is_none());
+        assert!(journal.next_undo().is_none());
+        assert_eq!(
+            usize::from(first.exists()) + usize::from(second.exists()),
+            1
+        );
+    }
+
+    #[test]
+    fn retry_never_recycles_a_recreated_initially_absent_path() {
+        let (temp, bin) = setup("exec-retry-absent-trash");
+        let missing = temp.path().join("src/missing.txt");
+        let first = temp.path().join("src/a.txt");
+        let second = temp.path().join("src/sub/b.txt");
+        let mut answers = RetryOnce {
+            recreated: missing.clone(),
+            seen: 0,
+        };
+        let report = execute(
+            vec![Step::Trash(vec![
+                missing.clone(),
+                first.clone(),
+                second.clone(),
+            ])],
+            &FaultBin::new(&bin, Fault::Fail),
+            Options::default(),
+            &Control::default(),
+            &mut answers,
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read(&missing).unwrap(), b"recreated");
+        assert!(!first.exists() && !second.exists());
+        assert!(report.remaining.is_empty());
     }
 
     #[cfg(windows)]

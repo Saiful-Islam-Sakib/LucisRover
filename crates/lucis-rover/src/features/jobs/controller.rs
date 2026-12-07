@@ -454,6 +454,13 @@ impl App {
             _ => None,
         };
         let mut text = job.done_label();
+        if !report.remaining.is_empty() {
+            match &job.what {
+                What::Undo { label, .. } => text = format!("Partially undid \"{label}\""),
+                What::Redo { label, .. } => text = format!("Partially redid \"{label}\""),
+                _ => {}
+            }
+        }
         let mut undo = None;
         match &job.what {
             What::Undo { entry, .. } => {

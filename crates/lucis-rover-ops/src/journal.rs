@@ -3,6 +3,12 @@ use serde::{Deserialize, Serialize};
 
 const MAX_ENTRIES: usize = 200;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Direction {
+    Undo,
+    Redo,
+}
+
 /// One completed operation and how to reverse it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry {
@@ -11,12 +17,15 @@ pub struct Entry {
     pub time: u64,
     /// What happened, e.g. "Moved 3 items to Recycle Bin".
     pub label: String,
+    /// Remaining Undo work, or confirmed inverses accumulated during a partial Redo.
     pub undo: Vec<Step>,
     pub undoable: bool,
     pub undone: bool,
-    /// After an undo: the steps that put the change back. Empty once a newer operation runs.
+    /// Confirmed Undo inverses, or remaining work during Redo. New changes end completed redo chains.
     #[serde(default)]
     pub redo: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<Direction>,
 }
 
 /// History of file operations, newest last. Persisted by the app so undo survives restarts.
@@ -29,12 +38,20 @@ pub struct Journal {
 impl Journal {
     /// Records a finished job. Returns its id, or `None` when nothing changed.
     pub fn record(&mut self, label: String, report: &Report) -> Option<u64> {
-        if report.done == 0 {
+        if report.done == 0 && report.undo.is_empty() && !report.irreversible {
             return None;
         }
         // A new change ends the redo chain, as in any editor.
         for e in &mut self.entries {
+            // An unfinished Undo still needs all of its confirmed inverse when it completes.
+            if e.partial == Some(Direction::Undo) {
+                continue;
+            }
+            if e.partial == Some(Direction::Redo) && (!e.undo.is_empty() || !e.undoable) {
+                e.undone = false;
+            }
             e.redo.clear();
+            e.partial = None;
         }
         self.next_id += 1;
         let time = std::time::SystemTime::now()
@@ -48,6 +65,7 @@ impl Journal {
             undoable: report.undoable,
             undone: false,
             redo: Vec::new(),
+            partial: None,
         });
         if self.entries.len() > MAX_ENTRIES {
             let excess = self.entries.len() - MAX_ENTRIES;
@@ -58,6 +76,13 @@ impl Journal {
 
     /// The most recent entry that hasn't been undone, if it can be undone.
     pub fn next_undo(&self) -> Option<&Entry> {
+        if self
+            .entries
+            .iter()
+            .any(|e| e.partial == Some(Direction::Redo))
+        {
+            return None;
+        }
         self.entries
             .iter()
             .rev()
@@ -74,17 +99,23 @@ impl Journal {
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
             e.undone = true;
             e.redo = redo;
+            e.partial = None;
         }
     }
 
+    /// Retains confirmed inverses and remaining work, including failed or cancelled attempts.
     pub fn finish_undo(&mut self, id: u64, report: &Report) {
-        if report.errors.is_empty() && !report.cancelled {
-            let redo = if report.undoable {
-                report.undo.clone()
-            } else {
-                Vec::new()
-            };
-            self.mark_undone(id, redo);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+            if entry.partial != Some(Direction::Undo) {
+                entry.redo.clear();
+            }
+            let mut redo = report.undo.clone();
+            redo.append(&mut entry.redo);
+            entry.redo = redo;
+            entry.undo = report.remaining.clone();
+            entry.undoable &= !report.irreversible;
+            entry.undone = entry.undo.is_empty();
+            entry.partial = (!entry.undone).then_some(Direction::Undo);
         }
     }
 
@@ -92,7 +123,9 @@ impl Journal {
     pub fn next_redo(&self) -> Option<&Entry> {
         let live = self.entries.iter().rposition(|e| !e.undone);
         let next = live.map_or(0, |i| i + 1);
-        self.entries.get(next).filter(|e| !e.redo.is_empty())
+        self.entries
+            .get(next)
+            .filter(|e| e.undoable && !e.redo.is_empty())
     }
 
     /// Marks a redone entry live again; `undo` reverses the redo run.
@@ -102,17 +135,29 @@ impl Journal {
             e.redo.clear();
             e.undo = undo;
             e.undoable = undoable;
+            e.partial = None;
         }
     }
 
     /// Returns whether the completed redo can be offered as Undo.
     pub fn finish_redo(&mut self, id: u64, report: &Report) -> bool {
-        if report.errors.is_empty() && !report.cancelled {
-            self.mark_redone(id, report.undo.clone(), report.undoable);
-            report.undoable
-        } else {
-            false
+        let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        if entry.partial != Some(Direction::Redo) {
+            entry.undo.clear();
         }
+        let mut undo = report.undo.clone();
+        undo.append(&mut entry.undo);
+        entry.undo = undo;
+        entry.redo = report.remaining.clone();
+        entry.undoable &= !report.irreversible;
+        entry.undone = !entry.redo.is_empty();
+        entry.partial = entry.undone.then_some(Direction::Redo);
+        if !entry.undone {
+            entry.undoable &= !entry.undo.is_empty();
+        }
+        !entry.undone && entry.undoable
     }
 }
 
