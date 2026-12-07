@@ -15,7 +15,7 @@ use crate::services::plugins::*;
 pub(crate) use crate::services::plugins::{ActionRef, ColRef, all_columns, columns_for};
 
 use super::state::*;
-pub(crate) use super::state::{PluginDone, PluginState};
+pub(crate) use super::state::{PageAction, PluginDone, PluginState};
 
 pub(crate) struct MenuItem {
     pub r: ActionRef,
@@ -132,13 +132,6 @@ pub(crate) fn shortcuts() -> Vec<(ActionRef, KeyboardShortcut)> {
         }
     }
     out
-}
-
-/// What the Settings page asked for.
-pub(crate) enum PageAction {
-    OpenFolder,
-    Reload,
-    InstallSamples,
 }
 
 impl App {

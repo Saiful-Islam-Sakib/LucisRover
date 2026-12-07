@@ -1,0 +1,98 @@
+//! Settings pages/files.
+
+use super::super::widgets::{choice, section, toggle};
+use crate::settings::Settings;
+use crate::theme::Theme;
+use eframe::egui::Ui;
+use lucis_rover_core::format::{DateStyle, SizeUnits};
+
+pub(in crate::features::settings) fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+    section(ui, "Visibility", t);
+    toggle(
+        ui,
+        t,
+        "Show hidden files and folders",
+        "Hidden items appear faded (Ctrl+H)",
+        &mut s.show_hidden,
+    );
+    toggle(
+        ui,
+        t,
+        "Show protected operating system files",
+        "Items marked both hidden and system, like desktop.ini",
+        &mut s.show_protected,
+    );
+    toggle(
+        ui,
+        t,
+        "Hide extensions for known file types",
+        "Extensions stay visible for unregistered types",
+        &mut s.hide_extensions,
+    );
+    section(ui, "Display", t);
+    toggle(
+        ui,
+        t,
+        "Color compressed and encrypted files",
+        "NTFS-compressed names in blue, encrypted names in green",
+        &mut s.color_compressed,
+    );
+    toggle(
+        ui,
+        t,
+        "Folder tips",
+        "Hovering a folder shows its size and first few items",
+        &mut s.folder_tips,
+    );
+    toggle(
+        ui,
+        t,
+        "Folder sizes",
+        "Show the size of folders in the Size column (local drives; worked out in the background)",
+        &mut s.folder_sizes,
+    );
+    toggle(
+        ui,
+        t,
+        "Git status",
+        "Mark changed, new and ignored files in Git repositories (needs Git installed)",
+        &mut s.git_status,
+    );
+    toggle(
+        ui,
+        t,
+        "Terminal follows the folder",
+        "The terminal panel (Ctrl+`) changes to the folder you browse when it's at a prompt",
+        &mut s.terminal_follow,
+    );
+    toggle(
+        ui,
+        t,
+        "Item check boxes",
+        "Select several items with the mouse without holding Ctrl",
+        &mut s.checkboxes,
+    );
+    choice(
+        ui,
+        t,
+        "Size units",
+        "How file sizes are written",
+        &mut s.size_units,
+        &[
+            (SizeUnits::Windows, "KB, MB (Windows)"),
+            (SizeUnits::Iec, "KiB, MiB (IEC)"),
+            (SizeUnits::Decimal, "kB, MB (decimal)"),
+        ],
+    );
+    choice(
+        ui,
+        t,
+        "Dates",
+        "How modification times are written",
+        &mut s.date_style,
+        &[
+            (DateStyle::Absolute, "2024-03-14 10:42"),
+            (DateStyle::Relative, "Today, 10:42"),
+        ],
+    );
+}

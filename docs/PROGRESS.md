@@ -164,6 +164,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   match their controlled pre-composition references with zero raw changed pixels.
   Settings' pure search-filter state will be separated with its pages next; all other feature
   data/cache boundaries are complete. Raw scan threads and poison behavior remain Phase 3 work.
+- R2.2/R2.3 Settings split complete: pure search-filter state, navigation, geometry, filtered
+  widgets and update orchestration are separate from ten page modules. Shortcut recording
+  remains presentation-owned; plugin page actions now belong to plugin state.
+  Four new regressions cover contextual filtering/reset, shortcut reassignment and Windows
+  chord rejection with input consumption. All eight focused Settings/keymap/plugin tests,
+  formatting, strict app Clippy and the app build pass. Appearance, keyboard, size-units
+  filtering and plugin-page captures match their references with zero raw changed pixels.
+  Feature state/cache separation is complete; theme/file-list/App splits and the Phase 2
+  workspace gate are next. App controller and cross-feature keyboard adapters remain Phase 3
+  boundary work, not completed merely by this file split.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

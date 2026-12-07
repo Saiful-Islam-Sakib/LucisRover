@@ -1,0 +1,201 @@
+//! Settings widgets.
+
+use super::state::{filter_section, filtering, matching_heading};
+use crate::fonts;
+use crate::theme::Theme;
+use crate::ui::widgets::plain_switch as switch;
+use eframe::egui::{self, Color32, FontId, RichText, Sense, Stroke, Ui, Vec2};
+
+pub(in crate::features::settings) fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+/// Whether an item described by `text` should be drawn. When filtering, the first match on a
+/// page also draws the "Page › Section" heading.
+pub(in crate::features::settings) fn shown(ui: &mut Ui, t: &Theme, text: &str) -> bool {
+    match matching_heading(text) {
+        None => false,
+        Some(h) => {
+            if let Some(h) = h {
+                ui.add_space(10.0);
+                ui.label(RichText::new(h).size(t.small()).color(t.muted).strong());
+                ui.add_space(2.0);
+            }
+            true
+        }
+    }
+}
+
+// ---- building blocks ------------------------------------------------------------------
+
+pub(in crate::features::settings) fn section(ui: &mut Ui, title: &str, t: &Theme) {
+    if filtering() {
+        filter_section(title);
+        return;
+    }
+    crate::ui::widgets::section(ui, t, title, t.muted);
+}
+
+/// One setting row: title and description on the left, a control on the right.
+pub(in crate::features::settings) fn row(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    if !shown(ui, t, &format!("{title} {desc}")) {
+        return;
+    }
+    crate::ui::widgets::setting_row(ui, t, title, desc, control);
+}
+
+pub(in crate::features::settings) fn toggle(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    on: &mut bool,
+) {
+    row(ui, t, title, desc, |ui| switch(ui, on, t));
+}
+
+pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) {
+    row(ui, t, title, desc, |ui| {
+        let current = options
+            .iter()
+            .find(|(v, _)| v == value)
+            .map(|(_, l)| *l)
+            .unwrap_or("");
+        egui::ComboBox::from_id_salt(title)
+            .selected_text(current)
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for (v, l) in options {
+                    ui.selectable_value(value, *v, *l);
+                }
+            });
+    });
+}
+
+/// Large selectable cards, used for theme and density.
+pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    t: &Theme,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+) {
+    let words: Vec<String> = options.iter().map(|(_, l, d)| format!("{l} {d}")).collect();
+    if !shown(ui, t, &words.join(" ")) {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let w = ((ui.available_width() - 10.0 * (options.len() as f32 - 1.0))
+            / options.len() as f32)
+            .max(120.0);
+        for (v, label, desc) in options {
+            let sel = v == value;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+            let fill = if sel {
+                t.accent_soft
+            } else if resp.hovered() {
+                t.hover
+            } else {
+                t.card_fill()
+            };
+            let stroke = if sel {
+                Stroke::new(1.5, t.accent)
+            } else {
+                Stroke::new(1.0, t.line)
+            };
+            ui.painter().rect(
+                rect,
+                t.card_radius(),
+                fill,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.left_top() + Vec2::new(14.0, 14.0),
+                egui::Align2::LEFT_TOP,
+                *label,
+                FontId::new(t.font, fonts::semibold()),
+                t.text,
+            );
+            ui.painter().text(
+                rect.left_top() + Vec2::new(14.0, 36.0),
+                egui::Align2::LEFT_TOP,
+                *desc,
+                FontId::proportional(t.small()),
+                t.muted,
+            );
+            if resp.clicked() {
+                *value = *v;
+            }
+        }
+    });
+}
+
+pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 8] = [
+    [0x3b, 0x82, 0xf6],
+    [0x8b, 0x5c, 0xf6],
+    [0xec, 0x48, 0x99],
+    [0xef, 0x44, 0x44],
+    [0xf5, 0x9e, 0x0b],
+    [0x22, 0xc5, 0x5e],
+    [0x14, 0xb8, 0xa6],
+    [0x64, 0x74, 0x8b],
+];
+
+/// A color button plus preset dots (right-to-left row).
+pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color: &mut [u8; 3]) {
+    ui.color_edit_button_srgb(color);
+    ui.add_space(6.0);
+    for c in ACCENT_PRESETS.iter().rev() {
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+        let col = Color32::from_rgb(c[0], c[1], c[2]);
+        ui.painter().circle_filled(r.center(), 9.0, col);
+        if *color == *c {
+            ui.painter()
+                .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
+        }
+        if resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            *color = *c;
+        }
+    }
+}
+
+/// A setting row with a slider; returns whether the value changed.
+pub(in crate::features::settings) fn slider_row(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut u8,
+    range: std::ops::RangeInclusive<u8>,
+    suffix: &str,
+) -> bool {
+    let mut changed = false;
+    row(ui, t, title, desc, |ui| {
+        ui.spacing_mut().slider_width = 150.0;
+        changed = ui
+            .add(egui::Slider::new(value, range).suffix(suffix))
+            .changed();
+    });
+    changed
+}

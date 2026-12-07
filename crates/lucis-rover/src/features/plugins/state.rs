@@ -4,6 +4,13 @@ use crate::services::plugins::{self, ColumnCache};
 use lucis_rover_plugins as mp;
 use std::path::PathBuf;
 
+/// What the Settings page asked for.
+pub(crate) enum PageAction {
+    OpenFolder,
+    Reload,
+    InstallSamples,
+}
+
 // ---- state and running actions ---------------------------------------------------------
 
 pub(crate) struct PluginDone {
