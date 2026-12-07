@@ -9,7 +9,7 @@ use crate::{
     app::App,
     fonts,
     preview::PreviewContent,
-    services::details::Details,
+    services::{details::Details, listing_changes::PaneListing},
     theme::{self, Theme, glyph},
     ui::repaint::wake,
 };
@@ -19,6 +19,12 @@ pub(crate) struct DetailsState {
     model: Details,
     texture: Option<TextureHandle>,
     seen: bool,
+}
+
+impl DetailsState {
+    pub(crate) fn observe<'a>(&mut self, panes: impl IntoIterator<Item = &'a PaneListing>) {
+        self.model.observe(panes);
+    }
 }
 
 impl App {

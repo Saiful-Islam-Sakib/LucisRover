@@ -1,6 +1,7 @@
 //! Selection-scoped details loading without texture or renderer ownership.
 
 use super::{
+    listing_changes::{ListingRevisions, PaneListing},
     preview::{self, PreviewData},
     tasks::{CancelToken, LatestQuery, TaskError, Wake},
 };
@@ -11,12 +12,25 @@ pub(crate) struct Details {
     path: Option<PathBuf>,
     data: Option<Result<PreviewData, String>>,
     query: LatestQuery<Result<PreviewData, String>>,
-    suspended: bool,
+    reload: bool,
+    observed: ListingRevisions,
 }
 
 impl Details {
     pub(crate) fn data(&self) -> Option<&Result<PreviewData, String>> {
         self.data.as_ref()
+    }
+
+    pub(crate) fn observe<'a>(&mut self, panes: impl IntoIterator<Item = &'a PaneListing>) {
+        let changes = self.observed.update(panes);
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|path| changes.affects(path))
+        {
+            self.query.cancel();
+            self.reload = true;
+        }
     }
 
     pub(crate) fn request(&mut self, path: Option<PathBuf>, wake: &Wake) -> bool {
@@ -42,12 +56,12 @@ impl Details {
         wake: &Wake,
         work: impl FnOnce(&CancelToken) -> Result<PreviewData, String> + Send + 'static,
     ) -> bool {
-        if self.path.as_ref() == Some(&path) && !self.suspended {
+        if self.path.as_ref() == Some(&path) && !self.reload {
             return false;
         }
         self.path = Some(path);
         self.data = None;
-        self.suspended = false;
+        self.reload = false;
         if let Err(error) = self.query.request("details-preview", wake, work) {
             self.failed(error);
         }
@@ -58,14 +72,14 @@ impl Details {
         let changed = self.path.take().is_some();
         self.query.cancel();
         self.data = None;
-        self.suspended = false;
+        self.reload = false;
         changed
     }
 
     pub(crate) fn suspend(&mut self) {
         if self.path.is_some() && self.data.is_none() {
             self.query.cancel();
-            self.suspended = true;
+            self.reload = true;
         }
     }
 

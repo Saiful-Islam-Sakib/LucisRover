@@ -34,6 +34,7 @@ actual-exit projection, scoped F5/listing/operation refresh and explicit failure
 Quick Access/drive/WSL discovery now owns one coalescing task with retained snapshots and
 explicit Retry. Details previews now have renderer-independent, per-pane request/data
 ownership; hidden pending requests cancel while accepted caches remain reusable.
+Listing revisions refresh related same-path details without replacing unrelated caches.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1089,6 +1090,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Same-path F5/watcher freshness and remaining synchronous details metadata reads are
   separately tracked, not silently included in this ownership migration. Completion,
   hover summaries and the remaining Phase 3-5/final gates are incomplete.
+
+- Same-path details freshness is fixed separately after a live native reproduction:
+  the file list showed the changed 91-byte file while details still displayed the
+  original 30-byte preview/size. Shared listing revisions now retire related old reads
+  and coalesce the next visible request; unrelated/repeated generations retain their
+  cache. F5, watcher and operation-triggered pane reloads share this boundary.
+  Two added cases, including real file bytes/metadata and actual-pane selection retention,
+  and all **22 selected details/preview/tree/operation/overlay cases** pass, with formatting,
+  strict app all-target Clippy, build and whitespace (2541).
+  The repeated native edit now shows the updated preview and 91 bytes in both places;
+  selection remains. Watcher activity and F5 are exercised together, not independently
+  timed. The ordinary details reference remains **raw-zero**, without masks (2540-2542;
+  `refactor-details-refresh/verification.json`). Only a newly created owned probe directory/
+  file was changed, then removed nonrecursively. Remaining details metadata I/O, completion,
+  hover summaries and the other Phase 3-5/final gates are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -26,6 +26,9 @@ impl App {
             })
             .collect();
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
+        for details in &mut self.details {
+            details.observe(panes.iter().map(|(_, pane)| pane));
+        }
         let errors = self.tree.begin_frame(
             panes.iter().map(|(_, pane)| pane),
             self.settings.show_hidden,

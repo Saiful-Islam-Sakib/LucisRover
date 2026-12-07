@@ -24,7 +24,7 @@ fn text(model: &Details) -> Option<&str> {
         .and_then(|result| result.as_ref().ok())?
         .content
     {
-        PreviewContent::Info(text) => Some(text),
+        PreviewContent::Info(text) | PreviewContent::Text(text) => Some(text),
         _ => panic!("Unexpected details content"),
     }
 }
@@ -135,4 +135,123 @@ fn failures_remain_explicit_without_retries_or_repopulating_a_cleared_selection(
     assert_eq!(notices.len(), 1);
     assert!(notices[0].contains("retired details wake failed"));
     assert!(model.path.is_none() && model.data().is_none());
+}
+
+#[test]
+fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selection() {
+    use lucis_rover_core::pane::{LoadState, Pane};
+    use std::{fs, time::SystemTime};
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            for result in [
+                fs::remove_file(self.0.join("selected.txt")),
+                fs::remove_dir(&self.0),
+            ] {
+                if let Err(error) = result {
+                    eprintln!("Owned details fixture cleanup failed: {error}");
+                }
+            }
+        }
+    }
+    fn wait(pane: &mut Pane) {
+        let deadline = Instant::now() + TIMEOUT;
+        while matches!(pane.state(), LoadState::Loading) {
+            assert!(
+                Instant::now() < deadline,
+                "Directory listing did not finish"
+            );
+            pane.poll();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(pane.state(), LoadState::Ready { .. }));
+    }
+    fn listing(pane: &Pane) -> PaneListing {
+        PaneListing {
+            tab: 1,
+            generation: pane.listing_generation(),
+            path: pane.current().unwrap().to_path_buf(),
+        }
+    }
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "lucis-details-refresh-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    let fixture = Fixture(root);
+    let path = fixture.0.join("selected.txt");
+    fs::write(&path, "original").unwrap();
+    let mut pane = Pane::new(|| {});
+    pane.navigate(fixture.0.clone());
+    wait(&mut pane);
+    pane.select_all();
+    let mut model = Details::default();
+    let wake = Wake::new(|_| {});
+    model.observe([&listing(&pane)]);
+    assert!(model.request(Some(path.clone()), &wake));
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(text(&model), Some("original"));
+
+    let updated = "changed file contents and size";
+    fs::write(&path, updated).unwrap();
+    pane.refresh();
+    model.observe([&listing(&pane)]);
+    assert!(model.request(Some(path.clone()), &wake));
+    assert!(finish(&mut model).is_empty());
+    wait(&mut pane);
+    assert_eq!(text(&model), Some(updated));
+    assert_eq!(
+        model.data().unwrap().as_ref().unwrap().size,
+        Some(updated.len() as u64)
+    );
+    assert_eq!(pane.selected_entries().next().unwrap().path, path);
+    model.observe([&listing(&pane)]);
+    assert!(!model.request(Some(path), &wake));
+}
+
+#[test]
+fn related_revision_retires_queued_output_but_unrelated_and_repeated_revisions_do_not() {
+    let mut model = Details::default();
+    let mut listing = PaneListing {
+        tab: 1,
+        generation: 1,
+        path: PathBuf::from(r"C:\details\parent"),
+    };
+    let mut other = PaneListing {
+        tab: 2,
+        generation: 1,
+        path: PathBuf::from(r"C:\unrelated"),
+    };
+    model.observe([&listing, &other]);
+    let path = listing.path.join("selected");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner {
+            ready_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    model.request_using(path.clone(), &wake, |_| Ok(data("selected", "obsolete")));
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    let wake = Wake::new(|_| {});
+    other.generation += 1;
+    model.observe([&listing, &other]);
+    assert!(!model.request_using(path.clone(), &wake, |_| panic!("Unrelated refresh")));
+    listing.generation += 1;
+    model.observe([&listing, &other]);
+    assert!(model.request_using(path.clone(), &wake, |_| Ok(data("selected", "refreshed"))));
+    model.observe([&listing, &other]);
+    assert!(!model.request_using(path, &wake, |_| panic!("Repeated refresh")));
+    assert!(model.poll().is_empty() && model.data().is_none());
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(text(&model), Some("refreshed"));
 }
