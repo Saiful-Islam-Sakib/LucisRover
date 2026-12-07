@@ -213,6 +213,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   reference's Tab focus transfer restores exact pixels without masks or relaxed tolerances.
   Evidence and hashes: `refactor-app-configs/verification.json`, `refactor-screenshots/app-split`.
   Next: Phase 3, beginning with ordered checksum completion and shared task lifecycles.
+- Checksum completion fix complete (separate behavior-fix commit): digest results and the
+  terminal event now share one FIFO instead of an independently polled finished flag.
+  Completion can no longer discard a digest queued between draining and checking that flag.
+  Cancel keeps already-queued digests; an unexpected worker disconnect is shown explicitly.
+  Three new protocol/cancellation/error regressions and all ten focused checksum tests pass
+  with formatting, strict app Clippy and the app build.
+  Native two-file completion displays both full SHA-256 digests matching independent
+  `Get-FileHash` results and the expected different-files verdict. Evidence:
+  `refactor-checksum-order/completed.png` and `expected-digests.json`.
+  Raw thread ownership and the remaining current-row mutex are the next task-lifecycle step.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
