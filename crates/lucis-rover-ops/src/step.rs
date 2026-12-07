@@ -2,7 +2,7 @@ use lucis_rover_platform::fs::FileIdentity;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// A persisted guard for a confirmed file effect, not an open filesystem lease.
+/// A persisted guard for a confirmed filesystem entry, not an open filesystem lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnedFile {
     pub path: PathBuf,
@@ -51,6 +51,8 @@ pub enum Step {
     Link { src: PathBuf, dst: PathBuf },
     /// Remove a folder left empty after its contents were moved; non-empty folders stay.
     RemoveDirIfEmpty(PathBuf),
+    /// Remove only the confirmed created directory, and only while it is still empty.
+    RemoveDirOwnedIfEmpty(OwnedFile),
     /// Send items to the Recycle Bin.
     Trash(Vec<PathBuf>),
     /// Recycle only the confirmed file objects, never later occupants of their pathnames.
@@ -111,6 +113,7 @@ impl Step {
                 visit(&dst.path);
             }
             Self::Trash(paths) => paths.iter().for_each(|p| visit(p)),
+            Self::RemoveDirOwnedIfEmpty(dir) => visit(&dir.path),
             Self::TrashOwned(files) => files.iter().for_each(|f| visit(&f.path)),
             Self::Restore(tickets) => tickets.iter().for_each(|t| visit(&t.original)),
         }
@@ -135,6 +138,7 @@ impl Step {
             Step::MakeLink { link, .. } => Some(link),
             Step::Copy { src, .. } | Step::Move { src, .. } | Step::Link { src, .. } => Some(src),
             Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => Some(&src.path),
+            Step::RemoveDirOwnedIfEmpty(dir) => Some(&dir.path),
             Step::Trash(paths) => paths.first().map(|p| p.as_path()),
             Step::TrashOwned(files) => files.first().map(|f| f.path.as_path()),
             Step::Restore(tickets) => tickets.first().map(|t| t.original.as_path()),

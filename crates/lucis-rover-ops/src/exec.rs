@@ -200,7 +200,7 @@ pub struct Report {
     pub uncertain_trash: Vec<PathBuf>,
     /// Copy effects whose cleanup or destination identity could not be confirmed.
     pub uncertain_copy: Vec<PathBuf>,
-    /// Operation paths whose producer panicked before returning its mutation outcome.
+    /// Operation paths whose producer could not confirm its outcome or cleanup.
     pub uncertain_paths: Vec<PathBuf>,
     /// Copy-only inverses superseded when their matching source removal finally completed.
     pub superseded_copies: Vec<OwnedFile>,
@@ -540,21 +540,10 @@ impl Executor<'_> {
                 self.results.push(dst);
                 Ok(Outcome::Done)
             }
-            Step::RemoveDirIfEmpty(dir) => match osfs::remove_dir(dir) {
-                Ok(()) => {
-                    self.undo.push(Step::MkDir(dir.clone()));
-                    Ok(Outcome::Done)
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Outcome::Unchanged),
-                Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                    Ok(if self.pending_removal_under(dir) {
-                        Outcome::Skipped
-                    } else {
-                        Outcome::Unchanged
-                    })
-                }
-                Err(error) => Err(fail("remove the empty folder", dir)(error)),
-            },
+            Step::RemoveDirIfEmpty(dir) => self.remove_empty_directory(dir, None),
+            Step::RemoveDirOwnedIfEmpty(dir) => {
+                self.remove_empty_directory(&dir.path, Some(dir.identity))
+            }
             Step::MakeLink { target, link, kind } => {
                 if osfs::symlink_metadata(link).is_ok() {
                     return Err(fail("create a link at", link)(io::Error::from(
@@ -714,6 +703,7 @@ impl Executor<'_> {
             Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => src.path.starts_with(dir),
             Step::Trash(paths) => paths.iter().any(|path| path.starts_with(dir)),
             Step::TrashOwned(files) => files.iter().any(|file| file.path.starts_with(dir)),
+            Step::RemoveDirOwnedIfEmpty(file) => file.path.starts_with(dir),
             Step::RemoveDirIfEmpty(path) | Step::Delete(path) | Step::Unlink(path) => {
                 path.starts_with(dir)
             }
@@ -732,18 +722,80 @@ impl Executor<'_> {
                 let parent = dir.parent().unwrap_or(dir);
                 let name = dir.file_name().unwrap_or(dir.as_os_str());
                 let new = unique_path(parent, name, true, UniqueStyle::Numbered);
-                osfs::create_dir(&new).map_err(fail("create the folder", &new))?;
+                self.create_directory(&new)?;
                 self.remaps.push((dir.to_path_buf(), new.clone()));
-                self.undo.push(Step::RemoveDirIfEmpty(new.clone()));
                 self.results.push(new);
             }
-            Err(_) => {
-                osfs::create_dir(dir).map_err(fail("create the folder", dir))?;
-                self.undo.push(Step::RemoveDirIfEmpty(dir.to_path_buf()));
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.create_directory(dir)?;
                 self.results.push(dir.to_path_buf());
             }
+            Err(error) => return Err(fail("read the destination folder", dir)(error)),
         }
         Ok(Outcome::Done)
+    }
+
+    fn create_directory(&mut self, dir: &Path) -> Result<(), Failure> {
+        match self.platform.create_directory_owned(dir) {
+            Ok(identity) => {
+                self.undo.push(Step::RemoveDirOwnedIfEmpty(OwnedFile {
+                    path: dir.to_path_buf(),
+                    identity,
+                }));
+                Ok(())
+            }
+            Err(error) => {
+                if error.uncertain {
+                    self.undoable = false;
+                    self.control.cancel();
+                    self.report.cancelled = true;
+                    if !self.report.uncertain_paths.iter().any(|path| path == dir) {
+                        self.report.uncertain_paths.push(dir.to_path_buf());
+                    }
+                }
+                Err(fail("create the folder", dir)(error.error))
+            }
+        }
+    }
+
+    fn remove_empty_directory(
+        &mut self,
+        dir: &Path,
+        expected: Option<FileIdentity>,
+    ) -> Result<Outcome, Failure> {
+        let removal = match expected {
+            None => osfs::remove_dir(dir),
+            Some(expected) => (|| {
+                let reference = FileReference::open(dir)?;
+                if reference.identity() != expected {
+                    return Err(io::Error::other(
+                        "the created folder was replaced; the current folder was not removed",
+                    ));
+                }
+                if !reference.metadata()?.is_dir() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotADirectory,
+                        "the expected entry is not a directory",
+                    ));
+                }
+                reference.remove_at(dir)
+            })(),
+        };
+        match removal {
+            Ok(()) => {
+                self.undo.push(Step::MkDir(dir.to_path_buf()));
+                Ok(Outcome::Done)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Outcome::Unchanged),
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                Ok(if self.pending_removal_under(dir) {
+                    Outcome::Skipped
+                } else {
+                    Outcome::Unchanged
+                })
+            }
+            Err(error) => Err(fail("remove the empty folder", dir)(error)),
+        }
     }
 
     /// Settles a name clash at `dst`. `None` means skip this item.
@@ -1725,6 +1777,89 @@ mod tests {
             }
             ErrorChoice::Skip
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn created_directory_undo_never_removes_an_empty_foreign_replacement() {
+        for redo in [false, true] {
+            let (t, platform) = setup(if redo {
+                "created-dir-redo-guard"
+            } else {
+                "created-dir-undo-guard"
+            });
+            let path = t.path().join("created");
+            let displaced = t.path().join("displaced");
+            let mut report = run(
+                vec![Step::MkDir(path.clone())],
+                &platform,
+                &mut Answers::default(),
+            );
+            assert!(report.errors.is_empty());
+            if redo {
+                let undone = run(report.undo, &platform, &mut Answers::default());
+                assert!(undone.errors.is_empty() && !path.exists());
+                report = run(undone.undo, &platform, &mut Answers::default());
+                assert!(report.errors.is_empty() && path.exists());
+            }
+            osfs::rename(&path, &displaced).unwrap();
+            osfs::create_dir(&path).unwrap();
+            let foreign = FileReference::open(&path).unwrap();
+            let undo: Vec<Step> =
+                serde_json::from_str(&serde_json::to_string(&report.undo).unwrap()).unwrap();
+            let report = run(undo, &platform, &mut Answers::default());
+            assert!(
+                osfs::symlink_metadata(&path).is_ok(),
+                "Undo removed a foreign empty directory (redo={redo})"
+            );
+            assert!(foreign.matches_path(&path).unwrap());
+            assert!(!foreign.is_removed().unwrap());
+            assert!(displaced.is_dir());
+            assert_eq!(report.errors.len(), 1);
+            assert!(!report.remaining.is_empty());
+        }
+    }
+
+    #[test]
+    fn uncertain_directory_creation_stops_before_retry_or_dependent_writes() {
+        struct UncertainCreation(RefCell<usize>);
+        impl Platform for UncertainCreation {
+            fn create_directory_owned(
+                &self,
+                path: &Path,
+            ) -> Result<FileIdentity, crate::platform::CreationError> {
+                *self.0.borrow_mut() += 1;
+                osfs::create_dir(path).unwrap();
+                osfs::write(&path.join("retained"), b"unconfirmed").unwrap();
+                Err(crate::platform::CreationError {
+                    error: io::Error::other("identity and cleanup failed"),
+                    uncertain: true,
+                })
+            }
+        }
+        let (t, _) = setup("uncertain-directory-creation");
+        let path = t.path().join("created");
+        let platform = UncertainCreation(RefCell::new(0));
+        let mut observer = Answers {
+            error: ErrorChoice::Retry,
+            ..Answers::default()
+        };
+        let steps = vec![
+            Step::MkDir(path.clone()),
+            Step::Copy {
+                src: t.path().join("src").join("a.txt"),
+                dst: path.join("not-written"),
+                size: 5,
+            },
+        ];
+        let report = run(steps.clone(), &platform, &mut observer);
+        assert_eq!(*platform.0.borrow(), 1);
+        assert_eq!(observer.errors_seen, 1);
+        assert!(report.cancelled && report.irreversible && !report.undoable);
+        assert_eq!(report.remaining, steps);
+        assert_eq!(report.uncertain_paths, vec![path.clone()]);
+        assert_eq!(osfs::read(&path.join("retained")).unwrap(), b"unconfirmed");
+        assert!(!path.join("not-written").exists());
     }
 
     #[cfg(windows)]

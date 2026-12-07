@@ -631,6 +631,20 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Archive compression/extraction still need to consume this API; no archive gap or Phase 4
   completion is claimed here. No real Bin, unrelated process, disk or elevated action was used.
 
+- Created-folder history is now producer-guarded. An owned red case reproduced Undo
+  removing a different empty folder placed at the created path. Creation records
+  `RemoveDirOwnedIfEmpty` with the actual creator identity; Undo verifies that entry in
+  its removal handle and never traverses nonempty directories. Redo's new creation gets
+  a fresh guard, including after JSON history handoff. Existing legacy path-only history
+  is not retroactively assigned an identity.
+  Creation identity/cleanup failures are explicit; uncertain creation cancels instead of
+  letting Retry adopt the current folder and write dependent children. Unsupported
+  producer-owned creation adapters fail before mutation.
+  Two new regressions and **127 selected cases pass / three ignored** (92 Ops plus
+  35 app/native/job/size/archive). Formatting, strict selected-package all-target Clippy,
+  app build and whitespace checks pass. No real Bin/admin action was used.
+  Archive creation/cleanup/history and owned mutation-worker routing remain next.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

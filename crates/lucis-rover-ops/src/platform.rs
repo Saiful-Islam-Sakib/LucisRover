@@ -1,8 +1,8 @@
 use crate::osfs;
 use crate::step::{LinkKind, OwnedFile, Ticket};
 use lucis_rover_core::tasks::CancelToken;
-use lucis_rover_platform::fs::FileReference;
 pub use lucis_rover_platform::fs::copy::{CopyError, CopyReceipt, CopyResult};
+use lucis_rover_platform::fs::{FileIdentity, FileReference};
 use std::{
     fs, io,
     io::{Read, Write},
@@ -53,6 +53,25 @@ impl std::error::Error for TrashError {
 
 pub type TrashResult = Result<Vec<TrashReceipt>, TrashError>;
 
+#[derive(Debug)]
+pub struct CreationError {
+    pub error: io::Error,
+    /// Creation may have succeeded but its object identity and cleanup were not confirmed.
+    pub uncertain: bool,
+}
+
+impl std::fmt::Display for CreationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for CreationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct RestoreReceipt {
     /// Actual restored object identity, captured by the producer rather than a later path lookup.
@@ -64,6 +83,42 @@ pub struct RestoreReceipt {
 /// OS services the planner and executor need. Defaults are portable fallbacks or explicit errors;
 /// the app supplies a Windows implementation (CopyFileEx, Recycle Bin, Restart Manager).
 pub trait Platform {
+    /// Creates only a new directory and returns its producer-bound object identity.
+    fn create_directory_owned(&self, path: &Path) -> Result<FileIdentity, CreationError> {
+        #[cfg(windows)]
+        {
+            let created = lucis_rover_platform::fs::CreatedEntry::create_directory(path).map_err(
+                |error| CreationError {
+                    error,
+                    uncertain: false,
+                },
+            )?;
+            created.identity().map_err(|error| match created.discard() {
+                Ok(()) => CreationError {
+                    error,
+                    uncertain: false,
+                },
+                Err(cleanup) => CreationError {
+                    error: io::Error::other(format!(
+                        "{error}; the new folder could not be identified or cleaned up: {cleanup}"
+                    )),
+                    uncertain: true,
+                },
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            Err(CreationError {
+                error: io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "producer-owned directory creation isn't supported by this adapter",
+                ),
+                uncertain: false,
+            })
+        }
+    }
+
     /// Identifies the volume holding `path`. Equal ids mean a rename can move between them.
     fn volume_id(&self, path: &Path) -> Option<String> {
         match path.components().next()? {
