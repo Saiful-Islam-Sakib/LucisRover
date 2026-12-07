@@ -147,6 +147,7 @@ pub struct App {
     pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
     pub(crate) notice: Option<(String, Instant)>,
     pub(crate) palette: Option<Palette>,
+    pub(crate) path_completions: crate::services::path_completion::PathCompletions,
     pub(crate) fonts: crate::fonts::Fonts,
     pub(crate) tx: Sender<Msg>,
     pub(super) rx: Receiver<Msg>,

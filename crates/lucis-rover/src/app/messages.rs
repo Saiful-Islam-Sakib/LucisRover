@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 pub(crate) enum Msg {
     Notice(String),
-    Completion(String, crate::palette::Completion),
     Storage(Box<lucis_rover_storage::Snapshot>),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
@@ -55,11 +54,6 @@ impl App {
                     crate::shellmenu::Reply::OpenFolder(p) => self.open_folder(self.active, p),
                     crate::shellmenu::Reply::Notice(n) => self.notify(n),
                 },
-                Msg::Completion(q, c) => {
-                    if let Some(p) = &mut self.palette {
-                        p.set_completion(&q, c);
-                    }
-                }
                 Msg::Storage(s) => self.storage_loaded(*s),
                 Msg::Ejected(letter, result) => self.ejected(letter, result),
                 Msg::StorageOperation(result) => match result {

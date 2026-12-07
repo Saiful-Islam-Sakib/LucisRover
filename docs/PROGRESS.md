@@ -36,6 +36,8 @@ explicit Retry. Details previews now have renderer-independent, per-pane request
 ownership; hidden pending requests cancel while accepted caches remain reusable.
 Listing revisions refresh related same-path details without replacing unrelated caches.
 Details kind/creation metadata is captured by the worker, not queried during rendering.
+Go to folder completions now have a persistent headless query owner, context-aware input
+identity, bounded native-aware enumeration and explicit diagnostics/Retry.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1122,6 +1124,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   hashes survive; the exclusive empty-folder fixture was removed nonrecursively.
   Evidence: `refactor-details-metadata/verification.json`. Completion, hover summaries
   and the remaining Phase 3-5/final work are incomplete.
+
+- Go to folder completions now have renderer-independent owned state and bounded enumeration.
+  The persistent owner retains one actual-live slot across palette close/reopen; hidden
+  polling reports retired failures, and changed query/base/mode cancels obsolete output.
+  Native base paths participate in request identity, including same-query A-to-B-to-A
+  navigation. Global string-only completion messages/raw threads are removed.
+  Enumeration preserves native child paths, scans at most 20,000 entries including read
+  errors and keeps the existing 30-match cap. Read/inspection/partial/truncation failures
+  now have explicit bounded diagnostics and Retry rather than empty-success results.
+  Known typed folders and partial children survive relevant enumeration failures.
+  The old reused-PID test fixture is replaced by exclusive timestamped ownership/cleanup.
+  Five added cases plus the migrated completion case and all **13 selected completion/
+  details/overlay cases**, formatting, strict app all-target Clippy, build and whitespace
+  pass (2549). The native exact-path-plus-six-folders scene matches with **zero raw changed
+  pixels**, no masks; a missing-path scene visibly shows its read error and Retry, with
+  both fixture hashes unchanged (2550; `refactor-completion-tasks/verification.json`).
+  Retry recovery is exercised against real owned folders headlessly, not by a native
+  Retry click. Hover summaries and the other Phase 3-5/final gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

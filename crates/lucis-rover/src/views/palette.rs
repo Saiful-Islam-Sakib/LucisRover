@@ -1,21 +1,15 @@
 //! Command palette (Ctrl+Shift+P) and go-to-folder (Ctrl+P) with fuzzy search.
 //! In go-to mode, typing `>` switches to commands, and typing a path offers to open it.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    thread,
-};
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Button, Key, Modifiers, RichText, ScrollArea, TextEdit};
-use lucis_rover_core::{
-    fuzzy,
-    path::{display_path, resolve_input},
-};
+use lucis_rover_core::{fuzzy, path::display_path};
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     commands::{COMMANDS, Cmd},
+    ui::repaint::wake,
 };
 
 const MAX_ITEMS: usize = 60;
@@ -34,8 +28,6 @@ pub(crate) struct Palette {
     nav: isize,
     submit: Option<bool>,
     close: bool,
-    completion_query: String,
-    pub(crate) completion: Option<Completion>,
 }
 
 impl Palette {
@@ -48,8 +40,6 @@ impl Palette {
             nav: 0,
             submit: None,
             close: false,
-            completion_query: String::new(),
-            completion: None,
         }
     }
 }
@@ -190,7 +180,7 @@ impl App {
             .collect();
 
         // A typed path: the folder itself if it exists, then matching child folders.
-        if !commands && let Some(c) = &p.completion {
+        if !commands && let Some(c) = self.path_completions.snapshot() {
             let extra = c
                 .exact
                 .iter()
@@ -212,27 +202,14 @@ impl App {
         out
     }
 
-    /// Starts listing completions for a typed path in the background (network and WSL
-    /// paths can take seconds); results arrive as `Msg::Completion`.
-    fn request_completion(&self, p: &mut Palette) {
-        let q = p.query.trim().to_owned();
-        if p.completion_query == q {
-            return;
-        }
-        p.completion_query = q.clone();
-        p.completion = None;
-        if q.starts_with('>') || !q.contains(['\\', '/', ':', '%', '~']) {
-            return;
-        }
-        let Ok(path) = resolve_input(&q, self.current(self.active).as_deref()) else {
-            return;
-        };
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let c = complete(&path, q.ends_with(['\\', '/']));
-            let _ = tx.send(Msg::Completion(q, c));
-            ctx.request_repaint();
-        });
+    fn request_completion(&mut self, p: &Palette) {
+        let base = self.current(self.active);
+        self.path_completions.request(
+            &p.query,
+            base.as_deref(),
+            p.mode == PaletteMode::Commands,
+            &wake(&self.ctx),
+        );
     }
 
     /// Consumes navigation keys before any widget sees them.
@@ -263,10 +240,17 @@ impl App {
     }
 
     pub(crate) fn palette_window(&mut self, ctx: &egui::Context) {
+        if self.palette.is_none() {
+            self.path_completions.clear();
+        }
+        let notices = self.path_completions.poll();
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
+        }
         let Some(mut p) = self.palette.take() else {
             return;
         };
-        self.request_completion(&mut p);
+        self.request_completion(&p);
         let items = self.palette_items(&p);
         let n = items.len();
         let moved = p.nav != 0;
@@ -306,7 +290,13 @@ impl App {
                     p.selected = 0;
                 }
                 ui.separator();
-                if n == 0 {
+                if let Some(error) = self.path_completions.diagnostic() {
+                    let t = crate::theme::Theme::get(ui.ctx());
+                    ui.colored_label(t.warn, error);
+                    if ui.small_button("Retry").clicked() {
+                        self.path_completions.retry();
+                    }
+                } else if n == 0 {
                     ui.label(RichText::new("No matches").weak());
                 }
                 ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
@@ -348,6 +338,7 @@ impl App {
         }
         if let Some((i, new_tab)) = chosen {
             self.palette = None;
+            self.path_completions.clear();
             match &items[i].target {
                 Target::Cmd(c) => self.run(*c),
                 Target::Workspace(n) => {
@@ -371,97 +362,8 @@ impl App {
         }
         if !p.close {
             self.palette = Some(p);
+        } else {
+            self.path_completions.clear();
         }
-    }
-}
-
-pub(crate) struct Completion {
-    exact: Option<PathBuf>,
-    children: Vec<PathBuf>,
-}
-
-impl Palette {
-    /// Accepts background completion results if they're still for the current query.
-    pub(crate) fn set_completion(&mut self, query: &str, c: Completion) {
-        if self.completion_query == query {
-            self.completion = Some(c);
-        }
-    }
-}
-
-/// The typed folder (if it exists) and child folders whose names start with the last
-/// component — or all children when the input ends with a separator.
-fn complete(path: &Path, ends_with_separator: bool) -> Completion {
-    const MAX: usize = 30;
-    let exact = path.is_dir().then(|| path.to_path_buf());
-    let (dir, prefix) = match path.parent() {
-        Some(parent) if !ends_with_separator => (
-            parent,
-            path.file_name()
-                .map(|n| n.to_string_lossy().to_lowercase())
-                .unwrap_or_default(),
-        ),
-        _ => (path, String::new()),
-    };
-    let mut children: Vec<PathBuf> = fs::read_dir(dir)
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .take(20_000)
-                .filter(|e| {
-                    e.file_name()
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .starts_with(&prefix)
-                })
-                .filter(|e| {
-                    e.file_type()
-                        .is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()))
-                })
-                .map(|e| e.path())
-                .filter(|p| Some(p) != exact.as_ref())
-                .collect()
-        })
-        .unwrap_or_default();
-    children.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    children.truncate(MAX);
-    Completion { exact, children }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn completes_child_folders() {
-        let root = std::env::temp_dir().join(format!("mp-complete-{}", std::process::id()));
-        for d in ["alpha", "Alps", "beta"] {
-            fs::create_dir_all(root.join(d)).unwrap();
-        }
-        fs::write(root.join("alpine.txt"), b"").unwrap();
-        let names = |c: &Completion| -> Vec<String> {
-            c.children
-                .iter()
-                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-                .collect()
-        };
-
-        let c = complete(&root.join("al"), false);
-        assert!(c.exact.is_none());
-        assert_eq!(
-            names(&c),
-            ["alpha", "Alps"],
-            "folders only, case-insensitive"
-        );
-
-        let c = complete(&root, true);
-        assert_eq!(c.exact.as_deref(), Some(root.as_path()));
-        assert_eq!(names(&c), ["alpha", "Alps", "beta"]);
-
-        let c = complete(&root.join("beta"), false);
-        assert!(
-            c.exact.is_some() && c.children.is_empty(),
-            "no duplicate of exact"
-        );
-        fs::remove_dir_all(&root).unwrap();
     }
 }

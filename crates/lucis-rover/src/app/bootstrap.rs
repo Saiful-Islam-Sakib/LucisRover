@@ -122,6 +122,7 @@ impl App {
             folder_views: saved.folder_views.clone(),
             notice: None,
             palette: None,
+            path_completions: Default::default(),
             fonts: crate::fonts::Fonts::install(&ctx),
             shell: crate::shellmenu::ShellHost::start(tx.clone(), ctx.clone()),
             by_keyboard: false,
