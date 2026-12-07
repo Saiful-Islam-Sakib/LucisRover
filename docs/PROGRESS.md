@@ -1048,6 +1048,18 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   and the observed blank WSL UNC-root caption are separately tracked. Other Phase 3-5/final
   work remains incomplete.
 
+- Shared latest-only read-query ownership is implemented in Core before the remaining
+  metadata migrations. `LatestQuery` keeps one actual-live task plus one replaceable pending
+  closure, retires/cancels obsolete work without accepting its result and starts the newest
+  request only after actual exit. Retired failures and deferred spawn failures both survive
+  the same poll; immediate spawn failure cannot leave a phantom pending request.
+  The API explicitly excludes mutating jobs because old query values are discarded.
+  Three added concurrency/error cases and all **10 Core task cases**, formatting, strict
+  Core all-target Clippy and whitespace pass (2530). No production caller is migrated by this
+  foundation commit, so no UI/native behavior change or screenshot gate is claimed.
+  Reuse in Places/details/completion is next; metadata workers and other Phase 3-5/final
+  seams remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
