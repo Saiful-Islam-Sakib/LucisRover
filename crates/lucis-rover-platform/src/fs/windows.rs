@@ -39,7 +39,7 @@ fn reopen(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> 
     Ok(unsafe { File::from_raw_handle(opened.0) })
 }
 
-fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
+pub(super) fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
     let path = wide_path_checked(path)?;
     // SAFETY: a live terminated path is supplied; no borrowed security/template handles.
     let opened = unsafe {
@@ -60,7 +60,7 @@ fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(opened.0) })
 }
 
-fn identity(file: &File) -> io::Result<FileIdentity> {
+pub(super) fn identity(file: &File) -> io::Result<FileIdentity> {
     let mut info = FILE_ID_INFO::default();
     // SAFETY: the file is open and the writable buffer has the documented size/layout.
     unsafe {
@@ -85,7 +85,7 @@ fn reference(file: File) -> io::Result<FileReference> {
     })
 }
 
-fn mark_removed(file: &File) -> io::Result<()> {
+pub(super) fn mark_removed(file: &File) -> io::Result<()> {
     if file.metadata()?.permissions().readonly() {
         let info = FILE_DISPOSITION_INFO_EX {
             Flags: FILE_DISPOSITION_INFO_EX_FLAGS(

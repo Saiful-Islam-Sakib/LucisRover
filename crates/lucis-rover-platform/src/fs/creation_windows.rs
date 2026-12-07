@@ -1,0 +1,386 @@
+use super::{
+    FileIdentity,
+    windows::{identity, mark_removed, open},
+};
+use std::{
+    ffi::OsStr,
+    fs::File,
+    io,
+    os::windows::{
+        ffi::OsStrExt,
+        fs::MetadataExt,
+        io::{AsRawHandle, FromRawHandle},
+    },
+    path::Path,
+};
+use windows::{
+    Wdk::{
+        Foundation::OBJECT_ATTRIBUTES,
+        Storage::FileSystem::{
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
+            FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
+        },
+    },
+    Win32::{
+        Foundation::{
+            HANDLE, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, OBJECT_ATTRIBUTE_FLAGS,
+            RtlNtStatusToDosError, UNICODE_STRING,
+        },
+        Storage::FileSystem::{
+            DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+            FILE_WRITE_ATTRIBUTES, SYNCHRONIZE,
+        },
+        System::IO::IO_STATUS_BLOCK,
+    },
+    core::PWSTR,
+};
+
+/// A create-new operation's actual handle, retained even if later identity capture fails.
+pub struct CreatedEntry {
+    file: File,
+    directory: bool,
+}
+
+impl CreatedEntry {
+    pub fn create_directory(path: &Path) -> io::Result<Self> {
+        Self::create(path, true)
+    }
+
+    pub fn create_file(path: &Path) -> io::Result<Self> {
+        Self::create(path, false)
+    }
+
+    fn create(path: &Path, directory: bool) -> io::Result<Self> {
+        let name = path.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination has no filename",
+            )
+        })?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = open(
+            parent,
+            FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0,
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
+        )?;
+        let meta = parent.metadata()?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination parent must be an ordinary directory",
+            ));
+        }
+        create_child(&parent, name, directory)
+    }
+
+    pub fn create_directory_child(&self, name: &OsStr) -> io::Result<Self> {
+        self.child(name, true)
+    }
+
+    pub fn create_file_child(&self, name: &OsStr) -> io::Result<Self> {
+        self.child(name, false)
+    }
+
+    fn child(&self, name: &OsStr, directory: bool) -> io::Result<Self> {
+        if !self.directory {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "child creation requires a directory handle",
+            ));
+        }
+        create_child(&self.file, name, directory)
+    }
+
+    pub fn identity(&self) -> io::Result<FileIdentity> {
+        identity(&self.file)
+    }
+
+    /// Marks only this actual entry for removal; nonempty directories are never traversed.
+    pub fn discard(&self) -> io::Result<()> {
+        mark_removed(&self.file)
+    }
+
+    pub fn file_mut(&mut self) -> &mut File {
+        &mut self.file
+    }
+}
+
+fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<CreatedEntry> {
+    let mut name: Vec<_> = name.encode_wide().collect();
+    if name.is_empty()
+        || name == [b'.' as u16]
+        || name == [b'.' as u16, b'.' as u16]
+        || name.iter().any(|c| matches!(*c, 0 | 47 | 58 | 92))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a child name must be one nonempty native component without a stream or parent path",
+        ));
+    }
+    let bytes = name
+        .len()
+        .checked_mul(2)
+        .and_then(|n| u16::try_from(n).ok())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the native filename is too large",
+            )
+        })?;
+    let name = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: PWSTR(name.as_mut_ptr()),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: HANDLE(parent.as_raw_handle()),
+        ObjectName: &name,
+        Attributes: OBJECT_ATTRIBUTE_FLAGS(OBJ_CASE_INSENSITIVE.0 | OBJ_DONT_REPARSE.0),
+        ..OBJECT_ATTRIBUTES::default()
+    };
+    let access = if directory {
+        FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0 | SYNCHRONIZE.0
+    } else {
+        FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0
+    };
+    let options = if directory {
+        FILE_DIRECTORY_FILE.0 | FILE_OPEN_FOR_BACKUP_INTENT.0
+    } else {
+        FILE_NON_DIRECTORY_FILE.0
+    };
+    let mut opened = HANDLE::default();
+    let mut status_block = IO_STATUS_BLOCK::default();
+    // SAFETY: live root handle and counted single-component buffers; FILE_CREATE never opens
+    // existing entries. Synchronous completion keeps all output/input buffers live until return.
+    let status = unsafe {
+        NtCreateFile(
+            &mut opened,
+            FILE_ACCESS_RIGHTS(access | DELETE.0),
+            &attributes,
+            &mut status_block,
+            None,
+            FILE_ATTRIBUTE_NORMAL,
+            FILE_SHARE_MODE(
+                FILE_SHARE_READ.0
+                    | FILE_SHARE_DELETE.0
+                    | if directory { FILE_SHARE_WRITE.0 } else { 0 },
+            ),
+            FILE_CREATE,
+            NTCREATEFILE_CREATE_OPTIONS(options | FILE_SYNCHRONOUS_IO_NONALERT.0),
+            None,
+            0,
+        )
+    };
+    if status.0 < 0 {
+        // SAFETY: this conversion accepts every NTSTATUS value and owns no resources.
+        return Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ));
+    }
+    // SAFETY: successful synchronous creation returns one owned handle, closed by File.
+    let file = unsafe { File::from_raw_handle(opened.0) };
+    Ok(CreatedEntry { file, directory })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        ffi::OsString,
+        io::Write,
+        os::windows::ffi::OsStringExt,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-created-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!(
+                    "Owned creation fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn relative_creation_stays_in_the_created_directory_after_path_replacement() {
+        let temp = Temp::new();
+        let path = temp.0.join("root");
+        let moved = temp.0.join("moved");
+        let directory = CreatedEntry::create_directory(&path).unwrap();
+        let expected = directory.identity().unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("item"), b"foreign").unwrap();
+        assert_eq!(
+            super::super::FileReference::open(&moved)
+                .unwrap()
+                .identity(),
+            expected
+        );
+        let mut entry = directory.create_file_child(OsStr::new("item")).unwrap();
+        entry.file_mut().write_all(b"owned").unwrap();
+        assert_eq!(std::fs::read(moved.join("item")).unwrap(), b"owned");
+        assert_eq!(std::fs::read(path.join("item")).unwrap(), b"foreign");
+        entry.discard().unwrap();
+        drop(entry);
+        directory.discard().unwrap();
+        drop(directory);
+        assert!(!moved.exists());
+        assert_eq!(std::fs::read(path.join("item")).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn creation_rejects_collisions_escapes_streams_and_nulls_without_mutation() {
+        let temp = Temp::new();
+        let path = temp.0.join("root");
+        let directory = CreatedEntry::create_directory(&path).unwrap();
+        let mut entry = directory.create_file_child(OsStr::new("item")).unwrap();
+        entry.file_mut().write_all(b"existing").unwrap();
+        drop(entry);
+        assert_eq!(
+            directory
+                .create_file_child(OsStr::new("item"))
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            CreatedEntry::create_directory(&path).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            directory
+                .create_file_child(OsStr::new("ITEM"))
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        for invalid in [
+            "",
+            ".",
+            "..",
+            r"..\outside",
+            r"a\b",
+            "a/b",
+            "item:stream",
+            "null\0alias",
+        ] {
+            assert_eq!(
+                directory
+                    .create_file_child(OsStr::new(invalid))
+                    .err()
+                    .unwrap()
+                    .kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(std::fs::read(path.join("item")).unwrap(), b"existing");
+        assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 1);
+        assert_eq!(
+            directory.discard().unwrap_err().kind(),
+            io::ErrorKind::DirectoryNotEmpty
+        );
+    }
+
+    #[test]
+    fn file_cleanup_and_nested_creation_do_not_adopt_replacement_paths() {
+        let temp = Temp::new();
+        let path = temp.0.join("archive");
+        let moved = temp.0.join("moved-archive");
+        let mut file = CreatedEntry::create_file(&path).unwrap();
+        file.file_mut().write_all(b"owned archive").unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"foreign archive").unwrap();
+        assert_eq!(
+            CreatedEntry::create_file(&path).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        file.discard().unwrap();
+        drop(file);
+        assert!(!moved.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), b"foreign archive");
+
+        let root = CreatedEntry::create_directory(&temp.0.join("root")).unwrap();
+        let nested = root.create_directory_child(OsStr::new("inner")).unwrap();
+        std::fs::rename(temp.0.join("root").join("inner"), temp.0.join("old-inner")).unwrap();
+        std::fs::create_dir(temp.0.join("root").join("inner")).unwrap();
+        let mut child = nested.create_file_child(OsStr::new("item")).unwrap();
+        child.file_mut().write_all(b"nested owned").unwrap();
+        assert_eq!(
+            std::fs::read(temp.0.join("old-inner").join("item")).unwrap(),
+            b"nested owned"
+        );
+        assert!(!temp.0.join("root").join("inner").join("item").exists());
+        child.discard().unwrap();
+        drop(child);
+        nested.discard().unwrap();
+        drop(nested);
+        assert!(!temp.0.join("old-inner").exists());
+        assert!(temp.0.join("root").join("inner").is_dir());
+    }
+
+    #[test]
+    fn creator_handles_preserve_native_names_and_guard_nonempty_directories() {
+        let temp = Temp::new();
+        let raw = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16, b' ' as u16]);
+        let path = temp.0.join(&raw);
+        let directory = CreatedEntry::create_directory(&path).unwrap();
+        let mut entry = directory.create_file_child(&raw).unwrap();
+        let expected = entry.identity().unwrap();
+        entry.file_mut().write_all(b"raw bytes").unwrap();
+        let alias = temp.0.join(raw.to_string_lossy().as_ref());
+        std::fs::create_dir(lucis_rover_core::path::os_path(&alias)).unwrap();
+        assert_eq!(
+            super::super::FileReference::open(&path.join(&raw))
+                .unwrap()
+                .identity(),
+            expected
+        );
+        assert_eq!(
+            directory.discard().unwrap_err().kind(),
+            io::ErrorKind::DirectoryNotEmpty
+        );
+        entry.discard().unwrap();
+        drop(entry);
+        directory.discard().unwrap();
+        drop(directory);
+        assert!(std::fs::symlink_metadata(lucis_rover_core::path::os_path(&path)).is_err());
+        assert!(
+            std::fs::symlink_metadata(lucis_rover_core::path::os_path(&alias))
+                .unwrap()
+                .is_dir()
+        );
+    }
+}

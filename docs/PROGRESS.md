@@ -612,6 +612,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   legacy history/native-path persistence and the remaining Phase 3-5 seams/final gate
   are still pending. This is not a new full-workspace or system-regression claim.
 
+- Atomic creator-handle prerequisites for archive/link work are implemented in the platform
+  crate. Documented user-mode `NtCreateFile` returns the actual new directory/file handle;
+  child creation is relative to that directory handle, not a mutable pathname. Creation
+  rejects existing entries, parent/stream/separator/NUL child names and final-parent reparse
+  points. Native UTF-16 names and trailing dots/spaces remain lossless.
+  Cleanup targets the creator handle and refuses nonempty directories instead of traversing
+  later foreign children. Identity capture queries that same handle and may fail explicitly
+  without losing ownership. Writers borrow the handle, keeping cleanup ownership intact.
+- Four new owned platform regressions assert top-level/nested directory replacement, file
+  replacement, collision preservation, invalid child paths, native names and empty-only
+  cleanup. Initial directory-reference/reopening experiments blocked rename or cleanup;
+  the final API retains the original creator handle directly rather than adopting paths
+  or keeping those extra reopened directory leases. Those experiments are not old-product
+  behavioral red evidence. Windows binding features changed; no versions or lockfile changed.
+  Targeted tests: **130 passed / three ignored** (90 Ops, 13 platform, 27 app/native/job).
+  Formatting, strict selected-package all-target Clippy, app build and whitespace checks pass.
+  Archive compression/extraction still need to consume this API; no archive gap or Phase 4
+  completion is claimed here. No real Bin, unrelated process, disk or elevated action was used.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
