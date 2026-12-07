@@ -1,8 +1,10 @@
 //! Feature state and non-rendering logic.
 
-use crate::services::wake::Wake;
-
-use crate::services::highlight::{self, Span};
+use crate::services::{
+    highlight::{self, Span},
+    tasks::{self, CancelToken, Task},
+    wake::Wake,
+};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::{
     osfs,
@@ -13,7 +15,6 @@ use std::{
     collections::HashSet,
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
     time::SystemTime,
 };
 
@@ -81,7 +82,7 @@ pub(super) enum Loaded {
 
 pub(super) enum Content {
     Empty,
-    Loading(Arc<Mutex<Option<Loaded>>>),
+    Loading(Task<Loaded>),
     Text(Box<TextView>),
     Binary(Binary),
     Error(String),
@@ -152,29 +153,40 @@ impl FileDiff {
             .paths
             .clone()
             .map(|p| PathBuf::from(p.trim().trim_matches('"')));
-        let slot = Arc::new(Mutex::new(None));
-        let (out, opts, wake) = (slot.clone(), self.opts, wake.clone());
-        std::thread::spawn(move || {
-            let r = load(&paths, opts, dark);
-            *out.lock().expect("not poisoned") = Some(r);
-            wake.request();
-        });
-        self.content = Content::Loading(slot);
+        let opts = self.opts;
+        self.start_worker(wake, move |cancel| load(&paths, opts, dark, cancel));
+    }
+
+    fn start_worker(
+        &mut self,
+        wake: &Wake,
+        work: impl FnOnce(&CancelToken) -> Loaded + Send + 'static,
+    ) {
+        self.content = Content::Empty;
         self.undo.clear();
         self.current = None;
+        self.jump = None;
         self.expanded.clear();
         self.hscroll = 0.0;
         self.status = None;
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        self.content = match tasks::spawn("file-comparison", wake, cancel, move || {
+            work(&worker_cancel)
+        }) {
+            Ok(task) => Content::Loading(task),
+            Err(error) => Content::Error(error.to_string()),
+        };
     }
 
     pub(super) fn poll(&mut self) {
-        let Content::Loading(slot) = &self.content else {
+        let Content::Loading(task) = &mut self.content else {
             return;
         };
-        let Some(r) = slot.lock().expect("not poisoned").take() else {
+        let Some(r) = task.try_take() else {
             return;
         };
-        self.content = match r {
+        self.content = match r.unwrap_or_else(|error| Loaded::Error(error.to_string())) {
             Loaded::Text(files, diff) => {
                 let mut v = TextView {
                     files: *files,
@@ -423,9 +435,18 @@ pub(super) fn name(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
-pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
+pub(super) fn load(
+    paths: &[PathBuf; 2],
+    opts: Options,
+    dark: bool,
+    cancel: &CancelToken,
+) -> Loaded {
+    let cancelled = || Loaded::Error("File comparison cancelled.".into());
     let mut raw = Vec::new();
     for p in paths {
+        if cancel.is_cancelled() {
+            return cancelled();
+        }
         let md = match osfs::metadata(p) {
             Ok(m) => m,
             Err(e) => return Loaded::Error(format!("Can't open {}: {e}", p.display())),
@@ -455,6 +476,9 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
             Ok(bytes) => bytes,
             Err(error) => return Loaded::Error(format!("Can't read {}: {error}", p.display())),
         };
+        if cancel.is_cancelled() {
+            return cancelled();
+        }
         if bytes.len() as u64 > MAX_BYTES {
             return Loaded::Error(format!(
                 "{} grew beyond the 64 MB comparison limit while it was being read.",
@@ -479,8 +503,16 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
     let Ok([(a, sa, ma), (b, sb, mb)]) = <[_; 2]>::try_from(raw) else {
         return Loaded::Error("Pick two files.".into());
     };
+    if cancel.is_cancelled() {
+        return cancelled();
+    }
     if textdiff::is_binary(&a) || textdiff::is_binary(&b) {
-        return Loaded::Binary(Binary::new([a, b], [(sa, ma), (sb, mb)]));
+        let binary = Binary::new([a, b], [(sa, ma), (sb, mb)]);
+        return if cancel.is_cancelled() {
+            cancelled()
+        } else {
+            Loaded::Binary(binary)
+        };
     }
     let file = |p: &Path, bytes: &[u8], size, modified| {
         let text = textdiff::decode(bytes);
@@ -496,9 +528,21 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
             dirty: false,
         }
     };
-    let files = [file(&paths[0], &a, sa, ma), file(&paths[1], &b, sb, mb)];
+    let left = file(&paths[0], &a, sa, ma);
+    if cancel.is_cancelled() {
+        return cancelled();
+    }
+    let right = file(&paths[1], &b, sb, mb);
+    if cancel.is_cancelled() {
+        return cancelled();
+    }
+    let files = [left, right];
     let diff = textdiff::diff(&files[0].text.lines, &files[1].text.lines, &opts);
-    Loaded::Text(Box::new(files), diff)
+    if cancel.is_cancelled() {
+        cancelled()
+    } else {
+        Loaded::Text(Box::new(files), diff)
+    }
 }
 
 impl Binary {
@@ -535,8 +579,40 @@ mod tests {
     use super::*;
     use std::{
         fs,
+        sync::mpsc::{self, Receiver, Sender},
         time::{Duration, Instant},
     };
+
+    type Controlled = (Sender<Loaded>, CancelToken, Receiver<()>);
+
+    fn controlled(comparison: &mut FileDiff) -> Controlled {
+        let (result, rx) = mpsc::channel();
+        let (token, token_rx) = mpsc::channel();
+        let (notified, notification) = mpsc::channel();
+        comparison.start_worker(
+            &Wake::new(move |_| {
+                let _ = notified.send(());
+            }),
+            move |cancel| {
+                token.send(cancel.clone()).unwrap();
+                rx.recv_timeout(Duration::from_secs(3)).unwrap()
+            },
+        );
+        (
+            result,
+            token_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            notification,
+        )
+    }
+
+    fn finish(comparison: &mut FileDiff) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while matches!(comparison.content, Content::Loading(_)) {
+            assert!(Instant::now() < deadline, "file comparison load timed out");
+            comparison.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 
     fn on_disk(left: &str, right: &str) -> (crate::archive::tests::Temp, FileDiff) {
         let temp = crate::archive::tests::Temp::new("diff-io");
@@ -549,12 +625,7 @@ mod tests {
             &Wake::new(|_| {}),
             true,
         );
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while matches!(comparison.content, Content::Loading(_)) {
-            assert!(Instant::now() < deadline, "file comparison load timed out");
-            comparison.poll();
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        finish(&mut comparison);
         assert!(matches!(comparison.content, Content::Text(_)));
         (temp, comparison)
     }
@@ -654,6 +725,80 @@ mod tests {
     }
 
     #[test]
+    fn replacing_queued_loads_rejects_old_results_and_resets_request_navigation() {
+        let mut comparison = comparison("left\n", "right\n");
+        comparison.copy(0, true);
+        comparison.current = Some(9);
+        comparison.jump = Some(17);
+        comparison.hscroll = 15.0;
+        comparison.expanded.insert(3);
+        comparison.status = Some("old".into());
+        let (old, cancel, queued) = controlled(&mut comparison);
+        old.send(Loaded::Error("old queued failure".into()))
+            .unwrap();
+        queued.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (current, _, _) = controlled(&mut comparison);
+        assert!(cancel.is_cancelled());
+        assert!(comparison.undo.is_empty() && comparison.expanded.is_empty());
+        assert!(comparison.current.is_none() && comparison.jump.is_none());
+        assert_eq!(comparison.hscroll, 0.0);
+        assert!(comparison.status.is_none());
+        comparison.poll();
+        assert!(matches!(comparison.content, Content::Loading(_)));
+        current
+            .send(Loaded::Binary(Binary::new(
+                [vec![1], vec![2]],
+                [(1, None), (1, None)],
+            )))
+            .unwrap();
+        finish(&mut comparison);
+        assert!(matches!(comparison.content, Content::Binary(_)));
+        assert_eq!(comparison.count(), 1);
+        assert_eq!(comparison.jump, Some(0));
+    }
+
+    #[test]
+    fn closing_retires_a_load_without_waiting_for_its_late_result() {
+        let mut comparison = comparison("left\n", "right\n");
+        let (result, cancel, queued) = controlled(&mut comparison);
+        drop(comparison);
+        assert!(cancel.is_cancelled());
+        result
+            .send(Loaded::Error("closed late result".into()))
+            .unwrap();
+        queued.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+
+    #[test]
+    fn loader_panics_end_loading_with_an_explicit_named_error() {
+        let mut comparison = comparison("left\n", "right\n");
+        comparison.start_worker(&Wake::new(|_| {}), |_| {
+            panic!("controlled file comparison failure")
+        });
+        finish(&mut comparison);
+        assert!(matches!(
+            comparison.content,
+            Content::Error(error) if error.contains("file-comparison")
+                && error.contains("controlled file comparison failure")
+        ));
+    }
+
+    #[test]
+    fn cancelled_loading_stops_before_opening_files() {
+        let cancel = CancelToken::default();
+        cancel.cancel();
+        assert!(matches!(
+            load(
+                &[PathBuf::from("not-opened-left"), PathBuf::from("not-opened-right")],
+                Options::default(),
+                true,
+                &cancel,
+            ),
+            Loaded::Error(error) if error == "File comparison cancelled."
+        ));
+    }
+
+    #[test]
     fn save_does_not_recreate_deleted_files_or_trust_missing_original_metadata() {
         for deleted in [true, false] {
             let (temp, mut comparison) = on_disk("left\n", "right\n");
@@ -744,7 +889,7 @@ mod tests {
         let paths = ["left.rs", "right.rs"].map(|name| temp.0.join(name));
         let _writer = osfs::open_for_update(&paths[1]).unwrap();
         assert!(matches!(
-            load(&paths, Options::default(), true),
+            load(&paths, Options::default(), true, &CancelToken::default()),
             Loaded::Error(error) if error.contains("Can't read") && error.contains("right.rs")
         ));
     }

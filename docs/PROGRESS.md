@@ -12,9 +12,9 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
-duplicate/comparison/disk-usage scan migrations are complete; other workers and architectural
-seams remain. Confirmed recycle accounting is complete; native partial-error receipt retention
-is a separately tracked remaining adapter fix.
+duplicate/comparison/disk-usage scans and file-comparison loader migrations are complete; other
+workers and architectural seams remain. Confirmed recycle accounting is complete; native
+partial-error receipt retention is a separately tracked remaining adapter fix.
 Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -337,6 +337,17 @@ Phases 4-5 and the final system/regression gate are still pending.
   fixture digests are unchanged (`refactor-diff-io`).
   File writes are not claimed transactional; loader ownership and moving protected saves
   off the UI thread are the next separately tracked lifecycle steps.
+- R3 file-comparison loader migration complete: loading is an owned named task, not a raw
+  thread/result mutex. Replacing/closing cancels and retires old work without accepting late
+  output; polling waits for actual worker exit and reports named spawn/panic failures.
+  Request navigation/undo/scroll status resets together, including stale pending row jumps.
+  Cooperative checkpoints surround bounded reads, per-file decoding/highlighting and the
+  text/binary comparison stages. An in-progress native read or CPU stage may still finish;
+  cancellation is not claimed to forcibly interrupt it.
+  Four added lifecycle/cancellation regressions and all 16 focused app/ops comparison tests
+  pass with formatting, strict app all-target Clippy and the build.
+  The native syntax/difference view matches the prior I/O-fix reference exactly, without
+  masks (`refactor-diff-tasks/after.png`). Protected saves off the UI thread are next.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
