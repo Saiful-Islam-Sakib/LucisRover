@@ -477,16 +477,26 @@ impl Executor<'_> {
                 error,
             } => {
                 let e = FsError::from_io(&path, &error);
+                let mut reason = e.reason().to_owned();
                 let holders =
                     if matches!(e.kind, FsErrorKind::InUse | FsErrorKind::PermissionDenied) {
-                        self.platform.lock_holders(&path)
+                        match catch_unwind(AssertUnwindSafe(|| self.platform.lock_holders(&path))) {
+                            Ok(holders) => holders,
+                            Err(payload) => {
+                                reason.push_str(&format!(
+                                    "; lock-holder lookup failed: {}",
+                                    panic_message(payload)
+                                ));
+                                Vec::new()
+                            }
+                        }
                     } else {
                         Vec::new()
                     };
                 StepError {
                     action,
                     kind: e.kind,
-                    reason: e.reason().to_owned(),
+                    reason,
                     detail: e.detail,
                     path,
                     holders,
@@ -2016,6 +2026,90 @@ mod tests {
         assert!(restored.errors.is_empty());
         assert_eq!(fs::read(first).unwrap(), b"new a");
         assert_eq!(fs::read(second).unwrap(), b"b");
+    }
+
+    struct PanickingDiagnostics<'a>(&'a BinPlatform);
+
+    impl Platform for PanickingDiagnostics<'_> {
+        fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+            let mut error = TrashError::new(
+                paths.last().unwrap().clone(),
+                io::ErrorKind::PermissionDenied.into(),
+            );
+            error.receipts = self.0.trash(&paths[..1], cancel)?;
+            Err(error)
+        }
+
+        fn restore(&self, ticket: &Ticket, destination: &Path) -> io::Result<RestoreReceipt> {
+            let mut receipt = self.0.restore(ticket, destination)?;
+            receipt.cleanup_error = Some(io::ErrorKind::PermissionDenied.into());
+            Ok(receipt)
+        }
+
+        fn lock_holders(&self, _: &Path) -> Vec<String> {
+            panic!("lock-holder diagnostics failed");
+        }
+    }
+
+    #[test]
+    fn diagnostic_panic_preserves_partial_recycle_receipts_and_the_original_error() {
+        let (temp, bin) = setup("diagnostic-recycle-panic");
+        let first = temp.path().join("src").join("a.txt");
+        let second = temp.path().join("src").join("sub").join("b.txt");
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            run(
+                vec![Step::Trash(vec![first.clone(), second.clone()])],
+                &PanickingDiagnostics(&bin),
+                &mut Answers::default(),
+            )
+        }));
+        assert!(outcome.is_ok(), "diagnostics discarded confirmed receipts");
+        let report = outcome.unwrap();
+        assert!(report.undoable && !report.irreversible);
+        assert_eq!(report.remaining, vec![Step::Trash(vec![second.clone()])]);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.errors[0].kind, FsErrorKind::PermissionDenied);
+        assert!(
+            report.errors[0]
+                .message()
+                .contains("lock-holder diagnostics failed")
+        );
+        assert!(!first.exists());
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+        let restored = run(report.undo, &bin, &mut Answers::default());
+        assert!(restored.errors.is_empty());
+        assert_eq!(fs::read(first).unwrap(), b"new a");
+        assert_eq!(fs::read(second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn diagnostic_panic_does_not_make_confirmed_restore_cleanup_uncertain() {
+        let (temp, bin) = setup("diagnostic-restore-panic");
+        let original = temp.path().join("src").join("a.txt");
+        let recycled = run(
+            vec![Step::Trash(vec![original.clone()])],
+            &bin,
+            &mut Answers::default(),
+        );
+        let report = run(
+            recycled.undo,
+            &PanickingDiagnostics(&bin),
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.done, 1);
+        assert!(report.undoable && !report.irreversible && !report.cancelled);
+        assert!(report.uncertain_paths.is_empty());
+        assert_eq!(report.warnings.len(), 1);
+        assert!(
+            report.warnings[0]
+                .message()
+                .contains("lock-holder diagnostics failed")
+        );
+        assert_eq!(fs::read(&original).unwrap(), b"new a");
+        let redone = run(report.undo, &bin, &mut Answers::default());
+        assert!(redone.errors.is_empty());
+        assert!(!original.exists());
     }
 
     #[cfg(windows)]

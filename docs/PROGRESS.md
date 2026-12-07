@@ -670,6 +670,16 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   a separately tracked ownership gap; this is not a claim that all archive workers or the
   remaining Phase 3-5/final-system seams are complete.
 
+- Read-only operation diagnostics no longer unwind confirmed outcomes. Two owned red cases
+  reproduced dropped partial recycle receipts and confirmed Restore cleanup being incorrectly
+  classified as an unknown mutation when lock-holder lookup panicked. The lookup is contained
+  independently; its explicit failure is included in the original error/warning shown to the
+  user, without erasing the original native error or changing their Retry/Skip/Cancel policy.
+  Actual bytes, remaining work and guarded Undo/Redo are verified. **136 selected tests pass /
+  three ignored** (94 Ops, 42 app/native/job/archive), with formatting, strict all-target
+  selected-package Clippy, app build and whitespace checks. No real Bin/admin action.
+  Affected-pane/size refresh and actual-exit mutation-worker ownership remain next.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
