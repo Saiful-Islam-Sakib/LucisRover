@@ -46,6 +46,7 @@ toml = { version = "1", default-features = false, features = ["parse", "serde"] 
 vt100 = "0.18"
 wasmi = "2"
 windows = "0.101.0"
+windows-core = "0.101.0"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 

@@ -20,6 +20,7 @@ pub(crate) enum ScanUpdate {
 pub(crate) struct Recycled {
     paths: HashSet<PathBuf>,
     requested: Vec<PathBuf>,
+    uncertain: Vec<PathBuf>,
 }
 
 impl Recycled {
@@ -27,11 +28,17 @@ impl Recycled {
         Self {
             paths: paths.into_iter().collect(),
             requested: Vec::new(),
+            uncertain: Vec::new(),
         }
     }
 
     pub(crate) fn with_requests(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
         self.requested = paths.into_iter().collect();
+        self
+    }
+
+    pub(crate) fn with_uncertain(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.uncertain = paths.into_iter().collect();
         self
     }
 
@@ -53,6 +60,18 @@ impl Recycled {
         current: Option<u64>,
         origin: Option<u64>,
     ) -> ScanUpdate {
+        if self.uncertain.iter().any(|path| {
+            roots.iter().any(|root| {
+                path.starts_with(root) || root.starts_with(path) || {
+                    let path = display_path(path);
+                    let root = display_path(root);
+                    is_within(Path::new(&path), Path::new(&root))
+                        || is_within(Path::new(&root), Path::new(&path))
+                }
+            })
+        }) {
+            return ScanUpdate::Rescan;
+        }
         let mut affected = false;
         let mut alias = false;
         for path in self.paths() {
@@ -100,6 +119,28 @@ impl Recycled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncertain_changes_refresh_related_roots_instead_of_erasing_them() {
+        let root = PathBuf::from(r"C:\scan");
+        for confirmed in [Vec::new(), vec![root.clone()]] {
+            let recycled = Recycled::new(confirmed)
+                .with_uncertain([root.clone(), PathBuf::from(r"C:\elsewhere")]);
+            assert_eq!(
+                recycled.update_for(std::slice::from_ref(&root), Some(7), Some(7)),
+                ScanUpdate::Rescan
+            );
+            assert_eq!(
+                recycled.update_for(&[PathBuf::from(r"C:\unrelated")], Some(7), Some(7)),
+                ScanUpdate::Unchanged
+            );
+        }
+        let recycled = Recycled::default().with_uncertain([PathBuf::from(r"\\?\C:\SCAN\partial")]);
+        assert_eq!(
+            recycled.update_for(&[root], Some(7), Some(7)),
+            ScanUpdate::Rescan
+        );
+    }
 
     #[test]
     fn receipts_require_a_related_completed_originating_snapshot() {

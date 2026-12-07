@@ -185,7 +185,7 @@ impl Job {
 
     pub(super) fn recycled(&self, report: &Report) -> Recycled {
         let What::Trash(requested) = &self.what else {
-            return Recycled::default();
+            return Recycled::default().with_uncertain(report.uncertain_trash.iter().cloned());
         };
         Recycled::new(
             report
@@ -199,6 +199,7 @@ impl Job {
                 .map(|ticket| ticket.original.clone()),
         )
         .with_requests(requested.iter().cloned())
+        .with_uncertain(report.uncertain_trash.iter().cloned())
     }
 
     /// What the job is doing, e.g. "Copying 3 items to Documents".
@@ -677,5 +678,22 @@ mod tests {
             Phase::Running,
         );
         assert_eq!(overwrite.recycled(&partial).paths().count(), 0);
+        let uncertain = Report {
+            uncertain_trash: vec![requested[1].clone()],
+            ..Report::default()
+        };
+        let roots = [PathBuf::from(r"C:\scan")];
+        assert_eq!(
+            trash
+                .recycled(&uncertain)
+                .update_for(&roots, Some(7), Some(7)),
+            crate::services::scan_receipts::ScanUpdate::Rescan
+        );
+        assert_eq!(
+            overwrite
+                .recycled(&uncertain)
+                .update_for(&roots, Some(7), Some(7)),
+            crate::services::scan_receipts::ScanUpdate::Rescan
+        );
     }
 }

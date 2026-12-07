@@ -2,13 +2,15 @@ use crate::osfs;
 use crate::{
     names::{UniqueStyle, same_path, unique_path},
     plan::{self, Kind, display_name},
-    platform::{Platform, copy_link, is_dir_link, remove_all},
+    platform::{Platform, TrashError, copy_link, is_dir_link, remove_all},
     step::{LinkKind, Step},
     verify,
 };
 use lucis_rover_core::error::{FsError, FsErrorKind};
+use lucis_rover_core::tasks::CancelToken;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -67,18 +69,22 @@ pub struct Options {
 /// Shared between the UI and a running job.
 #[derive(Debug, Default)]
 pub struct Control {
-    cancel: AtomicBool,
+    cancel: CancelToken,
     pause: AtomicBool,
     planned: AtomicU64,
 }
 
 impl Control {
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel.cancel();
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
+    }
+
+    pub fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -178,6 +184,8 @@ pub struct Report {
     pub bytes: u64,
     /// Top-level items created at the destination (to select them afterwards).
     pub results: Vec<PathBuf>,
+    /// Native recycle changes without confirmation that the entire request was recycled.
+    pub uncertain_trash: Vec<PathBuf>,
 }
 
 pub fn execute(
@@ -225,6 +233,12 @@ pub fn execute(
 enum Outcome {
     Done,
     Skipped,
+}
+
+#[derive(Default)]
+struct TrashState {
+    confirmed: HashSet<PathBuf>,
+    uncertain: HashSet<PathBuf>,
 }
 
 enum Failure {
@@ -298,8 +312,13 @@ impl Executor<'_> {
     }
 
     fn attempt_with_retry(&mut self, step: &Step) {
+        let mut trash = TrashState::default();
         loop {
-            let failure = match self.attempt(step) {
+            if !self.control.checkpoint() {
+                self.report.cancelled = true;
+                return;
+            }
+            let failure = match self.attempt(step, &mut trash) {
                 Ok(Outcome::Done) => {
                     self.report.done += 1;
                     return;
@@ -378,11 +397,11 @@ impl Executor<'_> {
         }
     }
 
-    fn attempt(&mut self, step: &Step) -> Result<Outcome, Failure> {
+    fn attempt(&mut self, step: &Step, trash: &mut TrashState) -> Result<Outcome, Failure> {
         match step {
             Step::MkDir(dir) => self.mkdir(dir),
             Step::Copy { src, dst, .. } => {
-                let Some(dst) = self.resolve(src, dst)? else {
+                let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
                 };
                 self.copy(src, &dst)?;
@@ -390,9 +409,9 @@ impl Executor<'_> {
                 self.results.push(dst);
                 Ok(Outcome::Done)
             }
-            Step::Move { src, dst, size } => self.move_item(src, dst, *size),
+            Step::Move { src, dst, size } => self.move_item(src, dst, *size, trash),
             Step::Link { src, dst } => {
-                let Some(dst) = self.resolve(src, dst)? else {
+                let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
                 };
                 copy_link(src, &dst).map_err(fail("copy", src))?;
@@ -447,17 +466,25 @@ impl Executor<'_> {
                 Ok(Outcome::Done)
             }
             Step::Trash(paths) => {
-                let existing: Vec<PathBuf> = paths
-                    .iter()
-                    .filter(|p| osfs::symlink_metadata(p).is_ok())
-                    .cloned()
-                    .collect();
-                if let Some(first) = existing.first() {
-                    let tickets = self
-                        .platform
-                        .trash(&existing)
-                        .map_err(fail("move to the Recycle Bin", first))?;
-                    self.undo.push(Step::Restore(tickets));
+                let mut existing = Vec::new();
+                let mut seen = HashSet::new();
+                for path in paths {
+                    self.require_known_trash(path, trash)?;
+                    if trash.confirmed.contains(path) || !seen.insert(path) {
+                        continue;
+                    }
+                    match osfs::symlink_metadata(path) {
+                        Ok(_) => existing.push(path.clone()),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(fail("move to the Recycle Bin", path)(error));
+                        }
+                    }
+                }
+                if !existing.is_empty() {
+                    self.recycle(&existing, "move to the Recycle Bin", trash)?;
+                } else if !paths.iter().any(|path| trash.confirmed.contains(path)) {
+                    return Ok(Outcome::Skipped);
                 }
                 Ok(Outcome::Done)
             }
@@ -513,10 +540,26 @@ impl Executor<'_> {
     }
 
     /// Settles a name clash at `dst`. `None` means skip this item.
-    fn resolve(&mut self, src: &Path, dst: &Path) -> Result<Option<PathBuf>, Failure> {
-        let Ok(dst_meta) = osfs::symlink_metadata(dst) else {
-            return Ok(Some(dst.to_path_buf()));
+    fn resolve(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        trash: &mut TrashState,
+    ) -> Result<Option<PathBuf>, Failure> {
+        self.require_known_trash(dst, trash)?;
+        let dst_meta = match osfs::symlink_metadata(dst) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Some(dst.to_path_buf()));
+            }
+            Err(error) => return Err(fail("read", dst)(error)),
         };
+        if trash.confirmed.contains(dst) {
+            return Err(fail("replace", dst)(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the destination was recreated after recycling; it was not replaced again",
+            )));
+        }
         if same_path(src, dst) {
             return Ok(Some(dst.to_path_buf()));
         }
@@ -565,25 +608,101 @@ impl Executor<'_> {
                 Ok(Some(keep_both()))
             }
             Resolution::Overwrite => {
-                self.replace(dst)?;
+                self.replace(dst, trash)?;
                 Ok(Some(dst.to_path_buf()))
             }
         }
     }
 
     /// Clears `dst` for an overwrite: to the Recycle Bin when possible, so undo can bring it back.
-    fn replace(&mut self, dst: &Path) -> Result<(), Failure> {
+    fn replace(&mut self, dst: &Path, trash: &mut TrashState) -> Result<(), Failure> {
         if self.platform.can_trash(dst) {
-            let tickets = self
-                .platform
-                .trash(&[dst.to_path_buf()])
-                .map_err(fail("replace", dst))?;
-            self.undo.push(Step::Restore(tickets));
+            self.recycle(&[dst.to_path_buf()], "replace", trash)?;
         } else {
             remove_all(dst).map_err(fail("replace", dst))?;
             self.undoable = false;
         }
         Ok(())
+    }
+
+    fn require_known_trash(&self, path: &Path, trash: &TrashState) -> Result<(), Failure> {
+        if trash.uncertain.contains(path) {
+            Err(fail("retry recycling", path)(io::Error::other(
+                "an earlier recycle has unconfirmed changes; refresh and inspect the path before starting another operation",
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn recycle(
+        &mut self,
+        paths: &[PathBuf],
+        action: &'static str,
+        trash: &mut TrashState,
+    ) -> Result<(), Failure> {
+        let (receipts, uncertain, mut failure) =
+            match self.platform.trash(paths, &self.control.cancel_token()) {
+                Ok(receipts) => (receipts, Vec::new(), None),
+                Err(TrashError {
+                    receipts,
+                    uncertain,
+                    path,
+                    error,
+                }) => (receipts, uncertain, Some((path, error))),
+            };
+        let mut tickets = Vec::new();
+        let mut partial = HashSet::new();
+        for receipt in receipts {
+            if receipt.complete {
+                trash.confirmed.insert(receipt.requested);
+            } else {
+                partial.insert(receipt.requested);
+            }
+            tickets.push(receipt.ticket);
+        }
+        if !tickets.is_empty() {
+            tickets.reverse();
+            self.undo.push(Step::Restore(tickets));
+        }
+        for path in paths {
+            if !trash.confirmed.contains(path) && failure.is_none() {
+                failure = Some((
+                    path.clone(),
+                    io::Error::other("the Recycle Bin didn't confirm every requested item"),
+                ));
+                partial.extend(
+                    paths
+                        .iter()
+                        .filter(|p| !trash.confirmed.contains(*p))
+                        .cloned(),
+                );
+                break;
+            }
+        }
+        for path in uncertain
+            .into_iter()
+            .chain(partial.into_iter().filter(|p| !trash.confirmed.contains(p)))
+        {
+            if trash.uncertain.insert(path.clone()) {
+                self.report.uncertain_trash.push(path);
+            }
+            self.undoable = false;
+        }
+        if let Some((path, error)) = failure {
+            if error.kind() == io::ErrorKind::Interrupted && !trash.uncertain.is_empty() {
+                self.report.errors.push(self.step_error(Failure::Io {
+                    action,
+                    path: path.clone(),
+                    error: io::Error::other(
+                        "cancellation left unconfirmed Recycle Bin changes; inspect the affected paths before retrying",
+                    ),
+                }));
+            }
+            Err(fail(action, &path)(error))
+        } else {
+            Ok(())
+        }
     }
 
     fn copy(&mut self, src: &Path, dst: &Path) -> Result<(), Failure> {
@@ -618,7 +737,13 @@ impl Executor<'_> {
         Ok(())
     }
 
-    fn move_item(&mut self, src: &Path, dst: &Path, size: u64) -> Result<Outcome, Failure> {
+    fn move_item(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        size: u64,
+        trash: &mut TrashState,
+    ) -> Result<Outcome, Failure> {
         if src == dst {
             return Ok(Outcome::Done);
         }
@@ -642,7 +767,7 @@ impl Executor<'_> {
             self.run(steps, false);
             return Ok(Outcome::Done);
         }
-        let Some(dst) = self.resolve(src, dst)? else {
+        let Some(dst) = self.resolve(src, dst, trash)? else {
             return Ok(Outcome::Skipped);
         };
         match osfs::rename(src, &dst) {
@@ -802,7 +927,12 @@ fn top_level(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{plan::plan, step::Ticket, testutil::TempDir};
+    use crate::{
+        plan::plan,
+        platform::{TrashReceipt, TrashResult},
+        step::Ticket,
+        testutil::TempDir,
+    };
     use std::cell::RefCell;
     use std::fs;
 
@@ -816,22 +946,111 @@ mod tests {
         fn can_trash(&self, _: &Path) -> bool {
             true
         }
-        fn trash(&self, paths: &[PathBuf]) -> io::Result<Vec<Ticket>> {
-            paths
-                .iter()
-                .map(|p| {
+        fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+            let mut receipts = Vec::new();
+            for path in paths {
+                let result = if cancel.is_cancelled() {
+                    Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+                } else {
                     *self.n.borrow_mut() += 1;
                     let handle = self.bin.join(self.n.borrow().to_string());
-                    fs::rename(p, &handle)?;
-                    Ok(Ticket {
-                        original: p.clone(),
+                    fs::rename(path, &handle).map(|()| Ticket {
+                        original: path.clone(),
                         handle,
                     })
-                })
-                .collect()
+                };
+                match result {
+                    Ok(ticket) => receipts.push(TrashReceipt {
+                        requested: path.clone(),
+                        ticket,
+                        complete: true,
+                    }),
+                    Err(error) => {
+                        let mut error = TrashError::new(path.clone(), error);
+                        error.receipts = receipts;
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(receipts)
         }
         fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
             fs::rename(&ticket.handle, dst)
+        }
+    }
+
+    enum Fault {
+        Fail,
+        Cancel,
+        MissingReceipt,
+    }
+
+    struct FaultBin<'a> {
+        bin: &'a BinPlatform,
+        fault: Fault,
+        calls: RefCell<Vec<Vec<PathBuf>>>,
+        expanded: Option<PathBuf>,
+    }
+
+    impl<'a> FaultBin<'a> {
+        fn new(bin: &'a BinPlatform, fault: Fault) -> Self {
+            Self {
+                bin,
+                fault,
+                calls: RefCell::default(),
+                expanded: None,
+            }
+        }
+    }
+
+    impl Platform for FaultBin<'_> {
+        fn can_trash(&self, _: &Path) -> bool {
+            true
+        }
+
+        fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+            self.calls.borrow_mut().push(paths.to_vec());
+            if self.calls.borrow().len() > 1 {
+                return self.bin.trash(paths, cancel);
+            }
+            let mut receipts = self.bin.trash(&paths[..1], cancel)?;
+            if let Some(expanded) = &self.expanded {
+                receipts[0].ticket.original = expanded.clone();
+            }
+            let error = match self.fault {
+                Fault::Fail => io::Error::other("a later native operation failed"),
+                Fault::Cancel => {
+                    cancel.cancel();
+                    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+                }
+                Fault::MissingReceipt => return Ok(Vec::new()),
+            };
+            let mut failure = TrashError::new(paths.last().unwrap().clone(), error);
+            failure.receipts = receipts;
+            Err(failure)
+        }
+    }
+
+    struct RetryOnce {
+        recreated: PathBuf,
+        seen: usize,
+    }
+
+    impl Observer for RetryOnce {
+        fn progress(&mut self, _: &Progress) {}
+
+        fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+            (Resolution::Overwrite, false)
+        }
+
+        fn error(&mut self, _: &StepError) -> ErrorChoice {
+            self.seen += 1;
+            if self.seen == 1 {
+                fs::write(&self.recreated, b"recreated").unwrap();
+                ErrorChoice::Retry
+            } else {
+                ErrorChoice::Skip
+            }
         }
     }
 
@@ -1136,6 +1355,273 @@ mod tests {
             fs::read_to_string(t.path().join("src/a (2).txt")).unwrap(),
             "new a"
         );
+    }
+
+    #[test]
+    fn partial_recycle_failure_keeps_confirmed_undo() {
+        struct Partial<'a>(&'a BinPlatform);
+        impl Platform for Partial<'_> {
+            fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+                let receipts = self.0.trash(&paths[..1], cancel)?;
+                let mut error = TrashError::new(
+                    paths[1].clone(),
+                    io::Error::new(io::ErrorKind::PermissionDenied, "the next item is locked"),
+                );
+                error.receipts = receipts;
+                Err(error)
+            }
+        }
+        let (temp, bin) = setup("exec-partial-trash");
+        let first = temp.path().join("src/a.txt");
+        let next = temp.path().join("src/sub/b.txt");
+        let report = run(
+            vec![Step::Trash(vec![first.clone(), next.clone()])],
+            &Partial(&bin),
+            &mut Answers::default(),
+        );
+        assert!(!first.exists());
+        assert!(next.exists());
+        assert_eq!(report.errors.len(), 1);
+        let [Step::Restore(tickets)] = report.undo.as_slice() else {
+            panic!("confirmed recycling was lost: {:?}", report.undo);
+        };
+        assert_eq!(tickets.len(), 1);
+        assert_eq!(tickets[0].original, first);
+        assert_eq!(fs::read(&tickets[0].handle).unwrap(), b"new a");
+    }
+
+    #[test]
+    fn cancelled_recycling_keeps_receipts_and_shares_the_control_token() {
+        let (temp, bin) = setup("exec-cancelled-trash");
+        let first = temp.path().join("src/a.txt");
+        let next = temp.path().join("src/sub/b.txt");
+        let control = Control::default();
+        let mut answers = Answers::default();
+        let report = execute(
+            vec![Step::Trash(vec![first.clone(), next.clone()])],
+            &FaultBin::new(&bin, Fault::Cancel),
+            Options::default(),
+            &control,
+            &mut answers,
+        );
+        assert!(control.is_cancelled());
+        assert!(report.cancelled && report.undoable);
+        assert!(report.errors.is_empty());
+        assert_eq!(answers.errors_seen, 0);
+        assert!(!first.exists() && next.exists());
+        let [Step::Restore(tickets)] = report.undo.as_slice() else {
+            panic!("cancel lost confirmed recycling: {:?}", report.undo);
+        };
+        assert_eq!(fs::read(&tickets[0].handle).unwrap(), b"new a");
+    }
+
+    #[test]
+    fn retry_excludes_confirmed_requested_aliases_even_if_the_path_was_recreated() {
+        let (temp, bin) = setup("exec-retry-trash");
+        let first = temp.path().join("src/a.txt");
+        let next = temp.path().join("src/sub/b.txt");
+        let mut platform = FaultBin::new(&bin, Fault::Fail);
+        platform.expanded = Some(temp.path().join("src/expanded-native-name.txt"));
+        let mut answers = RetryOnce {
+            recreated: first.clone(),
+            seen: 0,
+        };
+        let report = execute(
+            vec![Step::Trash(vec![first.clone(), next.clone()])],
+            &platform,
+            Options::default(),
+            &Control::default(),
+            &mut answers,
+        );
+        assert!(report.errors.is_empty() && report.undoable);
+        assert_eq!(answers.seen, 1);
+        assert_eq!(report.done, 1);
+        assert_eq!(
+            *platform.calls.borrow(),
+            vec![vec![first.clone(), next.clone()], vec![next.clone()]]
+        );
+        assert_eq!(fs::read(&first).unwrap(), b"recreated");
+        assert!(!next.exists());
+        let originals: Vec<_> = report
+            .undo
+            .iter()
+            .flat_map(|step| match step {
+                Step::Restore(tickets) => tickets.as_slice(),
+                _ => &[],
+            })
+            .map(|ticket| ticket.original.clone())
+            .collect();
+        assert!(originals.contains(platform.expanded.as_ref().unwrap()));
+        assert!(originals.contains(&next));
+        assert_eq!(fs::read(bin.bin.join("1")).unwrap(), b"new a");
+    }
+
+    #[test]
+    fn failed_overwrite_retains_the_old_target_and_never_recycles_a_recreated_target() {
+        let (temp, bin) = setup("exec-partial-overwrite");
+        let src = temp.path().join("src/a.txt");
+        let dst = temp.path().join("dst/a.txt");
+        fs::write(&dst, b"old target").unwrap();
+        let platform = FaultBin::new(&bin, Fault::Fail);
+        let mut answers = RetryOnce {
+            recreated: dst.clone(),
+            seen: 0,
+        };
+        let report = execute(
+            vec![Step::Copy {
+                src: src.clone(),
+                dst: dst.clone(),
+                size: 5,
+            }],
+            &platform,
+            Options {
+                policy: Policy::Overwrite,
+                ..Options::default()
+            },
+            &Control::default(),
+            &mut answers,
+        );
+        assert_eq!(answers.seen, 2);
+        assert_eq!(platform.calls.borrow().len(), 1);
+        assert_eq!(report.done, 0);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].detail.contains("recreated"));
+        assert_eq!(fs::read(&src).unwrap(), b"new a");
+        assert_eq!(fs::read(&dst).unwrap(), b"recreated");
+        let [Step::Restore(tickets)] = report.undo.as_slice() else {
+            panic!("overwrite lost the old target: {:?}", report.undo);
+        };
+        assert_eq!(tickets[0].original, dst);
+        assert_eq!(fs::read(&tickets[0].handle).unwrap(), b"old target");
+    }
+
+    #[test]
+    fn an_already_missing_source_is_skipped_not_claimed_as_recycled() {
+        let (temp, bin) = setup("exec-missing-trash-source");
+        let path = temp.path().join("src/a.txt");
+        fs::remove_file(&path).unwrap();
+        let report = run(vec![Step::Trash(vec![path])], &bin, &mut Answers::default());
+        assert_eq!(report.done, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(report.errors.is_empty() && report.undo.is_empty());
+        assert_eq!(*bin.n.borrow(), 0);
+    }
+
+    #[test]
+    fn missing_receipts_are_not_success_and_uncertain_requests_are_not_retried() {
+        let (temp, bin) = setup("exec-unconfirmed-trash");
+        let path = temp.path().join("src/a.txt");
+        let platform = FaultBin::new(&bin, Fault::MissingReceipt);
+        let mut answers = RetryOnce {
+            recreated: path.clone(),
+            seen: 0,
+        };
+        let report = execute(
+            vec![Step::Trash(vec![path.clone()])],
+            &platform,
+            Options::default(),
+            &Control::default(),
+            &mut answers,
+        );
+        assert_eq!(report.done, 0);
+        assert!(!report.undoable);
+        assert!(report.undo.is_empty());
+        assert_eq!(report.uncertain_trash, vec![path.clone()]);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].detail.contains("unconfirmed changes"));
+        assert_eq!(answers.seen, 2);
+        assert_eq!(platform.calls.borrow().len(), 1);
+        assert_eq!(fs::read(&path).unwrap(), b"recreated");
+    }
+
+    #[test]
+    fn recycled_descendants_keep_undo_without_claiming_the_whole_folder_was_recycled() {
+        struct PartialFolder<'a>(&'a BinPlatform);
+        impl Platform for PartialFolder<'_> {
+            fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+                let root = &paths[0];
+                let mut receipts = self.0.trash(&[root.join("a.txt")], cancel)?;
+                receipts[0].requested = root.clone();
+                receipts[0].complete = false;
+                let mut failure = TrashError::new(
+                    root.clone(),
+                    io::Error::new(io::ErrorKind::Interrupted, "cancelled"),
+                );
+                failure.receipts = receipts;
+                Err(failure)
+            }
+        }
+        let (temp, bin) = setup("exec-partial-folder-trash");
+        let root = temp.path().join("src");
+        let report = run(
+            vec![Step::Trash(vec![root.clone()])],
+            &PartialFolder(&bin),
+            &mut Answers::default(),
+        );
+        assert!(report.cancelled && !report.undoable);
+        assert_eq!(report.uncertain_trash, vec![root.clone()]);
+        assert_eq!(report.errors.len(), 1);
+        assert!(root.join("sub/b.txt").exists());
+        assert!(!root.join("a.txt").exists());
+        let [Step::Restore(tickets)] = report.undo.as_slice() else {
+            panic!("partial folder recycling lost its child: {:?}", report.undo);
+        };
+        assert_eq!(tickets[0].original, root.join("a.txt"));
+    }
+
+    #[test]
+    fn undo_restores_the_parent_before_separately_recycled_children() {
+        struct Nested<'a>(&'a BinPlatform);
+        impl Platform for Nested<'_> {
+            fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+                let root = &paths[0];
+                let mut receipts = self.0.trash(&[root.join("a.txt")], cancel)?;
+                receipts[0].requested = root.clone();
+                receipts[0].complete = false;
+                receipts.extend(self.0.trash(paths, cancel)?);
+                Ok(receipts)
+            }
+        }
+        let (temp, bin) = setup("exec-undo-nested-trash");
+        let root = temp.path().join("src");
+        let report = run(
+            vec![Step::Trash(vec![root.clone()])],
+            &Nested(&bin),
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty() && report.undoable);
+        assert!(report.uncertain_trash.is_empty() && !root.exists());
+        let restored = run(report.undo, &bin, &mut Answers::default());
+        assert!(restored.errors.is_empty());
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"new a");
+        assert_eq!(fs::read(root.join("sub/b.txt")).unwrap(), b"b");
+        assert!(!temp.path().join("src (2)").exists());
+    }
+
+    #[test]
+    fn retry_protection_does_not_suppress_a_later_separate_recycle_step() {
+        let (temp, bin) = setup("exec-trash-step-scope");
+        let first = temp.path().join("src/a.txt");
+        let source = temp.path().join("src/sub/b.txt");
+        let report = run(
+            vec![
+                Step::Trash(vec![first.clone(), first.clone()]),
+                Step::Copy {
+                    src: source.clone(),
+                    dst: first.clone(),
+                    size: 1,
+                },
+                Step::Trash(vec![first.clone()]),
+            ],
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty() && report.undoable);
+        assert_eq!(report.done, 3);
+        assert!(!first.exists());
+        assert_eq!(fs::read(source).unwrap(), b"b");
+        assert_eq!(fs::read(bin.bin.join("1")).unwrap(), b"new a");
+        assert_eq!(fs::read(bin.bin.join("2")).unwrap(), b"b");
     }
 
     #[test]

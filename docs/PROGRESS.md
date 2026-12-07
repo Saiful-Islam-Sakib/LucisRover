@@ -391,6 +391,29 @@ Phases 4-5 and the final system/regression gate are still pending.
   The owned native long-name lookup retains the exact filename and readable bytes.
   No real Recycle Bin operation was run. Native receipt identification is the next step;
   UI path drafts and other remaining lossy consumers are still tracked for migration.
+- Native partial recycle receipts are complete: operation-correlated `IFileOperation`
+  callbacks replace timestamp/original-name Bin discovery. Callbacks stage the actual
+  created items; bounded native metadata is verified after the shell operation exits,
+  avoiding its metadata writer lock. Confirmed direct/shell prefixes survive later
+  failures and cancellation, while missing or uncertain outcomes are explicit.
+  Requested and native-known aliases protect retries and refresh related scan roots;
+  already-missing sources are skipped rather than claimed as recycled. Recreated
+  overwrite targets are not recycled again. Unknown overwrite effects also force a
+  rescan, never erasure of a replacement path; the job-boundary regression was red
+  before that propagation fix. Descendant receipts retain partial Undo
+  without claiming the requested folder was removed, and Undo restores parents first.
+  Direct recycling reserves records without overwriting collisions, retains native
+  filename units, checks cancellation/size errors and reports cleanup failures.
+  The executor, job accounting and scan views consume the same typed partial results.
+  Matching `windows-core` is now a direct dependency for the COM sink implementation;
+  the lockfile adds only that dependency edge, with no package-version changes.
+  Twenty-nine added regressions, 53 native/executor/accounting tests and 23 dependent
+  scan-state tests (67 distinct cases) pass with formatting, strict selected-package
+  all-target Clippy, the app build and whitespace checks.
+  Owned fake-bin files and real filesystem shell-item objects exercise our callbacks;
+  native `PerformOperations` against the real Bin was deliberately not run.
+  Real Bin and process-termination tests remain opt-in. Next: remaining lossless path
+  identities/drafts, restore partial-effect reporting and feature/service task ownership.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

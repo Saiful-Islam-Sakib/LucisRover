@@ -1,10 +1,54 @@
 use crate::osfs;
 use crate::step::{LinkKind, Ticket};
+use lucis_rover_core::tasks::CancelToken;
 use std::{
     fs, io,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
+
+#[derive(Debug)]
+pub struct TrashReceipt {
+    /// The caller's path, retained even when the native operation expands an alias.
+    pub requested: PathBuf,
+    pub ticket: Ticket,
+    /// False for a recycled descendant or an incompletely recycled requested item.
+    pub complete: bool,
+}
+
+#[derive(Debug)]
+pub struct TrashError {
+    pub receipts: Vec<TrashReceipt>,
+    /// Requested/native aliases whose changes cannot safely be retried or projected as full deletion.
+    pub uncertain: Vec<PathBuf>,
+    pub path: PathBuf,
+    pub error: io::Error,
+}
+
+impl TrashError {
+    pub fn new(path: PathBuf, error: io::Error) -> Self {
+        Self {
+            receipts: Vec::new(),
+            uncertain: Vec::new(),
+            path,
+            error,
+        }
+    }
+}
+
+impl std::fmt::Display for TrashError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.error)
+    }
+}
+
+impl std::error::Error for TrashError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
+pub type TrashResult = Result<Vec<TrashReceipt>, TrashError>;
 
 /// OS services the planner and executor need. The default methods are portable fallbacks;
 /// the app supplies a Windows implementation (CopyFileEx, Recycle Bin, Restart Manager).
@@ -37,10 +81,12 @@ pub trait Platform {
         false
     }
 
-    fn trash(&self, _paths: &[PathBuf]) -> io::Result<Vec<Ticket>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this drive has no Recycle Bin",
+    /// Returns actual receipts, including earlier effects on error/cancellation. Success requires
+    /// confirmation for every request; a missing source alone is not proof of recycling.
+    fn trash(&self, paths: &[PathBuf], _cancel: &CancelToken) -> TrashResult {
+        Err(TrashError::new(
+            paths.first().cloned().unwrap_or_default(),
+            io::Error::new(io::ErrorKind::Unsupported, "this drive has no Recycle Bin"),
         ))
     }
 

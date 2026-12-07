@@ -27,6 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 zip.workspace = true
 windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RestartManager", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Ioctl", "Win32_System_IO", "Win32_Devices_DeviceAndDriverInstallation", "Win32_System_Wmi", "Win32_System_Variant", "Win32_System_Rpc", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Search", "Win32_System_Services", "Win32_System_LibraryLoader", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Data_Pdf", "Storage_Streams", "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common"] }
+windows-core.workspace = true
 portable-pty.workspace = true
 vt100.workspace = true
 lucis-rover-content.workspace = true

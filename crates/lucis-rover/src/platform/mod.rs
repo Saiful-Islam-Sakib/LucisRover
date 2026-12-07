@@ -5,6 +5,7 @@ pub(crate) mod media;
 pub(crate) mod network;
 pub(crate) mod process;
 pub(crate) mod props;
+pub(crate) mod recycle;
 pub(crate) mod shellmenu;
 pub(crate) mod win;
 pub(crate) mod winhelper;

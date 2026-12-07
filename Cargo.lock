@@ -2604,6 +2604,7 @@ dependencies = [
  "tar",
  "vt100",
  "windows 0.101.0",
+ "windows-core 0.101.0",
  "zip",
 ]
 

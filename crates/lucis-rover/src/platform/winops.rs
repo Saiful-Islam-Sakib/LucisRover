@@ -1,21 +1,25 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
+use lucis_rover_core::tasks::CancelToken;
 use lucis_rover_ops::{
-    names::same_path,
     osfs,
-    platform::Platform,
+    platform::{Platform, TrashResult},
     step::{LinkKind, Ticket},
 };
 use std::{
     ffi::{OsString, c_void},
-    fs, io,
+    fs,
+    io::{self, Write},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, HWND, POINT},
+        Foundation::{
+            E_ABORT, ERROR_CANCELLED, ERROR_MORE_DATA, ERROR_OPERATION_ABORTED,
+            ERROR_REQUEST_ABORTED, GlobalFree, HANDLE, HGLOBAL, POINT,
+        },
         Storage::FileSystem::{
             COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS,
             COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
@@ -25,7 +29,6 @@ use windows::{
             WIN32_FIND_DATAW,
         },
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
             DataExchange::{
                 CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
                 OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -39,8 +42,10 @@ use windows::{
             },
         },
         UI::Shell::{
-            DROPFILES, DragQueryFileW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
-            FOF_SILENT, FOF_WANTNUKEWARNING, HDROP, SHFILEOPSTRUCTW, SHFileOperationW,
+            COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC,
+            COPYENGINE_E_CANCELLED, COPYENGINE_E_SHARING_VIOLATION_DEST,
+            COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_USER_CANCELLED, DROPFILES,
+            DragQueryFileW, HDROP,
         },
     },
     core::{PCWSTR, PWSTR, w},
@@ -50,12 +55,38 @@ const DRIVE_FIXED: u32 = 3;
 
 use crate::platform::wstr::{from_wide, from_wide_os, wide_path};
 
-fn io_error(e: windows::core::Error) -> io::Error {
-    let code = e.code().0 as u32;
-    if code & 0xFFFF_0000 == 0x8007_0000 {
+pub(super) fn io_error(e: windows::core::Error) -> io::Error {
+    let result = e.code();
+    let code = result.0 as u32;
+    let native_cancel = code & 0xFFFF_0000 == 0x8007_0000
+        && [
+            ERROR_CANCELLED.0,
+            ERROR_OPERATION_ABORTED.0,
+            ERROR_REQUEST_ABORTED.0,
+        ]
+        .contains(&(code & 0xFFFF));
+    if native_cancel
+        || [E_ABORT, COPYENGINE_E_CANCELLED, COPYENGINE_E_USER_CANCELLED].contains(&result)
+    {
+        io::Error::new(io::ErrorKind::Interrupted, e.message())
+    } else if [
+        COPYENGINE_E_SHARING_VIOLATION_DEST,
+        COPYENGINE_E_SHARING_VIOLATION_SRC,
+    ]
+    .contains(&result)
+    {
+        io::Error::from_raw_os_error(32)
+    } else if [
+        COPYENGINE_E_ACCESS_DENIED_DEST,
+        COPYENGINE_E_ACCESS_DENIED_SRC,
+    ]
+    .contains(&result)
+    {
+        io::Error::from_raw_os_error(5)
+    } else if code & 0xFFFF_0000 == 0x8007_0000 {
         io::Error::from_raw_os_error((code & 0xFFFF) as i32)
     } else {
-        io::Error::other(e.message())
+        io::Error::other(format!("{} (HRESULT 0x{code:08X})", e.message()))
     }
 }
 
@@ -159,78 +190,16 @@ impl Platform for WinPlatform {
         unsafe { GetDriveTypeW(PCWSTR(r.as_ptr())) == DRIVE_FIXED }
     }
 
-    fn trash(&self, paths: &[PathBuf]) -> io::Result<Vec<Ticket>> {
-        let since = SystemTime::now() - Duration::from_secs(2);
-        // The Recycle Bin records long names, so 8.3 forms (C:\Users\SAIFUL~1) wouldn't match.
-        let paths: Vec<PathBuf> = paths.iter().map(|p| long_path(p)).collect();
-        // The shell can't recycle paths it can't name (260+ characters, `CON`, a trailing dot);
-        // those go into the Recycle Bin folder directly.
-        let (own, shell): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| {
-            matches!(
-                lucis_rover_core::path::os_path(p),
-                std::borrow::Cow::Owned(_)
-            )
-        });
-        let mut tickets = Vec::new();
-        for p in &own {
-            tickets.push(recycle_directly(p)?);
-        }
-        if shell.is_empty() {
-            return Ok(tickets);
-        }
-        let paths = shell;
-        let mut from: Vec<u16> = Vec::new();
-        for p in &paths {
-            from.extend(p.as_os_str().encode_wide());
-            from.push(0);
-        }
-        from.push(0);
-        let mut op = SHFILEOPSTRUCTW {
-            hwnd: HWND::default(),
-            wFunc: FO_DELETE,
-            pFrom: PCWSTR(from.as_ptr()),
-            // Recycle silently, but still warn if something is too big for the Recycle Bin.
-            fFlags: (FOF_ALLOWUNDO
-                | FOF_NOCONFIRMATION
-                | FOF_NOERRORUI
-                | FOF_SILENT
-                | FOF_WANTNUKEWARNING)
-                .0 as u16,
-            ..Default::default()
-        };
-        let code = unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            SHFileOperationW(&mut op)
-        };
-        if code != 0 {
-            return Err(shell_error(code));
-        }
-        if op.fAnyOperationsAborted.as_bool() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-        }
-        Ok(tickets
-            .into_iter()
-            .chain(find_tickets(&paths, since))
-            .collect())
+    fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+        super::recycle::trash(paths, cancel)
     }
 
     fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
-        let (original, _) = read_info_file(&ticket.handle).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "the item is no longer in the Recycle Bin",
-            )
-        })?;
-        if !same_path(&original, &long_path(&ticket.original)) {
+        let (original, _) = read_info_file(&ticket.handle)?;
+        if osfs::plain(original) != osfs::plain(ticket.original.clone()) {
             return Err(io::Error::other("the Recycle Bin entry changed"));
         }
-        let name = ticket
-            .handle
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_prefix("$I"))
-            .ok_or_else(|| io::Error::other("unexpected Recycle Bin entry"))?;
-        let data = ticket.handle.with_file_name(format!("$R{name}"));
+        let data = super::recycle::data_path(&ticket.handle)?;
         osfs::rename(&data, dst)?;
         let _ = osfs::remove_file(&ticket.handle);
         Ok(())
@@ -456,7 +425,7 @@ pub fn close_lock_holders(path: &Path, force: bool) -> Result<(), String> {
     .unwrap_or_else(|| Err("Windows couldn't tell which programs have it open.".to_owned()))
 }
 /// Expands 8.3 short names. The path's parent must exist; the name itself may not.
-fn long_path(path: &Path) -> PathBuf {
+pub(super) fn long_path(path: &Path) -> PathBuf {
     let try_long = |p: &Path| -> Option<PathBuf> {
         let w = wide_path(p);
         let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), None) };
@@ -478,70 +447,10 @@ fn long_path(path: &Path) -> PathBuf {
     }
 }
 
-/// SHFileOperation returns its own DE_* codes for some failures; translate the common ones.
-fn shell_error(code: i32) -> io::Error {
-    match code {
-        0x78 | 0x86 => io::Error::from_raw_os_error(5),
-        0x7C | 0x402 => io::Error::from_raw_os_error(2),
-        0x71..=0x8F | 0x400..=0x4FF | 0x10000 => {
-            io::Error::other(format!("the shell reported error 0x{code:X}"))
-        }
-        c => io::Error::from_raw_os_error(c),
-    }
-}
-
-/// Finds the Recycle Bin entries just created for `paths` (newest `$I` file per original path).
-fn find_tickets(paths: &[PathBuf], since: SystemTime) -> Vec<Ticket> {
-    let mut roots: Vec<PathBuf> = paths.iter().filter_map(|p| volume_root(p)).collect();
-    roots.sort();
-    roots.dedup();
-    let mut best: Vec<Option<(SystemTime, PathBuf)>> = vec![None; paths.len()];
-    for root in roots {
-        let Ok(sids) = fs::read_dir(root.join("$Recycle.Bin")) else {
-            continue;
-        };
-        for sid in sids.flatten() {
-            let Ok(items) = fs::read_dir(sid.path()) else {
-                continue;
-            };
-            for item in items.flatten() {
-                let name = item.file_name();
-                if !name.to_string_lossy().starts_with("$I") {
-                    continue;
-                }
-                let Some(modified) = item.metadata().ok().and_then(|m| m.modified().ok()) else {
-                    continue;
-                };
-                if modified < since {
-                    continue;
-                }
-                let Some((original, _)) = read_info_file(&item.path()) else {
-                    continue;
-                };
-                if let Some(i) = paths.iter().position(|p| same_path(p, &original))
-                    && best[i].as_ref().is_none_or(|(t, _)| modified > *t)
-                {
-                    best[i] = Some((modified, item.path()));
-                }
-            }
-        }
-    }
-    paths
-        .iter()
-        .zip(best)
-        .filter_map(|(p, b)| {
-            b.map(|(_, handle)| Ticket {
-                original: p.clone(),
-                handle,
-            })
-        })
-        .collect()
-}
-
 /// Moves `path` into this user's `$Recycle.Bin` folder the way the shell does: a `$R…` data item
 /// plus a `$I…` record of where it came from. Used for paths the shell can't handle; Explorer
 /// lists these, though it may not be able to restore them (we can).
-fn recycle_directly(path: &Path) -> io::Result<Ticket> {
+pub(super) fn recycle_directly(path: &Path, cancel: &CancelToken) -> io::Result<Ticket> {
     let root = volume_root(path).ok_or_else(|| io::Error::other("no volume for this path"))?;
     let sid = user_sid().ok_or_else(|| io::Error::other("couldn't read the user's SID"))?;
     let bin = root.join("$Recycle.Bin").join(sid);
@@ -550,31 +459,69 @@ fn recycle_directly(path: &Path) -> io::Result<Ticket> {
             "this drive's Recycle Bin hasn't been set up yet; delete permanently instead",
         ));
     }
+    recycle_into(path, &bin, cancel)
+}
+
+fn recycle_into(path: &Path, bin: &Path, cancel: &CancelToken) -> io::Result<Ticket> {
+    recycle_into_with_id(path, bin, cancel, random_id)
+}
+
+fn recycle_into_with_id(
+    path: &Path,
+    bin: &Path,
+    cancel: &CancelToken,
+    mut next_id: impl FnMut() -> String,
+) -> io::Result<Ticket> {
+    use std::os::windows::fs::OpenOptionsExt;
+    check_recycle_cancel(cancel)?;
     let md = osfs::symlink_metadata(path)?;
-    let ext = if md.is_dir() {
-        String::new()
-    } else {
-        path.extension()
-            .map(|e| format!(".{}", e.to_string_lossy()))
-            .unwrap_or_default()
-    };
     let size = if md.is_dir() {
-        tree_size(path)
+        tree_size(path, cancel)?
     } else {
         md.len()
     };
-    let (info, data) = loop {
-        let id = random_id();
-        let info = bin.join(format!("$I{id}{ext}"));
-        let data = bin.join(format!("$R{id}{ext}"));
-        if !osfs::exists(&info) && !osfs::exists(&data) {
-            break (info, data);
+    let (info, data, mut record) = loop {
+        check_recycle_cancel(cancel)?;
+        let id = next_id();
+        let mut name = OsString::from(format!("$I{id}"));
+        if !md.is_dir()
+            && let Some(ext) = path.extension()
+        {
+            name.push(".");
+            name.push(ext);
+        }
+        let info = bin.join(name);
+        let data = super::recycle::data_path(&info)?;
+        match osfs::symlink_metadata(&data) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(1)
+            .open(osfs::os_path(&info))
+        {
+            Ok(record) => break (info, data, record),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
     };
-    osfs::write(&info, info_file_bytes(path, size, SystemTime::now()))?;
-    if let Err(e) = osfs::rename(path, &data) {
-        let _ = osfs::remove_file(&info);
-        return Err(e);
+    let result = (|| {
+        record.write_all(&info_file_bytes(path, size, SystemTime::now()))?;
+        record.flush()?;
+        check_recycle_cancel(cancel)?;
+        osfs::rename(path, &data)
+    })();
+    drop(record);
+    if let Err(error) = result {
+        return Err(match osfs::remove_file(&info) {
+            Ok(()) => error,
+            Err(cleanup) => io::Error::other(format!(
+                "{error}; couldn't remove the unused Recycle Bin record: {cleanup}"
+            )),
+        });
     }
     Ok(Ticket {
         original: path.to_path_buf(),
@@ -582,8 +529,16 @@ fn recycle_directly(path: &Path) -> io::Result<Ticket> {
     })
 }
 
+fn check_recycle_cancel(cancel: &CancelToken) -> io::Result<()> {
+    if cancel.is_cancelled() {
+        Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
 /// A version 2 `$I` record: header, size, deletion time, then the original path.
-fn info_file_bytes(original: &Path, size: u64, when: SystemTime) -> Vec<u8> {
+pub(super) fn info_file_bytes(original: &Path, size: u64, when: SystemTime) -> Vec<u8> {
     // FILETIME: 100 ns ticks since 1601-01-01.
     const EPOCH_GAP: u64 = 11_644_473_600;
     let since = when
@@ -615,18 +570,22 @@ fn random_id() -> String {
         .collect()
 }
 
-fn tree_size(dir: &Path) -> u64 {
-    let Ok(items) = osfs::read_dir(dir) else {
-        return 0;
-    };
-    items
-        .flatten()
-        .map(|e| match e.metadata() {
-            Ok(m) if m.is_dir() => tree_size(&e.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
+fn tree_size(dir: &Path, cancel: &CancelToken) -> io::Result<u64> {
+    let mut total = 0u64;
+    for item in osfs::read_dir(dir)? {
+        check_recycle_cancel(cancel)?;
+        let path = item?.path();
+        let meta = osfs::symlink_metadata(&path)?;
+        let size = if meta.is_dir() {
+            tree_size(&path, cancel)?
+        } else {
+            meta.len()
+        };
+        total = total
+            .checked_add(size)
+            .ok_or_else(|| io::Error::other("the folder size is too large"))?;
+    }
+    Ok(total)
 }
 
 /// The current user's SID as text ("S-1-5-21-…"), the name of their Recycle Bin folder.
@@ -664,8 +623,16 @@ fn user_sid() -> Option<String> {
 }
 
 /// Parses a Recycle Bin `$I` file: (original path, deletion FILETIME).
-fn read_info_file(path: &Path) -> Option<(PathBuf, i64)> {
-    let data = osfs::read(path).ok()?;
+pub(super) fn read_info_file(path: &Path) -> io::Result<(PathBuf, i64)> {
+    const LIMIT: u64 = 128 << 10;
+    let data = osfs::read_bounded(osfs::open_snapshot(path)?, LIMIT)?;
+    if data.len() as u64 > LIMIT {
+        return Err(io::Error::other("the Recycle Bin record is too large"));
+    }
+    parse_info_file(&data).ok_or_else(|| io::Error::other("invalid Recycle Bin record"))
+}
+
+fn parse_info_file(data: &[u8]) -> Option<(PathBuf, i64)> {
     let le64 = |i: usize| Some(i64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?));
     let version = le64(0)?;
     let deleted = le64(16)?;
@@ -677,14 +644,18 @@ fn read_info_file(path: &Path) -> Option<(PathBuf, i64)> {
         }
         _ => return None,
     };
-    let wide: Vec<u16> = name_bytes
+    let units: Vec<u16> = name_bytes
         .as_chunks::<2>()
         .0
         .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .take_while(|&c| c != 0)
         .collect();
-    Some((PathBuf::from(OsString::from_wide(&wide)), deleted))
+    let end = units.iter().position(|&unit| unit == 0)?;
+    if end == 0 {
+        return None;
+    }
+    let original = PathBuf::from(OsString::from_wide(&units[..end]));
+    original.is_absolute().then_some((original, deleted))
 }
 
 fn open_clipboard() -> bool {
@@ -855,6 +826,98 @@ mod tests {
     use super::*;
 
     #[test]
+    fn owned_bin_round_trip_preserves_non_unicode_suffixes_and_display_aliases() {
+        let temp = crate::archive::tests::Temp::new("owned-native-bin");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let name = |unit| OsString::from_wide(&[u16::from(b'f'), u16::from(b'.'), unit]);
+        let original = temp.0.join(name(0xd800));
+        let alias = temp.0.join(name(0xfffd));
+        osfs::write(&original, b"raw source").unwrap();
+        osfs::write(&alias, b"different display alias").unwrap();
+        let ticket = recycle_into(&original, &bin, &CancelToken::default()).unwrap();
+        assert!(!osfs::exists(&original));
+        assert_eq!(ticket.handle.extension(), original.extension());
+        assert_eq!(read_info_file(&ticket.handle).unwrap().0, original);
+        WinPlatform.restore(&ticket, &original).unwrap();
+        assert_eq!(osfs::read(&original).unwrap(), b"raw source");
+        assert_eq!(osfs::read(&alias).unwrap(), b"different display alias");
+        assert!(!osfs::exists(&ticket.handle));
+        lucis_rover_ops::platform::remove_all(&temp.0).unwrap();
+    }
+
+    #[test]
+    fn direct_recycling_never_overwrites_colliding_owned_bin_records_or_data() {
+        let temp = crate::archive::tests::Temp::new("owned-bin-collision");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("source.txt");
+        osfs::write(&source, b"source").unwrap();
+        let old_info = bin.join("$IFIRST.txt");
+        let old_data = bin.join("$RSECOND.txt");
+        osfs::write(&old_info, b"older record").unwrap();
+        osfs::write(&old_data, b"older data").unwrap();
+        let mut ids = ["FIRST", "SECOND", "THIRD"].into_iter();
+        let ticket = recycle_into_with_id(&source, &bin, &CancelToken::default(), || {
+            ids.next()
+                .expect("collision retries should be bounded")
+                .to_owned()
+        })
+        .unwrap();
+        assert_eq!(ticket.handle, bin.join("$ITHIRD.txt"));
+        assert_eq!(osfs::read(&old_info).unwrap(), b"older record");
+        assert_eq!(osfs::read(&old_data).unwrap(), b"older data");
+        assert_eq!(
+            osfs::read(&super::super::recycle::data_path(&ticket.handle).unwrap()).unwrap(),
+            b"source"
+        );
+    }
+
+    #[test]
+    fn cancellation_before_direct_recycling_creates_no_record_and_keeps_the_source() {
+        let temp = crate::archive::tests::Temp::new("owned-bin-cancel");
+        let source = temp.0.join("source.txt");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        osfs::write(&source, b"source").unwrap();
+        let cancel = CancelToken::default();
+        cancel.cancel();
+        assert_eq!(
+            recycle_into(&source, &bin, &cancel).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(osfs::read(&source).unwrap(), b"source");
+        assert_eq!(osfs::read_dir(&bin).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn receipt_reader_rejects_oversized_or_unterminated_owned_metadata() {
+        let temp = crate::archive::tests::Temp::new("owned-bin-malformed");
+        let info = temp.0.join("$Ibad.txt");
+        osfs::write(&info, vec![0; (128 << 10) + 2]).unwrap();
+        assert!(
+            read_info_file(&info)
+                .unwrap_err()
+                .to_string()
+                .contains("too large")
+        );
+        let mut bytes = info_file_bytes(
+            Path::new(r"C:\source\original.txt"),
+            1,
+            SystemTime::UNIX_EPOCH,
+        );
+        let length = bytes.len();
+        bytes[length - 2..].copy_from_slice(&u16::from(b'x').to_le_bytes());
+        osfs::write(&info, bytes).unwrap();
+        assert!(
+            read_info_file(&info)
+                .unwrap_err()
+                .to_string()
+                .contains("invalid")
+        );
+    }
+
+    #[test]
     fn expands_non_unicode_special_paths_without_changing_the_filename() {
         let temp = crate::archive::tests::Temp::new("native-long-path");
         let name = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16]);
@@ -926,10 +989,12 @@ mod tests {
         let file = dir.join("recycle me.txt");
         fs::write(&file, "hello").unwrap();
         assert!(p.can_trash(&file));
-        let tickets = p.trash(std::slice::from_ref(&file)).unwrap();
+        let tickets = p
+            .trash(std::slice::from_ref(&file), &CancelToken::default())
+            .unwrap();
         assert!(!file.exists());
         assert_eq!(tickets.len(), 1);
-        p.restore(&tickets[0], &file).unwrap();
+        p.restore(&tickets[0].ticket, &file).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
         let _ = fs::remove_dir_all(dir);
     }
@@ -1041,11 +1106,13 @@ mod tests {
         let special = dir.join("CON");
         osfs::write(&long, "long").unwrap();
         osfs::write(&special, "special").unwrap();
-        let tickets = p.trash(&[long.clone(), special.clone()]).unwrap();
+        let tickets = p
+            .trash(&[long.clone(), special.clone()], &CancelToken::default())
+            .unwrap();
         assert_eq!(tickets.len(), 2);
         assert!(!osfs::exists(&long) && !osfs::exists(&special));
         for t in &tickets {
-            p.restore(t, &t.original).unwrap();
+            p.restore(&t.ticket, &t.ticket.original).unwrap();
         }
         assert_eq!(osfs::read(&long).unwrap(), b"long");
         assert_eq!(osfs::read(&special).unwrap(), b"special");
