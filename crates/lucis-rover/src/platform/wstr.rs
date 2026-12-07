@@ -1,5 +1,6 @@
 use std::{
     ffi::{OsStr, OsString},
+    io,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::Path,
 };
@@ -11,6 +12,16 @@ pub(crate) fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
 /// Retains the extended prefix needed for long paths and names Win32 would otherwise mangle.
 pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
     wide(lucis_rover_core::path::os_path(path).as_os_str())
+}
+
+pub(crate) fn wide_path_checked(path: &Path) -> io::Result<Vec<u16>> {
+    if path.as_os_str().encode_wide().any(|unit| unit == 0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a native path contains a null character",
+        ));
+    }
+    Ok(wide_path(path))
 }
 
 pub(crate) fn from_wide(value: &[u16]) -> String {

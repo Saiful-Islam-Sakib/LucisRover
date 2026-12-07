@@ -12,9 +12,10 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
-duplicate/comparison/disk-usage scans and file-comparison loader migrations are complete; other
-workers and architectural seams remain. Confirmed recycle accounting is complete; native
-partial-error receipt retention is a separately tracked remaining adapter fix.
+duplicate/comparison/disk-usage scans and file-comparison loading/saves are complete; other
+workers and architectural seams remain. Native recycle/Restore effects, protected moves and
+partial operation history are complete. Native copy paths/callbacks are now protected;
+copy ownership, verification and partial-effect handling remain in progress.
 Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -501,6 +502,23 @@ Phases 4-5 and the final system/regression gate are still pending.
   package versions changed. Only owned files/fake-bin data were mutated.
   Copy verification/partial-write effects and remaining worker, persistence and architectural
   seams are separate tracked work; this is not completion of Phase 3 or the final system gate.
+
+- Native copy boundary protection is complete after three owned red cases reproduced wrong
+  size accounting through trailing-dot aliases, NUL-truncated destination creation and an
+  actual non-unwinding process abort from a progress callback.
+  Copy uses native-aware metadata and shared checked path encoding; protected moves reuse
+  the same NUL validation. Progress panics are retained inside the Rust callback, request
+  native cancellation and become explicit errors after the native call returns. Panic payload
+  formatting is shared with the task runtime.
+  Four added regressions assert trailing-dot/space source bytes and sizes, both NUL path
+  positions, panic containment and cancellation after bytes have been copied, including
+  removal of owned partial output. All 118 selected Core/operation/native/job cases pass
+  (three ignored), with formatting, strict selected-package all-target Clippy, app build
+  and whitespace checks (shell 2392); the original three failures are in shell 2391.
+  The abort probe runs in one bounded owned child process, with parent-owned fixture cleanup;
+  no unrelated process, real Bin, partition or administrative operation is used.
+  This closes only the native boundary child task. Destination verification/cleanup ownership,
+  cross-volume partial copy effects and the remaining Phase 3-5 seams are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

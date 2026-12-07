@@ -241,7 +241,7 @@ fn collect<T>(
         .unwrap_or_else(|_| Err(TaskError::Incomplete { name: name.into() }))
 }
 
-fn panic_message(payload: Box<dyn Any + Send>) -> String {
+pub fn panic_message(payload: Box<dyn Any + Send>) -> String {
     if let Some(message) = payload.downcast_ref::<String>() {
         message.clone()
     } else if let Some(message) = payload.downcast_ref::<&str>() {

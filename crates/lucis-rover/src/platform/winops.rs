@@ -1,6 +1,6 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
-use lucis_rover_core::tasks::CancelToken;
+use lucis_rover_core::tasks::{CancelToken, panic_message};
 use lucis_rover_ops::{
     osfs,
     platform::{Platform, RestoreReceipt, TrashResult},
@@ -11,6 +11,7 @@ use std::{
     fs,
     io::{self, Write},
     os::windows::ffi::{OsStrExt, OsStringExt},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -53,7 +54,7 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
-use crate::platform::wstr::{from_wide, from_wide_os, wide_path};
+use crate::platform::wstr::{from_wide, from_wide_os, wide_path, wide_path_checked};
 
 pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     let result = e.code();
@@ -91,16 +92,7 @@ pub(super) fn io_error(e: windows::core::Error) -> io::Error {
 }
 
 pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    if [source, destination]
-        .into_iter()
-        .any(|path| path.as_os_str().encode_wide().any(|unit| unit == 0))
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a native move path contains a null character",
-        ));
-    }
-    let (source, destination) = (wide_path(source), wide_path(destination));
+    let (source, destination) = (wide_path_checked(source)?, wide_path_checked(destination)?);
     // SAFETY: live terminated native buffers; zero flags forbid replacement and copy/delete.
     unsafe {
         MoveFileExW(
@@ -158,6 +150,7 @@ impl Platform for WinPlatform {
     ) -> io::Result<u64> {
         struct Ctx<'a> {
             progress: &'a mut dyn FnMut(u64) -> bool,
+            panic: Option<Box<dyn std::any::Any + Send>>,
         }
         unsafe extern "system" fn routine(
             _total: i64,
@@ -170,21 +163,33 @@ impl Platform for WinPlatform {
             _dst: HANDLE,
             data: *const c_void,
         ) -> COPYPROGRESSROUTINE_PROGRESS {
+            // SAFETY: CopyFileExW synchronously uses the live, exclusively borrowed context.
             let ctx = unsafe { &mut *(data as *mut Ctx) };
-            if (ctx.progress)(transferred as u64) {
-                PROGRESS_CONTINUE
-            } else {
-                PROGRESS_CANCEL
+            if ctx.panic.is_some() {
+                return PROGRESS_CANCEL;
+            }
+            match catch_unwind(AssertUnwindSafe(|| (ctx.progress)(transferred as u64))) {
+                Ok(true) => PROGRESS_CONTINUE,
+                Ok(false) => PROGRESS_CANCEL,
+                Err(payload) => {
+                    // Retain the payload until native cancellation returns; its Drop may panic.
+                    ctx.panic = Some(payload);
+                    PROGRESS_CANCEL
+                }
             }
         }
-        let size = fs::metadata(src)?.len();
+        let (s, d) = (wide_path_checked(src)?, wide_path_checked(dst)?);
+        let size = osfs::metadata(src)?.len();
         // Unbuffered I/O for big files: faster and doesn't flush everything else out of the cache.
         let mut flags = COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_ALLOW_DECRYPTED_DESTINATION;
         if size >= 256 << 20 {
             flags |= COPY_FILE_NO_BUFFERING;
         }
-        let (s, d) = (wide_path(src), wide_path(dst));
-        let mut ctx = Ctx { progress };
+        let mut ctx = Ctx {
+            progress,
+            panic: None,
+        };
+        // SAFETY: terminated paths and context remain live until synchronous native copying ends.
         let result = unsafe {
             CopyFileExW(
                 PCWSTR(s.as_ptr()),
@@ -195,6 +200,12 @@ impl Platform for WinPlatform {
                 flags,
             )
         };
+        if let Some(payload) = ctx.panic.take() {
+            return Err(io::Error::other(format!(
+                "Copy progress callback panicked: {}",
+                panic_message(payload)
+            )));
+        }
         match result {
             Ok(()) => Ok(size),
             Err(e) => {
@@ -1297,6 +1308,98 @@ mod tests {
         assert_eq!(fs::read(&dst).unwrap().len(), 300_000);
         assert!(WinPlatform.copy_file(&src, &dst, &mut |_| true).is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn owned_native_copy_uses_the_selected_special_source_for_size_and_bytes() {
+        let temp = crate::archive::tests::Temp::new("owned-copy-special-source");
+        let alias = temp.0.join("source");
+        osfs::write(&alias, b"alias").unwrap();
+        for (index, name) in ["source.", "source "].into_iter().enumerate() {
+            let source = temp.0.join(name);
+            let destination = temp.0.join(format!("copied-{index}.txt"));
+            osfs::write(&source, b"selected native source").unwrap();
+            let copied = WinPlatform
+                .copy_file(&source, &destination, &mut |_| true)
+                .unwrap();
+            assert_eq!(osfs::read(&destination).unwrap(), b"selected native source");
+            assert_eq!(copied, b"selected native source".len() as u64);
+        }
+        assert_eq!(osfs::read(&alias).unwrap(), b"alias");
+    }
+
+    #[test]
+    fn owned_native_copy_rejects_null_destinations_without_creating_the_prefix_alias() {
+        let temp = crate::archive::tests::Temp::new("owned-copy-null");
+        let source = temp.0.join("source.txt");
+        let alias = temp.0.join("copied.txt");
+        let mut name = alias.as_os_str().to_os_string();
+        name.push(OsString::from_wide(&[0, u16::from(b'x')]));
+        osfs::write(&source, b"original source").unwrap();
+        let result = WinPlatform.copy_file(&source, &PathBuf::from(name), &mut |_| true);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(osfs::read(&source).unwrap(), b"original source");
+        assert!(!osfs::exists(&alias));
+        let mut name = source.as_os_str().to_os_string();
+        name.push(OsString::from_wide(&[0, u16::from(b'x')]));
+        let result = WinPlatform.copy_file(&PathBuf::from(name), &alias, &mut |_| true);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(osfs::read(&source).unwrap(), b"original source");
+        assert!(!osfs::exists(&alias));
+    }
+
+    #[test]
+    fn owned_native_copy_contains_progress_panics_and_cleans_partial_output() {
+        const CASE: &str = "platform::winops::tests::owned_native_copy_contains_progress_panics_and_cleans_partial_output";
+        const FIXTURE: &str = "LUCIS_ROVER_TEST_COPY_PANIC_FIXTURE";
+        if let Some(root) = std::env::var_os(FIXTURE) {
+            let root = PathBuf::from(root);
+            let source = root.join("source.bin");
+            let destination = root.join("copy.bin");
+            let error = WinPlatform
+                .copy_file(&source, &destination, &mut |done| {
+                    if done > 0 {
+                        panic!("owned copy progress panic");
+                    }
+                    true
+                })
+                .unwrap_err();
+            assert!(error.to_string().contains("owned copy progress panic"));
+            assert!(!osfs::exists(&destination));
+            assert_eq!(osfs::read(&source).unwrap(), vec![7; 300_000]);
+            return;
+        }
+        let temp = crate::archive::tests::Temp::new("owned-copy-panic-child");
+        osfs::write(&temp.0.join("source.bin"), vec![7; 300_000]).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", CASE, "--nocapture"])
+            .env(FIXTURE, &temp.0)
+            .env("RUST_BACKTRACE", "0");
+        let result =
+            crate::platform::process::capture(&mut child, Duration::from_secs(60), None, 256 << 10)
+                .unwrap();
+        assert!(
+            result.status.success(),
+            "owned native panic probe exited {}:\n{}\n{}",
+            result.status,
+            result.stdout,
+            result.stderr
+        );
+    }
+
+    #[test]
+    fn owned_native_copy_cancellation_removes_its_partial_output() {
+        let temp = crate::archive::tests::Temp::new("owned-copy-cancel");
+        let source = temp.0.join("source.bin");
+        let destination = temp.0.join("copy.bin");
+        osfs::write(&source, vec![7; 300_000]).unwrap();
+        let error = WinPlatform
+            .copy_file(&source, &destination, &mut |done| done == 0)
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(osfs::read(&source).unwrap(), vec![7; 300_000]);
+        assert!(!osfs::exists(&destination));
     }
 
     /// Touches the real Recycle Bin, so it only runs on request: `cargo test -- --ignored`.
