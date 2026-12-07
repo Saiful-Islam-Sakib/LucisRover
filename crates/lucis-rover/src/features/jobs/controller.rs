@@ -22,6 +22,7 @@ use lucis_rover_ops::{
 
 use crate::{
     app::{App, Msg},
+    services::operation_changes::Changes,
     winops::{self, WinPlatform},
 };
 
@@ -134,6 +135,7 @@ impl App {
 
     fn spawn_execute(&mut self, i: usize, steps: Vec<Step>) {
         let job = &mut self.ops.jobs[i];
+        job.changes = Changes::from_steps(&steps);
         job.phase = Phase::Running;
         job.started = Some(Instant::now());
         let (id, control, options) = (job.id, job.control.clone(), job.options);
@@ -415,7 +417,8 @@ impl App {
         if disk_usage_closed {
             self.disk_usage = None;
         }
-        self.folder_sizes_changed(&report.undo);
+        job.changes.include_report(&report);
+        self.folder_sizes_changed(&job.changes);
         // Tags follow moved and renamed items (and come back when a move is undone).
         if !self.tags.is_empty() {
             for step in report.undo.iter().rev() {
@@ -525,7 +528,7 @@ impl App {
         if job.from_cut && report.errors.is_empty() && !report.cancelled {
             winops::clear_clipboard();
         }
-        self.show_results(&report.results);
+        self.refresh_job_panes(&job.changes, &report.results);
         if let Some((side, path, parent)) = open_new_folder_for_rename
             && should_open_inline_rename(
                 self.current(side).as_deref(),
@@ -557,19 +560,22 @@ impl App {
         self.finish_quit();
     }
 
-    /// Selects new items in every visible pane showing the folder they were created in.
-    fn show_results(&mut self, results: &[PathBuf]) {
-        let Some(parent) = results.first().and_then(|p| p.parent()) else {
-            return;
-        };
-        let here: Vec<PathBuf> = results
-            .iter()
-            .filter(|p| p.parent() == Some(parent))
-            .cloned()
-            .collect();
-        for s in 0..if self.split { 2 } else { 1 } {
-            if self.current(s).is_some_and(|c| same_path(&c, parent)) {
-                self.pane_mut(s).refresh_selecting(&here);
+    fn refresh_job_panes(&mut self, changes: &Changes, results: &[PathBuf]) {
+        for (side_index, side) in self.sides.iter_mut().enumerate() {
+            let visible = side_index == 0 || self.split;
+            let active = side.tabs.active_index();
+            for (tab_index, tab) in side.tabs.iter_mut().enumerate() {
+                if tab.pane.current().is_some_and(|path| changes.affects(path)) {
+                    if tab.pane.is_results() {
+                        tab.search.invalidate();
+                    } else {
+                        changes.refresh_pane(
+                            &mut tab.pane,
+                            results,
+                            visible && tab_index == active,
+                        );
+                    }
+                }
             }
         }
     }

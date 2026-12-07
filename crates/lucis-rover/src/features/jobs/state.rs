@@ -1,6 +1,9 @@
 //! Feature state and non-rendering logic.
 
-use crate::{services::scan_receipts::Recycled, session::Session};
+use crate::{
+    services::{operation_changes::Changes, scan_receipts::Recycled},
+    session::Session,
+};
 use lucis_rover_core::path::display_path;
 use lucis_rover_ops::{
     exec::{
@@ -122,6 +125,7 @@ pub(crate) struct Job {
     /// "Start now": runs even while the queue is on hold or the drive is busy.
     pub(super) forced: bool,
     pub(super) scan_origins: ScanOrigins,
+    pub(super) changes: Changes,
 }
 
 #[derive(Default)]
@@ -180,6 +184,7 @@ impl Job {
             requested: None,
             forced: false,
             scan_origins: ScanOrigins::default(),
+            changes: Changes::default(),
         }
     }
 

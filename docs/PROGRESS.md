@@ -680,6 +680,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   selected-package Clippy, app build and whitespace checks. No real Bin/admin action.
   Affected-pane/size refresh and actual-exit mutation-worker ownership remain next.
 
+- Operation refresh now uses a shared, native-unit-preserving scope built from requested
+  steps, confirmed history/results, remaining work and all three uncertainty categories.
+  Related current-folder panes reload even with no returned inverse/output, including permanent
+  deletion and unconfirmed effects. Visible panes select confirmed outputs only; background
+  tabs retain selection. Related search requests cancel/invalidate without clearing queries or
+  saved labels. Precomputed ancestor keys avoid a cache-by-operation-path cross-product scan.
+- Two owned red cases reproduced pending-size invalidation being skipped and stale workers
+  repopulating a cleared cache. Folder sizes now own a named, cancellable streaming task with
+  channel queues instead of an immortal raw thread and poisoned-mutex paths. Every queued
+  outcome retains its request object, so it cannot impersonate a replacement request for the
+  same path. Newest batches retain listing order; hidden/invalidated requests cancel, and
+  disabling keeps ownership until actual exit. Queued completed sizes survive a later worker
+  failure, which stops explicitly with a refresh-to-retry notice. Native reads remain
+  cooperatively cancellable, not forcibly interruptible.
+- Six worker cases, four scope/actual-listing cases and one search-invalidation case cover the
+  change; the ancestor-scope case replaces the previous narrower folder-size helper test.
+  **147 selected tests pass / three ignored** (94 Ops, 53 app/native/job/size/refresh/archive),
+  with formatting, strict selected-package all-target Clippy, app build and whitespace checks.
+  Native-name aliases, actual file metadata/bytes and selection are asserted using owned data.
+  No real Bin/admin action was used. Auxiliary Miller-column listings and icon/thumbnail caches
+  still need their own owned generations/invalidation, separately tracked with the remaining
+  workers. Mutation-worker FIFO/actual-exit/shutdown migration is next.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -114,6 +114,11 @@ impl BoxSearch {
         self.sent = None;
     }
 
+    pub fn invalidate(&mut self) {
+        self.stop();
+        self.now();
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.stop();
@@ -490,6 +495,38 @@ pub(crate) fn thousands(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalidation_rejects_old_results_without_clearing_the_query_or_saved_label() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut search = BoxSearch {
+            text: "*.txt".into(),
+            label: Some("Text files".into()),
+            cancel: Some(cancel.clone()),
+            busy: true,
+            sent: Some(Key {
+                text: "*.txt".into(),
+                folder: PathBuf::from(r"C:\owned-test\search"),
+                hidden: false,
+                protected: false,
+                epoch: 1,
+                changes: 1,
+                tags: 1,
+                content: 1,
+            }),
+            ..BoxSearch::default()
+        };
+        search.invalidate();
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(!search.busy && search.sent.is_none());
+        assert_eq!(search.text, "*.txt");
+        assert_eq!(search.label.as_deref(), Some("Text files"));
+        assert!(
+            search
+                .edited
+                .is_some_and(|edited| edited.elapsed() >= DEBOUNCE)
+        );
+    }
 
     #[test]
     fn groups_thousands() {

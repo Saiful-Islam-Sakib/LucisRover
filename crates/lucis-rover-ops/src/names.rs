@@ -103,7 +103,8 @@ pub fn is_within(inner: &Path, outer: &Path) -> bool {
         || (inner.starts_with(&outer) && matches!(inner.get(outer.len()), Some(b'\\' | b'/')))
 }
 
-fn path_key(path: &Path) -> Vec<u8> {
+/// Case-insensitive lexical key retaining native units; not a resolved filesystem identity.
+pub fn path_key(path: &Path) -> Vec<u8> {
     let plain = lucis_rover_core::path::plain_path(path.to_path_buf());
     let path: PathBuf = plain.components().collect();
     let bytes = path.as_os_str().as_encoded_bytes();

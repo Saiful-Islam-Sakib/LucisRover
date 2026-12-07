@@ -9,6 +9,7 @@ pub(crate) mod foldersize;
 pub(crate) mod git;
 pub(crate) mod highlight;
 pub(crate) mod index_svc;
+pub(crate) mod operation_changes;
 pub(crate) mod plugins;
 pub(crate) mod preview;
 pub(crate) mod scan_receipts;
