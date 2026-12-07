@@ -1,7 +1,9 @@
 //! Eframe input/frame/exit pipeline with unchanged rendering order.
 
 use super::App;
-use crate::{services::listing_changes::PaneListing, settings::ViewMode, theme::Theme};
+use crate::{
+    services::listing_changes::PaneListing, settings::ViewMode, theme::Theme, ui::repaint::wake,
+};
 use eframe::egui::{self, Ui};
 use lucis_rover_core::{pane::LoadState, path::is_page};
 use std::time::Duration;
@@ -24,6 +26,15 @@ impl App {
             })
             .collect();
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
+        let errors = self.tree.begin_frame(
+            panes.iter().map(|(_, pane)| pane),
+            self.settings.show_hidden,
+            self.settings.show_protected,
+            &wake(&self.ctx),
+        );
+        if !errors.is_empty() {
+            self.notify(errors.join("\n"));
+        }
         let columns: Vec<_> = panes
             .into_iter()
             .filter_map(|(columns, pane)| columns.then_some(pane))

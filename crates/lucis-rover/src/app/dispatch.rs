@@ -30,6 +30,7 @@ impl App {
                     let mut changes = Changes::default();
                     changes.include(&dir);
                     self.column_cache.invalidate_related(&changes);
+                    self.tree.invalidate_related(&changes);
                 } else {
                     self.icons.clear();
                     if let Some(p) = self.location(s) {

@@ -1,4 +1,6 @@
 use super::{
+    listing_changes::{ListingRevisions, PaneListing},
+    operation_changes::Changes,
     tasks::{self, CancelToken, Task, TaskError},
     wake::Wake,
 };
@@ -13,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const MAX_ACTIVE: usize = 8;
+
 struct Listed {
     paths: Vec<PathBuf>,
     skipped: Option<FsError>,
@@ -25,20 +29,53 @@ struct Slot {
     paths: Option<Vec<PathBuf>>,
     task: Option<Task<ListResult>>,
     error: Option<String>,
+    stale: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct ChildCache {
     slots: HashMap<PathBuf, Slot>,
+    observed: ListingRevisions,
+    // Cancelled native I/O still consumes capacity until its thread actually exits.
+    retired: Vec<(PathBuf, Task<ListResult>)>,
 }
 
 impl ChildCache {
+    pub(crate) fn begin_frame<'a>(
+        &mut self,
+        panes: impl IntoIterator<Item = &'a PaneListing>,
+        show_hidden: bool,
+        show_protected: bool,
+        wake: &Wake,
+    ) -> Vec<String> {
+        let changes = self.observed.update(panes);
+        self.invalidate_related(&changes);
+        let available = MAX_ACTIVE.saturating_sub(self.active_requests());
+        let pending: Vec<_> = self
+            .slots
+            .iter()
+            .filter(|(_, slot)| slot.stale)
+            .take(available)
+            .map(|(path, _)| path.clone())
+            .collect();
+        let errors = pending
+            .into_iter()
+            .filter_map(|path| self.request(path, show_hidden, show_protected, wake).err())
+            .collect();
+        if self.active_requests() == 0 && self.slots.values().any(|slot| slot.stale) {
+            wake.request();
+        }
+        errors
+    }
+
     pub(crate) fn children(&self, path: &Path) -> Option<&[PathBuf]> {
         self.slots.get(path).and_then(|slot| slot.paths.as_deref())
     }
 
     pub(crate) fn loading(&self, path: &Path) -> bool {
-        self.slots.get(path).is_some_and(|slot| slot.task.is_some())
+        self.slots
+            .get(path)
+            .is_some_and(|slot| slot.stale || slot.task.is_some())
     }
 
     pub(crate) fn error(&self, path: &Path) -> Option<&str> {
@@ -46,7 +83,24 @@ impl ChildCache {
     }
 
     pub(crate) fn invalidate(&mut self) {
-        self.slots.clear();
+        for (path, mut slot) in self.slots.drain() {
+            if let Some(task) = slot.task.take() {
+                task.cancel();
+                self.retired.push((path, task));
+            }
+        }
+    }
+
+    pub(crate) fn invalidate_related(&mut self, changes: &Changes) {
+        for (path, slot) in &mut self.slots {
+            if changes.affects(path) {
+                if let Some(task) = slot.task.take() {
+                    task.cancel();
+                    self.retired.push((path.clone(), task));
+                }
+                slot.stale = true;
+            }
+        }
     }
 
     pub(crate) fn request(
@@ -56,6 +110,13 @@ impl ChildCache {
         show_protected: bool,
         wake: &Wake,
     ) -> Result<(), String> {
+        if self.active_requests() >= MAX_ACTIVE {
+            let slot = self.slots.entry(path).or_default();
+            if slot.task.is_none() {
+                slot.stale = true;
+            }
+            return Ok(());
+        }
         let directory = path.clone();
         self.request_using(&path, || {
             let cancel = CancelToken::default();
@@ -64,6 +125,15 @@ impl ChildCache {
                 subfolders(&directory, show_hidden, show_protected, &control)
             })
         })
+    }
+
+    fn active_requests(&self) -> usize {
+        self.retired.len()
+            + self
+                .slots
+                .values()
+                .filter(|slot| slot.task.is_some())
+                .count()
     }
 
     fn request_using(
@@ -75,6 +145,7 @@ impl ChildCache {
         if slot.task.is_some() {
             return Ok(());
         }
+        slot.stale = false;
         slot.error = None;
         match start() {
             Ok(task) => {
@@ -116,6 +187,18 @@ impl ChildCache {
                 notices.push(error.clone());
             }
         }
+        self.retired
+            .retain_mut(|(path, task)| match task.try_take() {
+                Some(Err(error)) => {
+                    notices.push(format!(
+                        "Retired navigation-tree request for {} failed: {error}",
+                        path.display()
+                    ));
+                    false
+                }
+                Some(Ok(_)) => false,
+                None => true,
+            });
         notices
     }
 }

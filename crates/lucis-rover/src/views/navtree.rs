@@ -10,7 +10,10 @@ use eframe::egui::{FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 use crate::{
     app::App,
-    services::tree_children::ChildCache,
+    services::{
+        listing_changes::PaneListing, operation_changes::Changes, tree_children::ChildCache,
+        wake::Wake,
+    },
     theme::{self, Theme, glyph},
     ui::repaint::wake,
 };
@@ -91,6 +94,21 @@ impl NavTree {
     /// Forgets cached subfolders, e.g. after the hidden-files setting changes.
     pub(crate) fn invalidate(&mut self) {
         self.children.invalidate();
+    }
+
+    pub(crate) fn invalidate_related(&mut self, changes: &Changes) {
+        self.children.invalidate_related(changes);
+    }
+
+    pub(crate) fn begin_frame<'a>(
+        &mut self,
+        panes: impl IntoIterator<Item = &'a PaneListing>,
+        show_hidden: bool,
+        show_protected: bool,
+        wake: &Wake,
+    ) -> Vec<String> {
+        self.children
+            .begin_frame(panes, show_hidden, show_protected, wake)
     }
 
     pub(crate) fn set_open(&mut self, key: &str, open: bool) {

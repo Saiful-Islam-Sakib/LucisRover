@@ -30,8 +30,8 @@ Archive-browser Open uses unique owned temporary trees and guarded handoff/clean
 and primary listings now have named owned tasks. Typed overlay registrations centralize global
 keyboard ownership and rendering order. Toolbar name/tag/content searches now own per-tab tasks
 and bounded result snapshots. Navigation-tree child requests now have a headless owned cache,
-actual-exit projection and explicit failure/retry states; feature-model composition and other
-workers remain.
+actual-exit projection, scoped F5/listing/operation refresh and explicit failure/retry states;
+feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -1006,6 +1006,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   exercised by those normal scenes. F5/operation-related tree invalidation is the next separate
   verification/fix; sidebar Places and other worker families, native identity, persistence and
   the remaining Phase 3-5/final gates are still incomplete.
+
+- Navigation-tree freshness is fixed separately after a native reproduction showed F5/the
+  watcher updating the main file list while its expanded navigation parent remained an empty
+  leaf. Shared listing revisions and explicit F5/operation scopes now retire related requests
+  and coalesce replacements once per frame. Previous rows, expansion and unrelated caches
+  survive; no transient ancestor-cache clearing clamps the scroll position.
+  At most eight actual-live tree tasks run, including cancelled native I/O awaiting exit.
+  Further refreshes/new requests wait; retired infrastructure failures are explicit.
+  Three added regressions cover actual-pane refresh, offscreen operation scopes, same-path
+  late output, same-frame coalescing, unrelated retention and actual-exit-bounded queuing.
+  All **21 selected cases** (nine tree, six columns, four operation scopes, two overlay),
+  formatting, strict app all-target Clippy, build and whitespace pass (2516).
+  The native live replay now shows `refresh-probe` in both views, with the original parent
+  expanded and `right.rs` still selected; both fixture hashes survive and the empty probe is
+  removed. The ordinary main scene has **zero raw changed pixels**, no masks (2517).
+  Evidence: `refactor-navtree-refresh/verification.json` and `live-refresh.ps1`.
+  The live scene exercises watcher/F5 together, not their independent timing; the actual-pane
+  headless case isolates listing-generation refresh. Native operation-dialog replay and Retry
+  clicking are not claimed here. Places, remaining workers and Phase 3-5/final gates remain.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
