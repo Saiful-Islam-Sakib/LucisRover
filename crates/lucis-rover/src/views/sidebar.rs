@@ -1,26 +1,21 @@
 //! The left sidebar: bookmarks, quick access, recent folders, drives and WSL distros.
 
-use std::{path::PathBuf, thread};
+use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Layout, Response, ScrollArea, Ui};
 use lucis_rover_core::{format::format_size, path::display_path};
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     commands::Cmd,
     navtree::{self, Expand},
     theme::{self, Theme, glyph},
-    win::{self, DriveInfo, DriveKind},
+    ui::{places::known_folder, repaint::wake},
+    win::DriveKind,
 };
 
 const RECENT_SHOWN: usize = 8;
 const FREQUENT_SHOWN: usize = 6;
-
-pub(crate) struct Places {
-    pub quick: Vec<(&'static str, char, PathBuf)>,
-    pub drives: Vec<DriveInfo>,
-    pub wsl: Vec<PathBuf>,
-}
 
 enum PlaceAction {
     Open(PathBuf),
@@ -39,6 +34,7 @@ enum PlaceAction {
     Forget(PathBuf),
     ClearFrequent,
     Rescan,
+    RetryPlaces,
     Settings,
     Run(Cmd),
     EditPlace(usize),
@@ -295,30 +291,17 @@ impl App {
         }
     }
 
-    pub(crate) fn load_places(&self) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let quick = [
-                ("Home", glyph::HOME, dirs::home_dir()),
-                ("Desktop", glyph::DESKTOP, dirs::desktop_dir()),
-                ("Documents", glyph::DOCUMENT, dirs::document_dir()),
-                ("Downloads", glyph::DOWNLOAD, dirs::download_dir()),
-                ("Pictures", glyph::PICTURE, dirs::picture_dir()),
-                ("Music", glyph::MUSIC, dirs::audio_dir()),
-                ("Videos", glyph::VIDEO, dirs::video_dir()),
-            ]
-            .into_iter()
-            .filter_map(|(l, g, p)| p.map(|p| (l, g, p)))
-            .collect();
-            let places = Places {
-                quick,
-                drives: win::drives(),
-                wsl: win::wsl_distros(),
-            };
-            if tx.send(Msg::Places(places)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+    pub(crate) fn load_places(&mut self) {
+        if let Err(error) = self.places.refresh(&wake(&self.ctx)) {
+            self.notify(error);
+        }
+    }
+
+    pub(crate) fn poll_places(&mut self) {
+        let errors = self.places.poll(&wake(&self.ctx));
+        if !errors.is_empty() {
+            self.notify(errors.join("\n"));
+        }
     }
 
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
@@ -377,7 +360,15 @@ impl App {
                 {
                     action = Some(PlaceAction::SearchFolder(a));
                 }
-                let Some(places) = &self.places else {
+                if let Some(error) = self.places.error()
+                    && crate::ui::places::error(ui, error)
+                {
+                    action = Some(PlaceAction::RetryPlaces);
+                }
+                let Some(places) = self.places.snapshot() else {
+                    if self.places.error().is_some() {
+                        return;
+                    }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
@@ -391,12 +382,13 @@ impl App {
                     return;
                 };
                 if self.settings.side_quick && theme::side_heading(ui, "QUICK ACCESS") {
-                    for (label, g, p) in &places.quick {
+                    for (kind, p) in &places.quick {
+                        let (label, g) = known_folder(*kind);
                         let key = navtree::key(SEC_QUICK, p);
                         let exp = self.tree.folder_state(&key, p);
                         place_item(
                             ui,
-                            Row::new(0, *g, label, is_cur(p)).expand(key, exp),
+                            Row::new(0, g, label, is_cur(p)).expand(key, exp),
                             p,
                             &mut action,
                             |ui, a| {
@@ -424,7 +416,7 @@ impl App {
                         .into_iter()
                         .filter(|p| {
                             !self.bookmarks.contains(Some(p))
-                                && !places.quick.iter().any(|(_, _, q)| q == p)
+                                && !places.quick.iter().any(|(_, q)| q == p)
                         })
                         .take(FREQUENT_SHOWN)
                         .map(PathBuf::from)
@@ -796,9 +788,10 @@ impl App {
             Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
             Some(PlaceAction::ClearFrequent) => self.visits.clear(),
             Some(PlaceAction::Rescan) => {
-                self.places = None;
+                self.places.clear();
                 self.load_places();
             }
+            Some(PlaceAction::RetryPlaces) => self.load_places(),
             Some(PlaceAction::Settings) => self.run(Cmd::OpenSettings),
             Some(PlaceAction::Run(c)) => self.run(c),
             Some(PlaceAction::EditPlace(i)) => self.open_place_dialog(Some(i)),

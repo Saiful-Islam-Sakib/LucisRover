@@ -14,8 +14,10 @@ use crate::{
     app::App,
     commands::Cmd,
     fonts,
+    services::places::KnownFolder,
     shellmenu::{Request, Target},
     theme::{self, Theme, glyph},
+    ui::places::known_folder,
     win::DriveKind,
 };
 
@@ -60,23 +62,23 @@ struct Section {
 impl App {
     /// Number of drives shown on the page (title row and status bar).
     pub(crate) fn this_pc_count(&self) -> usize {
-        self.places.as_ref().map_or(0, |p| p.drives.len())
+        self.places.snapshot().map_or(0, |p| p.drives.len())
     }
 
     fn this_pc_sections(&self, filter: &str) -> Vec<Section> {
-        let Some(places) = &self.places else {
+        let Some(places) = self.places.snapshot() else {
             return Vec::new();
         };
         let keep = |c: &Card| filter.is_empty() || c.title.to_lowercase().contains(filter);
         let folders: Vec<Card> = places
             .quick
             .iter()
-            .filter(|(label, ..)| *label != "Home")
-            .map(|(label, g, p)| Card {
+            .filter(|(kind, _)| *kind != KnownFolder::Home)
+            .map(|(kind, p)| Card {
                 path: p.clone(),
-                glyph: *g,
+                glyph: known_folder(*kind).1,
                 shell_icon: true,
-                title: (*label).to_owned(),
+                title: known_folder(*kind).0.to_owned(),
                 line: None,
                 used: None,
                 tip: lucis_rover_core::path::display_path(p),
@@ -171,11 +173,18 @@ impl App {
     }
 
     pub(crate) fn this_pc_page(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        if self.places.is_none() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.2);
-                ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-            });
+        if let Some(error) = self.places.error()
+            && crate::ui::places::error(ui, error)
+        {
+            self.load_places();
+        }
+        if self.places.snapshot().is_none() {
+            if self.places.error().is_none() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.2);
+                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
+                });
+            }
             return;
         }
         let filter = self.pane(s).filter().to_lowercase();

@@ -31,7 +31,8 @@ and primary listings now have named owned tasks. Typed overlay registrations cen
 keyboard ownership and rendering order. Toolbar name/tag/content searches now own per-tab tasks
 and bounded result snapshots. Navigation-tree child requests now have a headless owned cache,
 actual-exit projection, scoped F5/listing/operation refresh and explicit failure/retry states;
-feature-model composition and other workers remain.
+Quick Access/drive/WSL discovery now owns one coalescing task with retained snapshots and
+explicit Retry. Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -1025,6 +1026,27 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The live scene exercises watcher/F5 together, not their independent timing; the actual-pane
   headless case isolates listing-generation refresh. Native operation-dialog replay and Retry
   clicking are not claimed here. Places, remaining workers and Phase 3-5/final gates remain.
+
+- Sidebar Places discovery now owns a named renderer-independent task instead of a raw
+  thread/global message. New refreshes cancel obsolete work, coalesce and wait for actual exit
+  before starting another, bounding even noninterruptible discovery to one live request.
+  Spawn/panic/missing-result failures retain the previous snapshot and expose explicit notices
+  and persistent Retry in the sidebar/This PC. Normal refresh retains rows; explicit Rescan
+  preserves its prior clear-and-load behavior. Typed known-folder values share one UI adapter.
+  Three new lifecycle cases and **14 selected cases** (three Places, nine tree, two overlay),
+  formatting, strict app all-target Clippy, build and whitespace pass (2523).
+  Native primary pixels match exactly; Quick Access/This PC labels, ordering and layout remain.
+  This PC is **not** a raw-zero match: the first pair differs by 2,299 pixels only inside the
+  native C-drive image. An explicit F5 gets its real image and leaves 76 image-only pixels,
+  maximum RGB delta 8; all pixels outside that image match (2525-2528). No masks were applied.
+  The pre-change captures also show Windows' asynchronous E_PENDING/fallback versus ready
+  image states. The first early capture had a transient shell-image error toast and was not
+  accepted as the settled reference. Provider-ready image determinism remains R4 work.
+  Fixture digests are unchanged. Evidence: `refactor-places-tasks/verification.json`.
+  Native Retry clicking, actual WSL mounts and admin/hardware paths are not claimed.
+  Existing drive/registry/WSL discovery error policies are unchanged; their adapter review
+  and the observed blank WSL UNC-root caption are separately tracked. Other Phase 3-5/final
+  work remains incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -3,9 +3,9 @@
 use super::Msg;
 use crate::{
     palette::Palette,
+    services::places::Places,
     session,
     settings::{FolderView, Settings, ViewMode},
-    sidebar::Places,
     watch::FolderWatch,
 };
 use eframe::egui::{self, Rect};
@@ -81,7 +81,7 @@ pub struct App {
     /// Left pane's share of the width in dual-pane mode.
     pub(crate) split_ratio: f32,
     pub(crate) active: usize,
-    pub(crate) places: Option<Places>,
+    pub(crate) places: Places,
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::services::column_listings::ColumnCache,
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,

@@ -150,9 +150,13 @@ impl App {
             for r in &self.recent {
                 add("🕘", name(r), r);
             }
-            if let Some(pl) = &self.places {
-                for (label, _, path) in &pl.quick {
-                    add("", label.to_string(), path);
+            if let Some(pl) = self.places.snapshot() {
+                for (kind, path) in &pl.quick {
+                    add(
+                        "",
+                        crate::ui::places::known_folder(*kind).0.to_owned(),
+                        path,
+                    );
                 }
                 for d in &pl.drives {
                     add("💾", d.title(), &d.root);

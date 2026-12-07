@@ -1,11 +1,9 @@
 //! Typed worker replies and frame-time result routing.
 
 use super::App;
-use crate::sidebar::Places;
 use std::path::PathBuf;
 
 pub(crate) enum Msg {
-    Places(Places),
     Notice(String),
     Completion(String, crate::palette::Completion),
     Storage(Box<lucis_rover_storage::Snapshot>),
@@ -51,7 +49,6 @@ impl App {
     pub(super) fn drain_messages(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Places(p) => self.places = Some(p),
                 Msg::Notice(n) => self.notify(n),
                 Msg::PluginDone(d) => self.plugin_done(*d),
                 Msg::Shell(reply) => match reply {

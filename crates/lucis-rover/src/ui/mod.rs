@@ -6,6 +6,7 @@ pub(crate) mod highlight;
 pub(crate) mod icons;
 pub(crate) mod images;
 pub(crate) mod overlays;
+pub(crate) mod places;
 pub(crate) mod repaint;
 pub(crate) mod theme;
 pub(crate) mod widgets;

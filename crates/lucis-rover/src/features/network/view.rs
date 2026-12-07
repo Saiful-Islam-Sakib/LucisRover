@@ -366,7 +366,7 @@ impl App {
     }
 
     fn mapped_drives(&self) -> Vec<(char, PathBuf, String)> {
-        let Some(places) = &self.places else {
+        let Some(places) = self.places.snapshot() else {
             return Vec::new();
         };
         places

@@ -60,7 +60,7 @@ impl App {
             } else {
                 0
             },
-            places: None,
+            places: Default::default(),
             tree: crate::navtree::NavTree::new(),
             column_cache: Default::default(),
             backdrop: None,
