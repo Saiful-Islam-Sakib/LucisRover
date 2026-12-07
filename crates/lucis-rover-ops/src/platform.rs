@@ -179,7 +179,7 @@ pub fn copy_file_chunked(
 ) -> io::Result<u64> {
     let mut input = osfs::open(src)?;
     let meta = input.metadata()?;
-    let mut output = osfs::create(dst)?;
+    let mut output = osfs::create_new(dst)?;
     let mut buf = vec![0u8; CHUNK];
     let mut copied = 0u64;
     let result = (|| {
@@ -270,5 +270,34 @@ pub fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
         std::os::unix::fs::symlink(target, dst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    #[test]
+    fn portable_copy_does_not_truncate_an_existing_destination() {
+        let temp = TempDir::new("portable-copy-collision");
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        osfs::write(&source, b"incoming source").unwrap();
+        osfs::write(&destination, b"existing destination").unwrap();
+        let result = copy_file_chunked(&source, &destination, &mut |_| true);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(osfs::read(&source).unwrap(), b"incoming source");
+        assert_eq!(osfs::read(&destination).unwrap(), b"existing destination");
+    }
+
+    #[test]
+    fn portable_self_copy_keeps_the_native_source_contents() {
+        let temp = TempDir::new("portable-self-copy");
+        let source = temp.path().join("source.");
+        osfs::write(&source, b"selected source").unwrap();
+        let result = copy_file_chunked(&source, &osfs::os_path(&source), &mut |_| true);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(osfs::read(&source).unwrap(), b"selected source");
     }
 }

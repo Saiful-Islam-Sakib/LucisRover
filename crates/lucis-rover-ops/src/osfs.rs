@@ -90,6 +90,13 @@ pub fn create(p: &Path) -> io::Result<File> {
     File::create(os_path(p))
 }
 
+pub fn create_new(p: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(os_path(p))
+}
+
 pub fn read(p: &Path) -> io::Result<Vec<u8>> {
     fs::read(os_path(p))
 }

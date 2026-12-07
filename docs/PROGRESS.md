@@ -520,6 +520,17 @@ Phases 4-5 and the final system/regression gate are still pending.
   This closes only the native boundary child task. Destination verification/cleanup ownership,
   cross-volume partial copy effects and the remaining Phase 3-5 seams are still incomplete.
 
+- Portable copy creation is protected after two owned red cases reproduced truncation of an
+  existing destination and loss of the source during an extended/native self-copy.
+  The fallback uses a shared native-aware create-new helper, matching the Windows adapter's
+  no-replace contract; collisions fail before any truncation. Existing copy/metadata behavior
+  is otherwise unchanged in this item.
+  Both added regressions and all 114 selected operation/native/job cases pass (three ignored),
+  with formatting, strict selected-package all-target Clippy, app build and whitespace checks
+  (shell 2397). Red behavior is in shell 2396; shell 2395 was only a test-placement compile
+  failure and is not counted as behavioral evidence.
+  Copy verification/cleanup ownership and cross-volume partial effects remain separate work.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
