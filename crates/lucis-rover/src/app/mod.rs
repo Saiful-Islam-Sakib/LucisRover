@@ -1,0 +1,18 @@
+//! Application facade for window-owned state and responsibility-based coordination.
+
+mod bootstrap;
+mod dispatch;
+mod frame;
+mod keyboard;
+mod layout;
+mod lifecycle;
+mod messages;
+mod navigation;
+mod persistence;
+mod preferences;
+mod state;
+mod tabs;
+
+pub(crate) use messages::Msg;
+pub use state::App;
+pub(crate) use state::{NOTICE_TIME, Side, Tab};

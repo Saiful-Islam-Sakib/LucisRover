@@ -198,6 +198,21 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   checkbox states, item menus, column resizing and cancelled inline rename. Fixture paths and
   SHA-256 contents are unchanged. Evidence: `refactor-filelist-configs/verification.json` and
   `refactor-screenshots/filelist-split`. App coordination and the Phase 2 workspace gate remain.
+- R2.3 App split complete: construction, window-owned state, messages, preferences,
+  navigation, lazy tabs/watchers, dispatch, keyboard handling, lifecycle, persistence,
+  layouts and eframe hooks have responsibility-based modules behind the existing App facade.
+  Private fields remain restricted to the app boundary; external internal APIs are unchanged.
+  This is a cohesive file split, not completion of Phase 3's state composition, command table,
+  typed overlay ownership, worker lifecycle or corruption recovery.
+- Phase 2 gate complete: locked/offline workspace formatting, strict all-target Clippy and
+  all 252 runnable regressions pass; five opt-in app tests remain ignored. The built app
+  matches nineteen isolated native references with zero raw changed pixels, covering all
+  file views, selection/menus/resize/rename cancellation, dual panes, tab reopening/switching,
+  Go to folder, command palettes, classic/custom-dark/high-contrast and liquid layouts.
+  The first dark palette replay differed only at keyboard-focus borders; matching the
+  reference's Tab focus transfer restores exact pixels without masks or relaxed tolerances.
+  Evidence and hashes: `refactor-app-configs/verification.json`, `refactor-screenshots/app-split`.
+  Next: Phase 3, beginning with ordered checksum completion and shared task lifecycles.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
