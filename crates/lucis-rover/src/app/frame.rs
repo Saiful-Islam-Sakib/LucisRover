@@ -1,29 +1,34 @@
 //! Eframe input/frame/exit pipeline with unchanged rendering order.
 
 use super::App;
-use crate::{services::column_listings::PaneListing, settings::ViewMode, theme::Theme};
+use crate::{services::listing_changes::PaneListing, settings::ViewMode, theme::Theme};
 use eframe::egui::{self, Ui};
 use lucis_rover_core::{pane::LoadState, path::is_page};
 use std::time::Duration;
 
 impl App {
-    fn begin_column_frame(&mut self) {
+    fn begin_listing_caches(&mut self) {
         let panes: Vec<_> = self
             .visible_sides()
             .filter_map(|side| {
                 let tab = self.sides[side].tabs.active();
-                if tab.view != ViewMode::Columns {
-                    return None;
-                }
                 let path = tab.pane.current().filter(|path| !is_page(path))?;
-                Some(PaneListing {
-                    tab: tab.id,
-                    generation: tab.pane.listing_generation(),
-                    path: path.to_path_buf(),
-                })
+                Some((
+                    tab.view == ViewMode::Columns,
+                    PaneListing {
+                        tab: tab.id,
+                        generation: tab.pane.listing_generation(),
+                        path: path.to_path_buf(),
+                    },
+                ))
             })
             .collect();
-        self.column_cache.begin_frame(&panes);
+        self.icons.observe(panes.iter().map(|(_, pane)| pane));
+        let columns: Vec<_> = panes
+            .into_iter()
+            .filter_map(|(columns, pane)| columns.then_some(pane))
+            .collect();
+        self.column_cache.begin_frame(&columns);
     }
 }
 
@@ -89,7 +94,10 @@ impl eframe::App for App {
         self.update_title(&ctx);
 
         self.apply_settings(&ctx);
-        self.begin_column_frame();
+        self.begin_listing_caches();
+        for error in self.icons.poll(&ctx) {
+            self.notify(error);
+        }
         self.drop_hover = None;
         let t = Theme::get(&ctx);
         crate::theme::paint_wallpaper(&ctx, &t);
@@ -136,7 +144,9 @@ impl eframe::App for App {
         } else if self.ops.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        self.icons.flush(&self.tx, &ctx);
+        for error in self.icons.flush(&ctx) {
+            self.notify(error);
+        }
         self.save_session(false);
         if let Some(s) = &mut self.snapshot {
             s.tick(&ctx);

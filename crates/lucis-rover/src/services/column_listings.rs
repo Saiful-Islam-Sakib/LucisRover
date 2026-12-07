@@ -1,4 +1,5 @@
 use super::{
+    listing_changes::{ListingRevisions, PaneListing},
     operation_changes::Changes,
     tasks::{self, CancelToken, Task, TaskError},
     wake::Wake,
@@ -60,30 +61,15 @@ struct Slot {
     wanted: bool,
 }
 
-pub(crate) struct PaneListing {
-    pub(crate) tab: u64,
-    pub(crate) generation: u64,
-    pub(crate) path: PathBuf,
-}
-
 #[derive(Default)]
 pub(crate) struct ColumnCache {
     lists: HashMap<PathBuf, Slot>,
-    observed: HashMap<u64, (u64, PathBuf)>,
+    observed: ListingRevisions,
 }
 
 impl ColumnCache {
     pub(crate) fn begin_frame(&mut self, panes: &[PaneListing]) {
-        let mut changed = Changes::default();
-        let mut observed = HashMap::new();
-        for pane in panes {
-            let current = (pane.generation, pane.path.clone());
-            if self.observed.get(&pane.tab) != Some(&current) {
-                changed.include(&pane.path);
-            }
-            observed.insert(pane.tab, current);
-        }
-        self.observed = observed;
+        let changed = self.observed.update(panes);
         self.invalidate_related(&changed);
         for slot in self.lists.values_mut() {
             slot.wanted = false;

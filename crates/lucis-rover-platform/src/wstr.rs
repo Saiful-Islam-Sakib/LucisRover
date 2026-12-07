@@ -9,6 +9,17 @@ pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
 }
 
+pub fn wide_checked(value: impl AsRef<OsStr>) -> io::Result<Vec<u16>> {
+    let value = wide(value);
+    if value[..value.len() - 1].contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a native string contains a null character",
+        ));
+    }
+    Ok(value)
+}
+
 /// Retains the extended prefix needed for long paths and names Win32 would otherwise mangle.
 pub fn wide_path(path: &Path) -> Vec<u16> {
     wide(lucis_rover_core::path::os_path(path).as_os_str())

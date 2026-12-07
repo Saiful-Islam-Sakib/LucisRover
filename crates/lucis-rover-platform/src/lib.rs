@@ -2,7 +2,11 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
 #[cfg(windows)]
+pub mod com;
+#[cfg(windows)]
 pub mod error;
 pub mod fs;
+#[cfg(windows)]
+pub mod shell_images;
 #[cfg(windows)]
 pub mod wstr;

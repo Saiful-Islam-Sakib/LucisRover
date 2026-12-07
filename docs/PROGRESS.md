@@ -21,7 +21,9 @@ Operation callbacks and owned plan/execute/archive/new-folder tasks preserve con
 through cancellation, late failures and actual thread exit; close/restart waits for persisted
 history and saved transfer intents. Undo/Redo serialize with file mutations and retain original
 history snapshots through completion/eviction. Auxiliary Miller-column listings now have owned
-requests, shared visible-pane retention and refresh-safe generations. Compression/extraction jobs now keep
+requests, shared visible-pane retention and refresh-safe generations. Shell icons/thumbnails have
+bounded owned requests, native resource guards and refresh/eviction-safe texture identities.
+Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -797,6 +799,43 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   unchanged (`refactor-column-tasks/verification.json`, 2417-2418).
   Native links, archive-browser extraction, icon/thumbnail and other workers, legacy history,
   persistence recovery and remaining Phase 3-5/final gates are still pending.
+
+- R3 shell icon/thumbnail ownership complete: at most two named tasks retain their capacity
+  through actual thread exit, including cancelled native calls and final-wake failures. A
+  newest-first queue keeps at most 400 pending requests. There are no immortal COM workers,
+  shared queue mutexes or global `Msg::Icon` replies. Opaque retained tickets prevent stale
+  same-path results from entering replaced or evicted slots.
+  Shared listing revisions cover both visible panes, including watch refreshes. F5, operation
+  scopes and page refreshes invalidate/retry the relevant caches; unrelated and shared type
+  icons remain cached. Eviction bounds all completed outcomes (including unavailable/failed
+  images) to 1,500 entries and accounts at most 128 MiB of source RGBA; this is not a bound on
+  total process/GPU/native-provider memory. In-flight requests are cancelled, not resurrected,
+  when their cache generation is removed. Native calls are not forcibly interrupted.
+  The renderer-independent platform boundary owns COM initialization, HICON/HBITMAP/DC cleanup,
+  checked dimensions/allocation and native string validation. The shared UI adapter preserves
+  premultiplied versus unmultiplied alpha. Quick Look/property callers balance COM initialization
+  and propagate infrastructure failures; ordinary unsupported thumbnail handlers remain optional.
+  Spawn errors pause new requests until refresh; current and retired task panics remain explicit.
+  An owned red case proved the Windows shell can thumbnail a different, trimmed display alias
+  for trailing-dot/space parents; verbatim shell requests instead failed with error 87.
+  Normalization-sensitive names are therefore explicitly unsupported by the shell-image
+  adapter rather than silently displaying the wrong file. Built-in icons and native filesystem
+  operations remain available; this does not claim Windows shell handlers support every native
+  or long path. Ordinary/extended ordinary BMP requests retain identical pixels.
+  Nine new managed-cache and four native COM/image cases pass. Selected gate: **67 passed**
+  (17 platform, 50 app icon/column/preview/media/job/refresh/size), formatting, strict selected
+  all-target Clippy, app build and whitespace checks (2428/2434; earlier native red 2422-2424
+  and the newly verified unavailable-handler result 2426).
+  Native TIFF Quick Look/Windows properties match with zero changed pixels/no masks.
+  An actual live PNG overwrite changes the displayed gradient to red and matches reopening
+  the updated files with zero raw changed pixels (2435). Temporary PNG cleanup and original
+  fixture hashes are verified. Main/F5 scenes have exactly two one-unit RGB differences in
+  the native TXT icon fold; channel tolerance 1 passes, but these are **not raw-zero** claims.
+  The initial mismatched real-pointer hover was rejected and replayed explicitly.
+  Evidence: `refactor-icon-tasks/verification.json` and `matched-differences.json` (2436).
+  No real Bin/admin/unrelated-process termination was used. Full platform extraction, native
+  link effects, browser extraction, other workers, legacy history/persistence recovery and
+  remaining Phase 3-5/final system/regression gates are still pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

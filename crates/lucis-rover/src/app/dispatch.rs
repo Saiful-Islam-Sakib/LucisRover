@@ -30,10 +30,13 @@ impl App {
                     let mut changes = Changes::default();
                     changes.include(&dir);
                     self.column_cache.invalidate_related(&changes);
-                } else if let Some(p) = self.location(s) {
-                    self.refresh_page(&p);
                 } else {
-                    self.load_places();
+                    self.icons.clear();
+                    if let Some(p) = self.location(s) {
+                        self.refresh_page(&p);
+                    } else {
+                        self.load_places();
+                    }
                 }
                 self.pane_mut(s).refresh();
             }

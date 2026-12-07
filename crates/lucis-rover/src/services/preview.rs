@@ -58,9 +58,8 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
     } else if is_pdf && let Some((page, pages)) = crate::media::pdf_page(&path, 900) {
         pdf_pages = Some(pages);
         PreviewContent::Thumbnail(page)
-    } else if let Some(thumb) = crate::media::wants_shell_thumbnail(&path)
-        .then(|| crate::media::thumbnail(&path, 768))
-        .flatten()
+    } else if crate::media::wants_shell_thumbnail(&path)
+        && let Some(thumb) = crate::media::thumbnail(&path, 768)?
     {
         PreviewContent::Thumbnail(thumb)
     } else if let Some(kind) = metadata_only_kind(&path) {
@@ -74,7 +73,7 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
         text_preview(&path)?
     };
     let mut props = if !metadata.is_dir() && !is_link && crate::media::has_properties(&path) {
-        crate::media::properties(&path)
+        crate::media::properties(&path)?
     } else {
         Vec::new()
     };

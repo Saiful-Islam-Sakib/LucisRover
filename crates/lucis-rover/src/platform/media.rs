@@ -100,9 +100,16 @@ pub(crate) fn wants_shell_thumbnail(path: &Path) -> bool {
 }
 
 /// A shell thumbnail as RGBA, or `None` when Windows has no thumbnail handler for the type.
-pub(crate) fn thumbnail(path: &Path, size: u32) -> Option<image::RgbaImage> {
-    crate::icons::shell::init_thread();
-    let img = crate::icons::shell::thumbnail_only(path, size)?;
+pub(crate) fn thumbnail(path: &Path, size: u32) -> Result<Option<image::RgbaImage>, String> {
+    let shell = lucis_rover_platform::shell_images::ShellImages::new()
+        .map_err(|error| format!("Couldn't initialize shell thumbnails: {error}"))?;
+    let Some(img) = shell
+        .thumbnail_only(path, size)
+        .map_err(|error| format!("Couldn't load the shell thumbnail: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let img = crate::ui::images::color_image(img);
     let [w, h] = img.resolution();
     let px: Vec<u8> = img
         .pixels()
@@ -110,6 +117,8 @@ pub(crate) fn thumbnail(path: &Path, size: u32) -> Option<image::RgbaImage> {
         .flat_map(|c| c.to_srgba_unmultiplied())
         .collect();
     image::RgbaImage::from_raw(w as u32, h as u32, px)
+        .map(Some)
+        .ok_or_else(|| "The shell thumbnail has an incomplete pixel buffer.".into())
 }
 
 /// Renders page 1 of a PDF `width` pixels wide with Windows' built-in PDF engine
@@ -265,7 +274,7 @@ pub(crate) fn pdf_page(_: &Path, _: u32) -> Option<(image::RgbaImage, u32)> {
 }
 
 #[cfg(windows)]
-pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
+pub(crate) fn properties(path: &Path) -> Result<Vec<(&'static str, String)>, String> {
     use windows::{
         Win32::{
             Foundation::PROPERTYKEY,
@@ -312,8 +321,10 @@ pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
         ("Program name", DOC, 18),
     ];
 
-    crate::icons::shell::init_thread();
-    let wide = crate::platform::wstr::wide(path);
+    let _apartment = lucis_rover_platform::com::Apartment::sta()
+        .map_err(|error| format!("Couldn't initialize shell properties: {error}"))?;
+    let wide = lucis_rover_platform::wstr::wide_path_checked(path)
+        .map_err(|error| format!("Couldn't read shell properties: {error}"))?;
     let store: IPropertyStore = match unsafe {
         SHGetPropertyStoreFromParsingName(
             PCWSTR(wide.as_ptr()),
@@ -322,7 +333,7 @@ pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
         )
     } {
         Ok(s) => s,
-        Err(_) => return Vec::new(),
+        Err(_) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
     for &(label, fmtid, pid) in KEYS {
@@ -344,12 +355,12 @@ pub(crate) fn properties(path: &Path) -> Vec<(&'static str, String)> {
             out.push((label, s));
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(not(windows))]
-pub(crate) fn properties(_: &Path) -> Vec<(&'static str, String)> {
-    Vec::new()
+pub(crate) fn properties(_: &Path) -> Result<Vec<(&'static str, String)>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(all(test, windows))]
@@ -423,7 +434,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let wav = dir.join("tone.wav");
         std::fs::write(&wav, tiny_wav()).unwrap();
-        let props = properties(&wav);
+        let props = properties(&wav).unwrap();
         assert!(
             props
                 .iter()

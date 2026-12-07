@@ -2,7 +2,6 @@
 
 use super::App;
 use crate::sidebar::Places;
-use eframe::egui;
 use std::path::PathBuf;
 
 pub(crate) enum Msg {
@@ -37,7 +36,6 @@ pub(crate) enum Msg {
     ArchiveLoaded(u64, Result<std::sync::Arc<crate::archive::Catalog>, String>),
     FolderTip(PathBuf, String),
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
-    Icon(crate::icons::Key, Option<egui::ColorImage>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     TreeChildren(PathBuf, Vec<PathBuf>),
@@ -95,7 +93,6 @@ impl App {
                 Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
                 Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
-                Msg::Icon(key, image) => self.icons.loaded(&self.ctx, key, image),
                 Msg::Network(m) => self.network_msg(m),
                 Msg::Git(root, r, took) => self.git.finished(root, r, took),
             }
