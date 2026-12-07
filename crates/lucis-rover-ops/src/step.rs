@@ -1,5 +1,7 @@
+pub use lucis_rover_core::links::LinkKind;
 use lucis_rover_core::path_serde;
 use lucis_rover_platform::fs::FileIdentity;
+use lucis_rover_platform::fs::links::LinkSnapshot;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -85,27 +87,14 @@ pub enum Step {
     },
     /// Remove a symbolic link or junction (never its target). Refuses anything else.
     Unlink(#[serde(with = "path_serde")] PathBuf),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LinkKind {
-    /// Points to a path; works for files and folders, anywhere (needs Developer Mode or
-    /// administrator rights on Windows).
-    Symbolic,
-    /// A second name for the same file on the same drive.
-    Hard,
-    /// A folder that points to another folder on a local drive (Windows only).
-    Junction,
-}
-
-impl LinkKind {
-    pub fn noun(self) -> &'static str {
-        match self {
-            LinkKind::Symbolic => "symbolic link",
-            LinkKind::Hard => "hard link",
-            LinkKind::Junction => "junction",
-        }
-    }
+    /// Remove only the confirmed symbolic link or junction, never a later occupant.
+    UnlinkOwned(OwnedFile),
+    /// Recreate the captured link, including a dangling target and native/relative reparse data.
+    RestoreLink {
+        #[serde(with = "path_serde")]
+        link: PathBuf,
+        snapshot: LinkSnapshot,
+    },
 }
 
 impl Step {
@@ -115,7 +104,7 @@ impl Step {
             Self::MkDir(p) | Self::RemoveDirIfEmpty(p) | Self::Delete(p) | Self::Unlink(p) => {
                 visit(p);
             }
-            Self::MakeLink { link, .. } => visit(link),
+            Self::MakeLink { link, .. } | Self::RestoreLink { link, .. } => visit(link),
             Self::Copy { src, dst, .. } | Self::Move { src, dst, .. } | Self::Link { src, dst } => {
                 visit(src);
                 visit(dst);
@@ -129,7 +118,7 @@ impl Step {
                 visit(&dst.path);
             }
             Self::Trash(paths) => paths.iter().for_each(|p| visit(p)),
-            Self::RemoveDirOwnedIfEmpty(dir) => visit(&dir.path),
+            Self::RemoveDirOwnedIfEmpty(dir) | Self::UnlinkOwned(dir) => visit(&dir.path),
             Self::TrashOwned(files) => files.iter().for_each(|f| visit(&f.path)),
             Self::Restore(tickets) => tickets.iter().for_each(|t| visit(&t.original)),
         }
@@ -151,10 +140,10 @@ impl Step {
             Step::MkDir(p) | Step::RemoveDirIfEmpty(p) | Step::Delete(p) | Step::Unlink(p) => {
                 Some(p)
             }
-            Step::MakeLink { link, .. } => Some(link),
+            Step::MakeLink { link, .. } | Step::RestoreLink { link, .. } => Some(link),
             Step::Copy { src, .. } | Step::Move { src, .. } | Step::Link { src, .. } => Some(src),
             Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => Some(&src.path),
-            Step::RemoveDirOwnedIfEmpty(dir) => Some(&dir.path),
+            Step::RemoveDirOwnedIfEmpty(dir) | Step::UnlinkOwned(dir) => Some(&dir.path),
             Step::Trash(paths) => paths.first().map(|p| p.as_path()),
             Step::TrashOwned(files) => files.first().map(|f| f.path.as_path()),
             Step::Restore(tickets) => tickets.first().map(|t| t.original.as_path()),
@@ -237,6 +226,31 @@ mod tests {
         let legacy = r#"[{"Copy":{"src":"C:\\old","dst":"D:\\new","size":8}}]"#;
         let restored: Vec<Step> = serde_json::from_str(legacy).unwrap();
         assert_eq!(serde_json::to_string(&restored).unwrap(), legacy);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn link_snapshot_json_rejects_oversized_and_malformed_native_data() {
+        let temp = crate::testutil::TempDir::new("step-link-snapshot");
+        let link = temp.path().join("link");
+        let identity =
+            lucis_rover_platform::fs::links::create_junction(temp.path(), &link).unwrap();
+        let snapshot = lucis_rover_platform::fs::links::remove_link(&link, identity).unwrap();
+        let step = Step::RestoreLink { link, snapshot };
+        let valid = serde_json::to_value(&step).unwrap();
+        assert_eq!(serde_json::from_value::<Step>(valid.clone()).unwrap(), step);
+
+        let mut oversized = valid.clone();
+        oversized["RestoreLink"]["snapshot"]["data"] = serde_json::json!(vec![0u8; 16 * 1024 + 1]);
+        let error = serde_json::from_value::<Step>(oversized).unwrap_err();
+        assert!(error.to_string().contains("exceeds 16 KiB"));
+
+        let mut malformed = valid.clone();
+        malformed["RestoreLink"]["snapshot"]["data"][8] = serde_json::json!(1);
+        assert!(serde_json::from_value::<Step>(malformed).is_err());
+        let mut wrong_type = valid;
+        wrong_type["RestoreLink"]["snapshot"]["directory"] = serde_json::json!(false);
+        assert!(serde_json::from_value::<Step>(wrong_type).is_err());
     }
 
     #[test]

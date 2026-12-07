@@ -7,6 +7,7 @@ pub mod format;
 pub mod fuzzy;
 pub mod group;
 pub mod history;
+pub mod links;
 pub mod listing;
 pub mod pane;
 pub mod path;

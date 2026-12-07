@@ -6,6 +6,9 @@ pub mod copy;
 mod copy_windows;
 #[cfg(windows)]
 mod creation_windows;
+pub mod links;
+#[cfg(windows)]
+mod links_windows;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -15,6 +18,25 @@ mod windows;
 pub struct FileIdentity {
     pub volume: u64,
     pub file: [u8; 16],
+}
+
+#[derive(Debug)]
+pub struct CreationError {
+    pub error: io::Error,
+    /// Creation may have succeeded without a confirmed identity or successful exact cleanup.
+    pub uncertain: bool,
+}
+
+impl std::fmt::Display for CreationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, f)
+    }
+}
+
+impl std::error::Error for CreationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
 }
 
 /// Keeps a particular file object alive without trusting its current pathname.

@@ -45,37 +45,20 @@ pub struct CreatedEntry {
 
 impl CreatedEntry {
     pub fn create_directory(path: &Path) -> io::Result<Self> {
-        Self::create(path, true)
+        Self::create(path, true, false)
     }
 
     pub fn create_file(path: &Path) -> io::Result<Self> {
-        Self::create(path, false)
+        Self::create(path, false, false)
     }
 
-    fn create(path: &Path, directory: bool) -> io::Result<Self> {
-        let name = path.file_name().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the destination has no filename",
-            )
-        })?;
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let parent = open(
-            parent,
-            FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0,
-            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
-        )?;
-        let meta = parent.metadata()?;
-        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the destination parent must be an ordinary directory",
-            ));
-        }
-        create_child(&parent, name, directory)
+    pub(super) fn create_reparse(path: &Path, directory: bool) -> io::Result<Self> {
+        Self::create(path, directory, true)
+    }
+
+    fn create(path: &Path, directory: bool, reparse: bool) -> io::Result<Self> {
+        let (parent, name) = open_parent(path)?;
+        create_child(&parent, name, directory, reparse)
     }
 
     pub fn create_directory_child(&self, name: &OsStr) -> io::Result<Self> {
@@ -93,7 +76,7 @@ impl CreatedEntry {
                 "child creation requires a directory handle",
             ));
         }
-        create_child(&self.file, name, directory)
+        create_child(&self.file, name, directory, false)
     }
 
     pub fn identity(&self) -> io::Result<FileIdentity> {
@@ -110,7 +93,33 @@ impl CreatedEntry {
     }
 }
 
-fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<CreatedEntry> {
+pub(super) fn open_parent(path: &Path) -> io::Result<(File, &OsStr)> {
+    let name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination has no filename",
+        )
+    })?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let parent = open(
+        parent,
+        FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0,
+        FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
+    )?;
+    let meta = parent.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination parent must be an ordinary directory",
+        ));
+    }
+    Ok((parent, name))
+}
+
+pub(super) fn child_name(name: &OsStr) -> io::Result<Vec<u16>> {
     let mut name: Vec<_> = name.encode_wide().collect();
     if name.is_empty()
         || name == [b'.' as u16]
@@ -122,8 +131,7 @@ fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<Crea
             "a child name must be one nonempty native component without a stream or parent path",
         ));
     }
-    let bytes = name
-        .len()
+    name.len()
         .checked_mul(2)
         .and_then(|n| u16::try_from(n).ok())
         .ok_or_else(|| {
@@ -132,6 +140,19 @@ fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<Crea
                 "the native filename is too large",
             )
         })?;
+    // Keep room for a terminator in the caller's counted-name allocation.
+    name.push(0);
+    Ok(name)
+}
+
+fn create_child(
+    parent: &File,
+    name: &OsStr,
+    directory: bool,
+    reparse: bool,
+) -> io::Result<CreatedEntry> {
+    let mut name = child_name(name)?;
+    let bytes = ((name.len() - 1) * 2) as u16;
     let name = UNICODE_STRING {
         Length: bytes,
         MaximumLength: bytes,
@@ -144,7 +165,7 @@ fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<Crea
         Attributes: OBJECT_ATTRIBUTE_FLAGS(OBJ_CASE_INSENSITIVE.0 | OBJ_DONT_REPARSE.0),
         ..OBJECT_ATTRIBUTES::default()
     };
-    let access = if directory {
+    let access = if directory && !reparse {
         FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0 | SYNCHRONIZE.0
     } else {
         FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0
@@ -169,7 +190,11 @@ fn create_child(parent: &File, name: &OsStr, directory: bool) -> io::Result<Crea
             FILE_SHARE_MODE(
                 FILE_SHARE_READ.0
                     | FILE_SHARE_DELETE.0
-                    | if directory { FILE_SHARE_WRITE.0 } else { 0 },
+                    | if directory && !reparse {
+                        FILE_SHARE_WRITE.0
+                    } else {
+                        0
+                    },
             ),
             FILE_CREATE,
             NTCREATEFILE_CREATE_OPTIONS(options | FILE_SYNCHRONOUS_IO_NONALERT.0),

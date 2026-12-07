@@ -5,14 +5,18 @@ const MAX_ENTRIES: usize = 200;
 
 fn merged_inverse(report: &Report, previous: &mut Vec<Step>) -> Vec<Step> {
     let mut inverse = report.undo.clone();
-    inverse.extend(std::mem::take(previous).into_iter().filter_map(|step| {
-        if let Step::TrashOwned(mut files) = step {
-            files.retain(|file| !report.superseded_copies.contains(file));
-            (!files.is_empty()).then_some(Step::TrashOwned(files))
-        } else {
-            Some(step)
-        }
-    }));
+    inverse.extend(
+        std::mem::take(previous)
+            .into_iter()
+            .filter_map(|step| match step {
+                Step::TrashOwned(mut files) => {
+                    files.retain(|file| !report.superseded_copies.contains(file));
+                    (!files.is_empty()).then_some(Step::TrashOwned(files))
+                }
+                Step::UnlinkOwned(file) if report.superseded_copies.contains(&file) => None,
+                other => Some(other),
+            }),
+    );
     inverse
 }
 

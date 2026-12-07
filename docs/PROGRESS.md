@@ -16,7 +16,8 @@ duplicate/comparison/disk-usage scans and file-comparison loading/saves are comp
 workers and architectural seams remain. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
-Link mutation effects and other worker lifecycle work are still pending.
+Hard-link/junction creation and junction-copy history now retain producer identities and native
+reparse data. Symbolic-link ownership and other worker lifecycle work are still pending.
 Operation callbacks and owned plan/execute/archive/new-folder tasks preserve confirmed effects
 through cancellation, late failures and actual thread exit; close/restart waits for persisted
 history and saved transfer intents. Undo/Redo serialize with file mutations and retain original
@@ -836,6 +837,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   No real Bin/admin/unrelated-process termination was used. Full platform extraction, native
   link effects, browser extraction, other workers, legacy history/persistence recovery and
   remaining Phase 3-5/final system/regression gates are still pending.
+
+- R3 guarded hard-link/junction effects complete: owned red cases reproduced hard-link Undo
+  recycling a foreign replacement, a junction resolving to its lossy UTF-16 display alias and
+  junction copying incorrectly requiring symbolic-link privileges (2441). Native counted-name
+  hard-link creation captures the actual source identity without replacing existing names.
+  Junction production retains the original directory creator, verifies its reference against
+  that live identity and sets bounded native reparse data without lossy target conversion.
+  Target preparation also preserves trailing-dot/space names before absolute-path resolution.
+  Destination parents must be ordinary directories; unsupported/reparse parents fail explicitly.
+  Guarded removal refuses ordinary/replaced entries; validated snapshots preserve raw UTF-16,
+  relative flags and dangling targets through JSON Undo/Redo. Hard-link Undo uses guarded
+  recycling because its name might later be the last link to the data.
+  Junction copies preserve their actual link kind, not target contents. Cross-volume moves use
+  protected copy/source-removal continuation; retry after JSON restart neither copies again nor
+  retains a superseded copy-only inverse. Unsupported cross-volume link kinds fail explicitly
+  rather than silently reporting a copy as a successful move.
+  Directory reference reopening uses the retained object's current native volume name and
+  verifies its live identity before cleanup. Owned native-name/renamed-output tests preserve
+  foreign replacements and target bytes. No ownership is inferred from an arbitrary later path.
+  Twelve new cases plus strengthened round trips pass. Final selected gate: **215 passed /
+  three ignored** (35 Core, 106 Ops, 23 platform, 51 app/native/job/archive/refresh), formatting,
+  strict selected-package all-target Clippy, app build and whitespace checks (2450).
+  Cross-volume error 17 was injected on an owned single-volume fixture; no real spare disk,
+  Bin, admin/Developer Mode change or unrelated process termination was used.
+  Symbolic creation/copy still uses the legacy unowned boundary and is **not complete**;
+  privilege-unavailable symbolic tests do not establish an actual symbolic round trip.
+  Archive-browser extraction, other workers, legacy history, persistence recovery and the
+  remaining Phase 3-5/final workspace/system gates are still pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

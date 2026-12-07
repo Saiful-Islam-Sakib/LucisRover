@@ -3,8 +3,8 @@ use crate::{
     names::{UniqueStyle, same_path, unique_path},
     plan::{self, Kind, display_name},
     platform::{
-        CopyError, CopyReceipt, Platform, TrashError, TrashResult, copy_link, is_dir_link,
-        remove_all,
+        CopyError, CopyReceipt, CopyResult, Platform, TrashError, TrashResult, copy_link,
+        is_dir_link, remove_all,
     },
     step::{LinkKind, OwnedFile, Step},
     verify,
@@ -545,8 +545,16 @@ impl Executor<'_> {
                 let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
                 };
-                copy_link(src, &dst).map_err(fail("copy", src))?;
-                self.undo.push(Step::Trash(vec![dst.clone()]));
+                if self.platform.link_kind(src) == Some(LinkKind::Junction) {
+                    let receipt = self.copy_junction(src, &dst, trash)?;
+                    self.undo.push(Step::UnlinkOwned(OwnedFile {
+                        path: dst.clone(),
+                        identity: receipt.destination.identity(),
+                    }));
+                } else {
+                    copy_link(src, &dst).map_err(fail("copy", src))?;
+                    self.undo.push(Step::Trash(vec![dst.clone()]));
+                }
                 self.results.push(dst);
                 Ok(Outcome::Done)
             }
@@ -560,14 +568,33 @@ impl Executor<'_> {
                         io::ErrorKind::AlreadyExists,
                     )));
                 }
-                self.platform
-                    .create_link(*kind, target, link)
-                    .map_err(fail("create a link at", link))?;
-                // Undoing a hard link recycles that name; it may be the last one by then.
-                self.undo.push(match kind {
-                    LinkKind::Hard => Step::Trash(vec![link.clone()]),
-                    _ => Step::Unlink(link.clone()),
-                });
+                if *kind == LinkKind::Symbolic {
+                    self.platform
+                        .create_link(*kind, target, link)
+                        .map_err(fail("create a link at", link))?;
+                    self.undo.push(Step::Unlink(link.clone()));
+                } else {
+                    let identity = self
+                        .platform
+                        .create_link_owned(*kind, target, link)
+                        .map_err(|error| {
+                            if error.uncertain {
+                                self.undoable = false;
+                                self.control.cancel();
+                                self.report.uncertain_paths.push(link.clone());
+                            }
+                            fail("create a link at", link)(error.error)
+                        })?;
+                    let created = OwnedFile {
+                        path: link.clone(),
+                        identity,
+                    };
+                    self.undo.push(match kind {
+                        // This name may be the last hard link by the time Undo runs.
+                        LinkKind::Hard => Step::TrashOwned(vec![created]),
+                        _ => Step::UnlinkOwned(created),
+                    });
+                }
                 self.results.push(link.clone());
                 Ok(Outcome::Done)
             }
@@ -592,6 +619,36 @@ impl Executor<'_> {
                     link: link.clone(),
                     kind,
                 });
+                Ok(Outcome::Done)
+            }
+            Step::UnlinkOwned(link) => {
+                let snapshot = self
+                    .platform
+                    .unlink_owned(link)
+                    .map_err(fail("remove the confirmed link", &link.path))?;
+                self.undo.push(Step::RestoreLink {
+                    link: link.path.clone(),
+                    snapshot,
+                });
+                Ok(Outcome::Done)
+            }
+            Step::RestoreLink { link, snapshot } => {
+                let identity =
+                    self.platform
+                        .restore_link_owned(link, snapshot)
+                        .map_err(|error| {
+                            if error.uncertain {
+                                self.undoable = false;
+                                self.control.cancel();
+                                self.report.uncertain_paths.push(link.clone());
+                            }
+                            fail("restore the link at", link)(error.error)
+                        })?;
+                self.undo.push(Step::UnlinkOwned(OwnedFile {
+                    path: link.clone(),
+                    identity,
+                }));
+                self.results.push(link.clone());
                 Ok(Outcome::Done)
             }
             Step::Trash(paths) => {
@@ -713,7 +770,9 @@ impl Executor<'_> {
             Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => src.path.starts_with(dir),
             Step::Trash(paths) => paths.iter().any(|path| path.starts_with(dir)),
             Step::TrashOwned(files) => files.iter().any(|file| file.path.starts_with(dir)),
-            Step::RemoveDirOwnedIfEmpty(file) => file.path.starts_with(dir),
+            Step::RemoveDirOwnedIfEmpty(file) | Step::UnlinkOwned(file) => {
+                file.path.starts_with(dir)
+            }
             Step::RemoveDirIfEmpty(path) | Step::Delete(path) | Step::Unlink(path) => {
                 path.starts_with(dir)
             }
@@ -1012,7 +1071,13 @@ impl Executor<'_> {
         }
     }
 
-    fn discard_copy(&mut self, destination: &FileReference, dst: &Path, trash: &mut TrashState) {
+    fn discard_copy(
+        &mut self,
+        destination: &FileReference,
+        dst: &Path,
+        trash: &mut TrashState,
+        link: bool,
+    ) {
         if let Err(error) = destination.discard() {
             let error = self.step_error(Failure::Io {
                 action: "clean up the owned copy",
@@ -1022,10 +1087,15 @@ impl Executor<'_> {
             self.report.warnings.push(error);
             let retained = destination.matches_path(dst).is_ok_and(|matches| matches);
             if retained {
-                self.undo.push(Step::TrashOwned(vec![OwnedFile {
+                let file = OwnedFile {
                     path: dst.to_path_buf(),
                     identity: destination.identity(),
-                }]));
+                };
+                self.undo.push(if link {
+                    Step::UnlinkOwned(file)
+                } else {
+                    Step::TrashOwned(vec![file])
+                });
             }
             self.uncertain_copy(dst, trash, !retained);
         }
@@ -1055,30 +1125,12 @@ impl Executor<'_> {
     ) -> Result<CopyReceipt, Failure> {
         let platform = self.platform;
         let base = self.progress.bytes_done;
-        let receipt = match platform.copy_file_owned(src, dst, &mut |copied| {
+        let result = platform.copy_file_owned(src, dst, &mut |copied| {
             self.progress.bytes_done = base + copied;
             self.report_progress(false);
             self.control.checkpoint()
-        }) {
-            Ok(receipt) => {
-                trash.copy_created.insert(dst.to_path_buf());
-                receipt
-            }
-            Err(CopyError {
-                error,
-                destination,
-                uncertain,
-            }) => {
-                if let Some(destination) = destination {
-                    trash.copy_created.insert(dst.to_path_buf());
-                    self.discard_copy(&destination, dst, trash);
-                }
-                if uncertain {
-                    self.uncertain_copy(dst, trash, true);
-                }
-                return Err(fail("copy", src)(error));
-            }
-        };
+        });
+        let receipt = self.copy_result(src, dst, trash, result, false)?;
         self.report.bytes += receipt.bytes;
         let verification = (|| {
             let input = if verify {
@@ -1119,7 +1171,73 @@ impl Executor<'_> {
         })();
         self.progress.verifying = false;
         if let Err(error) = verification {
-            self.discard_copy(&receipt.destination, dst, trash);
+            self.discard_copy(&receipt.destination, dst, trash, false);
+            return Err(error);
+        }
+        Ok(receipt)
+    }
+
+    fn copy_result(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        trash: &mut TrashState,
+        result: CopyResult,
+        link: bool,
+    ) -> Result<CopyReceipt, Failure> {
+        match result {
+            Ok(receipt) => {
+                trash.copy_created.insert(dst.to_path_buf());
+                Ok(receipt)
+            }
+            Err(CopyError {
+                error,
+                destination,
+                uncertain,
+            }) => {
+                if let Some(destination) = destination {
+                    trash.copy_created.insert(dst.to_path_buf());
+                    self.discard_copy(&destination, dst, trash, link);
+                }
+                if uncertain {
+                    self.uncertain_copy(dst, trash, true);
+                }
+                Err(fail("copy", src)(error))
+            }
+        }
+    }
+
+    fn copy_junction(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        trash: &mut TrashState,
+    ) -> Result<CopyReceipt, Failure> {
+        let result = self.platform.copy_junction_owned(src, dst);
+        let receipt = self.copy_result(src, dst, trash, result, true)?;
+        let verification = (|| {
+            let destination = FileReference::open_snapshot(dst)
+                .map_err(fail("verify the copied junction", dst))?;
+            if destination.identity() != receipt.destination.identity() {
+                trash.copy_replaced.insert(dst.to_path_buf());
+                return Err(fail("verify the copied junction", dst)(io::Error::other(
+                    "the copied junction was replaced; the replacement was not removed",
+                )));
+            }
+            if !receipt
+                .source
+                .same_link_as(&destination)
+                .map_err(fail("verify the copied junction", dst))?
+            {
+                return Err(Failure::Verify(src.to_path_buf()));
+            }
+            if !self.control.checkpoint() {
+                return Err(Failure::Cancelled);
+            }
+            Ok(())
+        })();
+        if let Err(error) = verification {
+            self.discard_copy(&receipt.destination, dst, trash, true);
             return Err(error);
         }
         Ok(receipt)
@@ -1181,6 +1299,16 @@ impl Executor<'_> {
         let result = move_file(&destination);
         let result = match result {
             Err(error)
+                if error.raw_os_error() == Some(17)
+                    && src_meta.file_type().is_symlink()
+                    && self.platform.link_kind(src) != Some(LinkKind::Junction) =>
+            {
+                return Err(fail("move the link", src)(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this link kind cannot yet be moved safely across volumes; the original link was not removed",
+                )));
+            }
+            Err(error)
                 if error.kind() == io::ErrorKind::AlreadyExists
                     || error.raw_os_error() == Some(17) =>
             {
@@ -1205,35 +1333,39 @@ impl Executor<'_> {
                     self.run(steps, false);
                     return Ok(Outcome::Done);
                 }
-                if src_meta.file_type().is_symlink() {
-                    copy_link(src, &dst).map_err(fail("move", src))?;
-                    remove_all(src).map_err(fail("remove the original of", src))?;
+                let link = src_meta.file_type().is_symlink();
+                let receipt = if link {
+                    self.copy_junction(src, &dst, trash)?
                 } else {
-                    let receipt = self.copy(src, &dst, trash, false)?;
-                    if expected.is_some_and(|expected| receipt.source.identity() != expected) {
-                        self.discard_copy(&receipt.destination, &dst, trash);
-                        return Err(fail("move the confirmed file", src)(io::Error::other(
-                            "the source was replaced before copying; the replacement was not moved",
-                        )));
-                    }
-                    let source = OwnedFile {
-                        path: src.to_path_buf(),
-                        identity: receipt.source.identity(),
-                    };
-                    let destination = OwnedFile {
-                        path: dst.clone(),
-                        identity: receipt.destination.identity(),
-                    };
-                    trash.copy_inverse = Some(self.undo.len());
-                    self.undo.push(Step::TrashOwned(vec![destination.clone()]));
-                    trash.continuation = Some(Step::FinishMove {
-                        src: source.clone(),
-                        dst: destination.clone(),
-                        size,
-                    });
-                    self.results.push(dst);
-                    return self.finish_move(&source, &destination, size, trash);
+                    self.copy(src, &dst, trash, false)?
+                };
+                if expected.is_some_and(|expected| receipt.source.identity() != expected) {
+                    self.discard_copy(&receipt.destination, &dst, trash, link);
+                    return Err(fail("move the confirmed file", src)(io::Error::other(
+                        "the source was replaced before copying; the replacement was not moved",
+                    )));
                 }
+                let source = OwnedFile {
+                    path: src.to_path_buf(),
+                    identity: receipt.source.identity(),
+                };
+                let destination = OwnedFile {
+                    path: dst.clone(),
+                    identity: receipt.destination.identity(),
+                };
+                trash.copy_inverse = Some(self.undo.len());
+                self.undo.push(if link {
+                    Step::UnlinkOwned(destination.clone())
+                } else {
+                    Step::TrashOwned(vec![destination.clone()])
+                });
+                trash.continuation = Some(Step::FinishMove {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size,
+                });
+                self.results.push(dst);
+                return self.finish_move(&source, &destination, size, trash);
             }
             Err(e) => return Err(fail("move", src)(e)),
         }
@@ -1277,23 +1409,27 @@ impl Executor<'_> {
                 "the original or copied destination was replaced; neither replacement was removed",
             )));
         }
-        let mut input = source
-            .read_snapshot()
-            .map_err(fail("verify the original of", &src.path))?;
-        let mut output = destination
-            .read_snapshot()
-            .map_err(fail("verify the copy of", &src.path))?;
         self.progress.verifying = true;
         self.report_progress(true);
         let control = self.control;
-        let matched =
-            verify::same_open_files(&mut input, &mut output, &mut || control.checkpoint());
+        let matched = (|| {
+            if source.metadata()?.file_type().is_symlink()
+                || destination.metadata()?.file_type().is_symlink()
+            {
+                source.same_link_as(&destination)
+            } else {
+                let mut input = source.read_snapshot()?;
+                let mut output = destination.read_snapshot()?;
+                verify::same_open_files(&mut input, &mut output, &mut || control.checkpoint())
+            }
+        })();
         self.progress.verifying = false;
         if !matched.map_err(fail("verify the copy of", &src.path))? {
             return Err(Failure::Verify(src.path.clone()));
         }
-        drop(input);
-        drop(output);
+        if !self.control.checkpoint() {
+            return Err(Failure::Cancelled);
+        }
         source
             .remove_at(&src.path)
             .map_err(fail("remove the original of", &src.path))?;
@@ -1521,6 +1657,11 @@ mod tests {
         ) -> crate::platform::CopyResult {
             *self.copies.borrow_mut() += 1;
             crate::platform::copy_file_chunked_owned(src, dst, progress)
+        }
+
+        fn copy_junction_owned(&self, src: &Path, dst: &Path) -> crate::platform::CopyResult {
+            *self.copies.borrow_mut() += 1;
+            lucis_rover_platform::fs::links::copy_junction(src, dst)
         }
     }
 
@@ -2634,6 +2775,127 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn partial_cross_volume_junction_redo_keeps_its_snapshot_and_never_recopies() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let (temp, bin) = setup("exec-cross-junction-continuation");
+        let target = temp.path().join("src/sub");
+        let source = temp.path().join("src/junction");
+        let destination = temp.path().join("dst/junction");
+        lucis_rover_platform::fs::links::create_junction(&target, &source).unwrap();
+        let moved = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 0,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+        let mut journal = Journal::default();
+        let id = journal.record("Moved junction".into(), &moved).unwrap();
+        let pending = journal.prepare_undo(id).unwrap();
+        let undone = run(pending.steps().to_vec(), &bin, &mut Answers::default());
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        journal.finish(pending, &undone);
+
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .custom_flags(0x0200_0000 | 0x0020_0000)
+            .open(osfs::os_path(&source))
+            .unwrap();
+        let platform = CrossDevice::default();
+        let pending = journal.prepare_redo().unwrap();
+        let partial = run(pending.steps().to_vec(), &platform, &mut Answers::default());
+        assert_eq!(partial.errors.len(), 1);
+        assert!(matches!(
+            partial.remaining.as_slice(),
+            [Step::FinishMove { .. }]
+        ));
+        assert!(matches!(partial.undo.as_slice(), [Step::UnlinkOwned(_)]));
+        assert_eq!(osfs::read(&source.join("b.txt")).unwrap(), b"b");
+        assert_eq!(osfs::read(&destination.join("b.txt")).unwrap(), b"b");
+        journal.finish(pending, &partial);
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+
+        drop(held);
+        let pending = journal.prepare_redo().unwrap();
+        let complete = run(pending.steps().to_vec(), &platform, &mut Answers::default());
+        assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+        assert_eq!(*platform.copies.borrow(), 1);
+        journal.finish(pending, &complete);
+        assert!(!osfs::exists(&source));
+        assert_eq!(osfs::read(&destination.join("b.txt")).unwrap(), b"b");
+        assert!(matches!(
+            journal.next_undo().unwrap().undo.as_slice(),
+            [Step::MoveOwned { .. }]
+        ));
+
+        let pending = journal.prepare_undo(id).unwrap();
+        let undone = run(pending.steps().to_vec(), &bin, &mut Answers::default());
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        journal.finish(pending, &undone);
+        assert_eq!(osfs::read(&source.join("b.txt")).unwrap(), b"b");
+        assert!(!osfs::exists(&destination));
+        assert_eq!(osfs::read(&target.join("b.txt")).unwrap(), b"b");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unsupported_cross_volume_link_kinds_fail_before_conflict_questions() {
+        struct UnsupportedLink;
+        impl Platform for UnsupportedLink {
+            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(17))
+            }
+
+            fn link_kind(&self, _: &Path) -> Option<LinkKind> {
+                Some(LinkKind::Symbolic)
+            }
+        }
+        struct NoConflicts;
+        impl Observer for NoConflicts {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                panic!("an unsupported copy must not reach overwrite policy");
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                ErrorChoice::Skip
+            }
+        }
+        let (temp, _) = setup("exec-unsupported-link-copy");
+        let source = temp.path().join("src/junction");
+        let target = temp.path().join("src/sub");
+        let destination = temp.path().join("dst/junction");
+        lucis_rover_platform::fs::links::create_junction(&target, &source).unwrap();
+        osfs::write(&destination, b"existing destination").unwrap();
+        let report = execute(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 0,
+            }],
+            &UnsupportedLink,
+            Options::default(),
+            &Control::default(),
+            &mut NoConflicts,
+        );
+        assert_eq!(report.errors.len(), 1);
+        assert!(
+            report.errors[0]
+                .detail
+                .contains("cannot yet be moved safely")
+        );
+        assert!(report.undo.is_empty());
+        assert_eq!(osfs::read(&destination).unwrap(), b"existing destination");
+        assert_eq!(osfs::read(&source.join("b.txt")).unwrap(), b"b");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn partial_cross_volume_redo_survives_restart_and_replaces_its_copy_only_inverse() {
         let (temp, bin) = setup("exec-cross-redo-continuation");
         let source = temp.path().join("src/a.txt");
@@ -3446,6 +3708,31 @@ mod tests {
     }
 
     #[test]
+    fn hard_link_undo_preserves_a_replaced_name() {
+        let (temp, platform) = setup("exec-hardlink-replacement");
+        let target = temp.path().join("src/a.txt");
+        let link = temp.path().join("dst/link.txt");
+        let report = run(
+            vec![Step::MakeLink {
+                target: target.clone(),
+                link: link.clone(),
+                kind: LinkKind::Hard,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        osfs::rename(&link, &temp.path().join("retained-link.txt")).unwrap();
+        osfs::write(&link, b"foreign replacement").unwrap();
+
+        let undone = run(report.undo, &platform, &mut Answers::default());
+        assert_eq!(osfs::read(&link).unwrap(), b"foreign replacement");
+        assert_eq!(osfs::read(&target).unwrap(), b"new a");
+        assert_eq!(undone.errors.len(), 1);
+        assert!(undone.undo.is_empty());
+    }
+
+    #[test]
     fn hard_links_are_made_and_undone_by_recycling() {
         let (t, platform) = setup("exec-hardlink");
         let link = t.path().join("dst/a link.txt");
@@ -3460,7 +3747,13 @@ mod tests {
         );
         assert!(report.errors.is_empty());
         assert_eq!(fs::read_to_string(&link).unwrap(), "new a");
-        assert_eq!(report.undo, vec![Step::Trash(vec![link.clone()])]);
+        assert_eq!(
+            report.undo,
+            vec![Step::TrashOwned(vec![OwnedFile {
+                path: link.clone(),
+                identity: FileReference::open(&link).unwrap().identity(),
+            }])]
+        );
         // An existing name is never overwritten.
         let again = run(
             vec![Step::MakeLink {
@@ -3473,6 +3766,18 @@ mod tests {
         );
         assert_eq!(again.errors.len(), 1);
         assert_eq!(fs::read_to_string(&link).unwrap(), "new a");
+        let undone = run(report.undo, &platform, &mut Answers::default());
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert!(!osfs::exists(&link));
+        assert_eq!(fs::read(t.path().join("src/a.txt")).unwrap(), b"new a");
+        let redone = run(undone.undo, &platform, &mut Answers::default());
+        assert!(redone.errors.is_empty(), "{:?}", redone.errors);
+        assert_eq!(
+            FileReference::open(&link).unwrap().identity(),
+            FileReference::open(&t.path().join("src/a.txt"))
+                .unwrap()
+                .identity()
+        );
     }
 
     #[test]

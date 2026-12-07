@@ -1,24 +1,30 @@
 use super::{FileIdentity, FileReference};
 use crate::{error::io_error, wstr::wide_path_checked};
 use std::{
+    ffi::OsString,
     fs::File,
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle},
+    os::windows::{
+        ffi::OsStringExt,
+        fs::MetadataExt,
+        io::{AsRawHandle, FromRawHandle},
+    },
     path::Path,
 };
 use windows::{
     Win32::{
         Foundation::{GENERIC_READ, HANDLE},
         Storage::FileSystem::{
-            CreateFileW, DELETE, FILE_DISPOSITION_FLAG_DELETE,
+            CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_DISPOSITION_FLAG_DELETE,
             FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
             FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO,
             FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_DELETE,
             FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
             FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, FileRenameInfo,
-            FileStandardInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
-            OPEN_EXISTING, ReOpenFile, SetFileInformationByHandle,
+            FileStandardInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+            MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile, SetFileInformationByHandle,
+            VOLUME_NAME_GUID,
         },
     },
     core::PCWSTR,
@@ -32,11 +38,59 @@ fn handle(file: &File) -> HANDLE {
 }
 
 fn reopen(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
+    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+        return reopen_directory(file, access, share);
+    }
     // SAFETY: the borrowed original remains open, and success gives an independently owned handle.
-    let opened = unsafe { ReOpenFile(handle(file), access, share, FILE_FLAG_BACKUP_SEMANTICS) }
-        .map_err(io_error)?;
+    let opened = unsafe {
+        ReOpenFile(
+            handle(file),
+            access,
+            share,
+            FILE_FLAGS_AND_ATTRIBUTES(
+                FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0,
+            ),
+        )
+    }
+    .map_err(io_error)?;
     // SAFETY: this successful handle has exactly one owner and is closed by File.
     Ok(unsafe { File::from_raw_handle(opened.0) })
+}
+
+fn reopen_directory(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
+    let expected = identity(file)?;
+    let mut name = vec![0u16; 512];
+    for _ in 0..4 {
+        // SAFETY: the retained object and writable native-name buffer remain live.
+        let length = unsafe { GetFinalPathNameByHandleW(handle(file), &mut name, VOLUME_NAME_GUID) }
+            as usize;
+        if length == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if length >= name.len() {
+            if length >= 32768 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the native directory name exceeds the Windows path limit",
+                ));
+            }
+            name.resize((name.len() * 2).max(length + 1).min(32768), 0);
+            continue;
+        }
+        // Directory handles cannot use ReOpenFile here. The original keeps its ID live
+        // while a new no-follow handle verifies the retained object's current native name.
+        let name = OsString::from_wide(&name[..length]);
+        let opened = open(Path::new(&name), access, share)?;
+        if identity(&opened)? != expected {
+            return Err(io::Error::other(
+                "the directory's current name identifies a different object; it was not modified",
+            ));
+        }
+        return Ok(opened);
+    }
+    Err(io::Error::other(
+        "the directory's native name kept changing while reopening it",
+    ))
 }
 
 pub(super) fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
@@ -188,6 +242,11 @@ impl FileReference {
             DELETE.0 | FILE_READ_ATTRIBUTES.0,
             FILE_SHARE_READ,
         )?;
+        if identity(&file)? != self.identity {
+            return Err(io::Error::other(
+                "the reopened object differs from the confirmed file; it was not removed",
+            ));
+        }
         mark_removed(&file)
     }
 

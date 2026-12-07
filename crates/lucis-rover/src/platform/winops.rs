@@ -19,9 +19,8 @@ use windows::{
     Win32::{
         Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, POINT},
         Storage::FileSystem::{
-            FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetDiskFreeSpaceExW,
-            GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-            WIN32_FIND_DATAW,
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW,
+            GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
         },
         System::{
             DataExchange::{
@@ -175,107 +174,12 @@ impl Platform for WinPlatform {
 
     fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
         match kind {
-            LinkKind::Junction => create_junction(target, link),
+            LinkKind::Junction => lucis_rover_platform::fs::links::create_junction(target, link)
+                .map(|_| ())
+                .map_err(|error| error.error),
             _ => lucis_rover_ops::platform::make_link(kind, target, link),
         }
     }
-
-    fn link_kind(&self, path: &Path) -> Option<LinkKind> {
-        let mut data = WIN32_FIND_DATAW::default();
-        let p = wide_path(path);
-        let h = unsafe { FindFirstFileW(PCWSTR(p.as_ptr()), &mut data) }.ok()?;
-        unsafe {
-            let _ = FindClose(h);
-        }
-        if data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
-            return None;
-        }
-        match data.dwReserved0 {
-            IO_REPARSE_TAG_MOUNT_POINT => Some(LinkKind::Junction),
-            IO_REPARSE_TAG_SYMLINK => Some(LinkKind::Symbolic),
-            _ => None,
-        }
-    }
-}
-
-const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
-const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
-
-/// Makes `link` a new folder that redirects to the folder `target` (a mount-point reparse
-/// point, like `mklink /J`). Works without special rights, but only for local drives.
-fn create_junction(target: &Path, link: &Path) -> io::Result<()> {
-    use windows::Win32::{
-        Foundation::{CloseHandle, GENERIC_WRITE},
-        Storage::FileSystem::{
-            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_NONE,
-            OPEN_EXISTING,
-        },
-        System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_REPARSE_POINT},
-    };
-    let target = osfs::plain(std::path::absolute(target)?);
-    let t = target.to_string_lossy().into_owned();
-    if t.starts_with(r"\\") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "a junction can only point to a folder on a local drive (use a symbolic link)",
-        ));
-    }
-    if !osfs::metadata(&target).is_ok_and(|m| m.is_dir()) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a junction must point to an existing folder",
-        ));
-    }
-    let subst: Vec<u16> = format!(r"\??\{t}").encode_utf16().collect();
-    let print: Vec<u16> = t.encode_utf16().collect();
-    let path_bytes = (subst.len() + print.len() + 2) * 2;
-    let mut buf: Vec<u8> = Vec::with_capacity(16 + path_bytes);
-    buf.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
-    buf.extend(((8 + path_bytes) as u16).to_le_bytes());
-    buf.extend(0u16.to_le_bytes());
-    buf.extend(0u16.to_le_bytes());
-    buf.extend(((subst.len() * 2) as u16).to_le_bytes());
-    buf.extend(((subst.len() * 2 + 2) as u16).to_le_bytes());
-    buf.extend(((print.len() * 2) as u16).to_le_bytes());
-    for c in subst.iter().chain(&[0]).chain(&print).chain(&[0]) {
-        buf.extend(c.to_le_bytes());
-    }
-    osfs::create_dir(link)?;
-    let result = (|| {
-        let p = wide_path(link);
-        let h = unsafe {
-            CreateFileW(
-                PCWSTR(p.as_ptr()),
-                GENERIC_WRITE.0,
-                FILE_SHARE_NONE,
-                None,
-                OPEN_EXISTING,
-                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
-                None,
-            )
-        }
-        .map_err(io_error)?;
-        let r = unsafe {
-            DeviceIoControl(
-                h,
-                FSCTL_SET_REPARSE_POINT,
-                Some(buf.as_ptr().cast()),
-                buf.len() as u32,
-                None,
-                0,
-                None,
-                None,
-            )
-        };
-        unsafe {
-            let _ = CloseHandle(h);
-        }
-        r.map_err(io_error)
-    })();
-    if result.is_err() {
-        let _ = osfs::remove_dir(link);
-    }
-    result
 }
 
 /// A program the Restart Manager says has a file open.
@@ -1458,6 +1362,120 @@ mod tests {
     }
 
     #[test]
+    fn junction_target_preserves_native_utf16_instead_of_its_display_alias() {
+        for (name, alias_name) in [
+            (OsString::from_wide(&[0xd800]), OsString::from("\u{fffd}")),
+            (OsString::from("native. "), OsString::from("native")),
+        ] {
+            let temp = crate::archive::tests::Temp::new("junction-native-target");
+            let native = temp.0.join(name);
+            let alias = temp.0.join(alias_name);
+            for (path, bytes) in [
+                (&native, b"native".as_slice()),
+                (&alias, b"alias".as_slice()),
+            ] {
+                osfs::create_dir(path).unwrap();
+                osfs::write(&path.join("inside.txt"), bytes).unwrap();
+            }
+            let link = temp
+                .0
+                .join(OsString::from_wide(&[0xd801, b'.'.into(), b' '.into()]));
+            let run = |steps| {
+                exec::execute(
+                    steps,
+                    &WinPlatform,
+                    Options::default(),
+                    &exec::Control::default(),
+                    &mut Audit::default(),
+                )
+            };
+            let made = run(vec![Step::MakeLink {
+                target: native.clone(),
+                link: link.clone(),
+                kind: LinkKind::Junction,
+            }]);
+            assert!(made.errors.is_empty(), "{:?}", made.errors);
+            assert_eq!(osfs::read(&link.join("inside.txt")).unwrap(), b"native");
+            let undone =
+                run(serde_json::from_slice(&serde_json::to_vec(&made.undo).unwrap()).unwrap());
+            assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+            assert!(!osfs::exists(&link));
+            let restored =
+                run(serde_json::from_slice(&serde_json::to_vec(&undone.undo).unwrap()).unwrap());
+            assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+            assert_eq!(osfs::read(&link.join("inside.txt")).unwrap(), b"native");
+            assert_eq!(osfs::read(&alias.join("inside.txt")).unwrap(), b"alias");
+        }
+    }
+
+    #[test]
+    fn junction_copy_and_cross_volume_move_preserve_the_link_not_its_contents() {
+        use lucis_rover_ops::plan::{Kind, plan};
+
+        struct CrossVolume;
+        impl Platform for CrossVolume {
+            fn volume_id(&self, _: &Path) -> Option<String> {
+                None
+            }
+
+            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(17))
+            }
+
+            fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
+                WinPlatform.create_link(kind, target, link)
+            }
+
+            fn link_kind(&self, path: &Path) -> Option<LinkKind> {
+                WinPlatform.link_kind(path)
+            }
+        }
+
+        for kind in [Kind::Copy, Kind::Move] {
+            let temp = crate::archive::tests::Temp::new("junction-transfer");
+            let target = temp.0.join("target");
+            let source = temp.0.join("source");
+            let destination = temp.0.join("destination");
+            osfs::create_dir(&target).unwrap();
+            osfs::create_dir(&destination).unwrap();
+            osfs::write(&target.join("inside.txt"), b"target bytes").unwrap();
+            WinPlatform
+                .create_link(LinkKind::Junction, &target, &source)
+                .unwrap();
+            let control = exec::Control::default();
+            let planned = plan(
+                kind,
+                std::slice::from_ref(&source),
+                &destination,
+                &CrossVolume,
+                &control,
+            );
+            assert!(planned.problems.is_empty());
+            let report = exec::execute(
+                planned.steps,
+                &CrossVolume,
+                Options::default(),
+                &control,
+                &mut Audit::default(),
+            );
+            assert!(report.errors.is_empty(), "{kind:?}: {:?}", report.errors);
+            let copied = destination.join("source");
+            assert_eq!(WinPlatform.link_kind(&copied), Some(LinkKind::Junction));
+            assert_eq!(
+                osfs::read(&copied.join("inside.txt")).unwrap(),
+                b"target bytes"
+            );
+            assert_eq!(osfs::exists(&source), kind == Kind::Copy);
+            assert_eq!(
+                osfs::read(&target.join("inside.txt")).unwrap(),
+                b"target bytes"
+            );
+            assert!(report.undoable);
+            assert!(!report.undo.is_empty());
+        }
+    }
+
+    #[test]
     fn junctions_are_made_undone_and_redone() {
         use lucis_rover_ops::{
             exec::{
@@ -1504,8 +1522,13 @@ mod tests {
         let undone = run(made.undo);
         assert!(fs::symlink_metadata(&link).is_err());
         assert!(target.join("inside.txt").exists());
-        assert_eq!(undone.undo, make);
-        run(undone.undo);
+        assert!(matches!(
+            undone.undo.as_slice(),
+            [Step::RestoreLink { link: restored, snapshot }]
+                if restored == &link && snapshot.kind() == LinkKind::Junction
+        ));
+        let persisted = serde_json::to_vec(&undone.undo).unwrap();
+        run(serde_json::from_slice(&persisted).unwrap());
         assert_eq!(
             fs::read_to_string(link.join("inside.txt")).unwrap(),
             "inside"

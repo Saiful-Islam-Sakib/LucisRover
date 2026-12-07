@@ -232,9 +232,16 @@ impl Planner<'_> {
                 self.plan.conflicts.push((src.to_path_buf(), dst.clone()));
             }
             self.plan.files += 1;
-            self.plan.steps.push(Step::Link {
-                src: src.to_path_buf(),
-                dst,
+            self.plan.steps.push(match self.kind {
+                Kind::Copy => Step::Link {
+                    src: src.to_path_buf(),
+                    dst,
+                },
+                Kind::Move => Step::Move {
+                    src: src.to_path_buf(),
+                    dst,
+                    size: 0,
+                },
             });
             return;
         }

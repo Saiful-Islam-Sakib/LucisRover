@@ -1,6 +1,7 @@
 use crate::osfs;
 use crate::step::{LinkKind, OwnedFile, Ticket};
 use lucis_rover_core::tasks::CancelToken;
+pub use lucis_rover_platform::fs::CreationError;
 pub use lucis_rover_platform::fs::copy::{CopyError, CopyReceipt, CopyResult};
 use lucis_rover_platform::fs::{FileIdentity, FileReference};
 use std::{
@@ -52,25 +53,6 @@ impl std::error::Error for TrashError {
 }
 
 pub type TrashResult = Result<Vec<TrashReceipt>, TrashError>;
-
-#[derive(Debug)]
-pub struct CreationError {
-    pub error: io::Error,
-    /// Creation may have succeeded but its object identity and cleanup were not confirmed.
-    pub uncertain: bool,
-}
-
-impl std::fmt::Display for CreationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.error, f)
-    }
-}
-
-impl std::error::Error for CreationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
-    }
-}
 
 #[derive(Debug, Default)]
 pub struct RestoreReceipt {
@@ -217,12 +199,58 @@ pub trait Platform {
         make_link(kind, target, link)
     }
 
+    /// Returns the created object's identity without adopting a later pathname occupant.
+    fn create_link_owned(
+        &self,
+        kind: LinkKind,
+        target: &Path,
+        link: &Path,
+    ) -> Result<FileIdentity, CreationError> {
+        match kind {
+            LinkKind::Hard => lucis_rover_platform::fs::links::create_hard_link(target, link),
+            LinkKind::Junction => lucis_rover_platform::fs::links::create_junction(target, link),
+            LinkKind::Symbolic => Err(CreationError {
+                error: io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "producer-owned symbolic link creation isn't supported by this adapter",
+                ),
+                uncertain: false,
+            }),
+        }
+    }
+
+    fn copy_junction_owned(&self, source: &Path, destination: &Path) -> CopyResult {
+        lucis_rover_platform::fs::links::copy_junction(source, destination)
+    }
+
+    fn unlink_owned(
+        &self,
+        link: &OwnedFile,
+    ) -> io::Result<lucis_rover_platform::fs::links::LinkSnapshot> {
+        lucis_rover_platform::fs::links::remove_link(&link.path, link.identity)
+    }
+
+    fn restore_link_owned(
+        &self,
+        link: &Path,
+        snapshot: &lucis_rover_platform::fs::links::LinkSnapshot,
+    ) -> Result<FileIdentity, CreationError> {
+        lucis_rover_platform::fs::links::restore_link(link, snapshot)
+    }
+
     /// Whether `path` is a symbolic link or junction (hard links look like ordinary files).
     fn link_kind(&self, path: &Path) -> Option<LinkKind> {
-        osfs::symlink_metadata(path)
-            .ok()
-            .filter(|m| m.file_type().is_symlink())
-            .map(|_| LinkKind::Symbolic)
+        #[cfg(windows)]
+        {
+            lucis_rover_platform::fs::links::link_kind(path).ok()
+        }
+        #[cfg(not(windows))]
+        {
+            osfs::symlink_metadata(path)
+                .ok()
+                .filter(|m| m.file_type().is_symlink())
+                .map(|_| LinkKind::Symbolic)
+        }
     }
 }
 
