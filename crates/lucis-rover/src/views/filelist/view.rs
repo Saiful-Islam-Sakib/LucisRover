@@ -1,0 +1,261 @@
+//! Frame snapshots, column geometry and virtual viewport orchestration.
+
+use super::{
+    context::{Background, ListEnv, RowGeometry},
+    geometry::*,
+    layout::{Layout, Row},
+    menus::Outcome,
+};
+use crate::{app::App, settings::ViewMode, theme::Theme};
+use egui::{Pos2, Rect, ScrollArea, Ui, UiBuilder, Vec2};
+
+impl App {
+    pub(super) fn list_ui(
+        &mut self,
+        ui: &mut Ui,
+        s: usize,
+        view: ViewMode,
+        scroll_to: Option<usize>,
+        t: &Theme,
+    ) -> Outcome {
+        let mut out = Outcome::default();
+        let full = ui.available_rect_before_wrap();
+        let details = view == ViewMode::Details;
+        let columns = view == ViewMode::Columns;
+        // Small icons and column view share the one-line row layout.
+        let one_line = columns || view == ViewMode::SmallIcons;
+        let pad = if columns { 6.0 } else { PAD_X };
+        let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
+        let settings = &self.settings;
+        let icons = &self.icons;
+        let plugin_cache = &self.plugins.columns;
+        let plugin_wake = crate::ui::repaint::wake(&self.ctx);
+        let tags = &self.tags;
+        let diff_pick = self.diff_pick.as_deref();
+        let basket_n = self.basket.len();
+        let folder_sizes = &self.folder_sizes;
+
+        let dragging = self
+            .drag
+            .as_ref()
+            .map(|d| d.paths.as_slice())
+            .or(self.external_drag.as_deref());
+        let side = &mut self.sides[s];
+        let tab_id = side.tabs.active().id;
+        let pane = &side.tabs.active().pane;
+        let rename = &mut side.rename;
+        let content_terms = side.tabs.active().search.content_terms.clone();
+        let content_terms = if pane.is_results() {
+            content_terms
+        } else {
+            Vec::new()
+        };
+
+        // Columns (Details only): name takes the remainder.
+        let mut cols = settings.columns;
+        let show_type = area.width() >= HIDE_TYPE_BELOW;
+        let results = pane.is_results();
+        let base = pane
+            .current()
+            .filter(|_| !crate::tags::is_tag_query(&side.tabs.active().search.text))
+            .map(std::path::Path::to_path_buf);
+        let base = base.as_deref();
+        let git = if settings.git_status {
+            base.and_then(|b| self.git.view(b))
+        } else {
+            None
+        };
+        let cmp = self.compare.as_ref().and_then(|c| c.view(s, base));
+        let show_date = area.width() >= HIDE_DATE_BELOW;
+        let meta_w = |c: &[f32; 3]| {
+            (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
+        };
+        // Plugin columns sit between Type and Size; they're dropped first when space is short.
+        let mut plugin_cols = if details && show_type {
+            crate::plugins_ui::columns_for(
+                &settings.plugin_columns_hidden,
+                &mut (0..pane.len()).map(|i| pane.entry(i)),
+            )
+        } else {
+            Vec::new()
+        };
+        while !plugin_cols.is_empty()
+            && area.width()
+                - 2.0 * ROW_PAD
+                - meta_w(&cols)
+                - plugin_cols.iter().map(|c| c.width).sum::<f32>()
+                < MIN_NAME + 60.0
+        {
+            plugin_cols.pop();
+        }
+        let plugin_w: f32 = plugin_cols.iter().map(|c| c.width).sum();
+        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols) - plugin_w).max(MIN_NAME);
+
+        let mut body = area;
+        if details {
+            let header = Rect::from_min_size(area.min, Vec2::new(area.width(), HEADER_H));
+            body.min.y = header.bottom();
+            let available = if details {
+                crate::plugins_ui::all_columns(&settings.plugin_columns_hidden)
+            } else {
+                Vec::new()
+            };
+            Self::header_ui(
+                ui,
+                header,
+                name_w,
+                &mut cols,
+                (show_date, show_type),
+                (&plugin_cols, &available),
+                pane,
+                &mut out,
+                t,
+            );
+            if cols != settings.columns {
+                out.columns = Some(cols);
+            }
+        }
+
+        let (mut tile_w, tile_h, icon) = tile_of(view, t);
+        if columns {
+            tile_w = body.width();
+        }
+        let per_row = if details {
+            1
+        } else {
+            ((body.width() / tile_w).floor() as usize).max(1)
+        };
+        side.grid_cols = if details || columns { 0 } else { per_row };
+        let header_h = if details { t.row } else { 36.0 };
+        let layout = Layout::new(pane.len(), pane.groups(), per_row, tile_h, header_h);
+        let total = layout.total();
+
+        // Background: empty-space clicks clear the selection; right-click shows the folder menu.
+        super::menus::background_ui(
+            ui,
+            body,
+            Background {
+                s,
+                tab_id,
+                pane,
+                view,
+                basket_n,
+            },
+            &mut out,
+        );
+
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .max_rect(Rect::from_x_y_ranges(
+                    full.left()..=full.right(),
+                    body.y_range(),
+                ))
+                .accessibility_role(egui::accesskit::Role::List)
+                .accessibility_label("Files"),
+        );
+        let mut scroll = ScrollArea::vertical()
+            .id_salt(("list", tab_id))
+            .auto_shrink(false);
+        if let Some(pos) = scroll_to
+            && let Some((y0, y1)) = layout.span_of(pos)
+        {
+            let (offset, view_h) = side.scroll;
+            let header_room = if pane.groups().is_empty() {
+                0.0
+            } else {
+                header_h
+            };
+            if y0 - header_room < offset {
+                scroll = scroll.vertical_scroll_offset((y0 - header_room).max(0.0));
+            } else if y1 > offset + view_h {
+                scroll = scroll.vertical_scroll_offset(y1 - view_h);
+            }
+        }
+
+        let any_selected = pane.selection_summary().0 > 0;
+        let cursor = pane.cursor_pos();
+        let mut env = ListEnv {
+            s,
+            tab_id,
+            pane,
+            rename,
+            t,
+            settings,
+            icons,
+            plugin_cols: &plugin_cols,
+            plugin_cache,
+            plugin_wake: &plugin_wake,
+            tags,
+            diff_pick,
+            folder_sizes,
+            dragging,
+            git,
+            cmp,
+            content_terms: &content_terms,
+            snippets: &mut self.snippets,
+            tips: &self.tips,
+            any_selected,
+            cursor,
+            results,
+            base,
+            geometry: RowGeometry {
+                details,
+                columns,
+                one_line,
+                name_w,
+                cols,
+                show_date,
+                show_type,
+                icon,
+            },
+        };
+        let output = scroll.show_viewport(&mut child, |ui, viewport| {
+            ui.set_min_size(Vec2::new(full.width(), total));
+            let origin = Pos2::new(area.left(), ui.max_rect().top());
+            for (y, h, row) in layout.visible(viewport.top(), viewport.bottom(), header_h) {
+                match row {
+                    Row::Header(g) => {
+                        let rect = Rect::from_min_size(
+                            origin + Vec2::new(0.0, y),
+                            Vec2::new(area.width(), h),
+                        );
+
+                        super::rows::group_header(ui, g, rect, &env, &mut out);
+                    }
+                    Row::Items(start, n) => {
+                        for k in 0..n {
+                            let pos = start + k;
+                            let rect = if details {
+                                Rect::from_min_size(
+                                    origin + Vec2::new(0.0, y),
+                                    Vec2::new(area.width(), h),
+                                )
+                            } else {
+                                Rect::from_min_size(
+                                    origin + Vec2::new(k as f32 * tile_w, y),
+                                    Vec2::new(tile_w, h),
+                                )
+                                .shrink(2.0)
+                            };
+
+                            super::rows::row_ui(ui, pos, rect, h, &mut env, &mut out);
+                        }
+                    }
+                }
+            }
+        });
+        if dragging.is_some()
+            && let Some(dir) = side
+                .tabs
+                .active()
+                .pane
+                .current()
+                .filter(|p| !lucis_rover_core::path::is_page(p))
+        {
+            crate::dragdrop::target(ui, body, dir, &mut out.drop);
+        }
+        side.scroll = (output.state.clamped_offset().y, output.inner_rect.height());
+        side.cursor_rect = out.cursor_rect;
+        out
+    }
+}

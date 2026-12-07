@@ -189,6 +189,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   The built app visibly renders/selects the sole grouped file in an isolated target fixture.
   Evidence: `refactor-screenshots/grouped-row-fixed.png`; fixture:
   `target/refactor-single-group-9bc05773` (owned test data, not user files).
+- R2.3 file-list split complete: viewport/layout coordination, accessible row composition,
+  Details/grid painting, hints, interaction, headers, menus and outcome routing have separate
+  modules. Frame-scoped resources keep selection/cursor summaries and plugin wake callbacks
+  outside per-row rendering; reusable exports remain available through the list facade.
+  Formatting, strict app Clippy, both layout regressions and the app build pass.
+  All ten isolated native scenes match with zero raw changed pixels: five view modes, grouped
+  checkbox states, item menus, column resizing and cancelled inline rename. Fixture paths and
+  SHA-256 contents are unchanged. Evidence: `refactor-filelist-configs/verification.json` and
+  `refactor-screenshots/filelist-split`. App coordination and the Phase 2 workspace gate remain.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
