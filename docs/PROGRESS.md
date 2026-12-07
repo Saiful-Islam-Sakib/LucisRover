@@ -18,7 +18,8 @@ partial operation history are complete. Regular-file copies now have producer-ow
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
 Link mutation effects and remaining operation/worker lifecycle work are still pending.
 Operation callback failures now preserve confirmed effects and remaining work; worker
-ownership and actual-exit/shutdown routing are next.
+ownership and actual-exit/shutdown routing are next. Compression/extraction jobs now keep
+creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -644,6 +645,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   35 app/native/job/size/archive). Formatting, strict selected-package all-target Clippy,
   app build and whitespace checks pass. No real Bin/admin action was used.
   Archive creation/cleanup/history and owned mutation-worker routing remain next.
+
+- Archive-job ownership/history is complete after four owned regressions reproduced lost
+  terminal reports, cancellation deleting foreign replacements/children, and whole-tree Undo
+  recycling later foreign contents. Compression retains its actual output creator; extraction
+  creates children relative to its retained directory handles. Cleanup runs children-first
+  against those objects, not recursive mutable paths. Failed cleanup is explicit and retains
+  guarded inverses when identity/path can still be confirmed; otherwise replay is blocked and
+  affected paths are rescan-only. A replaced root is never adopted for subsequent writes.
+- Archive progress and codec panics are contained while output owners remain available.
+  Final notification failure preserves completed bytes and Undo. Completed extraction history
+  separately guards files and empty-only directories, including JSON Undo/Redo handoff.
+  Catalog and extraction use independent readers of the same stable input object.
+  Archive destination naming preserves native units; all six writable formats round-trip
+  through non-Unicode/special parent and destination names. Unrepresentable entry/source names
+  are rejected explicitly instead of silently substituting display aliases; timestamp failures
+  are warnings rather than ignored errors.
+- Eight new cases and the strengthened existing round trip pass. The final selected gate has
+  **155 passed / three ignored** (92 Ops, 13 platform, 50 app/native/job/size/archive), with
+  formatting, strict selected-package all-target Clippy, app build and whitespace checks.
+  A mid-file root-rename injection is blocked by the new write lease; replacement-root cases
+  therefore also exercise the real pre-child creation boundary, without relaxing that lease.
+  No real Bin/admin action was used. Archive-browser single-file temporary extraction remains
+  a separately tracked ownership gap; this is not a claim that all archive workers or the
+  remaining Phase 3-5/final-system seams are complete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

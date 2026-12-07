@@ -14,6 +14,8 @@ use std::{
 
 use chrono::{Local, TimeZone};
 
+pub(crate) mod output;
+
 /// Most entries the archive browser loads.
 pub(crate) const BROWSE_LIMIT: usize = 200_000;
 const MAX_ARCHIVE_ITEMS: usize = 10_000;
@@ -56,32 +58,29 @@ impl Format {
 }
 
 pub(crate) fn format(path: &Path) -> Option<Format> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    let ends = |suffix: &str| name.len() > suffix.len() && name.ends_with(suffix);
-    Some(if ends(".zip") {
-        Format::Zip
-    } else if ends(".7z") {
-        Format::SevenZ
-    } else if ends(".tar") {
-        Format::Tar(Codec::Plain)
-    } else if ends(".tar.gz") || ends(".tgz") {
-        Format::Tar(Codec::Gzip)
-    } else if ends(".tar.xz") || ends(".txz") {
-        Format::Tar(Codec::Xz)
-    } else if ends(".tar.bz2") || ends(".tbz2") || ends(".tbz") {
-        Format::Tar(Codec::Bzip2)
-    } else if ends(".tar.zst") || ends(".tzst") {
-        Format::Tar(Codec::Zstd)
-    } else if ends(".gz") {
-        Format::Single(Codec::Gzip)
-    } else if ends(".xz") {
-        Format::Single(Codec::Xz)
-    } else if ends(".bz2") {
-        Format::Single(Codec::Bzip2)
-    } else if ends(".zst") {
-        Format::Single(Codec::Zstd)
-    } else {
-        return None;
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let tar = path.file_stem().is_some_and(|stem| {
+        Path::new(stem)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("tar"))
+    });
+    Some(match extension.as_str() {
+        "zip" => Format::Zip,
+        "7z" => Format::SevenZ,
+        "tar" => Format::Tar(Codec::Plain),
+        "tgz" => Format::Tar(Codec::Gzip),
+        "txz" => Format::Tar(Codec::Xz),
+        "tbz2" | "tbz" => Format::Tar(Codec::Bzip2),
+        "tzst" => Format::Tar(Codec::Zstd),
+        "gz" if tar => Format::Tar(Codec::Gzip),
+        "xz" if tar => Format::Tar(Codec::Xz),
+        "bz2" if tar => Format::Tar(Codec::Bzip2),
+        "zst" if tar => Format::Tar(Codec::Zstd),
+        "gz" => Format::Single(Codec::Gzip),
+        "xz" => Format::Single(Codec::Xz),
+        "bz2" => Format::Single(Codec::Bzip2),
+        "zst" => Format::Single(Codec::Zstd),
+        _ => return None,
     })
 }
 
@@ -210,17 +209,29 @@ fn unix_time(secs: u64) -> Option<SystemTime> {
 }
 
 /// The name of the one file inside `notes.txt.gz`: the archive name minus its last extension.
-fn single_name(path: &Path) -> String {
+fn single_name(path: &Path) -> Result<String, String> {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .and_then(|s| safe_archive_name(&s))
-        .unwrap_or_else(|| "file".to_owned())
+        .and_then(|name| name.to_str())
+        .and_then(safe_archive_name)
+        .ok_or_else(|| {
+            "The single-file archive's native filename cannot be represented safely; rename it first."
+                .to_owned()
+        })
 }
 
 /// Reads every entry of `path` (headers for ZIP and 7z; the whole stream for tar). Stops after
 /// `limit` entries, or as soon as `keep_going` returns false.
 pub(crate) fn catalog(
     path: &Path,
+    limit: usize,
+    keep_going: &dyn Fn() -> bool,
+) -> Result<Catalog, String> {
+    catalog_file(path, open(path)?, limit, keep_going)
+}
+
+pub(crate) fn catalog_file(
+    path: &Path,
+    file: File,
     limit: usize,
     keep_going: &dyn Fn() -> bool,
 ) -> Result<Catalog, String> {
@@ -237,7 +248,7 @@ pub(crate) fn catalog(
     };
     match format {
         Format::Zip => {
-            let mut zip = zip::ZipArchive::new(open(path)?)
+            let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| format!("Couldn't read ZIP archive {}: {e}", path.display()))?;
             for i in 0..zip.len() {
                 let f = zip.by_index_raw(i).map_err(zip_error)?;
@@ -258,7 +269,7 @@ pub(crate) fn catalog(
         }
         Format::SevenZ => {
             let reader = sevenz_rust2::ArchiveReader::new(
-                BufReader::new(open(path)?),
+                BufReader::new(file),
                 sevenz_rust2::Password::empty(),
             )
             .map_err(|e| format!("Couldn't read 7z archive: {}", sevenz_error(e)))?;
@@ -284,7 +295,7 @@ pub(crate) fn catalog(
             }
         }
         Format::Tar(codec) => {
-            let mut tar = tar::Archive::new(decoder(codec, open(path)?));
+            let mut tar = tar::Archive::new(decoder(codec, file));
             let entries = tar
                 .entries()
                 .map_err(|e| format!("Couldn't read tar archive: {e}"))?;
@@ -302,10 +313,10 @@ pub(crate) fn catalog(
             }
         }
         Format::Single(_) => cat.entries.push(RawEntry {
-            name: single_name(path),
+            name: single_name(path)?,
             is_dir: false,
             size: None,
-            modified: osfs::metadata(path).and_then(|m| m.modified()).ok(),
+            modified: file.metadata().and_then(|m| m.modified()).ok(),
         }),
     }
     Ok(cat)
@@ -341,10 +352,18 @@ fn tar_entry<R: Read>(entry: &tar::Entry<R>) -> TarKind {
 
 /// Streams every entry of `path` through `each`, in archive order.
 pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(), String> {
+    walk_file(path, open(path)?, each)
+}
+
+pub(crate) fn walk_file(
+    path: &Path,
+    file: File,
+    each: &mut dyn FnMut(Visit) -> Next,
+) -> Result<(), String> {
     let format = format(path).ok_or_else(|| "This isn't a supported archive.".to_owned())?;
     match format {
         Format::Zip => {
-            let mut zip = zip::ZipArchive::new(open(path)?)
+            let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| format!("Couldn't read ZIP archive: {e}"))?;
             for i in 0..zip.len() {
                 let name = zip
@@ -383,7 +402,7 @@ pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(
         }
         Format::SevenZ => {
             let mut reader = sevenz_rust2::ArchiveReader::new(
-                BufReader::new(open(path)?),
+                BufReader::new(file),
                 sevenz_rust2::Password::empty(),
             )
             .map_err(|e| format!("Couldn't read 7z archive: {}", sevenz_error(e)))?;
@@ -420,7 +439,7 @@ pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(
                 .map_err(sevenz_error)?;
         }
         Format::Tar(codec) => {
-            let mut tar = tar::Archive::new(decoder(codec, open(path)?));
+            let mut tar = tar::Archive::new(decoder(codec, file));
             let entries = tar.entries().map_err(|e| e.to_string())?;
             for entry in entries {
                 let mut entry = entry.map_err(|e| e.to_string())?;
@@ -437,12 +456,12 @@ pub(crate) fn walk(path: &Path, each: &mut dyn FnMut(Visit) -> Next) -> Result<(
         }
         Format::Single(codec) => {
             let entry = RawEntry {
-                name: single_name(path),
+                name: single_name(path)?,
                 is_dir: false,
                 size: None,
-                modified: osfs::metadata(path).and_then(|m| m.modified()).ok(),
+                modified: file.metadata().and_then(|m| m.modified()).ok(),
             };
-            each(Visit::File(entry, &mut decoder(codec, open(path)?)));
+            each(Visit::File(entry, &mut decoder(codec, file)));
         }
     }
     Ok(())

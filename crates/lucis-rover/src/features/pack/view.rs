@@ -18,6 +18,12 @@ impl App {
             self.notify("Select the files or folders to compress.");
             return;
         };
+        let Ok(name) = name.into_string() else {
+            self.notify(
+                "The selected native filename cannot be represented in an archive. Rename it first.",
+            );
+            return;
+        };
         self.pack = Some(PackDialog {
             sources,
             dir,

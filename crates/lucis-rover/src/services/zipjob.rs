@@ -1,24 +1,29 @@
 //! Compress to ZIP, 7z or tar (plain, gzip, xz, bzip2) and Extract all (ZIP, 7z, tar.*), run as
 //! background jobs. Both report progress, honor pause/cancel, remove partial output when
-//! cancelled, and undo by recycling what they created.
+//! cancelled, and undo only their confirmed entries, preserving later foreign children.
 
 use std::{
-    fs::{self, File},
+    ffi::{OsStr, OsString},
+    fs::File,
     io::{self, BufWriter, Read, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
 use chrono::{Datelike, Local, Timelike};
-use lucis_rover_core::error::{FsError, FsErrorKind};
+use lucis_rover_core::{error::FsErrorKind, tasks::panic_message};
 use lucis_rover_ops::{
     exec::{Control, Progress, Report, StepError},
     names::{UniqueStyle, unique_path},
-    platform::{is_dir_link, remove_all},
-    step::Step,
+    osfs,
+    platform::is_dir_link,
 };
+use lucis_rover_platform::fs::FileReference;
 use serde::{Deserialize, Serialize};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+use crate::archive::output::{Outputs, diagnostic};
 
 const CHUNK: usize = 256 * 1024;
 const TICK: Duration = Duration::from_millis(80);
@@ -32,26 +37,27 @@ const STORED: &[&str] = &[
 
 /// Where "Compress to ZIP" puts the archive: next to the first item, named after it.
 pub(crate) fn zip_destination(sources: &[PathBuf]) -> Option<PathBuf> {
-    let (dir, stem) = pack_name(sources)?;
-    Some(free_path(&dir, &format!("{stem}.zip"), false))
+    let (dir, mut stem) = pack_name(sources)?;
+    stem.push(".zip");
+    Some(free_path(&dir, &stem, false))
 }
 
 /// The folder an archive of `sources` goes in and the name it gets (without extension).
-pub(crate) fn pack_name(sources: &[PathBuf]) -> Option<(PathBuf, String)> {
+pub(crate) fn pack_name(sources: &[PathBuf]) -> Option<(PathBuf, OsString)> {
     let first = sources.first()?;
     let dir = first.parent()?;
-    let stem = if first.is_dir() {
-        first.file_name()?.to_string_lossy().into_owned()
+    let stem = if osfs::symlink_metadata(first).is_ok_and(|meta| meta.is_dir()) {
+        first.file_name()?.to_owned()
     } else {
-        first.file_stem()?.to_string_lossy().into_owned()
+        first.file_stem()?.to_owned()
     };
     Some((dir.to_path_buf(), stem))
 }
 
 /// `dir\name`, or "name (2)" etc. when that's taken.
-fn free_path(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
+fn free_path(dir: &Path, name: &OsStr, is_dir: bool) -> PathBuf {
     let plain = dir.join(name);
-    if fs::symlink_metadata(&plain).is_err() {
+    if osfs::symlink_metadata(&plain).is_err() {
         plain
     } else {
         unique_path(dir, name, is_dir, UniqueStyle::Numbered)
@@ -72,26 +78,39 @@ struct Run<'a> {
     report: Report,
     last: Instant,
     send: &'a mut dyn FnMut(&Progress),
+    observer_failed: bool,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn new(control: &'a Control, send: &'a mut dyn FnMut(&Progress)) -> Self {
+        Self {
+            control,
+            progress: Progress::default(),
+            report: Report::default(),
+            last: Instant::now(),
+            send,
+            observer_failed: false,
+        }
+    }
+
     fn tick(&mut self, force: bool) {
-        if force || self.last.elapsed() >= TICK {
+        if !self.observer_failed && (force || self.last.elapsed() >= TICK) {
             self.last = Instant::now();
-            (self.send)(&self.progress);
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| (self.send)(&self.progress))) {
+                self.observer_failed = true;
+                self.control.cancel();
+                self.report.cancelled = true;
+                self.fail_text(
+                    "report archive progress for",
+                    &self.progress.current.clone(),
+                    format!("Archive progress failed: {}", panic_message(payload)),
+                );
+            }
         }
     }
 
     fn fail(&mut self, action: &'static str, path: &Path, err: &io::Error) {
-        let e = FsError::from_io(path, err);
-        self.report.errors.push(StepError {
-            action,
-            path: path.to_path_buf(),
-            kind: e.kind,
-            reason: e.reason().to_owned(),
-            detail: e.detail,
-            holders: Vec::new(),
-        });
+        self.report.errors.push(diagnostic(action, path, err));
     }
 
     fn fail_text(&mut self, action: &'static str, path: &Path, reason: String) {
@@ -103,6 +122,27 @@ impl Run<'_> {
             detail: String::new(),
             holders: Vec::new(),
         });
+    }
+
+    fn attempt<T>(
+        &mut self,
+        action: &'static str,
+        path: &Path,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> Option<T> {
+        match catch_unwind(AssertUnwindSafe(|| work(self))) {
+            Ok(result) => Some(result),
+            Err(payload) => {
+                self.control.cancel();
+                self.report.cancelled = true;
+                self.fail_text(
+                    action,
+                    path,
+                    format!("Archive worker failed: {}", panic_message(payload)),
+                );
+                None
+            }
+        }
     }
 
     /// Copies `from` to `to` in chunks. `Ok(false)` means cancelled.
@@ -122,20 +162,12 @@ impl Run<'_> {
         }
     }
 
-    /// Finishes the report: on cancel or total failure the partial output is removed.
-    fn finish(mut self, output: &Path) -> Report {
+    /// Cleanup and history use actual creator objects, never recursive pathname deletion.
+    fn finish(mut self, outputs: Outputs) -> Report {
         let failed = self.report.done == 0 && !self.report.errors.is_empty();
-        if self.control.is_cancelled() || failed {
-            self.report.cancelled = self.control.is_cancelled();
-            self.report.done = 0;
-            let _ = remove_all(output);
-        } else {
-            self.report.done = 1;
-            self.report.undoable = true;
-            self.report.undo = vec![Step::Trash(vec![output.to_path_buf()])];
-            self.report.results = vec![output.to_path_buf()];
-        }
+        outputs.finish(&mut self.report, self.control.is_cancelled() || failed);
         self.tick(true);
+        self.report.cancelled = self.control.is_cancelled();
         self.report
     }
 }
@@ -165,16 +197,23 @@ struct Item {
 /// Lists everything under the sources. Links to folders are skipped, like Explorer does.
 fn gather(run: &mut Run, sources: &[PathBuf]) -> Vec<Item> {
     let mut items = Vec::new();
-    let mut stack: Vec<(PathBuf, String)> = sources
-        .iter()
-        .rev()
-        .filter_map(|p| Some((p.clone(), p.file_name()?.to_string_lossy().into_owned())))
-        .collect();
+    let mut stack = Vec::new();
+    for path in sources.iter().rev() {
+        match path.file_name().and_then(OsStr::to_str) {
+            Some(name) => stack.push((path.clone(), name.to_owned())),
+            None => run.fail_text(
+                "compress",
+                path,
+                "This native filename cannot be represented in the archive; rename it first."
+                    .to_owned(),
+            ),
+        }
+    }
     while let Some((path, name)) = stack.pop() {
         if run.control.is_cancelled() {
             break;
         }
-        let meta = match fs::symlink_metadata(&path) {
+        let meta = match osfs::symlink_metadata(&path) {
             Ok(m) => m,
             Err(e) => {
                 run.fail("read", &path, &e);
@@ -186,8 +225,17 @@ fn gather(run: &mut Run, sources: &[PathBuf]) -> Vec<Item> {
         }
         let modified = meta.modified().ok();
         if meta.is_dir() {
-            let mut children: Vec<_> = match fs::read_dir(&path) {
-                Ok(rd) => rd.filter_map(Result::ok).map(|e| e.path()).collect(),
+            let mut children = match osfs::read_dir(&path) {
+                Ok(rd) => {
+                    let mut children = Vec::new();
+                    for child in rd {
+                        match child {
+                            Ok(child) => children.push(child.path()),
+                            Err(error) => run.fail("read", &path, &error),
+                        }
+                    }
+                    children
+                }
                 Err(e) => {
                     run.fail("read", &path, &e);
                     continue;
@@ -195,8 +243,15 @@ fn gather(run: &mut Run, sources: &[PathBuf]) -> Vec<Item> {
             };
             children.sort();
             for child in children.into_iter().rev() {
-                let Some(n) = child.file_name() else { continue };
-                stack.push((child.clone(), format!("{name}/{}", n.to_string_lossy())));
+                match child.file_name().and_then(OsStr::to_str) {
+                    Some(n) => stack.push((child.clone(), format!("{name}/{n}"))),
+                    None => run.fail_text(
+                        "compress",
+                        &child,
+                        "This native filename cannot be represented in the archive; rename it first."
+                            .to_owned(),
+                    ),
+                }
             }
             items.push(Item {
                 path,
@@ -206,7 +261,7 @@ fn gather(run: &mut Run, sources: &[PathBuf]) -> Vec<Item> {
                 modified,
             });
         } else {
-            let size = fs::metadata(&path).map_or(meta.len(), |m| m.len());
+            let size = osfs::metadata(&path).map_or(meta.len(), |m| m.len());
             items.push(Item {
                 path,
                 name,
@@ -337,35 +392,41 @@ pub(crate) fn compress(
     control: &Control,
     send: &mut dyn FnMut(&Progress),
 ) -> Report {
-    let mut run = Run {
-        control,
-        progress: Progress::default(),
-        report: Report::default(),
-        last: Instant::now(),
-        send,
-    };
+    let mut run = Run::new(control, send);
+    run.progress.current = dest.to_path_buf();
     let items = gather(&mut run, sources);
     run.progress.bytes_total = items.iter().map(|i| i.size).sum();
     run.progress.steps_total = items.len() as u64;
     run.tick(true);
-
-    let file = match File::create_new(dest) {
-        Ok(f) => f,
+    if control.is_cancelled() || (items.is_empty() && !run.report.errors.is_empty()) {
+        run.report.cancelled = control.is_cancelled();
+        return run.report;
+    }
+    let mut outputs = match Outputs::file(dest) {
+        Ok(outputs) => outputs,
         Err(e) => {
             run.fail("create", dest, &e);
             run.report.done = 0;
             return run.report;
         }
     };
-    let written = match pack.format {
-        PackFormat::Zip => write_zip(&mut run, &items, file, dest, pack.level),
-        PackFormat::SevenZ => write_7z(&mut run, &items, file, dest, pack),
-        tar => write_tar(&mut run, &items, file, dest, tar, pack.level),
-    };
-    // Some sources may have failed, but an archive with the rest is still useful.
-    run.report.done = u64::from(written > 0 || items.is_empty());
+    let written = run.attempt("compress", dest, |run| {
+        let file = outputs.file_mut(0);
+        match pack.format {
+            PackFormat::Zip => write_zip(run, &items, file, dest, pack.level),
+            PackFormat::SevenZ => write_7z(run, &items, file, dest, pack),
+            tar => write_tar(run, &items, file, dest, tar, pack.level),
+        }
+    });
+    let complete = written
+        .flatten()
+        .is_some_and(|written| written > 0 || items.is_empty());
+    if complete {
+        outputs.complete(0);
+    }
+    run.report.done = u64::from(complete);
     run.report.bytes = run.progress.bytes_done;
-    run.finish(dest)
+    run.finish(outputs)
 }
 
 /// Bookkeeping after one item: an error is reported and its bytes counted as done.
@@ -379,10 +440,18 @@ fn item_done(run: &mut Run, item: &Item, result: io::Result<()>, written: &mut u
         }
     }
     run.progress.steps_done += 1;
-    run.tick(false);
+    if run.progress.steps_done < run.progress.steps_total {
+        run.tick(false);
+    }
 }
 
-fn write_zip(run: &mut Run, items: &[Item], file: File, dest: &Path, level: PackLevel) -> u64 {
+fn write_zip(
+    run: &mut Run,
+    items: &[Item],
+    file: &mut File,
+    dest: &Path,
+    level: PackLevel,
+) -> Option<u64> {
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let mut written = 0u64;
     for item in items {
@@ -404,7 +473,7 @@ fn write_zip(run: &mut Run, items: &[Item], file: File, dest: &Path, level: Pack
             zip.add_directory(format!("{}/", item.name), options)
                 .map_err(io::Error::other)
         } else {
-            match File::open(&item.path) {
+            match osfs::open_snapshot(&item.path) {
                 Ok(mut src) => match zip.start_file(item.name.as_str(), options) {
                     Ok(()) => run.pump(&mut src, &mut zip).map(|_| ()),
                     Err(e) => Err(io::Error::other(e)),
@@ -415,7 +484,7 @@ fn write_zip(run: &mut Run, items: &[Item], file: File, dest: &Path, level: Pack
         item_done(run, item, result, &mut written);
     }
     if run.control.is_cancelled() {
-        return 0;
+        return None;
     }
     let flushed = zip
         .finish()
@@ -423,18 +492,24 @@ fn write_zip(run: &mut Run, items: &[Item], file: File, dest: &Path, level: Pack
         .and_then(|mut w| w.flush());
     if let Err(e) = flushed {
         run.fail("write", dest, &e);
-        return 0;
+        return None;
     }
-    written
+    Some(written)
 }
 
-fn write_7z(run: &mut Run, items: &[Item], file: File, dest: &Path, pack: &Pack) -> u64 {
+fn write_7z(
+    run: &mut Run,
+    items: &[Item],
+    file: &mut File,
+    dest: &Path,
+    pack: &Pack,
+) -> Option<u64> {
     use sevenz_rust2::{ArchiveEntry, ArchiveWriter, encoder_options};
     let mut sz = match ArchiveWriter::new(BufWriter::new(file)) {
         Ok(w) => w,
         Err(e) => {
             run.fail_text("create", dest, e.to_string());
-            return 0;
+            return None;
         }
     };
     let lzma2 = encoder_options::Lzma2Options::from_level(pack.level.number()).into();
@@ -451,13 +526,13 @@ fn write_7z(run: &mut Run, items: &[Item], file: File, dest: &Path, pack: &Pack)
             break;
         }
         run.progress.current = item.path.clone();
-        let entry = ArchiveEntry::from_path(&item.path, item.name.clone());
+        let entry = ArchiveEntry::from_path(osfs::os_path(&item.path), item.name.clone());
         let result = if item.dir {
             sz.push_archive_entry::<File>(entry, None)
                 .map(|_| ())
                 .map_err(|e| io::Error::other(e.to_string()))
         } else {
-            let file = match File::open(&item.path) {
+            let file = match osfs::open_snapshot(&item.path) {
                 Ok(f) => f,
                 Err(e) => {
                     item_done(run, item, Err(e), &mut written);
@@ -478,28 +553,28 @@ fn write_7z(run: &mut Run, items: &[Item], file: File, dest: &Path, pack: &Pack)
         item_done(run, item, result, &mut written);
         // The archive can't skip a half-written entry.
         if failed {
-            return 0;
+            return None;
         }
     }
     if run.control.is_cancelled() {
-        return 0;
+        return None;
     }
     if let Err(e) = sz.finish().and_then(|mut w| w.flush()) {
         run.fail("write", dest, &e);
-        return 0;
+        return None;
     }
-    written
+    Some(written)
 }
 
 /// The compression layer under a tar stream.
-enum TarSink {
-    Plain(BufWriter<File>),
-    Gz(flate2::write::GzEncoder<BufWriter<File>>),
-    Xz(Box<lzma_rust2::XzWriter<BufWriter<File>>>),
-    Bz(bzip2::write::BzEncoder<BufWriter<File>>),
+enum TarSink<'a> {
+    Plain(BufWriter<&'a mut File>),
+    Gz(flate2::write::GzEncoder<BufWriter<&'a mut File>>),
+    Xz(Box<lzma_rust2::XzWriter<BufWriter<&'a mut File>>>),
+    Bz(bzip2::write::BzEncoder<BufWriter<&'a mut File>>),
 }
 
-impl Write for TarSink {
+impl Write for TarSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Self::Plain(w) => w.write(buf),
@@ -519,8 +594,8 @@ impl Write for TarSink {
     }
 }
 
-impl TarSink {
-    fn new(file: File, format: PackFormat, level: PackLevel) -> io::Result<Self> {
+impl<'a> TarSink<'a> {
+    fn new(file: &'a mut File, format: PackFormat, level: PackLevel) -> io::Result<Self> {
         let out = BufWriter::new(file);
         let n = level.number();
         Ok(match format {
@@ -555,16 +630,16 @@ impl TarSink {
 fn write_tar(
     run: &mut Run,
     items: &[Item],
-    file: File,
+    file: &mut File,
     dest: &Path,
     format: PackFormat,
     level: PackLevel,
-) -> u64 {
+) -> Option<u64> {
     let sink = match TarSink::new(file, format, level) {
         Ok(s) => s,
         Err(e) => {
             run.fail("create", dest, &e);
-            return 0;
+            return None;
         }
     };
     let mut tar = tar::Builder::new(sink);
@@ -589,7 +664,7 @@ fn write_tar(
             header.set_entry_type(tar::EntryType::Regular);
             header.set_mode(0o644);
             header.set_size(item.size);
-            let file = match File::open(&item.path) {
+            let file = match osfs::open_snapshot(&item.path) {
                 Ok(f) => f,
                 Err(e) => {
                     item_done(run, item, Err(e), &mut written);
@@ -609,17 +684,17 @@ fn write_tar(
         item_done(run, item, result, &mut written);
         // A half-written entry leaves the stream unusable.
         if failed {
-            return 0;
+            return None;
         }
     }
     if run.control.is_cancelled() {
-        return 0;
+        return None;
     }
     if let Err(e) = tar.into_inner().and_then(TarSink::finish) {
         run.fail("write", dest, &e);
-        return 0;
+        return None;
     }
-    written
+    Some(written)
 }
 fn stored_or_deflated(path: &Path) -> CompressionMethod {
     let ext = path
@@ -640,22 +715,35 @@ pub(crate) fn extract(
     control: &Control,
     send: &mut dyn FnMut(&Progress),
 ) -> Report {
-    let mut run = Run {
-        control,
-        progress: Progress::default(),
-        report: Report::default(),
-        last: Instant::now(),
-        send,
-    };
+    let mut run = Run::new(control, send);
     run.progress.current = archive.to_path_buf();
     run.tick(true);
+    if control.is_cancelled() {
+        run.report.cancelled = true;
+        return run.report;
+    }
     // ZIP and 7z have a directory up front; tar is read through once here.
-    let catalog = match crate::archive::catalog(archive, usize::MAX, &|| !control.is_cancelled()) {
-        Ok(c) => c,
-        Err(reason) => {
+    let source = match FileReference::open_snapshot(archive) {
+        Ok(source) => source,
+        Err(error) => {
+            run.fail("open", archive, &error);
+            return run.report;
+        }
+    };
+    let catalog = match run.attempt("read", archive, |_| {
+        source
+            .read_snapshot()
+            .map_err(|error| error.to_string())
+            .and_then(|file| {
+                crate::archive::catalog_file(archive, file, usize::MAX, &|| !control.is_cancelled())
+            })
+    }) {
+        Some(Ok(catalog)) => catalog,
+        Some(Err(reason)) => {
             run.fail_text("open", archive, reason);
             return run.report;
         }
+        None => return run.report,
     };
     if control.is_cancelled() {
         run.report.cancelled = true;
@@ -664,125 +752,156 @@ pub(crate) fn extract(
     run.progress.steps_total = catalog.entries.len() as u64;
     run.progress.bytes_total = catalog.entries.iter().filter_map(|e| e.size).sum();
     run.tick(true);
-    let names: Vec<String> = catalog.entries.into_iter().map(|e| e.name).collect();
-    let root = single_root(&names).map(str::to_owned);
-    let stem = || {
-        let name = archive
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        // "src.tar.gz" -> "src"
-        let lower = name.to_ascii_lowercase();
-        let cut = [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst"]
-            .iter()
-            .find(|s| lower.ends_with(*s))
-            .map_or_else(
-                || name.rfind('.').unwrap_or(name.len()),
-                |s| name.len() - s.len(),
-            );
-        let stem = name[..cut].trim_end_matches(['.', ' ']);
-        if stem.is_empty() {
-            "Extracted".to_owned()
-        } else {
-            stem.to_owned()
-        }
-    };
-    let folder = root.clone().unwrap_or_else(stem);
-    let dest = free_path(archive.parent().unwrap_or(Path::new(".")), &folder, true);
-    let dest = dest.as_path();
-    if let Err(e) = fs::create_dir(dest) {
-        run.fail("create", dest, &e);
+    if control.is_cancelled() {
+        run.report.cancelled = true;
         return run.report;
     }
+    let names: Vec<String> = catalog.entries.into_iter().map(|e| e.name).collect();
+    let root = single_root(&names).map(str::to_owned);
+    let stem = archive.file_stem().unwrap_or(OsStr::new("Extracted"));
+    let stem = if Path::new(stem)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("tar"))
+        && matches!(
+            crate::archive::format(archive),
+            Some(crate::archive::Format::Tar(_))
+        ) {
+        Path::new(stem).file_stem().unwrap_or(stem)
+    } else {
+        stem
+    };
+    let folder = root.as_deref().map_or(stem, OsStr::new);
+    let dest = free_path(archive.parent().unwrap_or(Path::new(".")), folder, true);
+    let mut outputs = match Outputs::directory(&dest) {
+        Ok(outputs) => outputs,
+        Err(error) => {
+            run.fail("create", &dest, &error);
+            return run.report;
+        }
+    };
+    run.progress.current = dest.clone();
+    run.tick(true);
     let mut written = 0u64;
     let mut cancelled = false;
-    let walked = crate::archive::walk(archive, &mut |visit| {
-        use crate::archive::{Next, Visit};
-        if !run.control.checkpoint() {
-            cancelled = true;
-            return Next::Stop;
-        }
-        let (entry, reader) = match visit {
-            Visit::Skipped => {
-                run.report.skipped += 1;
-                return Next::Continue;
-            }
-            Visit::Error(name, reason) => {
-                run.fail_text("extract", &archive.join(name), reason);
-                return Next::Continue;
-            }
-            Visit::Dir(e) => (e, None),
-            Visit::File(e, r) => (e, Some(r)),
-        };
-        run.progress.steps_done += 1;
-        let mut name = entry.name;
-        if let Some(root) = &root {
-            match name
-                .strip_prefix(root.as_str())
-                .and_then(|r| r.strip_prefix('/'))
-            {
-                Some(rest) => name = rest.to_owned(),
-                // The root folder's own entry.
-                None => return Next::Continue,
-            }
-        }
-        let target = name.split('/').fold(dest.to_path_buf(), |p, c| p.join(c));
-        run.progress.current = target.clone();
-        let Some(reader) = reader else {
-            if let Err(e) = fs::create_dir_all(&target) {
-                run.fail("create", &target, &e);
-            }
-            return Next::Continue;
-        };
-        let result = (|| {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut out = BufWriter::new(File::create_new(&target)?);
-            let done = run.pump(reader, &mut out)?;
-            let file = out.into_inner().map_err(|e| e.into_error())?;
-            if let Some(t) = entry.modified {
-                let _ = file.set_modified(t);
-            }
-            Ok::<bool, io::Error>(done)
-        })();
-        match result {
-            Ok(true) => {
-                written += 1;
-                Next::Continue
-            }
-            Ok(false) => {
+    let walked = run.attempt("extract", archive, |run| {
+        let file = source.read_snapshot().map_err(|error| error.to_string())?;
+        crate::archive::walk_file(archive, file, &mut |visit| {
+            use crate::archive::{Next, Visit};
+            if !run.control.checkpoint() {
                 cancelled = true;
-                Next::Stop
+                return Next::Stop;
             }
-            Err(e) => {
-                run.fail("extract", &target, &e);
-                run.progress.bytes_done += entry.size.unwrap_or(0);
-                Next::Continue
+            let (entry, reader) = match visit {
+                Visit::Skipped => {
+                    run.report.skipped += 1;
+                    return Next::Continue;
+                }
+                Visit::Error(name, reason) => {
+                    run.fail_text("extract", &archive.join(name), reason);
+                    return Next::Continue;
+                }
+                Visit::Dir(e) => (e, None),
+                Visit::File(e, r) => (e, Some(r)),
+            };
+            run.progress.steps_done += 1;
+            let mut name = entry.name;
+            if let Some(root) = &root {
+                match name
+                    .strip_prefix(root.as_str())
+                    .and_then(|r| r.strip_prefix('/'))
+                {
+                    Some(rest) => name = rest.to_owned(),
+                    // The root folder's own entry.
+                    None => return Next::Continue,
+                }
             }
-        }
+            let target = name.split('/').fold(dest.clone(), |p, c| p.join(c));
+            run.progress.current = target.clone();
+            let Some(reader) = reader else {
+                match outputs.create_directory(&name) {
+                    Ok(_) => written += 1,
+                    Err(error) => run.fail("create", &target, &error),
+                }
+                return Next::Continue;
+            };
+            let result = (|| {
+                let index = outputs.create_file(&name)?;
+                let mut out = BufWriter::new(outputs.file_mut(index));
+                let done = run.pump(reader, &mut out)?;
+                let file = out.into_inner().map_err(|e| e.into_error())?;
+                if let Some(t) = entry.modified
+                    && let Err(error) = file.set_modified(t)
+                {
+                    run.report.warnings.push(diagnostic(
+                        "set the extracted timestamp on",
+                        &target,
+                        &error,
+                    ));
+                }
+                if done {
+                    outputs.complete(index);
+                }
+                Ok::<bool, io::Error>(done)
+            })();
+            match result {
+                Ok(true) => {
+                    written += 1;
+                    Next::Continue
+                }
+                Ok(false) => {
+                    cancelled = true;
+                    Next::Stop
+                }
+                Err(e) => {
+                    run.fail("extract", &target, &e);
+                    run.progress.bytes_done += entry.size.unwrap_or(0);
+                    Next::Continue
+                }
+            }
+        })
     });
-    if let Err(reason) = walked
+    if let Some(Err(reason)) = walked
         && !cancelled
     {
         run.fail_text("extract", archive, reason);
     }
     run.report.done = u64::from(written > 0 || names.is_empty());
     run.report.bytes = run.progress.bytes_done;
-    run.finish(dest)
+    run.finish(outputs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lucis_rover_core::tasks::CancelToken;
+    use lucis_rover_ops::{
+        exec::{self, Conflict, ErrorChoice, Observer, Options, Resolution},
+        platform::remove_all,
+        platform::{Platform, RestoreReceipt, TrashError, TrashReceipt, TrashResult},
+        step::{OwnedFile, Step, Ticket},
+    };
+    use lucis_rover_platform::fs::{FileIdentity, FileReference};
+    use std::{
+        cell::Cell,
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     struct TempDir(PathBuf);
 
     impl TempDir {
         fn new(tag: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("lucis-rover-{tag}-{}", std::process::id()));
-            let _ = remove_all(&path);
-            fs::create_dir_all(&path).unwrap();
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-rover-{tag}-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&path).unwrap();
             Self(path)
         }
 
@@ -793,8 +912,440 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = remove_all(&self.0);
+            if let Err(error) = remove_all(&self.0) {
+                eprintln!(
+                    "Owned archive fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            }
         }
+    }
+
+    struct Bin {
+        directory: PathBuf,
+        next: Cell<u64>,
+    }
+
+    impl Bin {
+        fn new(parent: &Path) -> Self {
+            let directory = parent.join("owned-bin");
+            fs::create_dir(&directory).unwrap();
+            Self {
+                directory,
+                next: Cell::new(0),
+            }
+        }
+
+        fn recycle(
+            &self,
+            paths: Vec<(PathBuf, Option<FileIdentity>)>,
+            cancel: &CancelToken,
+        ) -> TrashResult {
+            let mut receipts = Vec::new();
+            for (path, expected) in paths {
+                let result = (|| {
+                    if cancel.is_cancelled() {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    let reference = FileReference::open(&path)?;
+                    if expected.is_some_and(|expected| expected != reference.identity()) {
+                        return Err(io::Error::other("the confirmed output was replaced"));
+                    }
+                    self.next.set(self.next.get() + 1);
+                    let handle = self.directory.join(self.next.get().to_string());
+                    reference.move_at_no_replace(&path, &handle)?;
+                    Ok(Ticket {
+                        original: path.clone(),
+                        handle,
+                    })
+                })();
+                match result {
+                    Ok(ticket) => receipts.push(TrashReceipt {
+                        requested: path,
+                        ticket,
+                        complete: true,
+                    }),
+                    Err(error) => {
+                        let mut error = TrashError::new(path, error);
+                        error.receipts = receipts;
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(receipts)
+        }
+    }
+
+    impl Platform for Bin {
+        fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+            self.recycle(paths.iter().map(|p| (p.clone(), None)).collect(), cancel)
+        }
+
+        fn trash_owned(&self, files: &[OwnedFile], cancel: &CancelToken) -> TrashResult {
+            self.recycle(
+                files
+                    .iter()
+                    .map(|f| (f.path.clone(), Some(f.identity)))
+                    .collect(),
+                cancel,
+            )
+        }
+
+        fn restore(&self, ticket: &Ticket, destination: &Path) -> io::Result<RestoreReceipt> {
+            let reference = FileReference::open(&ticket.handle)?;
+            reference.move_at_no_replace(&ticket.handle, destination)?;
+            Ok(RestoreReceipt {
+                destination: Some(reference.identity()),
+                cleanup_error: None,
+            })
+        }
+    }
+
+    struct SkipErrors;
+
+    impl Observer for SkipErrors {
+        fn progress(&mut self, _: &Progress) {}
+        fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+            (Resolution::KeepBoth, false)
+        }
+        fn error(&mut self, _: &StepError) -> ErrorChoice {
+            ErrorChoice::Skip
+        }
+    }
+
+    fn history(steps: Vec<Step>, bin: &Bin) -> Report {
+        exec::execute(
+            steps,
+            bin,
+            Options::default(),
+            &Control::default(),
+            &mut SkipErrors,
+        )
+    }
+
+    #[test]
+    fn cancelled_compression_never_removes_a_replacement_destination() {
+        let tmp = TempDir::new("archive-cancel-replacement");
+        let source = tmp.path().join("source.bin");
+        fs::write(&source, vec![7; CHUNK * 2]).unwrap();
+        let dest = tmp.path().join("output.zip");
+        let moved = tmp.path().join("moved-output.zip");
+        let control = Control::default();
+        let mut replaced = false;
+        let report = compress(
+            std::slice::from_ref(&source),
+            &dest,
+            &Pack::default(),
+            &control,
+            &mut |p| {
+                if p.bytes_done == 0 {
+                    std::thread::sleep(TICK + Duration::from_millis(10));
+                } else if !replaced {
+                    fs::rename(&dest, &moved).unwrap();
+                    fs::write(&dest, b"foreign archive").unwrap();
+                    replaced = true;
+                    control.cancel();
+                }
+            },
+        );
+        assert!(replaced && report.cancelled);
+        assert_eq!(fs::read(&dest).unwrap(), b"foreign archive");
+        assert!(
+            !moved.exists(),
+            "owned partial output should have been cleaned by handle"
+        );
+        assert_eq!(fs::read(source).unwrap(), vec![7; CHUNK * 2]);
+    }
+
+    #[test]
+    fn cancelled_extraction_preserves_foreign_children_and_replacement_roots() {
+        for replace_root in [false, true] {
+            let tmp = TempDir::new("archive-extract-foreign");
+            let archive = tmp.path().join("input.zip");
+            let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+            zip.start_file("item.bin", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&vec![9; CHUNK * 2]).unwrap();
+            zip.finish().unwrap();
+            let root = tmp.path().join("input");
+            let moved = tmp.path().join("moved-input");
+            let control = Control::default();
+            let mut injected = false;
+            let report = extract(&archive, &control, &mut |p| {
+                if !injected
+                    && if replace_root {
+                        p.current == root
+                    } else {
+                        p.bytes_done > 0
+                    }
+                {
+                    if replace_root {
+                        fs::rename(&root, &moved).unwrap();
+                        fs::create_dir(&root).unwrap();
+                    }
+                    fs::write(root.join("foreign.txt"), b"foreign bytes").unwrap();
+                    injected = true;
+                    control.cancel();
+                } else if p.bytes_done == 0 {
+                    std::thread::sleep(TICK + Duration::from_millis(10));
+                }
+            });
+            assert!(injected && report.cancelled);
+            assert_eq!(
+                fs::read(root.join("foreign.txt")).unwrap(),
+                b"foreign bytes"
+            );
+            assert!(!root.join("item.bin").exists());
+            if replace_root {
+                assert!(!moved.exists());
+            } else {
+                assert!(
+                    !report.warnings.is_empty(),
+                    "retained foreign contents must be reported"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extraction_keeps_creating_in_its_actual_root_after_path_replacement() {
+        let tmp = TempDir::new("archive-root-replacement");
+        let archive = tmp.path().join("input.zip");
+        let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+        zip.start_file("inner/item.txt", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"owned bytes").unwrap();
+        zip.add_directory("empty/", SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+        let root = tmp.path().join("input");
+        let moved = tmp.path().join("moved-input");
+        let mut injected = false;
+        let report = extract(&archive, &Control::default(), &mut |progress| {
+            if !injected && progress.current == root {
+                fs::rename(&root, &moved).unwrap();
+                fs::create_dir(&root).unwrap();
+                fs::create_dir(root.join("inner")).unwrap();
+                fs::write(root.join("inner").join("item.txt"), b"foreign bytes").unwrap();
+                injected = true;
+            }
+        });
+        assert!(injected && report.irreversible && !report.undoable);
+        assert!(!report.warnings.is_empty() && !report.uncertain_paths.is_empty());
+        assert_eq!(
+            fs::read(root.join("inner").join("item.txt")).unwrap(),
+            b"foreign bytes"
+        );
+        assert_eq!(
+            fs::read(moved.join("inner").join("item.txt")).unwrap(),
+            b"owned bytes"
+        );
+        assert!(moved.join("empty").is_dir());
+        assert!(!root.join("empty").exists());
+    }
+
+    #[test]
+    fn codec_panic_cleans_only_creator_objects_and_retains_foreign_children() {
+        let tmp = TempDir::new("archive-codec-panic");
+        let root = tmp.path().join("output");
+        let mut outputs = Outputs::directory(&root).unwrap();
+        let mut send = |_: &Progress| {};
+        let control = Control::default();
+        let mut run = Run::new(&control, &mut send);
+        let outcome: Option<()> = run.attempt("extract", &root, |_| {
+            let file = outputs.create_file("inner/item").unwrap();
+            outputs.file_mut(file).write_all(b"partial bytes").unwrap();
+            fs::write(root.join("inner").join("foreign"), b"foreign bytes").unwrap();
+            panic!("codec failed after writing");
+        });
+        assert!(outcome.is_none());
+        let report = run.finish(outputs);
+        assert!(report.cancelled && report.undoable && !report.irreversible);
+        assert!(!report.errors.is_empty() && !report.warnings.is_empty());
+        assert!(!root.join("inner").join("item").exists());
+        assert_eq!(
+            fs::read(root.join("inner").join("foreign")).unwrap(),
+            b"foreign bytes"
+        );
+        let undone = history(report.undo, &Bin::new(tmp.path()));
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert_eq!(
+            fs::read(root.join("inner").join("foreign")).unwrap(),
+            b"foreign bytes"
+        );
+    }
+
+    #[test]
+    fn extraction_holds_the_same_archive_snapshot_through_catalog_and_walk() {
+        let tmp = TempDir::new("archive-source-snapshot");
+        let source = tmp.path().join("item.txt");
+        fs::write(&source, b"snapshot bytes").unwrap();
+        let archive = tmp.path().join("input.zip");
+        let packed = compress(
+            &[source],
+            &archive,
+            &Pack::default(),
+            &Control::default(),
+            &mut |_| {},
+        );
+        assert!(packed.errors.is_empty());
+        let mut attempted = false;
+        let report = extract(&archive, &Control::default(), &mut |progress| {
+            if progress.steps_total > 0 && !attempted {
+                assert!(fs::rename(&archive, tmp.path().join("old.zip")).is_err());
+                assert!(fs::write(&archive, b"replacement archive").is_err());
+                attempted = true;
+            }
+        });
+        assert!(attempted && report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            fs::read(report.results[0].join("item.txt")).unwrap(),
+            b"snapshot bytes"
+        );
+    }
+
+    #[test]
+    fn native_archive_paths_survive_without_lossy_aliases() {
+        use std::os::windows::ffi::OsStringExt;
+        let tmp = TempDir::new("archive-native-names");
+        let native = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16, b' ' as u16]);
+        let folder = tmp.path().join(&native);
+        osfs::create_dir(&folder).unwrap();
+        let source = folder.join("item.txt");
+        osfs::write(&source, b"native bytes").unwrap();
+        for (index, format) in PackFormat::ALL.into_iter().enumerate() {
+            let mut name = native.clone();
+            name.push(format.ext());
+            let archive = tmp.path().join(name);
+            let packed = compress(
+                std::slice::from_ref(&source),
+                &archive,
+                &Pack {
+                    format,
+                    ..Pack::default()
+                },
+                &Control::default(),
+                &mut |_| {},
+            );
+            assert!(packed.errors.is_empty(), "{format:?}: {:?}", packed.errors);
+            let extracted = extract(&archive, &Control::default(), &mut |_| {});
+            assert!(
+                extracted.errors.is_empty(),
+                "{format:?}: {:?}",
+                extracted.errors
+            );
+            let mut expected = native.clone();
+            expected.push(format!(" ({})", index + 2));
+            assert_eq!(extracted.results, vec![tmp.path().join(expected)]);
+            assert_eq!(
+                osfs::read(&extracted.results[0].join("item.txt")).unwrap(),
+                b"native bytes"
+            );
+        }
+        assert!(
+            osfs::symlink_metadata(&tmp.path().join(native.to_string_lossy().as_ref())).is_err()
+        );
+
+        let source = tmp.path().join(&native);
+        let destination = zip_destination(std::slice::from_ref(&source)).unwrap();
+        let rejected = compress(
+            &[source],
+            &destination,
+            &Pack::default(),
+            &Control::default(),
+            &mut |_| {},
+        );
+        assert!(!rejected.errors.is_empty() && rejected.done == 0);
+        assert!(!destination.exists());
+        let mut name = native.clone();
+        name.push(".zip");
+        assert!(
+            osfs::metadata(&tmp.path().join(name)).is_ok(),
+            "an existing native archive was modified"
+        );
+        let mut name = native;
+        name.push(".gz");
+        let single = tmp.path().join(name);
+        osfs::write(&single, crate::archive::tests::gzip(b"single bytes")).unwrap();
+        let rejected = extract(&single, &Control::default(), &mut |_| {});
+        assert!(!rejected.errors.is_empty() && rejected.results.is_empty());
+    }
+
+    #[test]
+    fn final_archive_progress_panic_retains_the_completed_output_and_inverse() {
+        let tmp = TempDir::new("archive-final-panic");
+        let source = tmp.path().join("source.txt");
+        fs::write(&source, b"source bytes").unwrap();
+        let dest = tmp.path().join("output.zip");
+        let mut panicked = false;
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            compress(
+                &[source],
+                &dest,
+                &Pack::default(),
+                &Control::default(),
+                &mut |p| {
+                    if p.steps_total != 0 && p.steps_done == p.steps_total && !panicked {
+                        panicked = true;
+                        panic!("archive progress failed");
+                    }
+                },
+            )
+        }));
+        assert!(outcome.is_ok(), "the completed archive outcome was dropped");
+        let report = outcome.unwrap();
+        assert!(panicked && report.cancelled && report.undoable && !report.irreversible);
+        assert_eq!(report.done, 1);
+        assert!(!report.errors.is_empty());
+        let mut zip = zip::ZipArchive::new(File::open(&dest).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name("source.txt")
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"source bytes");
+        drop(zip);
+        let undone = history(report.undo, &Bin::new(tmp.path()));
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn extracted_output_undo_redo_preserves_later_foreign_children() {
+        let tmp = TempDir::new("archive-owned-history");
+        let archive = tmp.path().join("input.zip");
+        let mut zip = ZipWriter::new(File::create(&archive).unwrap());
+        zip.start_file("inner/item.txt", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"owned bytes").unwrap();
+        zip.add_directory("empty/", SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+        let report = extract(&archive, &Control::default(), &mut |_| {});
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let root = report.results[0].clone();
+        fs::write(root.join("inner").join("foreign.txt"), b"later bytes").unwrap();
+        let bin = Bin::new(tmp.path());
+        let undo: Vec<Step> =
+            serde_json::from_str(&serde_json::to_string(&report.undo).unwrap()).unwrap();
+        let undone = history(undo, &bin);
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert_eq!(
+            fs::read(root.join("inner").join("foreign.txt")).unwrap(),
+            b"later bytes"
+        );
+        assert!(!root.join("inner").join("item.txt").exists());
+        let redone = history(undone.undo, &bin);
+        assert!(redone.errors.is_empty(), "{:?}", redone.errors);
+        assert_eq!(
+            fs::read(root.join("inner").join("item.txt")).unwrap(),
+            b"owned bytes"
+        );
+        assert_eq!(
+            fs::read(root.join("inner").join("foreign.txt")).unwrap(),
+            b"later bytes"
+        );
+        assert!(root.join("empty").is_dir());
     }
 
     #[test]
@@ -817,7 +1368,13 @@ mod tests {
         );
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(report.results, vec![dest.clone()]);
-        assert_eq!(report.undo, vec![Step::Trash(vec![dest.clone()])]);
+        let bin = Bin::new(tmp.path());
+        let undo = history(report.undo, &bin);
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert!(!dest.exists());
+        let redo = history(undo.undo, &bin);
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        assert!(dest.exists());
 
         // Everything is inside "photos/", so it's extracted without an extra level.
         let report = extract(&dest, &control, &mut |_| {});
