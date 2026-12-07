@@ -9,7 +9,6 @@ pub(crate) enum Msg {
     Places(Places),
     Notice(String),
     Completion(String, crate::palette::Completion),
-    Job(u64, crate::jobs::JobEvent),
     Storage(Box<lucis_rover_storage::Snapshot>),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
@@ -75,7 +74,6 @@ impl App {
                         p.set_completion(&q, c);
                     }
                 }
-                Msg::Job(id, ev) => self.job_event(id, ev),
                 Msg::Storage(s) => self.storage_loaded(*s),
                 Msg::Ejected(letter, result) => self.ejected(letter, result),
                 Msg::StorageOperation(result) => match result {

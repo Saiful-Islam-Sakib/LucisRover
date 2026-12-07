@@ -4,16 +4,12 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Sender},
-    thread,
     time::Instant,
 };
 
 use eframe::egui;
 use lucis_rover_ops::{
-    exec::{
-        self, Conflict, ErrorChoice, Observer, Policy, Progress, Report, Resolution, StepError,
-    },
+    exec::{self, Observer, Policy, Report, StepError},
     names::{UniqueStyle, invalid_name_reason, same_path, special_name_warning, unique_path},
     plan::{self, Kind, display_name},
     platform::Platform,
@@ -21,47 +17,65 @@ use lucis_rover_ops::{
 };
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     services::operation_changes::Changes,
     winops::{self, WinPlatform},
 };
 
-use super::state::*;
-
-/// Forwards progress to the UI thread and blocks on the user's answers.
-struct ChannelObserver {
-    id: u64,
-    tx: Sender<Msg>,
-    ctx: egui::Context,
-}
-
-impl ChannelObserver {
-    fn send(&self, ev: JobEvent) {
-        let _ = self.tx.send(Msg::Job(self.id, ev));
-        self.ctx.request_repaint();
-    }
-}
-
-impl Observer for ChannelObserver {
-    fn progress(&mut self, progress: &Progress) {
-        self.send(JobEvent::Progress(progress.clone()));
-    }
-
-    fn conflict(&mut self, conflict: &Conflict) -> (Resolution, bool) {
-        let (reply, answer) = mpsc::channel();
-        self.send(JobEvent::Conflict(Box::new(conflict.clone()), reply));
-        answer.recv().unwrap_or((Resolution::Skip, true))
-    }
-
-    fn error(&mut self, error: &StepError) -> ErrorChoice {
-        let (reply, answer) = mpsc::channel();
-        self.send(JobEvent::Error(Box::new(error.clone()), reply));
-        answer.recv().unwrap_or(ErrorChoice::Cancel)
-    }
-}
+use super::{
+    state::*,
+    worker::{self, ChannelObserver, Kind as WorkerKind, Outcome},
+};
 
 impl App {
     // ---- starting jobs ------------------------------------------------------------
+
+    fn save_transfer_queue(&mut self) -> bool {
+        match self.ops.save_queue() {
+            Ok(()) => true,
+            Err(error) => {
+                self.notify(format!("Couldn't save the unfinished transfers: {error}"));
+                false
+            }
+        }
+    }
+
+    fn can_start_operation(&mut self) -> bool {
+        if self.ops.quitting {
+            self.notify("Closing is waiting for operations to finish. Choose Keep running before starting another operation.");
+            false
+        } else {
+            true
+        }
+    }
+
+    fn launch_job_worker(
+        &mut self,
+        i: usize,
+        kind: WorkerKind,
+        work: impl FnOnce(&mut ChannelObserver) -> Outcome + Send + 'static,
+    ) -> bool {
+        let wake = crate::ui::repaint::wake(&self.ctx);
+        match self.ops.jobs[i].start_worker(kind, &wake, work) {
+            Ok(()) => true,
+            Err(StartError::Active) => {
+                self.notify("The current operation worker has not finished yet.");
+                false
+            }
+            Err(StartError::Spawn(error)) => {
+                let job = self.ops.jobs.remove(i);
+                let report = job.failed_to_start(error, &self.ops.journal);
+                if matches!(kind, WorkerKind::Execution)
+                    && let Some(mut transfer) = job.unfinished_transfer()
+                {
+                    transfer.interrupted = false;
+                    self.ops.saved.push(transfer);
+                }
+                self.finish_job(job, report);
+                false
+            }
+        }
+    }
 
     /// Paths of the selected items on side `s`.
     pub(crate) fn selected_paths(&self, s: usize) -> Vec<PathBuf> {
@@ -93,6 +107,23 @@ impl App {
         dest: PathBuf,
         from_cut: bool,
     ) -> Option<u64> {
+        let id = self.plan_transfer(kind, sources, dest, from_cut);
+        if id.is_some() {
+            self.save_transfer_queue();
+        }
+        id
+    }
+
+    fn plan_transfer(
+        &mut self,
+        kind: Option<Kind>,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        from_cut: bool,
+    ) -> Option<u64> {
+        if !self.can_start_operation() {
+            return None;
+        }
         if sources.is_empty() {
             self.notify("Select something first.");
             return None;
@@ -107,8 +138,10 @@ impl App {
         job.from_cut = from_cut;
         job.requested = kind;
         let (id, control) = (job.id, job.control.clone());
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
+        let launched = self.launch_job_worker(i, WorkerKind::Planning, move |_| {
+            if control.is_cancelled() {
+                return Outcome::Cancelled;
+            }
             let platform = WinPlatform;
             let dest_volume = platform.volume_id(&dest);
             let src_volume = sources.first().and_then(|s| platform.volume_id(s));
@@ -119,36 +152,38 @@ impl App {
             });
             let plan = plan::plan(kind, &sources, &dest, &platform, &control);
             let volumes = [src_volume, dest_volume].into_iter().flatten().collect();
-            let _ = tx.send(Msg::Job(id, JobEvent::Planned(Box::new(plan), volumes)));
-            ctx.request_repaint();
+            if control.is_cancelled() {
+                Outcome::Cancelled
+            } else {
+                Outcome::Planned(Box::new(plan), volumes)
+            }
         });
-        self.ops.save_queue();
-        Some(id)
+        launched.then_some(id)
     }
 
     /// Runs prepared steps in the background right away (recycle, delete, undo).
     pub(crate) fn start_steps(&mut self, what: What, steps: Vec<Step>, policy: Policy) {
+        if !self.can_start_operation() {
+            return;
+        }
         let i = self.add_job(what, Phase::Running);
         self.ops.jobs[i].options.policy = policy;
         self.spawn_execute(i, steps);
     }
 
     fn spawn_execute(&mut self, i: usize, steps: Vec<Step>) {
+        if self.ops.jobs[i].worker.is_some() {
+            self.notify("The current operation worker has not finished yet.");
+            return;
+        }
         let job = &mut self.ops.jobs[i];
         job.changes = Changes::from_steps(&steps);
         job.phase = Phase::Running;
         job.started = Some(Instant::now());
-        let (id, control, options) = (job.id, job.control.clone(), job.options);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let mut observer = ChannelObserver {
-                id,
-                tx: tx.clone(),
-                ctx: ctx.clone(),
-            };
-            let report = exec::execute(steps, &WinPlatform, options, &control, &mut observer);
-            let _ = tx.send(Msg::Job(id, JobEvent::Finished(Box::new(report))));
-            ctx.request_repaint();
+        let (control, options) = (job.control.clone(), job.options);
+        self.launch_job_worker(i, WorkerKind::Execution, move |observer| {
+            let report = exec::execute(steps, &WinPlatform, options, &control, observer);
+            Outcome::Finished(Box::new(report))
         });
     }
 
@@ -186,16 +221,22 @@ impl App {
     }
 
     pub(crate) fn spawn_zip(&mut self, what: What) {
+        if !self.can_start_operation() {
+            return;
+        }
         let i = self.add_job(what.clone(), Phase::Running);
         let job = &mut self.ops.jobs[i];
         job.started = Some(Instant::now());
-        let (id, control) = (job.id, job.control.clone());
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let mut send = |p: &Progress| {
-                let _ = tx.send(Msg::Job(id, JobEvent::Progress(p.clone())));
-                ctx.request_repaint();
-            };
+        match &what {
+            What::Compress { dest, .. } => job.changes.include(dest),
+            What::Extract { archive, .. } => {
+                job.changes.include(archive.parent().unwrap_or(archive));
+            }
+            _ => {}
+        }
+        let control = job.control.clone();
+        self.launch_job_worker(i, WorkerKind::Archive, move |observer| {
+            let mut send = |progress: &_| observer.progress(progress);
             let report = match &what {
                 What::Compress {
                     sources,
@@ -205,32 +246,42 @@ impl App {
                 What::Extract { archive, .. } => {
                     crate::zipjob::extract(archive, &control, &mut send)
                 }
-                _ => Report::default(),
+                _ => Report {
+                    errors: vec![worker::failure(
+                        PathBuf::new(),
+                        "An unsupported archive operation was requested.".into(),
+                    )],
+                    ..Report::default()
+                },
             };
-            let _ = tx.send(Msg::Job(id, JobEvent::Finished(Box::new(report))));
-            ctx.request_repaint();
+            Outcome::Finished(Box::new(report))
         });
     }
 
     /// Called from the preview dialog.
     pub(crate) fn approve_job(&mut self, id: u64) {
-        if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id) {
+        if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id)
+            && job.phase == Phase::Review
+            && job.worker.is_none()
+        {
             job.phase = Phase::Queued;
         }
         self.pump_queue();
-        self.ops.save_queue();
+        self.save_transfer_queue();
     }
 
     pub(crate) fn drop_job(&mut self, id: u64) {
-        self.ops.jobs.retain(|j| j.id != id);
-        self.ops.save_queue();
+        self.ops.dismiss_job(id);
+        self.save_transfer_queue();
     }
 
     /// Restarts the transfers saved last time, in their order. Each is planned again; one that
     /// was interrupted skips the files it already copied.
     pub(crate) fn resume_saved(&mut self) {
         for t in std::mem::take(&mut self.ops.saved) {
-            let Some(id) = self.start_transfer(t.kind, t.sources, t.dest, false) else {
+            let Some(id) = self.plan_transfer(t.kind, t.sources.clone(), t.dest.clone(), false)
+            else {
+                self.ops.saved.push(t);
                 continue;
             };
             if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id) {
@@ -242,7 +293,7 @@ impl App {
                 };
             }
         }
-        self.ops.save_queue();
+        self.save_transfer_queue();
     }
 
     /// Forgets one saved transfer, or all of them.
@@ -253,7 +304,7 @@ impl App {
             }
             _ => self.ops.saved.clear(),
         }
-        self.ops.save_queue();
+        self.save_transfer_queue();
     }
 
     /// Swaps a queued transfer with the previous (`up`) or next queued one: on a shared drive
@@ -273,7 +324,7 @@ impl App {
         };
         if let Some(k) = other {
             jobs.swap(i, k);
-            self.ops.save_queue();
+            self.save_transfer_queue();
         }
     }
 
@@ -284,11 +335,17 @@ impl App {
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
+        if self.ops.quitting {
+            return;
+        }
         let mut started = false;
-        for i in 0..self.ops.jobs.len() {
+        let mut i = 0;
+        while i < self.ops.jobs.len() {
             if self.ops.jobs[i].phase != Phase::Queued
+                || self.ops.jobs[i].worker.is_some()
                 || (self.ops.held && !self.ops.jobs[i].forced)
             {
+                i += 1;
                 continue;
             }
             let vols = &self.ops.jobs[i].volumes;
@@ -297,6 +354,7 @@ impl App {
                     j.phase == Phase::Running && j.volumes.iter().any(|v| vols.contains(v))
                 });
             if !busy {
+                let id = self.ops.jobs[i].id;
                 let steps = self.ops.jobs[i]
                     .plan
                     .as_mut()
@@ -304,11 +362,15 @@ impl App {
                     .unwrap_or_default();
                 self.spawn_execute(i, steps);
                 started = true;
+                if self.ops.jobs.get(i).is_none_or(|job| job.id != id) {
+                    continue;
+                }
             }
+            i += 1;
         }
         // Runs every frame: only write when a transfer started.
         if started {
-            self.ops.save_queue();
+            self.save_transfer_queue();
         }
     }
 
@@ -323,25 +385,27 @@ impl App {
         }
     }
 
-    // ---- worker events ------------------------------------------------------------
+    // ---- owned worker completion --------------------------------------------------
 
-    pub(crate) fn job_event(&mut self, id: u64, ev: JobEvent) {
-        let Some(i) = self.ops.jobs.iter().position(|j| j.id == id) else {
-            // The job was dismissed; unblock its worker.
-            match ev {
-                JobEvent::Conflict(_, reply) => {
-                    let _ = reply.send((Resolution::Skip, true));
-                }
-                JobEvent::Error(_, reply) => {
-                    let _ = reply.send(ErrorChoice::Cancel);
-                }
-                _ => {}
+    pub(crate) fn poll_job_workers(&mut self) {
+        let mut changed = false;
+        for i in (0..self.ops.jobs.len()).rev() {
+            self.ops.jobs[i].poll_worker();
+            if let Some(outcome) = self.ops.jobs[i].take_worker_outcome() {
+                self.job_outcome(i, outcome);
+                changed = true;
             }
-            return;
-        };
+        }
+        if changed {
+            self.pump_queue();
+            self.save_transfer_queue();
+        }
+    }
+
+    fn job_outcome(&mut self, i: usize, outcome: Outcome) {
         let job = &mut self.ops.jobs[i];
-        match ev {
-            JobEvent::Planned(plan, volumes) => {
+        match outcome {
+            Outcome::Planned(plan, volumes) => {
                 if let What::Transfer { kind, .. } = &mut job.what {
                     *kind = plan.kind;
                 }
@@ -354,16 +418,9 @@ impl App {
                 job.progress.bytes_total = plan.bytes;
                 let review = plan.needs_review();
                 job.plan = Some(*plan);
-                if review {
-                    job.phase = Phase::Review;
-                    self.ops.save_queue();
-                } else {
-                    job.phase = Phase::Queued;
-                    self.pump_queue();
-                    self.ops.save_queue();
-                }
+                job.phase = if review { Phase::Review } else { Phase::Queued };
             }
-            JobEvent::NewFolderReady(path) => {
+            Outcome::NewFolderReady(path) => {
                 if job.control.is_cancelled() {
                     self.ops.jobs.remove(i);
                     self.finish_quit();
@@ -374,30 +431,13 @@ impl App {
                 }
                 self.spawn_execute(i, vec![Step::MkDir(path)]);
             }
-            JobEvent::Progress(p) => {
-                job.progress = p;
-                job.update_speed();
+            Outcome::Cancelled => {
+                self.ops.jobs.remove(i);
+                self.finish_quit();
             }
-            JobEvent::Conflict(c, reply) => {
-                if job.control.is_cancelled() {
-                    let _ = reply.send((Resolution::Skip, true));
-                } else {
-                    job.apply_all = false;
-                    job.conflict = Some((*c, reply));
-                }
-            }
-            JobEvent::Error(e, reply) => {
-                if job.control.is_cancelled() {
-                    let _ = reply.send(ErrorChoice::Cancel);
-                } else {
-                    job.error = Some((*e, reply));
-                }
-            }
-            JobEvent::Finished(report) => {
+            Outcome::Finished(report) => {
                 let job = self.ops.jobs.remove(i);
                 self.finish_job(job, *report);
-                self.pump_queue();
-                self.ops.save_queue();
             }
         }
     }
@@ -467,6 +507,7 @@ impl App {
             }
         }
         let mut undo = None;
+        let mut history_changed = true;
         match &job.what {
             What::Undo { entry, .. } => {
                 self.ops.journal.finish_undo(*entry, &report);
@@ -478,12 +519,15 @@ impl App {
             }
             _ => {
                 let id = self.ops.journal.record(text.clone(), &report);
+                history_changed = id.is_some();
                 if report.undoable {
                     undo = id;
                 }
             }
         }
-        if let Err(e) = self.ops.save_journal() {
+        if (history_changed || self.ops.journal_error.is_some())
+            && let Err(e) = self.ops.save_journal()
+        {
             self.notify(format!("Couldn't save the undo history: {e}"));
         }
         if report.cancelled {
@@ -556,6 +600,15 @@ impl App {
                 focus: true,
                 is_dir,
             });
+        }
+        if self.ops.quitting
+            && (!report.errors.is_empty()
+                || !report.uncertain_trash.is_empty()
+                || !report.uncertain_copy.is_empty()
+                || !report.uncertain_paths.is_empty())
+        {
+            self.cancel_quit();
+            self.notify("Closing paused because a file operation failed. Review its details before closing.");
         }
         self.finish_quit();
     }
@@ -805,6 +858,9 @@ impl App {
     }
 
     pub(crate) fn new_folder(&mut self, s: usize) {
+        if !self.can_start_operation() {
+            return;
+        }
         let Some(dir) = self.current(s) else { return };
         let i = self.add_job(
             What::NewFolder {
@@ -814,28 +870,21 @@ impl App {
             },
             Phase::Planning,
         );
-        let (id, control) = (self.ops.jobs[i].id, self.ops.jobs[i].control.clone());
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
+        let control = self.ops.jobs[i].control.clone();
+        self.launch_job_worker(i, WorkerKind::NewFolder, move |_| {
             if control.is_cancelled() {
-                let _ = tx.send(Msg::Job(
-                    id,
-                    JobEvent::NewFolderReady(dir.join("New folder")),
-                ));
-                ctx.request_repaint();
-                return;
+                return Outcome::Cancelled;
             }
             let plain = dir.join("New folder");
-            let path = if std::fs::symlink_metadata(&plain).is_err() {
+            let path = if lucis_rover_ops::osfs::symlink_metadata(&plain).is_err() {
                 plain
             } else {
                 unique_path(&dir, "New folder", true, UniqueStyle::Numbered)
             };
-            if tx
-                .send(Msg::Job(id, JobEvent::NewFolderReady(path)))
-                .is_ok()
-            {
-                ctx.request_repaint();
+            if control.is_cancelled() {
+                Outcome::Cancelled
+            } else {
+                Outcome::NewFolderReady(path)
             }
         });
     }
@@ -972,25 +1021,34 @@ impl App {
 
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
-        self.ops.save_queue();
-        self.ops.confirm_quit = false;
-        self.ops.quitting = true;
-        for job in &mut self.ops.jobs {
-            job.cancel();
+        if let Err(error) = self.ops.begin_quit() {
+            self.ops.confirm_quit = true;
+            self.notify(format!(
+                "Closing paused because operation data couldn't be saved: {error}"
+            ));
+            return;
         }
-        self.ops
-            .jobs
-            .retain(|j| matches!(j.phase, Phase::Running | Phase::Planning));
         self.finish_quit();
     }
 
     pub(crate) fn cancel_quit(&mut self) {
-        self.ops.confirm_quit = false;
-        self.ops.quitting = false;
+        self.ops.cancel_closing();
         self.restart_on_exit = false;
     }
 
     pub(crate) fn finish_quit(&mut self) {
+        if self.ops.quitting && (self.ops.busy() || self.file_diff_saving()) {
+            self.ops.confirm_quit = true;
+            return;
+        }
+        if self.ops.quitting
+            && !self.ops.busy()
+            && !self.file_diff_saving()
+            && self.ops.persistence_pending()
+        {
+            self.ops.confirm_quit = true;
+            return;
+        }
         if !self.ops.quit_ready(self.file_diff_saving()) {
             return;
         }

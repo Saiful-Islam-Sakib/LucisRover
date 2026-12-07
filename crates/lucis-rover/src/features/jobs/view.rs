@@ -209,7 +209,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!(
-                    "{} left unfinished last time",
+                    "{} ready to resume",
                     count(n, "transfer", "transfers")
                 ))
                 .strong(),
@@ -223,7 +223,7 @@ impl App {
                     discard = Some(None);
                 }
                 if ui
-                    .small_button("Resume")
+                    .add_enabled(!self.ops.busy(), Button::new("Resume").small())
                     .on_hover_text("Plan them again and start; files already copied are skipped")
                     .clicked()
                 {
@@ -284,22 +284,37 @@ impl App {
         let saving = self.file_diff_saving();
         let unsaved = self.file_diff_dirty();
         let transfers = self.ops.busy();
+        let persistence = self.ops.persistence_pending();
+        let closing = self.ops.quitting;
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
-            } else { "Transfers are still running" });
+            } else if persistence { "Operation data hasn't been saved" }
+            else if closing { "Stopping file operations" }
+            else { "Transfers are still running" });
             if transfers {
-                ui.label(
+                ui.label(if closing {
+                    "Waiting for file operations to finish and record their outcomes. Started native calls may need time to return. You can keep the app running without losing the saved transfer list."
+                } else {
                     "Closing stops transfers. Files already copied stay where they are, and the \
-                     unfinished transfers are listed next time so you can resume them.",
-                );
+                     unfinished transfers are listed next time so you can resume them."
+                });
             }
             if saving {
                 ui.label("Started saves must finish before closing. If a save fails, the comparison stays open with its unsaved changes.");
             } else if unsaved {
                 ui.label("Save or discard the file comparison's changes before closing. Failed saves keep your changes available.");
+            }
+            if persistence {
+                ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
+                if let Some(error) = &self.ops.journal_error {
+                    ui.label(format!("Undo history: {error}"));
+                }
+                if let Some(error) = &self.ops.queue_error {
+                    ui.label(format!("Unfinished transfers: {error}"));
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -310,9 +325,12 @@ impl App {
                     if ui.button("Discard changes and close").clicked() {
                         choice = Some(Choice::Discard);
                     }
-                } else if ui.button(if saving { "Finish saves and close" } else {
-                    "Cancel transfers and close"
-                }).clicked() {
+                } else if ui.add_enabled(!closing || persistence, Button::new(
+                    if closing && !persistence { "Waiting for operations..." }
+                    else if saving { "Finish saves and close" }
+                    else if persistence { "Retry saving and close" }
+                    else { "Cancel transfers and close" }
+                )).clicked() {
                     choice = Some(Choice::Finish);
                 }
                 if ui.button("Keep running").clicked() {

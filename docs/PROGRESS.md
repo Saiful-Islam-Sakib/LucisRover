@@ -16,9 +16,10 @@ duplicate/comparison/disk-usage scans and file-comparison loading/saves are comp
 workers and architectural seams remain. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
-Link mutation effects and remaining operation/worker lifecycle work are still pending.
-Operation callback failures now preserve confirmed effects and remaining work; worker
-ownership and actual-exit/shutdown routing are next. Compression/extraction jobs now keep
+Link mutation effects and other worker lifecycle work are still pending.
+Operation callbacks and owned plan/execute/archive/new-folder tasks preserve confirmed effects
+through cancellation, late failures and actual thread exit; close/restart waits for persisted
+history and saved transfer intents. Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -732,6 +733,27 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   whitespace checks (2397; red evidence 2396). No real Bin/admin action.
   Mutation worker FIFO/actual-exit/persistence guards and the remaining Phase 3-5/final work
   are still pending.
+
+- R3 mutation-worker ownership complete: plan/execute/archive/new-folder workers are named,
+  feature-owned tasks instead of detached threads/global App job messages. A bounded FIFO keeps
+  progress/questions ordered and retains terminal receipts through actual thread exit, including
+  a failing final wake. Cancel escapes unanswered questions and backpressure; disconnected
+  questions fail explicitly. Dismissal/repeated close cannot replace or abandon an active worker.
+  Missing mutating outcomes block history replay and request conservative rescans; known
+  zero-effect spawn failures preserve unattempted Undo/Redo and accepted transfer intents.
+  History/queue write failures are visible and gate close/restart. Close saves/fixes persistence
+  before cancelling, freezes the accepted transfer list, and retains it through retry or Keep
+  running instead of replacing it with an empty post-cancel queue. New mutations/queue pumping
+  are stopped while closing; outcomes remain owned until applied and persisted.
+  Nine focused regressions and **180 selected tests pass / three ignored** (99 Ops, 81 app/
+  native/job/size/refresh/archive/comparison-save), with formatting, strict selected-package
+  all-target Clippy, app build and whitespace checks (2400/2402).
+  Isolated native copy/compress/extract and new-folder/rename flows assert actual bytes/history;
+  separate Undo and restart/Redo captures assert the intermediate empty-folder removal and
+  guarded recreation, not merely the final screenshot. Evidence: `refactor-operation-tasks`,
+  including `verification.json` (2404-2406). No real Bin/admin/process termination was used.
+  Active-history ordering/eviction is the next separate safety item. Column/icon generations,
+  browser extraction ownership, other workers and all remaining Phase 3-5/final gates remain.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

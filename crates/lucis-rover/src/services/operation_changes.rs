@@ -7,13 +7,13 @@ use lucis_rover_ops::{
     step::Step,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::{Path, PathBuf},
 };
 
 #[derive(Default)]
 pub(crate) struct Changes {
-    paths: HashSet<Vec<u8>>,
+    paths: HashMap<Vec<u8>, PathBuf>,
     ancestors: HashSet<Vec<u8>>,
 }
 
@@ -26,10 +26,15 @@ impl Changes {
         changes
     }
 
-    fn include(&mut self, path: &Path) {
-        if self.paths.insert(path_key(path)) {
+    pub(crate) fn include(&mut self, path: &Path) {
+        if let Entry::Vacant(entry) = self.paths.entry(path_key(path)) {
+            entry.insert(path.to_path_buf());
             self.ancestors.extend(path.ancestors().map(path_key));
         }
+    }
+
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.paths.values().map(PathBuf::as_path)
     }
 
     pub(crate) fn include_report(&mut self, report: &Report) {
@@ -51,7 +56,7 @@ impl Changes {
         self.ancestors.contains(&path_key(path))
             || path
                 .ancestors()
-                .any(|ancestor| self.paths.contains(&path_key(ancestor)))
+                .any(|ancestor| self.paths.contains_key(&path_key(ancestor)))
     }
 
     pub(crate) fn refresh_pane(&self, pane: &mut Pane, results: &[PathBuf], select_results: bool) {

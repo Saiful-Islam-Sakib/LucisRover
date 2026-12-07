@@ -1,0 +1,561 @@
+use super::{
+    state::{JOURNAL_FILE, Job, Ops, Phase, QUEUE_FILE, SavedTransfer, StartError, What},
+    worker::{Kind, MAX_UPDATES, Outcome, Worker},
+};
+use crate::services::{operation_changes::Changes, tasks::TaskError, wake::Wake};
+use lucis_rover_ops::{
+    exec::{
+        self, Conflict, Control, ErrorChoice, Observer, Options, Progress, Report, Resolution,
+        StepError,
+    },
+    journal::Journal,
+    osfs,
+    plan::Kind as TransferKind,
+    platform::StdPlatform,
+    step::Step,
+};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "lucis-owned-jobs-{}-{stamp}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, file: &str, json: &str) -> Result<(), String> {
+        fs::write(self.0.join(file), json).map_err(|error| error.to_string())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
+            eprintln!(
+                "Owned job fixture cleanup failed at {}: {error}",
+                self.0.display()
+            );
+        }
+    }
+}
+
+fn until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !ready() {
+        assert!(Instant::now() < deadline, "owned job did not settle");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn outcome(job: &mut Job) -> Outcome {
+    let mut result = None;
+    until(|| {
+        job.poll_worker();
+        result = job.take_worker_outcome();
+        result.is_some()
+    });
+    result.unwrap()
+}
+
+fn report(job: &mut Job) -> Report {
+    match outcome(job) {
+        Outcome::Finished(report) => *report,
+        _ => panic!("expected an operation report"),
+    }
+}
+
+fn transfer(source: &Path, destination: &Path) -> Job {
+    Job::new(
+        1,
+        What::Transfer {
+            kind: TransferKind::Copy,
+            sources: vec![source.to_path_buf()],
+            dest: destination.parent().unwrap().to_path_buf(),
+        },
+        Phase::Running,
+    )
+}
+
+struct Release(Arc<AtomicBool>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn held_wake() -> (Wake, mpsc::Receiver<()>, Release) {
+    let released = Arc::new(AtomicBool::new(false));
+    let release = Release(released.clone());
+    let entered = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel();
+    let wake = Wake::new(move |delay| {
+        if delay.is_zero() && !entered.swap(true, Ordering::AcqRel) {
+            tx.send(()).unwrap();
+            until(|| released.load(Ordering::Acquire));
+        }
+    });
+    (wake, rx, release)
+}
+
+#[test]
+fn dismissal_and_repeated_close_keep_ownership_through_actual_worker_exit() {
+    let temp = Temp::new();
+    let (wake, published, release) = held_wake();
+    let mut job = Job::new(1, What::Trash(Vec::new()), Phase::Running);
+    job.start_worker(Kind::Execution, &wake, |_| {
+        Outcome::Finished(Box::new(Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir("confirmed inverse".into())],
+            ..Report::default()
+        }))
+    })
+    .unwrap();
+    published.recv_timeout(WAIT).unwrap();
+    job.phase = Phase::Queued;
+    let mut ops = Ops::default();
+    ops.jobs.push(job);
+    ops.dismiss_job(1);
+    assert_eq!(ops.jobs.len(), 1);
+    ops.jobs[0].poll_worker();
+    assert!(ops.jobs[0].take_worker_outcome().is_none());
+    assert!(matches!(
+        ops.jobs[0].start_worker(Kind::NewFolder, &Wake::new(|_| {}), |_| {
+            panic!("a second worker replaced its active owner")
+        }),
+        Err(StartError::Active)
+    ));
+    ops.begin_quit_using(|file, json| temp.write(file, json))
+        .unwrap();
+    assert!(ops.modal_open() && ops.busy());
+    assert!(ops.gate_close(false, false) && !ops.quit_ready(false));
+    ops.dismiss_job(1);
+    assert_eq!(ops.jobs.len(), 1);
+    drop(release);
+    let report = report(&mut ops.jobs[0]);
+    assert_eq!(report.done, 1);
+    assert!(report.errors.is_empty());
+    assert_eq!(report.undo, vec![Step::MkDir("confirmed inverse".into())]);
+    ops.journal
+        .record("completed before cancellation".into(), &report);
+    ops.save_journal_using(|json| temp.write(JOURNAL_FILE, json))
+        .unwrap();
+    ops.jobs.clear();
+    assert!(ops.quit_ready(false));
+}
+
+#[test]
+fn bounded_progress_stays_fifo_and_cancel_preserves_the_terminal_report() {
+    let control = Arc::new(Control::default());
+    let attempted = Arc::new(AtomicUsize::new(0));
+    let counter = attempted.clone();
+    let mut worker = Worker::spawn(
+        Kind::Execution,
+        control.clone(),
+        &Wake::new(|_| {}),
+        move |observer| {
+            for n in 0..MAX_UPDATES * 3 {
+                counter.fetch_add(1, Ordering::Release);
+                observer.progress(&Progress {
+                    steps_done: n as u64,
+                    ..Progress::default()
+                });
+            }
+            Outcome::Finished(Box::new(Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("retained receipt".into())],
+                ..Report::default()
+            }))
+        },
+    )
+    .unwrap();
+    until(|| attempted.load(Ordering::Acquire) > MAX_UPDATES);
+    control.cancel();
+    let mut seen = Vec::new();
+    let mut finished = None;
+    until(|| {
+        for event in worker.poll() {
+            if let super::state::JobEvent::Progress(progress) = event {
+                seen.push(progress.steps_done);
+            } else {
+                panic!("unexpected question in a progress-only worker");
+            }
+        }
+        finished = worker.take_finished();
+        finished.is_some()
+    });
+    assert_eq!(seen, (0..seen.len() as u64).collect::<Vec<_>>());
+    assert_eq!(seen.len(), MAX_UPDATES);
+    let finished = finished.unwrap();
+    assert!(finished.error.is_none());
+    let Some(Outcome::Finished(report)) = finished.outcome else {
+        panic!("missing terminal report")
+    };
+    assert!(report.cancelled && report.undoable);
+    assert_eq!(report.done, 1);
+    assert_eq!(report.undo, vec![Step::MkDir("retained receipt".into())]);
+}
+
+struct Quiet;
+
+impl Observer for Quiet {
+    fn progress(&mut self, _: &Progress) {}
+    fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+        (Resolution::Skip, false)
+    }
+    fn error(&mut self, _: &StepError) -> ErrorChoice {
+        ErrorChoice::Cancel
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn late_task_wake_failure_keeps_actual_native_copy_bytes_guard_and_history() {
+    use lucis_rover_platform::fs::FileReference;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    let temp = Temp::new();
+    let folder = temp.0.join("output");
+    fs::create_dir(&folder).unwrap();
+    let name = OsString::from_wide(&[b'n'.into(), 0xd800, b'.'.into(), b' '.into()]);
+    let source = temp.0.join(&name);
+    let destination = folder.join(&name);
+    let alias = folder.join(name.to_string_lossy().as_ref());
+    osfs::write(&source, b"native producer bytes").unwrap();
+    osfs::write(&alias, b"foreign display alias").unwrap();
+    let steps = vec![Step::Copy {
+        src: source.clone(),
+        dst: destination.clone(),
+        size: 21,
+    }];
+    let mut job = transfer(&source, &destination);
+    job.changes = Changes::from_steps(&steps);
+    let control = job.control.clone();
+    let wake = Wake::new(|delay| {
+        if delay.is_zero() {
+            panic!("post-result wake failed");
+        }
+    });
+    job.start_worker(Kind::Execution, &wake, move |_| {
+        let report = exec::execute(
+            steps,
+            &StdPlatform,
+            Options {
+                verify: true,
+                ..Options::default()
+            },
+            &control,
+            &mut Quiet,
+        );
+        Outcome::Finished(Box::new(report))
+    })
+    .unwrap();
+    let report = report(&mut job);
+    assert_eq!(report.done, 1);
+    assert!(report.cancelled && report.undoable && !report.irreversible);
+    assert_eq!(report.errors.len(), 1);
+    assert!(report.errors[0].reason.contains("post-result wake failed"));
+    let [Step::TrashOwned(files)] = report.undo.as_slice() else {
+        panic!("copy guard was lost")
+    };
+    assert_eq!(files[0].path, destination);
+    assert_eq!(
+        files[0].identity,
+        FileReference::open(&destination).unwrap().identity()
+    );
+    assert_eq!(osfs::read(&source).unwrap(), b"native producer bytes");
+    assert_eq!(osfs::read(&destination).unwrap(), b"native producer bytes");
+    assert_eq!(osfs::read(&alias).unwrap(), b"foreign display alias");
+    let mut journal = Journal::default();
+    let id = journal
+        .record("confirmed copy, failed wake".into(), &report)
+        .unwrap();
+    temp.write(JOURNAL_FILE, &serde_json::to_string(&journal).unwrap())
+        .unwrap();
+    let restored: Journal =
+        serde_json::from_slice(&fs::read(temp.0.join(JOURNAL_FILE)).unwrap()).unwrap();
+    assert_eq!(restored.next_undo().unwrap().id, id);
+    assert_eq!(restored.next_undo().unwrap().undo, report.undo);
+}
+
+#[test]
+fn missing_archive_outcome_keeps_real_output_and_blocks_automatic_history_replay() {
+    use std::io::Read;
+
+    let temp = Temp::new();
+    let source = temp.0.join("source.txt");
+    let destination = temp.0.join("output.zip");
+    fs::write(&source, b"archive source bytes").unwrap();
+    let pack = crate::zipjob::Pack::default();
+    let mut job = Job::new(
+        1,
+        What::Compress {
+            sources: vec![source.clone()],
+            dest: destination.clone(),
+            pack: pack.clone(),
+        },
+        Phase::Running,
+    );
+    job.changes.include(&destination);
+    let control = job.control.clone();
+    let input = source.clone();
+    let output = destination.clone();
+    job.start_worker(Kind::Archive, &Wake::new(|_| {}), move |_| {
+        let report = crate::zipjob::compress(&[input], &output, &pack, &control, &mut |_| {});
+        assert!(report.errors.is_empty());
+        drop(report);
+        panic!("failure before publishing the archive outcome");
+    })
+    .unwrap();
+    let report = report(&mut job);
+    assert!(report.cancelled && report.irreversible && !report.undoable);
+    assert!(report.undo.is_empty());
+    assert!(report.uncertain_paths.contains(&destination));
+    assert!(report.errors[0].reason.contains("before publishing"));
+    let mut archive = zip::ZipArchive::new(osfs::open(&destination).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    archive
+        .by_name("source.txt")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, b"archive source bytes");
+    assert_eq!(fs::read(source).unwrap(), b"archive source bytes");
+    drop(archive);
+    let mut journal = Journal::default();
+    journal.record(
+        "older".into(),
+        &Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir("old".into())],
+            ..Report::default()
+        },
+    );
+    let id = journal
+        .record("unconfirmed archive".into(), &report)
+        .unwrap();
+    assert!(!journal.get(id).unwrap().undoable);
+    assert!(journal.next_undo().is_none());
+}
+
+#[test]
+fn preparation_panics_are_explicit_without_claiming_unconfirmed_mutation() {
+    let temp = Temp::new();
+    for kind in [Kind::Planning, Kind::NewFolder] {
+        let mut job = Job::new(
+            1,
+            What::NewFolder {
+                directory: temp.0.clone(),
+                path: None,
+                side: 0,
+            },
+            Phase::Planning,
+        );
+        job.start_worker(kind, &Wake::new(|_| {}), |_| panic!("preparation failed"))
+            .unwrap();
+        let report = report(&mut job);
+        assert!(!report.irreversible && report.uncertain_paths.is_empty());
+        assert_eq!(report.done, 0);
+        assert!(report.errors[0].reason.contains("preparation failed"));
+    }
+}
+
+fn question_case(disconnect: bool, missing_source: bool) {
+    let temp = Temp::new();
+    let source = temp.0.join("source");
+    let folder = temp.0.join("output");
+    fs::create_dir(&folder).unwrap();
+    let destination = folder.join("source");
+    if !missing_source {
+        fs::write(&source, b"new source").unwrap();
+    }
+    fs::write(&destination, b"old destination").unwrap();
+    let steps = vec![Step::Copy {
+        src: source.clone(),
+        dst: destination.clone(),
+        size: 10,
+    }];
+    let mut job = transfer(&source, &destination);
+    job.changes = Changes::from_steps(&steps);
+    let requested = steps.clone();
+    let control = job.control.clone();
+    job.start_worker(Kind::Execution, &Wake::new(|_| {}), move |observer| {
+        Outcome::Finished(Box::new(exec::execute(
+            steps,
+            &StdPlatform,
+            Options::default(),
+            &control,
+            observer,
+        )))
+    })
+    .unwrap();
+    until(|| {
+        job.poll_worker();
+        job.has_question()
+    });
+    if disconnect {
+        job.conflict = None;
+        job.error = None;
+    } else {
+        // Keep the UI reply sender alive: cancellation must not depend on receiving its answer.
+        job.control.cancel();
+    }
+    let report = report(&mut job);
+    assert!(report.cancelled && !report.irreversible);
+    assert_eq!(report.done, 0);
+    assert_eq!(report.remaining, requested);
+    assert!(report.undo.is_empty());
+    assert_eq!(fs::read(&destination).unwrap(), b"old destination");
+    if !missing_source {
+        assert_eq!(fs::read(source).unwrap(), b"new source");
+    }
+    assert_eq!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.reason.contains("question closed")),
+        disconnect
+    );
+}
+
+#[test]
+fn cancelling_questions_does_not_wait_for_unanswered_ui_channels() {
+    for missing_source in [false, true] {
+        question_case(false, missing_source);
+    }
+}
+
+#[test]
+fn disconnected_questions_stop_explicitly_without_mutating_the_target() {
+    for missing_source in [false, true] {
+        question_case(true, missing_source);
+    }
+}
+
+#[test]
+fn spawn_failure_preserves_unattempted_undo_and_redo_without_unknown_effects() {
+    for redo in [false, true] {
+        let mut journal = Journal::default();
+        let steps = vec![Step::MkDir("not attempted".into())];
+        let id = journal
+            .record(
+                "original".into(),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: steps.clone(),
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        let what = if redo {
+            journal.mark_undone(id, steps.clone());
+            What::Redo {
+                entry: id,
+                label: "original".into(),
+            }
+        } else {
+            What::Undo {
+                entry: id,
+                label: "original".into(),
+            }
+        };
+        let job = Job::new(1, what, Phase::Running);
+        let report = job.failed_to_start(
+            TaskError::Spawn {
+                name: "file-operation".into(),
+                error: io::Error::other("injected thread creation failure"),
+            },
+            &journal,
+        );
+        assert!(!report.irreversible && report.uncertain_paths.is_empty());
+        assert_eq!(report.remaining, steps);
+        assert!(report.errors[0].reason.contains("thread creation failure"));
+        if redo {
+            journal.finish_redo(id, &report);
+            assert_eq!(journal.next_redo().unwrap().id, id);
+        } else {
+            journal.finish_undo(id, &report);
+            assert_eq!(journal.next_undo().unwrap().id, id);
+        }
+    }
+}
+
+#[test]
+fn persistence_failures_gate_close_and_retry_keeps_frozen_transfer_intents() {
+    let temp = Temp::new();
+    let source = temp.0.join("source");
+    let destination = temp.0.join("output").join("source");
+    let mut ops = Ops::default();
+    ops.jobs.push(transfer(&source, &destination));
+    let expected = ops.unfinished();
+    assert!(
+        ops.begin_quit_using(|_, json| fs::write(&temp.0, json).map_err(|e| e.to_string()))
+            .is_err()
+    );
+    assert!(!ops.quitting && !ops.jobs[0].control.is_cancelled());
+    assert!(ops.queue_error.is_some());
+    assert!(ops.gate_close(false, false));
+    ops.begin_quit_using(|file, json| temp.write(file, json))
+        .unwrap();
+    assert!(ops.quitting && ops.jobs[0].control.is_cancelled());
+    let frozen = fs::read(temp.0.join(QUEUE_FILE)).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Vec<SavedTransfer>>(&frozen).unwrap(),
+        expected
+    );
+    ops.jobs.clear();
+    ops.journal.record(
+        "completed changes".into(),
+        &Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir(source)],
+            ..Report::default()
+        },
+    );
+    assert!(
+        ops.save_journal_using(|json| fs::write(&temp.0, json).map_err(|e| e.to_string()))
+            .is_err()
+    );
+    assert!(ops.journal_error.is_some());
+    assert!(ops.gate_close(false, false) && !ops.quit_ready(false));
+    ops.begin_quit_using(|file, json| temp.write(file, json))
+        .unwrap();
+    assert_eq!(fs::read(temp.0.join(QUEUE_FILE)).unwrap(), frozen);
+    assert!(ops.quit_ready(false));
+    let restored: Journal =
+        serde_json::from_slice(&fs::read(temp.0.join(JOURNAL_FILE)).unwrap()).unwrap();
+    assert!(restored.next_undo().is_some());
+    ops.cancel_closing();
+    assert!(!ops.quitting && !ops.confirm_quit);
+    assert_eq!(ops.saved, expected);
+    ops.save_queue_using(|json| temp.write(QUEUE_FILE, json))
+        .unwrap();
+    assert_eq!(fs::read(temp.0.join(QUEUE_FILE)).unwrap(), frozen);
+}

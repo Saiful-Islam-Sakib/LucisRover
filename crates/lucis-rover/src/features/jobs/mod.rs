@@ -1,5 +1,9 @@
 mod controller;
 pub(crate) mod state;
 pub(crate) mod view;
+mod worker;
 
-pub(crate) use state::{Closing, JobEvent, Ops, Phase, Rename, TOAST_TIME, What, items};
+#[cfg(test)]
+mod tests;
+
+pub(crate) use state::{Closing, Ops, Phase, Rename, TOAST_TIME, What, items};

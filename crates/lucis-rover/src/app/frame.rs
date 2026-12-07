@@ -20,6 +20,7 @@ impl eframe::App for App {
         }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
+        self.poll_job_workers();
         self.drive_box_search();
         self.update_tabs();
         self.activate_side_under_pointer(&ctx);
@@ -109,6 +110,8 @@ impl eframe::App for App {
             .any(|s| matches!(self.pane(s).state(), LoadState::Loading));
         if loading {
             ctx.request_repaint_after(Duration::from_millis(150));
+        } else if self.ops.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
         self.icons.flush(&self.tx, &ctx);
         self.save_session(false);

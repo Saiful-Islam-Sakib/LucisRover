@@ -1,7 +1,8 @@
 //! Feature state and non-rendering logic.
 
+use super::worker::{self, ChannelObserver, Kind as WorkerKind, Outcome, Worker};
 use crate::{
-    services::{operation_changes::Changes, scan_receipts::Recycled},
+    services::{operation_changes::Changes, scan_receipts::Recycled, tasks::TaskError, wake::Wake},
     session::Session,
 };
 use lucis_rover_core::{path::display_path, path_serde};
@@ -27,13 +28,16 @@ pub(super) const QUEUE_FILE: &str = "queue.json";
 
 pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
 
-pub(crate) enum JobEvent {
-    Planned(Box<Plan>, Vec<String>),
-    NewFolderReady(PathBuf),
+pub(super) enum JobEvent {
     Progress(Progress),
     Conflict(Box<Conflict>, Sender<(Resolution, bool)>),
     Error(Box<StepError>, Sender<ErrorChoice>),
-    Finished(Box<Report>),
+}
+
+#[derive(Debug)]
+pub(super) enum StartError {
+    Active,
+    Spawn(TaskError),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +130,7 @@ pub(crate) struct Job {
     pub(super) forced: bool,
     pub(super) scan_origins: ScanOrigins,
     pub(super) changes: Changes,
+    pub(super) worker: Option<Worker>,
 }
 
 #[derive(Default)]
@@ -187,7 +192,119 @@ impl Job {
             forced: false,
             scan_origins: ScanOrigins::default(),
             changes: Changes::default(),
+            worker: None,
         }
+    }
+
+    pub(super) fn start_worker(
+        &mut self,
+        kind: WorkerKind,
+        wake: &Wake,
+        work: impl FnOnce(&mut ChannelObserver) -> Outcome + Send + 'static,
+    ) -> Result<(), StartError> {
+        if self.worker.is_some() {
+            return Err(StartError::Active);
+        }
+        self.worker =
+            Some(Worker::spawn(kind, self.control.clone(), wake, work).map_err(StartError::Spawn)?);
+        Ok(())
+    }
+
+    pub(super) fn poll_worker(&mut self) {
+        let updates = self.worker.as_mut().map(Worker::poll).unwrap_or_default();
+        for event in updates {
+            match event {
+                JobEvent::Progress(progress) => {
+                    self.progress = progress;
+                    self.update_speed();
+                }
+                JobEvent::Conflict(conflict, reply) => {
+                    if self.control.is_cancelled() {
+                        let _ = reply.send((Resolution::Skip, false));
+                    } else {
+                        self.apply_all = false;
+                        self.conflict = Some((*conflict, reply));
+                    }
+                }
+                JobEvent::Error(error, reply) => {
+                    if self.control.is_cancelled() {
+                        let _ = reply.send(ErrorChoice::Cancel);
+                    } else {
+                        self.error = Some((*error, reply));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn take_worker_outcome(&mut self) -> Option<Outcome> {
+        let worker = self.worker.as_mut()?;
+        let kind = worker.kind;
+        let completion = worker.take_finished()?;
+        self.worker = None;
+        Some(match (completion.outcome, completion.error) {
+            (Some(Outcome::Finished(mut report)), Some(error)) => {
+                report
+                    .errors
+                    .push(worker::failure(self.worker_context(), error.to_string()));
+                report.cancelled = true;
+                Outcome::Finished(report)
+            }
+            (Some(outcome), None) => outcome,
+            (_, error) => Outcome::Finished(Box::new(self.failed_worker(
+                error.map_or_else(
+                    || "The background operation stopped without its outcome.".into(),
+                    |error| error.to_string(),
+                ),
+                kind.mutates(),
+            ))),
+        })
+    }
+
+    fn worker_context(&self) -> PathBuf {
+        if !self.progress.current.as_os_str().is_empty() {
+            return self.progress.current.clone();
+        }
+        match &self.what {
+            What::Transfer { dest, .. } | What::Compress { dest, .. } => dest.clone(),
+            What::Trash(paths) | What::Delete(paths) => paths.first().cloned().unwrap_or_default(),
+            What::NewFolder { directory, .. } => directory.clone(),
+            What::Rename { src, .. } => src.clone(),
+            What::BatchRename { folder, .. } | What::Links { folder, .. } => folder.clone(),
+            What::Sync { left, .. } => left.clone(),
+            What::Extract { archive, .. } => archive.clone(),
+            What::Undo { .. } | What::Redo { .. } => self
+                .changes
+                .paths()
+                .next()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        }
+    }
+
+    fn failed_worker(&self, reason: String, unconfirmed: bool) -> Report {
+        Report {
+            errors: vec![worker::failure(self.worker_context(), reason)],
+            cancelled: unconfirmed || self.control.is_cancelled(),
+            irreversible: unconfirmed,
+            uncertain_paths: if unconfirmed {
+                self.changes.paths().map(Path::to_path_buf).collect()
+            } else {
+                Vec::new()
+            },
+            ..Report::default()
+        }
+    }
+
+    pub(super) fn failed_to_start(&self, error: TaskError, journal: &Journal) -> Report {
+        let mut report = self.failed_worker(error.to_string(), false);
+        report.remaining = match &self.what {
+            What::Undo { entry, .. } => journal.get(*entry).map(|entry| entry.undo.clone()),
+            What::Redo { entry, .. } => journal.get(*entry).map(|entry| entry.redo.clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        report
     }
 
     pub(super) fn recycled(&self, report: &Report) -> Recycled {
@@ -375,6 +492,32 @@ impl Job {
         }
     }
 
+    pub(super) fn unfinished_transfer(&self) -> Option<SavedTransfer> {
+        if self.control.is_cancelled() {
+            return None;
+        }
+        let What::Transfer {
+            kind,
+            sources,
+            dest,
+        } = &self.what
+        else {
+            return None;
+        };
+        Some(SavedTransfer {
+            kind: if self.phase == Phase::Planning {
+                self.requested
+            } else {
+                Some(*kind)
+            },
+            sources: sources.clone(),
+            dest: dest.clone(),
+            policy: self.options.policy,
+            verify: self.options.verify,
+            interrupted: self.phase == Phase::Running,
+        })
+    }
+
     /// Stops the job, answering any open question so the worker isn't left waiting.
     pub fn cancel(&mut self) {
         self.control.cancel();
@@ -458,6 +601,9 @@ pub(crate) struct Ops {
     pub held: bool,
     /// What `queue.json` holds now.
     pub(super) queue_json: String,
+    pub(super) journal_error: Option<String>,
+    pub(super) queue_error: Option<String>,
+    frozen_queue: Option<Vec<SavedTransfer>>,
 }
 
 /// The "Close programs" step of an error dialog.
@@ -497,50 +643,98 @@ impl Ops {
     /// Transfers that aren't finished: restored but not resumed, waiting, or running.
     pub(super) fn unfinished(&self) -> Vec<SavedTransfer> {
         let mut list = self.saved.clone();
-        for j in &self.jobs {
-            let What::Transfer {
-                kind,
-                sources,
-                dest,
-            } = &j.what
-            else {
-                continue;
-            };
-            if j.control.is_cancelled() {
-                continue;
-            }
-            list.push(SavedTransfer {
-                kind: if j.phase == Phase::Planning {
-                    j.requested
-                } else {
-                    Some(*kind)
-                },
-                sources: sources.clone(),
-                dest: dest.clone(),
-                policy: j.options.policy,
-                verify: j.options.verify,
-                interrupted: j.phase == Phase::Running,
-            });
-        }
+        list.extend(self.jobs.iter().filter_map(Job::unfinished_transfer));
         list
     }
 
     /// Writes `queue.json` when the unfinished transfers changed.
-    pub(super) fn save_queue(&mut self) {
-        if self.quitting {
-            return;
-        }
-        let Ok(json) = serde_json::to_string(&self.unfinished()) else {
-            return;
-        };
-        if json != self.queue_json && Session::write_config(QUEUE_FILE, &json).is_ok() {
-            self.queue_json = json;
-        }
+    pub(super) fn save_queue(&mut self) -> Result<(), String> {
+        self.save_queue_using(|json| {
+            Session::write_config(QUEUE_FILE, json).map_err(|error| error.to_string())
+        })
     }
 
-    pub(super) fn save_journal(&self) -> Result<(), String> {
-        let json = serde_json::to_string(&self.journal).map_err(|e| e.to_string())?;
-        Session::write_config(JOURNAL_FILE, &json).map_err(|e| e.to_string())
+    pub(super) fn save_queue_using(
+        &mut self,
+        write: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.quitting {
+            return Ok(());
+        }
+        let result = (|| {
+            let json = serde_json::to_string(&self.unfinished()).map_err(|e| e.to_string())?;
+            if json != self.queue_json {
+                write(&json)?;
+                self.queue_json = json;
+            }
+            Ok(())
+        })();
+        self.queue_error = result.as_ref().err().cloned();
+        result
+    }
+
+    pub(super) fn save_journal(&mut self) -> Result<(), String> {
+        self.save_journal_using(|json| {
+            Session::write_config(JOURNAL_FILE, json).map_err(|error| error.to_string())
+        })
+    }
+
+    pub(super) fn save_journal_using(
+        &mut self,
+        write: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let result = (|| {
+            let json = serde_json::to_string(&self.journal).map_err(|e| e.to_string())?;
+            write(&json)
+        })();
+        self.journal_error = result.as_ref().err().cloned();
+        result
+    }
+
+    pub(super) fn persistence_pending(&self) -> bool {
+        self.journal_error.is_some() || self.queue_error.is_some()
+    }
+
+    pub(super) fn begin_quit(&mut self) -> Result<(), String> {
+        self.begin_quit_using(|file, json| {
+            Session::write_config(file, json).map_err(|error| error.to_string())
+        })
+    }
+
+    pub(super) fn begin_quit_using(
+        &mut self,
+        mut write: impl FnMut(&str, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.journal_error.is_some() {
+            self.save_journal_using(|json| write(JOURNAL_FILE, json))?;
+        }
+        if self.quitting {
+            self.confirm_quit = false;
+            return Ok(());
+        }
+        self.save_queue_using(|json| write(QUEUE_FILE, json))?;
+        self.freeze_for_quit();
+        Ok(())
+    }
+
+    fn freeze_for_quit(&mut self) {
+        self.frozen_queue = Some(self.unfinished());
+        self.confirm_quit = false;
+        self.quitting = true;
+        for job in &mut self.jobs {
+            job.cancel();
+        }
+        self.jobs.retain(|job| {
+            job.worker.is_some() || matches!(job.phase, Phase::Running | Phase::Planning)
+        });
+    }
+
+    pub(super) fn cancel_closing(&mut self) {
+        if let Some(saved) = self.frozen_queue.take() {
+            self.saved = saved;
+        }
+        self.confirm_quit = false;
+        self.quitting = false;
     }
 
     pub fn active(&self) -> impl Iterator<Item = &Job> {
@@ -550,11 +744,22 @@ impl Ops {
     pub fn busy(&self) -> bool {
         self.jobs
             .iter()
-            .any(|j| matches!(j.phase, Phase::Running | Phase::Planning))
+            .any(|j| j.worker.is_some() || matches!(j.phase, Phase::Running | Phase::Planning))
+    }
+
+    pub(super) fn dismiss_job(&mut self, id: u64) {
+        let Some(i) = self.jobs.iter().position(|job| job.id == id) else {
+            return;
+        };
+        let job = &mut self.jobs[i];
+        job.cancel();
+        if job.worker.is_none() && !matches!(job.phase, Phase::Running | Phase::Planning) {
+            self.jobs.remove(i);
+        }
     }
 
     pub(super) fn gate_close(&mut self, saving: bool, unsaved: bool) -> bool {
-        let blocked = self.busy() || saving || unsaved;
+        let blocked = self.busy() || saving || unsaved || self.persistence_pending();
         if blocked && !self.quitting {
             self.confirm_quit = true;
         }
@@ -562,13 +767,14 @@ impl Ops {
     }
 
     pub(super) fn quit_ready(&self, saving: bool) -> bool {
-        self.quitting && !self.busy() && !saving
+        self.quitting && !self.busy() && !saving && !self.persistence_pending()
     }
 
     /// A dialog is waiting for the user (keyboard shortcuts pause meanwhile).
     pub fn modal_open(&self) -> bool {
         self.confirm.is_some()
             || self.confirm_quit
+            || self.quitting
             || self
                 .jobs
                 .iter()
