@@ -9,19 +9,19 @@ use lucis_rover_core::path::display_path;
 
 use crate::{
     app::App,
-    bookmarks::{Bookmark, Tag},
+    bookmarks::Tag,
     fonts,
     theme::{self, Theme, glyph},
     ui::widgets::{chip, field, field_fill, ghost_button, heading, primary_button},
 };
 
+use super::state::BookmarkDraft;
+
 const WIDTH: f32 = 384.0;
 
 pub(crate) struct BmPopup {
-    path: PathBuf,
-    draft: Bookmark,
+    state: BookmarkDraft,
     anchor: Rect,
-    created: bool,
     opened: u64,
     focus_name: bool,
 }
@@ -41,14 +41,13 @@ impl App {
     /// star again while the editor is open just closes it.
     pub(crate) fn edit_bookmark(&mut self, path: PathBuf, anchor: Rect) {
         if let Some(p) = self.bm_popup.take() {
-            let same = p.path == path;
+            let same = p.state.path == path;
             self.commit_bookmark(p);
             if same {
                 return;
             }
         }
-        let created = self.bookmarks.find(&path).is_none();
-        let i = self.bookmarks.add(path.clone());
+        let state = BookmarkDraft::new(path, &mut self.bookmarks);
         let anchor = if anchor.is_finite() && anchor.is_positive() {
             anchor
         } else {
@@ -59,31 +58,27 @@ impl App {
             )
         };
         self.bm_popup = Some(BmPopup {
-            path,
-            draft: self.bookmarks.items[i].clone(),
+            state,
             anchor,
-            created,
             opened: self.ctx.cumulative_pass_nr(),
             focus_name: true,
         });
     }
 
     fn commit_bookmark(&mut self, p: BmPopup) {
-        if let Some(i) = self.bookmarks.find(&p.path) {
-            self.bookmarks.update(i, p.draft);
-        }
+        p.state.commit(&mut self.bookmarks);
     }
 
     pub(crate) fn bookmark_popup(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.bm_popup.take() else {
             return;
         };
-        if self.bookmarks.find(&p.path).is_none() {
+        if self.bookmarks.find(&p.state.path).is_none() {
             return;
         }
         let t = Theme::get(ctx);
         let folders = self.bookmarks.folders();
-        let index = self.bookmarks.find(&p.path).unwrap_or(0);
+        let index = self.bookmarks.find(&p.state.path).unwrap_or(0);
         let owners: Vec<Option<String>> = (1..=9u8)
             .map(|n| {
                 self.bookmarks
@@ -131,10 +126,8 @@ impl App {
             None => self.bm_popup = Some(p),
             Some(Close::Keep) => self.commit_bookmark(p),
             Some(Close::Remove) => {
-                if let Some(i) = self.bookmarks.find(&p.path) {
-                    self.bookmarks.remove(i);
-                }
-                self.notify(format!("Removed bookmark \"{}\"", p.draft.name));
+                p.state.remove(&mut self.bookmarks);
+                self.notify(format!("Removed bookmark \"{}\"", p.state.draft.name));
             }
         }
     }
@@ -155,7 +148,7 @@ fn editor(
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(
-                RichText::new(if p.created {
+                RichText::new(if p.state.created {
                     "Bookmark added"
                 } else {
                     "Edit bookmark"
@@ -163,12 +156,16 @@ fn editor(
                 .font(FontId::new(t.font + 2.0, fonts::semibold()))
                 .color(t.text),
             );
-            let kind = if p.path.is_file() { "File" } else { "Folder" };
+            let kind = if p.state.path.is_file() {
+                "File"
+            } else {
+                "Folder"
+            };
             let (r, _) = ui.allocate_exact_size(Vec2::new(WIDTH - 90.0, 16.0), Sense::hover());
             theme::paint_text(
                 ui,
                 r,
-                &format!("{kind} · {}", display_path(&p.path)),
+                &format!("{kind} · {}", display_path(&p.state.path)),
                 FontId::proportional(t.small()),
                 t.muted,
                 false,
@@ -193,7 +190,7 @@ fn editor(
         ui,
         t,
         "bm-name",
-        &mut p.draft.name,
+        &mut p.state.draft.name,
         "Name",
         Some(glyph::STAR),
         WIDTH,
@@ -207,7 +204,7 @@ fn editor(
         ui,
         t,
         "bm-folder",
-        &mut p.draft.folder,
+        &mut p.state.draft.folder,
         "Top level — use / to nest, e.g. Work/Clients",
         Some(glyph::FOLDER),
         WIDTH,
@@ -215,13 +212,13 @@ fn editor(
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-        let cur = crate::bookmarks::normalize_folder(&p.draft.folder);
+        let cur = crate::bookmarks::normalize_folder(&p.state.draft.folder);
         if chip(ui, t, "Top level", cur.is_empty()).clicked() {
-            p.draft.folder.clear();
+            p.state.draft.folder.clear();
         }
         for f in folders.iter().take(12) {
             if chip(ui, t, f, cur == *f).clicked() {
-                p.draft.folder = f.clone();
+                p.state.draft.folder = f.clone();
             }
         }
     });
@@ -229,16 +226,16 @@ fn editor(
     heading(ui, t, "Color");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let none = color_dot(ui, t, None, p.draft.color.is_none()).on_hover_text("No color");
+        let none = color_dot(ui, t, None, p.state.draft.color.is_none()).on_hover_text("No color");
         if none.clicked() {
-            p.draft.color = None;
+            p.state.draft.color = None;
         }
         for tag in Tag::ALL {
-            if color_dot(ui, t, Some(tag), p.draft.color == Some(tag))
+            if color_dot(ui, t, Some(tag), p.state.draft.color == Some(tag))
                 .on_hover_text(tag.label())
                 .clicked()
             {
-                p.draft.color = Some(tag);
+                p.state.draft.color = Some(tag);
             }
         }
     });
@@ -255,7 +252,7 @@ fn editor(
     let mut child =
         ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(12.0, 7.0))));
     child.add(
-        egui::TextEdit::multiline(&mut p.draft.note)
+        egui::TextEdit::multiline(&mut p.state.draft.note)
             .id_salt("bm-note")
             .frame(egui::Frame::NONE)
             .hint_text(RichText::new("Optional — what this is for").color(t.faint))
@@ -266,11 +263,11 @@ fn editor(
     heading(ui, t, "Shortcut  ·  Ctrl+Alt+");
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
-        if chip(ui, t, "None", p.draft.shortcut.is_none()).clicked() {
-            p.draft.shortcut = None;
+        if chip(ui, t, "None", p.state.draft.shortcut.is_none()).clicked() {
+            p.state.draft.shortcut = None;
         }
         for n in 1..=9u8 {
-            let on = p.draft.shortcut == Some(n);
+            let on = p.state.draft.shortcut == Some(n);
             let resp = chip(ui, t, &n.to_string(), on);
             let resp = match &owners[n as usize - 1] {
                 Some(o) => {
@@ -286,7 +283,7 @@ fn editor(
                 None => resp.on_hover_text(format!("Ctrl+Alt+{n}")),
             };
             if resp.clicked() {
-                p.draft.shortcut = Some(n);
+                p.state.draft.shortcut = Some(n);
             }
         }
     });

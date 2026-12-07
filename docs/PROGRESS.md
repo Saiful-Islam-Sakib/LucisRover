@@ -138,6 +138,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   render. Four focused plugin/preview regressions, formatting and strict app Clippy pass.
   Existing registry-poison and worker-failure behavior is unchanged in this extraction;
   explicit failure handling and owned task lifecycles remain Phase 3 work.
+- R2.2 bookmark composition complete: editable bookmark identity/draft and create/commit/remove
+  behavior live in feature state. Popup geometry, frame freshness and input focus remain in
+  the view, with explicit composition rather than implicit dereferencing.
+  Two new regressions cover path-based commit after reordering, store normalization/shortcut
+  reassignment and stale drafts after removal; all six focused bookmark regressions pass.
+  Formatting, strict app Clippy and the app build pass. The isolated bookmark popup matches
+  its pre-composition reference with zero raw changed pixels, using a fixed fixture outside
+  the changing session-artifact tree (`refactor-screenshots/cache-before` and `cache-composed`).
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
