@@ -14,23 +14,8 @@ use crate::{
     ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 
-pub(crate) struct PropsWindow {
-    pub paths: Vec<PathBuf>,
-    gather: Gather,
-    message: Option<String>,
-    linux: Option<LinuxEdit>,
-}
-
-/// The chmod/chown editor's state for a file inside WSL.
-struct LinuxEdit {
-    base: crate::wsl::LinuxMeta,
-    mode: u32,
-    user: String,
-    group: String,
-    recursive: bool,
-    as_root: bool,
-    busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
-}
+pub(crate) use super::state::PropsWindow;
+use super::state::*;
 
 enum Act {
     Close,

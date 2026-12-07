@@ -99,6 +99,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   and rename cache invalidation after extension changes or invalid-then-corrected regex rules.
   Formatting and strict app Clippy pass. Worker lifecycle and existing filesystem-error
   behavior remain unchanged; the final checksum-result/poll ordering race is a Phase 3 fix.
+- R2.2 connection/Windows-feature state complete: archive catalog/navigation, cloud/network
+  connections, storage models, Properties/Linux edits, tag edits and search-form validation
+  have renderer-independent state modules. Native presentation and app forwarding stay in views.
+  Cloud construction uses the shared wake seam; storage's disk-operation type points to
+  disk-management state rather than its view.
+  Nine focused regressions pass, including stale archive/health responses, catalog navigation,
+  tag validation/application and the existing saved-search/date/size/network checks.
+  Strict app Clippy and formatting pass. Privileged disk operations were not executed.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

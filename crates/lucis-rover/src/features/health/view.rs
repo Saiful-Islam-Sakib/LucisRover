@@ -13,15 +13,7 @@ use lucis_rover_storage::{
 
 use crate::app::{App, Msg};
 
-pub(crate) struct HealthView {
-    disk: u32,
-    title: String,
-    report: SmartReport,
-    loading: bool,
-    admin_loading: bool,
-    admin_done: bool,
-    error: Option<String>,
-}
+pub(crate) use super::state::HealthView;
 
 fn level_color(level: Level, normal: Color32) -> Color32 {
     match level {
@@ -83,22 +75,7 @@ impl App {
         let Some(v) = &mut self.drive_health else {
             return;
         };
-        if v.disk != disk {
-            return;
-        }
-        if admin {
-            v.admin_loading = false;
-        } else {
-            v.loading = false;
-        }
-        match result {
-            Ok(report) => {
-                // What the drive itself reports wins over Windows' summary.
-                v.report.merge(&report);
-                v.admin_done |= admin;
-            }
-            Err(e) => v.error = Some(e),
-        }
+        v.loaded(disk, result, admin);
     }
 
     pub(crate) fn drive_health_window(&mut self, ctx: &egui::Context) {

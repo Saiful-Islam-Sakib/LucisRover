@@ -1,10 +1,7 @@
 //! Cloud connections UI: the sidebar CLOUD section, the add/edit dialog (provider tiles, then a
 //! form), the rclone/WinFsp install banner and the remove confirmation.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, atomic::Ordering},
-};
+use std::{collections::BTreeMap, sync::atomic::Ordering};
 
 use eframe::egui::{
     self, Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
@@ -12,81 +9,18 @@ use eframe::egui::{
 
 use crate::{
     app::App,
-    cloud::{self, Cloud, Conn, FieldKind, Kind, Status, Task},
+    cloud::{self, Conn, FieldKind, Kind, Status, Task},
     fonts,
     theme::{self, Theme, glyph},
     ui::widgets::{field, ghost_button, primary_button, secret_field, switch},
 };
 
+use super::state::*;
+pub(crate) use super::state::{CloudAction, CloudState};
+
 const GREEN: Color32 = Color32::from_rgb(52, 199, 89);
+
 const FIELD_W: f32 = 330.0;
-
-pub(crate) struct CloudState {
-    pub svc: Cloud,
-    pub conns: Vec<Conn>,
-    pub dialog: Option<CloudDialog>,
-    /// Id of the connection waiting for "Remove?" confirmation.
-    pub remove: Option<String>,
-    pub install: Option<Arc<Task>>,
-    pub install_error: Option<String>,
-    /// Open this connection's drive in a side once it's connected.
-    open_when_ready: Option<(usize, String)>,
-    /// Last seen statuses, to notice drives coming and going.
-    seen: HashMap<String, Status>,
-}
-
-impl CloudState {
-    pub fn new(ctx: &egui::Context) -> Self {
-        let c = ctx.clone();
-        Self {
-            svc: Cloud::new(Arc::new(move || c.request_repaint())),
-            conns: cloud::load(),
-            dialog: None,
-            remove: None,
-            install: None,
-            install_error: None,
-            open_when_ready: None,
-            seen: HashMap::new(),
-        }
-    }
-
-    pub fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.remove.is_some()
-    }
-
-    fn get(&self, id: &str) -> Option<&Conn> {
-        self.conns.iter().find(|c| c.id == id)
-    }
-}
-
-pub(crate) struct CloudDialog {
-    picking: bool,
-    kind: Kind,
-    edit: Option<String>,
-    name: String,
-    values: BTreeMap<String, String>,
-    root: String,
-    letter: Option<char>,
-    letters: Vec<char>,
-    automount: bool,
-    read_only: bool,
-    sign_in: bool,
-    task: Option<Arc<Task>>,
-    pending: Option<Conn>,
-    error: Option<String>,
-    /// The error has been scrolled into view once.
-    error_shown: bool,
-    focus: u8,
-}
-
-pub(crate) enum CloudAction {
-    Open(String),
-    Connect(String),
-    Disconnect(String),
-    Edit(String),
-    Remove(String),
-    Add,
-}
 
 pub(crate) fn kind_glyph(k: Kind) -> char {
     match k {
@@ -651,17 +585,6 @@ impl App {
     }
 }
 
-fn unique_name(base: &str, taken: &[String]) -> String {
-    let base = base.split(" / ").next().unwrap_or(base).to_owned();
-    if !taken.iter().any(|n| n.eq_ignore_ascii_case(&base)) {
-        return base;
-    }
-    (2..)
-        .map(|i| format!("{base} {i}"))
-        .find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
-        .unwrap_or(base)
-}
-
 /// "Needs rclone and WinFsp" with an Install button. Returns true when Install was clicked.
 fn prereq_banner(
     ui: &mut Ui,
@@ -934,17 +857,5 @@ fn form(ui: &mut Ui, t: &Theme, d: &mut CloudDialog) {
             )
             .wrap(),
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unique_names() {
-        let taken = vec!["SFTP".to_owned(), "SFTP 2".to_owned()];
-        assert_eq!(unique_name("SFTP / SSH", &taken), "SFTP 3");
-        assert_eq!(unique_name("Dropbox", &taken), "Dropbox");
     }
 }

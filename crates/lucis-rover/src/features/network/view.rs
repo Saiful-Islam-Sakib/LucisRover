@@ -3,7 +3,6 @@
 //! shares, and the Map network drive / Disconnect / network location dialogs.
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -19,7 +18,7 @@ use crate::{
     app::{App, Msg},
     commands::Cmd,
     fonts,
-    network::{self, Computer, NetError, Share},
+    network::{self, Computer, Share},
     session::NetPlace,
     shellmenu::{Request, Target},
     theme::{self, Theme, glyph},
@@ -29,63 +28,13 @@ use crate::{
 
 use crate::ui::widgets::section_with as section;
 
+use super::state::*;
+pub(crate) use super::state::{NetMsg, NetworkState, place_path};
+
 /// Discovery fills in over a few seconds, so the page looks again a couple of times.
 const RESCAN_AFTER: Duration = Duration::from_secs(5);
+
 const AUTO_SCANS: u32 = 3;
-
-pub(crate) enum NetMsg {
-    Found(Computer),
-    Computers(Vec<Computer>),
-    Shares(String, Result<Vec<Share>, NetError>),
-    SignedIn(PathBuf, Result<(), NetError>),
-    Mapped(char, String, Result<(), NetError>),
-    Disconnected(char, Result<(), NetError>),
-}
-
-enum ServerState {
-    Loading,
-    Ready(Vec<Share>),
-    Failed(NetError),
-}
-
-#[derive(Default)]
-pub(crate) struct NetworkState {
-    pub(crate) computers: Option<Vec<Computer>>,
-    scanning: bool,
-    scans: u32,
-    last_scan: Option<Instant>,
-    servers: HashMap<String, ServerState>,
-    map: Option<MapDialog>,
-    place: Option<PlaceDialog>,
-    pub(crate) disconnect_open: bool,
-    force: Option<(char, String)>,
-    /// What's waiting on Windows (a sign-in or connection), shown with a spinner.
-    busy: Option<String>,
-}
-
-impl NetworkState {
-    pub(crate) fn modal_open(&self) -> bool {
-        self.map.is_some() || self.place.is_some() || self.disconnect_open || self.force.is_some()
-    }
-}
-
-struct MapDialog {
-    letter: char,
-    letters: Vec<char>,
-    folder: String,
-    reconnect: bool,
-    other_credentials: bool,
-    error: Option<String>,
-    focus: bool,
-}
-
-struct PlaceDialog {
-    edit: Option<usize>,
-    name: String,
-    address: String,
-    error: Option<String>,
-    focus: bool,
-}
 
 enum Act {
     Open(PathBuf),
@@ -119,11 +68,6 @@ pub(crate) fn page_glyph(p: &Path) -> Option<char> {
     }
 }
 
-/// The address a saved location opens: a share or WebDAV folder, or an `ftp://` URL.
-pub(crate) fn place_path(place: &NetPlace) -> Option<PathBuf> {
-    mpath::resolve_input(&place.address, None).ok()
-}
-
 pub(crate) fn place_glyph(place: &NetPlace) -> char {
     let a = place.address.trim().to_ascii_lowercase();
     if a.starts_with("http") || a.starts_with("ftp") {
@@ -131,23 +75,6 @@ pub(crate) fn place_glyph(place: &NetPlace) -> char {
     } else {
         glyph::NETWORK
     }
-}
-
-/// A name for a new location: the last folder of the address, or its host.
-fn default_place_name(address: &str) -> String {
-    let a = address.trim().trim_matches('"');
-    let a = a
-        .split_once("://")
-        .map_or(a, |(_, rest)| rest)
-        .trim_start_matches(['\\', '/']);
-    a.rsplit(['\\', '/'])
-        .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case("DavWWWRoot"))
-        .unwrap_or(a)
-        .to_owned()
-}
-
-fn valid_place(address: &str) -> bool {
-    network::remote_from_input(address).is_some() || mpath::is_ftp(Path::new(address.trim()))
 }
 
 fn cards(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
@@ -1226,25 +1153,5 @@ fn action_row(
             ui.add(egui::Spinner::new().size(14.0).color(t.muted));
             ui.label(RichText::new(b).color(t.muted));
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn place_names_and_validation() {
-        assert_eq!(default_place_name(r"\\nas\media\"), "media");
-        assert_eq!(
-            default_place_name("https://dav.example.com/"),
-            "dav.example.com"
-        );
-        assert_eq!(default_place_name("ftp://files.example.com/pub"), "pub");
-        assert!(valid_place(r"\\nas\media"));
-        assert!(valid_place("https://x/dav"));
-        assert!(valid_place("ftp://x"));
-        assert!(!valid_place(r"\\nas"));
-        assert!(!valid_place(r"C:\Users"));
     }
 }

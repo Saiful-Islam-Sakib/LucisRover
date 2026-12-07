@@ -10,38 +10,11 @@ use crate::tags::{self, PALETTE, TagDef};
 use crate::theme::{self, Theme, glyph};
 use crate::ui::widgets::swatch;
 
+pub(crate) use super::state::{TagEditor, TagMenu, TagSide};
+
 const DOT_R: f32 = 4.5;
+
 const DOT_STEP: f32 = 7.0;
-
-/// What the Tags submenu asked for.
-pub(crate) enum TagMenu {
-    /// Turn `tag` on or off for the selection (or `path` when it isn't selected).
-    Toggle {
-        tag: String,
-        on: bool,
-        path: PathBuf,
-    },
-    New(PathBuf),
-}
-
-/// What the sidebar's TAGS section asked for.
-pub(crate) enum TagSide {
-    Show(String),
-    Edit(String),
-    Delete(String),
-    New,
-}
-
-pub(crate) struct TagEditor {
-    /// The tag being edited; `None` creates a new one.
-    original: Option<String>,
-    name: String,
-    color: Option<[u8; 3]>,
-    /// A new tag is applied to these right away.
-    apply_to: Vec<PathBuf>,
-    error: Option<String>,
-    focus: u8,
-}
 
 /// Paints one tag dot: filled with its colour, or a ring for colourless tags.
 pub(crate) fn dot(ui: &Ui, center: Pos2, r: f32, def: &TagDef, t: &Theme) {
@@ -279,23 +252,11 @@ impl App {
         let Some(ed) = &mut self.tag_editor else {
             return;
         };
-        let name = ed.name.trim().to_owned();
-        if name.is_empty() {
-            ed.error = Some("Type a name for the tag.".into());
+        if let Err(error) = ed.save(&mut self.tags) {
+            ed.error = Some(error);
             return;
         }
-        let ok = match &ed.original {
-            Some(old) => self.tags.edit(old, &name, ed.color),
-            None => self.tags.create(&name, ed.color),
-        };
-        if !ok {
-            ed.error = Some(format!("There's already a tag called \"{name}\"."));
-            return;
-        }
-        let ed = self.tag_editor.take().expect("checked above");
-        if ed.original.is_none() && !ed.apply_to.is_empty() {
-            self.tags.set(&ed.apply_to, &name, true);
-        }
+        self.tag_editor = None;
     }
 
     /// The sidebar's TAGS section.

@@ -337,7 +337,7 @@ impl App {
             star_rect: Rect::NOTHING,
             network_places: saved.network_places.clone(),
             network: Default::default(),
-            cloud: crate::cloud_ui::CloudState::new(&ctx),
+            cloud: crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx)),
             plugins: Default::default(),
             components: {
                 let ctx = ctx.clone();
