@@ -154,6 +154,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   syntax regressions pass; formatting, strict app Clippy and the app build pass.
   Quick Look matches its controlled pre-composition reference with zero raw changed pixels.
   Cancellation and task failure reporting remain separate Phase 3 changes.
+- R2.2 disk-usage composition complete: scan ownership, navigation, removal accounting and
+  category summaries live in renderer-independent state. The window composes that model
+  with geometry caches; treemap and sunburst layout/painting have separate cohesive modules.
+  Two new regressions cover folder-only zoom/up/path resolution and reverse-order multi-node
+  removal with totals/selection/focus invalidation. All five focused app/ops regressions pass,
+  including the existing sunburst slices/hit-testing/colours and filesystem scan checks.
+  Formatting, strict app Clippy and the app build pass. Both coloured sunburst and treemap
+  match their controlled pre-composition references with zero raw changed pixels.
+  Settings' pure search-filter state will be separated with its pages next; all other feature
+  data/cache boundaries are complete. Raw scan threads and poison behavior remain Phase 3 work.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
