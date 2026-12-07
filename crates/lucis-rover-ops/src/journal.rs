@@ -77,6 +77,17 @@ impl Journal {
         }
     }
 
+    pub fn finish_undo(&mut self, id: u64, report: &Report) {
+        if report.errors.is_empty() && !report.cancelled {
+            let redo = if report.undoable {
+                report.undo.clone()
+            } else {
+                Vec::new()
+            };
+            self.mark_undone(id, redo);
+        }
+    }
+
     /// The oldest undone entry right after the last live one, if it can be redone.
     pub fn next_redo(&self) -> Option<&Entry> {
         let live = self.entries.iter().rposition(|e| !e.undone);
@@ -91,6 +102,16 @@ impl Journal {
             e.redo.clear();
             e.undo = undo;
             e.undoable = undoable;
+        }
+    }
+
+    /// Returns whether the completed redo can be offered as Undo.
+    pub fn finish_redo(&mut self, id: u64, report: &Report) -> bool {
+        if report.errors.is_empty() && !report.cancelled {
+            self.mark_redone(id, report.undo.clone(), report.undoable);
+            report.undoable
+        } else {
+            false
         }
     }
 }

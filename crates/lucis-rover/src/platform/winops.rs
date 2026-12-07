@@ -884,6 +884,18 @@ mod tests {
         let source = temp.0.join("source.txt");
         osfs::write(&source, b"restorable source").unwrap();
         let ticket = recycle_into(&source, &bin, &CancelToken::default()).unwrap();
+        let mut journal = lucis_rover_ops::journal::Journal::default();
+        let entry = journal
+            .record(
+                "Owned recycle".into(),
+                &exec::Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::Restore(vec![ticket.clone()])],
+                    ..exec::Report::default()
+                },
+            )
+            .unwrap();
         let held = fs::File::options()
             .read(true)
             .share_mode(1)
@@ -918,6 +930,11 @@ mod tests {
             lucis_rover_core::error::FsErrorKind::InUse
         );
         assert_eq!(audit.errors, 0, "confirmed restoration must not be retried");
+        journal.finish_undo(entry, &report);
+        assert!(journal.next_undo().is_none());
+        let redo = journal.next_redo().unwrap();
+        assert_eq!(redo.id, entry);
+        assert_eq!(redo.redo, report.undo);
         drop(held);
         osfs::remove_file(&ticket.handle).unwrap();
     }

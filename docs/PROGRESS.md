@@ -472,6 +472,16 @@ Phases 4-5 and the final system/regression gate are still pending.
   build and whitespace checks (shell 2378). No real Bin or spare-volume operation was run.
   Partial Undo/Redo and the remaining lifecycle/architecture work are still tracked.
 
+- Undo/Redo completion policy now belongs to the headless operation Journal, not App.
+  The existing success/error/cancellation checks and inverse handling are unchanged in this
+  extraction; the App only routes the result and offers the returned Undo availability.
+  The owned native cleanup-warning regression additionally verifies actual restored data
+  advances Undo history and retains its confirmed Redo. All 24 selected operation/native/job
+  regressions pass (three ignored), with formatting, strict selected-package all-target Clippy,
+  the app build and whitespace checks (shell 2381).
+  Partial-history behavior is deliberately not changed in this refactor; the next separate
+  safety item can now exercise the exact production completion policy without constructing App.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

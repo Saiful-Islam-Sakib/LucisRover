@@ -457,23 +457,11 @@ impl App {
         let mut undo = None;
         match &job.what {
             What::Undo { entry, .. } => {
-                if report.errors.is_empty() && !report.cancelled {
-                    let redo = if report.undoable {
-                        report.undo.clone()
-                    } else {
-                        Vec::new()
-                    };
-                    self.ops.journal.mark_undone(*entry, redo);
-                }
+                self.ops.journal.finish_undo(*entry, &report);
             }
             What::Redo { entry, .. } => {
-                if report.errors.is_empty() && !report.cancelled {
-                    self.ops
-                        .journal
-                        .mark_redone(*entry, report.undo.clone(), report.undoable);
-                    if report.undoable {
-                        undo = Some(*entry);
-                    }
+                if self.ops.journal.finish_redo(*entry, &report) {
+                    undo = Some(*entry);
                 }
             }
             _ => {
