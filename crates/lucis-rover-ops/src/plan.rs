@@ -139,7 +139,7 @@ pub fn plan(
         match kind {
             Kind::Move if in_dest => p.plan.problems.push(Problem::AlreadyThere(src.clone())),
             Kind::Copy if in_dest => {
-                let dst = unique_path(dest, &name.to_string_lossy(), is_dir, UniqueStyle::Copy);
+                let dst = unique_path(dest, name, is_dir, UniqueStyle::Copy);
                 p.walk(src, dst, &meta, true);
             }
             Kind::Move if dest_volume.is_some() && platform.volume_id(src) == dest_volume => {

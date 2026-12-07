@@ -414,6 +414,20 @@ Phases 4-5 and the final system/regression gate are still pending.
   native `PerformOperations` against the real Bin was deliberately not run.
   Real Bin and process-termination tests remain opt-in. Next: remaining lossless path
   identities/drafts, restore partial-effect reporting and feature/service task ownership.
+- Native operation identity/naming fix complete: five red regressions proved distinct
+  UTF-16 names sharing replacement display text, an owned move overwriting the display-
+  alias file without Undo, an extended-alias self-copy removing its source, and duplicate
+  generation replacing native stem/extension units.
+  Lexical comparisons now normalize native drive/UNC prefixes and separators while
+  preserving non-Unicode encoded chunks; Unicode case folding retains the existing
+  policy. They do not resolve filesystem links or claim physical-file identity.
+  Shared collision naming accepts native names and appends suffixes without display
+  conversion. Planning, Keep Both, conflicting folders and Restore retain native names.
+  Six added regressions and all 70 focused app/ops cases pass with formatting, strict
+  selected-package all-target Clippy, the app build and whitespace checks. Owned-file
+  moves/Undo and copies assert original, replacement and collision bytes explicitly.
+  No real Bin operation was run. Native UI drafts/persistence, case-sensitive provider
+  identities and other application naming consumers remain separate tracked work.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

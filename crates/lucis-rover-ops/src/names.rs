@@ -1,5 +1,8 @@
 use crate::osfs;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
 
 /// Why a name can't be used for a file or folder at all, or `None` when it's fine.
 ///
@@ -51,14 +54,31 @@ pub enum UniqueStyle {
 }
 
 /// First path in `dir` derived from `name` that doesn't exist yet.
-pub fn unique_path(dir: &Path, name: &str, is_dir: bool, style: UniqueStyle) -> PathBuf {
-    let (stem, ext) = split_ext(name, is_dir);
-    let candidate = |n: u32| -> String {
+pub fn unique_path(
+    dir: &Path,
+    name: impl AsRef<OsStr>,
+    is_dir: bool,
+    style: UniqueStyle,
+) -> PathBuf {
+    let name = name.as_ref();
+    let path = Path::new(name);
+    let (stem, ext) = if is_dir {
+        (name, None)
+    } else {
+        (path.file_stem().unwrap_or(name), path.extension())
+    };
+    let candidate = |n: u32| -> OsString {
+        let mut name = stem.to_owned();
         match (style, n) {
-            (UniqueStyle::Numbered, n) => format!("{stem} ({n}){ext}"),
-            (UniqueStyle::Copy, 1) => format!("{stem} - Copy{ext}"),
-            (UniqueStyle::Copy, n) => format!("{stem} - Copy ({n}){ext}"),
+            (UniqueStyle::Numbered, n) => name.push(format!(" ({n})")),
+            (UniqueStyle::Copy, 1) => name.push(" - Copy"),
+            (UniqueStyle::Copy, n) => name.push(format!(" - Copy ({n})")),
         }
+        if let Some(ext) = ext {
+            name.push(".");
+            name.push(ext);
+        }
+        name
     };
     let first = if style == UniqueStyle::Numbered { 2 } else { 1 };
     (first..)
@@ -67,19 +87,33 @@ pub fn unique_path(dir: &Path, name: &str, is_dir: bool, style: UniqueStyle) -> 
         .expect("an unused name exists")
 }
 
-/// Case-insensitive path equality, the way Windows compares names.
+/// Case-insensitive lexical path equality without substituting native name units.
 pub fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    path_key(a) == path_key(b)
 }
 
 /// True when `inner` is `outer` or lies inside it (case-insensitive).
 pub fn is_within(inner: &Path, outer: &Path) -> bool {
-    let inner = inner.to_string_lossy().to_lowercase();
-    let outer = outer.to_string_lossy().to_lowercase();
-    let outer = outer.trim_end_matches(['\\', '/']);
+    let inner = path_key(inner);
+    let mut outer = path_key(outer);
+    while matches!(outer.last(), Some(b'\\' | b'/')) {
+        outer.pop();
+    }
     inner == outer
-        || (inner.starts_with(outer)
-            && matches!(inner.as_bytes().get(outer.len()), Some(b'\\' | b'/')))
+        || (inner.starts_with(&outer) && matches!(inner.get(outer.len()), Some(b'\\' | b'/')))
+}
+
+fn path_key(path: &Path) -> Vec<u8> {
+    let plain = lucis_rover_core::path::plain_path(path.to_path_buf());
+    let path: PathBuf = plain.components().collect();
+    let bytes = path.as_os_str().as_encoded_bytes();
+    let mut key = Vec::with_capacity(bytes.len());
+    // Native non-Unicode bytes must survive; replacement text would merge different names.
+    for chunk in bytes.utf8_chunks() {
+        key.extend_from_slice(chunk.valid().to_lowercase().as_bytes());
+        key.extend_from_slice(chunk.invalid());
+    }
+    key
 }
 
 #[cfg(test)]
@@ -130,6 +164,38 @@ mod tests {
         assert!(same_path(
             Path::new(r"C:\X\a.txt"),
             Path::new(r"c:\x\A.TXT")
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_identity_and_containment_never_use_replacement_display_text() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let name = |unit| Path::new(r"C:\owner").join(OsString::from_wide(&[unit]));
+        let first = name(0xd800);
+        let other = name(0xd801);
+        let display = name(0xfffd);
+        assert_eq!(first.to_string_lossy(), display.to_string_lossy());
+        assert!(!same_path(&first, &other));
+        assert!(!same_path(&first, &display));
+        assert!(!is_within(&first.join("child"), &other));
+        assert!(is_within(&first.join("child"), &first));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_drive_unc_and_separator_aliases_compare_without_losing_names() {
+        assert!(same_path(
+            Path::new(r"\\?\C:\owner\a"),
+            Path::new(r"c:/owner/a")
+        ));
+        assert!(is_within(
+            Path::new(r"\\?\UNC\server\share\owner\a"),
+            Path::new(r"\\SERVER\share\owner")
+        ));
+        assert!(!same_path(
+            Path::new(r"\\?\Volume{first}\owner\a"),
+            Path::new(r"\\?\Volume{second}\owner\a")
         ));
     }
 }

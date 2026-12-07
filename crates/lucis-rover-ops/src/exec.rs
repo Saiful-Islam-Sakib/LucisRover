@@ -494,8 +494,8 @@ impl Executor<'_> {
                     let parent = original.parent().unwrap_or(original);
                     osfs::create_dir_all(parent).map_err(fail("restore", original))?;
                     let dst = if osfs::symlink_metadata(original).is_ok() {
-                        let name = display_name(original);
-                        unique_path(parent, &name, false, UniqueStyle::Numbered)
+                        let name = original.file_name().unwrap_or(original.as_os_str());
+                        unique_path(parent, name, false, UniqueStyle::Numbered)
                     } else {
                         original.clone()
                     };
@@ -524,7 +524,8 @@ impl Executor<'_> {
             Ok(_) => {
                 // A file is in the way: create the folder under a numbered name instead.
                 let parent = dir.parent().unwrap_or(dir);
-                let new = unique_path(parent, &display_name(dir), true, UniqueStyle::Numbered);
+                let name = dir.file_name().unwrap_or(dir.as_os_str());
+                let new = unique_path(parent, name, true, UniqueStyle::Numbered);
                 osfs::create_dir(&new).map_err(fail("create the folder", &new))?;
                 self.remaps.push((dir.to_path_buf(), new.clone()));
                 self.undo.push(Step::RemoveDirIfEmpty(new.clone()));
@@ -595,7 +596,7 @@ impl Executor<'_> {
             let parent = dst.parent().unwrap_or(dst);
             unique_path(
                 parent,
-                &display_name(dst),
+                dst.file_name().unwrap_or(dst.as_os_str()),
                 conflict.src_is_dir,
                 UniqueStyle::Numbered,
             )
@@ -1107,6 +1108,157 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_move_collision_keeps_the_replaced_bytes_for_undo() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let (t, platform) = setup("exec-native-move-collision");
+        let source = t.path().join(OsString::from_wide(&[0xd800]));
+        let destination = t.path().join(OsString::from_wide(&[0xfffd]));
+        fs::write(&source, b"native source").unwrap();
+        fs::write(&destination, b"foreign display alias").unwrap();
+        let report = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 13,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read(&destination).unwrap(), b"native source");
+        assert!(
+            report
+                .undo
+                .iter()
+                .any(|step| matches!(step, Step::Restore(_))),
+            "the existing display-alias file was replaced without a restore receipt"
+        );
+        let undo = run(report.undo, &platform, &mut Answers::default());
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert_eq!(fs::read(&source).unwrap(), b"native source");
+        assert_eq!(fs::read(&destination).unwrap(), b"foreign display alias");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copying_into_the_same_folder_through_an_extended_alias_keeps_the_source() {
+        use std::ffi::OsString;
+        let (t, platform) = setup("exec-extended-copy-alias");
+        let folder = t.path().join("src");
+        let source = folder.join("a.txt");
+        let mut extended = OsString::from(r"\\?\");
+        extended.push(source.as_os_str());
+        let planned = plan(
+            Kind::Copy,
+            &[PathBuf::from(extended)],
+            &folder,
+            &platform,
+            &Control::default(),
+        );
+        let report = run(planned.steps, &platform, &mut Answers::default());
+        assert_eq!(fs::read(&source).unwrap(), b"new a");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read(folder.join("a - Copy.txt")).unwrap(), b"new a");
+        assert!(fs::read_dir(&platform.bin).unwrap().next().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn duplicate_native_names_preserve_stems_extensions_and_existing_collisions() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let (t, platform) = setup("exec-native-copy-name");
+        let folder = t.path().join("src");
+        let name = |suffix: &str| {
+            OsString::from_wide(
+                &std::iter::once(0xd800)
+                    .chain(suffix.encode_utf16())
+                    .chain([u16::from(b'.'), 0xd801])
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let source = folder.join(name(""));
+        let first = folder.join(name(" - Copy"));
+        let next = folder.join(name(" - Copy (2)"));
+        let foreign = folder.join(name(" - Copy").to_string_lossy().as_ref());
+        fs::write(&source, b"native source").unwrap();
+        fs::write(&first, b"existing native copy").unwrap();
+        fs::write(&foreign, b"foreign display alias").unwrap();
+        let planned = plan(
+            Kind::Copy,
+            std::slice::from_ref(&source),
+            &folder,
+            &platform,
+            &Control::default(),
+        );
+        let report = run(planned.steps, &platform, &mut Answers::default());
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read(&next).unwrap(), b"native source");
+        assert_eq!(fs::read(&source).unwrap(), b"native source");
+        assert_eq!(fs::read(&first).unwrap(), b"existing native copy");
+        assert_eq!(fs::read(&foreign).unwrap(), b"foreign display alias");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keep_both_restore_and_folder_collisions_preserve_native_destination_names() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let (t, platform) = setup("exec-native-collision-suffixes");
+        let name = |suffix: &str| {
+            OsString::from_wide(
+                &std::iter::once(0xd800)
+                    .chain(suffix.encode_utf16())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let source = t.path().join("src").join(name(".txt"));
+        let destination = t.path().join("dst").join(name(".txt"));
+        let kept = t.path().join("dst").join(name(" (2).txt"));
+        fs::write(&source, b"source").unwrap();
+        fs::write(&destination, b"existing destination").unwrap();
+        let copied = run(
+            vec![Step::Copy {
+                src: source,
+                dst: destination.clone(),
+                size: 6,
+            }],
+            &platform,
+            &mut Answers {
+                conflict: Resolution::KeepBoth,
+                ..Answers::default()
+            },
+        );
+        assert!(copied.errors.is_empty(), "{:?}", copied.errors);
+        assert_eq!(fs::read(&kept).unwrap(), b"source");
+        let handle = platform.bin.join("owned-native-restore");
+        fs::write(&handle, b"restorable item").unwrap();
+        let restored = run(
+            vec![Step::Restore(vec![Ticket {
+                original: destination.clone(),
+                handle,
+            }])],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(restored.errors.is_empty(), "{:?}", restored.errors);
+        assert_eq!(
+            fs::read(t.path().join("dst").join(name(" (3).txt"))).unwrap(),
+            b"restorable item"
+        );
+        assert_eq!(fs::read(&destination).unwrap(), b"existing destination");
+        let folder = t.path().join("dst").join(name(".folder"));
+        fs::write(&folder, b"existing file").unwrap();
+        let created = run(
+            vec![Step::MkDir(folder.clone())],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(created.errors.is_empty(), "{:?}", created.errors);
+        assert!(t.path().join("dst").join(name(".folder (2)")).is_dir());
+        assert_eq!(fs::read(folder).unwrap(), b"existing file");
     }
 
     #[test]
