@@ -174,6 +174,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Feature state/cache separation is complete; theme/file-list/App splits and the Phase 2
   workspace gate are next. App controller and cross-feature keyboard adapters remain Phase 3
   boundary work, not completed merely by this file split.
+- R2.3 theme split complete: tokens, colour operations, palette construction, Windows
+  appearance, style installation, glyphs, artwork, wallpaper and glass compositing have
+  cohesive modules. Command/sidebar controls now share the existing `ui/widgets` facade,
+  with old theme paths retained only as compatibility aliases.
+  Formatting, strict app Clippy, five focused theme/Settings tests and the app build pass.
+  Classic light, custom-accent dark, tinted-glass Settings and high-contrast captures match
+  their references with zero raw changed pixels. Native appearance discovery remains inside
+  the app until Phase 4's safe platform boundary. File-list and App splits are next.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
