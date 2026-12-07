@@ -228,7 +228,6 @@ impl Pane {
             };
             return;
         }
-        self.request = self.lister.request(path);
         if keep && self.replace_on_batch {
             // An earlier refresh hasn't delivered anything yet; keep what it meant to re-select.
         } else if keep && !matches!(self.state, LoadState::Failed(_)) {
@@ -242,7 +241,19 @@ impl Pane {
             self.pending_cursor = select;
             self.replace_on_batch = false;
         }
-        self.state = LoadState::Loading;
+        match self.lister.request(path.clone()) {
+            Ok(id) => {
+                self.request = id;
+                self.state = LoadState::Loading;
+            }
+            Err(error) => {
+                self.request = 0;
+                self.apply(ListEvent::Failed {
+                    id: 0,
+                    error: FsError::from_io(&path, &std::io::Error::other(error)),
+                });
+            }
+        }
     }
 
     fn clear_entries(&mut self) {

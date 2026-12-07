@@ -25,8 +25,9 @@ debug-build reference points, not performance guarantees or CI thresholds.
 | Index-cache write (5 MB) / read | 32.2 ms / 70.9 ms |
 | `ext:txt` query, 100,000 results | search 11.2 ms; sort 70.2 ms |
 
-The 100k UI listing time is the app's own `Listed in …` status, so it includes enumeration,
-metadata collection and its normal ordering. Index timings came from
+The 100k listing time is the app's own `Listed in …` status. It covers background enumeration
+and metadata collection, plus waiting for the UI consumer when the pipeline is bounded. It
+does not measure end-to-end UI rendering or ordering latency. Index timings came from
 `cargo run -p lucis-rover-index --example bench -- <fixture-root-with-trailing-slash> ext:txt`;
 the initial compile was not included. The fixture had no file contents and one directory level.
 
@@ -40,3 +41,26 @@ These are single-machine, mostly warm-filesystem measurements from debug builds.
 represent full-drive indexing, cold-cache starts, deep trees, long paths, network shares, other
 hardware or release builds. Collect repeated release and cold/warm results across representative
 machines before setting regression thresholds in CI.
+
+## Owned listing pipeline check
+
+Captured during the Phase 3 primary-listing migration, using the same debug build settings,
+isolated configuration and an explicitly created directory containing exactly 100,000 empty
+`file-000000.txt` through `file-099999.txt` entries:
+
+| Pipeline | Reported listing time | Private bytes at 2.5 s | Working set at 2.5 s |
+|---|---:|---:|---:|
+| Before migration (`6780e33` binary) | 573 ms | 100 MiB | 176 MiB |
+| Owned task, final 16-batch queue, run 1 | 485 ms | 100 MiB | 173 MiB |
+| Owned task, final 16-batch queue, run 2 | 463 ms | 100 MiB | 172 MiB |
+
+Memory values are rounded by `scripts/screenshot.ps1`. This is a small local paired check,
+not a statistical performance claim, release benchmark or CI threshold. Both final captures
+show the complete 100,000-entry listing. The initial two-batch queue experiment reported
+1363/836 ms because the producer waited for the consumer; it was rejected in favor of a
+larger bounded pipeline that retains overlap for the reference workload.
+
+The owned fixture is `target\refactor-listing-perf-9bc05773`; creation used create-new files,
+and enumeration verified every entry is an ordinary zero-byte file. It remains available for
+final regression and should be removed afterwards, never by deleting the broad `target`
+directory. Screenshots/configurations are in session artifact `files\refactor-listing-tasks`.

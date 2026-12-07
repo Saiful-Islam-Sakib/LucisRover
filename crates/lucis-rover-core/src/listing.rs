@@ -1,18 +1,20 @@
 use std::{
-    fs,
+    fs, io,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver, Sender},
-    },
-    thread,
+    sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
 };
 
-use crate::{entry::Entry, error::FsError};
+use crate::{
+    entry::Entry,
+    error::FsError,
+    tasks::{self, CancelToken, Task, TaskError, Wake},
+};
 
 pub type RequestId = u64;
+
+// Keep the 100k-file reference workload pipelined while bounding stalled consumers.
+const QUEUED_BATCHES: usize = 16;
 
 #[derive(Debug)]
 pub enum ListEvent {
@@ -42,81 +44,136 @@ impl ListEvent {
 
 /// Lists directories on background threads and streams results in batches.
 ///
-/// Only the most recent request stays alive: older workers stop at the next entry,
-/// and callers should drop any event whose id isn't the one they're waiting for.
+/// Only the current request can deliver results. Retired workers cancel cooperatively.
 pub struct Lister {
-    tx: Sender<ListEvent>,
-    rx: Receiver<ListEvent>,
-    latest: Arc<AtomicU64>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    current: Option<Request>,
+    wake: Wake,
+}
+
+struct Request {
+    task: Task<Result<Listed, FsError>>,
+    batches: Receiver<Vec<Entry>>,
+    path: PathBuf,
+    finished: Option<Result<Listed, FsError>>,
+}
+
+struct Listed {
+    skipped: usize,
+    elapsed: Duration,
 }
 
 impl Lister {
     /// `wake` is called whenever events are available (e.g. to request a UI repaint).
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        let (tx, rx) = mpsc::channel();
         Self {
-            tx,
-            rx,
-            latest: Arc::new(AtomicU64::new(0)),
-            wake: Arc::new(wake),
+            current: None,
+            wake: Wake::new(move |_| wake()),
         }
     }
 
-    pub fn request(&self, path: PathBuf) -> RequestId {
-        let id = self.latest.fetch_add(1, Ordering::SeqCst) + 1;
-        let (tx, latest, wake) = (self.tx.clone(), self.latest.clone(), self.wake.clone());
-        thread::Builder::new()
-            .name(format!("list-{id}"))
-            .spawn(move || list(id, path, &tx, &latest, &*wake))
-            .expect("spawn listing thread");
-        id
+    pub fn request(&mut self, path: PathBuf) -> Result<RequestId, TaskError> {
+        let root = path.clone();
+        self.start(path, move |tx, cancel, wake| {
+            list(root, &tx, &cancel, &wake)
+        })
+    }
+
+    fn start(
+        &mut self,
+        path: PathBuf,
+        work: impl FnOnce(SyncSender<Vec<Entry>>, CancelToken, Wake) -> Result<Listed, FsError>
+        + Send
+        + 'static,
+    ) -> Result<RequestId, TaskError> {
+        self.cancel();
+        let (tx, batches) = mpsc::sync_channel(QUEUED_BATCHES);
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let wake = self.wake.clone();
+        let task = tasks::spawn("directory-listing", &self.wake, cancel, move || {
+            work(tx, worker_cancel, wake)
+        })?;
+        let id = task.generation();
+        self.current = Some(Request {
+            task,
+            batches,
+            path,
+            finished: None,
+        });
+        Ok(id)
     }
 
     /// Cancels whatever is in flight without starting anything new.
-    pub fn cancel(&self) {
-        self.latest.fetch_add(1, Ordering::SeqCst);
+    pub fn cancel(&mut self) {
+        self.current = None;
     }
 
-    pub fn try_recv(&self) -> Option<ListEvent> {
-        self.rx.try_recv().ok()
+    /// Streams batches, then reports completion only after all batches and actual worker exit.
+    pub fn try_recv(&mut self) -> Option<ListEvent> {
+        let current = self.current.as_mut()?;
+        let id = current.task.generation();
+        if current.finished.is_none() {
+            current.finished = current.task.try_take().map(|result| {
+                result.unwrap_or_else(|error| {
+                    Err(FsError::from_io(&current.path, &io::Error::other(error)))
+                })
+            });
+        }
+        if let Ok(entries) = current.batches.try_recv() {
+            return Some(ListEvent::Batch { id, entries });
+        }
+        let result = current.finished.take()?;
+        self.current = None;
+        Some(match result {
+            Ok(Listed { skipped, elapsed }) => ListEvent::Done {
+                id,
+                skipped,
+                elapsed,
+            },
+            Err(error) => ListEvent::Failed { id, error },
+        })
     }
 }
 
 fn list(
-    id: RequestId,
     path: PathBuf,
-    tx: &Sender<ListEvent>,
-    latest: &AtomicU64,
-    wake: &(dyn Fn() + Send + Sync),
-) {
+    tx: &SyncSender<Vec<Entry>>,
+    cancel: &CancelToken,
+    wake: &Wake,
+) -> Result<Listed, FsError> {
     let start = Instant::now();
-    let alive = || latest.load(Ordering::SeqCst) == id;
-    let send = |ev| {
-        if tx.send(ev).is_ok() {
-            wake();
+    let cancelled = || {
+        FsError::from_io(
+            &path,
+            &io::Error::new(
+                io::ErrorKind::Interrupted,
+                "The directory listing was cancelled or its receiver closed.",
+            ),
+        )
+    };
+    let check = || {
+        if cancel.is_cancelled() {
+            Err(cancelled())
+        } else {
+            Ok(())
         }
     };
-    let iter = match fs::read_dir(crate::path::os_path(&path)) {
-        Ok(it) => it,
-        Err(e) => {
-            if alive() {
-                send(ListEvent::Failed {
-                    id,
-                    error: FsError::from_io(&path, &e),
-                });
-            }
-            return;
-        }
+    let send = |batch| {
+        check()?;
+        // Retiring a request drops its sole receiver, releasing a blocked bounded send.
+        tx.send(batch).map_err(|_| cancelled())?;
+        wake.request();
+        Ok::<(), FsError>(())
     };
+    check()?;
+    let iter = fs::read_dir(crate::path::os_path(&path))
+        .map_err(|error| FsError::from_io(&path, &error))?;
     let mut batch = Vec::with_capacity(256);
     let mut last_flush = Instant::now();
     let mut first = true;
     let mut skipped = 0;
     for item in iter {
-        if !alive() {
-            return;
-        }
+        check()?;
         match item.and_then(|de| Entry::from_dir_entry_in(&de, &path)) {
             Ok(e) => batch.push(e),
             Err(_) => skipped += 1,
@@ -126,84 +183,20 @@ fn list(
         if batch.len() >= limit
             || (!batch.is_empty() && last_flush.elapsed() > Duration::from_millis(50))
         {
-            send(ListEvent::Batch {
-                id,
-                entries: std::mem::take(&mut batch),
-            });
+            send(std::mem::take(&mut batch))?;
             last_flush = Instant::now();
             first = false;
         }
     }
-    if alive() {
-        if !batch.is_empty() {
-            send(ListEvent::Batch { id, entries: batch });
-        }
-        send(ListEvent::Done {
-            id,
-            skipped,
-            elapsed: start.elapsed(),
-        });
+    check()?;
+    if !batch.is_empty() {
+        send(batch)?;
     }
+    Ok(Listed {
+        skipped,
+        elapsed: start.elapsed(),
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn collect(lister: &Lister, id: RequestId) -> (Vec<Entry>, Option<FsError>) {
-        let mut entries = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            match lister.try_recv() {
-                Some(ev) if ev.id() != id => {}
-                Some(ListEvent::Batch { entries: e, .. }) => entries.extend(e),
-                Some(ListEvent::Done { .. }) => return (entries, None),
-                Some(ListEvent::Failed { error, .. }) => return (entries, Some(error)),
-                None => thread::sleep(Duration::from_millis(5)),
-            }
-        }
-        panic!("listing timed out");
-    }
-
-    #[test]
-    fn lists_and_reports_errors() {
-        let dir = std::env::temp_dir().join(format!("mp-list-test-{}", std::process::id()));
-        fs::create_dir_all(dir.join("sub")).unwrap();
-        for i in 0..600 {
-            fs::write(dir.join(format!("f{i}.txt")), b"x").unwrap();
-        }
-        let lister = Lister::new(|| {});
-        let id = lister.request(dir.clone());
-        let (entries, err) = collect(&lister, id);
-        assert!(err.is_none());
-        assert_eq!(entries.len(), 601);
-        assert!(entries.iter().any(|e| e.is_dir && e.display_name == "sub"));
-
-        let id = lister.request(dir.join("missing"));
-        let (_, err) = collect(&lister, id);
-        assert_eq!(err.unwrap().kind, crate::error::FsErrorKind::NotFound);
-
-        let id = lister.request(dir.join("f1.txt"));
-        let (_, err) = collect(&lister, id);
-        assert_eq!(err.unwrap().kind, crate::error::FsErrorKind::NotADirectory);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn lists_folders_with_special_names() {
-        use crate::path::os_path;
-        let base = std::env::temp_dir().join(format!("mp-list-special-{}", std::process::id()));
-        let dir = base.join("dot.");
-        fs::create_dir_all(os_path(&dir)).unwrap();
-        fs::write(os_path(&dir.join("CON")), b"x").unwrap();
-        let lister = Lister::new(|| {});
-        let id = lister.request(dir.clone());
-        let (entries, err) = collect(&lister, id);
-        assert!(err.is_none(), "{err:?}");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, dir.join("CON"));
-        assert!(Entry::from_path(&entries[0].path).is_ok_and(|e| e.size == Some(1)));
-        fs::remove_dir_all(os_path(&base)).unwrap();
-    }
-}
+mod tests;

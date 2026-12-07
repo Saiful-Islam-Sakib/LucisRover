@@ -924,6 +924,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Remaining listing/service/feature workers, symbolic ownership, legacy history/persistence
   and the other Phase 3-5/final workspace/system gates are still incomplete.
 
+- R3 primary directory-listing ownership complete: an owned red case reproduced a worker
+  wake panic leaving a listing permanently in progress (2480). Core Lister now owns one named
+  task and per-request batch receiver. Globally nonreused task generations replace the wrapping
+  local counter; replacement/drop cancels and retires old work without accepting its output.
+  Terminal success/failure follows every queued batch and actual thread exit. Spawn errors
+  become the pane's explicit filesystem error instead of panicking the UI.
+  Sixteen queued batches bound stalled consumers; retiring the sole receiver releases blocked
+  producers. Native paths, early streaming, skipped-metadata counts, refresh and selection
+  policies remain. Cancellation surrounds native enumeration boundaries, not forced I/O.
+  Four new lifecycle cases cover the reproduced panic, stale output, actual-exit/FIFO ordering
+  and cancellation under backpressure. **39 Core and 13 dependent app cases pass**, with fmt,
+  strict Core/app all-target Clippy, app build and whitespace checks (2482/2488/2492).
+  Native primary/F5 views retain the selected `right.rs` and both fixture hashes. Both full
+  screenshots have six measured one-unit RGB differences confined to the two native RS icon
+  folds; tolerance 1 passes with no masks, not a raw-zero match.
+  The owned 100k-file workload completes with all entries: the old debug binary reports 573 ms,
+  final pipeline runs report 485/463 ms, and rounded private bytes remain 100 MiB. An initial
+  two-batch experiment caused producer stalls (1363/836 ms) and was rejected before commit.
+  These local worker-time samples are not end-to-end latency guarantees or CI thresholds.
+  See `docs/PERF.md` and session artifact `refactor-listing-tasks`. The explicitly created
+  `target\refactor-listing-perf-9bc05773` fixture is retained for final regression and must be
+  cleaned then; it contains exactly 100,000 ordinary empty files. No real Bin/admin/global
+  change or unrelated process termination was used. Other workers and the remaining Phase
+  3-5 safety/persistence/architecture/final system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
