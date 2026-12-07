@@ -48,7 +48,7 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
-use crate::platform::wstr::{from_wide, wide_path};
+use crate::platform::wstr::{from_wide, from_wide_os, wide_path};
 
 fn io_error(e: windows::core::Error) -> io::Error {
     let code = e.code().0 as u32;
@@ -64,15 +64,12 @@ pub fn volume_root(path: &Path) -> Option<PathBuf> {
     let p = wide_path(path);
     let mut buf = [0u16; 1024];
     unsafe { GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut buf) }.ok()?;
-    Some(plain_path(from_wide(&buf)))
+    Some(plain_path(from_wide_os(&buf)))
 }
 
 /// Drops the `\\?\` prefix [`wide_path`] may have added, so results look like ordinary paths.
-fn plain_path(s: String) -> PathBuf {
-    PathBuf::from(match s.strip_prefix(r"\\?\UNC\") {
-        Some(rest) => format!(r"\\{rest}"),
-        None => s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s),
-    })
+fn plain_path(s: OsString) -> PathBuf {
+    lucis_rover_core::path::plain_path(PathBuf::from(s))
 }
 
 pub struct WinPlatform;
@@ -468,7 +465,7 @@ fn long_path(path: &Path) -> PathBuf {
         }
         let mut buf = vec![0u16; n as usize];
         let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
-        (n > 0 && n < buf.len()).then(|| plain_path(from_wide(&buf[..n])))
+        (n > 0 && n < buf.len()).then(|| plain_path(from_wide_os(&buf[..n])))
     };
     if let Some(p) = try_long(path) {
         return p;
@@ -856,6 +853,18 @@ pub fn clear_clipboard() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expands_non_unicode_special_paths_without_changing_the_filename() {
+        let temp = crate::archive::tests::Temp::new("native-long-path");
+        let name = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16]);
+        let original = temp.0.join(&name);
+        osfs::write(&original, b"exact native file").unwrap();
+        let expanded = long_path(&original);
+        assert_eq!(expanded.file_name(), Some(name.as_os_str()));
+        assert_eq!(osfs::read(&expanded).unwrap(), b"exact native file");
+        lucis_rover_ops::platform::remove_all(&temp.0).unwrap();
+    }
 
     #[test]
     fn parses_info_files() {

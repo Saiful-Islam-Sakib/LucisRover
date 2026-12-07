@@ -1,4 +1,7 @@
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::{
+    ffi::OsString,
+    path::{Component, Path, PathBuf, Prefix},
+};
 
 /// Explorer's shell name for This PC. It can't exist on disk, so it doubles as the address of the
 /// app's drives page (and Windows Explorer understands it too).
@@ -308,22 +311,63 @@ pub fn os_path(path: &Path) -> std::borrow::Cow<'_, Path> {
                 Cow::Borrowed(path)
             }
             Prefix::DeviceNS(_) => Cow::Borrowed(path),
-            Prefix::UNC(..) => {
-                let t = path.to_string_lossy();
-                Cow::Owned(PathBuf::from(format!(
-                    r"\\?\UNC\{}",
-                    t.trim_start_matches('\\').replace('/', "\\")
-                )))
+            Prefix::UNC(server, share) => {
+                let mut root = OsString::from(r"\\?\UNC\");
+                root.push(server);
+                root.push(r"\");
+                root.push(share);
+                Cow::Owned(native_components(root, path.components().skip(1)))
             }
             Prefix::Disk(_) => {
                 // Verbatim paths aren't normalised by Windows, so do it here.
                 let n = normalize(path);
-                let t = n.to_string_lossy().replace('/', "\\");
-                Cow::Owned(PathBuf::from(format!(r"\\?\{t}")))
+                let mut extended = OsString::from(r"\\?\");
+                extended.push(n.as_os_str());
+                Cow::Owned(PathBuf::from(extended))
             }
         },
         _ => Cow::Borrowed(path),
     }
+}
+
+/// Removes drive/UNC extended prefixes without converting native names to display text.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    if !path.is_absolute() {
+        return path;
+    }
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return path;
+    };
+    let root = match prefix.kind() {
+        Prefix::VerbatimDisk(drive) => OsString::from(format!("{}:", char::from(drive))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut root = OsString::from(r"\\");
+            root.push(server);
+            root.push(r"\");
+            root.push(share);
+            root
+        }
+        _ => return path,
+    };
+    native_components(root, components)
+}
+
+fn native_components<'a>(
+    mut root: OsString,
+    components: impl Iterator<Item = Component<'a>>,
+) -> PathBuf {
+    for component in components {
+        if component == Component::RootDir {
+            root.push(r"\");
+        } else {
+            if !root.as_os_str().as_encoded_bytes().ends_with(b"\\") {
+                root.push(r"\");
+            }
+            root.push(component.as_os_str());
+        }
+    }
+    PathBuf::from(root)
 }
 
 /// Path text for display: hides the `\\?\` long-path prefix.
@@ -475,6 +519,30 @@ mod tests {
             !is_special_name("console") && !is_special_name("COM0") && is_special_name("lpt9.log")
         );
         assert!(!is_special_name(".gitignore") && !is_special_name(".."));
+    }
+
+    #[test]
+    fn extended_paths_preserve_non_unicode_drive_and_unc_components() {
+        use std::{
+            ffi::OsString,
+            os::windows::ffi::{OsStrExt, OsStringExt},
+        };
+        for (plain, extended) in [
+            (r"C:\folder\", r"\\?\C:\folder\"),
+            (r"\\server\share\", r"\\?\UNC\server\share\"),
+        ] {
+            let suffix: Vec<u16> = [0xd800, b'x' as u16, b'\\' as u16]
+                .into_iter()
+                .chain("CON".encode_utf16())
+                .collect();
+            let original: Vec<_> = plain.encode_utf16().chain(suffix.iter().copied()).collect();
+            let path = PathBuf::from(OsString::from_wide(&original));
+            let expected: Vec<_> = extended.encode_utf16().chain(suffix).collect();
+            assert_eq!(
+                os_path(&path).as_os_str().encode_wide().collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 
     #[test]

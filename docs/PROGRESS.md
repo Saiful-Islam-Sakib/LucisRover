@@ -381,6 +381,16 @@ Phases 4-5 and the final system/regression gate are still pending.
   real Recycle Bin but lacked the opt-in annotation already present on the ordinary test.
   It is now explicitly ignored by default. Receipt regressions use owned fake-bin fixtures;
   the real Bin round trips require a separately authorized environment.
+- Lossless native-path prerequisite complete: reproduced extended drive/UNC paths replacing
+  unpaired UTF-16 filename units, including an owned-file write overwriting the different
+  file named by its display alias. Extended paths now use native components rather than
+  display strings. A shared lossless drive/UNC prefix remover serves filesystem and native
+  volume/long-name results; generic volume namespaces are retained.
+  Four added regressions and all 39 focused app/Core/ops path, filesystem and comparison-I/O
+  tests pass with formatting, strict selected-package all-target Clippy and the app build.
+  The owned native long-name lookup retains the exact filename and readable bytes.
+  No real Recycle Bin operation was run. Native receipt identification is the next step;
+  UI path drafts and other remaining lossy consumers are still tracked for migration.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

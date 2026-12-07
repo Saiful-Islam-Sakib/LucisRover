@@ -11,12 +11,7 @@ pub use lucis_rover_core::path::os_path;
 
 /// Drops a `\\?\` prefix from a drive path (as `read_link` returns for junctions).
 pub fn plain(p: PathBuf) -> PathBuf {
-    let s = p.to_string_lossy().into_owned();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        Some(rest) if rest.starts_with(r"UNC\") => PathBuf::from(format!(r"\\{}", &rest[4..])),
-        _ => p,
-    }
+    lucis_rover_core::path::plain_path(p)
 }
 
 pub fn symlink_metadata(p: &Path) -> io::Result<Metadata> {
@@ -144,6 +139,51 @@ pub fn read_dir(dir: &Path) -> io::Result<impl Iterator<Item = io::Result<DirEnt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn plain_paths_preserve_non_unicode_drive_and_unc_names() {
+        use std::{
+            ffi::OsString,
+            os::windows::ffi::{OsStrExt, OsStringExt},
+        };
+        for (extended, normal) in [
+            (r"\\?\C:\folder\", r"C:\folder\"),
+            (r"\\?\UNC\server\share\", r"\\server\share\"),
+        ] {
+            let suffix = [0xd800, b'x' as u16];
+            let encoded: Vec<_> = extended.encode_utf16().chain(suffix).collect();
+            let path = PathBuf::from(OsString::from_wide(&encoded));
+            let expected: Vec<_> = normal.encode_utf16().chain(suffix).collect();
+            assert_eq!(
+                plain(path).as_os_str().encode_wide().collect::<Vec<_>>(),
+                expected
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn special_non_unicode_files_cannot_overwrite_their_lossy_display_aliases() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let temp = crate::testutil::TempDir::new("raw-path");
+        let units = [0xd800, b'x' as u16, b'.' as u16];
+        let requested = temp.path().join(OsString::from_wide(&units));
+        let alias = temp.path().join(String::from_utf16_lossy(&units));
+        write(&alias, b"keep alias").unwrap();
+        write(&requested, b"native name").unwrap();
+        assert_eq!(
+            read(&alias).unwrap(),
+            b"keep alias",
+            "a lossy path overwrote a different file"
+        );
+        assert_eq!(read(&requested).unwrap(), b"native name");
+        let entries: Vec<_> = read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert!(entries.contains(&requested) && entries.contains(&alias));
+    }
 
     #[test]
     fn bounded_reads_do_not_trust_a_files_earlier_size() {

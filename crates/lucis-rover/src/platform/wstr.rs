@@ -1,4 +1,8 @@
-use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::Path,
+};
 
 pub(crate) fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
@@ -10,8 +14,12 @@ pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
 }
 
 pub(crate) fn from_wide(value: &[u16]) -> String {
+    from_wide_os(value).to_string_lossy().into_owned()
+}
+
+pub(crate) fn from_wide_os(value: &[u16]) -> OsString {
     let end = value.iter().position(|&c| c == 0).unwrap_or(value.len());
-    String::from_utf16_lossy(&value[..end])
+    OsString::from_wide(&value[..end])
 }
 
 #[cfg(test)]
