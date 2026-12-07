@@ -1,0 +1,580 @@
+//! Feature state and non-rendering logic.
+
+use crate::session::Session;
+use lucis_rover_core::path::display_path;
+use lucis_rover_ops::{
+    exec::{
+        Conflict, Control, ErrorChoice, Options, Policy, Progress, Report, Resolution, StepError,
+    },
+    journal::Journal,
+    names::same_path,
+    plan::{Kind, Plan, display_name},
+    step::LinkKind,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::Sender},
+    time::{Duration, Instant},
+};
+
+pub(super) const JOURNAL_FILE: &str = "journal.json";
+
+pub(super) const QUEUE_FILE: &str = "queue.json";
+
+pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
+
+pub(crate) enum JobEvent {
+    Planned(Box<Plan>, Vec<String>),
+    NewFolderReady(PathBuf),
+    Progress(Progress),
+    Conflict(Box<Conflict>, Sender<(Resolution, bool)>),
+    Error(Box<StepError>, Sender<ErrorChoice>),
+    Finished(Box<Report>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum What {
+    Transfer {
+        kind: Kind,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+    },
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Undo {
+        entry: u64,
+        label: String,
+    },
+    Redo {
+        entry: u64,
+        label: String,
+    },
+    NewFolder {
+        directory: PathBuf,
+        path: Option<PathBuf>,
+        side: usize,
+    },
+    Rename {
+        src: PathBuf,
+        dst: PathBuf,
+        side: usize,
+        is_dir: bool,
+    },
+    BatchRename {
+        count: usize,
+        folder: PathBuf,
+        side: usize,
+    },
+    Compress {
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        pack: crate::zipjob::Pack,
+    },
+    Sync {
+        left: PathBuf,
+        right: PathBuf,
+        count: usize,
+    },
+    Extract {
+        archive: PathBuf,
+        /// Chosen by the worker (it depends on the archive's contents).
+        dest: Option<PathBuf>,
+    },
+    Links {
+        kind: LinkKind,
+        count: usize,
+        folder: PathBuf,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Planning,
+    /// Waiting in the preview dialog.
+    Review,
+    /// Waiting for another job on the same drive.
+    Queued,
+    Running,
+}
+
+pub(crate) struct Job {
+    pub id: u64,
+    pub what: What,
+    pub control: Arc<Control>,
+    pub phase: Phase,
+    pub plan: Option<Plan>,
+    pub options: Options,
+    pub(super) volumes: Vec<String>,
+    pub progress: Progress,
+    pub started: Option<Instant>,
+    /// Smoothed bytes per second.
+    pub speed: f64,
+    pub(super) sample: Option<(Instant, u64)>,
+    pub conflict: Option<(Conflict, Sender<(Resolution, bool)>)>,
+    pub error: Option<(StepError, Sender<ErrorChoice>)>,
+    /// "Do this for all remaining conflicts" checkbox state.
+    pub apply_all: bool,
+    /// A paste after Cut: the clipboard is cleared once the move succeeds.
+    pub(super) from_cut: bool,
+    /// Copy or move as asked (`None`: decided by the drives), kept for the saved queue.
+    pub(super) requested: Option<Kind>,
+    /// "Start now": runs even while the queue is on hold or the drive is busy.
+    pub(super) forced: bool,
+}
+
+/// An unfinished transfer kept in `queue.json` so it survives closing the app.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SavedTransfer {
+    pub kind: Option<Kind>,
+    pub sources: Vec<PathBuf>,
+    pub dest: PathBuf,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub verify: bool,
+    /// It was running when the app closed, so part of it may already be done.
+    #[serde(default)]
+    pub interrupted: bool,
+}
+
+impl SavedTransfer {
+    pub fn title(&self) -> String {
+        let verb = match self.kind {
+            Some(Kind::Move) => "Move",
+            _ => "Copy",
+        };
+        format!(
+            "{verb} {} to {}",
+            items(&self.sources),
+            folder_name(&self.dest)
+        )
+    }
+}
+
+impl Job {
+    pub(super) fn new(id: u64, what: What, phase: Phase) -> Self {
+        Self {
+            id,
+            what,
+            control: Arc::new(Control::default()),
+            phase,
+            plan: None,
+            options: Options::default(),
+            volumes: Vec::new(),
+            progress: Progress::default(),
+            started: None,
+            speed: 0.0,
+            sample: None,
+            conflict: None,
+            error: None,
+            apply_all: false,
+            from_cut: false,
+            requested: None,
+            forced: false,
+        }
+    }
+
+    /// What the job is doing, e.g. "Copying 3 items to Documents".
+    pub fn title(&self) -> String {
+        match &self.what {
+            What::Transfer {
+                kind,
+                sources,
+                dest,
+            } => format!(
+                "{} {} to {}",
+                if *kind == Kind::Copy {
+                    "Copying"
+                } else {
+                    "Moving"
+                },
+                items(sources),
+                folder_name(dest)
+            ),
+            What::Trash(p) => format!("Moving {} to the Recycle Bin", items(p)),
+            What::Delete(p) => format!("Deleting {}", items(p)),
+            What::Undo { label, .. } => format!("Undoing \"{label}\""),
+            What::Redo { label, .. } => format!("Redoing \"{label}\""),
+            What::NewFolder {
+                directory, path, ..
+            } => path.as_ref().map_or_else(
+                || format!("Creating a folder in {}", folder_name(directory)),
+                |path| format!("Creating folder \"{}\"", display_name(path)),
+            ),
+            What::Rename { src, dst, .. } => format!(
+                "Renaming \"{}\" to \"{}\"",
+                display_name(src),
+                display_name(dst)
+            ),
+            What::BatchRename { count, folder, .. } => {
+                format!("Renaming {count} items in {}", folder_name(folder))
+            }
+            What::Compress { sources, dest, .. } => {
+                format!(
+                    "Compressing {} to \"{}\"",
+                    items(sources),
+                    display_name(dest)
+                )
+            }
+            What::Extract { archive, .. } => format!("Extracting \"{}\"", display_name(archive)),
+            What::Sync { left, right, count } => format!(
+                "Syncing {count} items between {} and {}",
+                folder_name(left),
+                folder_name(right)
+            ),
+            What::Links {
+                kind,
+                count,
+                folder,
+            } => format!(
+                "Creating {} in {}",
+                links_phrase(*kind, *count),
+                folder_name(folder)
+            ),
+        }
+    }
+
+    /// The journal label once finished, e.g. "Copied 3 items to Documents".
+    pub(super) fn done_label(&self) -> String {
+        match &self.what {
+            What::Transfer {
+                kind,
+                sources,
+                dest,
+            } => format!(
+                "{} {} to {}",
+                if *kind == Kind::Copy {
+                    "Copied"
+                } else {
+                    "Moved"
+                },
+                items(sources),
+                folder_name(dest)
+            ),
+            What::Trash(p) => format!("Moved {} to the Recycle Bin", items(p)),
+            What::Delete(p) => format!("Deleted {} permanently", items(p)),
+            What::Undo { label, .. } => format!("Undid \"{label}\""),
+            What::Redo { label, .. } => format!("Redid \"{label}\""),
+            What::NewFolder { path, .. } => path.as_ref().map_or_else(
+                || "Created a folder".to_owned(),
+                |path| format!("Created folder \"{}\"", display_name(path)),
+            ),
+            What::Rename { src, dst, .. } => format!(
+                "Renamed \"{}\" to \"{}\"",
+                display_name(src),
+                display_name(dst)
+            ),
+            What::BatchRename { count, folder, .. } => {
+                format!("Renamed {count} items in {}", folder_name(folder))
+            }
+            What::Compress { sources, dest, .. } => {
+                format!(
+                    "Compressed {} to \"{}\"",
+                    items(sources),
+                    display_name(dest)
+                )
+            }
+            What::Extract { archive, dest } => match dest {
+                Some(dest) => format!(
+                    "Extracted \"{}\" to \"{}\"",
+                    display_name(archive),
+                    display_name(dest)
+                ),
+                None => format!("Extracted \"{}\"", display_name(archive)),
+            },
+            What::Sync { left, right, count } => format!(
+                "Synced {count} items between {} and {}",
+                folder_name(left),
+                folder_name(right)
+            ),
+            What::Links {
+                kind,
+                count,
+                folder,
+            } => format!(
+                "Created {} in {}",
+                links_phrase(*kind, *count),
+                folder_name(folder)
+            ),
+        }
+    }
+
+    pub fn has_question(&self) -> bool {
+        self.conflict.is_some() || self.error.is_some()
+    }
+
+    pub fn forced(&self) -> bool {
+        self.forced
+    }
+
+    /// Seconds left at the current speed.
+    pub fn eta(&self) -> Option<f64> {
+        let left = self
+            .progress
+            .bytes_total
+            .saturating_sub(self.progress.bytes_done);
+        (self.speed > 1.0 && left > 0).then(|| left as f64 / self.speed)
+    }
+
+    pub(super) fn update_speed(&mut self) {
+        let now = Instant::now();
+        let bytes = self.progress.bytes_done;
+        match self.sample {
+            Some((t, b)) if now.duration_since(t) >= Duration::from_millis(500) => {
+                let rate = bytes.saturating_sub(b) as f64 / now.duration_since(t).as_secs_f64();
+                self.speed = if self.speed == 0.0 {
+                    rate
+                } else {
+                    self.speed * 0.7 + rate * 0.3
+                };
+                self.sample = Some((now, bytes));
+            }
+            None => self.sample = Some((now, bytes)),
+            _ => {}
+        }
+    }
+
+    /// Stops the job, answering any open question so the worker isn't left waiting.
+    pub fn cancel(&mut self) {
+        self.control.cancel();
+        self.control.set_paused(false);
+        if let Some((_, reply)) = self.conflict.take() {
+            let _ = reply.send((Resolution::Skip, true));
+        }
+        if let Some((_, reply)) = self.error.take() {
+            let _ = reply.send(ErrorChoice::Cancel);
+        }
+    }
+}
+
+/// `"name"` for one item, `N items` otherwise.
+/// "a symbolic link", "3 junctions".
+pub(super) fn links_phrase(kind: LinkKind, count: usize) -> String {
+    if count == 1 {
+        format!("a {}", kind.noun())
+    } else {
+        format!("{count} {}s", kind.noun())
+    }
+}
+
+pub(crate) fn items(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => format!("\"{}\"", display_name(one)),
+        many => format!("{} items", many.len()),
+    }
+}
+
+pub(super) fn folder_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| display_path(p))
+}
+
+/// A finished-operation message with an optional Undo button.
+pub(crate) struct Toast {
+    pub text: String,
+    pub details: Vec<String>,
+    /// Journal entry the Undo button reverses.
+    pub undo: Option<u64>,
+    pub at: Instant,
+    /// Errors stay until dismissed.
+    pub sticky: bool,
+}
+
+/// Inline rename in progress.
+pub(crate) struct Rename {
+    pub path: PathBuf,
+    pub text: String,
+    /// Focus and select the name (without extension) the next time the field is shown.
+    pub focus: bool,
+    pub is_dir: bool,
+}
+
+/// Waiting for "Delete permanently?" confirmation.
+pub(crate) struct ConfirmDelete {
+    pub paths: Vec<PathBuf>,
+    /// True when the drive has no Recycle Bin (as opposed to Shift+Delete).
+    pub no_bin: bool,
+    /// Asking before a Recycle Bin move (the "Confirm before deleting" setting).
+    pub recycle: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Ops {
+    pub jobs: Vec<Job>,
+    pub(super) next_job: u64,
+    pub journal: Journal,
+    pub toast: Option<Toast>,
+    pub confirm: Option<ConfirmDelete>,
+    /// Close was requested while jobs were running.
+    pub confirm_quit: bool,
+    pub quitting: bool,
+    /// Closing the programs that lock the file in a job's error.
+    pub closing: Option<Closing>,
+    /// Transfers left unfinished last time, waiting for Resume or Discard.
+    pub saved: Vec<SavedTransfer>,
+    /// Queue on hold: queued transfers wait until it's released.
+    pub held: bool,
+    /// What `queue.json` holds now.
+    pub(super) queue_json: String,
+}
+
+/// The "Close programs" step of an error dialog.
+pub(crate) struct Closing {
+    pub job: u64,
+    pub busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    pub error: Option<String>,
+}
+
+impl Ops {
+    pub fn load() -> Self {
+        let journal = Session::read_config(JOURNAL_FILE)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let queue_json = Session::read_config(QUEUE_FILE).unwrap_or_default();
+        let saved = serde_json::from_str(&queue_json).unwrap_or_default();
+        Self {
+            journal,
+            saved,
+            queue_json,
+            ..Self::default()
+        }
+    }
+
+    /// The transfer panel has something to show.
+    pub fn panel_visible(&self) -> bool {
+        !self.saved.is_empty() || self.active().next().is_some()
+    }
+
+    pub fn queued(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|j| j.phase == Phase::Queued)
+            .count()
+    }
+
+    /// Transfers that aren't finished: restored but not resumed, waiting, or running.
+    pub(super) fn unfinished(&self) -> Vec<SavedTransfer> {
+        let mut list = self.saved.clone();
+        for j in &self.jobs {
+            let What::Transfer {
+                kind,
+                sources,
+                dest,
+            } = &j.what
+            else {
+                continue;
+            };
+            if j.control.is_cancelled() {
+                continue;
+            }
+            list.push(SavedTransfer {
+                kind: if j.phase == Phase::Planning {
+                    j.requested
+                } else {
+                    Some(*kind)
+                },
+                sources: sources.clone(),
+                dest: dest.clone(),
+                policy: j.options.policy,
+                verify: j.options.verify,
+                interrupted: j.phase == Phase::Running,
+            });
+        }
+        list
+    }
+
+    /// Writes `queue.json` when the unfinished transfers changed.
+    pub(super) fn save_queue(&mut self) {
+        if self.quitting {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(&self.unfinished()) else {
+            return;
+        };
+        if json != self.queue_json && Session::write_config(QUEUE_FILE, &json).is_ok() {
+            self.queue_json = json;
+        }
+    }
+
+    pub(super) fn save_journal(&self) -> Result<(), String> {
+        let json = serde_json::to_string(&self.journal).map_err(|e| e.to_string())?;
+        Session::write_config(JOURNAL_FILE, &json).map_err(|e| e.to_string())
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = &Job> {
+        self.jobs.iter().filter(|j| j.phase != Phase::Review)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| matches!(j.phase, Phase::Running | Phase::Planning))
+    }
+
+    /// A dialog is waiting for the user (keyboard shortcuts pause meanwhile).
+    pub fn modal_open(&self) -> bool {
+        self.confirm.is_some()
+            || self.confirm_quit
+            || self
+                .jobs
+                .iter()
+                .any(|j| j.phase == Phase::Review || j.has_question())
+    }
+}
+
+pub(super) fn should_open_inline_rename(
+    current: Option<&Path>,
+    parent: &Path,
+    rename_open: bool,
+) -> bool {
+    !rename_open && current.is_some_and(|current| same_path(current, parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_open_inline_rename;
+    use std::path::Path;
+
+    #[test]
+    fn inline_rename_only_opens_in_the_original_folder_when_no_edit_is_active() {
+        let parent = Path::new(r"C:\Users\me\Documents");
+        assert!(should_open_inline_rename(Some(parent), parent, false));
+        assert!(!should_open_inline_rename(
+            Some(Path::new(r"C:\Users\me\Downloads")),
+            parent,
+            false
+        ));
+        assert!(!should_open_inline_rename(Some(parent), parent, true));
+        assert!(!should_open_inline_rename(None, parent, false));
+    }
+
+    #[test]
+    fn unfinished_transfers_are_saved_in_order() {
+        use super::*;
+        let transfer = |kind, name: &str| What::Transfer {
+            kind,
+            sources: vec![PathBuf::from(format!(r"C:\src\{name}"))],
+            dest: PathBuf::from(r"D:\dst"),
+        };
+        let mut ops = Ops::default();
+        let mut planning = Job::new(1, transfer(Kind::Copy, "a"), Phase::Planning);
+        planning.requested = None;
+        let mut running = Job::new(2, transfer(Kind::Move, "b"), Phase::Running);
+        running.options.verify = true;
+        let cancelled = Job::new(3, transfer(Kind::Copy, "c"), Phase::Queued);
+        cancelled.control.cancel();
+        let trash = Job::new(4, What::Trash(vec![]), Phase::Running);
+        ops.jobs = vec![planning, running, cancelled, trash];
+        let saved = ops.unfinished();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].kind, None);
+        assert!(!saved[0].interrupted);
+        assert_eq!(saved[1].kind, Some(Kind::Move));
+        assert!(saved[1].interrupted && saved[1].verify);
+        let json = serde_json::to_string(&saved).unwrap();
+        let back: Vec<SavedTransfer> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, saved);
+    }
+}

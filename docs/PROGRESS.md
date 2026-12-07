@@ -107,6 +107,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Nine focused regressions pass, including stale archive/health responses, catalog navigation,
   tag validation/application and the existing saved-search/date/size/network checks.
   Strict app Clippy and formatting pass. Privileged disk operations were not executed.
+- R2.2 hybrid-feature state complete: workspaces, saved search folders, basket merge policy,
+  toolbar-search evaluation and transfer/queue models now have state modules and explicit
+  module facades. App-specific toolbar-search and operation orchestration live in controller
+  files, not in the state or rendering modules. Public internal call sites remain compatible.
+  Eight existing focused regressions pass after moving with their logic, including recursive
+  search, queue ordering, workspace persistence and inline-rename ownership.
+  Formatting and strict app Clippy pass. Persistence recovery and controller decoupling remain
+  Phase 3 work; the current queue's silent save-failure behavior was not changed in this move.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
