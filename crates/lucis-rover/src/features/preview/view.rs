@@ -4,10 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, Galley, RichText, TextureHandle};
 
-use crate::{
-    app::{App, Msg},
-    preview::{PreviewContent, PreviewData},
-};
+use crate::{app::App, preview::PreviewContent};
 
 use super::state::PreviewModel;
 
@@ -39,44 +36,11 @@ impl App {
             self.notify("Select a file or folder to preview.");
             return;
         };
-        self.preview.request(path, self.tx.clone(), &self.ctx);
-    }
-
-    pub(crate) fn preview_completed(&mut self, id: u64, result: Result<PreviewData, String>) {
-        if !self.preview.state.complete(id, result) {
-            return;
-        }
-        match &self.preview.state.data {
-            Some(data) => {
-                self.preview.texture = match &data.content {
-                    PreviewContent::Image(image) | PreviewContent::Thumbnail(image) => {
-                        let size = [image.width() as usize, image.height() as usize];
-                        let pixels = image.as_raw();
-                        Some(self.ctx.load_texture(
-                            format!("quick-look-{id}"),
-                            egui::ColorImage::from_rgba_unmultiplied(size, pixels),
-                            egui::TextureOptions::LINEAR,
-                        ))
-                    }
-                    _ => None,
-                };
-                self.preview.code = match &data.content {
-                    PreviewContent::Code(text, spans) => {
-                        let font = egui::TextStyle::Monospace.resolve(&self.ctx.global_style());
-                        let plain = crate::theme::Theme::get(&self.ctx).text;
-                        let job = crate::highlight::job(text, spans, font, plain);
-                        Some(self.ctx.fonts_mut(|f| f.layout_job(job)))
-                    }
-                    _ => None,
-                };
-            }
-            None => {
-                self.preview.texture = None;
-            }
-        }
+        self.preview.request(path, &self.ctx);
     }
 
     pub(crate) fn preview_window(&mut self, ctx: &egui::Context) {
+        self.preview.poll(ctx);
         if !self.preview.state.open {
             return;
         }
@@ -210,7 +174,7 @@ impl App {
                 }
             });
         if !open {
-            self.preview.state.open = false;
+            self.preview.close();
         }
         for action in actions {
             match action {
@@ -222,14 +186,45 @@ impl App {
 }
 
 impl PreviewState {
-    fn request(&mut self, path: PathBuf, tx: std::sync::mpsc::Sender<Msg>, ctx: &egui::Context) {
+    fn request(&mut self, path: PathBuf, ctx: &egui::Context) {
         self.texture = None;
         self.code = None;
         self.state.request(
             path,
-            tx,
             crate::theme::Theme::get(ctx).dark,
             &crate::ui::repaint::wake(ctx),
         );
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.state.poll() else {
+            return;
+        };
+        self.texture = match self.state.data.as_ref().map(|d| &d.content) {
+            Some(PreviewContent::Image(image) | PreviewContent::Thumbnail(image)) => {
+                let size = [image.width() as usize, image.height() as usize];
+                Some(ctx.load_texture(
+                    format!("quick-look-{id}"),
+                    egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
+                    egui::TextureOptions::LINEAR,
+                ))
+            }
+            _ => None,
+        };
+        self.code = match self.state.data.as_ref().map(|d| &d.content) {
+            Some(PreviewContent::Code(text, spans)) => {
+                let font = egui::TextStyle::Monospace.resolve(&ctx.global_style());
+                let plain = crate::theme::Theme::get(ctx).text;
+                let job = crate::highlight::job(text, spans, font, plain);
+                Some(ctx.fonts_mut(|f| f.layout_job(job)))
+            }
+            _ => None,
+        };
+    }
+
+    fn close(&mut self) {
+        self.state.close();
+        self.texture = None;
+        self.code = None;
     }
 }

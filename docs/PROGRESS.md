@@ -11,8 +11,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Status
 
 ### Modular refactor, phases 1-5 (in progress)
-**Current:** Phases 0-2 are complete. Phase 3's shared task runtime and checksum worker
-migration are complete; other workers and architectural seams remain. Phases 4-5 and the
+**Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum and Quick Look
+migrations are complete; other workers and architectural seams remain. Phases 4-5 and the
 final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -251,6 +251,19 @@ final system/regression gate are still pending.
   digests and the correct different-files verdict. Fixture contents are unchanged.
   Evidence: `refactor-checksum-tasks/completed.png` and `expected-digests.json`.
   Next: Quick Look ownership, then the remaining feature/service workers.
+- R3 Quick Look task migration complete: the renderer-independent model owns its named
+  task and polls only that task's result. Replacing or closing a request cancels/retires
+  the old work without blocking; stale queued results cannot update the current preview.
+  Global App preview messages and wrapping request counters are removed. The view alone
+  rebuilds textures/code layout and releases those caches on close.
+  Cooperative checkpoints precede loading/highlighting; an already-running bounded native
+  extraction may still need to return before cleanup can join it.
+  Two added regressions and the rewritten stale-request regression cover queued replacement,
+  data/error reset, close with a late native-like result and explicit named panic errors.
+  All seven focused preview tests, formatting, strict app Clippy and the build pass.
+  Quick Look matches the fresh pre-migration capture with zero raw changed pixels and
+  zero channel tolerance, without masks. Evidence: `refactor-preview-tasks/before.png`
+  and `after.png`. Duplicate/comparison/disk-usage scan ownership is next.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
