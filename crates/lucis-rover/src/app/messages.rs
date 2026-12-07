@@ -35,7 +35,6 @@ pub(crate) enum Msg {
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
-    TreeChildren(PathBuf, Vec<PathBuf>),
     /// `git status` finished for a work tree.
     Git(
         PathBuf,
@@ -53,7 +52,6 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Places(p) => self.places = Some(p),
-                Msg::TreeChildren(p, c) => self.tree.set_children(p, c),
                 Msg::Notice(n) => self.notify(n),
                 Msg::PluginDone(d) => self.plugin_done(*d),
                 Msg::Shell(reply) => match reply {

@@ -46,6 +46,7 @@ impl eframe::App for App {
         }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
+        self.poll_tree_children();
         self.poll_job_workers();
         self.poll_archive_workers();
         self.drive_box_search();

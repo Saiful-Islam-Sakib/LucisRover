@@ -830,6 +830,26 @@ impl App {
         current: Option<&PathBuf>,
         action: &mut Option<PlaceAction>,
     ) {
+        if let Some(error) = self.tree.error(parent) {
+            let t = Theme::get(ui.ctx());
+            ui.horizontal(|ui| {
+                ui.add_space(navtree::label_indent(depth));
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("Couldn't load subfolders")
+                                .size(t.small())
+                                .color(ui.visuals().error_fg_color),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(error);
+                    if ui.small_button("Retry").clicked() {
+                        self.tree.request(parent);
+                    }
+                });
+            });
+        }
         let Some(children) = self.tree.children(parent) else {
             if self.tree.loading(parent) {
                 let t = Theme::get(ui.ctx());
@@ -841,7 +861,7 @@ impl App {
                             .color(t.faint),
                     );
                 });
-            } else {
+            } else if self.tree.error(parent).is_none() {
                 self.tree.request(parent);
             }
             return;

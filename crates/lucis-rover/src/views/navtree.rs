@@ -2,16 +2,17 @@
 //! drives, distros and pinned folders can be browsed like Explorer's navigation pane.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
-    thread,
 };
 
 use eframe::egui::{FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 
 use crate::{
-    app::{App, Msg},
+    app::App,
+    services::tree_children::ChildCache,
     theme::{self, Theme, glyph},
+    ui::repaint::wake,
 };
 
 /// Horizontal step per tree level.
@@ -23,8 +24,7 @@ const MAX_INDENT_LEVELS: usize = 8;
 pub(crate) struct NavTree {
     /// Expanded rows, keyed by section + path (a folder can be in Favorites and under its drive).
     open: HashSet<String>,
-    /// Subfolders per folder; `None` while loading.
-    children: HashMap<PathBuf, Option<Vec<PathBuf>>>,
+    children: ChildCache,
     /// Folders found expanded without cached children while drawing; loaded after the frame.
     wanted: std::cell::RefCell<Vec<PathBuf>>,
     /// The folder last revealed, so the tree expands to each new location once.
@@ -69,28 +69,28 @@ impl NavTree {
 
     /// Expansion state for a folder row: a leaf once we know it has no subfolders.
     pub(crate) fn folder_state(&self, key: &str, path: &Path) -> Expand {
-        match self.children.get(path) {
-            Some(Some(c)) if c.is_empty() => Expand::Leaf,
+        match self.children.children(path) {
+            Some(c) if c.is_empty() && self.children.error(path).is_none() => Expand::Leaf,
             _ if self.is_open(key) => Expand::Open,
             _ => Expand::Closed,
         }
     }
 
     pub(crate) fn children(&self, path: &Path) -> Option<&[PathBuf]> {
-        self.children.get(path).and_then(|c| c.as_deref())
+        self.children.children(path)
     }
 
     pub(crate) fn loading(&self, path: &Path) -> bool {
-        matches!(self.children.get(path), Some(None))
+        self.children.loading(path)
     }
 
-    pub(crate) fn set_children(&mut self, path: PathBuf, children: Vec<PathBuf>) {
-        self.children.insert(path, Some(children));
+    pub(crate) fn error(&self, path: &Path) -> Option<&str> {
+        self.children.error(path)
     }
 
     /// Forgets cached subfolders, e.g. after the hidden-files setting changes.
     pub(crate) fn invalidate(&mut self) {
-        self.children.clear();
+        self.children.invalidate();
     }
 
     pub(crate) fn set_open(&mut self, key: &str, open: bool) {
@@ -260,54 +260,20 @@ impl App {
     }
 
     pub(crate) fn load_tree_children(&mut self, path: PathBuf) {
-        if self.tree.loading(&path) {
-            return;
+        if let Err(error) = self.tree.children.request(
+            path,
+            self.settings.show_hidden,
+            self.settings.show_protected,
+            &wake(&self.ctx),
+        ) {
+            self.notify(error);
         }
-        if !self.tree.children.contains_key(&path) {
-            self.tree.children.insert(path.clone(), None);
-        }
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
-        thread::spawn(move || {
-            let dirs = subfolders(&path, hidden, protected);
-            if tx.send(Msg::TreeChildren(path, dirs)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
     }
-}
 
-fn subfolders(path: &Path, show_hidden: bool, show_protected: bool) -> Vec<PathBuf> {
-    use std::os::windows::fs::MetadataExt;
-    const HIDDEN: u32 = 0x2;
-    const SYSTEM: u32 = 0x4;
-    let Ok(rd) = std::fs::read_dir(path) else {
-        return Vec::new();
-    };
-    let mut out: Vec<PathBuf> = rd
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            let is_dir = meta.is_dir() || (meta.is_symlink() && e.path().is_dir());
-            if !is_dir {
-                return None;
-            }
-            let attrs = meta.file_attributes();
-            if attrs & HIDDEN != 0 && !show_hidden {
-                return None;
-            }
-            if attrs & (HIDDEN | SYSTEM) == HIDDEN | SYSTEM && !show_protected {
-                return None;
-            }
-            Some(e.path())
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
-        lucis_rover_core::sort::natural_cmp(
-            &name(a).unwrap_or_default(),
-            &name(b).unwrap_or_default(),
-        )
-    });
-    out
+    pub(crate) fn poll_tree_children(&mut self) {
+        let errors = self.tree.children.poll();
+        if !errors.is_empty() {
+            self.notify(errors.join("\n"));
+        }
+    }
 }

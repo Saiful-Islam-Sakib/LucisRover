@@ -29,7 +29,9 @@ creator-owned output handles, guarded per-entry history and a stable archive inp
 Archive-browser Open uses unique owned temporary trees and guarded handoff/cleanup; catalog/Open
 and primary listings now have named owned tasks. Typed overlay registrations centralize global
 keyboard ownership and rendering order. Toolbar name/tag/content searches now own per-tab tasks
-and bounded result snapshots; feature-model composition and other workers remain.
+and bounded result snapshots. Navigation-tree child requests now have a headless owned cache,
+actual-exit projection and explicit failure/retry states; feature-model composition and other
+workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -985,6 +987,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Both fixture SHA-256 values are unchanged. Evidence: `refactor-box-search-tasks/verification.json`.
   The name-index/content services themselves, other workers, symbolic/legacy history,
   persistence and the remaining Phase 3-5/final gates are still incomplete.
+
+- R3 navigation-tree worker ownership complete: a renderer-independent child cache owns one
+  named request per path. Invalidating drops the old task/receiver, so late same-path output
+  cannot refill a new cache. Pending refreshes do not spawn duplicates and keep previous rows
+  until actual exit; failed refreshes retain those rows with an explicit error.
+  Spawn/read/panic failures and partial enumeration now surface as notices plus persistent
+  inline diagnostics/Retry, rather than successful empty leaves or automatic retry loops.
+  Root paths, natural directory-only ordering and existing hidden/protected/link policy remain.
+  Cancellation is checked around enumeration/sorting boundaries, not forced through native calls.
+  Six new cache/lifecycle/enumeration cases and **14 selected cases** (six tree, six columns,
+  two overlay) pass, with formatting, strict app all-target Clippy, build and whitespace (2509).
+  The suspected native trailing-dot/space parent alias issue **did not reproduce** in the old
+  loader (2508); its passing owned regression is retained, not presented as a bug fix.
+  Native primary and explicitly expanded project-tree scenes match before with **zero raw
+  changed pixels**, no masks, and unchanged two-file hashes (2511).
+  Evidence: `refactor-navtree-tasks/verification.json`. Native error/Retry clicking is not claimed
+  exercised by those normal scenes. F5/operation-related tree invalidation is the next separate
+  verification/fix; sidebar Places and other worker families, native identity, persistence and
+  the remaining Phase 3-5/final gates are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

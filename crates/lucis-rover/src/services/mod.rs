@@ -19,6 +19,7 @@ pub(crate) mod scan_receipts;
 pub(crate) mod search;
 pub(crate) mod stores;
 pub(crate) mod tools;
+pub(crate) mod tree_children;
 pub(crate) mod update;
 pub(crate) mod wake;
 pub(crate) mod watch;
