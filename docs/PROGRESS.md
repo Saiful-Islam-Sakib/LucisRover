@@ -182,6 +182,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Classic light, custom-accent dark, tinted-glass Settings and high-contrast captures match
   their references with zero raw changed pixels. Native appearance discovery remains inside
   the app until Phase 4's safe platform boundary. File-list and App splits are next.
+- Grouped-list height fix complete (separate behavior-fix commit): a group with only one
+  item inferred a zero row height because there was no following item. Layout now retains
+  its supplied item height. The new regression failed at 0 versus 36 before the fix;
+  both single-item and partial-grid scroll-span regressions now pass with strict app Clippy.
+  The built app visibly renders/selects the sole grouped file in an isolated target fixture.
+  Evidence: `refactor-screenshots/grouped-row-fixed.png`; fixture:
+  `target/refactor-single-group-9bc05773` (owned test data, not user files).
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

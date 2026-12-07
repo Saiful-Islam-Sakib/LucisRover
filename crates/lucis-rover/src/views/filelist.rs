@@ -77,8 +77,16 @@ enum Row {
 /// Rows of the virtual list with their y offsets. Flat (ungrouped) layouts are computed on the
 /// fly so a 100k-item folder doesn't allocate per frame.
 enum Layout {
-    Flat { len: usize, cols: usize, h: f32 },
-    Grouped { rows: Vec<(f32, Row)>, total: f32 },
+    Flat {
+        len: usize,
+        cols: usize,
+        h: f32,
+    },
+    Grouped {
+        rows: Vec<(f32, Row)>,
+        total: f32,
+        h: f32,
+    },
 }
 
 impl Layout {
@@ -99,7 +107,7 @@ impl Layout {
                 i += n;
             }
         }
-        Layout::Grouped { rows, total: y }
+        Layout::Grouped { rows, total: y, h }
     }
 
     fn total(&self) -> f32 {
@@ -146,14 +154,7 @@ impl Layout {
 
     fn item_h(&self) -> f32 {
         match self {
-            Layout::Flat { h, .. } => *h,
-            Layout::Grouped { rows, .. } => rows
-                .windows(2)
-                .find_map(|w| match (w[0].1, w[1].1) {
-                    (Row::Items(..), _) => Some(w[1].0 - w[0].0),
-                    _ => None,
-                })
-                .unwrap_or(0.0),
+            Layout::Flat { h, .. } | Layout::Grouped { h, .. } => *h,
         }
     }
 
@@ -163,10 +164,12 @@ impl Layout {
             Layout::Flat { cols, h, len } => {
                 (pos < *len).then(|| ((pos / cols) as f32 * h, (pos / cols + 1) as f32 * h))
             }
-            Layout::Grouped { rows, total } => rows.iter().enumerate().find_map(|(i, (y, r))| {
-                matches!(r, Row::Items(s, n) if (*s..*s + *n).contains(&pos))
-                    .then(|| (*y, rows.get(i + 1).map(|(ny, _)| *ny).unwrap_or(*total)))
-            }),
+            Layout::Grouped { rows, total, .. } => {
+                rows.iter().enumerate().find_map(|(i, (y, r))| {
+                    matches!(r, Row::Items(s, n) if (*s..*s + *n).contains(&pos))
+                        .then(|| (*y, rows.get(i + 1).map(|(ny, _)| *ny).unwrap_or(*total)))
+                })
+            }
         }
     }
 }
@@ -1675,5 +1678,46 @@ fn result_folder(base: Option<&std::path::Path>, path: &std::path::Path) -> Stri
         Some(rel) if rel.as_os_str().is_empty() => ".".into(),
         Some(rel) => rel.display().to_string(),
         None => parent.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_grouped_item_keeps_its_render_height() {
+        let groups = [GroupRun {
+            start: 0,
+            len: 1,
+            label: "Files".into(),
+        }];
+        let layout = Layout::new(1, &groups, 1, 36.0, 32.0);
+        let rows = layout.visible(0.0, 200.0, 32.0);
+        let (y, height, row) = rows[1];
+        assert!(matches!(row, Row::Items(0, 1)));
+        assert_eq!(height, 36.0);
+        assert_eq!(layout.span_of(0), Some((y, y + height)));
+        assert_eq!(layout.total(), y + height);
+    }
+
+    #[test]
+    fn trailing_partial_grid_rows_match_the_scroll_span() {
+        let groups = [GroupRun {
+            start: 0,
+            len: 5,
+            label: "Files".into(),
+        }];
+        let layout = Layout::new(5, &groups, 3, 100.0, 32.0);
+        let rows = layout.visible(120.0, 240.0, 32.0);
+        let &(y, height, row) = rows
+            .iter()
+            .find(|(_, _, row)| matches!(row, Row::Items(3, 2)))
+            .expect("last row is visible");
+        assert!(matches!(row, Row::Items(3, 2)));
+        assert_eq!(layout.span_of(3), Some((y, y + height)));
+        assert_eq!(layout.span_of(4), Some((y, y + height)));
+        assert_eq!(layout.span_of(5), None);
+        assert_eq!(layout.total(), y + height);
     }
 }
