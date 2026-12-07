@@ -298,7 +298,7 @@ impl App {
     }
 
     pub(crate) fn poll_places(&mut self) {
-        let errors = self.places.poll(&wake(&self.ctx));
+        let errors = self.places.poll();
         if !errors.is_empty() {
             self.notify(errors.join("\n"));
         }

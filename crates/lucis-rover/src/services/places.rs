@@ -1,4 +1,4 @@
-use super::tasks::{self, CancelToken, Task, TaskError, Wake};
+use super::tasks::{CancelToken, LatestQuery, TaskError, Wake};
 use crate::win::{self, DriveInfo};
 use std::path::PathBuf;
 
@@ -22,8 +22,7 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 pub(crate) struct Places {
     snapshot: Option<Snapshot>,
-    task: Option<Task<Option<Snapshot>>>,
-    pending: bool,
+    query: LatestQuery<Option<Snapshot>>,
     error: Option<String>,
 }
 
@@ -41,71 +40,39 @@ impl Places {
     }
 
     pub(crate) fn refresh(&mut self, wake: &Wake) -> Result<(), String> {
-        self.refresh_using(|| start(wake))
+        self.refresh_using(wake, discover)
     }
 
     fn refresh_using(
         &mut self,
-        start: impl FnOnce() -> Result<Task<Option<Snapshot>>, TaskError>,
+        wake: &Wake,
+        work: impl FnOnce(&CancelToken) -> Option<Snapshot> + Send + 'static,
     ) -> Result<(), String> {
-        self.pending = true;
-        if let Some(task) = &self.task {
-            task.cancel();
-            return Ok(());
-        }
-        self.start_using(start)
-    }
-
-    fn start_using(
-        &mut self,
-        start: impl FnOnce() -> Result<Task<Option<Snapshot>>, TaskError>,
-    ) -> Result<(), String> {
-        self.pending = false;
         self.error = None;
-        match start() {
-            Ok(task) => {
-                self.task = Some(task);
-                Ok(())
-            }
-            Err(error) => Err(self.failed(error)),
-        }
+        self.query
+            .request("places", wake, work)
+            .map_err(|error| self.failed(error))
     }
 
-    pub(crate) fn poll(&mut self, wake: &Wake) -> Vec<String> {
-        self.poll_using(|| start(wake))
-    }
-
-    fn poll_using(
-        &mut self,
-        start: impl FnOnce() -> Result<Task<Option<Snapshot>>, TaskError>,
-    ) -> Vec<String> {
+    pub(crate) fn poll(&mut self) -> Vec<String> {
+        let update = self.query.poll();
         let mut notices = Vec::new();
-        if let Some(result) = self.task.as_mut().and_then(Task::try_take) {
-            self.task = None;
-            if self.pending {
-                if let Err(error) = result {
-                    notices.push(format!("A retired locations request failed: {error}"));
+        if let Some(error) = update.retired_error {
+            notices.push(format!("A retired locations request failed: {error}"));
+        }
+        if let Some(result) = update.value {
+            match result {
+                Ok(Some(snapshot)) => {
+                    self.snapshot = Some(snapshot);
+                    self.error = None;
                 }
-            } else {
-                match result {
-                    Ok(Some(snapshot)) => {
-                        self.snapshot = Some(snapshot);
-                        self.error = None;
-                    }
-                    result => {
-                        let error = result.err().unwrap_or_else(|| TaskError::Incomplete {
-                            name: "places".into(),
-                        });
-                        notices.push(self.failed(error));
-                    }
+                result => {
+                    let error = result.err().unwrap_or_else(|| TaskError::Incomplete {
+                        name: "places".into(),
+                    });
+                    notices.push(self.failed(error));
                 }
             }
-        }
-        if self.task.is_none()
-            && self.pending
-            && let Err(error) = self.start_using(start)
-        {
-            notices.push(error);
         }
         notices
     }
@@ -115,12 +82,6 @@ impl Places {
         self.error = Some(message.clone());
         message
     }
-}
-
-fn start(wake: &Wake) -> Result<Task<Option<Snapshot>>, TaskError> {
-    let cancel = CancelToken::default();
-    let control = cancel.clone();
-    tasks::spawn("places", wake, cancel, move || discover(&control))
 }
 
 fn discover(cancel: &CancelToken) -> Option<Snapshot> {

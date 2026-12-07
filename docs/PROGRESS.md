@@ -1060,6 +1060,19 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Reuse in Places/details/completion is next; metadata workers and other Phase 3-5/final
   seams remain incomplete.
 
+- Places now uses Core's shared latest-query owner instead of a second task/pending
+  state machine. Accepted snapshots, explicit Retry/Rescan, missing-result diagnostics
+  and retired failure notices are preserved. Feature tests cover snapshot retention,
+  replacement, late failure/recovery and missing output; generic scheduling/spawn coverage
+  remains in Core. All **14 selected app / 10 Core cases**, formatting, strict Core/app
+  all-target Clippy, app build and whitespace pass (2533).
+  The isolated native main scene matches the accepted Places reference with **zero raw
+  changed pixels**, without masks (2534-2535). The first comparison invocation used
+  incorrect parameter names; the saved capture was compared using the script's actual
+  `Expected`/`Actual` parameters, without recapturing. Evidence:
+  `refactor-places-tasks/reuse-verification.json`. Details/completion/hover metadata workers
+  and the remaining Phase 3-5/final gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
