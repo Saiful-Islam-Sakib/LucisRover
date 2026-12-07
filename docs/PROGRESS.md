@@ -130,6 +130,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   and expanding hidden context without breaking difference-to-scroll mapping.
   Six focused comparison/checksum regressions and strict app Clippy pass. The built file-diff
   window still matches its reference with zero raw changed pixels.
+- R2.2 plugin boundary complete: enabled-registry publication, preview dispatch, column
+  descriptors/cache workers, execution and bundled samples live in `services/plugins`.
+  Discovery/enabled/confirmation state belongs to the feature state; egui shortcuts, menus
+  and dialogs remain in its view. Preview loading no longer depends on the plugin view.
+  Column workers receive a renderer-independent wake callback, shared across each file-list
+  render. Four focused plugin/preview regressions, formatting and strict app Clippy pass.
+  Existing registry-poison and worker-failure behavior is unchanged in this extraction;
+  explicit failure handling and owned task lifecycles remain Phase 3 work.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

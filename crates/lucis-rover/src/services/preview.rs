@@ -47,7 +47,7 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
         folder_preview(&path)?
     } else if is_link {
         PreviewContent::Info("Symbolic link or reparse point; open it to follow the target.".into())
-    } else if let Some((source, result)) = crate::plugins_ui::preview_for(&path) {
+    } else if let Some((source, result)) = super::plugins::preview_for(&path) {
         match result {
             Ok(out) => PreviewContent::Plugin(source, out),
             Err(e) => {

@@ -6,6 +6,7 @@ pub(crate) mod foldersize;
 pub(crate) mod git;
 pub(crate) mod highlight;
 pub(crate) mod index_svc;
+pub(crate) mod plugins;
 pub(crate) mod preview;
 pub(crate) mod search;
 pub(crate) mod stores;

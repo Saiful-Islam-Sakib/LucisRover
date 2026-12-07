@@ -596,6 +596,7 @@ impl App {
         let settings = &self.settings;
         let icons = &self.icons;
         let plugin_cache = &self.plugins.columns;
+        let plugin_wake = crate::ui::repaint::wake(&self.ctx);
         let tags = &self.tags;
         let diff_pick = self.diff_pick.as_deref();
         let basket_n = self.basket.len();
@@ -1103,7 +1104,7 @@ impl App {
                                 }
                                 for c in &plugin_cols {
                                     if c.wants(e)
-                                        && let Some(v) = plugin_cache.value(ui.ctx(), c, e)
+                                        && let Some(v) = plugin_cache.value(&plugin_wake, c, e)
                                     {
                                         let r = Rect::from_x_y_ranges(
                                             mx..=mx + c.width - 10.0,
