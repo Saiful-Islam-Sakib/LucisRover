@@ -12,3 +12,4 @@ pub mod pane;
 pub mod path;
 pub mod sort;
 pub mod tabs;
+pub mod tasks;

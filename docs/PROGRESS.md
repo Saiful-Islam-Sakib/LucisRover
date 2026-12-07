@@ -223,6 +223,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   `Get-FileHash` results and the expected different-files verdict. Evidence:
   `refactor-checksum-order/completed.png` and `expected-digests.json`.
   Raw thread ownership and the remaining current-row mutex are the next task-lifecycle step.
+- R3 task-runtime foundation complete: `core/tasks` owns the shared duration-aware Wake,
+  named tasks, cooperative cancellation tokens, nonreused generation IDs and explicit
+  spawn/panic results. The app's Wake path remains a compatibility alias.
+  Result polling waits for worker exit; dropping a live task cancels it and transfers its
+  join handle to a process-lifetime cleanup service rather than waiting on the UI thread.
+  Detached message-producing work keeps running. Cleanup joins only finished workers, so
+  a blocked native call cannot hold up other cleanup, and the service blocks when idle.
+  Six focused regressions cover exit/result ordering, gated non-blocking cancellation,
+  active/late panic reporting, cleanup behind a blocked task, detach semantics and invalid
+  names before work begins. Formatting and strict Core/app all-target Clippy pass.
+  Feature and service worker migrations are next; this foundation alone does not replace
+  the 71 pre-migration thread-spawn/Builder occurrences (including test code).
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
