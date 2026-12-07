@@ -3,8 +3,8 @@
 //! go through [`os_path`] (the `\\?\` form only when needed); paths handed back (directory
 //! entries) keep the caller's form, so they compare and display like every other path.
 
-use std::fs::{self, File, Metadata, Permissions};
-use std::io;
+use std::fs::{self, File, Metadata, OpenOptions, Permissions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub use lucis_rover_core::path::os_path;
@@ -59,6 +59,38 @@ pub fn open(p: &Path) -> io::Result<File> {
     File::open(os_path(p))
 }
 
+/// Opens an existing file for a consistent read, excluding writers/deletion on Windows.
+pub fn open_snapshot(p: &Path) -> io::Result<File> {
+    open_existing(p, false)
+}
+
+/// Opens an existing file without truncation, excluding other writers/deletion on Windows.
+pub fn open_for_update(p: &Path) -> io::Result<File> {
+    open_existing(p, true)
+}
+
+fn open_existing(p: &Path, write: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(write);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ: readers may continue, but verification and I/O exclude mutations.
+        options.share_mode(1);
+    }
+    options.open(os_path(p))
+}
+
+/// Reads at most `limit` bytes plus one probe byte, even when earlier metadata is stale.
+pub fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let probe_limit = limit
+        .checked_add(1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Read limit is too large"))?;
+    let mut bytes = Vec::new();
+    reader.take(probe_limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 pub fn create(p: &Path) -> io::Result<File> {
     File::create(os_path(p))
 }
@@ -109,10 +141,25 @@ pub fn read_dir(dir: &Path) -> io::Result<impl Iterator<Item = io::Result<DirEnt
     }))
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn bounded_reads_do_not_trust_a_files_earlier_size() {
+        use std::io::Seek;
+        let temp = crate::testutil::TempDir::new("bounded-read");
+        let path = temp.path().join("growing");
+        write(&path, b"1234").unwrap();
+        let mut file = open(&path).unwrap();
+        let earlier_size = file.metadata().unwrap().len();
+        assert_eq!(read_bounded(&mut file, earlier_size).unwrap(), b"1234");
+        file.rewind().unwrap();
+        write(&path, b"123456789abcdef").unwrap();
+        assert_eq!(read_bounded(&mut file, earlier_size).unwrap(), b"12345");
+    }
+
+    #[cfg(windows)]
     #[test]
     fn handles_device_names_trailing_dots_and_long_paths() {
         let t = crate::testutil::TempDir::new("osfs");

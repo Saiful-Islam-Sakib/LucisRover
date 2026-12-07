@@ -575,15 +575,17 @@ pub(crate) mod tests {
 
     impl Temp {
         pub(crate) fn new(tag: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let p = std::env::temp_dir().join(format!(
-                "lucis-rover-{tag}-{}-{}",
+                "lucis-rover-{tag}-{}-{}-{}",
                 std::process::id(),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
-            std::fs::create_dir_all(&p).unwrap();
+            std::fs::create_dir(&p).unwrap();
             Self(p)
         }
     }

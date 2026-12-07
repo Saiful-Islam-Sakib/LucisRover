@@ -3,7 +3,6 @@
 
 use lucis_rover_ops::osfs;
 use std::{
-    io::Read,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -164,11 +163,8 @@ fn text_preview(path: &Path) -> Result<PreviewContent, String> {
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file =
         osfs::open(path).map_err(|error| format!("Couldn't open {}: {error}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))?;
-    Ok(bytes)
+    osfs::read_bounded(file, limit)
+        .map_err(|error| format!("Couldn't read {}: {error}", path.display()))
 }
 
 fn is_image(path: &Path) -> bool {

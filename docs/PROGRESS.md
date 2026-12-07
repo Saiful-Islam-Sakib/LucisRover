@@ -322,6 +322,21 @@ Phases 4-5 and the final system/regression gate are still pending.
   The existing native adapter can still lose receipts if recycling partly succeeds before a
   native error/abort; retaining those confirmed native effects is tracked separately and is
   not inferred from missing paths. Next: remaining feature workers and bounded file-diff I/O.
+- File-comparison I/O safety fix complete: Quick Look and comparisons share one bounded
+  reader, including a probe byte that prevents stale metadata from allowing an oversized
+  read. Comparisons inspect opened-file metadata and exclude concurrent Windows writers.
+  Saves open existing files without truncation/creation, verify metadata and the original
+  content signature under Windows sharing protection, and refuse missing or changed sources.
+  Same-size/same-timestamp external edits cannot bypass the guard. Incomplete writes keep
+  edits and report the risk explicitly; successful saves refresh their metadata/signature.
+  Save All retains every attempted side's status instead of hiding a failure behind a later
+  success. Shared archive test fixtures now create fresh, counter-disambiguated directories.
+  Five new regressions and all 27 focused app/ops comparison, preview, archive and filesystem
+  regressions pass with formatting, strict selected-package all-target Clippy and the build.
+  The native syntax/difference view matches its fresh reference exactly without masks, and
+  fixture digests are unchanged (`refactor-diff-io`).
+  File writes are not claimed transactional; loader ownership and moving protected saves
+  off the UI thread are the next separately tracked lifecycle steps.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

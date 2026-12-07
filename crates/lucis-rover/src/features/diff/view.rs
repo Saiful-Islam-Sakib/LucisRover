@@ -166,8 +166,7 @@ impl App {
             }
             if let Some(save) = r.inner {
                 if save {
-                    d.save(0);
-                    d.save(1);
+                    d.save_all();
                 }
                 d.confirm = None;
                 if !d.dirty() || !save {
@@ -192,10 +191,7 @@ impl App {
             Act::Copy(h, to_right) => d.copy(h, to_right),
             Act::Undo => d.undo(),
             Act::Save(s) => d.save(s),
-            Act::SaveAll => {
-                d.save(0);
-                d.save(1);
-            }
+            Act::SaveAll => d.save_all(),
             Act::Expand(start) => {
                 d.expanded.insert(start);
                 if let Content::Text(v) = &mut d.content {

@@ -8,8 +8,10 @@ use lucis_rover_ops::{
     osfs,
     textdiff::{self, Diff, Options, Text},
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -28,7 +30,21 @@ pub(super) struct File {
     pub(super) spans: Vec<Vec<Span>>,
     pub(super) size: u64,
     pub(super) modified: Option<SystemTime>,
+    /// Content at load/save; timestamps alone can miss same-size external edits.
+    original_hash: [u8; 32],
     pub(super) dirty: bool,
+}
+
+impl File {
+    fn unchanged(&self, opened: &mut std::fs::File) -> std::io::Result<bool> {
+        let metadata = opened.metadata()?;
+        if metadata.len() != self.size || Some(metadata.modified()?) != self.modified {
+            return Ok(false);
+        }
+        let bytes = osfs::read_bounded(opened, self.size)?;
+        Ok(bytes.len() as u64 == self.size
+            && <[u8; 32]>::from(Sha256::digest(&bytes)) == self.original_hash)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -276,25 +292,82 @@ impl FileDiff {
         if !f.dirty {
             return;
         }
-        // Don't overwrite changes made by another program since the file was opened.
-        let now = osfs::metadata(&f.path).and_then(|m| m.modified()).ok();
-        if now.is_some() && now != f.modified {
+        if f.modified.is_none() {
             self.status = Some(format!(
-                "{} was changed by another program after it was opened. Reload it before saving.",
+                "Couldn't verify the original modification time of {}. Reload it before saving.",
                 name(&f.path)
             ));
             return;
         }
-        match osfs::write(&f.path, textdiff::encode(&f.text)) {
-            Ok(()) => {
-                f.dirty = false;
-                let md = osfs::metadata(&f.path).ok();
-                f.modified = md.as_ref().and_then(|m| m.modified().ok());
-                f.size = md.map_or(f.size, |m| m.len());
-                self.saved = true;
+        let mut file = match osfs::open_for_update(&f.path) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status = Some(format!("Couldn't save {}: {error}", name(&f.path)));
+                return;
+            }
+        };
+        match f.unchanged(&mut file) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.status = Some(format!(
+                    "{} was changed by another program after it was opened. Reload it before saving.",
+                    name(&f.path)
+                ));
+                return;
+            }
+            Err(error) => {
+                self.status = Some(format!(
+                    "Couldn't verify {} before saving: {error}",
+                    name(&f.path)
+                ));
+                return;
+            }
+        }
+        let bytes = textdiff::encode(&f.text);
+        self.saved = true;
+        if let Err(error) = (|| {
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&bytes)?;
+            file.set_len(bytes.len() as u64)?;
+            file.flush()
+        })() {
+            self.status = Some(format!(
+                "Couldn't save {}: {error}. The file may be partly written; your unsaved comparison remains available.",
+                name(&f.path)
+            ));
+            return;
+        }
+        drop(file);
+        f.dirty = false;
+        f.size = bytes.len() as u64;
+        f.original_hash = Sha256::digest(&bytes).into();
+        match osfs::metadata(&f.path).and_then(|metadata| metadata.modified()) {
+            Ok(modified) => {
+                f.modified = Some(modified);
                 self.status = Some(format!("Saved {}", name(&f.path)));
             }
-            Err(e) => self.status = Some(format!("Couldn't save {}: {e}", name(&f.path))),
+            Err(error) => {
+                f.modified = None;
+                self.status = Some(format!(
+                    "Saved {}, but couldn't read its updated modification time: {error}. Reload it before saving again.",
+                    name(&f.path)
+                ));
+            }
+        }
+    }
+
+    pub(super) fn save_all(&mut self) {
+        let mut messages = Vec::new();
+        for side in 0..2 {
+            if matches!(&self.content, Content::Text(view) if view.files[side].dirty) {
+                self.save(side);
+                if let Some(message) = self.status.take() {
+                    messages.push(message);
+                }
+            }
+        }
+        if !messages.is_empty() {
+            self.status = Some(messages.join("; "));
         }
     }
 }
@@ -363,6 +436,14 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
                 p.display()
             ));
         }
+        let mut file = match osfs::open_snapshot(p) {
+            Ok(file) => file,
+            Err(error) => return Loaded::Error(format!("Can't read {}: {error}", p.display())),
+        };
+        let md = match file.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => return Loaded::Error(format!("Can't inspect {}: {error}", p.display())),
+        };
         if md.len() > MAX_BYTES {
             return Loaded::Error(format!(
                 "{} is {}, too big to compare here (the limit is 64 MB).",
@@ -370,10 +451,30 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
                 format_size(md.len())
             ));
         }
-        match osfs::read(p) {
-            Ok(b) => raw.push((b, md.len(), md.modified().ok())),
-            Err(e) => return Loaded::Error(format!("Can't read {}: {e}", p.display())),
+        let bytes = match osfs::read_bounded(&mut file, MAX_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) => return Loaded::Error(format!("Can't read {}: {error}", p.display())),
+        };
+        if bytes.len() as u64 > MAX_BYTES {
+            return Loaded::Error(format!(
+                "{} grew beyond the 64 MB comparison limit while it was being read.",
+                name(p)
+            ));
         }
+        let after = match file.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => return Loaded::Error(format!("Can't inspect {}: {error}", p.display())),
+        };
+        if md.len() != bytes.len() as u64
+            || after.len() != md.len()
+            || after.modified().ok() != md.modified().ok()
+        {
+            return Loaded::Error(format!(
+                "{} changed while it was being read. Reload it before comparing.",
+                name(p)
+            ));
+        }
+        raw.push((bytes, md.len(), md.modified().ok()));
     }
     let Ok([(a, sa, ma), (b, sb, mb)]) = <[_; 2]>::try_from(raw) else {
         return Loaded::Error("Pick two files.".into());
@@ -391,6 +492,7 @@ pub(super) fn load(paths: &[PathBuf; 2], opts: Options, dark: bool) -> Loaded {
             spans,
             size,
             modified,
+            original_hash: Sha256::digest(bytes).into(),
             dirty: false,
         }
     };
@@ -431,6 +533,31 @@ impl Binary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    fn on_disk(left: &str, right: &str) -> (crate::archive::tests::Temp, FileDiff) {
+        let temp = crate::archive::tests::Temp::new("diff-io");
+        let paths = ["left.rs", "right.rs"].map(|name| temp.0.join(name));
+        fs::write(&paths[0], left).unwrap();
+        fs::write(&paths[1], right).unwrap();
+        let mut comparison = FileDiff::new(
+            Some(paths[0].clone()),
+            Some(paths[1].clone()),
+            &Wake::new(|_| {}),
+            true,
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while matches!(comparison.content, Content::Loading(_)) {
+            assert!(Instant::now() < deadline, "file comparison load timed out");
+            comparison.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(comparison.content, Content::Text(_)));
+        (temp, comparison)
+    }
 
     fn comparison(left: &str, right: &str) -> FileDiff {
         let file = |path: &str, source: &str, color| {
@@ -452,6 +579,7 @@ mod tests {
                 spans,
                 size: source.len() as u64,
                 modified: None,
+                original_hash: Sha256::digest(source.as_bytes()).into(),
                 dirty: false,
             }
         };
@@ -523,5 +651,101 @@ mod tests {
         let start = view.diff.hunks[0].rows.start;
         assert_eq!(comparison.jump, Some(view.disp_of_row[start]));
         assert!(matches!(view.disp[view.disp_of_row[start]], Disp::Row(row) if row == start));
+    }
+
+    #[test]
+    fn save_does_not_recreate_deleted_files_or_trust_missing_original_metadata() {
+        for deleted in [true, false] {
+            let (temp, mut comparison) = on_disk("left\n", "right\n");
+            let right = temp.0.join("right.rs");
+            comparison.copy(0, true);
+            if deleted {
+                fs::remove_file(&right).unwrap();
+            } else if let Content::Text(view) = &mut comparison.content {
+                view.files[1].modified = None;
+            }
+            comparison.save(1);
+            assert!(comparison.dirty());
+            assert!(!comparison.saved);
+            assert!(comparison.status.as_deref().unwrap().contains("Couldn't"));
+            if deleted {
+                assert!(
+                    !right.exists(),
+                    "saving recreated an externally deleted file"
+                );
+            } else {
+                assert_eq!(fs::read(&right).unwrap(), b"right\n");
+            }
+        }
+    }
+
+    #[test]
+    fn save_rejects_external_edits_with_identical_size_and_timestamp() {
+        let (temp, mut comparison) = on_disk("left!\n", "right\n");
+        let right = temp.0.join("right.rs");
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        let original = view.files[1].modified.unwrap();
+        comparison.copy(0, true);
+        fs::write(&right, b"other\n").unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&right).unwrap();
+        file.set_modified(original).unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&right).unwrap().modified().unwrap(), original);
+        comparison.save(1);
+        assert!(comparison.dirty() && !comparison.saved);
+        assert!(
+            comparison
+                .status
+                .as_deref()
+                .unwrap()
+                .contains("changed by another program")
+        );
+        assert_eq!(fs::read(&right).unwrap(), b"other\n");
+    }
+
+    #[test]
+    fn save_all_keeps_partial_errors_and_refreshes_successful_save_metadata() {
+        let (temp, mut comparison) = on_disk("left\n", "right\n");
+        comparison.copy(0, true);
+        let Content::Text(view) = &mut comparison.content else {
+            panic!("expected text comparison");
+        };
+        view.files[0].dirty = true;
+        fs::remove_file(temp.0.join("left.rs")).unwrap();
+        comparison.save_all();
+        let status = comparison.status.as_deref().unwrap();
+        assert!(status.contains("Couldn't save left.rs") && status.contains("Saved right.rs"));
+        assert!(comparison.dirty() && comparison.saved);
+        let right = temp.0.join("right.rs");
+        assert_eq!(fs::read(&right).unwrap(), b"left\n");
+        let Content::Text(view) = &mut comparison.content else {
+            panic!("expected text comparison");
+        };
+        assert!(view.files[0].dirty && !view.files[1].dirty);
+        view.files[1].text.lines[0] = "second".into();
+        view.files[1].dirty = true;
+        comparison.save(1);
+        assert!(
+            comparison
+                .status
+                .as_deref()
+                .unwrap()
+                .starts_with("Saved right.rs")
+        );
+        assert_eq!(fs::read(right).unwrap(), b"second\n");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn loading_refuses_a_file_that_another_writer_still_owns() {
+        let (temp, _) = on_disk("left\n", "right\n");
+        let paths = ["left.rs", "right.rs"].map(|name| temp.0.join(name));
+        let _writer = osfs::open_for_update(&paths[1]).unwrap();
+        assert!(matches!(
+            load(&paths, Options::default(), true),
+            Loaded::Error(error) if error.contains("Can't read") && error.contains("right.rs")
+        ));
     }
 }
