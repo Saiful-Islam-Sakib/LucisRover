@@ -11,6 +11,10 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Status
 
 ### Modular refactor, phases 1-5 (in progress)
+**Current:** Phases 0-2 are complete. Phase 3's shared task runtime and checksum worker
+migration are complete; other workers and architectural seams remain. Phases 4-5 and the
+final system/regression gate are still pending.
+
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
   lint policy from the root manifest. Per-crate Windows features and archive feature sets are
   preserved. Compared Cargo's resolved dependency/feature graph before and after: identical;
@@ -235,6 +239,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   names before work begins. Formatting and strict Core/app all-target Clippy pass.
   Feature and service worker migrations are next; this foundation alone does not replace
   the 71 pre-migration thread-spawn/Builder occurrences (including test code).
+- R3 checksum task migration complete: the worker is named, cancellable and owned by the
+  shared runtime. Current-row progress uses an atomic snapshot rather than a mutex.
+  The model remembers the FIFO terminal event until the task actually exits, preserving
+  final digests and named panic reporting. Cancel drains queued results without waiting.
+  Spawn/protocol/panic failures are explicit and mark unfinished rows instead of leaving
+  success-shaped or perpetually pending output; completed digests remain available.
+  Two added lifecycle/failure regressions and all twelve focused checksum tests pass with
+  formatting, strict app all-target Clippy and the app build.
+  The isolated native capture displays both complete, independently verified SHA-256
+  digests and the correct different-files verdict. Fixture contents are unchanged.
+  Evidence: `refactor-checksum-tasks/completed.png` and `expected-digests.json`.
+  Next: Quick Look ownership, then the remaining feature/service workers.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

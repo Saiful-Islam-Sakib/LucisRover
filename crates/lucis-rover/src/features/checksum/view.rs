@@ -170,8 +170,8 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
         let name = j
             .shared
             .current
-            .lock()
-            .unwrap()
+            .load(Ordering::Relaxed)
+            .checked_sub(1)
             .and_then(|i| c.rows.get(i))
             .and_then(|r| r.path.file_name())
             .map(|n| n.to_string_lossy().into_owned())

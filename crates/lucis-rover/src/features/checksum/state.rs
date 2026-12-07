@@ -1,11 +1,14 @@
 //! Feature state and non-rendering logic.
 
-use crate::services::wake::Wake;
+use crate::services::{
+    tasks::{self, CancelToken, Task},
+    wake::Wake,
+};
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     mpsc::{self, Receiver, TryRecvError},
 };
 
@@ -22,14 +25,16 @@ enum ScanEvent {
 
 pub(super) struct Shared {
     pub(super) done: AtomicU64,
-    pub(super) cancel: AtomicBool,
-    pub(super) current: Mutex<Option<usize>>,
+    pub(super) cancel: CancelToken,
+    pub(super) current: AtomicUsize,
 }
 
 pub(super) struct Job {
+    task: Task<()>,
     pub(super) shared: Arc<Shared>,
     pub(super) total: u64,
     rx: Receiver<ScanEvent>,
+    finished: bool,
 }
 
 pub(super) struct Row {
@@ -50,6 +55,12 @@ pub(super) enum Verdict {
 }
 
 impl Row {
+    fn needs(&self, algo: Algo, on: &[bool; 6]) -> bool {
+        self.error.is_none()
+            && (on[algo.index()] || self.expected.as_ref().is_some_and(|e| e.0 == algo))
+            && self.hex[algo.index()].is_none()
+    }
+
     pub(super) fn new(path: PathBuf, expected: Option<(Algo, String)>) -> Row {
         let meta = osfs::metadata(&path);
         let error = match &meta {
@@ -120,13 +131,8 @@ impl Checksums {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.error.is_none())
             .filter_map(|(i, r)| {
-                let want: Vec<Algo> = Algo::ALL
-                    .into_iter()
-                    .filter(|a| on[a.index()] || r.expected.as_ref().is_some_and(|e| e.0 == *a))
-                    .filter(|a| r.hex[a.index()].is_none())
-                    .collect();
+                let want: Vec<Algo> = Algo::ALL.into_iter().filter(|a| r.needs(*a, &on)).collect();
                 (!want.is_empty()).then(|| (i, r.path.clone(), want))
             })
             .collect();
@@ -139,28 +145,29 @@ impl Checksums {
             .sum();
         let shared = Arc::new(Shared {
             done: AtomicU64::new(0),
-            cancel: AtomicBool::new(false),
-            current: Mutex::new(None),
+            cancel: CancelToken::default(),
+            current: AtomicUsize::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let sh = shared.clone();
-        let wake = wake.clone();
-        std::thread::spawn(move || {
+        let worker_wake = wake.clone();
+        let task = tasks::spawn("checksums", wake, shared.cancel.clone(), move || {
             let send = |event| {
                 let sent = tx.send(event).is_ok();
                 if sent {
-                    wake.request();
+                    worker_wake.request();
                 }
                 sent
             };
             for (i, path, algos) in work {
-                if sh.cancel.load(Ordering::Relaxed) {
+                if sh.cancel.is_cancelled() {
                     break;
                 }
-                *sh.current.lock().unwrap() = Some(i);
-                let r = checksum::hash_file(&path, &algos, &sh.done, &sh.cancel);
-                if r.as_ref()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted)
+                sh.current.store(i + 1, Ordering::Relaxed);
+                let r = checksum::hash_file(&path, &algos, &sh.done, sh.cancel.flag());
+                if sh.cancel.is_cancelled()
+                    && r.as_ref()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted)
                 {
                     break;
                 }
@@ -171,19 +178,37 @@ impl Checksums {
             }
             send(ScanEvent::Finished);
         });
-        self.job = Some(Job { shared, total, rx });
+        match task {
+            Ok(task) => {
+                self.job = Some(Job {
+                    task,
+                    shared,
+                    total,
+                    rx,
+                    finished: false,
+                });
+            }
+            Err(error) => self.failed(error.to_string()),
+        }
     }
 
     pub(super) fn cancel(&mut self) {
-        if let Some(j) = self.job.take() {
-            j.shared.cancel.store(true, Ordering::Relaxed);
-            if let Err(error) = self.drain(&j) {
-                self.status = Some(error);
+        if let Some(mut j) = self.job.take() {
+            j.task.cancel();
+            let result = j.task.try_take();
+            let drained = self.drain(&mut j);
+            if let Some(Err(error)) = result {
+                self.failed(error.to_string());
+            } else if let Err(error) = drained {
+                self.failed(error);
             }
         }
     }
 
-    fn drain(&mut self, j: &Job) -> Result<bool, String> {
+    fn drain(&mut self, j: &mut Job) -> Result<bool, String> {
+        if j.finished {
+            return Ok(true);
+        }
         loop {
             match j.rx.try_recv() {
                 Ok(ScanEvent::Hashed((i, algos, result))) => {
@@ -197,7 +222,10 @@ impl Checksums {
                         Err(error) => row.error = Some(error),
                     }
                 }
-                Ok(ScanEvent::Finished) => return Ok(true),
+                Ok(ScanEvent::Finished) => {
+                    j.finished = true;
+                    return Ok(true);
+                }
                 Err(TryRecvError::Empty) => return Ok(false),
                 Err(TryRecvError::Disconnected) => {
                     return Err("Checksum worker stopped before reporting completion.".into());
@@ -207,11 +235,28 @@ impl Checksums {
     }
 
     pub(super) fn poll(&mut self) {
-        if let Some(j) = self.job.take() {
-            match self.drain(&j) {
-                Ok(false) => self.job = Some(j),
-                Ok(true) => {}
-                Err(error) => self.status = Some(error),
+        if let Some(mut j) = self.job.take() {
+            let result = j.task.try_take();
+            let drained = self.drain(&mut j);
+            match result {
+                None => self.job = Some(j),
+                Some(Err(error)) => self.failed(error.to_string()),
+                Some(Ok(())) => match drained {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.failed("Checksum worker stopped before reporting completion.".into());
+                    }
+                    Err(error) => self.failed(error),
+                },
+            }
+        }
+    }
+
+    fn failed(&mut self, error: String) {
+        self.status = Some(error.clone());
+        for row in &mut self.rows {
+            if Algo::ALL.into_iter().any(|a| row.needs(a, &self.on)) {
+                row.error = Some(error.clone());
             }
         }
     }
@@ -304,17 +349,10 @@ impl Checksums {
     }
 }
 
-impl Drop for Checksums {
-    fn drop(&mut self) {
-        if let Some(j) = &self.job {
-            j.shared.cancel.store(true, Ordering::Relaxed);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     fn row() -> Row {
         Row {
@@ -326,30 +364,68 @@ mod tests {
         }
     }
 
-    fn running(rows: usize) -> (Checksums, mpsc::Sender<ScanEvent>) {
+    fn with_worker(
+        rows: usize,
+        work: impl FnOnce(CancelToken) + Send + 'static,
+    ) -> (Checksums, mpsc::Sender<ScanEvent>) {
         let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            done: AtomicU64::new(0),
+            cancel: CancelToken::default(),
+            current: AtomicUsize::new(0),
+        });
+        let cancel = shared.cancel.clone();
+        let task = tasks::spawn(
+            "checksum-test",
+            &Wake::new(|_| {}),
+            shared.cancel.clone(),
+            move || work(cancel),
+        )
+        .unwrap();
+        let mut on = [false; 6];
+        on[Algo::Sha256.index()] = true;
         let checksums = Checksums {
             rows: (0..rows).map(|_| row()).collect(),
-            on: [false; 6],
+            on,
             list: None,
             pasted: String::new(),
             job: Some(Job {
-                shared: Arc::new(Shared {
-                    done: AtomicU64::new(0),
-                    cancel: AtomicBool::new(false),
-                    current: Mutex::new(None),
-                }),
+                task,
+                shared,
                 total: rows as u64,
                 rx,
+                finished: false,
             }),
             status: None,
         };
         (checksums, tx)
     }
 
+    fn running(rows: usize) -> (Checksums, mpsc::Sender<ScanEvent>, mpsc::Sender<()>) {
+        let (keep, alive) = mpsc::channel();
+        let (checksums, tx) = with_worker(rows, move |cancel| {
+            while !cancel.is_cancelled() {
+                match alive.recv_timeout(Duration::from_millis(1)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+        });
+        (checksums, tx, keep)
+    }
+
+    fn finish(checksums: &mut Checksums) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while checksums.job.is_some() {
+            assert!(Instant::now() < deadline, "checksum task timed out");
+            checksums.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn completion_consumes_the_final_digest_after_an_earlier_poll() {
-        let (mut checksums, tx) = running(2);
+        let (mut checksums, tx, keep) = running(2);
         let first = "a".repeat(64);
         let last = "b".repeat(64);
         tx.send(ScanEvent::Hashed((
@@ -369,7 +445,8 @@ mod tests {
         )))
         .unwrap();
         tx.send(ScanEvent::Finished).unwrap();
-        checksums.poll();
+        drop(keep);
+        finish(&mut checksums);
         assert!(checksums.job.is_none());
         assert_eq!(checksums.rows[1].hex[Algo::Sha256.index()], Some(last));
         assert!(checksums.status.is_none());
@@ -377,9 +454,10 @@ mod tests {
 
     #[test]
     fn worker_disconnect_is_not_reported_as_successful_completion() {
-        let (mut checksums, tx) = running(1);
+        let (mut checksums, tx, keep) = running(1);
         drop(tx);
-        checksums.poll();
+        drop(keep);
+        finish(&mut checksums);
         assert!(checksums.job.is_none());
         assert!(
             checksums
@@ -392,7 +470,7 @@ mod tests {
 
     #[test]
     fn cancellation_keeps_already_queued_digests() {
-        let (mut checksums, tx) = running(2);
+        let (mut checksums, tx, _keep) = running(2);
         let shared = checksums.job.as_ref().unwrap().shared.clone();
         let hex = "a".repeat(32);
         tx.send(ScanEvent::Hashed((
@@ -403,9 +481,56 @@ mod tests {
         .unwrap();
         checksums.cancel();
         assert!(checksums.job.is_none());
-        assert!(shared.cancel.load(Ordering::Relaxed));
+        assert!(shared.cancel.is_cancelled());
         assert_eq!(checksums.rows[0].hex[Algo::Md5.index()], Some(hex));
         assert!(checksums.rows[1].hex.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn terminal_results_keep_the_task_owned_until_it_exits() {
+        let (mut checksums, tx, keep) = running(1);
+        let hex = "a".repeat(64);
+        tx.send(ScanEvent::Hashed((
+            0,
+            vec![Algo::Sha256],
+            Ok(vec![hex.clone()]),
+        )))
+        .unwrap();
+        tx.send(ScanEvent::Finished).unwrap();
+        checksums.poll();
+        assert!(checksums.job.is_some());
+        assert_eq!(checksums.rows[0].hex[Algo::Sha256.index()], Some(hex));
+        drop(keep);
+        finish(&mut checksums);
+        assert!(checksums.status.is_none());
+    }
+
+    #[test]
+    fn worker_panic_preserves_completed_digests_and_marks_pending_rows() {
+        let (mut checksums, tx) = with_worker(2, |_| panic!("controlled checksum failure"));
+        let hex = "a".repeat(64);
+        tx.send(ScanEvent::Hashed((
+            0,
+            vec![Algo::Sha256],
+            Ok(vec![hex.clone()]),
+        )))
+        .unwrap();
+        drop(tx);
+        finish(&mut checksums);
+        assert_eq!(checksums.rows[0].hex[Algo::Sha256.index()], Some(hex));
+        assert!(checksums.rows[0].error.is_none());
+        assert!(
+            checksums.rows[1]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("controlled checksum failure"))
+        );
+        assert!(
+            checksums
+                .status
+                .as_deref()
+                .is_some_and(|e| e.contains("checksum-test"))
+        );
     }
 
     #[test]
