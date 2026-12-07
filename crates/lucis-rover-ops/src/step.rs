@@ -1,6 +1,6 @@
 use lucis_rover_platform::fs::FileIdentity;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A persisted guard for a confirmed file effect, not an open filesystem lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +91,31 @@ impl LinkKind {
 }
 
 impl Step {
+    /// Filesystem locations associated with the action, for invalidation and failure reporting.
+    pub fn visit_paths(&self, mut visit: impl FnMut(&Path)) {
+        match self {
+            Self::MkDir(p) | Self::RemoveDirIfEmpty(p) | Self::Delete(p) | Self::Unlink(p) => {
+                visit(p);
+            }
+            Self::MakeLink { link, .. } => visit(link),
+            Self::Copy { src, dst, .. } | Self::Move { src, dst, .. } | Self::Link { src, dst } => {
+                visit(src);
+                visit(dst);
+            }
+            Self::MoveOwned { src, dst, .. } => {
+                visit(&src.path);
+                visit(dst);
+            }
+            Self::FinishMove { src, dst, .. } => {
+                visit(&src.path);
+                visit(&dst.path);
+            }
+            Self::Trash(paths) => paths.iter().for_each(|p| visit(p)),
+            Self::TrashOwned(files) => files.iter().for_each(|f| visit(&f.path)),
+            Self::Restore(tickets) => tickets.iter().for_each(|t| visit(&t.original)),
+        }
+    }
+
     /// Bytes this step copies (used for progress and free-space checks).
     pub fn bytes(&self) -> u64 {
         match self {

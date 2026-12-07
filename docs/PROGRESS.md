@@ -17,6 +17,8 @@ workers and architectural seams remain. Native recycle/Restore effects, protecte
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
 Link mutation effects and remaining operation/worker lifecycle work are still pending.
+Operation callback failures now preserve confirmed effects and remaining work; worker
+ownership and actual-exit/shutdown routing are next.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -586,6 +588,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   unguarded history migration, lossless native-path persistence, remaining workers and the
   other Phase 3-5 seams remain pending. Unix mutation guarantees are not claimed; guarded
   adapters without support fail explicitly. Direct guarded recycling needs an initialized Bin.
+
+- Operation callback failure safety is complete before migrating mutation workers.
+  Four owned red cases reproduced dropped completed-copy inverses, lost partial recycle
+  receipts, abandoned verification output and unreported effects after a platform panic.
+  Progress/conflict/error callback boundaries now cancel explicitly without unwinding through
+  held copy receipts. Confirmed effects and remaining work survive; failed verification still
+  cleans only the owned output. A producer panic with no returned outcome retains earlier
+  inverses but marks its paths unconfirmed and blocks automatic Journal replay.
+  The job accounting treats these paths as rescan-only, never proof of deletion.
+- Step path visitation is shared by uncertainty reporting and folder-size invalidation;
+  the existing invalidation behavior is unchanged. Opaque panic payloads are retained
+  instead of running arbitrary destructors at a failure/native callback boundary.
+  This intentionally retains rare non-string payload resources until process exit;
+  ordinary string panic messages are preserved without that retention. The controlled
+  formatter red case escaped its boundary and aborted its own test process during recursive
+  payload cleanup; the final case returns normally without executing that destructor.
+- Five new executor cases and one Core formatter case pass. The selected gate has
+  **162 passed / three ignored** (35 Core, 90 Ops, nine platform and 28 app/native/job/size).
+  Formatting, strict selected-package all-target Clippy, app build and whitespace checks pass.
+  Fixtures use owned files/fake bins; no real Bin, unrelated process or elevated operation
+  was exercised. Worker result FIFO/actual-exit gating, archive creation/cleanup ownership,
+  legacy history/native-path persistence and the remaining Phase 3-5 seams/final gate
+  are still pending. This is not a new full-workspace or system-regression claim.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

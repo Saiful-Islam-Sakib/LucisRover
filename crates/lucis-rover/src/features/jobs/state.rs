@@ -188,6 +188,7 @@ impl Job {
             .uncertain_trash
             .iter()
             .chain(&report.uncertain_copy)
+            .chain(&report.uncertain_paths)
             .cloned();
         let What::Trash(requested) = &self.what else {
             return Recycled::default().with_uncertain(uncertain);
@@ -691,6 +692,10 @@ mod tests {
             },
             Report {
                 uncertain_copy: vec![requested[1].clone()],
+                ..Report::default()
+            },
+            Report {
+                uncertain_paths: vec![requested[1].clone()],
                 ..Report::default()
             },
         ] {

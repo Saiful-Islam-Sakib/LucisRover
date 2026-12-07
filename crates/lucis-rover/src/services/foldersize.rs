@@ -164,27 +164,7 @@ fn touched_ancestors(steps: &[Step]) -> HashSet<PathBuf> {
         }
     };
     for s in steps {
-        match s {
-            Step::MkDir(p) | Step::RemoveDirIfEmpty(p) | Step::Delete(p) | Step::Unlink(p) => {
-                add(p)
-            }
-            Step::MakeLink { link, .. } => add(link),
-            Step::Copy { src, dst, .. } | Step::Move { src, dst, .. } | Step::Link { src, dst } => {
-                add(src);
-                add(dst);
-            }
-            Step::MoveOwned { src, dst, .. } => {
-                add(&src.path);
-                add(dst);
-            }
-            Step::FinishMove { src, dst, .. } => {
-                add(&src.path);
-                add(&dst.path);
-            }
-            Step::Trash(paths) => paths.iter().for_each(|p| add(p)),
-            Step::TrashOwned(files) => files.iter().for_each(|file| add(&file.path)),
-            Step::Restore(tickets) => tickets.iter().for_each(|t| add(&t.original)),
-        }
+        s.visit_paths(&mut add);
     }
     out
 }

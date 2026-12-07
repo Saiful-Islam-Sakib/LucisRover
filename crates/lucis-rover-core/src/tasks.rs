@@ -242,12 +242,17 @@ fn collect<T>(
 }
 
 pub fn panic_message(payload: Box<dyn Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).into()
-    } else {
-        "Non-string panic payload".into()
+    let payload = match payload.downcast::<String>() {
+        Ok(message) => return *message,
+        Err(payload) => payload,
+    };
+    match payload.downcast::<&str>() {
+        Ok(message) => (*message).into(),
+        Err(payload) => {
+            // Opaque destructors can double-panic, including inside another catch_unwind.
+            std::mem::forget(payload);
+            "Non-string panic payload (retained without running its destructor)".into()
+        }
     }
 }
 
@@ -427,6 +432,29 @@ mod tests {
                 assert_eq!(message, "controlled read failure");
             }
             _ => panic!("expected a named panic result"),
+        }
+    }
+
+    #[test]
+    fn panic_payload_cleanup_cannot_escape_error_reporting() {
+        struct RecursivePayload(Arc<AtomicBool>);
+        impl Drop for RecursivePayload {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+                std::panic::panic_any(RecursivePayload(self.0.clone()));
+            }
+        }
+        let dropped = Arc::new(AtomicBool::new(false));
+        let outcome = catch_unwind(|| panic_message(Box::new(RecursivePayload(dropped.clone()))));
+        match outcome {
+            Ok(message) => {
+                assert!(message.contains("retained"));
+                assert!(!dropped.load(Ordering::Acquire));
+            }
+            Err(payload) => {
+                std::mem::forget(payload);
+                panic!("panic payload cleanup escaped its boundary");
+            }
         }
     }
 

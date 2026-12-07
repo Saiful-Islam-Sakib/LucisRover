@@ -10,12 +10,14 @@ use crate::{
     verify,
 };
 use lucis_rover_core::error::{FsError, FsErrorKind};
-use lucis_rover_core::tasks::CancelToken;
+use lucis_rover_core::tasks::{CancelToken, panic_message};
 use lucis_rover_platform::fs::{FileIdentity, FileReference};
 use serde::{Deserialize, Serialize};
 use std::{
+    any::Any,
     collections::{HashMap, HashSet},
     io,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime},
@@ -198,6 +200,8 @@ pub struct Report {
     pub uncertain_trash: Vec<PathBuf>,
     /// Copy effects whose cleanup or destination identity could not be confirmed.
     pub uncertain_copy: Vec<PathBuf>,
+    /// Operation paths whose producer panicked before returning its mutation outcome.
+    pub uncertain_paths: Vec<PathBuf>,
     /// Copy-only inverses superseded when their matching source removal finally completed.
     pub superseded_copies: Vec<OwnedFile>,
 }
@@ -227,6 +231,7 @@ pub fn execute(
         verify: options.verify,
         policy: options.policy,
         skip_errors: false,
+        observer_failed: false,
         progress: Progress {
             bytes_total: steps.iter().map(Step::bytes).sum(),
             steps_total: steps.len() as u64,
@@ -323,6 +328,7 @@ struct Executor<'a> {
     verify: bool,
     policy: Policy,
     skip_errors: bool,
+    observer_failed: bool,
     progress: Progress,
     last_report: Option<Instant>,
     undo: Vec<Step>,
@@ -378,7 +384,37 @@ impl Executor<'_> {
                 return trash.remaining(step);
             }
             let active = trash.continuation.clone().unwrap_or_else(|| step.clone());
-            let failure = match self.attempt(&active, &mut trash) {
+            let attempted = match catch_unwind(AssertUnwindSafe(|| {
+                self.attempt(&active, &mut trash)
+            })) {
+                Ok(attempted) => attempted,
+                Err(payload) => {
+                    self.control.cancel();
+                    self.report.cancelled = true;
+                    self.undoable = false;
+                    let mut known: HashSet<_> =
+                        self.report.uncertain_paths.iter().cloned().collect();
+                    active.visit_paths(|path| {
+                        if known.insert(path.to_path_buf()) {
+                            self.report.uncertain_paths.push(path.to_path_buf());
+                        }
+                    });
+                    let failure = Failure::Io {
+                        action: "complete the file operation",
+                        path: active.subject().unwrap_or(Path::new("")).to_path_buf(),
+                        error: io::Error::other(format!(
+                            "The operation panicked before returning its outcome; changes are unconfirmed: {}",
+                            panic_message(payload)
+                        )),
+                    };
+                    let mut error = self.step_error(failure);
+                    error.reason =
+                        "the operation worker panicked before confirming its changes".into();
+                    self.report.errors.push(error);
+                    return trash.remaining(step);
+                }
+            };
+            let failure = match attempted {
                 Ok(Outcome::Done) => {
                     self.report.done += 1;
                     return None;
@@ -398,10 +434,24 @@ impl Executor<'_> {
                 Err(f) => f,
             };
             let error = self.step_error(failure);
-            let choice = if self.skip_errors {
+            let choice = if self.observer_failed {
+                ErrorChoice::Cancel
+            } else if self.skip_errors {
                 ErrorChoice::Skip
             } else {
-                self.observer.error(&error)
+                match catch_unwind(AssertUnwindSafe(|| self.observer.error(&error))) {
+                    Ok(choice) => choice,
+                    Err(payload) => {
+                        let failure = self.observer_panic(
+                            "report the operation error",
+                            error.path.clone(),
+                            payload,
+                        );
+                        let error = self.step_error(failure);
+                        self.report.errors.push(error);
+                        ErrorChoice::Cancel
+                    }
+                }
             };
             match choice {
                 ErrorChoice::Retry => continue,
@@ -740,7 +790,17 @@ impl Executor<'_> {
         let resolution = match self.policy {
             Policy::SkipSame if same_file(&conflict) => Resolution::Skip,
             Policy::Ask | Policy::SkipSame => {
-                let (r, all) = self.observer.conflict(&conflict);
+                let (r, all) =
+                    match catch_unwind(AssertUnwindSafe(|| self.observer.conflict(&conflict))) {
+                        Ok(answer) => answer,
+                        Err(payload) => {
+                            return Err(self.observer_panic(
+                                "resolve the name conflict",
+                                dst.to_path_buf(),
+                                payload,
+                            ));
+                        }
+                    };
                 if all {
                     self.policy = r.into();
                 }
@@ -1235,12 +1295,41 @@ impl Executor<'_> {
     }
 
     fn report_progress(&mut self, force: bool) {
+        if self.observer_failed {
+            return;
+        }
         let due = self
             .last_report
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(50));
         if force || due {
             self.last_report = Some(Instant::now());
-            self.observer.progress(&self.progress);
+            if let Err(payload) =
+                catch_unwind(AssertUnwindSafe(|| self.observer.progress(&self.progress)))
+            {
+                let failure =
+                    self.observer_panic("report progress", self.progress.current.clone(), payload);
+                let error = self.step_error(failure);
+                self.report.errors.push(error);
+            }
+        }
+    }
+
+    fn observer_panic(
+        &mut self,
+        action: &'static str,
+        path: PathBuf,
+        payload: Box<dyn Any + Send>,
+    ) -> Failure {
+        self.observer_failed = true;
+        self.control.cancel();
+        self.report.cancelled = true;
+        Failure::Io {
+            action,
+            path,
+            error: io::Error::other(format!(
+                "The operation observer panicked: {}",
+                panic_message(payload)
+            )),
         }
     }
 
@@ -1602,6 +1691,253 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[derive(PartialEq)]
+    enum PanicWhen {
+        AfterFirst,
+        Verifying,
+        Error,
+        Conflict,
+    }
+
+    struct PanickingObserver(PanicWhen);
+
+    impl Observer for PanickingObserver {
+        fn progress(&mut self, progress: &Progress) {
+            if (self.0 == PanicWhen::AfterFirst && progress.steps_done == 1)
+                || (self.0 == PanicWhen::Verifying && progress.verifying)
+            {
+                panic!("progress delivery failed");
+            }
+        }
+
+        fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+            if self.0 == PanicWhen::Conflict {
+                panic!("conflict delivery failed");
+            }
+            (Resolution::Overwrite, false)
+        }
+
+        fn error(&mut self, _: &StepError) -> ErrorChoice {
+            if self.0 == PanicWhen::Error {
+                panic!("error delivery failed");
+            }
+            ErrorChoice::Skip
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn observer_panic_retains_completed_copy_and_unattempted_work() {
+        let (t, platform) = setup("observer-copy-panic");
+        let first = Step::Copy {
+            src: t.path().join("src/a.txt"),
+            dst: t.path().join("dst/a.txt"),
+            size: 5,
+        };
+        let second = Step::Copy {
+            src: t.path().join("src/sub/b.txt"),
+            dst: t.path().join("dst/b.txt"),
+            size: 1,
+        };
+        let control = Control::default();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(
+                vec![first, second.clone()],
+                &platform,
+                Options::default(),
+                &control,
+                &mut PanickingObserver(PanicWhen::AfterFirst),
+            )
+        }));
+        assert!(outcome.is_ok(), "the completed mutation report was dropped");
+        let report = outcome.unwrap();
+        assert!(control.is_cancelled());
+        assert!(report.cancelled && report.undoable && !report.irreversible);
+        assert_eq!(report.done, 1);
+        assert_eq!(report.remaining, vec![second]);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.detail.contains("progress delivery failed"))
+        );
+        assert_eq!(fs::read(t.path().join("dst/a.txt")).unwrap(), b"new a");
+        assert!(!t.path().join("dst/b.txt").exists());
+        let undone = run(report.undo, &platform, &mut Answers::default());
+        assert!(undone.errors.is_empty());
+        assert!(!t.path().join("dst/a.txt").exists());
+        assert_eq!(fs::read(t.path().join("src/a.txt")).unwrap(), b"new a");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn conflict_observer_panic_preserves_the_existing_destination() {
+        let (t, platform) = setup("observer-conflict-panic");
+        let first = t.path().join("dst").join("a.txt");
+        let second = t.path().join("dst").join("b.txt");
+        fs::write(&second, b"existing target").unwrap();
+        let next = Step::Copy {
+            src: t.path().join("src").join("sub").join("b.txt"),
+            dst: second.clone(),
+            size: 1,
+        };
+        let report = execute(
+            vec![
+                Step::Copy {
+                    src: t.path().join("src").join("a.txt"),
+                    dst: first.clone(),
+                    size: 5,
+                },
+                next.clone(),
+            ],
+            &platform,
+            Options::default(),
+            &Control::default(),
+            &mut PanickingObserver(PanicWhen::Conflict),
+        );
+        assert!(report.cancelled && report.undoable && !report.irreversible);
+        assert!(report.uncertain_paths.is_empty());
+        assert_eq!(report.remaining, vec![next]);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.detail.contains("conflict delivery failed"))
+        );
+        assert_eq!(fs::read(&first).unwrap(), b"new a");
+        assert_eq!(fs::read(&second).unwrap(), b"existing target");
+        let undone = run(report.undo, &platform, &mut Answers::default());
+        assert!(undone.errors.is_empty());
+        assert!(!first.exists());
+        assert_eq!(fs::read(second).unwrap(), b"existing target");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verification_observer_panic_cleans_only_owned_output() {
+        let (t, platform) = setup("observer-verify-panic");
+        let step = Step::Copy {
+            src: t.path().join("src/a.txt"),
+            dst: t.path().join("dst/a.txt"),
+            size: 5,
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(
+                vec![step.clone()],
+                &platform,
+                Options {
+                    verify: true,
+                    ..Options::default()
+                },
+                &Control::default(),
+                &mut PanickingObserver(PanicWhen::Verifying),
+            )
+        }));
+        assert!(outcome.is_ok(), "verification lost its copy ownership");
+        let report = outcome.unwrap();
+        assert!(report.cancelled && !report.irreversible);
+        assert!(report.undo.is_empty());
+        assert_eq!(report.remaining, vec![step]);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.detail.contains("progress delivery failed"))
+        );
+        assert!(!t.path().join("dst/a.txt").exists());
+        assert_eq!(fs::read(t.path().join("src/a.txt")).unwrap(), b"new a");
+    }
+
+    #[test]
+    fn error_observer_panic_retains_partial_recycle_receipts() {
+        let (t, bin) = setup("observer-recycle-panic");
+        let first = t.path().join("src/a.txt");
+        let second = t.path().join("src/sub/b.txt");
+        let platform = FaultBin::new(&bin, Fault::Fail);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(
+                vec![Step::Trash(vec![first.clone(), second.clone()])],
+                &platform,
+                Options::default(),
+                &Control::default(),
+                &mut PanickingObserver(PanicWhen::Error),
+            )
+        }));
+        assert!(outcome.is_ok(), "confirmed partial receipts were dropped");
+        let report = outcome.unwrap();
+        assert!(report.cancelled && report.undoable && !report.irreversible);
+        assert_eq!(report.remaining, vec![Step::Trash(vec![second.clone()])]);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.detail.contains("error delivery failed"))
+        );
+        assert!(!first.exists());
+        assert_eq!(fs::read(&second).unwrap(), b"b");
+        let restored = run(report.undo, &bin, &mut Answers::default());
+        assert!(restored.errors.is_empty());
+        assert_eq!(fs::read(first).unwrap(), b"new a");
+        assert_eq!(fs::read(second).unwrap(), b"b");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn platform_panic_retains_prior_inverse_and_blocks_unknown_replay() {
+        struct PanickingBin<'a>(&'a BinPlatform);
+        impl Platform for PanickingBin<'_> {
+            fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+                self.0.trash(&paths[..1], cancel).unwrap();
+                panic!("native outcome delivery failed");
+            }
+        }
+        let (t, bin) = setup("platform-recycle-panic");
+        let first = t.path().join("src/a.txt");
+        let second = t.path().join("src/sub/b.txt");
+        let next = Step::MkDir(t.path().join("not-started"));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            execute(
+                vec![
+                    Step::Copy {
+                        src: first.clone(),
+                        dst: t.path().join("dst/a.txt"),
+                        size: 5,
+                    },
+                    Step::Trash(vec![first.clone(), second.clone()]),
+                    next.clone(),
+                ],
+                &PanickingBin(&bin),
+                Options::default(),
+                &Control::default(),
+                &mut Answers::default(),
+            )
+        }));
+        assert!(outcome.is_ok(), "the prior confirmed inverse was dropped");
+        let report = outcome.unwrap();
+        assert!(report.cancelled && report.irreversible && !report.undoable);
+        assert_eq!(report.done, 1);
+        assert!(matches!(&report.undo[..], [Step::TrashOwned(_)]));
+        assert_eq!(report.uncertain_paths, vec![first.clone(), second.clone()]);
+        assert_eq!(
+            report.remaining,
+            vec![Step::Trash(vec![first.clone(), second.clone()]), next]
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.detail.contains("native outcome delivery failed"))
+        );
+        let mut journal = crate::journal::Journal::default();
+        journal.record("copy and recycle".into(), &report);
+        assert!(journal.next_undo().is_none());
+        assert_eq!(fs::read(t.path().join("dst/a.txt")).unwrap(), b"new a");
+        assert!(!first.exists());
+        assert_eq!(fs::read(t.path().join("bin/1")).unwrap(), b"new a");
+        assert_eq!(fs::read(second).unwrap(), b"b");
+        assert!(!t.path().join("not-started").exists());
     }
 
     #[cfg(windows)]
