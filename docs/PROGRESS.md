@@ -12,7 +12,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
-duplicate-scan migrations are complete; other workers and architectural seams remain.
+duplicate/comparison-scan migrations are complete; other workers and architectural seams remain.
 Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -278,6 +278,16 @@ Phases 4-5 and the final system/regression gate are still pending.
   Evidence: `refactor-duplicates-tasks/before.png`, `after.png` and `fixture-digests.json`.
   Owned fixture: `C:\source\LucisRover-refactor-duplicates-9bc05773`.
   Folder comparison and disk usage task ownership remain next.
+- R3 folder-comparison task migration complete: the model owns a named task instead of
+  a raw worker/result mutex. Replacement cancels the old scan and cannot apply its late
+  output. Successful roots, counts, pane indexes and collapsed folders stay aligned.
+  Quiet rescans retain existing marks while running or failing; task/domain failures
+  end loading and show an explicit error, keeping the existing sync safety gate disabled.
+  Three new state regressions and all ten focused app/ops comparison tests pass with
+  formatting, strict app all-target Clippy and the build.
+  The seeded native two-pane comparison displays the same four one-sided files and roots,
+  matching its baseline with zero raw changed pixels and no masks (`refactor-compare-tasks`).
+  Next: confirmed recycle accounting for scan views, then disk-usage task ownership.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

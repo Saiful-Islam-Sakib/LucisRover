@@ -1,11 +1,14 @@
 //! Feature state and non-rendering logic.
 
-use crate::services::wake::Wake;
+use crate::services::{
+    tasks::{self, Task},
+    wake::Wake,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lucis_rover_ops::compare::{self, Item, Mode, Options, Planned, Progress, State};
@@ -72,16 +75,10 @@ impl LiveWatch {
 }
 
 pub(super) struct Scan {
+    task: Task<Option<Vec<Item>>>,
     pub(super) progress: Arc<Progress>,
-    pub(super) result: Arc<Mutex<Option<Vec<Item>>>>,
     pub(super) started: Instant,
     pub(super) roots: (PathBuf, PathBuf),
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.progress.cancel.cancel();
-    }
 }
 
 pub(super) struct Preview {
@@ -145,7 +142,6 @@ impl Compare {
             PathBuf::from(self.right.trim()),
         );
         self.preview = None;
-        self.error = None;
         self.quiet_scan = false;
         for (p, which) in [(&l, "left"), (&r, "right")] {
             if p.as_os_str().is_empty() || !p.is_dir() {
@@ -159,40 +155,61 @@ impl Compare {
             self.scan = None;
             return;
         }
-        let progress = Arc::new(Progress::default());
-        let result = Arc::new(Mutex::new(None));
-        let (p, res, opts, wake) = (progress.clone(), result.clone(), self.opts, wake.clone());
+        let opts = self.opts;
         let (l2, r2) = (l.clone(), r.clone());
-        std::thread::spawn(move || {
-            if let Some(items) = compare::compare(&l2, &r2, &opts, &p) {
-                *res.lock().expect("not poisoned") = Some(items);
-                wake.request();
-            }
-        });
-        self.scan = Some(Scan {
-            progress,
-            result,
-            started: Instant::now(),
-            roots: (l, r),
+        self.start_worker((l, r), wake, move |progress| {
+            compare::compare(&l2, &r2, &opts, progress)
         });
     }
 
+    fn start_worker(
+        &mut self,
+        roots: (PathBuf, PathBuf),
+        wake: &Wake,
+        work: impl FnOnce(&Progress) -> Option<Vec<Item>> + Send + 'static,
+    ) {
+        self.scan = None;
+        self.error = None;
+        let progress = Arc::new(Progress::default());
+        let p = progress.clone();
+        match tasks::spawn("folder-compare", wake, progress.cancel.clone(), move || {
+            work(&p)
+        }) {
+            Ok(task) => {
+                self.scan = Some(Scan {
+                    task,
+                    progress,
+                    started: Instant::now(),
+                    roots,
+                });
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
     pub(super) fn poll(&mut self) {
-        let Some(scan) = &self.scan else { return };
-        let Some(items) = scan.result.lock().expect("not poisoned").take() else {
+        let Some(mut scan) = self.scan.take() else {
             return;
         };
-        self.done = Some((items.len(), scan.started.elapsed()));
-        self.roots = Some(scan.roots.clone());
-        self.index = items.iter().map(|i| (key(&i.rel), i.state)).collect();
-        // One-sided folders start collapsed: everything inside them says the same thing.
-        self.collapsed = items
-            .iter()
-            .filter(|i| i.is_dir() && matches!(i.state, State::LeftOnly | State::RightOnly))
-            .map(|i| i.rel.clone())
-            .collect();
-        self.items = items;
-        self.scan = None;
+        match scan.task.try_take() {
+            None => self.scan = Some(scan),
+            Some(Ok(Some(items))) => {
+                self.done = Some((items.len(), scan.started.elapsed()));
+                self.roots = Some(scan.roots.clone());
+                self.index = items.iter().map(|i| (key(&i.rel), i.state)).collect();
+                // One-sided folders start collapsed: everything inside them says the same thing.
+                self.collapsed = items
+                    .iter()
+                    .filter(|i| i.is_dir() && matches!(i.state, State::LeftOnly | State::RightOnly))
+                    .map(|i| i.rel.clone())
+                    .collect();
+                self.items = items;
+            }
+            Some(Ok(None)) => {
+                self.error = Some("Folder comparison stopped without producing a result.".into());
+            }
+            Some(Err(error)) => self.error = Some(error.to_string()),
+        }
     }
 
     pub(super) fn counts(&self) -> [usize; 5] {
@@ -280,6 +297,107 @@ pub(super) fn visible(c: &Compare) -> Vec<usize> {
 mod tests {
     use super::*;
     use lucis_rover_ops::compare::Meta;
+    use std::sync::mpsc;
+
+    fn roots(name: &str) -> (PathBuf, PathBuf) {
+        (
+            PathBuf::from(format!(r"C:\{name}\left")),
+            PathBuf::from(format!(r"C:\{name}\right")),
+        )
+    }
+
+    fn finish(compare: &mut Compare) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while compare.scan.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "folder comparison task timed out"
+            );
+            compare.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn completed_scan_projects_its_roots_index_counts_and_collapsed_folders() {
+        let mut compare = Compare::new(None, None);
+        let wanted_roots = roots("current");
+        compare.start_worker(wanted_roots.clone(), &Wake::new(|_| {}), |_| {
+            Some(vec![
+                item("only", true, State::LeftOnly),
+                item(r"only\child", false, State::LeftOnly),
+                item("peer", false, State::RightOnly),
+            ])
+        });
+        finish(&mut compare);
+        assert_eq!(compare.roots, Some(wanted_roots));
+        assert_eq!(compare.done.unwrap().0, 3);
+        assert_eq!(
+            compare.index.get(&key(Path::new(r"only\child"))),
+            Some(&State::LeftOnly)
+        );
+        assert_eq!(compare.counts(), [1, 1, 0, 0, 0]);
+        assert!(compare.collapsed.contains(Path::new("only")));
+        assert!(compare.error.is_none());
+    }
+
+    #[test]
+    fn replacing_a_scan_cancels_it_and_cannot_apply_its_late_result() {
+        let mut compare = Compare::new(None, None);
+        let (old, rx) = mpsc::channel();
+        let (notified, notification) = mpsc::channel();
+        compare.start_worker(
+            roots("old"),
+            &Wake::new(move |_| {
+                let _ = notified.send(());
+            }),
+            move |_| rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        );
+        let cancel = compare.scan.as_ref().unwrap().progress.cancel.clone();
+        let current_roots = roots("current");
+        compare.start_worker(current_roots.clone(), &Wake::new(|_| {}), |_| {
+            Some(vec![item("current", false, State::LeftOnly)])
+        });
+        assert!(cancel.is_cancelled());
+        finish(&mut compare);
+        old.send(Some(vec![item("old", false, State::RightOnly)]))
+            .unwrap();
+        notification.recv_timeout(Duration::from_secs(3)).unwrap();
+        compare.poll();
+        assert_eq!(compare.roots, Some(current_roots));
+        assert_eq!(compare.items[0].rel, PathBuf::from("current"));
+        assert_eq!(compare.counts(), [1, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn quiet_scan_failures_keep_marks_but_report_errors_and_stop_loading() {
+        for panicked in [false, true] {
+            let mut compare = Compare::new(None, None);
+            let old_roots = roots("previous");
+            compare.roots = Some(old_roots.clone());
+            compare.items = vec![item("previous", false, State::LeftOnly)];
+            compare
+                .index
+                .insert(key(Path::new("previous")), State::LeftOnly);
+            compare.start_worker(roots("new"), &Wake::new(|_| {}), move |_| {
+                if panicked {
+                    panic!("controlled comparison failure");
+                }
+                None
+            });
+            compare.quiet_scan = true;
+            finish(&mut compare);
+            assert_eq!(compare.roots, Some(old_roots));
+            assert_eq!(compare.items[0].rel, PathBuf::from("previous"));
+            assert_eq!(compare.index.get("previous"), Some(&State::LeftOnly));
+            assert!(compare.error.is_some());
+            if panicked {
+                assert!(compare.error.as_deref().is_some_and(|e| {
+                    e.contains("folder-compare") && e.contains("controlled comparison failure")
+                }));
+            }
+        }
+    }
 
     #[test]
     fn pane_marks_are_scoped_to_the_compared_root_and_side() {
