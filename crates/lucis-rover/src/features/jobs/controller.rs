@@ -494,13 +494,30 @@ impl App {
         if report.skipped > 0 {
             text.push_str(&format!(" ({} skipped)", report.skipped));
         }
+        if !report.warnings.is_empty() {
+            text.push_str(&format!(
+                " ({} warning{})",
+                report.warnings.len(),
+                if report.warnings.len() == 1 { "" } else { "s" }
+            ));
+        }
         if duplicates_closed {
             text.push_str(". Duplicate scan closed because a scanned folder was recycled.");
         }
         if disk_usage_closed {
             text.push_str(". Disk usage closed because its scanned folder was recycled.");
         }
-        let details: Vec<String> = report.errors.iter().map(StepError::message).collect();
+        let details: Vec<String> = report
+            .errors
+            .iter()
+            .map(StepError::message)
+            .chain(
+                report
+                    .warnings
+                    .iter()
+                    .map(|warning| format!("Warning: {}", warning.message())),
+            )
+            .collect();
         self.ops.toast = Some(Toast {
             text,
             sticky: !details.is_empty(),

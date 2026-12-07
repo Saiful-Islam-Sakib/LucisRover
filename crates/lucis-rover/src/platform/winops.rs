@@ -3,7 +3,7 @@
 use lucis_rover_core::tasks::CancelToken;
 use lucis_rover_ops::{
     osfs,
-    platform::{Platform, TrashResult},
+    platform::{Platform, RestoreReceipt, TrashResult},
     step::{LinkKind, Ticket},
 };
 use std::{
@@ -25,8 +25,8 @@ use windows::{
             COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
             FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetDiskFreeSpaceExW,
             GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-            LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
-            WIN32_FIND_DATAW,
+            LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVE_FILE_FLAGS, MoveFileExW, PROGRESS_CANCEL,
+            PROGRESS_CONTINUE, WIN32_FIND_DATAW,
         },
         System::{
             DataExchange::{
@@ -88,6 +88,28 @@ pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     } else {
         io::Error::other(format!("{} (HRESULT 0x{code:08X})", e.message()))
     }
+}
+
+pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
+    if [source, destination]
+        .into_iter()
+        .any(|path| path.as_os_str().encode_wide().any(|unit| unit == 0))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a native move path contains a null character",
+        ));
+    }
+    let (source, destination) = (wide_path(source), wide_path(destination));
+    // SAFETY: live terminated native buffers; zero flags forbid replacement and copy/delete.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(source.as_ptr()),
+            PCWSTR(destination.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(io_error)
 }
 
 /// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
@@ -194,15 +216,19 @@ impl Platform for WinPlatform {
         super::recycle::trash(paths, cancel)
     }
 
-    fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
+    fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
         let (original, _) = read_info_file(&ticket.handle)?;
         if osfs::plain(original) != osfs::plain(ticket.original.clone()) {
             return Err(io::Error::other("the Recycle Bin entry changed"));
         }
         let data = super::recycle::data_path(&ticket.handle)?;
-        osfs::rename(&data, dst)?;
-        let _ = osfs::remove_file(&ticket.handle);
-        Ok(())
+        move_no_replace(&data, dst)?;
+        let cleanup_error = match osfs::remove_file(&ticket.handle) {
+            Ok(()) => None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => Some(error),
+        };
+        Ok(RestoreReceipt { cleanup_error })
     }
 
     fn lock_holders(&self, path: &Path) -> Vec<String> {
@@ -824,6 +850,116 @@ pub fn clear_clipboard() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_restore_reports_metadata_cleanup_without_losing_confirmed_undo() {
+        use lucis_rover_ops::{
+            exec::{
+                self, Conflict, ErrorChoice, Observer, Options, Progress, Resolution, StepError,
+            },
+            step::Step,
+        };
+        use std::os::windows::fs::OpenOptionsExt;
+        #[derive(Default)]
+        struct Audit {
+            errors: usize,
+        }
+        impl Observer for Audit {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::KeepBoth, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                self.errors += 1;
+                ErrorChoice::Skip
+            }
+        }
+        let temp = crate::archive::tests::Temp::new("owned-restore-cleanup");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("source.txt");
+        osfs::write(&source, b"restorable source").unwrap();
+        let ticket = recycle_into(&source, &bin, &CancelToken::default()).unwrap();
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(lucis_rover_core::path::os_path(&ticket.handle))
+            .unwrap();
+        let mut audit = Audit::default();
+        let report = exec::execute(
+            vec![Step::Restore(vec![ticket.clone()])],
+            &WinPlatform,
+            Options::default(),
+            &exec::Control::default(),
+            &mut audit,
+        );
+        assert_eq!(osfs::read(&source).unwrap(), b"restorable source");
+        assert!(osfs::exists(&ticket.handle));
+        assert_eq!(report.done, 1);
+        assert!(report.undoable);
+        assert_eq!(report.undo, vec![Step::Trash(vec![source.clone()])]);
+        assert_eq!(report.results, vec![source]);
+        assert!(
+            report.errors.is_empty(),
+            "confirmed Undo must still complete"
+        );
+        assert_eq!(
+            report.warnings.len(),
+            1,
+            "metadata cleanup was silently ignored"
+        );
+        assert_eq!(report.warnings[0].path, ticket.handle);
+        assert_eq!(
+            report.warnings[0].kind,
+            lucis_rover_core::error::FsErrorKind::InUse
+        );
+        assert_eq!(audit.errors, 0, "confirmed restoration must not be retried");
+        drop(held);
+        osfs::remove_file(&ticket.handle).unwrap();
+    }
+
+    #[test]
+    fn owned_restore_never_overwrites_a_recreated_destination() {
+        let temp = crate::archive::tests::Temp::new("owned-restore-destination");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("source.txt");
+        osfs::write(&source, b"restorable source").unwrap();
+        let ticket = recycle_into(&source, &bin, &CancelToken::default()).unwrap();
+        osfs::write(&source, b"new external destination").unwrap();
+        let result = WinPlatform.restore(&ticket, &source);
+        assert_eq!(osfs::read(&source).unwrap(), b"new external destination");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            osfs::read(&super::super::recycle::data_path(&ticket.handle).unwrap()).unwrap(),
+            b"restorable source"
+        );
+        assert!(osfs::exists(&ticket.handle));
+    }
+
+    #[test]
+    fn owned_native_moves_reject_null_paths_without_moving_their_prefix_aliases() {
+        let temp = crate::archive::tests::Temp::new("owned-native-move-null");
+        let source = temp.0.join("source.txt");
+        let destination = temp.0.join("destination.txt");
+        osfs::write(&source, b"original source").unwrap();
+        let malformed = |path: &Path| {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(OsString::from_wide(&[0, u16::from(b'x')]));
+            PathBuf::from(name)
+        };
+        for (src, dst) in [
+            (malformed(&source), destination.clone()),
+            (source.clone(), malformed(&destination)),
+        ] {
+            assert_eq!(
+                move_no_replace(&src, &dst).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+            assert_eq!(osfs::read(&source).unwrap(), b"original source");
+            assert!(!osfs::exists(&destination));
+        }
+    }
 
     #[test]
     fn owned_bin_round_trip_preserves_non_unicode_suffixes_and_display_aliases() {

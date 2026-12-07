@@ -443,6 +443,22 @@ Phases 4-5 and the final system/regression gate are still pending.
   the correct Ctrl+Shift+P replay opened the actual comparison view. Other native text/
   persistence consumers and the remaining Phase 3 worker/seam work are not yet complete.
 
+- Native Restore effects are protected: two red owned fake-bin regressions reproduced an
+  existing destination being overwritten and post-restore metadata cleanup silently failing.
+  A native no-replace move now rejects collisions atomically, retains extended/native paths
+  and rejects embedded NUL before FFI. No copy/delete fallback or administrative flags are used.
+  Typed Restore receipts distinguish confirmed data restoration from metadata cleanup failure.
+  Confirmed results and inverse steps are retained before cleanup warnings are surfaced in the
+  sticky result notice. Warnings do not enter data-operation retry or prevent Undo/Redo history
+  from advancing; genuine restoration failures remain errors.
+  Three added regressions and all 95 selected operation/native/job cases pass (three real-Bin/
+  process tests remain ignored), with formatting, strict selected-package all-target Clippy,
+  the app build and whitespace checks (shell 2372). Assertions cover actual restored, original
+  and competing file bytes, retained Undo, lock diagnostics and malformed-path aliases.
+  Only owned fake-bin data was mutated; the real Recycle Bin was not exercised.
+  Multi-item partial Undo/Redo and a potential move destination race remain separately tracked,
+  along with the remaining Phase 3-5 task, persistence, provider and platform work.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

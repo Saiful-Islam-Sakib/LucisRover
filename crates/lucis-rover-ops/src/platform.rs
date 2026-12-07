@@ -50,6 +50,12 @@ impl std::error::Error for TrashError {
 
 pub type TrashResult = Result<Vec<TrashReceipt>, TrashError>;
 
+#[derive(Debug, Default)]
+pub struct RestoreReceipt {
+    /// Data was restored, but removal of its old Bin metadata failed.
+    pub cleanup_error: Option<io::Error>,
+}
+
 /// OS services the planner and executor need. The default methods are portable fallbacks;
 /// the app supplies a Windows implementation (CopyFileEx, Recycle Bin, Restart Manager).
 pub trait Platform {
@@ -90,8 +96,9 @@ pub trait Platform {
         ))
     }
 
-    /// Restores one recycled item to `dst` (normally `ticket.original`).
-    fn restore(&self, _ticket: &Ticket, _dst: &Path) -> io::Result<()> {
+    /// Restores one recycled item to `dst` without replacing an existing destination.
+    /// Success confirms restored data; cleanup diagnostics must not retry that restoration.
+    fn restore(&self, _ticket: &Ticket, _dst: &Path) -> io::Result<RestoreReceipt> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "restoring from the Recycle Bin isn't supported here",

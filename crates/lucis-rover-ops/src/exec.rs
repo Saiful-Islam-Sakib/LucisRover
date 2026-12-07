@@ -180,6 +180,8 @@ pub struct Report {
     pub done: u64,
     pub skipped: u64,
     pub errors: Vec<StepError>,
+    /// Post-mutation diagnostics that do not invalidate confirmed completion or its inverse.
+    pub warnings: Vec<StepError>,
     pub cancelled: bool,
     pub bytes: u64,
     /// Top-level items created at the destination (to select them afterwards).
@@ -499,11 +501,20 @@ impl Executor<'_> {
                     } else {
                         original.clone()
                     };
-                    self.platform
+                    let receipt = self
+                        .platform
                         .restore(ticket, &dst)
                         .map_err(fail("restore", original))?;
                     self.undo.push(Step::Trash(vec![dst.clone()]));
                     self.results.push(dst);
+                    if let Some(error) = receipt.cleanup_error {
+                        let error = self.step_error(Failure::Io {
+                            action: "clean up restored Recycle Bin metadata",
+                            path: ticket.handle.clone(),
+                            error,
+                        });
+                        self.report.warnings.push(error);
+                    }
                 }
                 Ok(Outcome::Done)
             }
@@ -930,7 +941,7 @@ mod tests {
     use super::*;
     use crate::{
         plan::plan,
-        platform::{TrashReceipt, TrashResult},
+        platform::{RestoreReceipt, TrashReceipt, TrashResult},
         step::Ticket,
         testutil::TempDir,
     };
@@ -975,8 +986,9 @@ mod tests {
             }
             Ok(receipts)
         }
-        fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<()> {
-            fs::rename(&ticket.handle, dst)
+        fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
+            fs::rename(&ticket.handle, dst)?;
+            Ok(RestoreReceipt::default())
         }
     }
 
