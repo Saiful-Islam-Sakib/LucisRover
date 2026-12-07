@@ -1022,6 +1022,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "uses the real Recycle Bin; run only in an explicitly authorized environment"]
     fn recycles_and_restores_long_and_special_paths() {
         let p = WinPlatform;
         let dir = std::env::temp_dir().join(format!("mp-trash-long-{}", std::process::id()));

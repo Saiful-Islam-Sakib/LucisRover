@@ -377,6 +377,10 @@ Phases 4-5 and the final system/regression gate are still pending.
   and the failed byte assertion was not treated as a passing smoke. CI replay hardening is
   tracked separately. Writes remain nontransactional. Next: native partial recycle receipts
   and the remaining feature/service worker lifecycles.
+- Native recycle validation safety fix: the long/special-path round-trip test also uses the
+  real Recycle Bin but lacked the opt-in annotation already present on the ordinary test.
+  It is now explicitly ignored by default. Receipt regressions use owned fake-bin fixtures;
+  the real Bin round trips require a separately authorized environment.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
