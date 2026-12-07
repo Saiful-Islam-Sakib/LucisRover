@@ -876,6 +876,9 @@ impl Executor<'_> {
                 _ => Resolution::Skip,
             },
         };
+        if !self.control.checkpoint() {
+            return Err(Failure::Cancelled);
+        }
         let keep_both = || {
             let parent = dst.parent().unwrap_or(dst);
             unique_path(
@@ -1761,6 +1764,49 @@ mod tests {
         Verifying,
         Error,
         Conflict,
+    }
+
+    #[test]
+    fn cancelling_while_answering_cannot_permanently_replace_the_existing_target() {
+        struct CancelAnswer<'a>(&'a Control);
+        impl Observer for CancelAnswer<'_> {
+            fn progress(&mut self, _: &Progress) {}
+
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                self.0.cancel();
+                (Resolution::Overwrite, true)
+            }
+
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                ErrorChoice::Cancel
+            }
+        }
+
+        let (temp, _) = setup("cancel-conflict-before-replace");
+        let destination = temp.path().join("dst/a.txt");
+        fs::write(&destination, b"old target").unwrap();
+        let steps = vec![Step::Copy {
+            src: temp.path().join("src/a.txt"),
+            dst: destination.clone(),
+            size: 5,
+        }];
+        let control = Control::default();
+        let report = execute(
+            steps.clone(),
+            &crate::platform::StdPlatform,
+            Options::default(),
+            &control,
+            &mut CancelAnswer(&control),
+        );
+        assert_eq!(
+            fs::read(&destination).ok().as_deref(),
+            Some(b"old target".as_slice()),
+            "cancellation removed the old target on a drive without a Recycle Bin"
+        );
+        assert!(report.cancelled && !report.irreversible);
+        assert_eq!(report.done, 0);
+        assert_eq!(report.remaining, steps);
+        assert!(report.undo.is_empty());
     }
 
     struct PanickingObserver(PanicWhen);

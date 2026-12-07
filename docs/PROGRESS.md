@@ -720,6 +720,19 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Other stores, corruption recovery/versioning, legacy unguarded history, worker migration and
   the remaining Phase 3-5/final gates are still incomplete.
 
+- Two operation-lifecycle policy boundaries are protected before managed workers report
+  infrastructure failures. Red cases proved that cancelling during an Overwrite answer could
+  permanently delete the old target on a no-Bin adapter, and that an unknown Undo with no
+  returned remaining work exposed older history. Execution now rechecks cancellation/pause
+  after conflict resolution and before applying the answer. Irreversible Undo stays a live
+  history barrier even without a remaining-work report.
+  Both new regressions pass, including actual old-target bytes and the unknown barrier across
+  JSON restart/intervening changes. **142 selected tests pass / three ignored** (99 Ops,
+  43 app/native/job/archive), with fmt, strict selected-package all-target Clippy, app build and
+  whitespace checks (2397; red evidence 2396). No real Bin/admin action.
+  Mutation worker FIFO/actual-exit/persistence guards and the remaining Phase 3-5/final work
+  are still pending.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

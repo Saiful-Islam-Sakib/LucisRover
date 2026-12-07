@@ -125,7 +125,7 @@ impl Journal {
             entry.redo = merged_inverse(report, &mut entry.redo);
             entry.undo = report.remaining.clone();
             entry.undoable &= !report.irreversible;
-            entry.undone = entry.undo.is_empty();
+            entry.undone = entry.undo.is_empty() && !report.irreversible;
             entry.partial = (!entry.undone).then_some(Direction::Undo);
         }
     }
@@ -173,6 +173,42 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_undo_without_remaining_work_keeps_a_live_history_barrier() {
+        let report = Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir("confirmed".into())],
+            ..Report::default()
+        };
+        let mut journal = Journal::default();
+        journal.record("older".into(), &report).unwrap();
+        let unknown = journal.record("unconfirmed Undo".into(), &report).unwrap();
+        journal.finish_undo(
+            unknown,
+            &Report {
+                irreversible: true,
+                cancelled: true,
+                uncertain_paths: vec!["confirmed".into()],
+                ..Report::default()
+            },
+        );
+        assert!(
+            journal.next_undo().is_none(),
+            "an unknown Undo outcome exposed older history"
+        );
+        assert!(journal.next_redo().is_none());
+        let json = serde_json::to_string(&journal).unwrap();
+        let mut journal: Journal = serde_json::from_str(&json).unwrap();
+        assert!(journal.next_undo().is_none() && journal.next_redo().is_none());
+        let newer = journal
+            .record("independent new change".into(), &report)
+            .unwrap();
+        assert_eq!(journal.next_undo().unwrap().id, newer);
+        journal.mark_undone(newer, Vec::new());
+        assert!(journal.next_undo().is_none());
+    }
 
     #[test]
     fn undo_order_and_limits() {
