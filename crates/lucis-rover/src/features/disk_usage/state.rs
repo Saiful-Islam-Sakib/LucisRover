@@ -1,11 +1,14 @@
 //! Disk scan/navigation state and file-category summaries, independent of chart geometry.
 
-use crate::services::wake::Wake;
+use crate::services::{
+    tasks::{self, Task},
+    wake::Wake,
+};
 
 use lucis_rover_ops::du::{self, Kind, Node, Progress};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -13,8 +16,9 @@ pub(super) struct DiskUsageModel {
     pub(super) root: PathBuf,
     pub(super) scan: Option<Scan>,
     pub(super) tree: Option<Node>,
-    /// (took, stopped early, folders that couldn't be read)
-    pub(super) done: Option<(Duration, bool, u64)>,
+    /// (took, stopped early, folders that couldn't be read, snapshot generation)
+    pub(super) done: Option<(Duration, bool, u64, u64)>,
+    pub(super) error: Option<String>,
     /// The folder being shown, as indices from the root.
     pub(super) focus: Vec<usize>,
     pub(super) selected: Option<Vec<usize>>,
@@ -23,15 +27,9 @@ pub(super) struct DiskUsageModel {
 }
 
 pub(super) struct Scan {
+    task: Task<Node>,
     pub(super) progress: Arc<Progress>,
-    result: Arc<Mutex<Option<Node>>>,
     started: Instant,
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.progress.cancel.store(true, Ordering::Relaxed);
-    }
 }
 
 impl DiskUsageModel {
@@ -41,6 +39,7 @@ impl DiskUsageModel {
             scan: None,
             tree: None,
             done: None,
+            error: None,
             focus: Vec::new(),
             selected: None,
             menu: None,
@@ -51,51 +50,58 @@ impl DiskUsageModel {
     }
 
     pub(super) fn start(&mut self, wake: &Wake) {
-        let progress = Arc::new(Progress::default());
-        let result = Arc::new(Mutex::new(None));
-        let (p, r, root, wake) = (
-            progress.clone(),
-            result.clone(),
-            self.root.clone(),
-            wake.clone(),
-        );
-        std::thread::spawn(move || {
-            let tree = du::scan(&root, &p);
-            *r.lock().expect("not poisoned") = Some(tree);
-            wake.request();
-        });
-        self.scan = Some(Scan {
-            progress,
-            result,
-            started: Instant::now(),
-        });
+        let root = self.root.clone();
+        self.start_worker(wake, move |progress| du::scan(&root, progress));
+    }
+
+    fn start_worker(&mut self, wake: &Wake, work: impl FnOnce(&Progress) -> Node + Send + 'static) {
+        self.scan = None;
         self.done = None;
+        self.error = None;
+        let progress = Arc::new(Progress::default());
+        let p = progress.clone();
+        match tasks::spawn("disk-usage", wake, progress.cancel.clone(), move || {
+            work(&p)
+        }) {
+            Ok(task) => {
+                self.scan = Some(Scan {
+                    task,
+                    progress,
+                    started: Instant::now(),
+                });
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
     }
 
     pub(super) fn stop(&mut self) {
         if let Some(scan) = &self.scan {
-            scan.progress.cancel.store(true, Ordering::Relaxed);
+            scan.task.cancel();
         }
     }
 
     pub(super) fn poll(&mut self) {
-        let Some(scan) = &self.scan else {
+        let Some(mut scan) = self.scan.take() else {
             return;
         };
-        let Some(tree) = scan.result.lock().expect("not poisoned").take() else {
-            return;
-        };
-        let p = &scan.progress;
-        self.done = Some((
-            scan.started.elapsed(),
-            p.cancel.load(Ordering::Relaxed),
-            p.errors.load(Ordering::Relaxed),
-        ));
-        self.tree = Some(tree);
-        self.scan = None;
-        self.focus.clear();
-        self.selected = None;
-        self.version += 1;
+        match scan.task.try_take() {
+            None => self.scan = Some(scan),
+            Some(Ok(tree)) => {
+                let p = &scan.progress;
+                self.done = Some((
+                    scan.started.elapsed(),
+                    p.cancel.is_cancelled(),
+                    p.errors.load(Ordering::Relaxed),
+                    scan.task.generation(),
+                ));
+                self.tree = Some(tree);
+                self.focus.clear();
+                self.selected = None;
+                self.menu = None;
+                self.version += 1;
+            }
+            Some(Err(error)) => self.error = Some(error.to_string()),
+        }
     }
 
     pub(super) fn focus_node(&self) -> Option<&Node> {
@@ -301,6 +307,7 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
 
     fn file(name: &str, size: u64) -> Node {
         Node {
@@ -330,11 +337,84 @@ mod tests {
             scan: None,
             tree: Some(tree),
             done: None,
+            error: None,
             focus: Vec::new(),
             selected: None,
             menu: None,
             version: 0,
         }
+    }
+
+    fn finish(state: &mut DiskUsageModel) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while state.scan.is_some() {
+            assert!(Instant::now() < deadline, "disk-usage task timed out");
+            state.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn stopping_keeps_the_task_and_projects_its_partial_snapshot() {
+        let mut state = model(folder("old", Vec::new()));
+        let (result, rx) = mpsc::channel();
+        state.start_worker(&Wake::new(|_| {}), move |progress| {
+            progress.errors.store(2, Ordering::Relaxed);
+            rx.recv_timeout(Duration::from_secs(3)).unwrap()
+        });
+        let generation = state.scan.as_ref().unwrap().task.generation();
+        state.focus = vec![0];
+        state.selected = Some(vec![0]);
+        state.menu = Some(vec![0]);
+        state.stop();
+        assert!(state.scan.is_some());
+        assert!(state.scan.as_ref().unwrap().progress.cancel.is_cancelled());
+        result
+            .send(folder("partial", vec![file("kept", 4)]))
+            .unwrap();
+        finish(&mut state);
+        assert_eq!(state.tree.as_ref().unwrap().name, "partial");
+        let (_, stopped, errors, snapshot) = state.done.unwrap();
+        assert!(stopped);
+        assert_eq!((errors, snapshot), (2, generation));
+        assert!(state.focus.is_empty() && state.selected.is_none() && state.menu.is_none());
+    }
+
+    #[test]
+    fn replacing_a_scan_cancels_it_and_cannot_replace_the_new_snapshot() {
+        let mut state = model(folder("initial", Vec::new()));
+        let (old, rx) = mpsc::channel();
+        let (notified, notification) = mpsc::channel();
+        state.start_worker(
+            &Wake::new(move |_| {
+                let _ = notified.send(());
+            }),
+            move |_| rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        );
+        let cancel = state.scan.as_ref().unwrap().progress.cancel.clone();
+        state.start_worker(&Wake::new(|_| {}), |_| folder("current", Vec::new()));
+        let generation = state.scan.as_ref().unwrap().task.generation();
+        assert!(cancel.is_cancelled());
+        finish(&mut state);
+        old.send(folder("old", Vec::new())).unwrap();
+        notification.recv_timeout(Duration::from_secs(3)).unwrap();
+        state.poll();
+        assert_eq!(state.tree.as_ref().unwrap().name, "current");
+        assert_eq!(state.done.unwrap().3, generation);
+    }
+
+    #[test]
+    fn worker_panic_preserves_old_tree_but_is_not_a_successful_scan() {
+        let mut state = model(folder("previous", vec![file("kept", 4)]));
+        state.start_worker(&Wake::new(|_| {}), |_| {
+            panic!("controlled disk-usage failure")
+        });
+        finish(&mut state);
+        assert_eq!(state.tree.as_ref().unwrap().name, "previous");
+        assert!(state.done.is_none());
+        assert!(state.error.as_deref().is_some_and(
+            |e| e.contains("disk-usage") && e.contains("controlled disk-usage failure")
+        ));
     }
 
     #[test]

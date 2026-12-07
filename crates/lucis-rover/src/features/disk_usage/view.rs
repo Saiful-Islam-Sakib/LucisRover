@@ -167,6 +167,10 @@ impl App {
 fn body(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>) {
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
+    if let Some(error) = &d.state.error {
+        ui.label(RichText::new(error).color(t.warn));
+        return;
+    }
     if let Some(scan) = &d.state.scan {
         scanning(ui, scan, t);
         return;
@@ -251,7 +255,7 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
                 *act = Some(Act::Rescan);
             }
-            if let (Some(node), Some((took, stopped, errors))) =
+            if let (Some(node), Some((took, stopped, errors, _))) =
                 (d.state.focus_node(), d.state.done)
             {
                 let mut s = format!(
@@ -274,11 +278,7 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
 
 fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     let p = &scan.progress;
-    let current = p
-        .current
-        .lock()
-        .map(|c| c.display().to_string())
-        .unwrap_or_default();
+    let current = p.current_path();
     ui.add_space(60.0);
     ui.vertical_centered(|ui| {
         ui.horizontal(|ui| {
@@ -301,7 +301,18 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
                 .animate(true),
         );
         ui.add_space(6.0);
-        ui.label(RichText::new(current).small().color(t.muted));
+        match current {
+            Ok(path) => {
+                ui.label(
+                    RichText::new(path.display().to_string())
+                        .small()
+                        .color(t.muted),
+                );
+            }
+            Err(error) => {
+                ui.label(RichText::new(error).small().color(t.warn));
+            }
+        }
     });
 }
 

@@ -12,7 +12,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
-duplicate/comparison-scan migrations are complete; other workers and architectural seams remain.
+duplicate/comparison/disk-usage scan migrations are complete; other workers and architectural
+seams remain.
 Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -288,6 +289,21 @@ Phases 4-5 and the final system/regression gate are still pending.
   The seeded native two-pane comparison displays the same four one-sided files and roots,
   matching its baseline with zero raw changed pixels and no masks (`refactor-compare-tasks`).
   Next: confirmed recycle accounting for scan views, then disk-usage task ownership.
+- Dependency refinement: disk-usage ownership moves ahead of recycle accounting so completed
+  scans can carry nonreused snapshot identities. Delayed operation receipts must not erase
+  a newly scanned/reopened dataset. The accounting fix remains tracked, not silently omitted.
+- R3 disk-usage task migration complete: the model owns its named scan and retains the task
+  after Stop so the partial tree can still arrive. Replacements cancel/retire old work, and
+  accepted results retain a nonreused generation alongside elapsed time and partial/error
+  counters. Completed snapshots invalidate focus, selection and context-menu indices together.
+  Task failures preserve the prior tree without claiming successful statistics; task and
+  poisoned-progress failures are displayed explicitly.
+  Four added regressions and all nine focused app/ops disk-usage tests pass with formatting,
+  strict selected-package all-target Clippy and the app build.
+  Both native chart modes match their references with zero raw changed pixels and no masks:
+  262 B in two files, including the colored Code/builds sunburst legend. Fixture digests are
+  unchanged. Evidence: `refactor-disk-usage-tasks/treemap-after.png` and `sunburst-after.png`.
+  Next: confirmed recycle accounting, guarded by completed scan identity.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

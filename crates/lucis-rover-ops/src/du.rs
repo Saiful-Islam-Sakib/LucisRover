@@ -9,11 +9,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::SystemTime,
 };
 
+use lucis_rover_core::tasks::CancelToken;
 use rayon::prelude::*;
 
 /// Files a folder keeps as their own nodes, largest first.
@@ -97,13 +98,20 @@ pub struct Progress {
     pub bytes: AtomicU64,
     /// Folders that couldn't be read (access denied and so on).
     pub errors: AtomicU64,
-    pub cancel: AtomicBool,
+    pub cancel: CancelToken,
     pub current: Mutex<PathBuf>,
 }
 
 impl Progress {
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
+    }
+
+    pub fn current_path(&self) -> Result<PathBuf, String> {
+        self.current
+            .lock()
+            .map(|path| path.clone())
+            .map_err(|error| format!("Couldn't read disk-usage progress: {error}"))
     }
 }
 
@@ -309,6 +317,24 @@ fn worst(areas: &[f64], side: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_current_path_is_reported_instead_of_silently_blank() {
+        let progress = Progress::default();
+        std::thread::scope(|scope| {
+            let poisoned = scope.spawn(|| {
+                let _guard = progress.current.lock().unwrap();
+                panic!("controlled progress failure");
+            });
+            assert!(poisoned.join().is_err());
+        });
+        assert!(
+            progress
+                .current_path()
+                .unwrap_err()
+                .contains("disk-usage progress")
+        );
+    }
 
     #[test]
     fn squarify_fills_the_area_without_overlap() {
