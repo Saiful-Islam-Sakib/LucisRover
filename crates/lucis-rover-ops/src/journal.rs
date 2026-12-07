@@ -3,6 +3,19 @@ use serde::{Deserialize, Serialize};
 
 const MAX_ENTRIES: usize = 200;
 
+fn merged_inverse(report: &Report, previous: &mut Vec<Step>) -> Vec<Step> {
+    let mut inverse = report.undo.clone();
+    inverse.extend(std::mem::take(previous).into_iter().filter_map(|step| {
+        if let Step::TrashOwned(mut files) = step {
+            files.retain(|file| !report.superseded_copies.contains(file));
+            (!files.is_empty()).then_some(Step::TrashOwned(files))
+        } else {
+            Some(step)
+        }
+    }));
+    inverse
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Direction {
     Undo,
@@ -109,9 +122,7 @@ impl Journal {
             if entry.partial != Some(Direction::Undo) {
                 entry.redo.clear();
             }
-            let mut redo = report.undo.clone();
-            redo.append(&mut entry.redo);
-            entry.redo = redo;
+            entry.redo = merged_inverse(report, &mut entry.redo);
             entry.undo = report.remaining.clone();
             entry.undoable &= !report.irreversible;
             entry.undone = entry.undo.is_empty();
@@ -147,9 +158,7 @@ impl Journal {
         if entry.partial != Some(Direction::Redo) {
             entry.undo.clear();
         }
-        let mut undo = report.undo.clone();
-        undo.append(&mut entry.undo);
-        entry.undo = undo;
+        entry.undo = merged_inverse(report, &mut entry.undo);
         entry.redo = report.remaining.clone();
         entry.undoable &= !report.irreversible;
         entry.undone = !entry.redo.is_empty();

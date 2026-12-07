@@ -1,9 +1,12 @@
 use crate::osfs;
-use crate::step::{LinkKind, Ticket};
+use crate::step::{LinkKind, OwnedFile, Ticket};
 use lucis_rover_core::tasks::CancelToken;
+use lucis_rover_platform::fs::FileReference;
+pub use lucis_rover_platform::fs::copy::{CopyError, CopyReceipt, CopyResult};
 use std::{
     fs, io,
     io::{Read, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Component, Path, PathBuf},
 };
 
@@ -52,6 +55,8 @@ pub type TrashResult = Result<Vec<TrashReceipt>, TrashError>;
 
 #[derive(Debug, Default)]
 pub struct RestoreReceipt {
+    /// Actual restored object identity, captured by the producer rather than a later path lookup.
+    pub destination: Option<lucis_rover_platform::fs::FileIdentity>,
     /// Data was restored, but removal of its old Bin metadata failed.
     pub cleanup_error: Option<io::Error>,
 }
@@ -82,6 +87,17 @@ pub trait Platform {
         copy_file_chunked(src, dst, progress)
     }
 
+    /// Identifies the actual copied objects and retains partial output on failure.
+    /// The executor owns verification and cleanup; it must not infer ownership from a pathname.
+    fn copy_file_owned(
+        &self,
+        src: &Path,
+        dst: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> CopyResult {
+        copy_file_chunked_owned(src, dst, progress)
+    }
+
     /// Atomically moves without replacing another item. Cross-volume failure leaves the source
     /// intact; the executor handles copy/delete separately. Same-item case-only renames may succeed.
     fn move_no_replace(&self, _src: &Path, _dst: &Path) -> io::Result<()> {
@@ -89,6 +105,16 @@ pub trait Platform {
             io::ErrorKind::Unsupported,
             "atomic no-replace moves aren't supported by this platform",
         ))
+    }
+
+    fn move_owned_no_replace(&self, source: &OwnedFile, destination: &Path) -> io::Result<()> {
+        let reference = FileReference::open(&source.path)?;
+        if reference.identity() != source.identity {
+            return Err(io::Error::other(
+                "the confirmed source was replaced; it was not moved",
+            ));
+        }
+        reference.move_at_no_replace(&source.path, destination)
     }
 
     /// Whether items at `path` can go to a Recycle Bin (false on drives without one).
@@ -102,6 +128,18 @@ pub trait Platform {
         Err(TrashError::new(
             paths.first().cloned().unwrap_or_default(),
             io::Error::new(io::ErrorKind::Unsupported, "this drive has no Recycle Bin"),
+        ))
+    }
+
+    /// Recycles expected objects with identity checked by the mutation itself.
+    /// A path-based check followed by ordinary `trash` does not satisfy this contract.
+    fn trash_owned(&self, files: &[OwnedFile], _cancel: &CancelToken) -> TrashResult {
+        Err(TrashError::new(
+            files.first().map(|f| f.path.clone()).unwrap_or_default(),
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "identity-checked recycling isn't supported by this platform",
+            ),
         ))
     }
 
@@ -177,9 +215,28 @@ pub fn copy_file_chunked(
     dst: &Path,
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> io::Result<u64> {
-    let mut input = osfs::open(src)?;
-    let meta = input.metadata()?;
-    let mut output = osfs::create_new(dst)?;
+    lucis_rover_platform::fs::copy::copied_bytes(copy_file_chunked_owned(src, dst, progress))
+}
+
+pub fn copy_file_chunked_owned(
+    src: &Path,
+    dst: &Path,
+    progress: &mut dyn FnMut(u64) -> bool,
+) -> CopyResult {
+    let mut input = osfs::open_snapshot(src).map_err(CopyError::before_copy)?;
+    let meta = input.metadata().map_err(CopyError::before_copy)?;
+    let source = FileReference::from_file_guarded_read(&input).map_err(CopyError::before_copy)?;
+    let mut output = osfs::create_new_guarded(dst).map_err(CopyError::before_copy)?;
+    let destination = match FileReference::from_file(&output) {
+        Ok(destination) => destination,
+        Err(error) => {
+            return Err(CopyError {
+                error,
+                destination: None,
+                uncertain: true,
+            });
+        }
+    };
     let mut buf = vec![0u8; CHUNK];
     let mut copied = 0u64;
     let result = (|| {
@@ -190,23 +247,34 @@ pub fn copy_file_chunked(
             }
             output.write_all(&buf[..n])?;
             copied += n as u64;
-            if !progress(copied) {
+            let continuing =
+                catch_unwind(AssertUnwindSafe(|| progress(copied))).map_err(|payload| {
+                    io::Error::other(format!(
+                        "Copy progress callback panicked: {}",
+                        lucis_rover_core::tasks::panic_message(payload)
+                    ))
+                })?;
+            if !continuing {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
         }
         output.set_modified(meta.modified()?)?;
+        output.set_permissions(meta.permissions())?;
         Ok(copied)
     })();
     drop(output);
+    drop(input);
     match result {
-        Ok(n) => {
-            osfs::set_permissions(dst, meta.permissions())?;
-            Ok(n)
-        }
-        Err(e) => {
-            let _ = osfs::remove_file(dst);
-            Err(e)
-        }
+        Ok(bytes) => Ok(CopyReceipt {
+            bytes,
+            source,
+            destination,
+        }),
+        Err(error) => Err(CopyError {
+            error,
+            destination: Some(destination),
+            uncertain: false,
+        }),
     }
 }
 
@@ -299,5 +367,33 @@ mod tests {
         let result = copy_file_chunked(&source, &osfs::os_path(&source), &mut |_| true);
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(osfs::read(&source).unwrap(), b"selected source");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelled_portable_copy_never_removes_a_foreign_destination_replacement() {
+        let temp = TempDir::new("portable-copy-cancel-replacement");
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        let moved_copy = temp.path().join("moved-copy");
+        osfs::write(&source, vec![7; CHUNK]).unwrap();
+        let mut moved = false;
+        let result = copy_file_chunked(&source, &destination, &mut |_| {
+            match osfs::rename(&destination, &moved_copy) {
+                Ok(()) => {
+                    moved = true;
+                    osfs::write(&destination, b"foreign replacement").unwrap();
+                }
+                Err(error) => assert_eq!(error.raw_os_error(), Some(32)),
+            }
+            false
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(osfs::read(&source).unwrap(), vec![7; CHUNK]);
+        if moved {
+            assert_eq!(osfs::read(&destination).unwrap(), b"foreign replacement");
+        } else {
+            assert!(!osfs::exists(&destination));
+        }
     }
 }

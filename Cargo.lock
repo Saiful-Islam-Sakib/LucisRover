@@ -2661,6 +2661,7 @@ name = "lucis-rover-ops"
 version = "0.1.0"
 dependencies = [
  "lucis-rover-core",
+ "lucis-rover-platform",
  "rayon",
  "regex",
  "serde",

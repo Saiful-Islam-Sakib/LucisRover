@@ -1,17 +1,17 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
-use lucis_rover_core::tasks::{CancelToken, panic_message};
+use lucis_rover_core::tasks::CancelToken;
 use lucis_rover_ops::{
     osfs,
-    platform::{Platform, RestoreReceipt, TrashResult},
-    step::{LinkKind, Ticket},
+    platform::{CopyResult, Platform, RestoreReceipt, TrashError, TrashReceipt, TrashResult},
+    step::{LinkKind, OwnedFile, Ticket},
 };
+use lucis_rover_platform::fs::FileReference;
 use std::{
-    ffi::{OsString, c_void},
+    ffi::OsString,
     fs,
     io::{self, Write},
     os::windows::ffi::{OsStrExt, OsStringExt},
-    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -19,11 +19,8 @@ use windows::{
     Win32::{
         Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, POINT},
         Storage::FileSystem::{
-            COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS,
-            COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
             FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetDiskFreeSpaceExW,
             GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-            LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
             WIN32_FIND_DATAW,
         },
         System::{
@@ -46,7 +43,7 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
-use crate::platform::wstr::{from_wide, from_wide_os, wide_path, wide_path_checked};
+use crate::platform::wstr::{from_wide, from_wide_os, wide_path};
 
 pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     lucis_rover_platform::error::io_error(e)
@@ -100,75 +97,16 @@ impl Platform for WinPlatform {
         dst: &Path,
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> io::Result<u64> {
-        struct Ctx<'a> {
-            progress: &'a mut dyn FnMut(u64) -> bool,
-            panic: Option<Box<dyn std::any::Any + Send>>,
-        }
-        unsafe extern "system" fn routine(
-            _total: i64,
-            transferred: i64,
-            _stream_size: i64,
-            _stream_transferred: i64,
-            _stream: u32,
-            _reason: LPPROGRESS_ROUTINE_CALLBACK_REASON,
-            _src: HANDLE,
-            _dst: HANDLE,
-            data: *const c_void,
-        ) -> COPYPROGRESSROUTINE_PROGRESS {
-            // SAFETY: CopyFileExW synchronously uses the live, exclusively borrowed context.
-            let ctx = unsafe { &mut *(data as *mut Ctx) };
-            if ctx.panic.is_some() {
-                return PROGRESS_CANCEL;
-            }
-            match catch_unwind(AssertUnwindSafe(|| (ctx.progress)(transferred as u64))) {
-                Ok(true) => PROGRESS_CONTINUE,
-                Ok(false) => PROGRESS_CANCEL,
-                Err(payload) => {
-                    // Retain the payload until native cancellation returns; its Drop may panic.
-                    ctx.panic = Some(payload);
-                    PROGRESS_CANCEL
-                }
-            }
-        }
-        let (s, d) = (wide_path_checked(src)?, wide_path_checked(dst)?);
-        let size = osfs::metadata(src)?.len();
-        // Unbuffered I/O for big files: faster and doesn't flush everything else out of the cache.
-        let mut flags = COPY_FILE_FAIL_IF_EXISTS | COPY_FILE_ALLOW_DECRYPTED_DESTINATION;
-        if size >= 256 << 20 {
-            flags |= COPY_FILE_NO_BUFFERING;
-        }
-        let mut ctx = Ctx {
-            progress,
-            panic: None,
-        };
-        // SAFETY: terminated paths and context remain live until synchronous native copying ends.
-        let result = unsafe {
-            CopyFileExW(
-                PCWSTR(s.as_ptr()),
-                PCWSTR(d.as_ptr()),
-                Some(routine),
-                Some(&mut ctx as *mut Ctx as *const c_void),
-                None,
-                flags,
-            )
-        };
-        if let Some(payload) = ctx.panic.take() {
-            return Err(io::Error::other(format!(
-                "Copy progress callback panicked: {}",
-                panic_message(payload)
-            )));
-        }
-        match result {
-            Ok(()) => Ok(size),
-            Err(e) => {
-                let err = io_error(e);
-                if err.raw_os_error() == Some(1235) {
-                    Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
-                } else {
-                    Err(err)
-                }
-            }
-        }
+        lucis_rover_platform::fs::copy::copied_bytes(self.copy_file_owned(src, dst, progress))
+    }
+
+    fn copy_file_owned(
+        &self,
+        src: &Path,
+        dst: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> CopyResult {
+        lucis_rover_platform::fs::copy_file(src, dst, progress)
     }
 
     fn can_trash(&self, path: &Path) -> bool {
@@ -183,19 +121,44 @@ impl Platform for WinPlatform {
         super::recycle::trash(paths, cancel)
     }
 
+    fn trash_owned(&self, files: &[OwnedFile], cancel: &CancelToken) -> TrashResult {
+        let mut receipts = Vec::new();
+        for file in files {
+            let result =
+                recycle_bin_for(&file.path).and_then(|bin| recycle_owned_into(file, &bin, cancel));
+            match result {
+                Ok(ticket) => receipts.push(TrashReceipt {
+                    requested: file.path.clone(),
+                    ticket,
+                    complete: true,
+                }),
+                Err(error) => {
+                    let mut error = TrashError::new(file.path.clone(), error);
+                    error.receipts = receipts;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(receipts)
+    }
+
     fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
         let (original, _) = read_info_file(&ticket.handle)?;
         if osfs::plain(original) != osfs::plain(ticket.original.clone()) {
             return Err(io::Error::other("the Recycle Bin entry changed"));
         }
         let data = super::recycle::data_path(&ticket.handle)?;
-        move_no_replace(&data, dst)?;
+        let reference = FileReference::open(&data)?;
+        reference.move_at_no_replace(&data, dst)?;
         let cleanup_error = match osfs::remove_file(&ticket.handle) {
             Ok(()) => None,
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => Some(error),
         };
-        Ok(RestoreReceipt { cleanup_error })
+        Ok(RestoreReceipt {
+            destination: Some(reference.identity()),
+            cleanup_error,
+        })
     }
 
     fn lock_holders(&self, path: &Path) -> Vec<String> {
@@ -444,6 +407,10 @@ pub(super) fn long_path(path: &Path) -> PathBuf {
 /// plus a `$I…` record of where it came from. Used for paths the shell can't handle; Explorer
 /// lists these, though it may not be able to restore them (we can).
 pub(super) fn recycle_directly(path: &Path, cancel: &CancelToken) -> io::Result<Ticket> {
+    recycle_into(path, &recycle_bin_for(path)?, cancel)
+}
+
+fn recycle_bin_for(path: &Path) -> io::Result<PathBuf> {
     let root = volume_root(path).ok_or_else(|| io::Error::other("no volume for this path"))?;
     let sid = user_sid().ok_or_else(|| io::Error::other("couldn't read the user's SID"))?;
     let bin = root.join("$Recycle.Bin").join(sid);
@@ -452,18 +419,40 @@ pub(super) fn recycle_directly(path: &Path, cancel: &CancelToken) -> io::Result<
             "this drive's Recycle Bin hasn't been set up yet; delete permanently instead",
         ));
     }
-    recycle_into(path, &bin, cancel)
+    Ok(bin)
 }
 
 fn recycle_into(path: &Path, bin: &Path, cancel: &CancelToken) -> io::Result<Ticket> {
     recycle_into_with_id(path, bin, cancel, random_id)
 }
 
+fn recycle_owned_into(file: &OwnedFile, bin: &Path, cancel: &CancelToken) -> io::Result<Ticket> {
+    let reference = FileReference::open(&file.path)?;
+    if reference.identity() != file.identity {
+        return Err(io::Error::other(
+            "the copied path now identifies a different file; it was not recycled",
+        ));
+    }
+    recycle_into_with_move(&file.path, bin, cancel, random_id, |src, dst| {
+        reference.move_at_no_replace(src, dst)
+    })
+}
+
 fn recycle_into_with_id(
     path: &Path,
     bin: &Path,
     cancel: &CancelToken,
+    next_id: impl FnMut() -> String,
+) -> io::Result<Ticket> {
+    recycle_into_with_move(path, bin, cancel, next_id, move_no_replace)
+}
+
+fn recycle_into_with_move(
+    path: &Path,
+    bin: &Path,
+    cancel: &CancelToken,
     mut next_id: impl FnMut() -> String,
+    move_item: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<Ticket> {
     use std::os::windows::fs::OpenOptionsExt;
     check_recycle_cancel(cancel)?;
@@ -501,15 +490,21 @@ fn recycle_into_with_id(
             Err(error) => return Err(error),
         }
     };
+    let record_reference = FileReference::from_file(&record).map_err(|error| {
+        io::Error::other(format!(
+            "couldn't identify the newly created Recycle Bin record {}: {error}; the unused record was retained",
+            info.display()
+        ))
+    })?;
     let result = (|| {
         record.write_all(&info_file_bytes(path, size, SystemTime::now()))?;
         record.flush()?;
         check_recycle_cancel(cancel)?;
-        osfs::rename(path, &data)
+        move_item(path, &data)
     })();
     drop(record);
     if let Err(error) = result {
-        return Err(match osfs::remove_file(&info) {
+        return Err(match record_reference.discard() {
             Ok(()) => error,
             Err(cleanup) => io::Error::other(format!(
                 "{error}; couldn't remove the unused Recycle Bin record: {cleanup}"
@@ -876,7 +871,13 @@ mod tests {
         assert!(osfs::exists(&ticket.handle));
         assert_eq!(report.done, 1);
         assert!(report.undoable);
-        assert_eq!(report.undo, vec![Step::Trash(vec![source.clone()])]);
+        assert_eq!(
+            report.undo,
+            vec![Step::TrashOwned(vec![OwnedFile {
+                path: source.clone(),
+                identity: FileReference::open(&source).unwrap().identity(),
+            }])]
+        );
         assert_eq!(report.results, vec![source]);
         assert!(
             report.errors.is_empty(),
@@ -1154,6 +1155,60 @@ mod tests {
             osfs::read(&super::super::recycle::data_path(&ticket.handle).unwrap()).unwrap(),
             b"source"
         );
+    }
+
+    #[test]
+    fn guarded_owned_bin_recycling_preserves_native_names_and_rejects_foreign_sources() {
+        let temp = crate::archive::tests::Temp::new("guarded-owned-bin");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("copied.txt.");
+        let alias = temp.0.join("copied.txt");
+        osfs::write(&source, b"owned copy").unwrap();
+        osfs::write(&alias, b"plain alias").unwrap();
+        let owned = OwnedFile {
+            path: source.clone(),
+            identity: FileReference::open(&source).unwrap().identity(),
+        };
+        let ticket = recycle_owned_into(&owned, &bin, &CancelToken::default()).unwrap();
+        assert_eq!(read_info_file(&ticket.handle).unwrap().0, source);
+        WinPlatform.restore(&ticket, &source).unwrap();
+        assert_eq!(osfs::read(&source).unwrap(), b"owned copy");
+        assert_eq!(osfs::read(&alias).unwrap(), b"plain alias");
+        let retained = temp.0.join("retained");
+        osfs::rename(&source, &retained).unwrap();
+        osfs::write(&source, b"foreign replacement").unwrap();
+        assert!(recycle_owned_into(&owned, &bin, &CancelToken::default()).is_err());
+        assert_eq!(osfs::read(&source).unwrap(), b"foreign replacement");
+        assert_eq!(osfs::read(&retained).unwrap(), b"owned copy");
+        assert_eq!(osfs::read_dir(&bin).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn direct_recycling_keeps_a_data_collision_created_after_record_reservation() {
+        let temp = crate::archive::tests::Temp::new("owned-bin-reservation-race");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("source.txt");
+        osfs::write(&source, b"source data").unwrap();
+        let error = recycle_into_with_move(
+            &source,
+            &bin,
+            &CancelToken::default(),
+            || "RACE".to_owned(),
+            |src, dst| {
+                osfs::write(dst, b"competing bin data").unwrap();
+                move_no_replace(src, dst)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(osfs::read(&source).unwrap(), b"source data");
+        assert_eq!(
+            osfs::read(&bin.join("$RRACE.txt")).unwrap(),
+            b"competing bin data"
+        );
+        assert!(!osfs::exists(&bin.join("$IRACE.txt")));
     }
 
     #[test]

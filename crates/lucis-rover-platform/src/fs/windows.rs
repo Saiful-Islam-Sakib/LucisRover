@@ -12,12 +12,13 @@ use windows::{
         Storage::FileSystem::{
             CreateFileW, DELETE, FILE_DISPOSITION_FLAG_DELETE,
             FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
-            FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+            FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO,
+            FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_DELETE,
             FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
-            FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, FileStandardInfo,
-            GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile,
-            SetFileInformationByHandle,
+            FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, FileRenameInfo,
+            FileStandardInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
+            OPEN_EXISTING, ReOpenFile, SetFileInformationByHandle,
         },
     },
     core::PCWSTR,
@@ -32,7 +33,7 @@ fn handle(file: &File) -> HANDLE {
 
 fn reopen(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
     // SAFETY: the borrowed original remains open, and success gives an independently owned handle.
-    let opened = unsafe { ReOpenFile(handle(file), access, share, FILE_FLAGS_AND_ATTRIBUTES(0)) }
+    let opened = unsafe { ReOpenFile(handle(file), access, share, FILE_FLAG_BACKUP_SEMANTICS) }
         .map_err(io_error)?;
     // SAFETY: this successful handle has exactly one owner and is closed by File.
     Ok(unsafe { File::from_raw_handle(opened.0) })
@@ -48,7 +49,9 @@ fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
             share,
             None,
             OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAGS_AND_ATTRIBUTES(
+                FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0,
+            ),
             None,
         )
     }
@@ -119,8 +122,30 @@ impl FileReference {
         reference(reopen(file, FILE_READ_ATTRIBUTES.0, SHARE_ALL)?)
     }
 
+    /// Holds copied source bytes stable while permitting identity-checked source removal.
+    pub fn from_file_guarded_read(file: &File) -> io::Result<Self> {
+        reference(reopen(
+            file,
+            GENERIC_READ.0,
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0),
+        )?)
+    }
+
     pub fn open(path: &Path) -> io::Result<Self> {
         reference(open(path, FILE_READ_ATTRIBUTES.0, SHARE_ALL)?)
+    }
+
+    pub fn open_source(path: &Path) -> io::Result<Self> {
+        reference(open(
+            path,
+            GENERIC_READ.0,
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0),
+        )?)
+    }
+
+    /// Holds this path entry and its contents stable while a dependent mutation completes.
+    pub fn open_snapshot(path: &Path) -> io::Result<Self> {
+        reference(open(path, GENERIC_READ.0, FILE_SHARE_READ)?)
     }
 
     /// Reads the referenced object, excluding other writers and deletion until this reader closes.
@@ -168,13 +193,79 @@ impl FileReference {
 
     /// Removes the source name only when it still identifies the referenced file.
     pub fn remove_at(&self, path: &Path) -> io::Result<()> {
+        mark_removed(&self.open_at_for_mutation(path)?)
+    }
+
+    fn open_at_for_mutation(&self, path: &Path) -> io::Result<File> {
         let file = open(path, DELETE.0 | FILE_READ_ATTRIBUTES.0, FILE_SHARE_READ)?;
         if identity(&file)? != self.identity {
             return Err(io::Error::other(
-                "the source path now identifies a different file; it was not removed",
+                "the source path now identifies a different file; it was not modified",
             ));
         }
-        mark_removed(&file)
+        Ok(file)
+    }
+
+    /// Moves the expected entry by handle, forbidding replacement and cross-volume copying.
+    pub fn move_at_no_replace(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        destination.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination has no filename",
+            )
+        })?;
+        let name = wide_path_checked(destination)?;
+        let file = self.open_at_for_mutation(source)?;
+        let storage_bytes = name.len().checked_mul(2).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination name is too large",
+            )
+        })?;
+        let name_bytes = storage_bytes - 2;
+        let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+        let bytes = offset
+            .checked_add(storage_bytes)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the destination name is too large",
+                )
+            })?
+            .max(std::mem::size_of::<FILE_RENAME_INFO>());
+        let name_bytes = u32::try_from(name_bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination name is too large",
+            )
+        })?;
+        let buffer_bytes = u32::try_from(bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the rename buffer is too large",
+            )
+        })?;
+        let mut buffer = vec![0u64; bytes.div_ceil(std::mem::size_of::<u64>())];
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        // SAFETY: u64 storage has sufficient size/alignment; the counted name fits this allocation.
+        unsafe {
+            info.write(FILE_RENAME_INFO {
+                Anonymous: FILE_RENAME_INFO_0 { ReplaceIfExists: 0 },
+                RootDirectory: HANDLE::default(),
+                FileNameLength: name_bytes,
+                FileName: [0],
+            });
+            std::ptr::copy_nonoverlapping(
+                name.as_ptr(),
+                std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+                name.len(),
+            );
+        }
+        // SAFETY: DELETE source access and the counted, terminated native buffer stay live.
+        unsafe {
+            SetFileInformationByHandle(handle(&file), FileRenameInfo, info.cast(), buffer_bytes)
+        }
+        .map_err(io_error)
     }
 }
 
@@ -302,5 +393,112 @@ mod tests {
         assert!(!moved.exists());
         assert_eq!(std::fs::read(&path).unwrap(), b"foreign replacement");
         assert!(!std::fs::metadata(&path).unwrap().permissions().readonly());
+    }
+
+    #[test]
+    fn native_copy_receipts_identify_empty_files_without_guessing_path_ownership() {
+        let temp = Temp::new("empty-copy-receipt");
+        let source = temp.0.join("source");
+        let destination = temp.0.join("copy");
+        std::fs::write(&source, []).unwrap();
+        let receipt = super::super::copy_file(&source, &destination, &mut |_| true).unwrap();
+        assert_eq!(receipt.bytes, 0);
+        assert!(receipt.source.matches_path(&source).unwrap());
+        assert!(receipt.destination.matches_path(&destination).unwrap());
+        assert_eq!(std::fs::read(&destination).unwrap(), []);
+    }
+
+    #[test]
+    fn referenced_moves_preserve_collisions_replacements_and_native_destination_names() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let temp = Temp::new("reference-move");
+        let source = temp.0.join("source");
+        let collision = temp.0.join("collision");
+        let moved_source = temp.0.join("moved-source");
+        std::fs::write(&source, b"owned source").unwrap();
+        std::fs::write(&collision, b"existing target").unwrap();
+        let reference = FileReference::open(&source).unwrap();
+        assert_eq!(
+            reference
+                .move_at_no_replace(&source, &collision)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(std::fs::read(&collision).unwrap(), b"existing target");
+        std::fs::rename(&source, &moved_source).unwrap();
+        std::fs::write(&source, b"foreign source").unwrap();
+        let destination = temp.0.join(OsString::from_wide(&[
+            0xd800,
+            u16::from(b'x'),
+            u16::from(b'.'),
+        ]));
+        assert!(reference.move_at_no_replace(&source, &destination).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"foreign source");
+        reference
+            .move_at_no_replace(&moved_source, &destination)
+            .unwrap();
+        assert!(reference.matches_path(&destination).unwrap());
+        assert_eq!(
+            std::fs::read(lucis_rover_core::path::os_path(&destination)).unwrap(),
+            b"owned source"
+        );
+        assert!(!moved_source.exists());
+    }
+
+    #[test]
+    fn native_copy_receipt_keeps_source_bytes_stable_until_matching_removal() {
+        let temp = Temp::new("copy-source-lease");
+        let source = temp.0.join("source");
+        let destination = temp.0.join("destination");
+        std::fs::write(&source, b"stable copied bytes").unwrap();
+        let receipt = super::super::copy_file(&source, &destination, &mut |_| true).unwrap();
+        let error = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
+        let mut reader = receipt.source.read_snapshot().unwrap();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"stable copied bytes");
+        drop(reader);
+        receipt.source.remove_at(&source).unwrap();
+        assert!(receipt.source.is_removed().unwrap());
+        drop(receipt);
+        assert!(!source.exists());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"stable copied bytes");
+    }
+
+    #[test]
+    fn directory_references_move_only_the_expected_tree_and_never_delete_nonempty_data() {
+        let temp = Temp::new("directory-reference");
+        let source = temp.0.join("source");
+        let destination = temp.0.join("destination");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("owned"), b"owned child").unwrap();
+        let reference = FileReference::open(&source).unwrap();
+        reference.move_at_no_replace(&source, &destination).unwrap();
+        assert!(reference.matches_path(&destination).unwrap());
+        assert!(reference.remove_at(&destination).is_err());
+        assert_eq!(
+            std::fs::read(destination.join("owned")).unwrap(),
+            b"owned child"
+        );
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("foreign"), b"foreign child").unwrap();
+        assert!(
+            reference
+                .move_at_no_replace(&source, &temp.0.join("wrong-tree"))
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read(source.join("foreign")).unwrap(),
+            b"foreign child"
+        );
+        assert_eq!(
+            std::fs::read(destination.join("owned")).unwrap(),
+            b"owned child"
+        );
     }
 }

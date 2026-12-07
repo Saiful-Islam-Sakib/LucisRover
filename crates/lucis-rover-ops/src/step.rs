@@ -1,5 +1,13 @@
+use lucis_rover_platform::fs::FileIdentity;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// A persisted guard for a confirmed file effect, not an open filesystem lease.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnedFile {
+    pub path: PathBuf,
+    pub identity: FileIdentity,
+}
 
 /// Identifies one item in the Recycle Bin so exactly that item can be restored later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,12 +35,26 @@ pub enum Step {
         dst: PathBuf,
         size: u64,
     },
+    /// Move a previously confirmed file only while its source identity still matches.
+    MoveOwned {
+        src: OwnedFile,
+        dst: PathBuf,
+        size: u64,
+    },
+    /// A cross-volume copy already exists; verify both files and remove only the matching source.
+    FinishMove {
+        src: OwnedFile,
+        dst: OwnedFile,
+        size: u64,
+    },
     /// Copy a symbolic link or junction itself rather than its target.
     Link { src: PathBuf, dst: PathBuf },
     /// Remove a folder left empty after its contents were moved; non-empty folders stay.
     RemoveDirIfEmpty(PathBuf),
     /// Send items to the Recycle Bin.
     Trash(Vec<PathBuf>),
+    /// Recycle only the confirmed file objects, never later occupants of their pathnames.
+    TrashOwned(Vec<OwnedFile>),
     /// Put recycled items back where they came from.
     Restore(Vec<Ticket>),
     /// Delete permanently. Can't be undone.
@@ -72,7 +94,9 @@ impl Step {
     /// Bytes this step copies (used for progress and free-space checks).
     pub fn bytes(&self) -> u64 {
         match self {
-            Step::Copy { size, .. } | Step::Move { size, .. } => *size,
+            Step::Copy { size, .. } | Step::Move { size, .. } | Step::MoveOwned { size, .. } => {
+                *size
+            }
             _ => 0,
         }
     }
@@ -85,7 +109,9 @@ impl Step {
             }
             Step::MakeLink { link, .. } => Some(link),
             Step::Copy { src, .. } | Step::Move { src, .. } | Step::Link { src, .. } => Some(src),
+            Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => Some(&src.path),
             Step::Trash(paths) => paths.first().map(|p| p.as_path()),
+            Step::TrashOwned(files) => files.first().map(|f| f.path.as_path()),
             Step::Restore(tickets) => tickets.first().map(|t| t.original.as_path()),
         }
     }

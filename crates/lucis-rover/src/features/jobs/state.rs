@@ -184,8 +184,13 @@ impl Job {
     }
 
     pub(super) fn recycled(&self, report: &Report) -> Recycled {
+        let uncertain = report
+            .uncertain_trash
+            .iter()
+            .chain(&report.uncertain_copy)
+            .cloned();
         let What::Trash(requested) = &self.what else {
-            return Recycled::default().with_uncertain(report.uncertain_trash.iter().cloned());
+            return Recycled::default().with_uncertain(uncertain);
         };
         Recycled::new(
             report
@@ -199,7 +204,7 @@ impl Job {
                 .map(|ticket| ticket.original.clone()),
         )
         .with_requests(requested.iter().cloned())
-        .with_uncertain(report.uncertain_trash.iter().cloned())
+        .with_uncertain(uncertain)
     }
 
     /// What the job is doing, e.g. "Copying 3 items to Documents".
@@ -678,22 +683,25 @@ mod tests {
             Phase::Running,
         );
         assert_eq!(overwrite.recycled(&partial).paths().count(), 0);
-        let uncertain = Report {
-            uncertain_trash: vec![requested[1].clone()],
-            ..Report::default()
-        };
         let roots = [PathBuf::from(r"C:\scan")];
-        assert_eq!(
-            trash
-                .recycled(&uncertain)
-                .update_for(&roots, Some(7), Some(7)),
-            crate::services::scan_receipts::ScanUpdate::Rescan
-        );
-        assert_eq!(
-            overwrite
-                .recycled(&uncertain)
-                .update_for(&roots, Some(7), Some(7)),
-            crate::services::scan_receipts::ScanUpdate::Rescan
-        );
+        for uncertain in [
+            Report {
+                uncertain_trash: vec![requested[1].clone()],
+                ..Report::default()
+            },
+            Report {
+                uncertain_copy: vec![requested[1].clone()],
+                ..Report::default()
+            },
+        ] {
+            for job in [&trash, &overwrite] {
+                let recycled = job.recycled(&uncertain);
+                assert_eq!(recycled.paths().count(), 0);
+                assert_eq!(
+                    recycled.update_for(&roots, Some(7), Some(7)),
+                    crate::services::scan_receipts::ScanUpdate::Rescan
+                );
+            }
+        }
     }
 }

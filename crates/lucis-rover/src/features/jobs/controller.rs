@@ -419,8 +419,10 @@ impl App {
         // Tags follow moved and renamed items (and come back when a move is undone).
         if !self.tags.is_empty() {
             for step in report.undo.iter().rev() {
-                if let Step::Move { src, dst, .. } = step {
-                    self.tags.moved(dst, src);
+                match step {
+                    Step::Move { src, dst, .. } => self.tags.moved(dst, src),
+                    Step::MoveOwned { src, dst, .. } => self.tags.moved(dst, &src.path),
+                    _ => {}
                 }
             }
         }

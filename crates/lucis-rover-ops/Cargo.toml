@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 lucis-rover-core.workspace = true
+lucis-rover-platform.workspace = true
 rayon.workspace = true
 regex.workspace = true
 serde.workspace = true

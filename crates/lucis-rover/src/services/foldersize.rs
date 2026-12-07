@@ -173,7 +173,16 @@ fn touched_ancestors(steps: &[Step]) -> HashSet<PathBuf> {
                 add(src);
                 add(dst);
             }
+            Step::MoveOwned { src, dst, .. } => {
+                add(&src.path);
+                add(dst);
+            }
+            Step::FinishMove { src, dst, .. } => {
+                add(&src.path);
+                add(&dst.path);
+            }
             Step::Trash(paths) => paths.iter().for_each(|p| add(p)),
+            Step::TrashOwned(files) => files.iter().for_each(|file| add(&file.path)),
             Step::Restore(tickets) => tickets.iter().for_each(|t| add(&t.original)),
         }
     }

@@ -2,15 +2,19 @@ use crate::osfs;
 use crate::{
     names::{UniqueStyle, same_path, unique_path},
     plan::{self, Kind, display_name},
-    platform::{Platform, TrashError, copy_link, is_dir_link, remove_all},
-    step::{LinkKind, Step},
+    platform::{
+        CopyError, CopyReceipt, Platform, TrashError, TrashResult, copy_link, is_dir_link,
+        remove_all,
+    },
+    step::{LinkKind, OwnedFile, Step},
     verify,
 };
 use lucis_rover_core::error::{FsError, FsErrorKind};
 use lucis_rover_core::tasks::CancelToken;
+use lucis_rover_platform::fs::{FileIdentity, FileReference};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -192,6 +196,10 @@ pub struct Report {
     pub results: Vec<PathBuf>,
     /// Native recycle changes without confirmation that the entire request was recycled.
     pub uncertain_trash: Vec<PathBuf>,
+    /// Copy effects whose cleanup or destination identity could not be confirmed.
+    pub uncertain_copy: Vec<PathBuf>,
+    /// Copy-only inverses superseded when their matching source removal finally completed.
+    pub superseded_copies: Vec<OwnedFile>,
 }
 
 pub fn execute(
@@ -247,10 +255,18 @@ struct TrashState {
     confirmed: HashSet<PathBuf>,
     absent: HashSet<PathBuf>,
     uncertain: HashSet<PathBuf>,
+    uncertain_copy: HashSet<PathBuf>,
+    copy_replaced: HashSet<PathBuf>,
+    copy_created: HashSet<PathBuf>,
+    continuation: Option<Step>,
+    copy_inverse: Option<usize>,
 }
 
 impl TrashState {
     fn remaining(&self, step: &Step) -> Option<Step> {
+        if let Some(continuation) = &self.continuation {
+            return Some(continuation.clone());
+        }
         match step {
             Step::Trash(paths) => {
                 let paths: Vec<_> = paths
@@ -259,6 +275,16 @@ impl TrashState {
                     .cloned()
                     .collect();
                 (!paths.is_empty()).then_some(Step::Trash(paths))
+            }
+            Step::TrashOwned(files) => {
+                let files: Vec<_> = files
+                    .iter()
+                    .filter(|file| {
+                        !self.confirmed.contains(&file.path) && !self.absent.contains(&file.path)
+                    })
+                    .cloned()
+                    .collect();
+                (!files.is_empty()).then_some(Step::TrashOwned(files))
             }
             _ => Some(step.clone()),
         }
@@ -351,7 +377,8 @@ impl Executor<'_> {
                 self.report.cancelled = true;
                 return trash.remaining(step);
             }
-            let failure = match self.attempt(step, &mut trash) {
+            let active = trash.continuation.clone().unwrap_or_else(|| step.clone());
+            let failure = match self.attempt(&active, &mut trash) {
                 Ok(Outcome::Done) => {
                     self.report.done += 1;
                     return None;
@@ -419,7 +446,7 @@ impl Executor<'_> {
                 action: "verify the copy of",
                 path,
                 kind: FsErrorKind::Other,
-                reason: "the copy didn't match the original, so it was removed".to_owned(),
+                reason: "the copy didn't match the original".to_owned(),
                 detail: String::new(),
                 holders: Vec::new(),
             },
@@ -441,12 +468,19 @@ impl Executor<'_> {
                 let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
                 };
-                self.copy(src, &dst)?;
-                self.undo.push(Step::Trash(vec![dst.clone()]));
+                let receipt = self.copy(src, &dst, trash, self.verify)?;
+                self.undo.push(Step::TrashOwned(vec![OwnedFile {
+                    path: dst.clone(),
+                    identity: receipt.destination.identity(),
+                }]));
                 self.results.push(dst);
                 Ok(Outcome::Done)
             }
-            Step::Move { src, dst, size } => self.move_item(src, dst, *size, trash),
+            Step::Move { src, dst, size } => self.move_item(src, dst, *size, trash, None),
+            Step::MoveOwned { src, dst, size } => {
+                self.move_item(&src.path, dst, *size, trash, Some(src.identity))
+            }
+            Step::FinishMove { src, dst, size } => self.finish_move(src, dst, *size, trash),
             Step::Link { src, dst } => {
                 let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
@@ -463,7 +497,11 @@ impl Executor<'_> {
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Outcome::Unchanged),
                 Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                    Ok(Outcome::Skipped)
+                    Ok(if self.pending_removal_under(dir) {
+                        Outcome::Skipped
+                    } else {
+                        Outcome::Unchanged
+                    })
                 }
                 Err(error) => Err(fail("remove the empty folder", dir)(error)),
             },
@@ -535,6 +573,49 @@ impl Executor<'_> {
                 }
                 Ok(Outcome::Done)
             }
+            Step::TrashOwned(files) => {
+                let mut existing = Vec::new();
+                let mut seen = HashMap::new();
+                for file in files {
+                    if let Some(identity) = seen.insert(&file.path, file.identity) {
+                        if identity != file.identity {
+                            return Err(fail("recycle the confirmed file", &file.path)(
+                                io::Error::new(
+                                    io::ErrorKind::InvalidInput,
+                                    "the recycle guards disagree about the object at this path",
+                                ),
+                            ));
+                        }
+                        continue;
+                    }
+                    self.require_known_trash(&file.path, trash)?;
+                    if trash.confirmed.contains(&file.path) || trash.absent.contains(&file.path) {
+                        continue;
+                    }
+                    match osfs::symlink_metadata(&file.path) {
+                        Ok(_) => existing.push(file.clone()),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            trash.absent.insert(file.path.clone());
+                        }
+                        Err(error) => {
+                            return Err(fail("recycle the copied file", &file.path)(error));
+                        }
+                    }
+                }
+                if !existing.is_empty() {
+                    let paths: Vec<_> = existing.iter().map(|file| file.path.clone()).collect();
+                    let result = self
+                        .platform
+                        .trash_owned(&existing, &self.control.cancel_token());
+                    self.recycle_result(&paths, "recycle the copied file", trash, result)?;
+                } else if !files
+                    .iter()
+                    .any(|file| trash.confirmed.contains(&file.path))
+                {
+                    return Ok(Outcome::Unchanged);
+                }
+                Ok(Outcome::Done)
+            }
             Step::Restore(tickets) => {
                 for ticket in tickets {
                     let original = &ticket.original;
@@ -550,7 +631,13 @@ impl Executor<'_> {
                         .platform
                         .restore(ticket, &dst)
                         .map_err(fail("restore", original))?;
-                    self.undo.push(Step::Trash(vec![dst.clone()]));
+                    self.undo.push(match receipt.destination {
+                        Some(identity) => Step::TrashOwned(vec![OwnedFile {
+                            path: dst.clone(),
+                            identity,
+                        }]),
+                        None => Step::Trash(vec![dst.clone()]),
+                    });
                     self.results.push(dst);
                     if let Some(error) = receipt.cleanup_error {
                         let error = self.step_error(Failure::Io {
@@ -569,6 +656,19 @@ impl Executor<'_> {
                 Ok(Outcome::Done)
             }
         }
+    }
+
+    fn pending_removal_under(&self, dir: &Path) -> bool {
+        self.report.remaining.iter().any(|step| match step {
+            Step::Move { src, .. } => src.starts_with(dir),
+            Step::MoveOwned { src, .. } | Step::FinishMove { src, .. } => src.path.starts_with(dir),
+            Step::Trash(paths) => paths.iter().any(|path| path.starts_with(dir)),
+            Step::TrashOwned(files) => files.iter().any(|file| file.path.starts_with(dir)),
+            Step::RemoveDirIfEmpty(path) | Step::Delete(path) | Step::Unlink(path) => {
+                path.starts_with(dir)
+            }
+            _ => false,
+        })
     }
 
     fn mkdir(&mut self, dir: &Path) -> Result<Outcome, Failure> {
@@ -611,6 +711,12 @@ impl Executor<'_> {
             }
             Err(error) => return Err(fail("read", dst)(error)),
         };
+        if trash.copy_created.contains(dst) {
+            return Err(fail("retry copying", dst)(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "an earlier copy created this destination; its current occupant was not replaced on retry",
+            )));
+        }
         if trash.confirmed.contains(dst) {
             return Err(fail("replace", dst)(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -683,7 +789,16 @@ impl Executor<'_> {
     }
 
     fn require_known_trash(&self, path: &Path, trash: &TrashState) -> Result<(), Failure> {
-        if trash.uncertain.contains(path) {
+        if trash.copy_replaced.contains(path) {
+            Err(fail("retry copying", path)(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the destination was replaced after copying; it was not replaced again",
+            )))
+        } else if trash.uncertain_copy.contains(path) {
+            Err(fail("retry copying", path)(io::Error::other(
+                "an earlier copy left unconfirmed changes; inspect the destination before starting another operation",
+            )))
+        } else if trash.uncertain.contains(path) {
             Err(fail("retry recycling", path)(io::Error::other(
                 "an earlier recycle has unconfirmed changes; refresh and inspect the path before starting another operation",
             )))
@@ -698,16 +813,26 @@ impl Executor<'_> {
         action: &'static str,
         trash: &mut TrashState,
     ) -> Result<(), Failure> {
-        let (receipts, uncertain, mut failure) =
-            match self.platform.trash(paths, &self.control.cancel_token()) {
-                Ok(receipts) => (receipts, Vec::new(), None),
-                Err(TrashError {
-                    receipts,
-                    uncertain,
-                    path,
-                    error,
-                }) => (receipts, uncertain, Some((path, error))),
-            };
+        let result = self.platform.trash(paths, &self.control.cancel_token());
+        self.recycle_result(paths, action, trash, result)
+    }
+
+    fn recycle_result(
+        &mut self,
+        paths: &[PathBuf],
+        action: &'static str,
+        trash: &mut TrashState,
+        result: TrashResult,
+    ) -> Result<(), Failure> {
+        let (receipts, uncertain, mut failure) = match result {
+            Ok(receipts) => (receipts, Vec::new(), None),
+            Err(TrashError {
+                receipts,
+                uncertain,
+                path,
+                error,
+            }) => (receipts, uncertain, Some((path, error))),
+        };
         let mut tickets = Vec::new();
         let mut partial = HashSet::new();
         for receipt in receipts {
@@ -762,36 +887,117 @@ impl Executor<'_> {
         }
     }
 
-    fn copy(&mut self, src: &Path, dst: &Path) -> Result<(), Failure> {
+    fn discard_copy(&mut self, destination: &FileReference, dst: &Path, trash: &mut TrashState) {
+        if let Err(error) = destination.discard() {
+            let error = self.step_error(Failure::Io {
+                action: "clean up the owned copy",
+                path: dst.to_path_buf(),
+                error,
+            });
+            self.report.warnings.push(error);
+            let retained = destination.matches_path(dst).is_ok_and(|matches| matches);
+            if retained {
+                self.undo.push(Step::TrashOwned(vec![OwnedFile {
+                    path: dst.to_path_buf(),
+                    identity: destination.identity(),
+                }]));
+            }
+            self.uncertain_copy(dst, trash, !retained);
+        }
+    }
+
+    fn uncertain_copy(&mut self, dst: &Path, trash: &mut TrashState, irreversible: bool) {
+        self.undoable &= !irreversible;
+        if trash.uncertain_copy.insert(dst.to_path_buf()) {
+            self.report.uncertain_copy.push(dst.to_path_buf());
+            let error = self.step_error(Failure::Io {
+                action: "confirm copy cleanup",
+                path: dst.to_path_buf(),
+                error: io::Error::other(
+                    "copy cleanup wasn't confirmed; inspect the destination before retrying",
+                ),
+            });
+            self.report.warnings.push(error);
+        }
+    }
+
+    fn copy(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        trash: &mut TrashState,
+        verify: bool,
+    ) -> Result<CopyReceipt, Failure> {
         let platform = self.platform;
         let base = self.progress.bytes_done;
-        let copied = platform
-            .copy_file(src, dst, &mut |copied| {
-                self.progress.bytes_done = base + copied;
-                self.report_progress(false);
-                self.control.checkpoint()
-            })
-            .map_err(fail("copy", src))?;
-        self.report.bytes += copied;
-        if self.verify {
-            self.progress.verifying = true;
-            self.report_progress(true);
-            let control = self.control;
-            let same = verify::same_contents(src, dst, &mut || control.checkpoint());
-            self.progress.verifying = false;
-            match same {
-                Ok(true) => {}
-                Ok(false) => {
-                    let _ = osfs::remove_file(dst);
+        let receipt = match platform.copy_file_owned(src, dst, &mut |copied| {
+            self.progress.bytes_done = base + copied;
+            self.report_progress(false);
+            self.control.checkpoint()
+        }) {
+            Ok(receipt) => {
+                trash.copy_created.insert(dst.to_path_buf());
+                receipt
+            }
+            Err(CopyError {
+                error,
+                destination,
+                uncertain,
+            }) => {
+                if let Some(destination) = destination {
+                    trash.copy_created.insert(dst.to_path_buf());
+                    self.discard_copy(&destination, dst, trash);
+                }
+                if uncertain {
+                    self.uncertain_copy(dst, trash, true);
+                }
+                return Err(fail("copy", src)(error));
+            }
+        };
+        self.report.bytes += receipt.bytes;
+        let verification = (|| {
+            let input = if verify {
+                Some(
+                    receipt
+                        .source
+                        .read_snapshot()
+                        .map_err(fail("verify the copy of", src))?,
+                )
+            } else {
+                None
+            };
+            let mut output = receipt
+                .destination
+                .read_snapshot()
+                .map_err(fail("verify the destination of", src))?;
+            if !receipt
+                .destination
+                .matches_path(dst)
+                .map_err(fail("verify the destination of", src))?
+            {
+                trash.copy_replaced.insert(dst.to_path_buf());
+                return Err(fail("verify the destination of", src)(io::Error::other(
+                    "the copied destination was replaced; the replacement was not removed",
+                )));
+            }
+            if let Some(mut input) = input {
+                self.progress.verifying = true;
+                self.report_progress(true);
+                let control = self.control;
+                if !verify::same_open_files(&mut input, &mut output, &mut || control.checkpoint())
+                    .map_err(fail("verify the copy of", src))?
+                {
                     return Err(Failure::Verify(src.to_path_buf()));
                 }
-                Err(e) => {
-                    let _ = osfs::remove_file(dst);
-                    return Err(fail("verify the copy of", src)(e));
-                }
             }
+            Ok(())
+        })();
+        self.progress.verifying = false;
+        if let Err(error) = verification {
+            self.discard_copy(&receipt.destination, dst, trash);
+            return Err(error);
         }
-        Ok(())
+        Ok(receipt)
     }
 
     fn move_item(
@@ -800,10 +1006,23 @@ impl Executor<'_> {
         dst: &Path,
         size: u64,
         trash: &mut TrashState,
+        expected: Option<FileIdentity>,
     ) -> Result<Outcome, Failure> {
         if src == dst {
             return Ok(Outcome::Done);
         }
+        let reference = if let Some(expected) = expected {
+            let reference =
+                FileReference::open(src).map_err(fail("move the confirmed file", src))?;
+            if reference.identity() != expected {
+                return Err(fail("move the confirmed file", src)(io::Error::other(
+                    "the source path now identifies a different file; it was not moved",
+                )));
+            }
+            Some(reference)
+        } else {
+            None
+        };
         let src_meta = osfs::symlink_metadata(src).map_err(fail("move", src))?;
         let real_dir = src_meta.is_dir() && !is_dir_link(&src_meta);
         if real_dir && !same_path(src, dst) && osfs::symlink_metadata(dst).is_ok_and(|m| m.is_dir())
@@ -826,7 +1045,15 @@ impl Executor<'_> {
         }
         self.require_known_trash(dst, trash)?;
         let mut destination = dst.to_path_buf();
-        let result = self.platform.move_no_replace(src, &destination);
+        let owned = reference.as_ref().map(|reference| OwnedFile {
+            path: src.to_path_buf(),
+            identity: reference.identity(),
+        });
+        let move_file = |destination: &Path| match &owned {
+            Some(owned) => self.platform.move_owned_no_replace(owned, destination),
+            None => self.platform.move_no_replace(src, destination),
+        };
+        let result = move_file(&destination);
         let result = match result {
             Err(error)
                 if error.kind() == io::ErrorKind::AlreadyExists
@@ -836,7 +1063,10 @@ impl Executor<'_> {
                     return Ok(Outcome::Skipped);
                 };
                 destination = resolved;
-                self.platform.move_no_replace(src, &destination)
+                match &owned {
+                    Some(owned) => self.platform.move_owned_no_replace(owned, &destination),
+                    None => self.platform.move_no_replace(src, &destination),
+                }
             }
             result => result,
         };
@@ -852,19 +1082,107 @@ impl Executor<'_> {
                 }
                 if src_meta.file_type().is_symlink() {
                     copy_link(src, &dst).map_err(fail("move", src))?;
+                    remove_all(src).map_err(fail("remove the original of", src))?;
                 } else {
-                    self.copy(src, &dst)?;
+                    let receipt = self.copy(src, &dst, trash, false)?;
+                    if expected.is_some_and(|expected| receipt.source.identity() != expected) {
+                        self.discard_copy(&receipt.destination, &dst, trash);
+                        return Err(fail("move the confirmed file", src)(io::Error::other(
+                            "the source was replaced before copying; the replacement was not moved",
+                        )));
+                    }
+                    let source = OwnedFile {
+                        path: src.to_path_buf(),
+                        identity: receipt.source.identity(),
+                    };
+                    let destination = OwnedFile {
+                        path: dst.clone(),
+                        identity: receipt.destination.identity(),
+                    };
+                    trash.copy_inverse = Some(self.undo.len());
+                    self.undo.push(Step::TrashOwned(vec![destination.clone()]));
+                    trash.continuation = Some(Step::FinishMove {
+                        src: source.clone(),
+                        dst: destination.clone(),
+                        size,
+                    });
+                    self.results.push(dst);
+                    return self.finish_move(&source, &destination, size, trash);
                 }
-                remove_all(src).map_err(fail("remove the original of", src))?;
             }
             Err(e) => return Err(fail("move", src)(e)),
         }
-        self.undo.push(Step::Move {
-            src: dst.clone(),
-            dst: src.to_path_buf(),
-            size,
+        self.undo.push(match expected {
+            Some(identity) => Step::MoveOwned {
+                src: OwnedFile {
+                    path: dst.clone(),
+                    identity,
+                },
+                dst: src.to_path_buf(),
+                size,
+            },
+            None => Step::Move {
+                src: dst.clone(),
+                dst: src.to_path_buf(),
+                size,
+            },
         });
         self.results.push(dst);
+        Ok(Outcome::Done)
+    }
+
+    fn finish_move(
+        &mut self,
+        src: &OwnedFile,
+        dst: &OwnedFile,
+        size: u64,
+        trash: &mut TrashState,
+    ) -> Result<Outcome, Failure> {
+        let source = FileReference::open_source(&src.path)
+            .map_err(fail("remove the original of", &src.path))?;
+        let destination = FileReference::open_snapshot(&dst.path)
+            .map_err(fail("confirm the copied destination of", &src.path))?;
+        if source.identity() != src.identity || destination.identity() != dst.identity {
+            for file in [src, dst] {
+                if !self.report.uncertain_copy.contains(&file.path) {
+                    self.report.uncertain_copy.push(file.path.clone());
+                }
+            }
+            return Err(fail("finish moving", &src.path)(io::Error::other(
+                "the original or copied destination was replaced; neither replacement was removed",
+            )));
+        }
+        let mut input = source
+            .read_snapshot()
+            .map_err(fail("verify the original of", &src.path))?;
+        let mut output = destination
+            .read_snapshot()
+            .map_err(fail("verify the copy of", &src.path))?;
+        self.progress.verifying = true;
+        self.report_progress(true);
+        let control = self.control;
+        let matched =
+            verify::same_open_files(&mut input, &mut output, &mut || control.checkpoint());
+        self.progress.verifying = false;
+        if !matched.map_err(fail("verify the copy of", &src.path))? {
+            return Err(Failure::Verify(src.path.clone()));
+        }
+        drop(input);
+        drop(output);
+        source
+            .remove_at(&src.path)
+            .map_err(fail("remove the original of", &src.path))?;
+        if let Some(index) = trash.copy_inverse.take() {
+            self.undo.remove(index);
+        }
+        self.report.superseded_copies.push(dst.clone());
+        self.undo.push(Step::MoveOwned {
+            src: dst.clone(),
+            dst: src.path.clone(),
+            size,
+        });
+        self.results.push(dst.path.clone());
+        trash.continuation = None;
         Ok(Outcome::Done)
     }
 
@@ -892,6 +1210,11 @@ impl Executor<'_> {
                 dst: map(dst),
                 size,
             },
+            Step::MoveOwned { src, dst, size } => Step::MoveOwned {
+                src,
+                dst: map(dst),
+                size,
+            },
             Step::Link { src, dst } => Step::Link { src, dst: map(dst) },
             other => other,
         }
@@ -900,7 +1223,10 @@ impl Executor<'_> {
     fn in_skipped_dir(&self, step: &Step) -> bool {
         let dst = match step {
             Step::MkDir(d) => d,
-            Step::Copy { dst, .. } | Step::Move { dst, .. } | Step::Link { dst, .. } => dst,
+            Step::Copy { dst, .. }
+            | Step::Move { dst, .. }
+            | Step::MoveOwned { dst, .. }
+            | Step::Link { dst, .. } => dst,
             _ => return false,
         };
         self.skipped_dirs
@@ -931,8 +1257,6 @@ impl Executor<'_> {
     }
 }
 
-/// For undoing copies: recycle each folder this run created as a whole instead of file by file,
-/// and do all recycling before restoring replaced items.
 /// Both sides are files of the same size modified at the same time (within FAT's 2 s).
 fn same_file(c: &Conflict) -> bool {
     if c.src_is_dir || c.dst_is_dir || c.src_size != c.dst_size {
@@ -948,38 +1272,44 @@ fn same_file(c: &Conflict) -> bool {
 }
 
 fn compact_undo(undo: &mut Vec<Step>) {
-    if undo
-        .iter()
-        .any(|s| matches!(s, Step::Move { .. } | Step::MkDir(_)))
-    {
-        return;
-    }
-    let created: Vec<PathBuf> = undo
-        .iter()
-        .filter_map(|s| match s {
-            Step::RemoveDirIfEmpty(p) => Some(p.clone()),
-            _ => None,
-        })
-        .collect();
-    let tops: Vec<PathBuf> = created
-        .iter()
-        .filter(|p| !created.iter().any(|q| q != *p && p.starts_with(q)))
-        .cloned()
-        .collect();
-    let inside_top = |p: &Path| tops.iter().any(|t| p.starts_with(t));
-    let mut trash = tops.clone();
-    let mut rest = Vec::new();
+    let mut compacted = Vec::new();
+    let mut group_paths = HashSet::new();
     for step in undo.drain(..) {
         match step {
-            Step::Trash(paths) => trash.extend(paths.into_iter().filter(|p| !inside_top(p))),
-            Step::RemoveDirIfEmpty(p) if inside_top(&p) => {}
-            other => rest.push(other),
+            Step::TrashOwned(mut files) => {
+                let append = matches!(compacted.last(), Some(Step::TrashOwned(_)))
+                    && files.iter().all(|file| !group_paths.contains(&file.path));
+                if append {
+                    group_paths.extend(files.iter().map(|file| file.path.clone()));
+                    if let Some(Step::TrashOwned(previous)) = compacted.last_mut() {
+                        previous.append(&mut files);
+                    }
+                } else {
+                    group_paths = files.iter().map(|file| file.path.clone()).collect();
+                    compacted.push(Step::TrashOwned(files));
+                }
+            }
+            Step::Trash(mut paths) => {
+                let append = matches!(compacted.last(), Some(Step::Trash(_)))
+                    && paths.iter().all(|path| !group_paths.contains(path));
+                if append {
+                    group_paths.extend(paths.iter().cloned());
+                    if let Some(Step::Trash(previous)) = compacted.last_mut() {
+                        previous.append(&mut paths);
+                    }
+                } else {
+                    group_paths = paths.iter().cloned().collect();
+                    compacted.push(Step::Trash(paths));
+                }
+            }
+            other => {
+                // Restores and folder cleanup are ordering barriers, not whole-folder recycle requests.
+                group_paths.clear();
+                compacted.push(other);
+            }
         }
     }
-    if !trash.is_empty() {
-        undo.push(Step::Trash(trash));
-    }
-    undo.extend(rest);
+    *undo = compacted;
 }
 
 fn top_level(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -1013,6 +1343,31 @@ mod tests {
     struct BinPlatform {
         bin: PathBuf,
         n: RefCell<u32>,
+    }
+
+    #[derive(Default)]
+    struct CrossDevice {
+        copies: RefCell<u32>,
+    }
+
+    impl Platform for CrossDevice {
+        fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(17))
+        }
+
+        fn move_owned_no_replace(&self, _: &OwnedFile, _: &Path) -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(17))
+        }
+
+        fn copy_file_owned(
+            &self,
+            src: &Path,
+            dst: &Path,
+            progress: &mut dyn FnMut(u64) -> bool,
+        ) -> crate::platform::CopyResult {
+            *self.copies.borrow_mut() += 1;
+            crate::platform::copy_file_chunked_owned(src, dst, progress)
+        }
     }
 
     impl Platform for BinPlatform {
@@ -1054,9 +1409,47 @@ mod tests {
             }
             Ok(receipts)
         }
+        fn trash_owned(&self, files: &[OwnedFile], cancel: &CancelToken) -> TrashResult {
+            let mut receipts = Vec::new();
+            for file in files {
+                let result = (|| {
+                    if cancel.is_cancelled() {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    let reference = FileReference::open(&file.path)?;
+                    if reference.identity() != file.identity {
+                        return Err(io::Error::other("the copied file was replaced"));
+                    }
+                    *self.n.borrow_mut() += 1;
+                    let handle = self.bin.join(self.n.borrow().to_string());
+                    reference.move_at_no_replace(&file.path, &handle)?;
+                    Ok(Ticket {
+                        original: file.path.clone(),
+                        handle,
+                    })
+                })();
+                match result {
+                    Ok(ticket) => receipts.push(TrashReceipt {
+                        requested: file.path.clone(),
+                        ticket,
+                        complete: true,
+                    }),
+                    Err(error) => {
+                        let mut error = TrashError::new(file.path.clone(), error);
+                        error.receipts = receipts;
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(receipts)
+        }
         fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
-            fs::rename(&ticket.handle, dst)?;
-            Ok(RestoreReceipt::default())
+            let reference = FileReference::open(&ticket.handle)?;
+            reference.move_at_no_replace(&ticket.handle, dst)?;
+            Ok(RestoreReceipt {
+                destination: Some(reference.identity()),
+                cleanup_error: None,
+            })
         }
     }
 
@@ -1082,6 +1475,28 @@ mod tests {
                 expanded: None,
             }
         }
+
+        fn fail_first(
+            &self,
+            paths: &[PathBuf],
+            cancel: &CancelToken,
+            mut receipts: Vec<TrashReceipt>,
+        ) -> TrashResult {
+            if let Some(expanded) = &self.expanded {
+                receipts[0].ticket.original = expanded.clone();
+            }
+            let error = match self.fault {
+                Fault::Fail => io::Error::other("a later native operation failed"),
+                Fault::Cancel => {
+                    cancel.cancel();
+                    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+                }
+                Fault::MissingReceipt => return Ok(Vec::new()),
+            };
+            let mut failure = TrashError::new(paths.last().unwrap().clone(), error);
+            failure.receipts = receipts;
+            Err(failure)
+        }
     }
 
     impl Platform for FaultBin<'_> {
@@ -1098,21 +1513,16 @@ mod tests {
             if self.calls.borrow().len() > 1 {
                 return self.bin.trash(paths, cancel);
             }
-            let mut receipts = self.bin.trash(&paths[..1], cancel)?;
-            if let Some(expanded) = &self.expanded {
-                receipts[0].ticket.original = expanded.clone();
+            self.fail_first(paths, cancel, self.bin.trash(&paths[..1], cancel)?)
+        }
+
+        fn trash_owned(&self, files: &[OwnedFile], cancel: &CancelToken) -> TrashResult {
+            let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+            self.calls.borrow_mut().push(paths.clone());
+            if self.calls.borrow().len() > 1 {
+                return self.bin.trash_owned(files, cancel);
             }
-            let error = match self.fault {
-                Fault::Fail => io::Error::other("a later native operation failed"),
-                Fault::Cancel => {
-                    cancel.cancel();
-                    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
-                }
-                Fault::MissingReceipt => return Ok(Vec::new()),
-            };
-            let mut failure = TrashError::new(paths.last().unwrap().clone(), error);
-            failure.receipts = receipts;
-            Err(failure)
+            self.fail_first(&paths, cancel, self.bin.trash_owned(&files[..1], cancel)?)
         }
     }
 
@@ -1192,6 +1602,668 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_verification_never_removes_a_foreign_destination_replacement() {
+        struct ReplaceDuringVerify {
+            destination: PathBuf,
+            moved_copy: PathBuf,
+            moved: bool,
+        }
+        impl Observer for ReplaceDuringVerify {
+            fn progress(&mut self, progress: &Progress) {
+                if !progress.verifying {
+                    return;
+                }
+                match osfs::rename(&self.destination, &self.moved_copy) {
+                    Ok(()) => {
+                        self.moved = true;
+                        osfs::write(&self.destination, b"foreign replacement").unwrap();
+                    }
+                    Err(error) => assert_eq!(error.raw_os_error(), Some(32)),
+                }
+            }
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::Overwrite, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                ErrorChoice::Skip
+            }
+        }
+        let (temp, bin) = setup("exec-copy-verify-replacement");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let mut observer = ReplaceDuringVerify {
+            destination: destination.clone(),
+            moved_copy: temp.path().join("moved-copy"),
+            moved: false,
+        };
+        let report = execute(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &bin,
+            Options {
+                policy: Policy::Ask,
+                verify: true,
+            },
+            &Control::default(),
+            &mut observer,
+        );
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        if observer.moved {
+            assert_eq!(osfs::read(&destination).unwrap(), b"foreign replacement");
+            assert_eq!(osfs::read(&observer.moved_copy).unwrap(), b"new a");
+            assert!(
+                !report
+                    .undo
+                    .iter()
+                    .any(|step| matches!(step, Step::Trash(paths) if paths.contains(&destination)))
+            );
+        } else {
+            assert_eq!(osfs::read(&destination).unwrap(), b"new a");
+            assert_eq!(report.done, 1);
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_receipt_handoff_never_adopts_or_retries_over_a_foreign_replacement() {
+        struct ReplacingCopy {
+            moved_copy: PathBuf,
+            calls: RefCell<u32>,
+        }
+        impl Platform for ReplacingCopy {
+            fn copy_file(
+                &self,
+                src: &Path,
+                dst: &Path,
+                progress: &mut dyn FnMut(u64) -> bool,
+            ) -> io::Result<u64> {
+                lucis_rover_platform::fs::copy::copied_bytes(
+                    self.copy_file_owned(src, dst, progress),
+                )
+            }
+            fn copy_file_owned(
+                &self,
+                src: &Path,
+                dst: &Path,
+                progress: &mut dyn FnMut(u64) -> bool,
+            ) -> crate::platform::CopyResult {
+                *self.calls.borrow_mut() += 1;
+                let receipt = crate::platform::copy_file_chunked_owned(src, dst, progress)?;
+                osfs::rename(dst, &self.moved_copy).unwrap();
+                osfs::write(dst, b"foreign replacement").unwrap();
+                Ok(receipt)
+            }
+        }
+        struct RetryOne(u32);
+        impl Observer for RetryOne {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::Overwrite, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                self.0 += 1;
+                if self.0 == 1 {
+                    ErrorChoice::Retry
+                } else {
+                    ErrorChoice::Skip
+                }
+            }
+        }
+        let (temp, _) = setup("exec-copy-handoff-replacement");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let platform = ReplacingCopy {
+            moved_copy: temp.path().join("moved-copy"),
+            calls: RefCell::new(0),
+        };
+        let report = execute(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &platform,
+            Options {
+                policy: Policy::Overwrite,
+                verify: true,
+            },
+            &Control::default(),
+            &mut RetryOne(0),
+        );
+        assert_eq!(*platform.calls.borrow(), 1);
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert_eq!(osfs::read(&destination).unwrap(), b"foreign replacement");
+        assert!(!osfs::exists(&platform.moved_copy));
+        assert_eq!(report.done, 0);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.undo.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cross_volume_source_removal_failure_keeps_the_confirmed_copy_inverse() {
+        let (temp, bin) = setup("exec-cross-copy-remove-failure");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let _held_source = osfs::open_snapshot(&source).unwrap();
+        let report = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &CrossDevice::default(),
+            &mut Answers::default(),
+        );
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert_eq!(osfs::read(&destination).unwrap(), b"new a");
+        assert_eq!(report.done, 0);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.undoable);
+        let mut journal = Journal::default();
+        journal
+            .record("Partially copied move".into(), &report)
+            .unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert!(!osfs::exists(&destination));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_undo_after_restart_never_recycles_a_foreign_replacement() {
+        let (temp, bin) = setup("exec-copy-undo-replacement");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let report = run(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty());
+        let mut journal = Journal::default();
+        journal.record("Copied file".into(), &report).unwrap();
+        let journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let retained = temp.path().join("retained-copy");
+        osfs::rename(&destination, &retained).unwrap();
+        osfs::write(&destination, b"foreign replacement").unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert_eq!(undo.done, 0);
+        assert_eq!(undo.errors.len(), 1);
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert_eq!(osfs::read(&retained).unwrap(), b"new a");
+        assert_eq!(osfs::read(&destination).unwrap(), b"foreign replacement");
+        assert_eq!(osfs::read_dir(&bin.bin).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copied_folder_undo_and_redo_keep_later_foreign_children() {
+        let (temp, bin) = setup("exec-copy-folder-foreign-child");
+        let root = temp.path().join(r"dst\src");
+        let planned = plan(
+            Kind::Copy,
+            &[temp.path().join("src")],
+            &temp.path().join("dst"),
+            &bin,
+            &Control::default(),
+        );
+        assert!(planned.problems.is_empty(), "{:?}", planned.problems);
+        let report = run(planned.steps, &bin, &mut Answers::default());
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        osfs::create_dir(&root.join("foreign")).unwrap();
+        let foreign = root.join(r"foreign\kept.txt");
+        osfs::write(&foreign, b"later child").unwrap();
+        let mut journal = Journal::default();
+        let id = journal.record("Copied folder".into(), &report).unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert!(undo.remaining.is_empty(), "{:?}", undo.remaining);
+        journal.finish_undo(id, &undo);
+        assert_eq!(osfs::read(&foreign).unwrap(), b"later child");
+        assert!(!osfs::exists(&root.join("a.txt")));
+        assert!(!osfs::exists(&root.join(r"sub\b.txt")));
+        let redo = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        assert_eq!(osfs::read(&root.join("a.txt")).unwrap(), b"new a");
+        assert_eq!(osfs::read(&root.join(r"sub\b.txt")).unwrap(), b"b");
+        assert_eq!(osfs::read(&foreign).unwrap(), b"later child");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_cross_volume_moves_retry_only_source_removal_and_reject_changed_data() {
+        struct Retry {
+            held: Option<fs::File>,
+            source: PathBuf,
+            destination: PathBuf,
+            retained: PathBuf,
+            change: u8,
+            errors: u32,
+        }
+        impl Observer for Retry {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::Overwrite, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                self.errors += 1;
+                if self.errors != 1 {
+                    return ErrorChoice::Skip;
+                }
+                drop(self.held.take());
+                match self.change {
+                    0 => {}
+                    1 => {
+                        osfs::write(&self.source, b"new b").unwrap();
+                        fs::OpenOptions::new()
+                            .write(true)
+                            .open(osfs::os_path(&self.source))
+                            .unwrap()
+                            .set_modified(
+                                osfs::metadata(&self.destination)
+                                    .unwrap()
+                                    .modified()
+                                    .unwrap(),
+                            )
+                            .unwrap();
+                    }
+                    2 => {
+                        osfs::rename(&self.destination, &self.retained).unwrap();
+                        osfs::write(&self.destination, b"foreign destination").unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+                ErrorChoice::Retry
+            }
+        }
+        for change in 0..3 {
+            let (temp, _) = setup(&format!("exec-cross-retry-{change}"));
+            let source = temp.path().join("src/a.txt");
+            let destination = temp.path().join("dst/a.txt");
+            let mut observer = Retry {
+                held: Some(osfs::open_snapshot(&source).unwrap()),
+                source: source.clone(),
+                destination: destination.clone(),
+                retained: temp.path().join("retained-copy"),
+                change,
+                errors: 0,
+            };
+            let platform = CrossDevice::default();
+            let report = execute(
+                vec![Step::Move {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size: 5,
+                }],
+                &platform,
+                Options {
+                    policy: Policy::Overwrite,
+                    verify: false,
+                },
+                &Control::default(),
+                &mut observer,
+            );
+            assert_eq!(
+                *platform.copies.borrow(),
+                1,
+                "retry must not copy over the destination"
+            );
+            if change == 0 {
+                assert_eq!(report.done, 1);
+                assert!(report.errors.is_empty(), "{:?}", report.errors);
+                assert!(report.remaining.is_empty());
+                assert!(matches!(report.undo.as_slice(), [Step::MoveOwned { .. }]));
+                assert!(!osfs::exists(&source));
+                assert_eq!(osfs::read(&destination).unwrap(), b"new a");
+            } else {
+                assert_eq!(report.done, 0);
+                assert_eq!(report.errors.len(), 1);
+                assert!(matches!(
+                    report.remaining.as_slice(),
+                    [Step::FinishMove { .. }]
+                ));
+                assert!(matches!(report.undo.as_slice(), [Step::TrashOwned(_)]));
+                if change == 1 {
+                    assert_eq!(osfs::read(&source).unwrap(), b"new b");
+                    assert_eq!(osfs::read(&destination).unwrap(), b"new a");
+                } else {
+                    assert_eq!(osfs::read(&source).unwrap(), b"new a");
+                    assert_eq!(osfs::read(&destination).unwrap(), b"foreign destination");
+                    assert_eq!(osfs::read(&observer.retained).unwrap(), b"new a");
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn partial_cross_volume_redo_survives_restart_and_replaces_its_copy_only_inverse() {
+        let (temp, bin) = setup("exec-cross-redo-continuation");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let moved = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal.record("Moved file".into(), &moved).unwrap();
+        let undone = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(undone.errors.is_empty());
+        journal.finish_undo(id, &undone);
+        let held = osfs::open_snapshot(&source).unwrap();
+        let platform = CrossDevice::default();
+        let partial = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert_eq!(partial.errors.len(), 1);
+        assert!(matches!(
+            partial.remaining.as_slice(),
+            [Step::FinishMove { .. }]
+        ));
+        journal.finish_redo(id, &partial);
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        drop(held);
+        let complete = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+        assert_eq!(*platform.copies.borrow(), 1);
+        assert!(journal.finish_redo(id, &complete));
+        assert!(matches!(
+            journal.next_undo().unwrap().undo.as_slice(),
+            [Step::MoveOwned { .. }]
+        ));
+        let undone = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert!(!osfs::exists(&destination));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelled_copy_cleanup_failure_keeps_a_guarded_partial_file_inverse() {
+        #[derive(Default)]
+        struct LockedFailure {
+            held: RefCell<Option<fs::File>>,
+        }
+        impl Platform for LockedFailure {
+            fn copy_file_owned(
+                &self,
+                src: &Path,
+                dst: &Path,
+                _: &mut dyn FnMut(u64) -> bool,
+            ) -> crate::platform::CopyResult {
+                let result = crate::platform::copy_file_chunked_owned(src, dst, &mut |_| false);
+                *self.held.borrow_mut() = Some(osfs::open_snapshot(dst).unwrap());
+                result
+            }
+        }
+        let (temp, bin) = setup("exec-copy-cleanup-lock");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        let contents = vec![7; (2 << 20) + 1];
+        osfs::write(&source, &contents).unwrap();
+        let platform = LockedFailure::default();
+        let report = run(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: contents.len() as u64,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(report.cancelled && report.undoable);
+        assert!(!report.irreversible);
+        assert!(matches!(report.undo.as_slice(), [Step::TrashOwned(_)]));
+        assert!(!report.warnings.is_empty());
+        assert_eq!(report.uncertain_copy, vec![destination.clone()]);
+        assert_eq!(osfs::metadata(&destination).unwrap().len(), 1 << 20);
+        assert_eq!(osfs::read(&source).unwrap(), contents);
+        drop(platform.held.borrow_mut().take());
+        let undo = run(report.undo, &bin, &mut Answers::default());
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert!(!osfs::exists(&destination));
+        assert_eq!(osfs::read(&source).unwrap(), contents);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_redo_keeps_the_producer_identity_when_restored_data_is_replaced() {
+        struct ReplacingRestore<'a> {
+            bin: &'a BinPlatform,
+            retained: PathBuf,
+        }
+        impl Platform for ReplacingRestore<'_> {
+            fn restore(&self, ticket: &Ticket, dst: &Path) -> io::Result<RestoreReceipt> {
+                let receipt = self.bin.restore(ticket, dst)?;
+                osfs::rename(dst, &self.retained)?;
+                osfs::write(dst, b"foreign after restore")?;
+                Ok(receipt)
+            }
+        }
+        let (temp, bin) = setup("exec-copy-redo-owner");
+        let source = temp.path().join(r"src\a.txt");
+        let destination = temp.path().join(r"dst\a.txt");
+        let copied = run(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &bin,
+            &mut Answers::default(),
+        );
+        let mut journal = Journal::default();
+        let id = journal.record("Copied file".into(), &copied).unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        journal.finish_undo(id, &undo);
+        let platform = ReplacingRestore {
+            bin: &bin,
+            retained: temp.path().join("retained"),
+        };
+        let redo = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        journal.finish_redo(id, &redo);
+        let journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert_eq!(undo.errors.len(), 1);
+        assert_eq!(osfs::read(&destination).unwrap(), b"foreign after restore");
+        assert_eq!(osfs::read(&platform.retained).unwrap(), b"new a");
+        assert_eq!(osfs::read(&source).unwrap(), b"new a");
+        assert_eq!(osfs::read_dir(&bin.bin).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_undo_compaction_preserves_overlapping_destination_restore_order() {
+        let (temp, bin) = setup("exec-copy-overlap-history");
+        let first = temp.path().join(r"src\a.txt");
+        let second = temp.path().join("second-source");
+        let destination = temp.path().join(r"dst\a.txt");
+        osfs::write(&second, b"second file").unwrap();
+        let copied = run(
+            vec![
+                Step::Copy {
+                    src: first.clone(),
+                    dst: destination.clone(),
+                    size: 5,
+                },
+                Step::Copy {
+                    src: second.clone(),
+                    dst: destination.clone(),
+                    size: 11,
+                },
+            ],
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(copied.errors.is_empty(), "{:?}", copied.errors);
+        assert_eq!(osfs::read(&destination).unwrap(), b"second file");
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Copied overlapping files".into(), &copied)
+            .unwrap();
+        let undo = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert!(!osfs::exists(&destination));
+        assert_eq!(osfs::read(&first).unwrap(), b"new a");
+        assert_eq!(osfs::read(&second).unwrap(), b"second file");
+        journal.finish_undo(id, &undo);
+        let redo = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &bin,
+            &mut Answers::default(),
+        );
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        assert_eq!(osfs::read(&destination).unwrap(), b"second file");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn partial_folder_move_keeps_its_pending_source_cleanup_and_later_foreign_files() {
+        for foreign in [false, true] {
+            let (temp, _) = setup(&format!("exec-cross-folder-cleanup-{foreign}"));
+            let source = temp.path().join("src");
+            let destination = temp.path().join(r"dst\moved");
+            let held = osfs::open_snapshot(&source.join("a.txt")).unwrap();
+            let platform = CrossDevice::default();
+            let partial = run(
+                vec![Step::Move {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size: 6,
+                }],
+                &platform,
+                &mut Answers::default(),
+            );
+            assert_eq!(partial.errors.len(), 1);
+            assert!(
+                partial
+                    .remaining
+                    .iter()
+                    .any(|step| matches!(step, Step::FinishMove { .. }))
+            );
+            assert!(
+                partial
+                    .remaining
+                    .contains(&Step::RemoveDirIfEmpty(source.clone()))
+            );
+            drop(held);
+            if foreign {
+                osfs::write(&source.join("foreign.txt"), b"later source file").unwrap();
+            }
+            let remaining: Vec<Step> =
+                serde_json::from_slice(&serde_json::to_vec(&partial.remaining).unwrap()).unwrap();
+            let complete = run(remaining, &platform, &mut Answers::default());
+            assert!(complete.errors.is_empty(), "{:?}", complete.errors);
+            assert!(complete.remaining.is_empty(), "{:?}", complete.remaining);
+            assert_eq!(*platform.copies.borrow(), 2);
+            assert_eq!(osfs::read(&destination.join("a.txt")).unwrap(), b"new a");
+            assert_eq!(osfs::read(&destination.join(r"sub\b.txt")).unwrap(), b"b");
+            if foreign {
+                assert_eq!(
+                    osfs::read(&source.join("foreign.txt")).unwrap(),
+                    b"later source file"
+                );
+                assert!(!osfs::exists(&source.join("a.txt")));
+            } else {
+                assert!(!osfs::exists(&source));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn disagreeing_owned_recycle_guards_fail_before_any_mutation() {
+        let (temp, bin) = setup("exec-conflicting-recycle-identities");
+        let first = temp.path().join(r"src\a.txt");
+        let other = temp.path().join(r"src\sub\b.txt");
+        let report = run(
+            vec![Step::TrashOwned(vec![
+                OwnedFile {
+                    path: first.clone(),
+                    identity: FileReference::open(&first).unwrap().identity(),
+                },
+                OwnedFile {
+                    path: first.clone(),
+                    identity: FileReference::open(&other).unwrap().identity(),
+                },
+            ])],
+            &bin,
+            &mut Answers::default(),
+        );
+        assert_eq!(report.done, 0);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(osfs::read(&first).unwrap(), b"new a");
+        assert_eq!(osfs::read(&other).unwrap(), b"b");
+        assert_eq!(osfs::read_dir(&bin.bin).unwrap().count(), 0);
     }
 
     #[test]
@@ -1367,11 +2439,11 @@ mod tests {
         );
         let mut journal: Journal =
             serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
-        let [Step::Trash(paths)] = journal.next_redo().unwrap().redo.as_slice() else {
+        let [Step::TrashOwned(files)] = journal.next_redo().unwrap().redo.as_slice() else {
             panic!("remaining redo paths were lost");
         };
-        assert_eq!(paths.len(), 1, "already-recycled paths were queued again");
-        assert!(paths[0].exists());
+        assert_eq!(files.len(), 1, "already-recycled paths were queued again");
+        assert!(files[0].path.exists());
         let complete = run(
             journal.next_redo().unwrap().redo.clone(),
             &bin,

@@ -24,8 +24,20 @@ impl FileReference {
         reference(file.try_clone()?)
     }
 
+    pub fn from_file_guarded_read(file: &File) -> io::Result<Self> {
+        Self::from_file(file)
+    }
+
     pub fn open(path: &Path) -> io::Result<Self> {
         reference(File::open(path)?)
+    }
+
+    pub fn open_source(path: &Path) -> io::Result<Self> {
+        Self::open(path)
+    }
+
+    pub fn open_snapshot(path: &Path) -> io::Result<Self> {
+        Self::open(path)
     }
 
     pub fn read_snapshot(&self) -> io::Result<File> {
@@ -53,6 +65,13 @@ impl FileReference {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "atomic identity-checked removal isn't supported by this adapter",
+        ))
+    }
+
+    pub fn move_at_no_replace(&self, _source: &Path, _destination: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic identity-checked moves aren't supported by this adapter",
         ))
     }
 }

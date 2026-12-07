@@ -97,6 +97,18 @@ pub fn create_new(p: &Path) -> io::Result<File> {
         .open(os_path(p))
 }
 
+/// Creates only a new file, excluding other writers/deletion during the copy on Windows.
+pub fn create_new_guarded(p: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1);
+    }
+    options.open(os_path(p))
+}
+
 pub fn read(p: &Path) -> io::Result<Vec<u8>> {
     fs::read(os_path(p))
 }

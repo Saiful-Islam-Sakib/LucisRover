@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{fs::File, fs::Metadata, io};
 
+pub mod copy;
+#[cfg(windows)]
+mod copy_windows;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -29,5 +32,7 @@ impl FileReference {
     }
 }
 
+#[cfg(windows)]
+pub use copy_windows::copy_file;
 #[cfg(windows)]
 pub use windows::move_no_replace;

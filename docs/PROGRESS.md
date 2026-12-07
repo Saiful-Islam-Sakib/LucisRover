@@ -14,8 +14,9 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
 duplicate/comparison/disk-usage scans and file-comparison loading/saves are complete; other
 workers and architectural seams remain. Native recycle/Restore effects, protected moves and
-partial operation history are complete. Native copy paths/callbacks are now protected;
-copy ownership, verification and partial-effect handling remain in progress.
+partial operation history are complete. Regular-file copies now have producer-owned
+verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
+Link mutation effects and remaining operation/worker lifecycle work are still pending.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -544,10 +545,47 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Three new owned reference regressions, both moved string regressions and forty dependent
   native/job cases pass (three opt-in cases ignored), with formatting, strict all-target Clippy,
   app build and whitespace checks (shells 2405/2407). No existing dependency versions changed.
-  The three Core copy-ownership cases in shell 2400 remain red in the working tree for the
-  next dependent item: foreign replacement cleanup and dropped cross-volume copy inverses
-  are reproduced, not yet fixed. The full workspace/final gate has not run.
+  At this foundation commit, three Core ownership cases were red (shell 2400); the following
+  dependent copy item resolves them. The full workspace/final gate has not run.
   Remaining unsafe adapters, worker ownership, providers and other Phase 3-5 seams are pending.
+
+- Regular-file copy ownership and history are complete. Both native and portable producers
+  return actual source/destination references and typed partial errors. Verification reads
+  those objects; failed/cancelled cleanup removes only the owned object. Source read leases
+  protect copied bytes while permitting matching source removal. Known retained partial
+  output keeps a guarded inverse and warning; unconfirmed effects block replay.
+  Producer handoff/retry guards cannot adopt or overwrite a foreign replacement.
+  Native callback handling now belongs to the platform crate rather than the app.
+- `TrashOwned`, `MoveOwned` and `FinishMove` persist expected object identities. A failed
+  cross-volume source removal retains the confirmed destination inverse and retries only
+  guarded source removal after content verification, even with ordinary copy verification
+  disabled. Partial Journal completion replaces the temporary copy-only inverse after the
+  source is removed. Restart, same-size/same-time edits and foreign replacements are covered.
+  Native Restore returns its actual destination identity, preserving copy protection through
+  subsequent Undo/Redo rather than reopening and adopting a mutable destination pathname.
+- Native matching moves use a checked, counted full destination name and a null root handle.
+  The relative-root form returned ERROR_INVALID_PARAMETER in the owned experiment (2412);
+  it was rejected, not silently retried in production. Actual native-name/collision tests pass.
+  Guarded recycling reuses direct Bin record reservation and moves the matching source by
+  handle. Direct data collisions created after reservation never overwrite existing data;
+  unused metadata cleanup is also object-bound.
+- Undo compaction combines only adjacent independent recycle requests. It no longer turns
+  newly created folders into whole-tree Trash requests, preserving later foreign children
+  and overlapping copy/Restore ordering. Empty source cleanup remains pending after a failed
+  child move, but unrelated nonempty folders stay without permanently blocking history.
+  Job/scan accounting treats uncertain copy effects as rescan-only, not confirmed deletion;
+  folder-size invalidation and tags understand guarded move history.
+- Final item gate: **122 passed / three ignored** (85 Ops, nine platform, 28 app/native/job),
+  formatting, strict selected-package all-target Clippy, app build and whitespace checks
+  pass (2423). The original red evidence remains 2400; 2419/2420 were interim green gates.
+  Compile/API experiments and outdated test adapters were corrected before the final gate;
+  they are not claimed as prior-behavior red evidence. Fixtures use owned files/fake bins;
+  no real Bin, unrelated process, spare disk or elevated operation was exercised.
+  This is not a new workspace/final regression total: the last full phase-boundary gate
+  remains Phase 2's 252 runnable/five ignored. Native link creation/partial effects, legacy
+  unguarded history migration, lossless native-path persistence, remaining workers and the
+  other Phase 3-5 seams remain pending. Unix mutation guarantees are not claimed; guarded
+  adapters without support fail explicitly. Direct guarded recycling needs an initialized Bin.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
