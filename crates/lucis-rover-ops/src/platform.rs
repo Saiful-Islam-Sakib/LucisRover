@@ -56,7 +56,7 @@ pub struct RestoreReceipt {
     pub cleanup_error: Option<io::Error>,
 }
 
-/// OS services the planner and executor need. The default methods are portable fallbacks;
+/// OS services the planner and executor need. Defaults are portable fallbacks or explicit errors;
 /// the app supplies a Windows implementation (CopyFileEx, Recycle Bin, Restart Manager).
 pub trait Platform {
     /// Identifies the volume holding `path`. Equal ids mean a rename can move between them.
@@ -80,6 +80,15 @@ pub trait Platform {
         progress: &mut dyn FnMut(u64) -> bool,
     ) -> io::Result<u64> {
         copy_file_chunked(src, dst, progress)
+    }
+
+    /// Atomically moves without replacing another item. Cross-volume failure leaves the source
+    /// intact; the executor handles copy/delete separately. Same-item case-only renames may succeed.
+    fn move_no_replace(&self, _src: &Path, _dst: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic no-replace moves aren't supported by this platform",
+        ))
     }
 
     /// Whether items at `path` can go to a Recycle Bin (false on drives without one).

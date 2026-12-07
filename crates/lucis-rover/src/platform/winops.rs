@@ -128,6 +128,10 @@ fn plain_path(s: OsString) -> PathBuf {
 pub struct WinPlatform;
 
 impl Platform for WinPlatform {
+    fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        move_no_replace(src, dst)
+    }
+
     fn volume_id(&self, path: &Path) -> Option<String> {
         let root = volume_root(path)?;
         let r = wide_path(&root);
@@ -850,30 +854,30 @@ pub fn clear_clipboard() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lucis_rover_ops::{
+        exec::{self, Conflict, ErrorChoice, Observer, Options, Progress, Resolution, StepError},
+        platform::{TrashError, TrashReceipt},
+        step::Step,
+    };
+
+    #[derive(Default)]
+    struct Audit {
+        errors: usize,
+    }
+    impl Observer for Audit {
+        fn progress(&mut self, _: &Progress) {}
+        fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+            (Resolution::KeepBoth, false)
+        }
+        fn error(&mut self, _: &StepError) -> ErrorChoice {
+            self.errors += 1;
+            ErrorChoice::Skip
+        }
+    }
 
     #[test]
     fn owned_restore_reports_metadata_cleanup_without_losing_confirmed_undo() {
-        use lucis_rover_ops::{
-            exec::{
-                self, Conflict, ErrorChoice, Observer, Options, Progress, Resolution, StepError,
-            },
-            step::Step,
-        };
         use std::os::windows::fs::OpenOptionsExt;
-        #[derive(Default)]
-        struct Audit {
-            errors: usize,
-        }
-        impl Observer for Audit {
-            fn progress(&mut self, _: &Progress) {}
-            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
-                (Resolution::KeepBoth, false)
-            }
-            fn error(&mut self, _: &StepError) -> ErrorChoice {
-                self.errors += 1;
-                ErrorChoice::Skip
-            }
-        }
         let temp = crate::archive::tests::Temp::new("owned-restore-cleanup");
         let bin = temp.0.join("bin");
         osfs::create_dir(&bin).unwrap();
@@ -958,6 +962,169 @@ mod tests {
             );
             assert_eq!(osfs::read(&source).unwrap(), b"original source");
             assert!(!osfs::exists(&destination));
+        }
+    }
+
+    #[test]
+    fn owned_move_never_overwrites_a_destination_recreated_after_recycling() {
+        struct RecreatedDestination {
+            bin: PathBuf,
+        }
+        impl Platform for RecreatedDestination {
+            fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+                WinPlatform.move_no_replace(src, dst)
+            }
+
+            fn can_trash(&self, _: &Path) -> bool {
+                true
+            }
+            fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
+                assert_eq!(paths.len(), 1);
+                let path = &paths[0];
+                let ticket = recycle_into(path, &self.bin, cancel)
+                    .map_err(|error| TrashError::new(path.clone(), error))?;
+                osfs::write(path, b"new external destination").unwrap();
+                Ok(vec![TrashReceipt {
+                    requested: path.clone(),
+                    ticket,
+                    complete: true,
+                }])
+            }
+        }
+        let temp = crate::archive::tests::Temp::new("owned-move-destination-race");
+        let bin = temp.0.join("bin");
+        osfs::create_dir(&bin).unwrap();
+        let source = temp.0.join("source.txt");
+        let destination = temp.0.join("destination.txt");
+        osfs::write(&source, b"incoming source").unwrap();
+        osfs::write(&destination, b"old destination").unwrap();
+        let mut audit = Audit::default();
+        let report = exec::execute(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 15,
+            }],
+            &RecreatedDestination { bin },
+            Options {
+                policy: exec::Policy::Overwrite,
+                ..Options::default()
+            },
+            &exec::Control::default(),
+            &mut audit,
+        );
+        assert_eq!(
+            osfs::read(&destination).unwrap(),
+            b"new external destination"
+        );
+        assert_eq!(osfs::read(&source).unwrap(), b"incoming source");
+        assert_eq!(report.done, 0);
+        assert!(report.undoable);
+        assert_eq!(audit.errors, 1);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(
+            report.errors[0].kind,
+            lucis_rover_core::error::FsErrorKind::AlreadyExists
+        );
+        let [Step::Restore(tickets)] = report.undo.as_slice() else {
+            panic!(
+                "old destination lost its restore receipt: {:?}",
+                report.undo
+            );
+        };
+        assert_eq!(
+            osfs::read(&super::super::recycle::data_path(&tickets[0].handle).unwrap()).unwrap(),
+            b"old destination"
+        );
+    }
+
+    #[test]
+    fn owned_native_no_replace_moves_preserve_case_only_renames() {
+        let temp = crate::archive::tests::Temp::new("owned-move-case-only");
+        let source = temp.0.join("Case.txt");
+        let destination = temp.0.join("case.txt");
+        osfs::write(&source, b"case-only source").unwrap();
+        let report = exec::execute(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 16,
+            }],
+            &WinPlatform,
+            Options::default(),
+            &exec::Control::default(),
+            &mut Audit::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(osfs::read(&destination).unwrap(), b"case-only source");
+        assert_eq!(
+            osfs::read_dir(&temp.0)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+            "case.txt"
+        );
+        let undo = exec::execute(
+            report.undo,
+            &WinPlatform,
+            Options::default(),
+            &exec::Control::default(),
+            &mut Audit::default(),
+        );
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
+        assert_eq!(osfs::read(&source).unwrap(), b"case-only source");
+        assert_eq!(
+            osfs::read_dir(&temp.0)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+            "Case.txt"
+        );
+    }
+
+    #[test]
+    fn owned_native_moves_keep_both_when_file_and_folder_names_clash() {
+        for source_is_dir in [false, true] {
+            let temp = crate::archive::tests::Temp::new("owned-move-type-clash");
+            let source = temp.0.join("source");
+            let destination = temp.0.join("destination");
+            if source_is_dir {
+                osfs::create_dir(&source).unwrap();
+                osfs::write(&source.join("data.txt"), b"source contents").unwrap();
+                osfs::write(&destination, b"existing destination").unwrap();
+            } else {
+                osfs::write(&source, b"source contents").unwrap();
+                osfs::create_dir(&destination).unwrap();
+                osfs::write(&destination.join("data.txt"), b"existing destination").unwrap();
+            }
+            let report = exec::execute(
+                vec![Step::Move {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size: 0,
+                }],
+                &WinPlatform,
+                Options::default(),
+                &exec::Control::default(),
+                &mut Audit::default(),
+            );
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            assert_eq!(report.done, 1);
+            assert!(!osfs::exists(&source));
+            let [created] = report.results.as_slice() else {
+                panic!("missing completed move destination: {:?}", report.results);
+            };
+            let (created, existing) = if source_is_dir {
+                (created.join("data.txt"), destination)
+            } else {
+                (created.clone(), destination.join("data.txt"))
+            };
+            assert_eq!(osfs::read(&created).unwrap(), b"source contents");
+            assert_eq!(osfs::read(&existing).unwrap(), b"existing destination");
         }
     }
 

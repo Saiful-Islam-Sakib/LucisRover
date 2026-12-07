@@ -459,6 +459,19 @@ Phases 4-5 and the final system/regression gate are still pending.
   Multi-item partial Undo/Redo and a potential move destination race remain separately tracked,
   along with the remaining Phase 3-5 task, persistence, provider and platform work.
 
+- Move destination race protection is complete: an owned injected recreation after recycling
+  reproduced unreceipted replacement of the new destination. Execution now uses the native
+  atomic no-replace platform seam instead of replacing `std::fs::rename`.
+  It probes safely before conflict handling; unsupported backends fail explicitly before
+  deleting/recycling a destination. Existing conflict policies, directory merging and the
+  explicit cross-volume copy/delete branch remain. A collision after recycling retains the
+  old destination's Restore ticket and leaves incoming and competing bytes untouched.
+  Four added regressions cover that race, unsupported-platform safety, actual native case-only
+  rename/Undo and file/folder Keep Both clashes. All 99 selected operation/native/job cases
+  pass (three ignored), with formatting, strict selected-package all-target Clippy, the app
+  build and whitespace checks (shell 2378). No real Bin or spare-volume operation was run.
+  Partial Undo/Redo and the remaining lifecycle/architecture work are still tracked.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

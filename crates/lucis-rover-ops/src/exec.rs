@@ -779,10 +779,24 @@ impl Executor<'_> {
             self.run(steps, false);
             return Ok(Outcome::Done);
         }
-        let Some(dst) = self.resolve(src, dst, trash)? else {
-            return Ok(Outcome::Skipped);
+        self.require_known_trash(dst, trash)?;
+        let mut destination = dst.to_path_buf();
+        let result = self.platform.move_no_replace(src, &destination);
+        let result = match result {
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    || error.raw_os_error() == Some(17) =>
+            {
+                let Some(resolved) = self.resolve(src, dst, trash)? else {
+                    return Ok(Outcome::Skipped);
+                };
+                destination = resolved;
+                self.platform.move_no_replace(src, &destination)
+            }
+            result => result,
         };
-        match osfs::rename(src, &dst) {
+        let dst = destination;
+        match result {
             Ok(()) => {}
             // ERROR_NOT_SAME_DEVICE: different drives, so copy then delete.
             Err(e) if e.raw_os_error() == Some(17) => {
@@ -955,6 +969,13 @@ mod tests {
     }
 
     impl Platform for BinPlatform {
+        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+            match osfs::symlink_metadata(dst) {
+                Ok(_) if !same_path(src, dst) => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => osfs::rename(src, dst),
+            }
+        }
         fn can_trash(&self, _: &Path) -> bool {
             true
         }
@@ -1017,6 +1038,10 @@ mod tests {
     }
 
     impl Platform for FaultBin<'_> {
+        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+            self.bin.move_no_replace(src, dst)
+        }
+
         fn can_trash(&self, _: &Path) -> bool {
             true
         }
@@ -1120,6 +1145,29 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[test]
+    fn unsupported_atomic_moves_never_delete_a_destination_before_failing() {
+        let (temp, _) = setup("exec-unsupported-atomic-move");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("dst/a.txt");
+        fs::write(&destination, b"existing destination").unwrap();
+        let report = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 5,
+            }],
+            &crate::platform::StdPlatform,
+            &mut Answers::default(),
+        );
+        assert_eq!(fs::read(&destination).unwrap(), b"existing destination");
+        assert_eq!(fs::read(&source).unwrap(), b"new a");
+        assert_eq!(report.done, 0);
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].detail.contains("no-replace"));
+        assert!(report.undo.is_empty());
     }
 
     #[cfg(windows)]
