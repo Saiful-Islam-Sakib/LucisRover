@@ -1,6 +1,9 @@
 //! Feature state and non-rendering logic.
 
-use lucis_rover_core::entry::Entry;
+use lucis_rover_core::{
+    entry::Entry,
+    tasks::{self, CancelToken, Task, TaskError, Wake},
+};
 use lucis_rover_index::{
     query::{Item, Query},
     store::{F_DIR, F_HIDDEN, F_REPARSE, F_SYSTEM, Index, UNKNOWN_SIZE, Visibility},
@@ -12,12 +15,15 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
     },
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
 /// More results than this are cut off (the list stays fast; refine the query to narrow down).
 pub(crate) const MAX_RESULTS: usize = 20_000;
+
+const QUEUED_SNAPSHOTS: usize = 2;
 
 /// Wait this long after the last keystroke before searching.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(120);
@@ -73,8 +79,7 @@ pub(crate) struct BoxSearch {
     pub text: String,
     pub(super) edited: Option<Instant>,
     pub(super) sent: Option<Key>,
-    pub(super) generation: u64,
-    pub(super) cancel: Option<Arc<AtomicBool>>,
+    request: Option<Request>,
     pub busy: bool,
     pub status: Option<Status>,
     /// The `content:` terms of the shown results (for matching-line snippets).
@@ -102,6 +107,14 @@ pub(crate) struct Found {
     pub partial: bool,
 }
 
+struct Request {
+    // Cancel before disconnecting a potentially backpressured snapshot producer.
+    task: Task<()>,
+    rx: Receiver<Found>,
+    name: &'static str,
+    final_seen: bool,
+}
+
 impl BoxSearch {
     pub fn edited(&mut self) {
         self.edited = Some(Instant::now());
@@ -110,12 +123,12 @@ impl BoxSearch {
 
     /// Searches right away (Enter) instead of waiting for the typing pause.
     pub fn now(&mut self) {
+        self.stop();
         self.edited = Some(Instant::now() - DEBOUNCE);
         self.sent = None;
     }
 
     pub fn invalidate(&mut self) {
-        self.stop();
         self.now();
     }
 
@@ -129,10 +142,89 @@ impl BoxSearch {
     }
 
     pub(super) fn stop(&mut self) {
-        if let Some(c) = self.cancel.take() {
-            c.store(true, Ordering::Relaxed);
-        }
+        self.request = None;
         self.busy = false;
+    }
+
+    pub(super) fn start(
+        &mut self,
+        name: &'static str,
+        wake: &Wake,
+        work: impl FnOnce(&AtomicBool, &dyn Fn(Found)) + Send + 'static,
+    ) {
+        self.stop();
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        let worker_wake = wake.clone();
+        let (tx, rx) = mpsc::sync_channel(QUEUED_SNAPSHOTS);
+        match tasks::spawn(name, wake, cancel, move || {
+            let report = |found| {
+                if !worker_cancel.is_cancelled() && tx.send(found).is_ok() {
+                    worker_wake.request();
+                }
+            };
+            work(worker_cancel.flag(), &report);
+        }) {
+            Ok(task) => {
+                self.request = Some(Request {
+                    task,
+                    rx,
+                    name,
+                    final_seen: false,
+                });
+                self.busy = true;
+            }
+            Err(error) => self.fail(error.to_string()),
+        }
+    }
+
+    pub(super) fn poll(&mut self) -> Option<Found> {
+        let request = self.request.as_mut()?;
+        let outcome = request.task.try_take();
+        let mut latest = None;
+        for _ in 0..QUEUED_SNAPSHOTS {
+            let Ok(found) = request.rx.try_recv() else {
+                break;
+            };
+            request.final_seen |= !found.partial;
+            latest = Some(found);
+        }
+        if let Some(found) = &latest {
+            self.status = Some(Status {
+                count: found.entries.len(),
+                total: found.total,
+                elapsed: found.elapsed,
+                indexed: found.indexed,
+                error: None,
+            });
+        }
+        if let Some(outcome) = outcome {
+            let error = match outcome {
+                Err(error) => Some(error),
+                Ok(()) if !request.final_seen => Some(TaskError::Incomplete {
+                    name: request.name.into(),
+                }),
+                Ok(()) => None,
+            };
+            self.request = None;
+            self.busy = false;
+            if let Some(error) = error {
+                self.fail(error.to_string());
+            }
+        }
+        latest
+    }
+
+    fn fail(&mut self, error: String) {
+        self.busy = false;
+        let status = self.status.get_or_insert(Status {
+            count: 0,
+            total: 0,
+            elapsed: Duration::ZERO,
+            indexed: false,
+            error: None,
+        });
+        status.error = Some(error);
     }
 }
 
@@ -193,6 +285,9 @@ pub(super) fn walk(
             continue;
         };
         for de in rd.flatten() {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let Ok(e) = Entry::from_dir_entry(&de) else {
                 continue;
             };
@@ -262,6 +357,9 @@ impl ContentJob {
     }
 
     pub(super) fn run(&self, cancel: &AtomicBool, mut report: impl FnMut(Found)) {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
         let start = Instant::now();
         let mut seen = std::collections::HashSet::new();
         let mut found: Vec<Entry> = Vec::new();
@@ -318,6 +416,9 @@ impl ContentJob {
             }
             if let Ok(r) = crate::everything::query(&q, 0, MAX_RESULTS as u32) {
                 for h in r.hits {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
                     let e = h.entry();
                     if self.keep(&e) {
                         add(e, &mut found, &mut total);
@@ -342,6 +443,9 @@ impl ContentJob {
         let mut last = Instant::now();
         let mut queue = std::collections::VecDeque::from([self.folder.clone()]);
         while let Some(dir) = queue.pop_front() {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let Ok(rd) = fs::read_dir(&dir) else {
                 continue;
             };
@@ -493,74 +597,4 @@ pub(crate) fn thousands(n: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn invalidation_rejects_old_results_without_clearing_the_query_or_saved_label() {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut search = BoxSearch {
-            text: "*.txt".into(),
-            label: Some("Text files".into()),
-            cancel: Some(cancel.clone()),
-            busy: true,
-            sent: Some(Key {
-                text: "*.txt".into(),
-                folder: PathBuf::from(r"C:\owned-test\search"),
-                hidden: false,
-                protected: false,
-                epoch: 1,
-                changes: 1,
-                tags: 1,
-                content: 1,
-            }),
-            ..BoxSearch::default()
-        };
-        search.invalidate();
-        assert!(cancel.load(Ordering::Acquire));
-        assert!(!search.busy && search.sent.is_none());
-        assert_eq!(search.text, "*.txt");
-        assert_eq!(search.label.as_deref(), Some("Text files"));
-        assert!(
-            search
-                .edited
-                .is_some_and(|edited| edited.elapsed() >= DEBOUNCE)
-        );
-    }
-
-    #[test]
-    fn groups_thousands() {
-        assert_eq!(thousands(999), "999");
-        assert_eq!(thousands(1_234_567), "1,234,567");
-    }
-
-    #[test]
-    fn walk_finds_matches_below_the_folder() {
-        let root = std::env::temp_dir().join(format!("mp-boxsearch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("a").join("b")).unwrap();
-        fs::write(root.join("top.txt"), "x").unwrap();
-        fs::write(root.join("a").join("b").join("deep.txt"), "x").unwrap();
-        fs::write(root.join("a").join("skip.md"), "x").unwrap();
-        let q = Query::parse("*.txt").unwrap();
-        let vis = Visibility {
-            hidden: false,
-            protected: false,
-        };
-        let mut last = None;
-        walk(
-            &root,
-            &q,
-            vis,
-            &AtomicBool::new(false),
-            Instant::now(),
-            |f| last = Some(f),
-        );
-        let f = last.unwrap();
-        let _ = fs::remove_dir_all(&root);
-        assert!(!f.partial);
-        let mut names: Vec<_> = f.entries.iter().map(|e| e.display_name.clone()).collect();
-        names.sort();
-        assert_eq!(names, ["deep.txt", "top.txt"]);
-    }
-}
+mod tests;

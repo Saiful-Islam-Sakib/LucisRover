@@ -5,11 +5,7 @@
 
 use std::{
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -18,13 +14,29 @@ use lucis_rover_index::{
     store::{SortBy, Visibility},
 };
 
-use crate::app::{App, Msg};
+use crate::{app::App, ui::repaint::wake};
 
 use super::state::*;
 
 impl App {
-    /// Starts, refreshes or ends the search of each visible tab. Call once per frame.
+    /// Polls every tab's owned request and drives active-tab searches once per frame.
     pub(crate) fn drive_box_search(&mut self) {
+        for side in &mut self.sides {
+            for tab in side.tabs.iter_mut() {
+                let b = &mut tab.search;
+                // Opening a folder from the results leaves the search.
+                if b.sent
+                    .as_ref()
+                    .is_some_and(|key| tab.pane.current() != Some(key.folder.as_path()))
+                {
+                    b.clear();
+                    continue;
+                }
+                if let Some(found) = b.poll() {
+                    tab.pane.show_results(found.entries, found.elapsed);
+                }
+            }
+        }
         let (epoch, changes) = self.index.shared().map_or((0, 0), |s| {
             (
                 s.epoch.load(Ordering::Relaxed),
@@ -38,17 +50,8 @@ impl App {
         let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
         for s in 0..2 {
             let tab = self.sides[s].tabs.active_mut();
-            let id = tab.id;
             let folder = tab.pane.current().map(Path::to_path_buf);
             let b = &mut tab.search;
-            // Opening a folder from the results leaves the search.
-            if b.sent
-                .as_ref()
-                .is_some_and(|k| Some(&k.folder) != folder.as_ref())
-            {
-                b.clear();
-                continue;
-            }
             let text = b.text.trim();
             let Some(folder) = folder.filter(|f| !text.is_empty() && f.is_absolute()) else {
                 if b.sent.is_some() || tab.pane.is_results() {
@@ -93,10 +96,7 @@ impl App {
             }
             b.stop();
             b.sent = Some(key.clone());
-            b.generation += 1;
-            b.busy = true;
-            let cancel = Arc::new(AtomicBool::new(false));
-            b.cancel = Some(cancel.clone());
+            let wake = wake(&self.ctx);
             let (tag_terms, rest) = crate::tags::split_query(&key.text);
             if !tag_terms.is_empty() {
                 let rest = rest.trim();
@@ -119,23 +119,11 @@ impl App {
                     }
                 };
                 let paths = self.tags.matching(&tag_terms);
-                let generation = b.generation;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 let vis = Visibility { hidden, protected };
-                thread::Builder::new()
-                    .name("tag-search".into())
-                    .spawn(move || {
-                        let start = Instant::now();
-                        let found = tagged(&paths, query.as_ref(), vis, &cancel, start);
-                        if !cancel.load(Ordering::Relaxed)
-                            && tx
-                                .send(Msg::BoxSearch(id, generation, Box::new(Ok(found))))
-                                .is_ok()
-                        {
-                            ctx.request_repaint();
-                        }
-                    })
-                    .ok();
+                b.start("tag-search", &wake, move |cancel, report| {
+                    let start = Instant::now();
+                    report(tagged(&paths, query.as_ref(), vis, cancel, start));
+                });
                 continue;
             }
             let (content_terms, rest) = crate::content_svc::split_query(&key.text);
@@ -159,8 +147,6 @@ impl App {
                         }
                     }
                 };
-                let generation = b.generation;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 let job = ContentJob {
                     folder: key.folder.clone(),
                     terms: content_terms,
@@ -169,20 +155,9 @@ impl App {
                     everything: self.settings.everything_ipc,
                     index: self.content.shared().cloned(),
                 };
-                thread::Builder::new()
-                    .name("content-search".into())
-                    .spawn(move || {
-                        job.run(&cancel, |found| {
-                            if !cancel.load(Ordering::Relaxed)
-                                && tx
-                                    .send(Msg::BoxSearch(id, generation, Box::new(Ok(found))))
-                                    .is_ok()
-                            {
-                                ctx.request_repaint();
-                            }
-                        });
-                    })
-                    .ok();
+                b.start("content-search", &wake, move |cancel, report| {
+                    job.run(cancel, report);
+                });
                 continue;
             }
             let query = match Query::parse(&key.text) {
@@ -199,89 +174,43 @@ impl App {
                     continue;
                 }
             };
-            let generation = b.generation;
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
             let shared = self.index.shared().cloned();
             let vis = Visibility { hidden, protected };
-            thread::Builder::new()
-                .name("box-search".into())
-                .spawn(move || {
-                    let send = |r: Result<Found, String>| {
-                        if !cancel.load(Ordering::Relaxed)
-                            && tx.send(Msg::BoxSearch(id, generation, Box::new(r))).is_ok()
-                        {
-                            ctx.request_repaint();
+            b.start("box-search", &wake, move |cancel, report| {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let start = Instant::now();
+                if let Some(shared) = shared {
+                    let ix = shared.read();
+                    if let Some(scope) = ix.lookup(&crate::index_svc::index_path(&key.folder)) {
+                        let Some(mut ids) = ix.search(&query, Some(scope), vis, cancel) else {
+                            return;
+                        };
+                        let total = ids.len();
+                        if total > MAX_RESULTS {
+                            ix.sort(&mut ids, SortBy::Name, true);
+                            ids.truncate(MAX_RESULTS);
                         }
-                    };
-                    let start = Instant::now();
-                    if let Some(shared) = shared {
-                        let ix = shared.read();
-                        if let Some(scope) = ix.lookup(&crate::index_svc::index_path(&key.folder)) {
-                            let Some(mut ids) = ix.search(&query, Some(scope), vis, &cancel) else {
+                        let mut entries = Vec::with_capacity(ids.len());
+                        for &id in &ids {
+                            if cancel.load(Ordering::Relaxed) {
                                 return;
-                            };
-                            let total = ids.len();
-                            if total > MAX_RESULTS {
-                                ix.sort(&mut ids, SortBy::Name, true);
-                                ids.truncate(MAX_RESULTS);
                             }
-                            let entries = ids.iter().map(|&i| entry_of(&ix, i)).collect();
-                            drop(ix);
-                            return send(Ok(Found {
-                                entries,
-                                total,
-                                elapsed: start.elapsed(),
-                                indexed: true,
-                                partial: false,
-                            }));
+                            entries.push(entry_of(&ix, id));
                         }
+                        drop(ix);
+                        return report(Found {
+                            entries,
+                            total,
+                            elapsed: start.elapsed(),
+                            indexed: true,
+                            partial: false,
+                        });
                     }
-                    walk(&key.folder, &query, vis, &cancel, start, |found| {
-                        send(Ok(found))
-                    });
-                })
-                .ok();
-        }
-    }
-
-    pub(crate) fn box_search_done(
-        &mut self,
-        tab_id: u64,
-        generation: u64,
-        r: Result<Found, String>,
-    ) {
-        for side in &mut self.sides {
-            let Some(tab) = side.tabs.iter_mut().find(|t| t.id == tab_id) else {
-                continue;
-            };
-            let b = &mut tab.search;
-            if b.generation != generation || b.sent.is_none() {
-                return;
-            }
-            match r {
-                Ok(found) => {
-                    b.busy = found.partial;
-                    b.status = Some(Status {
-                        count: found.entries.len(),
-                        total: found.total,
-                        elapsed: found.elapsed,
-                        indexed: found.indexed,
-                        error: None,
-                    });
-                    tab.pane.show_results(found.entries, found.elapsed);
                 }
-                Err(e) => {
-                    b.busy = false;
-                    b.status = Some(Status {
-                        count: 0,
-                        total: 0,
-                        elapsed: Duration::ZERO,
-                        indexed: false,
-                        error: Some(e),
-                    });
-                }
-            }
-            return;
+                walk(&key.folder, &query, vis, cancel, start, report);
+            });
         }
     }
 }

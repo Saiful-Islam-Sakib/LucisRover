@@ -1,0 +1,261 @@
+use super::*;
+use std::{
+    io::Write,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, AtomicUsize},
+    },
+    thread,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "lucis-rover-box-search-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn file(&self, name: &str) -> Entry {
+        let path = self.0.join(name);
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(b"owned search fixture")
+            .unwrap();
+        Entry::from_path(&path).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!(
+                "Couldn't clean search fixture {}: {error}",
+                self.0.display()
+            );
+        }
+    }
+}
+
+fn snapshot(entry: Entry, partial: bool) -> Found {
+    Found {
+        entries: vec![entry],
+        total: 1,
+        elapsed: Duration::ZERO,
+        indexed: false,
+        partial,
+    }
+}
+
+fn finish(search: &mut BoxSearch) -> Option<Found> {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut latest = None;
+    while search.busy {
+        if let Some(found) = search.poll() {
+            latest = Some(found);
+        }
+        assert!(Instant::now() < deadline, "Search did not acknowledge exit");
+        thread::sleep(Duration::from_millis(1));
+    }
+    latest
+}
+
+#[test]
+fn invalidation_rejects_old_results_without_clearing_the_query_or_saved_label() {
+    let root = Fixture::new();
+    let old = root.file("old.txt");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (cancelled_tx, cancelled_rx) = mpsc::channel();
+    let mut search = BoxSearch {
+        text: "*.txt".into(),
+        label: Some("Text files".into()),
+        sent: Some(Key {
+            text: "*.txt".into(),
+            folder: root.0.clone(),
+            hidden: false,
+            protected: false,
+            epoch: 1,
+            changes: 1,
+            tags: 1,
+            content: 1,
+        }),
+        ..BoxSearch::default()
+    };
+    search.start("tag-search", &Wake::new(|_| {}), move |cancel, report| {
+        report(snapshot(old, false));
+        ready_tx.send(()).unwrap();
+        release_rx.recv_timeout(TIMEOUT).unwrap();
+        cancelled_tx.send(cancel.load(Ordering::Acquire)).unwrap();
+    });
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    search.invalidate();
+    release_tx.send(()).unwrap();
+    assert!(cancelled_rx.recv_timeout(TIMEOUT).unwrap());
+    assert!(search.poll().is_none());
+    assert!(!search.busy && search.sent.is_none());
+    assert_eq!(search.text, "*.txt");
+    assert_eq!(search.label.as_deref(), Some("Text files"));
+    assert!(
+        search
+            .edited
+            .is_some_and(|edited| edited.elapsed() >= DEBOUNCE)
+    );
+}
+
+#[test]
+fn replacement_cancels_and_discards_late_snapshots() {
+    let root = Fixture::new();
+    let old = root.file("old.txt");
+    let new = root.file("new.txt");
+    let expected = new.path.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (cancelled_tx, cancelled_rx) = mpsc::channel();
+    let wake = Wake::new(|_| {});
+    let mut search = BoxSearch::default();
+    search.start("box-search", &wake, move |cancel, report| {
+        ready_tx.send(()).unwrap();
+        release_rx.recv_timeout(TIMEOUT).unwrap();
+        cancelled_tx.send(cancel.load(Ordering::Acquire)).unwrap();
+        report(snapshot(old, false));
+    });
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    search.start("box-search", &wake, move |_, report| {
+        report(snapshot(new, false));
+    });
+    release_tx.send(()).unwrap();
+    assert!(cancelled_rx.recv_timeout(TIMEOUT).unwrap());
+    let found = finish(&mut search).unwrap();
+    assert_eq!(found.entries[0].path, expected);
+    assert!(search.status.as_ref().unwrap().error.is_none());
+}
+
+#[test]
+fn final_snapshot_does_not_finish_before_worker_exit() {
+    let root = Fixture::new();
+    let entry = root.file("result.txt");
+    let expected = entry.path.clone();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let first = AtomicBool::new(true);
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner && first.swap(false, Ordering::AcqRel) {
+            entered_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    let mut search = BoxSearch::default();
+    search.start("content-search", &wake, move |_, report| {
+        report(snapshot(entry, false));
+    });
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let found = search.poll().unwrap();
+    assert_eq!(found.entries[0].path, expected);
+    assert!(search.busy, "A final snapshot is not proof of actual exit");
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert!(search.status.as_ref().unwrap().error.is_none());
+    assert!(search.request.is_none());
+}
+
+#[test]
+fn late_failure_keeps_final_snapshot_and_reports_error() {
+    let root = Fixture::new();
+    let entry = root.file("result.txt");
+    let expected = entry.path.clone();
+    let owner = thread::current().id();
+    let calls = AtomicUsize::new(0);
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner && calls.fetch_add(1, Ordering::Relaxed) == 1 {
+            panic!("late search wake");
+        }
+    });
+    let mut search = BoxSearch::default();
+    search.start("box-search", &wake, move |_, report| {
+        report(snapshot(entry, false));
+    });
+    let found = finish(&mut search).unwrap();
+    assert_eq!(found.entries[0].path, expected);
+    let status = search.status.as_ref().unwrap();
+    assert_eq!(status.count, 1);
+    assert!(status.error.as_ref().unwrap().contains("late search wake"));
+    assert!(!search.busy && search.request.is_none());
+}
+
+#[test]
+fn missing_final_snapshot_and_worker_panics_are_explicit() {
+    let root = Fixture::new();
+    let entry = root.file("partial.txt");
+    for (report_partial, should_panic) in [(false, false), (true, false), (true, true)] {
+        let entry = entry.clone();
+        let mut search = BoxSearch::default();
+        search.start("box-search", &Wake::new(|_| {}), move |_, report| {
+            if report_partial {
+                report(snapshot(entry, true));
+            }
+            assert!(!should_panic, "search work failed");
+        });
+        assert_eq!(finish(&mut search).is_some(), report_partial);
+        assert_eq!(
+            search.status.as_ref().unwrap().count,
+            usize::from(report_partial)
+        );
+        let error = search.status.as_ref().unwrap().error.as_ref().unwrap();
+        assert!(error.contains("box-search"));
+        assert!(error.contains(if should_panic {
+            "search work failed"
+        } else {
+            "stopped without a result"
+        }));
+        assert!(!search.busy && search.request.is_none());
+    }
+}
+
+#[test]
+fn groups_thousands() {
+    assert_eq!(thousands(999), "999");
+    assert_eq!(thousands(1_234_567), "1,234,567");
+}
+
+#[test]
+fn walk_finds_matches_below_the_folder() {
+    let root = Fixture::new();
+    fs::create_dir_all(root.0.join("a").join("b")).unwrap();
+    root.file("top.txt");
+    root.file(r"a\b\deep.txt");
+    root.file(r"a\skip.md");
+    let q = Query::parse("*.txt").unwrap();
+    let vis = Visibility {
+        hidden: false,
+        protected: false,
+    };
+    let mut last = None;
+    walk(
+        &root.0,
+        &q,
+        vis,
+        &AtomicBool::new(false),
+        Instant::now(),
+        |f| last = Some(f),
+    );
+    let f = last.unwrap();
+    assert!(!f.partial);
+    let mut names: Vec<_> = f.entries.iter().map(|e| e.display_name.clone()).collect();
+    names.sort();
+    assert_eq!(names, ["deep.txt", "top.txt"]);
+}

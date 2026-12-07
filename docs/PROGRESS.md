@@ -28,7 +28,8 @@ Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 Archive-browser Open uses unique owned temporary trees and guarded handoff/cleanup; catalog/Open
 and primary listings now have named owned tasks. Typed overlay registrations centralize global
-keyboard ownership and rendering order; feature-model composition and other workers remain.
+keyboard ownership and rendering order. Toolbar name/tag/content searches now own per-tab tasks
+and bounded result snapshots; feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -965,6 +966,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The selected `right.rs` stays selected and its displayed SHA-256 matches the independently
   verified unchanged fixture bytes (`refactor-overlay-registry/verification.json`).
   Other workers, symbolic/legacy history, persistence and Phase 3-5/final gates remain incomplete.
+
+- R3 toolbar-search ownership complete: name/index, tag and content searches now use per-tab
+  named tasks instead of raw threads, ignored spawn errors and global result messages.
+  Two queued full snapshots bound stalled consumers; polling processes at most that queue
+  length and only finalizes after actual exit. Final/partial data survives a late task failure
+  with an explicit status error; missing final results cannot leave a permanent busy state.
+  Enter, invalidation, replacement, clear and tab drop retire old requests and release blocked
+  producers. All tab requests are polled, including inactive tabs; changed-folder output cannot
+  project into a new location. Cancellation surrounds directory-entry/index-result processing,
+  without claiming interruption inside native/index/extractor calls.
+  Four added lifecycle cases and the strengthened actual-worker invalidation case pass, with
+  all **13 selected cases** (seven search, four operation-refresh, two overlay), formatting,
+  strict app all-target Clippy, build and whitespace checks (2503).
+  Native name/content/tag scenes match before with **zero raw changed pixels**, no masks (2504).
+  Name/content find `right.rs`; content retains its matching-line snippet. The isolated tag
+  store is empty and correctly returns zero rows; no global tags/configuration were changed.
+  Both fixture SHA-256 values are unchanged. Evidence: `refactor-box-search-tasks/verification.json`.
+  The name-index/content services themselves, other workers, symbolic/legacy history,
+  persistence and the remaining Phase 3-5/final gates are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
