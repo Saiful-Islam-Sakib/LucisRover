@@ -38,6 +38,8 @@ Listing revisions refresh related same-path details without replacing unrelated 
 Details kind/creation metadata is captured by the worker, not queried during rendering.
 Go to folder completions now have a persistent headless query owner, context-aware input
 identity, bounded native-aware enumeration and explicit diagnostics/Retry.
+Folder-hover summaries now have an owned, eviction-safe cache with hidden-work cancellation
+and explicit scan/partial-failure output.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1142,6 +1144,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   both fixture hashes unchanged (2550; `refactor-completion-tasks/verification.json`).
   Retry recovery is exercised against real owned folders headlessly, not by a native
   Retry click. Hover summaries and the other Phase 3-5/final gates remain incomplete.
+
+- Folder-hover summaries now have a renderer-independent owned cache and one actual-live
+  latest-only query. Replacing/leaving a hover cancels pending work without losing its
+  exit/failure ownership; evicted/obsolete keys cannot be repopulated by late output.
+  The existing 256-entry clear policy and normal top-four name/size presentation remain.
+  Global folder-tip messages/raw threads are removed. Native-aware scanning checks
+  cancellation and the existing 50k-entry/1.5-second cooperative budgets; native I/O
+  itself is not forcibly interruptible. Read/inspection/overflow/limit failures retain
+  explicit diagnostics; partial size is an "at least" lower bound, never a false
+  empty-folder success. The transient fixture helpers also have atomic collision guards.
+  Six added cases and all **19 selected hover/completion/details/overlay cases**,
+  formatting, strict app all-target Clippy, build and whitespace pass (2553).
+  The native 45-byte nested folder summary and surrounding UI match with **zero raw
+  changed pixels**, without masks; the exclusive fixture was removed using exact
+  file/empty-directory deletes (2552, 2554; `refactor-folder-tip-tasks/verification.json`).
+  Related-listing/F5 hover-cache freshness and cached-error retry are the next separate
+  functional item; other workers and the remaining Phase 3-5/final gates are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

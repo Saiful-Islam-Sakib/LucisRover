@@ -10,6 +10,10 @@ use std::time::Duration;
 
 impl App {
     fn begin_listing_caches(&mut self) {
+        let notices = self.tips.begin_frame();
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
+        }
         let panes: Vec<_> = self
             .visible_sides()
             .filter_map(|side| {
@@ -102,6 +106,7 @@ impl eframe::App for App {
         }
         self.column_cache.end_frame();
         self.end_details_frame();
+        self.tips.end_frame();
         self.show_overlays(&ctx);
         self.finish_quit();
         self.toast(&ctx);

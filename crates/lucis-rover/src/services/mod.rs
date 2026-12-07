@@ -7,6 +7,7 @@ pub(crate) mod column_listings;
 pub(crate) mod content_svc;
 pub(crate) mod details;
 pub(crate) mod file_edit;
+pub(crate) mod folder_tips;
 pub(crate) mod foldersize;
 pub(crate) mod git;
 pub(crate) mod highlight;
