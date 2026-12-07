@@ -63,6 +63,7 @@ impl App {
             .cursor_pos()
             .filter(|&p| count == 0 || pane.is_selected(p))
             .map(|p| pane.entry(p).clone());
+        let focused_is_dir = focused.as_ref().is_none_or(|entry| entry.is_dir);
         let target = if count > 1 {
             None
         } else {
@@ -74,6 +75,12 @@ impl App {
         };
         self.request_details(s, target.clone());
         let details = &mut self.details[s];
+        let is_dir = details
+            .model
+            .data()
+            .and_then(|data| data.as_ref().ok())
+            .and_then(|data| data.metadata.as_ref().ok())
+            .map_or(focused_is_dir, |metadata| metadata.is_dir());
 
         let inner = ui.max_rect().shrink2(Vec2::new(18.0, 16.0));
         let mut ui = ui.new_child(
@@ -117,7 +124,8 @@ impl App {
             .rect_filled(rect, t.card_radius(), t.card_fill());
         let ctx = ui.ctx().clone();
         let mut drew = false;
-        if let Some(Ok(data)) = details.model.data() {
+        if let Some(Ok(snapshot)) = details.model.data() {
+            let data = &snapshot.preview;
             match &data.content {
                 PreviewContent::Image(img) | PreviewContent::Thumbnail(img) => {
                     let tex = details.texture.get_or_insert_with(|| {
@@ -165,7 +173,7 @@ impl App {
                 rect.width() / 2.0 - 34.0,
                 rect.height() / 2.0 - 30.0,
             ));
-            if path.is_dir() {
+            if is_dir {
                 theme::paint_folder(&ui, icon, &t);
             } else {
                 let ext = path
@@ -188,8 +196,9 @@ impl App {
 
         let mut rows: Vec<(&str, String)> = Vec::new();
         match details.model.data() {
-            Some(Ok(d)) => {
-                let kind = if path.is_dir() {
+            Some(Ok(snapshot)) => {
+                let d = &snapshot.preview;
+                let kind = if is_dir {
                     "File folder".to_owned()
                 } else {
                     path.extension()
@@ -206,11 +215,13 @@ impl App {
                 if let Some(m) = d.modified {
                     rows.push(("Modified", format_time(m)));
                 }
-                if let Some(c) = lucis_rover_ops::osfs::metadata(&path)
-                    .ok()
-                    .and_then(|m| m.created().ok())
-                {
-                    rows.push(("Created", format_time(c)));
+                match &snapshot.metadata {
+                    Ok(metadata) => {
+                        if let Ok(created) = metadata.created() {
+                            rows.push(("Created", format_time(created)));
+                        }
+                    }
+                    Err(error) => rows.push(("Metadata error", error.clone())),
                 }
                 match &d.content {
                     PreviewContent::Folder(items) => {

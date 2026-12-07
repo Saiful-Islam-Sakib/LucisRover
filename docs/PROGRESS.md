@@ -35,6 +35,7 @@ Quick Access/drive/WSL discovery now owns one coalescing task with retained snap
 explicit Retry. Details previews now have renderer-independent, per-pane request/data
 ownership; hidden pending requests cancel while accepted caches remain reusable.
 Listing revisions refresh related same-path details without replacing unrelated caches.
+Details kind/creation metadata is captured by the worker, not queried during rendering.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1105,6 +1106,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `refactor-details-refresh/verification.json`). Only a newly created owned probe directory/
   file was changed, then removed nonrecursively. Remaining details metadata I/O, completion,
   hover summaries and the other Phase 3-5/final gates are incomplete.
+
+- Details rendering no longer queries the filesystem for folder kind or creation time.
+  The owned read captures a native-aware metadata snapshot alongside the existing bounded
+  preview; metadata failure retains usable preview data and an explicit diagnostic.
+  Loading icons use the pane's existing entry snapshot. Accepted metadata stays fixed
+  until the related listing refreshes, rather than doing per-frame native/network reads.
+  The actual-byte/refresh regression now checks this snapshot boundary. All **12 selected
+  details/preview/overlay cases**, formatting, strict app all-target Clippy, build and
+  whitespace pass (2545).
+  Empty-folder details match with **zero raw changed pixels**; the file scene differs by
+  **666 pixels only in the listing elapsed-time label** (0 ms versus 32 ms), inclusive
+  bbox `[1645,1095,1752,1107]`, every other pixel unchanged (2544, 2546-2547).
+  No masks or recaptures were used and no raw-zero file-scene claim is made. Both fixture
+  hashes survive; the exclusive empty-folder fixture was removed nonrecursively.
+  Evidence: `refactor-details-metadata/verification.json`. Completion, hover summaries
+  and the remaining Phase 3-5/final work are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

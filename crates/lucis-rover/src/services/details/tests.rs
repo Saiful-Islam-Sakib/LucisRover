@@ -8,13 +8,16 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-fn data(path: &str, text: &str) -> PreviewData {
-    PreviewData {
-        path: PathBuf::from(path),
-        size: Some(text.len() as u64),
-        modified: None,
-        content: PreviewContent::Info(text.into()),
-        props: Vec::new(),
+fn data(path: &str, text: &str) -> DetailsData {
+    DetailsData {
+        preview: PreviewData {
+            path: PathBuf::from(path),
+            size: Some(text.len() as u64),
+            modified: None,
+            content: PreviewContent::Info(text.into()),
+            props: Vec::new(),
+        },
+        metadata: Err("Metadata is not loaded by the controlled test worker.".into()),
     }
 }
 
@@ -22,6 +25,7 @@ fn text(model: &Details) -> Option<&str> {
     match &model
         .data()
         .and_then(|result| result.as_ref().ok())?
+        .preview
         .content
     {
         PreviewContent::Info(text) | PreviewContent::Text(text) => Some(text),
@@ -199,6 +203,19 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
 
     let updated = "changed file contents and size";
     fs::write(&path, updated).unwrap();
+    assert_eq!(
+        model
+            .data()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .metadata
+            .as_ref()
+            .unwrap()
+            .len(),
+        "original".len() as u64,
+        "Accepted metadata stays an owned snapshot until the listing refreshes"
+    );
     pane.refresh();
     model.observe([&listing(&pane)]);
     assert!(model.request(Some(path.clone()), &wake));
@@ -206,8 +223,20 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     wait(&mut pane);
     assert_eq!(text(&model), Some(updated));
     assert_eq!(
-        model.data().unwrap().as_ref().unwrap().size,
+        model.data().unwrap().as_ref().unwrap().preview.size,
         Some(updated.len() as u64)
+    );
+    assert_eq!(
+        model
+            .data()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .metadata
+            .as_ref()
+            .unwrap()
+            .len(),
+        updated.len() as u64
     );
     assert_eq!(pane.selected_entries().next().unwrap().path, path);
     model.observe([&listing(&pane)]);

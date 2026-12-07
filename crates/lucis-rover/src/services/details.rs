@@ -5,19 +5,24 @@ use super::{
     preview::{self, PreviewData},
     tasks::{CancelToken, LatestQuery, TaskError, Wake},
 };
-use std::path::PathBuf;
+use std::{fs::Metadata, path::PathBuf};
+
+pub(crate) struct DetailsData {
+    pub(crate) preview: PreviewData,
+    pub(crate) metadata: Result<Metadata, String>,
+}
 
 #[derive(Default)]
 pub(crate) struct Details {
     path: Option<PathBuf>,
-    data: Option<Result<PreviewData, String>>,
-    query: LatestQuery<Result<PreviewData, String>>,
+    data: Option<Result<DetailsData, String>>,
+    query: LatestQuery<Result<DetailsData, String>>,
     reload: bool,
     observed: ListingRevisions,
 }
 
 impl Details {
-    pub(crate) fn data(&self) -> Option<&Result<PreviewData, String>> {
+    pub(crate) fn data(&self) -> Option<&Result<DetailsData, String>> {
         self.data.as_ref()
     }
 
@@ -42,11 +47,20 @@ impl Details {
             if cancel.is_cancelled() {
                 return Err("Details preview cancelled.".into());
             }
-            let result = preview::load(input);
+            let preview = preview::load(input.clone())?;
             if cancel.is_cancelled() {
                 return Err("Details preview cancelled.".into());
             }
-            result
+            let metadata = lucis_rover_ops::osfs::metadata(&input).map_err(|error| {
+                format!(
+                    "Couldn't read details metadata for {}: {error}",
+                    input.display()
+                )
+            });
+            if cancel.is_cancelled() {
+                return Err("Details preview cancelled.".into());
+            }
+            Ok(DetailsData { preview, metadata })
         })
     }
 
@@ -54,7 +68,7 @@ impl Details {
         &mut self,
         path: PathBuf,
         wake: &Wake,
-        work: impl FnOnce(&CancelToken) -> Result<PreviewData, String> + Send + 'static,
+        work: impl FnOnce(&CancelToken) -> Result<DetailsData, String> + Send + 'static,
     ) -> bool {
         if self.path.as_ref() == Some(&path) && !self.reload {
             return false;
