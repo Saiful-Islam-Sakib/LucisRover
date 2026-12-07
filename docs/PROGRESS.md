@@ -13,7 +13,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
 duplicate/comparison/disk-usage scan migrations are complete; other workers and architectural
-seams remain.
+seams remain. Confirmed recycle accounting is complete; native partial-error receipt retention
+is a separately tracked remaining adapter fix.
 Phases 4-5 and the final system/regression gate are still pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -304,6 +305,23 @@ Phases 4-5 and the final system/regression gate are still pending.
   262 B in two files, including the colored Code/builds sunburst legend. Fixture digests are
   unchanged. Evidence: `refactor-disk-usage-tasks/treemap-after.png` and `sunburst-after.png`.
   Next: confirmed recycle accounting, guarded by completed scan identity.
+- Scan-view recycle accounting fix complete: duplicate and disk-usage entries stay visible
+  until the job reports actual restore tickets. Only Trash jobs count, so copy/move overwrite
+  tickets cannot remove new destination files. Confirmed partial/cancelled effects still apply.
+  Trash jobs capture completed scan origins; changed, reopened or running snapshots refresh
+  instead of accepting stale deletions. Native/case/display aliases prompt a conservative
+  refresh, never deletion through a lossy comparison. Matching original roots close with an
+  explicit notice. Disk-usage receipts resolve current indices, preserve the original focused
+  folder as siblings shift, and refresh when a deleted file was aggregated.
+  Duplicate removal now uses hashed paths and one-pass retention rather than repeated vector
+  removals. Eight added regressions and 31 focused app/ops regressions pass with formatting,
+  strict selected-package all-target Clippy and the build; the strengthened sequential-receipt
+  and focus tests also pass. Three native duplicate/treemap/sunburst scenes match exactly,
+  without masks, and duplicate fixture digests are unchanged (`refactor-recycle-accounting`).
+  Tests use reported/fake tickets and owned executor fixtures, not the shared real Recycle Bin.
+  The existing native adapter can still lose receipts if recycling partly succeeds before a
+  native error/abort; retaining those confirmed native effects is tracked separately and is
+  not inferred from missing paths. Next: remaining feature workers and bounded file-diff I/O.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

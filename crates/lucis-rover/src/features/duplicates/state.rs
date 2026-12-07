@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use lucis_rover_ops::dups::{self, Group, Options, Progress};
 
 use crate::services::{
+    scan_receipts::{Recycled, ScanUpdate},
     tasks::{self, Task},
     wake::Wake,
 };
@@ -34,6 +35,7 @@ pub(crate) struct DupFinder {
     pub(super) scan: Option<Scan>,
     /// Set once a scan has finished: (files looked at, time taken).
     pub(super) done: Option<(u64, Duration)>,
+    pub(super) snapshot: Option<u64>,
     pub(super) error: Option<String>,
     pub(super) groups: Vec<Group>,
     pub(super) marked: Vec<Vec<bool>>,
@@ -58,6 +60,7 @@ impl DupFinder {
     ) {
         self.scan = None;
         self.done = None;
+        self.snapshot = None;
         self.error = None;
         self.freed = 0;
         self.groups.clear();
@@ -87,12 +90,49 @@ impl DupFinder {
             Some(Ok(groups)) => {
                 let files = scan.progress.files_seen.load(Ordering::Relaxed);
                 self.done = Some((files, scan.started.elapsed()));
+                self.snapshot = Some(scan.task.generation());
                 self.marked = groups.iter().map(|g| vec![false; g.files.len()]).collect();
                 self.groups = groups;
                 self.keep(Keep::Newest);
             }
             Some(Err(error)) => self.error = Some(error.to_string()),
         }
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<u64> {
+        if self.scan.is_none() && self.error.is_none() {
+            self.snapshot
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.scan = None;
+        self.done = Some((0, Duration::ZERO));
+        self.snapshot = None;
+    }
+
+    pub(crate) fn confirm_recycled(
+        &mut self,
+        recycled: &Recycled,
+        origin: Option<u64>,
+        wake: &Wake,
+    ) -> bool {
+        match self.recycled(recycled, origin) {
+            ScanUpdate::Rescan => self.start(wake),
+            ScanUpdate::RootRecycled => return true,
+            ScanUpdate::Unchanged | ScanUpdate::Apply => {}
+        }
+        false
+    }
+
+    fn recycled(&mut self, recycled: &Recycled, origin: Option<u64>) -> ScanUpdate {
+        let update = recycled.update_for(&self.roots, self.snapshot(), origin);
+        if update == ScanUpdate::Apply {
+            self.remove(recycled);
+        }
+        update
     }
 
     /// Ticks every file except the one `rule` keeps in each group.
@@ -134,19 +174,26 @@ impl DupFinder {
         self.marked.iter().filter(|m| m.iter().all(|&x| x)).count()
     }
 
-    pub(super) fn remove(&mut self, gone: &[PathBuf]) {
+    fn remove(&mut self, gone: &Recycled) {
+        let mut freed = 0;
         for (g, m) in self.groups.iter_mut().zip(&mut self.marked) {
-            let mut i = 0;
-            while i < g.files.len() {
-                if gone.contains(&g.files[i].path) {
-                    self.freed += g.size;
-                    g.files.remove(i);
-                    m.remove(i);
+            let (mut read, mut kept) = (0, 0);
+            let size = g.size;
+            g.files.retain(|file| {
+                let marked = m[read];
+                read += 1;
+                if gone.removes(&file.path) {
+                    freed += size;
+                    false
                 } else {
-                    i += 1;
+                    m[kept] = marked;
+                    kept += 1;
+                    true
                 }
-            }
+            });
+            m.truncate(kept);
         }
+        self.freed += freed;
         let keep: Vec<bool> = self.groups.iter().map(|g| g.files.len() > 1).collect();
         let mut it = keep.iter();
         self.groups.retain(|_| *it.next().expect("same length"));
@@ -184,6 +231,7 @@ mod tests {
             include_hidden: false,
             scan: None,
             done: None,
+            snapshot: None,
             error: None,
             groups: vec![Group {
                 size: 10,
@@ -218,8 +266,10 @@ mod tests {
             groups
         });
         assert!(finder.groups.is_empty() && finder.marked.is_empty());
+        assert!(finder.snapshot().is_none());
         finish(&mut finder);
         assert_eq!(finder.done.unwrap().0, 3);
+        assert!(finder.snapshot().is_some());
         assert_eq!(
             finder.marked_paths(),
             vec![PathBuf::from("long-copy"), PathBuf::from("b")]
@@ -286,12 +336,55 @@ mod tests {
         finder.marked[0].fill(true);
         assert_eq!(finder.all_marked_groups(), 1);
         finder.keep(Keep::Newest);
-        finder.remove(&[PathBuf::from("long-copy"), PathBuf::from("not-in-group")]);
+        finder.remove(&Recycled::new([
+            PathBuf::from("long-copy"),
+            PathBuf::from("not-in-group"),
+        ]));
         assert_eq!(finder.marked_paths(), vec![PathBuf::from("b")]);
         assert_eq!(finder.freed, 10);
-        finder.remove(&[PathBuf::from("b")]);
+        finder.remove(&Recycled::new([PathBuf::from("b")]));
         assert!(finder.groups.is_empty());
         assert!(finder.marked.is_empty());
         assert_eq!(finder.freed, 20);
+    }
+
+    fn completed_finder() -> DupFinder {
+        let mut finder = finder();
+        let root = PathBuf::from(r"C:\scan");
+        for file in &mut finder.groups[0].files {
+            file.path = root.join(&file.path);
+        }
+        finder.roots = vec![root];
+        finder.snapshot = Some(7);
+        finder.keep(Keep::Newest);
+        finder
+    }
+
+    #[test]
+    fn only_current_confirmed_copies_change_groups_and_freed_bytes() {
+        let mut finder = completed_finder();
+        let marked = finder.marked_paths();
+        assert_eq!(
+            finder.recycled(&Recycled::default(), Some(7)),
+            ScanUpdate::Unchanged
+        );
+        let recycled = Recycled::new([PathBuf::from(r"C:\scan\long-copy")]);
+        assert_eq!(finder.recycled(&recycled, None), ScanUpdate::Rescan);
+        assert_eq!(finder.marked_paths(), marked);
+        assert_eq!(finder.freed, 0);
+        assert_eq!(finder.recycled(&recycled, Some(7)), ScanUpdate::Apply);
+        assert_eq!(finder.freed, 10);
+        assert_eq!(finder.marked_paths(), vec![PathBuf::from(r"C:\scan\b")]);
+    }
+
+    #[test]
+    fn delayed_receipts_refresh_new_snapshots_and_close_only_the_original_root() {
+        let mut finder = completed_finder();
+        finder.snapshot = Some(8);
+        let root = Recycled::new(finder.roots.clone());
+        assert_eq!(finder.recycled(&root, Some(7)), ScanUpdate::Rescan);
+        assert_eq!(finder.groups[0].files.len(), 3);
+        assert_eq!(finder.freed, 0);
+        assert_eq!(finder.recycled(&root, Some(8)), ScanUpdate::RootRecycled);
     }
 }

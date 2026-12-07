@@ -72,7 +72,14 @@ impl App {
 
     fn add_job(&mut self, what: What, phase: Phase) -> usize {
         self.ops.next_job += 1;
-        self.ops.jobs.push(Job::new(self.ops.next_job, what, phase));
+        let mut job = Job::new(self.ops.next_job, what, phase);
+        if matches!(&job.what, What::Trash(_)) {
+            job.scan_origins = ScanOrigins {
+                duplicates: self.dups.as_ref().and_then(|finder| finder.snapshot()),
+                disk_usage: self.disk_usage.as_ref().and_then(|usage| usage.snapshot()),
+            };
+        }
+        self.ops.jobs.push(job);
         self.ops.jobs.len() - 1
     }
 
@@ -398,6 +405,20 @@ impl App {
     }
 
     fn finish_job(&mut self, mut job: Job, report: Report) {
+        let recycled = job.recycled(&report);
+        let wake = crate::ui::repaint::wake(&self.ctx);
+        let duplicates_closed = self.dups.as_mut().is_some_and(|finder| {
+            finder.confirm_recycled(&recycled, job.scan_origins.duplicates, &wake)
+        });
+        if duplicates_closed {
+            self.dups = None;
+        }
+        let disk_usage_closed = self.disk_usage.as_mut().is_some_and(|usage| {
+            usage.confirm_recycled(&recycled, job.scan_origins.disk_usage, &wake)
+        });
+        if disk_usage_closed {
+            self.disk_usage = None;
+        }
         self.folder_sizes_changed(&report.undo);
         // Tags follow moved and renamed items (and come back when a move is undone).
         if !self.tags.is_empty() {
@@ -476,6 +497,12 @@ impl App {
         }
         if report.skipped > 0 {
             text.push_str(&format!(" ({} skipped)", report.skipped));
+        }
+        if duplicates_closed {
+            text.push_str(". Duplicate scan closed because a scanned folder was recycled.");
+        }
+        if disk_usage_closed {
+            text.push_str(". Disk usage closed because its scanned folder was recycled.");
         }
         let details: Vec<String> = report.errors.iter().map(StepError::message).collect();
         self.ops.toast = Some(Toast {

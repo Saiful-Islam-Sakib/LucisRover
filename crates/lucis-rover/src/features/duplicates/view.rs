@@ -48,6 +48,7 @@ impl App {
             include_hidden: false,
             scan: None,
             done: None,
+            snapshot: None,
             error: None,
             groups: Vec::new(),
             marked: Vec::new(),
@@ -102,9 +103,6 @@ impl App {
         if let Some(paths) = trash
             && !paths.is_empty()
         {
-            if let Some(d) = &mut self.dups {
-                d.remove(&paths);
-            }
             self.start_steps(
                 What::Trash(paths.clone()),
                 vec![Step::Trash(paths)],
@@ -142,8 +140,7 @@ fn options_row(ui: &mut Ui, d: &mut DupFinder, t: &Theme) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if d.scan.is_some() {
                 if ghost_button(ui, t, None, "Stop", false).clicked() {
-                    d.scan = None;
-                    d.done = Some((0, Duration::ZERO));
+                    d.stop();
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
                 d.start(&wake(ui.ctx()));

@@ -1,6 +1,6 @@
 //! Feature state and non-rendering logic.
 
-use crate::session::Session;
+use crate::{services::scan_receipts::Recycled, session::Session};
 use lucis_rover_core::path::display_path;
 use lucis_rover_ops::{
     exec::{
@@ -9,7 +9,7 @@ use lucis_rover_ops::{
     journal::Journal,
     names::same_path,
     plan::{Kind, Plan, display_name},
-    step::LinkKind,
+    step::{LinkKind, Step},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -121,6 +121,13 @@ pub(crate) struct Job {
     pub(super) requested: Option<Kind>,
     /// "Start now": runs even while the queue is on hold or the drive is busy.
     pub(super) forced: bool,
+    pub(super) scan_origins: ScanOrigins,
+}
+
+#[derive(Default)]
+pub(super) struct ScanOrigins {
+    pub(super) duplicates: Option<u64>,
+    pub(super) disk_usage: Option<u64>,
 }
 
 /// An unfinished transfer kept in `queue.json` so it survives closing the app.
@@ -172,7 +179,26 @@ impl Job {
             from_cut: false,
             requested: None,
             forced: false,
+            scan_origins: ScanOrigins::default(),
         }
+    }
+
+    pub(super) fn recycled(&self, report: &Report) -> Recycled {
+        let What::Trash(requested) = &self.what else {
+            return Recycled::default();
+        };
+        Recycled::new(
+            report
+                .undo
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Restore(tickets) => Some(tickets),
+                    _ => None,
+                })
+                .flatten()
+                .map(|ticket| ticket.original.clone()),
+        )
+        .with_requests(requested.iter().cloned())
     }
 
     /// What the job is doing, e.g. "Copying 3 items to Documents".
@@ -576,5 +602,39 @@ mod tests {
         let json = serde_json::to_string(&saved).unwrap();
         let back: Vec<SavedTransfer> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, saved);
+    }
+
+    #[test]
+    fn only_confirmed_trash_tickets_count_even_in_partial_cancelled_reports() {
+        use super::*;
+        use lucis_rover_ops::step::Ticket;
+        let requested = [PathBuf::from(r"C:\scan\a"), PathBuf::from(r"C:\scan\b")];
+        let trash = Job::new(1, What::Trash(requested.to_vec()), Phase::Running);
+        let failed = Report {
+            done: 1,
+            ..Report::default()
+        };
+        assert_eq!(trash.recycled(&failed).paths().count(), 0);
+        let partial = Report {
+            undo: vec![Step::Restore(vec![Ticket {
+                original: requested[0].clone(),
+                handle: PathBuf::from("owned-fake-ticket"),
+            }])],
+            cancelled: true,
+            ..Report::default()
+        };
+        let recycled = trash.recycled(&partial);
+        assert!(recycled.contains(&requested[0]));
+        assert!(!recycled.contains(&requested[1]));
+        let overwrite = Job::new(
+            2,
+            What::Transfer {
+                kind: Kind::Copy,
+                sources: vec![PathBuf::from(r"D:\source")],
+                dest: PathBuf::from(r"C:\scan"),
+            },
+            Phase::Running,
+        );
+        assert_eq!(overwrite.recycled(&partial).paths().count(), 0);
     }
 }

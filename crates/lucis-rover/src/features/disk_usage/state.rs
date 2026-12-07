@@ -1,6 +1,7 @@
 //! Disk scan/navigation state and file-category summaries, independent of chart geometry.
 
 use crate::services::{
+    scan_receipts::{Recycled, ScanUpdate},
     tasks::{self, Task},
     wake::Wake,
 };
@@ -112,6 +113,44 @@ impl DiskUsageModel {
         self.tree.as_ref()?.full_path(&self.root, path)
     }
 
+    pub(super) fn snapshot(&self) -> Option<u64> {
+        if self.scan.is_none() && self.error.is_none() {
+            self.done.map(|(_, _, _, generation)| generation)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn recycled(&mut self, recycled: &Recycled, origin: Option<u64>) -> ScanUpdate {
+        let update = recycled.update_for(std::slice::from_ref(&self.root), self.snapshot(), origin);
+        if update != ScanUpdate::Apply {
+            return update;
+        }
+        let Some(tree) = &self.tree else {
+            return ScanUpdate::Rescan;
+        };
+        let mut indices = Vec::new();
+        let mut matched = Vec::new();
+        recycled_nodes(
+            tree,
+            &mut self.root.clone(),
+            &mut Vec::new(),
+            recycled,
+            &mut indices,
+            &mut matched,
+        );
+        let matched = Recycled::new(matched);
+        if recycled
+            .paths()
+            .any(|path| path.starts_with(&self.root) && !matched.removes(path))
+        {
+            // A recycled file may be represented only by the aggregated smaller-files node.
+            return ScanUpdate::Rescan;
+        }
+        self.forget(indices);
+        ScanUpdate::Apply
+    }
+
     pub(super) fn zoom(&mut self, path: Vec<usize>) {
         if self
             .tree
@@ -136,16 +175,52 @@ impl DiskUsageModel {
             return;
         };
         paths.sort();
+        paths.dedup();
         for p in paths.iter().rev() {
-            tree.remove(p);
+            if tree.remove(p).is_none() {
+                continue;
+            }
+            if self.focus.starts_with(p) {
+                self.focus.clear();
+            } else if let Some((&last, parents)) = p.split_last()
+                && self.focus.len() > parents.len()
+                && self.focus[..parents.len()] == *parents
+                && self.focus[parents.len()] > last
+            {
+                self.focus[parents.len()] -= 1;
+            }
         }
         self.selected = None;
         self.menu = None;
-        // A removed or renumbered folder can't stay zoomed in.
         if tree.at(&self.focus).is_none_or(|n| !n.is_dir()) {
             self.focus.clear();
         }
         self.version += 1;
+    }
+}
+
+fn recycled_nodes(
+    node: &Node,
+    path: &mut PathBuf,
+    indices: &mut Vec<usize>,
+    recycled: &Recycled,
+    gone: &mut Vec<Vec<usize>>,
+    matched: &mut Vec<PathBuf>,
+) {
+    if node.kind == Kind::Rest {
+        return;
+    }
+    if recycled.contains(path) {
+        gone.push(indices.clone());
+        matched.push(path.clone());
+        return;
+    }
+    for (i, child) in node.children.iter().enumerate() {
+        path.push(&child.name);
+        indices.push(i);
+        recycled_nodes(child, path, indices, recycled, gone, matched);
+        indices.pop();
+        path.pop();
     }
 }
 
@@ -458,5 +533,59 @@ mod tests {
         assert_eq!(tree.children[0].name, "keep");
         assert!(state.focus.is_empty() && state.selected.is_none() && state.menu.is_none());
         assert_eq!(state.version, 1);
+    }
+
+    #[test]
+    fn focus_tracks_its_original_folder_after_sibling_removal() {
+        let tree = folder(
+            "root",
+            vec![
+                folder("first", vec![file("a", 5)]),
+                folder("second", vec![file("b", 10)]),
+                folder("third", vec![file("c", 20)]),
+            ],
+        );
+        let mut state = model(tree.clone());
+        state.zoom(vec![1]);
+        state.forget(vec![vec![0], vec![0]]);
+        assert_eq!(state.focus, [0]);
+        assert_eq!(state.focus_node().unwrap().name, "second");
+        assert_eq!(state.tree.as_ref().unwrap().size, 30);
+        let mut state = model(tree);
+        state.zoom(vec![1]);
+        state.forget(vec![vec![1]]);
+        assert!(state.focus.is_empty());
+    }
+
+    #[test]
+    fn current_receipts_resolve_paths_not_old_indices_and_refresh_aggregates() {
+        let mut rest = file("smaller files", 20);
+        rest.kind = Kind::Rest;
+        let mut state = model(folder(
+            "root",
+            vec![folder("kept", vec![file("a", 10)]), file("gone", 5), rest],
+        ));
+        state.done = Some((Duration::ZERO, false, 0, 7));
+        let recycled = Recycled::new([state.root.join("gone")]);
+        assert_eq!(
+            state.recycled(&Recycled::default(), Some(7)),
+            ScanUpdate::Unchanged
+        );
+        assert_eq!(state.version, 0);
+        assert_eq!(state.recycled(&recycled, Some(6)), ScanUpdate::Rescan);
+        assert_eq!(state.tree.as_ref().unwrap().size, 35);
+        let first = Recycled::new([state.root.join("kept")]);
+        assert_eq!(state.recycled(&first, Some(7)), ScanUpdate::Apply);
+        assert_eq!(state.tree.as_ref().unwrap().size, 25);
+        assert_eq!(state.recycled(&recycled, Some(7)), ScanUpdate::Apply);
+        assert_eq!(state.tree.as_ref().unwrap().size, 20);
+        assert_eq!(state.tree.as_ref().unwrap().children[0].kind, Kind::Rest);
+        let recycled = Recycled::new([state.root.join("unrepresented-small-file")]);
+        assert_eq!(state.recycled(&recycled, Some(7)), ScanUpdate::Rescan);
+        assert_eq!(state.tree.as_ref().unwrap().size, 20);
+        assert_eq!(
+            state.recycled(&Recycled::new([state.root.clone()]), Some(7)),
+            ScanUpdate::RootRecycled
+        );
     }
 }

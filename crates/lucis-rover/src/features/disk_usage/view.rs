@@ -7,6 +7,10 @@ use super::state::{DiskUsageModel, Scan, Summary, ext_of};
 use super::treemap::{Cell, treemap};
 use crate::app::App;
 use crate::jobs::What;
+use crate::services::{
+    scan_receipts::{Recycled, ScanUpdate},
+    wake::Wake,
+};
 use crate::theme::{Theme, file_type_color, glyph};
 use crate::ui::widgets::ghost_button;
 use egui::{Align, Align2, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
@@ -39,6 +43,24 @@ pub(crate) struct DiskUsage {
 }
 
 impl DiskUsage {
+    pub(crate) fn snapshot(&self) -> Option<u64> {
+        self.state.snapshot()
+    }
+
+    pub(crate) fn confirm_recycled(
+        &mut self,
+        recycled: &Recycled,
+        origin: Option<u64>,
+        wake: &Wake,
+    ) -> bool {
+        match self.state.recycled(recycled, origin) {
+            ScanUpdate::Rescan => self.state.start(wake),
+            ScanUpdate::RootRecycled => return true,
+            ScanUpdate::Unchanged | ScanUpdate::Apply => {}
+        }
+        false
+    }
+
     fn new(root: PathBuf, sunburst: bool, color_by: ColorBy, ctx: &egui::Context) -> Self {
         Self {
             state: DiskUsageModel::new(root, &crate::ui::repaint::wake(ctx)),
@@ -152,7 +174,6 @@ impl App {
             }
             Act::Trash(p) => {
                 if let Some(path) = d.state.path_of(&p) {
-                    d.state.forget(vec![p]);
                     self.start_steps(
                         What::Trash(vec![path.clone()]),
                         vec![Step::Trash(vec![path])],
