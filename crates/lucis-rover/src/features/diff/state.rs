@@ -7,6 +7,7 @@ use crate::services::{
     wake::Wake,
 };
 use lucis_rover_core::format::format_size;
+use lucis_rover_core::path_draft::PathDraft;
 use lucis_rover_ops::{
     osfs,
     textdiff::{self, Diff, Options, Text},
@@ -127,7 +128,7 @@ struct Saving {
 }
 
 pub(crate) struct FileDiff {
-    pub(super) paths: [String; 2],
+    pub(super) paths: [PathDraft; 2],
     pub(super) content: Content,
     pub(super) opts: Options,
     pub(super) only_diffs: bool,
@@ -150,7 +151,7 @@ pub(crate) struct FileDiff {
 
 impl FileDiff {
     pub(super) fn new(a: Option<PathBuf>, b: Option<PathBuf>, wake: &Wake, dark: bool) -> Self {
-        let s = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
+        let s = |p: Option<PathBuf>| p.map(PathDraft::from).unwrap_or_default();
         let mut d = Self {
             paths: [s(a), s(b)],
             content: Content::Empty,
@@ -168,7 +169,7 @@ impl FileDiff {
             back_to_compare: false,
             saved: false,
         };
-        if d.paths.iter().all(|p| !p.trim().is_empty()) {
+        if d.paths.iter().all(|p| !p.text().trim().is_empty()) {
             d.load(wake, dark);
         }
         d
@@ -201,10 +202,7 @@ impl FileDiff {
     }
 
     pub(super) fn load(&mut self, wake: &Wake, dark: bool) {
-        let paths = self
-            .paths
-            .clone()
-            .map(|p| PathBuf::from(p.trim().trim_matches('"')));
+        let paths = self.paths.each_ref().map(|p| p.value().into_owned());
         let opts = self.opts;
         self.start_worker(wake, move |cancel| load(&paths, opts, dark, cancel));
     }
@@ -860,6 +858,73 @@ mod tests {
         finish(&mut comparison);
         assert!(matches!(comparison.content, Content::Text(_)));
         (temp, comparison)
+    }
+
+    #[cfg(windows)]
+    fn native_path_save_targets_the_selection_or_explicit_edit(
+        name: std::ffi::OsString,
+        alias: std::ffi::OsString,
+        explicit_alias: bool,
+    ) {
+        let temp = crate::archive::tests::Temp::new("diff-native-path-save");
+        let source = temp.0.join(name);
+        let alias = temp.0.join(alias);
+        let other = temp.0.join("other.txt");
+        osfs::write(&source, b"native original\n").unwrap();
+        osfs::write(&alias, b"foreign alias\n").unwrap();
+        osfs::write(&other, b"replacement\n").unwrap();
+        let wake = Wake::new(|_| {});
+        let mut comparison = FileDiff::new(Some(source.clone()), Some(other), &wake, true);
+        finish(&mut comparison);
+        assert!(matches!(comparison.content, Content::Text(_)));
+        if explicit_alias {
+            comparison.paths[0].apply_edit();
+            comparison.load(&wake, true);
+            finish(&mut comparison);
+        }
+        comparison.copy(0, false);
+        comparison.save(0, &wake);
+        finish_saves(&mut comparison);
+        assert!(!comparison.dirty(), "{:?}", comparison.status);
+        if explicit_alias {
+            assert_eq!(osfs::read(&alias).unwrap(), b"replacement\n");
+            assert_eq!(osfs::read(&source).unwrap(), b"native original\n");
+        } else {
+            assert_eq!(osfs::read(&alias).unwrap(), b"foreign alias\n");
+            assert_eq!(osfs::read(&source).unwrap(), b"replacement\n");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_a_native_path_draft_never_overwrites_its_replacement_display_alias() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        native_path_save_targets_the_selection_or_explicit_edit(
+            OsString::from_wide(&[0xd800]),
+            OsString::from_wide(&[0xfffd]),
+            false,
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_a_native_path_draft_keeps_a_literal_trailing_space() {
+        native_path_save_targets_the_selection_or_explicit_edit(
+            "source.txt ".into(),
+            "source.txt".into(),
+            false,
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_explicit_display_alias_edit_can_retarget_the_native_comparison() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        native_path_save_targets_the_selection_or_explicit_edit(
+            OsString::from_wide(&[0xd800]),
+            OsString::from_wide(&[0xfffd]),
+            true,
+        );
     }
 
     fn comparison(left: &str, right: &str) -> FileDiff {

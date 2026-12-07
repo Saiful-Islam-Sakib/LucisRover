@@ -355,14 +355,20 @@ fn paths_row(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
                     .margin(egui::Margin::symmetric(8, 6)),
             )
         };
-        let a = field(ui, &mut d.paths[0], "Left file");
+        let a = field(ui, d.paths[0].text_mut(), "Left file");
+        if a.changed() {
+            d.paths[0].apply_edit();
+        }
         if theme::icon_button(ui, glyph::SWAP, true)
             .on_hover_text("Swap sides")
             .clicked()
         {
             *act = Some(Act::Swap);
         }
-        let b = field(ui, &mut d.paths[1], "Right file");
+        let b = field(ui, d.paths[1].text_mut(), "Right file");
+        if b.changed() {
+            d.paths[1].apply_edit();
+        }
         let enter = (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(Key::Enter));
         if ghost_button(ui, t, Some(glyph::COMPARE), "Compare", false)
             .on_hover_text("Compare again (reloads both files)")
@@ -853,7 +859,7 @@ fn hex_body(ui: &mut Ui, rect: Rect, d: &mut FileDiff, t: &Theme) {
     for k in 0..2 {
         let x = rect.left() + off_w + k as f32 * (side_w + mid);
         let (size, modified) = b.meta[k];
-        let path = PathBuf::from(d.paths[k].trim());
+        let path = d.paths[k].value();
         let p = ui.painter();
         p.text(
             Pos2::new(x, rect.top() + 2.0),

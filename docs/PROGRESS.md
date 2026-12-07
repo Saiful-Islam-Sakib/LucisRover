@@ -428,6 +428,20 @@ Phases 4-5 and the final system/regression gate are still pending.
   moves/Undo and copies assert original, replacement and collision bytes explicitly.
   No real Bin operation was run. Native UI drafts/persistence, case-sensitive provider
   identities and other application naming consumers remain separate tracked work.
+- Native comparison path drafts are fixed: two red owned-file regressions proved loading
+  and saving the wrong file through U+FFFD display substitution and trimming a literal
+  trailing space. The shared renderer-independent `core/path_draft` retains selected
+  native paths; explicit edits retain the existing quoted/pasted-path parsing policy.
+  Comparison load/reload, side swapping and binary headings use the native draft value.
+  An explicit edit can intentionally choose the Unicode display-alias file, rather than
+  freezing the original selection. Three actual save/retarget regressions and two shared
+  draft regressions pass; all 29 focused Core/app cases, formatting, strict selected-package
+  all-target Clippy and the app build pass.
+  The built comparison matches the verified save-task reference with zero raw changed
+  pixels and unchanged immutable fixture hashes (`refactor-diff-path-drafts/after.png`).
+  The first capture used Go to folder instead of the command palette and was rejected;
+  the correct Ctrl+Shift+P replay opened the actual comparison view. Other native text/
+  persistence consumers and the remaining Phase 3 worker/seam work are not yet complete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
