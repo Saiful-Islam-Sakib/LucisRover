@@ -1042,14 +1042,19 @@ impl App {
 
     /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
-        let (saving, unsaved) = (self.file_diff_saving(), self.file_diff_dirty());
-        if ctx.input(|i| i.viewport().close_requested()) && self.ops.gate_close(saving, unsaved) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.archive.block_openings();
+            let finishing = self.file_diff_saving() || self.archive.opening();
+            let unsaved = self.file_diff_dirty();
+            if self.ops.gate_close(finishing, unsaved) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
     }
 
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
+        self.archive.block_openings();
         if let Err(error) = self.ops.begin_quit() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1057,28 +1062,27 @@ impl App {
             ));
             return;
         }
+        self.archive.cancel_openings();
         self.finish_quit();
     }
 
     pub(crate) fn cancel_quit(&mut self) {
         self.ops.cancel_closing();
+        self.archive.keep_running();
         self.restart_on_exit = false;
     }
 
     pub(crate) fn finish_quit(&mut self) {
-        if self.ops.quitting && (self.ops.busy() || self.file_diff_saving()) {
+        let finishing = self.file_diff_saving() || self.archive.opening();
+        if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;
         }
-        if self.ops.quitting
-            && !self.ops.busy()
-            && !self.file_diff_saving()
-            && self.ops.persistence_pending()
-        {
+        if self.ops.quitting && !self.ops.busy() && !finishing && self.ops.persistence_pending() {
             self.ops.confirm_quit = true;
             return;
         }
-        if !self.ops.quit_ready(self.file_diff_saving()) {
+        if !self.ops.quit_ready(finishing) {
             return;
         }
         if self.file_diff_dirty() {

@@ -33,7 +33,6 @@ pub(crate) enum Msg {
     SearchCompleted(Box<crate::search::SearchReport>),
     /// Search-box results for a tab: (tab id, generation, results).
     BoxSearch(u64, u64, Box<Result<crate::boxsearch::Found, String>>),
-    ArchiveLoaded(u64, Result<std::sync::Arc<crate::archive::Catalog>, String>),
     FolderTip(PathBuf, String),
     DetailsLoaded(PathBuf, Result<crate::preview::PreviewData, String>),
     Shell(crate::shellmenu::Reply),
@@ -90,7 +89,6 @@ impl App {
                 }
                 Msg::SearchCompleted(report) => self.search_completed(*report),
                 Msg::BoxSearch(tab, generation, r) => self.box_search_done(tab, generation, *r),
-                Msg::ArchiveLoaded(id, result) => self.archive_loaded(id, result),
                 Msg::FolderTip(path, tip) => self.folder_tip_ready(path, tip),
                 Msg::DetailsLoaded(path, result) => self.details_loaded(path, result),
                 Msg::Network(m) => self.network_msg(m),

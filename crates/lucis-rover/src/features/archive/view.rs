@@ -1,14 +1,11 @@
 //! Read-only archive browser (ZIP, 7z, tar.*, .gz/.xz/.bz2). The archive is read once on a worker
 //! thread; moving between folders inside it is then instant.
 
-use std::{path::PathBuf, sync::Arc, thread};
+use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
 
-use crate::{
-    app::{App, Msg},
-    archive::{ArchiveEntry, Catalog},
-};
+use crate::{app::App, archive::ArchiveEntry, ui::repaint::wake};
 
 pub(crate) use super::state::ArchiveState;
 
@@ -21,36 +18,23 @@ enum Action {
 
 impl App {
     pub(crate) fn open_archive(&mut self, path: PathBuf) {
-        let request_id = self.archive.begin(path.clone());
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let result = crate::archive::catalog(&path, crate::archive::BROWSE_LIMIT, &|| true)
-                .map(Arc::new);
-            if tx.send(Msg::ArchiveLoaded(request_id, result)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+        if let Err(error) = self.archive.request(path, &wake(&self.ctx)) {
+            self.notify(error);
+        }
     }
 
-    pub(crate) fn archive_loaded(&mut self, request_id: u64, result: Result<Arc<Catalog>, String>) {
-        self.archive.loaded(request_id, result);
+    pub(crate) fn poll_archive_workers(&mut self) {
+        let notices = self.archive.poll();
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
+        }
     }
 
     /// Extracts one file to a temp folder and opens it with its default app.
     fn open_archive_file(&mut self, name: String) {
-        let Some(archive) = self.archive.path.clone() else {
-            return;
-        };
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let result =
-                crate::archive::extract_one(&archive, &name, &std::env::temp_dir(), &|| true)
-                    .and_then(|file| file.open_with(crate::win::shell_open));
-            if let Err(e) = result {
-                let _ = tx.send(Msg::Notice(e));
-                ctx.request_repaint();
-            }
-        });
+        if let Err(error) = self.archive.open_file(name, &wake(&self.ctx)) {
+            self.notify(error);
+        }
     }
 
     pub(crate) fn archive_window(&mut self, ctx: &egui::Context) {
@@ -86,13 +70,13 @@ impl App {
                     } else {
                         format!("/{}", self.archive.prefix)
                     });
-                    if self.archive.loading {
+                    if self.archive.loading() {
                         ui.spinner();
                         ui.label("Reading archive…");
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(!self.archive.loading, egui::Button::new("Extract all"))
+                            .add_enabled(!self.archive.loading(), egui::Button::new("Extract all"))
                             .on_hover_text("Extract into a new folder next to the archive")
                             .clicked()
                         {
@@ -141,9 +125,7 @@ impl App {
                 );
             });
         if !open {
-            self.archive.open = false;
-            self.archive.catalog = None;
-            self.archive.listing = None;
+            self.archive.close();
         }
         match action {
             Some(Action::Enter(name)) => {

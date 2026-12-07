@@ -242,6 +242,9 @@ pub(crate) fn catalog_file(
 ) -> Result<Catalog, String> {
     let format = format(path).ok_or_else(|| "This isn't a supported archive.".to_owned())?;
     let mut cat = Catalog::default();
+    if !keep_going() {
+        return Ok(cat);
+    }
     let push = |cat: &mut Catalog, e: RawEntry| {
         if cat.entries.len() >= limit {
             cat.truncated = true;
@@ -256,6 +259,9 @@ pub(crate) fn catalog_file(
             let mut zip = zip::ZipArchive::new(file)
                 .map_err(|e| format!("Couldn't read ZIP archive {}: {e}", path.display()))?;
             for i in 0..zip.len() {
+                if !keep_going() {
+                    break;
+                }
                 let f = zip.by_index_raw(i).map_err(zip_error)?;
                 let Some(name) = safe_archive_name(f.name()) else {
                     cat.skipped += 1;
@@ -279,6 +285,9 @@ pub(crate) fn catalog_file(
             )
             .map_err(|e| format!("Couldn't read 7z archive: {}", sevenz_error(e)))?;
             for f in &reader.archive().files {
+                if !keep_going() {
+                    break;
+                }
                 if f.is_anti_item() {
                     continue;
                 }
@@ -305,6 +314,9 @@ pub(crate) fn catalog_file(
                 .entries()
                 .map_err(|e| format!("Couldn't read tar archive: {e}"))?;
             for entry in entries {
+                if !keep_going() {
+                    break;
+                }
                 let entry = entry.map_err(|e| format!("Couldn't read tar archive: {e}"))?;
                 match tar_entry(&entry) {
                     TarKind::Entry(e) => {
@@ -668,6 +680,27 @@ pub(crate) mod tests {
         let nested = children(&cat, "docs/");
         assert_eq!(nested.entries[0].name, "readme.txt");
         assert_eq!(nested.entries[0].size, Some(7));
+    }
+
+    #[test]
+    fn cancelled_catalogs_do_not_walk_unsafe_entries_or_single_file_metadata() {
+        let temp = Temp::new("archive-catalog-cancel");
+        let zip_path = temp.0.join("unsafe.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        for index in 0..20 {
+            zip.start_file(
+                format!("../unsafe-{index}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        }
+        zip.finish().unwrap();
+        let gzip_path = temp.0.join("notes.txt.gz");
+        std::fs::write(&gzip_path, gzip(b"archive bytes")).unwrap();
+        for path in [zip_path, gzip_path] {
+            let result = catalog(&path, BROWSE_LIMIT, &|| false).unwrap();
+            assert!(result.entries.is_empty() && result.skipped == 0);
+        }
     }
 
     #[test]

@@ -896,6 +896,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Archive browser/open named-task ownership remains next; symbolic ownership, other workers,
   legacy history/persistence and the remaining Phase 3-5/final system gates are still pending.
 
+- R3 archive-browser task ownership complete: catalog and accepted file Opens now use named,
+  feature-owned tasks instead of raw threads, global catalog replies and wrapping request IDs.
+  Replacing/closing a browser cancels only its catalog; accepted Opens retain independent
+  ownership. Catalog cancellation is checked before decoding and before processing entries,
+  including unsafe/skipped entries. Native/parser stages remain cooperatively cancellable.
+  Open completion receipts survive late task/wake failures and are applied only after actual
+  exit. A missing receipt never confirms a launch; concurrent failure notices are combined
+  rather than replacing each other in the toast. Retired catalog failures remain visible.
+  Normal app close/restart blocks new archive work, persists operation data before cancelling
+  accepted Opens, and waits for extraction, exact temporary cleanup and started launches to
+  finish. Keep running re-enables acceptance without pretending cancelled work was uncancelled.
+  The quit dialog explains pending archive work. Accepted/uncertain external copies retain
+  the preceding temporary-storage policy; no eviction or forcible native interruption is added.
+  Eight lifecycle cases plus a catalog cancellation regression cover stale results, actual-exit
+  ordering, real partial-output cleanup, browser/app close and confirmed/unknown launch results.
+  **56 focused app cases pass**, with formatting, strict app all-target Clippy, app build and
+  whitespace checks. Native TAR browsing displays both safe entries and the skipped unsafe
+  entry; actual folder navigation displays `/docs/` and `readme.txt` (22 B). Fixture SHA-256
+  remains unchanged. Evidence: session artifact `refactor-archive-tasks`.
+  The 1140x430 archive-window comparison has exactly two one-unit RGB changes in the native
+  TAR icon visible through the glass background, not a raw-zero match; tolerance 1 passes
+  with no masks. The first replay's changed navigation-tree backdrop was rejected, then the
+  owned directory topology was matched. Default-app launches are injected in lifecycle tests;
+  the native pending-Open quit dialog/default associations were not exercised. No real Bin,
+  admin/global change or unrelated process termination was used.
+  Remaining listing/service/feature workers, symbolic ownership, legacy history/persistence
+  and the other Phase 3-5/final workspace/system gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

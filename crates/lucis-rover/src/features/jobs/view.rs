@@ -284,6 +284,7 @@ impl App {
         let saving = self.file_diff_saving();
         let unsaved = self.file_diff_dirty();
         let transfers = self.ops.busy();
+        let archive = self.archive.opening();
         let persistence = self.ops.persistence_pending();
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -293,6 +294,7 @@ impl App {
                 "The comparison has unsaved changes"
             } else if persistence { "Operation data hasn't been saved" }
             else if closing { "Stopping file operations" }
+            else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
             if transfers {
                 ui.label(if closing {
@@ -306,6 +308,13 @@ impl App {
                 ui.label("Started saves must finish before closing. If a save fails, the comparison stays open with its unsaved changes.");
             } else if unsaved {
                 ui.label("Save or discard the file comparison's changes before closing. Failed saves keep your changes available.");
+            }
+            if archive {
+                ui.label(if closing {
+                    "Waiting for archive extraction, temporary-file cleanup and any application launch already in progress to finish."
+                } else {
+                    "Closing cancels pending archive-file opens. An application launch that already started must finish before the app closes."
+                });
             }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
@@ -329,6 +338,7 @@ impl App {
                     if closing && !persistence { "Waiting for operations..." }
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
+                    else if archive && !transfers { "Cancel archive opens and close" }
                     else { "Cancel transfers and close" }
                 )).clicked() {
                     choice = Some(Choice::Finish);
