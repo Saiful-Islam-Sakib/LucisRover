@@ -92,6 +92,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   return-to-compare path uses the same boundary.
   Two focused regressions verify root/side-scoped pane marks and tree filtering/collapse
   behavior. Formatting, strict app Clippy and the focused regressions pass.
+- R2.2 checksum/editor state complete: checksum calculation/verdict state, rename preview
+  caching, archive-name validation and disk-management request validation live beside their
+  views without renderer imports. Checksum workers receive the shared wake callback.
+  Six focused regressions pass, including three new checks for incomplete/list/pair verdicts
+  and rename cache invalidation after extension changes or invalid-then-corrected regex rules.
+  Formatting and strict app Clippy pass. Worker lifecycle and existing filesystem-error
+  behavior remain unchanged; the final checksum-result/poll ordering race is a Phase 3 fix.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

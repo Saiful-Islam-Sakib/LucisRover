@@ -12,54 +12,8 @@ use crate::app::App;
 use crate::jobs::What;
 use crate::theme::Theme;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExtMode {
-    Keep,
-    Lower,
-    Change,
-}
-
-pub(crate) struct BatchRename {
-    side: usize,
-    items: Vec<Item>,
-    rules: Rules,
-    ext_mode: ExtMode,
-    ext_text: String,
-    /// Lower-case paths of everything in the items' folders, to flag clashes without disk reads
-    /// every frame.
-    taken: HashSet<String>,
-    cache: Option<(Rules, Result<Vec<Preview>, String>)>,
-    focus: u8,
-}
-
-impl BatchRename {
-    fn effective_rules(&self) -> Rules {
-        let mut r = self.rules.clone();
-        r.ext_lower = self.ext_mode == ExtMode::Lower;
-        r.new_ext = (self.ext_mode == ExtMode::Change).then(|| self.ext_text.trim().to_owned());
-        r
-    }
-
-    fn preview(&mut self) -> &Result<Vec<Preview>, String> {
-        let rules = self.effective_rules();
-        if self.cache.as_ref().is_none_or(|(r, _)| *r != rules) {
-            let taken = &self.taken;
-            let exists = |p: &Path| taken.contains(&p.to_string_lossy().to_lowercase());
-            let result = batch::preview(&self.items, &rules, &exists);
-            self.cache = Some((rules, result));
-        }
-        &self.cache.as_ref().expect("just filled").1
-    }
-}
-
-fn listing(dirs: &HashSet<PathBuf>) -> HashSet<String> {
-    dirs.iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .map(|e| e.path().to_string_lossy().to_lowercase())
-        .collect()
-}
+pub(crate) use super::state::BatchRename;
+use super::state::*;
 
 impl App {
     /// Opens the dialog for the selection on side `s` (in the order shown).

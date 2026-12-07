@@ -2,93 +2,21 @@
 //! compared with a pasted digest or with each other, saved as a checksum list, or checked
 //! against a list (`*.sha256`, `SHA256SUMS`, `*.md5`, `*.b3`, `*.sfv`, …).
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 use egui::{Align, FontId, Id, Key, Layout, Modifiers, RichText, Ui};
 use lucis_rover_core::format::format_size;
-use lucis_rover_ops::{names, osfs};
 
 use crate::app::App;
 use crate::checksum::{self, Algo};
 use crate::compare_ui::{green, red};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::repaint::wake;
 use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
-type Done = (usize, Vec<Algo>, Result<Vec<String>, String>);
-
-struct Shared {
-    done: AtomicU64,
-    cancel: AtomicBool,
-    finished: AtomicBool,
-    current: Mutex<Option<usize>>,
-    results: Mutex<Vec<Done>>,
-}
-
-struct Job {
-    shared: Arc<Shared>,
-    total: u64,
-}
-
-struct Row {
-    path: PathBuf,
-    size: Option<u64>,
-    hex: [Option<String>; 6],
-    /// Digest the row is checked against (from a checksum list).
-    expected: Option<(Algo, String)>,
-    error: Option<String>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Verdict {
-    Ok,
-    Failed,
-    Missing,
-    Pending,
-}
-
-impl Row {
-    fn new(path: PathBuf, expected: Option<(Algo, String)>) -> Row {
-        let meta = osfs::metadata(&path);
-        let error = match &meta {
-            Ok(m) if m.is_file() => None,
-            Ok(_) => Some("Not a file".to_owned()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some("Missing".to_owned()),
-            Err(e) => Some(e.to_string()),
-        };
-        Row {
-            size: meta.ok().map(|m| m.len()),
-            path,
-            hex: Default::default(),
-            expected,
-            error,
-        }
-    }
-
-    fn verdict(&self) -> Option<Verdict> {
-        let (algo, want) = self.expected.as_ref()?;
-        Some(if self.error.is_some() {
-            Verdict::Missing
-        } else {
-            match &self.hex[algo.index()] {
-                Some(h) if h == want => Verdict::Ok,
-                Some(_) => Verdict::Failed,
-                None => Verdict::Pending,
-            }
-        })
-    }
-}
-
-pub(crate) struct Checksums {
-    rows: Vec<Row>,
-    on: [bool; 6],
-    /// The checksum list being verified.
-    list: Option<PathBuf>,
-    pasted: String,
-    job: Option<Job>,
-    status: Option<String>,
-}
+pub(crate) use super::state::Checksums;
+use super::state::*;
 
 enum Act {
     Toggle(Algo),
@@ -96,209 +24,6 @@ enum Act {
     Save(Algo),
     CopyAll,
     Close,
-}
-
-impl Checksums {
-    fn new(rows: Vec<Row>, on: [bool; 6], list: Option<PathBuf>, ctx: &egui::Context) -> Self {
-        let mut c = Checksums {
-            rows,
-            on,
-            list,
-            pasted: String::new(),
-            job: None,
-            status: None,
-        };
-        c.start(ctx);
-        c
-    }
-
-    fn algos(&self) -> Vec<Algo> {
-        Algo::ALL
-            .into_iter()
-            .filter(|a| self.on[a.index()])
-            .collect()
-    }
-
-    /// Hashes whatever is still missing for the ticked algorithms (and listed digests).
-    fn start(&mut self, ctx: &egui::Context) {
-        self.cancel();
-        let on = self.on;
-        let work: Vec<(usize, PathBuf, Vec<Algo>)> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.error.is_none())
-            .filter_map(|(i, r)| {
-                let want: Vec<Algo> = Algo::ALL
-                    .into_iter()
-                    .filter(|a| on[a.index()] || r.expected.as_ref().is_some_and(|e| e.0 == *a))
-                    .filter(|a| r.hex[a.index()].is_none())
-                    .collect();
-                (!want.is_empty()).then(|| (i, r.path.clone(), want))
-            })
-            .collect();
-        if work.is_empty() {
-            return;
-        }
-        let total = work
-            .iter()
-            .map(|(i, ..)| self.rows[*i].size.unwrap_or(0))
-            .sum();
-        let shared = Arc::new(Shared {
-            done: AtomicU64::new(0),
-            cancel: AtomicBool::new(false),
-            finished: AtomicBool::new(false),
-            current: Mutex::new(None),
-            results: Mutex::new(Vec::new()),
-        });
-        let sh = shared.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for (i, path, algos) in work {
-                if sh.cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                *sh.current.lock().unwrap() = Some(i);
-                let r = checksum::hash_file(&path, &algos, &sh.done, &sh.cancel);
-                if r.as_ref()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::Interrupted)
-                {
-                    break;
-                }
-                let r = r.map_err(|e| e.to_string());
-                sh.results.lock().unwrap().push((i, algos, r));
-                ctx.request_repaint();
-            }
-            sh.finished.store(true, Ordering::Relaxed);
-            ctx.request_repaint();
-        });
-        self.job = Some(Job { shared, total });
-    }
-
-    fn cancel(&mut self) {
-        if let Some(j) = self.job.take() {
-            j.shared.cancel.store(true, Ordering::Relaxed);
-            self.drain(&j);
-        }
-    }
-
-    fn drain(&mut self, j: &Job) {
-        for (i, algos, r) in j.shared.results.lock().unwrap().drain(..) {
-            let row = &mut self.rows[i];
-            match r {
-                Ok(hex) => {
-                    for (a, h) in algos.into_iter().zip(hex) {
-                        row.hex[a.index()] = Some(h);
-                    }
-                }
-                Err(e) => row.error = Some(e),
-            }
-        }
-    }
-
-    fn poll(&mut self) {
-        if let Some(j) = self.job.take() {
-            self.drain(&j);
-            if !j.shared.finished.load(Ordering::Relaxed) {
-                self.job = Some(j);
-            }
-        }
-    }
-
-    /// The row and algorithm whose digest equals the pasted one.
-    fn pasted_match(&self) -> Option<Result<(usize, Algo), ()>> {
-        let want = checksum::normalize(&self.pasted)?;
-        Some(
-            self.rows
-                .iter()
-                .enumerate()
-                .find_map(|(i, r)| {
-                    Algo::ALL
-                        .into_iter()
-                        .find(|a| r.hex[a.index()].as_deref() == Some(want.as_str()))
-                        .map(|a| (i, a))
-                })
-                .ok_or(()),
-        )
-    }
-
-    /// For exactly two files: whether they match, by the first algorithm both have.
-    fn pair_verdict(&self) -> Option<(bool, Algo)> {
-        let [a, b] = self.rows.as_slice() else {
-            return None;
-        };
-        if self.list.is_some() {
-            return None;
-        }
-        Algo::ALL.into_iter().find_map(|x| {
-            let i = x.index();
-            Some((a.hex[i].as_ref()? == b.hex[i].as_ref()?, x))
-        })
-    }
-
-    fn save(&mut self, algo: Algo) {
-        let items: Vec<(&Path, &str)> = self
-            .rows
-            .iter()
-            .filter_map(|r| Some((r.path.as_path(), r.hex[algo.index()].as_deref()?)))
-            .collect();
-        if items.is_empty() {
-            return;
-        }
-        let paths: Vec<&Path> = items.iter().map(|i| i.0).collect();
-        let Some(base) = checksum::common_folder(&paths) else {
-            return;
-        };
-        let stem = match paths.as_slice() {
-            [one] => one
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            _ => "checksums".to_owned(),
-        };
-        let name = format!("{stem}.{}", algo.ext());
-        let mut target = base.join(&name);
-        if target.exists() {
-            target = names::unique_path(&base, &name, false, names::UniqueStyle::Numbered);
-        }
-        let text = checksum::list_text(algo, &base, &items);
-        self.status = Some(match osfs::write(&target, text) {
-            Ok(()) => format!(
-                "Saved {}",
-                target.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            Err(e) => format!("Couldn't save the list: {e}"),
-        });
-    }
-
-    fn all_text(&self) -> String {
-        let mut out = String::new();
-        for a in self.algos() {
-            let items: Vec<(&Path, &str)> = self
-                .rows
-                .iter()
-                .filter_map(|r| Some((r.path.as_path(), r.hex[a.index()].as_deref()?)))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            if self.algos().len() > 1 {
-                out.push_str(&format!("# {}\n", a.name()));
-            }
-            let paths: Vec<&Path> = items.iter().map(|i| i.0).collect();
-            let base = checksum::common_folder(&paths).unwrap_or_default();
-            out.push_str(&checksum::list_text(a, &base, &items));
-        }
-        out
-    }
-}
-
-impl Drop for Checksums {
-    fn drop(&mut self) {
-        if let Some(j) = &self.job {
-            j.shared.cancel.store(true, Ordering::Relaxed);
-        }
-    }
 }
 
 impl App {
@@ -334,7 +59,7 @@ impl App {
                         rows,
                         [false; 6],
                         Some(list.clone()),
-                        &self.ctx,
+                        &wake(&self.ctx),
                     ));
                     return;
                 }
@@ -346,7 +71,7 @@ impl App {
             }
         }
         let rows = paths.into_iter().map(|p| Row::new(p, None)).collect();
-        self.checksums = Some(Checksums::new(rows, on, None, &self.ctx));
+        self.checksums = Some(Checksums::new(rows, on, None, &wake(&self.ctx)));
     }
 
     pub(crate) fn checksums_window(&mut self, ctx: &egui::Context) {
@@ -381,7 +106,7 @@ impl App {
                     self.settings.checksum_algos =
                         c.algos().iter().map(|a| a.name().to_owned()).collect();
                 }
-                c.start(ctx);
+                c.start(&wake(ctx));
             }
             Act::Cancel => c.cancel(),
             Act::Save(a) => c.save(a),

@@ -1,10 +1,7 @@
 //! "Compress to…": pick the archive name, format (ZIP, 7z, tar, tar.gz, tar.xz, tar.bz2), level
 //! and, for 7z, a password. The work runs as a background job in `zipjob.rs`.
 
-use std::path::PathBuf;
-
 use egui::{Id, Modal, RichText, TextEdit};
-use lucis_rover_ops::names::invalid_name_reason;
 
 use crate::app::App;
 use crate::jobs::What;
@@ -12,23 +9,7 @@ use crate::theme::{Theme, glyph};
 use crate::ui::widgets::{ghost_button, primary_button};
 use crate::zipjob::{Pack, PackFormat, PackLevel, pack_name};
 
-pub(crate) struct PackDialog {
-    sources: Vec<PathBuf>,
-    dir: PathBuf,
-    name: String,
-    pack: Pack,
-    show_password: bool,
-    error: Option<String>,
-    focus: bool,
-}
-
-/// Splits a typed extension off the name: "backup.tar.gz" gives ("backup", tar.gz).
-fn split_format(name: &str) -> (&str, Option<PackFormat>) {
-    match PackFormat::of_name(name) {
-        Some(f) => (&name[..name.len() - f.ext().len()], Some(f)),
-        None => (name, None),
-    }
-}
+pub(crate) use super::state::PackDialog;
 
 impl App {
     pub(crate) fn compress_as(&mut self, s: usize) {
@@ -137,20 +118,9 @@ impl App {
             close = true;
         }
         if go {
-            let typed = d.name.trim().to_owned();
-            let (stem, typed_format) = split_format(&typed);
-            let stem = stem.trim_end().to_owned();
-            if let Some(f) = typed_format {
-                d.pack.format = f;
-            }
-            let file = format!("{stem}{}", d.pack.format.ext());
-            let dest = d.dir.join(&file);
-            d.error = invalid_name_reason(&stem).map(str::to_owned).or_else(|| {
-                std::fs::symlink_metadata(&dest)
-                    .is_ok()
-                    .then(|| format!("\"{file}\" already exists here."))
-            });
-            if d.error.is_none() {
+            let destination = d.destination();
+            d.error = destination.as_ref().err().cloned();
+            if let Ok(dest) = destination {
                 let Some(d) = self.pack.take() else { return };
                 self.settings.pack_format = d.pack.format;
                 self.settings.pack_level = d.pack.level;
@@ -165,22 +135,5 @@ impl App {
         if close {
             self.pack = None;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typed_extensions_pick_the_format() {
-        assert_eq!(
-            split_format("backup.tar.gz"),
-            ("backup", Some(PackFormat::TarGz))
-        );
-        assert_eq!(split_format("a.TAR"), ("a", Some(PackFormat::Tar)));
-        assert_eq!(split_format("x.7z"), ("x", Some(PackFormat::SevenZ)));
-        assert_eq!(split_format("report v2"), ("report v2", None));
-        let _ = pack_name;
     }
 }
