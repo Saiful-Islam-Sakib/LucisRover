@@ -4,266 +4,25 @@
 //! * "Compare split panes" marks differences in place in both panes, with a bar above
 //!   them that keeps the comparison in step with the folders the panes show.
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
 
 use egui::{Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use lucis_rover_core::format::format_size;
-use lucis_rover_ops::compare::{self, Action, Dir, Item, Mode, Options, Planned, Progress, State};
+use lucis_rover_ops::compare::{self, Action, Dir, Mode, State};
 use lucis_rover_ops::exec::Policy;
 
 use crate::app::App;
 use crate::jobs::What;
 use crate::theme::{self, Theme, glyph};
+use crate::ui::repaint::wake;
 use crate::ui::widgets::{ghost_button, pill_at as pill, primary_button};
 
+pub(crate) use super::state::Compare;
+use super::state::*;
+
 const ROW: f32 = 26.0;
-/// Quiet time after the last change before the panes are compared again.
-const SETTLE: Duration = Duration::from_millis(800);
-
-/// Watches both compared folders (with subfolders) so the pane marks follow changes.
-struct LiveWatch {
-    roots: (PathBuf, PathBuf),
-    _watchers: Vec<RecommendedWatcher>,
-    events: Arc<AtomicU64>,
-    seen: u64,
-    /// When the latest change was noticed; cleared once a fresh compare starts.
-    dirty_at: Option<Instant>,
-}
-
-impl LiveWatch {
-    fn new(roots: (PathBuf, PathBuf), ctx: &egui::Context) -> Self {
-        let events = Arc::new(AtomicU64::new(0));
-        let watchers = [&roots.0, &roots.1]
-            .into_iter()
-            .filter_map(|root| {
-                let (events, ctx) = (events.clone(), ctx.clone());
-                let mut w = notify::recommended_watcher(move |r: notify::Result<notify::Event>| {
-                    if r.is_ok_and(|e| e.kind.is_access()) {
-                        return;
-                    }
-                    events.fetch_add(1, Ordering::Relaxed);
-                    ctx.request_repaint_after(SETTLE);
-                })
-                .ok()?;
-                w.watch(root, RecursiveMode::Recursive).ok()?;
-                Some(w)
-            })
-            .collect();
-        Self {
-            roots,
-            _watchers: watchers,
-            events,
-            seen: 0,
-            dirty_at: None,
-        }
-    }
-
-    /// True once changes have settled and the panes should be compared again.
-    fn due(&mut self, ctx: &egui::Context) -> bool {
-        let n = self.events.load(Ordering::Relaxed);
-        if n != self.seen {
-            self.seen = n;
-            self.dirty_at = Some(Instant::now());
-        }
-        let Some(at) = self.dirty_at else {
-            return false;
-        };
-        let quiet = at.elapsed();
-        if quiet < SETTLE {
-            ctx.request_repaint_after(SETTLE - quiet);
-            return false;
-        }
-        true
-    }
-}
-
-struct Scan {
-    progress: Arc<Progress>,
-    result: Arc<Mutex<Option<Vec<Item>>>>,
-    started: Instant,
-    roots: (PathBuf, PathBuf),
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.progress.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
-struct Preview {
-    planned: Vec<Planned>,
-    enabled: Vec<bool>,
-}
-
-pub(crate) struct Compare {
-    left: String,
-    right: String,
-    opts: Options,
-    scan: Option<Scan>,
-    /// Roots the current `items` were compared from.
-    roots: Option<(PathBuf, PathBuf)>,
-    items: Vec<Item>,
-    /// Lower-cased relative path → state, for marking the panes.
-    index: HashMap<String, State>,
-    done: Option<(usize, Duration)>,
-    error: Option<String>,
-    pub(crate) window: bool,
-    pub(crate) inplace: bool,
-    show_same: bool,
-    collapsed: HashSet<PathBuf>,
-    mode: Mode,
-    preview: Option<Preview>,
-    /// Compare again once the running sync job finishes.
-    rescan_after_jobs: bool,
-    live: Option<LiveWatch>,
-    /// The running scan was started by a change on disk: keep showing the current marks.
-    quiet_scan: bool,
-}
-
-impl Compare {
-    fn new(left: Option<PathBuf>, right: Option<PathBuf>) -> Self {
-        let s = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
-        Self {
-            left: s(left),
-            right: s(right),
-            opts: Options::default(),
-            scan: None,
-            roots: None,
-            items: Vec::new(),
-            index: HashMap::new(),
-            done: None,
-            error: None,
-            window: false,
-            inplace: false,
-            show_same: false,
-            collapsed: HashSet::new(),
-            mode: Mode::TwoWay,
-            preview: None,
-            rescan_after_jobs: false,
-            live: None,
-            quiet_scan: false,
-        }
-    }
-
-    fn start(&mut self, ctx: &egui::Context) {
-        let (l, r) = (
-            PathBuf::from(self.left.trim()),
-            PathBuf::from(self.right.trim()),
-        );
-        self.preview = None;
-        self.error = None;
-        self.quiet_scan = false;
-        for (p, which) in [(&l, "left"), (&r, "right")] {
-            if p.as_os_str().is_empty() || !p.is_dir() {
-                self.error = Some(format!("The {which} folder doesn't exist."));
-                self.scan = None;
-                return;
-            }
-        }
-        if l == r || l.starts_with(&r) || r.starts_with(&l) {
-            self.error = Some("Pick two separate folders (not one inside the other).".into());
-            self.scan = None;
-            return;
-        }
-        let progress = Arc::new(Progress::default());
-        let result = Arc::new(Mutex::new(None));
-        let (p, res, opts, ctx) = (progress.clone(), result.clone(), self.opts, ctx.clone());
-        let (l2, r2) = (l.clone(), r.clone());
-        std::thread::spawn(move || {
-            if let Some(items) = compare::compare(&l2, &r2, &opts, &p) {
-                *res.lock().expect("not poisoned") = Some(items);
-                ctx.request_repaint();
-            }
-        });
-        self.scan = Some(Scan {
-            progress,
-            result,
-            started: Instant::now(),
-            roots: (l, r),
-        });
-    }
-
-    fn poll(&mut self) {
-        let Some(scan) = &self.scan else { return };
-        let Some(items) = scan.result.lock().expect("not poisoned").take() else {
-            return;
-        };
-        self.done = Some((items.len(), scan.started.elapsed()));
-        self.roots = Some(scan.roots.clone());
-        self.index = items.iter().map(|i| (key(&i.rel), i.state)).collect();
-        // One-sided folders start collapsed: everything inside them says the same thing.
-        self.collapsed = items
-            .iter()
-            .filter(|i| i.is_dir() && matches!(i.state, State::LeftOnly | State::RightOnly))
-            .map(|i| i.rel.clone())
-            .collect();
-        self.items = items;
-        self.scan = None;
-    }
-
-    fn counts(&self) -> [usize; 5] {
-        let mut c = [0; 5];
-        for i in self.items.iter().filter(|i| !i.is_dir()) {
-            match i.state {
-                State::LeftOnly => c[0] += 1,
-                State::RightOnly => c[1] += 1,
-                State::LeftNewer => c[2] += 1,
-                State::RightNewer => c[3] += 1,
-                State::Differ | State::Conflict => c[4] += 1,
-                State::Same => {}
-            }
-        }
-        c
-    }
-
-    fn differences(&self) -> usize {
-        self.counts().iter().sum()
-    }
-
-    /// Shows the window again after a file diff opened from it; compares again if a file was
-    /// saved there.
-    pub(crate) fn reopen(&mut self, ctx: &egui::Context, rescan: bool) {
-        self.window = true;
-        if rescan {
-            self.start(ctx);
-        }
-    }
-
-    /// The comparison as seen from pane `side` showing `folder`.
-    pub(crate) fn view(&self, side: usize, folder: Option<&Path>) -> Option<PaneView<'_>> {
-        let (l, r) = self.roots.as_ref().filter(|_| self.inplace)?;
-        let root = if side == 0 { l } else { r };
-        folder.filter(|f| f.starts_with(root))?;
-        Some(PaneView {
-            root,
-            index: &self.index,
-            side,
-        })
-    }
-}
-
-fn key(rel: &Path) -> String {
-    rel.to_string_lossy().to_lowercase()
-}
-
-pub(crate) struct PaneView<'a> {
-    root: &'a Path,
-    index: &'a HashMap<String, State>,
-    side: usize,
-}
-
-impl PaneView<'_> {
-    pub(crate) fn status(&self, path: &Path) -> Option<(State, usize)> {
-        let rel = path.strip_prefix(self.root).ok()?;
-        self.index.get(&key(rel)).map(|s| (*s, self.side))
-    }
-}
 
 fn rgb(t: &Theme, dark: u32, light: u32) -> Color32 {
     let v = if t.dark { dark } else { light };
@@ -338,7 +97,7 @@ impl App {
         let mut c = Compare::new(l, r);
         c.window = true;
         if !c.left.is_empty() && !c.right.is_empty() {
-            c.start(&self.ctx);
+            c.start(&wake(&self.ctx));
         }
         self.compare = Some(c);
     }
@@ -365,7 +124,7 @@ impl App {
         c.inplace = true;
         c.left = l.map(|p| p.display().to_string()).unwrap_or_default();
         c.right = r.map(|p| p.display().to_string()).unwrap_or_default();
-        c.start(&self.ctx);
+        c.start(&wake(&self.ctx));
     }
 
     /// Per-frame upkeep: results, following the panes, rescanning after a sync.
@@ -388,21 +147,21 @@ impl App {
         // Follow changes on disk while the panes are marked.
         let roots = c.roots.clone().filter(|_| c.inplace);
         if roots.as_ref() != c.live.as_ref().map(|w| &w.roots) {
-            c.live = roots.map(|r| LiveWatch::new(r, &self.ctx));
+            c.live = roots.map(|r| LiveWatch::new(r, &wake(&self.ctx)));
         }
         if let Some(w) = &mut c.live
             && c.scan.is_none()
             && c.preview.is_none()
             && !busy
-            && w.due(&self.ctx)
+            && w.due(&wake(&self.ctx))
         {
             w.dirty_at = None;
-            c.start(&self.ctx);
+            c.start(&wake(&self.ctx));
             c.quiet_scan = true;
         }
         if c.rescan_after_jobs && !busy {
             c.rescan_after_jobs = false;
-            c.start(&self.ctx);
+            c.start(&wake(&self.ctx));
         }
         if c.inplace
             && !c.window
@@ -412,7 +171,7 @@ impl App {
             if ls != c.left || rs != c.right {
                 c.left = ls;
                 c.right = rs;
-                c.start(&self.ctx);
+                c.start(&wake(&self.ctx));
             }
         }
     }
@@ -471,7 +230,7 @@ impl App {
                 close = true;
             }
             if small_button(ui, &t, glyph::REFRESH, "Compare again").clicked() {
-                c.start(ui.ctx());
+                c.start(&wake(ui.ctx()));
             }
             if c.scan.is_none()
                 && ui
@@ -614,13 +373,13 @@ fn paths_row(ui: &mut Ui, c: &mut Compare, t: &Theme) {
         let a = field(ui, &mut c.left, "Left folder");
         if small_button(ui, t, glyph::SWAP, "Swap sides").clicked() {
             std::mem::swap(&mut c.left, &mut c.right);
-            c.start(ui.ctx());
+            c.start(&wake(ui.ctx()));
         }
         let b = field(ui, &mut c.right, "Right folder");
         let enter =
             (a.lost_focus() || b.lost_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if ghost_button(ui, t, Some(glyph::COMPARE), "Compare", false).clicked() || enter {
-            c.start(ui.ctx());
+            c.start(&wake(ui.ctx()));
         }
     });
 }
@@ -641,7 +400,7 @@ fn options_row(ui: &mut Ui, c: &mut Compare, t: &Theme) {
         ui.add_space(8.0);
         ui.checkbox(&mut c.show_same, "Show identical items");
         if before != c.opts && c.done.is_some() {
-            c.start(ui.ctx());
+            c.start(&wake(ui.ctx()));
         }
         if c.scan.is_none() && c.done.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -704,29 +463,6 @@ fn message(ui: &mut Ui, t: &Theme, title: &str, sub: &str) {
             ui.label(RichText::new(sub).color(t.muted));
         });
     });
-}
-
-/// Rows of the diff tree after filtering and collapsing.
-fn visible(c: &Compare) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut hidden: Option<&Path> = None;
-    for (i, it) in c.items.iter().enumerate() {
-        if hidden.is_some_and(|h| it.rel.starts_with(h)) {
-            continue;
-        }
-        hidden = None;
-        if it.state.is_same() && !c.show_same {
-            if it.is_dir() {
-                hidden = Some(&it.rel);
-            }
-            continue;
-        }
-        out.push(i);
-        if it.is_dir() && c.collapsed.contains(&it.rel) {
-            hidden = Some(&it.rel);
-        }
-    }
-    out
 }
 
 fn tree(ui: &mut Ui, c: &mut Compare, t: &Theme, open_file: &mut Option<PathBuf>) {

@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::compare_ui::{amber, green, red};
 use crate::highlight::{self, Span};
 use crate::theme::{self, Theme, glyph};
+use crate::ui::repaint::wake;
 use crate::ui::widgets::{ghost_button, pill, primary_button};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -639,7 +640,7 @@ impl App {
         if d.back_to_compare
             && let Some(c) = &mut self.compare
         {
-            c.reopen(&self.ctx, d.saved);
+            c.reopen(&wake(&self.ctx), d.saved);
         }
     }
 }

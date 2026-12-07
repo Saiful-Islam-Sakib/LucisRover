@@ -87,6 +87,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Two focused regressions cover deterministic keep rules, whole-group deletion detection and
   marker/space-accounting alignment. Strict app Clippy and those regressions pass.
   Raw scan threads and mutex polling remain intentionally unchanged until Phase 3.
+- R2.2 comparison state complete: compare results, collapsed/filter state, pane marks and
+  live-watch scheduling are renderer-independent. The view supplies wake callbacks; file diff's
+  return-to-compare path uses the same boundary.
+  Two focused regressions verify root/side-scoped pane marks and tree filtering/collapse
+  behavior. Formatting, strict app Clippy and the focused regressions pass.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
