@@ -19,7 +19,8 @@ verification/cleanup, guarded Undo/Redo and cross-volume source-removal continua
 Link mutation effects and other worker lifecycle work are still pending.
 Operation callbacks and owned plan/execute/archive/new-folder tasks preserve confirmed effects
 through cancellation, late failures and actual thread exit; close/restart waits for persisted
-history and saved transfer intents. Compression/extraction jobs now keep
+history and saved transfer intents. Undo/Redo serialize with file mutations and retain original
+history snapshots through completion/eviction. Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -754,6 +755,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   including `verification.json` (2404-2406). No real Bin/admin/process termination was used.
   Active-history ordering/eviction is the next separate safety item. Column/icon generations,
   browser extraction ownership, other workers and all remaining Phase 3-5/final gates remain.
+
+- R3 active-history ownership complete: Undo/Redo wait for active file operations, pause queued
+  execution and block new mutations/other history actions until their outcome is applied.
+  Cancellation and a finished-but-unacknowledged worker do not release that ownership.
+  The toast shares the same headless availability policy. Ordinary transfers still run in
+  parallel; queued execution resumes afterward and review intents remain available.
+  A Core-owned pending snapshot retains the original entry, direction, unattempted steps and
+  prior partial inverses. Completion restores an evicted entry with an explicit sticky warning,
+  merges confirmed receipts and persists the normal Undo/Redo direction; unknown effects keep
+  a replay barrier. Raw id-only completion is now crate-private, so app callers cannot silently
+  discard returned effects when the original entry is missing. Spawn failures use the retained
+  steps even after eviction. A missing history snapshot is an explicit conservative failure.
+  Three Core eviction/partial/restart/barrier cases, one actual-worker ownership case and the
+  strengthened Undo/Redo spawn-failure case pass. Selected gate: **184 passed / three ignored**
+  (102 Ops, 82 app/native/job/size/refresh/archive/comparison-save), formatting, strict Ops/app
+  all-target Clippy, app build and whitespace checks (2409-2410).
+  Isolated native creation/Undo and restart/Redo assert actual empty-folder removal/recreation
+  and persisted guarded history (`refactor-history-order/verification.json`, 2411).
+  No real Bin/admin/process termination. Native links, browser extraction, column/icon and other
+  workers, legacy history, persistence recovery and remaining Phase 3-5/final gates remain.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

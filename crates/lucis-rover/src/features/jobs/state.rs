@@ -10,7 +10,7 @@ use lucis_rover_ops::{
     exec::{
         Conflict, Control, ErrorChoice, Options, Policy, Progress, Report, Resolution, StepError,
     },
-    journal::Journal,
+    journal::{Journal, Pending},
     names::same_path,
     plan::{Kind, Plan, display_name},
     step::{LinkKind, Step},
@@ -95,6 +95,12 @@ pub(crate) enum What {
     },
 }
 
+impl What {
+    pub(super) fn is_history(&self) -> bool {
+        matches!(self, Self::Undo { .. } | Self::Redo { .. })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
     Planning,
@@ -131,6 +137,7 @@ pub(crate) struct Job {
     pub(super) scan_origins: ScanOrigins,
     pub(super) changes: Changes,
     pub(super) worker: Option<Worker>,
+    pub(super) history: Option<Pending>,
 }
 
 #[derive(Default)]
@@ -193,6 +200,7 @@ impl Job {
             scan_origins: ScanOrigins::default(),
             changes: Changes::default(),
             worker: None,
+            history: None,
         }
     }
 
@@ -298,12 +306,16 @@ impl Job {
 
     pub(super) fn failed_to_start(&self, error: TaskError, journal: &Journal) -> Report {
         let mut report = self.failed_worker(error.to_string(), false);
-        report.remaining = match &self.what {
-            What::Undo { entry, .. } => journal.get(*entry).map(|entry| entry.undo.clone()),
-            What::Redo { entry, .. } => journal.get(*entry).map(|entry| entry.redo.clone()),
-            _ => None,
-        }
-        .unwrap_or_default();
+        report.remaining = self
+            .history
+            .as_ref()
+            .map(|pending| pending.steps().to_vec())
+            .or_else(|| match &self.what {
+                What::Undo { entry, .. } => journal.get(*entry).map(|entry| entry.undo.clone()),
+                What::Redo { entry, .. } => journal.get(*entry).map(|entry| entry.redo.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
         report
     }
 
@@ -745,6 +757,29 @@ impl Ops {
         self.jobs
             .iter()
             .any(|j| j.worker.is_some() || matches!(j.phase, Phase::Running | Phase::Planning))
+    }
+
+    pub(super) fn history_busy(&self) -> bool {
+        self.jobs.iter().any(|job| job.what.is_history())
+    }
+
+    pub(super) fn mutation_block_reason(&self) -> Option<&'static str> {
+        if self.quitting {
+            Some(
+                "Closing is waiting for operations to finish. Choose Keep running before starting another operation.",
+            )
+        } else if self.history_busy() {
+            Some("Wait for Undo or Redo to finish before starting another file operation.")
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn history_block_reason(&self) -> Option<&'static str> {
+        self.mutation_block_reason().or_else(|| {
+            self.busy()
+                .then_some("Wait for the current file operations to finish before Undo or Redo.")
+        })
     }
 
     pub(super) fn dismiss_job(&mut self, id: u64) {

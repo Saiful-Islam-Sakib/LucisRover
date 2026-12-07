@@ -10,6 +10,7 @@ use std::{
 use eframe::egui;
 use lucis_rover_ops::{
     exec::{self, Observer, Policy, Report, StepError},
+    journal::{Direction, Pending},
     names::{UniqueStyle, invalid_name_reason, same_path, special_name_warning, unique_path},
     plan::{self, Kind, display_name},
     platform::Platform,
@@ -41,8 +42,17 @@ impl App {
     }
 
     fn can_start_operation(&mut self) -> bool {
-        if self.ops.quitting {
-            self.notify("Closing is waiting for operations to finish. Choose Keep running before starting another operation.");
+        if let Some(reason) = self.ops.mutation_block_reason() {
+            self.notify(reason);
+            false
+        } else {
+            true
+        }
+    }
+
+    fn can_start_history(&mut self) -> bool {
+        if let Some(reason) = self.ops.history_block_reason() {
+            self.notify(reason);
             false
         } else {
             true
@@ -163,11 +173,32 @@ impl App {
 
     /// Runs prepared steps in the background right away (recycle, delete, undo).
     pub(crate) fn start_steps(&mut self, what: What, steps: Vec<Step>, policy: Policy) {
+        if what.is_history() {
+            self.notify("Undo and Redo must retain their original history before starting.");
+            return;
+        }
         if !self.can_start_operation() {
             return;
         }
         let i = self.add_job(what, Phase::Running);
         self.ops.jobs[i].options.policy = policy;
+        self.spawn_execute(i, steps);
+    }
+
+    fn start_history(&mut self, pending: Pending) {
+        if !self.can_start_history() {
+            return;
+        }
+        let (entry, label) = (pending.entry().id, pending.entry().label.clone());
+        let what = match pending.direction() {
+            Direction::Undo => What::Undo { entry, label },
+            Direction::Redo => What::Redo { entry, label },
+        };
+        let steps = pending.steps().to_vec();
+        let i = self.add_job(what, Phase::Running);
+        self.ops.jobs[i].history = Some(pending);
+        self.ops.jobs[i].options.policy = Policy::KeepBoth;
+        self.ops.toast = None;
         self.spawn_execute(i, steps);
     }
 
@@ -335,7 +366,7 @@ impl App {
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
-        if self.ops.quitting {
+        if self.ops.quitting || self.ops.history_busy() {
             return;
         }
         let mut started = false;
@@ -442,7 +473,28 @@ impl App {
         }
     }
 
-    fn finish_job(&mut self, mut job: Job, report: Report) {
+    fn finish_job(&mut self, mut job: Job, mut report: Report) {
+        let history = job
+            .history
+            .take()
+            .map(|pending| self.ops.journal.finish(pending, &report));
+        if history.as_ref().is_some_and(|history| history.recovered) {
+            report.warnings.push(worker::failure(
+                PathBuf::new(),
+                "The pending Undo or Redo entry was restored after history eviction. Its confirmed results have been retained.".into(),
+            ));
+        } else if job.what.is_history() && history.is_none() {
+            report.errors.push(worker::failure(
+                PathBuf::new(),
+                "The operation's original history snapshot is missing. Confirmed inverses were retained, but automatic replay is blocked.".into(),
+            ));
+            report.irreversible = true;
+            report.undoable = false;
+            report.cancelled = true;
+            report
+                .uncertain_paths
+                .extend(job.changes.paths().map(Path::to_path_buf));
+        }
         let recycled = job.recycled(&report);
         let wake = crate::ui::repaint::wake(&self.ctx);
         let duplicates_closed = self.dups.as_mut().is_some_and(|finder| {
@@ -506,25 +558,12 @@ impl App {
                 _ => {}
             }
         }
-        let mut undo = None;
-        let mut history_changed = true;
-        match &job.what {
-            What::Undo { entry, .. } => {
-                self.ops.journal.finish_undo(*entry, &report);
-            }
-            What::Redo { entry, .. } => {
-                if self.ops.journal.finish_redo(*entry, &report) {
-                    undo = Some(*entry);
-                }
-            }
-            _ => {
-                let id = self.ops.journal.record(text.clone(), &report);
-                history_changed = id.is_some();
-                if report.undoable {
-                    undo = id;
-                }
-            }
-        }
+        let (history_changed, undo) = if let Some(history) = history {
+            (true, history.undo)
+        } else {
+            let id = self.ops.journal.record(text.clone(), &report);
+            (id.is_some(), id.filter(|_| report.undoable))
+        };
         if (history_changed || self.ops.journal_error.is_some())
             && let Err(e) = self.ops.save_journal()
         {
@@ -960,10 +999,13 @@ impl App {
 
     /// Ctrl+Z: reverses the most recent operation that hasn't been undone.
     pub(crate) fn undo_last(&mut self) {
+        if !self.can_start_history() {
+            return;
+        }
         match self.ops.journal.entries.iter().rev().find(|e| !e.undone) {
             None => self.notify("Nothing to undo."),
             Some(e) if !e.undoable => self.notify(format!(
-                "\"{}\" can't be undone because items were deleted permanently.",
+                "\"{}\" can't be undone because items were deleted permanently or its effects couldn't be confirmed.",
                 e.label
             )),
             Some(e) => {
@@ -974,41 +1016,26 @@ impl App {
     }
 
     pub(crate) fn undo_entry(&mut self, id: u64) {
-        if self.ops.journal.next_undo().map(|e| e.id) != Some(id) {
+        if !self.can_start_history() {
+            return;
+        }
+        let Some(pending) = self.ops.journal.prepare_undo(id) else {
             self.notify("Undo the newer operations first.");
             return;
-        }
-        let running = self
-            .ops
-            .jobs
-            .iter()
-            .any(|j| matches!(&j.what, What::Undo { entry, .. } if *entry == id));
-        if running {
-            return;
-        }
-        let Some(entry) = self.ops.journal.get(id) else {
-            return;
         };
-        let (label, steps) = (entry.label.clone(), entry.undo.clone());
-        self.ops.toast = None;
-        self.start_steps(What::Undo { entry: id, label }, steps, Policy::KeepBoth);
+        self.start_history(pending);
     }
 
     /// Ctrl+Y: puts back the operation most recently undone.
     pub(crate) fn redo_last(&mut self) {
-        let Some(e) = self.ops.journal.next_redo() else {
+        if !self.can_start_history() {
+            return;
+        }
+        let Some(pending) = self.ops.journal.prepare_redo() else {
             self.notify("Nothing to redo.");
             return;
         };
-        let (id, label, steps) = (e.id, e.label.clone(), e.redo.clone());
-        let busy = self.ops.jobs.iter().any(|j| {
-            matches!(&j.what, What::Undo { entry, .. } | What::Redo { entry, .. } if *entry == id)
-        });
-        if busy {
-            return;
-        }
-        self.ops.toast = None;
-        self.start_steps(What::Redo { entry: id, label }, steps, Policy::KeepBoth);
+        self.start_history(pending);
     }
 
     /// Keep every close request gated until mutations finish and their results are applied.

@@ -754,7 +754,16 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(&t.text);
                         if let Some(id) = t.undo
-                            && ui.button("Undo").on_hover_text("Ctrl+Z").clicked()
+                            && ui
+                                .add_enabled(
+                                    self.ops.history_block_reason().is_none(),
+                                    Button::new("Undo"),
+                                )
+                                .on_hover_text("Ctrl+Z")
+                                .on_disabled_hover_text(
+                                    self.ops.history_block_reason().unwrap_or_default(),
+                                )
+                                .clicked()
                         {
                             undo = Some(id);
                         }

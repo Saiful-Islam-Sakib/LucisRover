@@ -168,6 +168,70 @@ fn dismissal_and_repeated_close_keep_ownership_through_actual_worker_exit() {
 }
 
 #[test]
+fn history_ownership_serializes_mutations_through_result_application_not_just_worker_exit() {
+    let mut ops = Ops::default();
+    let original = ops
+        .journal
+        .record(
+            "original operation".into(),
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("undo".into())],
+                ..Report::default()
+            },
+        )
+        .unwrap();
+    let pending = ops.journal.prepare_undo(original).unwrap();
+    ops.jobs
+        .push(transfer(Path::new("source"), Path::new(r"output\source")));
+    assert!(ops.history_block_reason().is_some());
+    assert!(ops.mutation_block_reason().is_none());
+    ops.jobs[0].phase = Phase::Queued;
+    assert!(ops.history_block_reason().is_none());
+
+    let (wake, published, release) = held_wake();
+    let mut job = Job::new(
+        2,
+        What::Undo {
+            entry: original,
+            label: "original operation".into(),
+        },
+        Phase::Running,
+    );
+    job.history = Some(pending);
+    job.start_worker(Kind::Execution, &wake, |_| {
+        Outcome::Finished(Box::new(Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir("redo".into())],
+            ..Report::default()
+        }))
+    })
+    .unwrap();
+    published.recv_timeout(WAIT).unwrap();
+    job.cancel();
+    job.phase = Phase::Queued;
+    ops.jobs.push(job);
+    assert!(ops.history_block_reason().is_some() && ops.mutation_block_reason().is_some());
+    ops.jobs[1].poll_worker();
+    assert!(ops.jobs[1].take_worker_outcome().is_none());
+    assert!(ops.history_busy());
+    drop(release);
+    let report = report(&mut ops.jobs[1]);
+    assert!(ops.history_block_reason().is_some() && ops.mutation_block_reason().is_some());
+    ops.journal
+        .finish(ops.jobs[1].history.take().unwrap(), &report);
+    assert_eq!(ops.journal.next_redo().unwrap().id, original);
+    assert!(
+        ops.history_busy(),
+        "the owner is still applying the outcome"
+    );
+    ops.jobs.pop();
+    assert!(ops.history_block_reason().is_none() && ops.mutation_block_reason().is_none());
+}
+
+#[test]
 fn bounded_progress_stays_fifo_and_cancel_preserves_the_terminal_report() {
     let control = Arc::new(Control::default());
     let attempted = Arc::new(AtomicUsize::new(0));
@@ -485,7 +549,24 @@ fn spawn_failure_preserves_unattempted_undo_and_redo_without_unknown_effects() {
                 label: "original".into(),
             }
         };
-        let job = Job::new(1, what, Phase::Running);
+        let mut job = Job::new(1, what, Phase::Running);
+        job.history = Some(if redo {
+            journal.prepare_redo().unwrap()
+        } else {
+            journal.prepare_undo(id).unwrap()
+        });
+        for n in 0..201 {
+            journal.record(
+                format!("newer operation {n}"),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::MkDir(format!("newer-{n}").into())],
+                    ..Report::default()
+                },
+            );
+        }
+        assert!(journal.get(id).is_none());
         let report = job.failed_to_start(
             TaskError::Spawn {
                 name: "file-operation".into(),
@@ -496,11 +577,11 @@ fn spawn_failure_preserves_unattempted_undo_and_redo_without_unknown_effects() {
         assert!(!report.irreversible && report.uncertain_paths.is_empty());
         assert_eq!(report.remaining, steps);
         assert!(report.errors[0].reason.contains("thread creation failure"));
+        let completion = journal.finish(job.history.take().unwrap(), &report);
+        assert!(completion.recovered && completion.undo.is_none());
         if redo {
-            journal.finish_redo(id, &report);
             assert_eq!(journal.next_redo().unwrap().id, id);
         } else {
-            journal.finish_undo(id, &report);
             assert_eq!(journal.next_undo().unwrap().id, id);
         }
     }

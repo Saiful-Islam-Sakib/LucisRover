@@ -854,6 +854,7 @@ mod tests {
                 },
             )
             .unwrap();
+        let pending = journal.prepare_undo(entry).unwrap();
         let held = fs::File::options()
             .read(true)
             .share_mode(1)
@@ -894,7 +895,7 @@ mod tests {
             lucis_rover_core::error::FsErrorKind::InUse
         );
         assert_eq!(audit.errors, 0, "confirmed restoration must not be retried");
-        journal.finish_undo(entry, &report);
+        journal.finish(pending, &report);
         assert!(journal.next_undo().is_none());
         let redo = journal.next_redo().unwrap();
         assert_eq!(redo.id, entry);

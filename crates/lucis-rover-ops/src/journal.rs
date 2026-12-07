@@ -17,7 +17,7 @@ fn merged_inverse(report: &Report, previous: &mut Vec<Step>) -> Vec<Step> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum Direction {
+pub enum Direction {
     Undo,
     Redo,
 }
@@ -39,6 +39,34 @@ pub struct Entry {
     pub redo: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     partial: Option<Direction>,
+}
+
+/// An owned history snapshot retained while its filesystem operation is running.
+pub struct Pending {
+    entry: Entry,
+    direction: Direction,
+}
+
+impl Pending {
+    pub fn entry(&self) -> &Entry {
+        &self.entry
+    }
+
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        match self.direction {
+            Direction::Undo => &self.entry.undo,
+            Direction::Redo => &self.entry.redo,
+        }
+    }
+}
+
+pub struct Completion {
+    pub undo: Option<u64>,
+    pub recovered: bool,
 }
 
 /// History of file operations, newest last. Persisted by the app so undo survives restarts.
@@ -80,11 +108,54 @@ impl Journal {
             redo: Vec::new(),
             partial: None,
         });
+        self.trim();
+        Some(self.next_id)
+    }
+
+    fn trim(&mut self) {
         if self.entries.len() > MAX_ENTRIES {
             let excess = self.entries.len() - MAX_ENTRIES;
             self.entries.drain(..excess);
         }
-        Some(self.next_id)
+    }
+
+    pub fn prepare_undo(&self, id: u64) -> Option<Pending> {
+        self.next_undo()
+            .filter(|entry| entry.id == id)
+            .map(|entry| Pending {
+                entry: entry.clone(),
+                direction: Direction::Undo,
+            })
+    }
+
+    pub fn prepare_redo(&self) -> Option<Pending> {
+        self.next_redo().map(|entry| Pending {
+            entry: entry.clone(),
+            direction: Direction::Redo,
+        })
+    }
+
+    /// Applies a retained outcome even if newer completions evicted its original entry.
+    pub fn finish(&mut self, pending: Pending, report: &Report) -> Completion {
+        let Pending { entry, direction } = pending;
+        let id = entry.id;
+        let recovered = if let Some(index) = self.entries.iter().position(|entry| entry.id == id) {
+            self.entries[index] = entry;
+            false
+        } else {
+            self.next_id = self.next_id.max(id);
+            self.entries.push(entry);
+            self.trim();
+            true
+        };
+        let undo = match direction {
+            Direction::Undo => {
+                self.finish_undo(id, report);
+                None
+            }
+            Direction::Redo => self.finish_redo(id, report).then_some(id),
+        };
+        Completion { undo, recovered }
     }
 
     /// The most recent entry that hasn't been undone, if it can be undone.
@@ -117,7 +188,7 @@ impl Journal {
     }
 
     /// Retains confirmed inverses and remaining work, including failed or cancelled attempts.
-    pub fn finish_undo(&mut self, id: u64, report: &Report) {
+    pub(crate) fn finish_undo(&mut self, id: u64, report: &Report) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
             if entry.partial != Some(Direction::Undo) {
                 entry.redo.clear();
@@ -151,7 +222,7 @@ impl Journal {
     }
 
     /// Returns whether the completed redo can be offered as Undo.
-    pub fn finish_redo(&mut self, id: u64, report: &Report) -> bool {
+    pub(crate) fn finish_redo(&mut self, id: u64, report: &Report) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) else {
             return false;
         };
@@ -173,6 +244,179 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evict(journal: &mut Journal, id: u64) {
+        for n in 0..MAX_ENTRIES {
+            journal.record(
+                format!("independent change {n}"),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::MkDir(format!("new-{n}").into())],
+                    ..Report::default()
+                },
+            );
+        }
+        assert!(journal.get(id).is_none());
+    }
+
+    #[test]
+    fn pending_partial_undo_retains_prior_and_returned_inverses_after_eviction() {
+        let mut journal = Journal::default();
+        let id = journal
+            .record(
+                "original operation".into(),
+                &Report {
+                    done: 2,
+                    undoable: true,
+                    undo: vec![Step::MkDir("first".into()), Step::MkDir("second".into())],
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        journal.finish_undo(
+            id,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("redo-first".into())],
+                remaining: vec![Step::MkDir("second".into())],
+                ..Report::default()
+            },
+        );
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let pending = journal.prepare_undo(id).unwrap();
+        evict(&mut journal, id);
+        let completion = journal.finish(
+            pending,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("redo-second".into())],
+                ..Report::default()
+            },
+        );
+        assert!(completion.recovered && completion.undo.is_none());
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let redo = journal.next_redo().unwrap();
+        assert_eq!(redo.id, id);
+        assert_eq!(redo.label, "original operation");
+        assert_eq!(
+            redo.redo,
+            vec![
+                Step::MkDir("redo-second".into()),
+                Step::MkDir("redo-first".into()),
+            ]
+        );
+        let next = journal
+            .record(
+                "later change".into(),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::MkDir("later".into())],
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        assert!(next > id);
+    }
+
+    #[test]
+    fn pending_partial_redo_retains_all_inverses_after_intervening_changes_and_eviction() {
+        let mut journal = Journal::default();
+        let id = journal
+            .record(
+                "original operation".into(),
+                &Report {
+                    done: 2,
+                    undoable: true,
+                    undo: vec![Step::MkDir("first".into()), Step::MkDir("second".into())],
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        journal.mark_undone(
+            id,
+            vec![Step::MkDir("first".into()), Step::MkDir("second".into())],
+        );
+        journal.finish_redo(
+            id,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("undo-first".into())],
+                remaining: vec![Step::MkDir("second".into())],
+                ..Report::default()
+            },
+        );
+        let pending = journal.prepare_redo().unwrap();
+        evict(&mut journal, id);
+        let completion = journal.finish(
+            pending,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("undo-second".into())],
+                ..Report::default()
+            },
+        );
+        assert!(completion.recovered);
+        assert_eq!(completion.undo, Some(id));
+        let journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let undo = journal.next_undo().unwrap();
+        assert_eq!(undo.id, id);
+        assert_eq!(
+            undo.undo,
+            vec![
+                Step::MkDir("undo-second".into()),
+                Step::MkDir("undo-first".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unknown_evicted_history_outcome_restores_a_persistent_replay_barrier() {
+        for redo in [false, true] {
+            let mut journal = Journal::default();
+            let step = Step::MkDir("unconfirmed".into());
+            let id = journal
+                .record(
+                    "original operation".into(),
+                    &Report {
+                        done: 1,
+                        undoable: true,
+                        undo: vec![step.clone()],
+                        ..Report::default()
+                    },
+                )
+                .unwrap();
+            let pending = if redo {
+                journal.mark_undone(id, vec![step]);
+                journal.prepare_redo().unwrap()
+            } else {
+                journal.prepare_undo(id).unwrap()
+            };
+            evict(&mut journal, id);
+            let completion = journal.finish(
+                pending,
+                &Report {
+                    irreversible: true,
+                    cancelled: true,
+                    uncertain_paths: vec!["unconfirmed".into()],
+                    ..Report::default()
+                },
+            );
+            assert!(completion.recovered && completion.undo.is_none());
+            assert!(journal.next_undo().is_none() && journal.next_redo().is_none());
+            let journal: Journal =
+                serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+            assert!(journal.next_undo().is_none() && journal.next_redo().is_none());
+        }
+    }
 
     #[test]
     fn unknown_undo_without_remaining_work_keeps_a_live_history_barrier() {
