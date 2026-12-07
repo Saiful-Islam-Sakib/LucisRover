@@ -83,7 +83,7 @@ pub struct App {
     pub(crate) active: usize,
     pub(crate) places: Option<Places>,
     pub(crate) tree: crate::navtree::NavTree,
-    pub(crate) column_cache: crate::columns::ColumnCache,
+    pub(crate) column_cache: crate::services::column_listings::ColumnCache,
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,
     pub(crate) group_rename: Option<crate::sidebar::GroupRename>,
     /// Recording or confirming a shortcut on the Keyboard settings page.

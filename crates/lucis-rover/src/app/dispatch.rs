@@ -4,6 +4,7 @@ use super::{App, Msg, navigation::MAX_OPEN_AT_ONCE};
 use crate::{
     commands::Cmd,
     palette::{Palette, PaletteMode},
+    services::operation_changes::Changes,
     settings::ViewMode,
     win,
 };
@@ -26,6 +27,9 @@ impl App {
                 if let Some(dir) = self.current(s) {
                     self.icons.forget_files(&dir);
                     self.folder_sizes_refresh(&dir);
+                    let mut changes = Changes::default();
+                    changes.include(&dir);
+                    self.column_cache.invalidate_related(&changes);
                 } else if let Some(p) = self.location(s) {
                     self.refresh_page(&p);
                 } else {

@@ -20,7 +20,8 @@ Link mutation effects and other worker lifecycle work are still pending.
 Operation callbacks and owned plan/execute/archive/new-folder tasks preserve confirmed effects
 through cancellation, late failures and actual thread exit; close/restart waits for persisted
 history and saved transfer intents. Undo/Redo serialize with file mutations and retain original
-history snapshots through completion/eviction. Compression/extraction jobs now keep
+history snapshots through completion/eviction. Auxiliary Miller-column listings now have owned
+requests, shared visible-pane retention and refresh-safe generations. Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -775,6 +776,27 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   and persisted guarded history (`refactor-history-order/verification.json`, 2411).
   No real Bin/admin/process termination. Native links, browser extraction, column/icon and other
   workers, legacy history, persistence recovery and remaining Phase 3-5/final gates remain.
+
+- R3 auxiliary column ownership complete: a renderer-independent service owns named cancellable
+  listing tasks instead of raw threads/path-only global App replies. Replacing, invalidating,
+  refiltering or evicting a request cannot apply late results to a new same-path slot. Results
+  wait for actual exit, including final-wake failures. Immutable shared listings avoid moving
+  whole vectors through the renderer.
+  Frame-scoped retention uses the union of both visible panes, fixing their mutual eviction/
+  re-request loop. Actual pane listing generations invalidate related parent/preview columns
+  after refresh/watch changes; F5 and confirmed/unconfirmed operation scopes use the same
+  native-safe hierarchical policy. Unrelated listings retain their cached data.
+  Native/special names use the shared OS path and parent-relative entry construction. Open/
+  spawn/panic failures are visible instead of appearing empty; partial enumeration retains
+  valid entries plus a bounded explicit diagnostic. Failures require refresh, not a hot retry.
+  Cancellation is cooperative around enumeration/sorting, not forcible native-I/O interruption.
+  Six new cases and **69 selected tests pass** (35 Core, 34 app column/job/refresh/size), with
+  formatting, strict Core/app all-target Clippy, app build and whitespace checks (2415-2416).
+  The single-pane native reference matches with **zero raw changed pixels/no masks**; a
+  separate dual-pane capture visibly retains both parents/previews and fixture hashes are
+  unchanged (`refactor-column-tasks/verification.json`, 2417-2418).
+  Native links, archive-browser extraction, icon/thumbnail and other workers, legacy history,
+  persistence recovery and remaining Phase 3-5/final gates are still pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

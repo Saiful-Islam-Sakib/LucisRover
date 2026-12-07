@@ -3,6 +3,7 @@ pub(crate) use lucis_rover_core::tasks;
 pub(crate) mod archive;
 pub(crate) mod checksum;
 pub(crate) mod cloud;
+pub(crate) mod column_listings;
 pub(crate) mod content_svc;
 pub(crate) mod file_edit;
 pub(crate) mod foldersize;

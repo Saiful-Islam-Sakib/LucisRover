@@ -1,10 +1,31 @@
 //! Eframe input/frame/exit pipeline with unchanged rendering order.
 
 use super::App;
-use crate::theme::Theme;
+use crate::{services::column_listings::PaneListing, settings::ViewMode, theme::Theme};
 use eframe::egui::{self, Ui};
-use lucis_rover_core::pane::LoadState;
+use lucis_rover_core::{pane::LoadState, path::is_page};
 use std::time::Duration;
+
+impl App {
+    fn begin_column_frame(&mut self) {
+        let panes: Vec<_> = self
+            .visible_sides()
+            .filter_map(|side| {
+                let tab = self.sides[side].tabs.active();
+                if tab.view != ViewMode::Columns {
+                    return None;
+                }
+                let path = tab.pane.current().filter(|path| !is_page(path))?;
+                Some(PaneListing {
+                    tab: tab.id,
+                    generation: tab.pane.listing_generation(),
+                    path: path.to_path_buf(),
+                })
+            })
+            .collect();
+        self.column_cache.begin_frame(&panes);
+    }
+}
 
 impl eframe::App for App {
     /// Transparent so a backdrop material or reduced opacity can show through the panels.
@@ -68,6 +89,7 @@ impl eframe::App for App {
         self.update_title(&ctx);
 
         self.apply_settings(&ctx);
+        self.begin_column_frame();
         self.drop_hover = None;
         let t = Theme::get(&ctx);
         crate::theme::paint_wallpaper(&ctx, &t);
@@ -76,6 +98,7 @@ impl eframe::App for App {
         } else {
             self.classic_layout(ui, &t);
         }
+        self.column_cache.end_frame();
         self.bookmark_popup(&ctx);
         self.settings_window(&ctx);
         self.storage_window(&ctx);

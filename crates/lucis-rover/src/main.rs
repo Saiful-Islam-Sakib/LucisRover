@@ -31,7 +31,7 @@ pub(crate) use services::{
 };
 pub(crate) use ui::{accessibility, chrome, fonts, highlight, icons, theme};
 pub(crate) use views::{
-    columns, details, dragdrop, filelist, navtree, palette, sidebar, terminal, thispc, tips,
+    details, dragdrop, filelist, navtree, palette, sidebar, terminal, thispc, tips,
 };
 
 use std::path::PathBuf;

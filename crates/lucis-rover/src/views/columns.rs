@@ -2,46 +2,23 @@
 //! as a full-featured list, and a preview column for the item under the cursor.
 //!
 //! Only the current folder is a real `Pane`; the other columns are light listings loaded on
-//! background threads and cached until they scroll out of view.
+//! owned tasks and cached until neither visible pane needs them.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    thread,
-};
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{FontId, Id, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2};
 use lucis_rover_core::{
     entry::Entry,
     format::{format_size, format_time},
-    path::is_page,
-    sort::natural_cmp,
+    path::{display_path, is_page},
 };
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     filelist::{paint_icon, shown_name},
+    services::column_listings::{Options, Status},
     theme::{self, Theme, glyph},
 };
-
-/// Listings of the folders shown beside the current one; `None` while loading.
-#[derive(Default)]
-pub(crate) struct ColumnCache {
-    lists: HashMap<PathBuf, Option<Vec<Entry>>>,
-}
-
-impl ColumnCache {
-    pub(crate) fn set(&mut self, path: PathBuf, entries: Vec<Entry>) {
-        if let Some(slot) = self.lists.get_mut(&path) {
-            *slot = Some(entries);
-        }
-    }
-
-    /// Drops every listing, e.g. after the hidden-items setting changed.
-    pub(crate) fn invalidate(&mut self) {
-        self.lists.clear();
-    }
-}
 
 /// The folders whose listings fill the columns left of the current one, outermost first.
 pub(crate) fn chain(current: &Path) -> Vec<PathBuf> {
@@ -50,28 +27,6 @@ pub(crate) fn chain(current: &Path) -> Vec<PathBuf> {
     }
     let mut v: Vec<PathBuf> = current.ancestors().skip(1).map(Path::to_path_buf).collect();
     v.reverse();
-    v
-}
-
-/// Folders first, then natural name order — Finder's default.
-fn sort_entries(v: &mut [Entry]) {
-    v.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| natural_cmp(&a.sort_name, &b.sort_name))
-    });
-}
-
-fn list_folder(path: &Path, show_hidden: bool, show_protected: bool) -> Vec<Entry> {
-    let Ok(rd) = std::fs::read_dir(path) else {
-        return Vec::new();
-    };
-    let mut v: Vec<Entry> = rd
-        .flatten()
-        .filter_map(|de| Entry::from_dir_entry(&de).ok())
-        .filter(|e| (show_hidden || !e.hidden) && (show_protected || !(e.hidden && e.system)))
-        .collect();
-    sort_entries(&mut v);
     v
 }
 
@@ -90,20 +45,15 @@ fn geometry(width: f32, count: usize, parents: usize) -> (usize, f32) {
 }
 
 impl App {
-    fn wanted_listing(&mut self, path: &Path) -> Option<&Vec<Entry>> {
-        if !self.column_cache.lists.contains_key(path) {
-            self.column_cache.lists.insert(path.to_path_buf(), None);
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-            let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
-            let p = path.to_path_buf();
-            thread::spawn(move || {
-                let v = list_folder(&p, hidden, protected);
-                if tx.send(Msg::ColumnList(p, v)).is_ok() {
-                    ctx.request_repaint();
-                }
-            });
-        }
-        self.column_cache.lists.get(path).and_then(Option::as_ref)
+    fn wanted_listing(&mut self, path: &Path) -> Status {
+        self.column_cache.request(
+            path,
+            Options {
+                hidden: self.settings.show_hidden,
+                protected: self.settings.show_protected,
+            },
+            &crate::ui::repaint::wake(&self.ctx),
+        )
     }
 
     /// Lays out the columns and draws the current folder with the regular list renderer.
@@ -125,12 +75,6 @@ impl App {
                 .filter(|_| p.selection_summary().0 <= 1)
                 .cloned()
         };
-        let mut keep: Vec<PathBuf> = visible.to_vec();
-        if let Some(e) = peek.as_ref().filter(|e| e.is_dir) {
-            keep.push(e.path.clone());
-        }
-        self.column_cache.lists.retain(|p, _| keep.contains(p));
-
         let mut action = None;
         for (i, folder) in visible.iter().enumerate() {
             let rect = Rect::from_x_y_ranges(
@@ -182,14 +126,38 @@ impl App {
         highlight: Option<&Path>,
         t: &Theme,
     ) -> Option<ColAction> {
-        self.wanted_listing(folder)?;
-        // Borrowed out of the cache for the frame so the icon cache and settings stay usable.
-        let list = self.column_cache.lists.get_mut(folder)?.take()?;
-        let action = self.paint_listing(ui, s, rect, folder, highlight, &list, t);
-        self.column_cache
-            .lists
-            .insert(folder.to_path_buf(), Some(list));
-        action
+        let listing = match self.wanted_listing(folder) {
+            Status::Loading => return None,
+            Status::Ready(listing) => listing,
+            Status::Failed(error) => {
+                let mut child =
+                    ui.new_child(UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 4.0))));
+                child
+                    .colored_label(child.visuals().warn_fg_color, "Couldn't list this folder")
+                    .on_hover_text(format!(
+                        "{}\n{error}\nRefresh to retry.",
+                        display_path(folder)
+                    ));
+                return None;
+            }
+        };
+        let mut rect = rect;
+        if let Some(skipped) = &listing.skipped {
+            let mut child =
+                ui.new_child(UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 4.0))));
+            child
+                .colored_label(
+                    child.visuals().warn_fg_color,
+                    format!("{} items couldn't be read", skipped.count),
+                )
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    display_path(&skipped.first.path),
+                    skipped.first
+                ));
+            rect.min.y = child.min_rect().bottom() + 4.0;
+        }
+        self.paint_listing(ui, s, rect, folder, highlight, &listing.entries, t)
     }
 
     #[allow(clippy::too_many_arguments)]

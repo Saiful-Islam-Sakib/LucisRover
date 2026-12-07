@@ -116,6 +116,11 @@ impl Pane {
         &self.state
     }
 
+    /// Identifies the current directory-listing request within this pane.
+    pub fn listing_generation(&self) -> RequestId {
+        self.request
+    }
+
     pub fn navigate(&mut self, path: PathBuf) {
         if self.history.navigate(path.clone()) {
             self.load(path, false, None);

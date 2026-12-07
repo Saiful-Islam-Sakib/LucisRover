@@ -47,8 +47,6 @@ pub(crate) enum Msg {
         Result<crate::git::Repo, String>,
         std::time::Duration,
     ),
-    /// A column view listing finished loading.
-    ColumnList(PathBuf, Vec<lucis_rover_core::entry::Entry>),
     /// A plugin action finished.
     PluginDone(Box<crate::plugins_ui::PluginDone>),
 }
@@ -61,7 +59,6 @@ impl App {
             match msg {
                 Msg::Places(p) => self.places = Some(p),
                 Msg::TreeChildren(p, c) => self.tree.set_children(p, c),
-                Msg::ColumnList(p, v) => self.column_cache.set(p, v),
                 Msg::Notice(n) => self.notify(n),
                 Msg::PluginDone(d) => self.plugin_done(*d),
                 Msg::Shell(reply) => match reply {
