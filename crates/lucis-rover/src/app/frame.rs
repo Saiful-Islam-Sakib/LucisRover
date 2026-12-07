@@ -67,31 +67,7 @@ impl eframe::App for App {
         self.compare_tick();
         self.folder_sizes_tick(&ctx);
         self.cloud_tick();
-        if self.ops.modal_open()
-            || self.network.modal_open()
-            || self.cloud.modal_open()
-            || self.plugins.modal_open()
-            || self.batch.is_some()
-            || self.dups.is_some()
-            || self.file_diff.is_some()
-            || self.checksums.is_some()
-            || self.pack.is_some()
-            || self.search_folders.dialog.is_some()
-            || self.group_rename.is_some()
-            || self.props.is_some()
-            || self.compare.as_ref().is_some_and(|c| c.window)
-            || self.tag_editor.is_some()
-            || self.ws_dialog.is_some()
-            || self.shortcut_edit.capturing.is_some()
-        {
-            // Dialogs own the keyboard.
-        } else if self.palette.is_some() {
-            self.palette_keys(&ctx);
-        } else if self.term_open && self.term_focused {
-            // The terminal panel reads the keyboard itself.
-        } else {
-            self.handle_keys(&ctx);
-        }
+        self.overlay_keys(&ctx);
         self.update_title(&ctx);
 
         self.apply_settings(&ctx);
@@ -108,29 +84,7 @@ impl eframe::App for App {
             self.classic_layout(ui, &t);
         }
         self.column_cache.end_frame();
-        self.bookmark_popup(&ctx);
-        self.settings_window(&ctx);
-        self.storage_window(&ctx);
-        self.drive_health_window(&ctx);
-        self.network_dialogs(&ctx);
-        self.cloud_dialogs(&ctx);
-        self.plugin_dialogs(&ctx);
-        self.batch_rename_window(&ctx);
-        self.dups_window(&ctx);
-        self.disk_usage_window(&ctx);
-        self.compare_window(&ctx);
-        self.file_diff_window(&ctx);
-        self.checksums_window(&ctx);
-        self.pack_dialog(&ctx);
-        self.search_folder_dialog(&ctx);
-        self.group_rename_dialog(&ctx);
-        self.props_window(&ctx);
-        self.tag_editor_window(&ctx);
-        self.ws_dialog_window(&ctx);
-        self.preview_window(&ctx);
-        self.archive_window(&ctx);
-        self.palette_window(&ctx);
-        self.ops_dialogs(&ctx);
+        self.show_overlays(&ctx);
         self.finish_quit();
         self.toast(&ctx);
         self.update_item_drag(&ctx);

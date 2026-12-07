@@ -1,0 +1,68 @@
+//! One typed registration owns each overlay's global-key policy and rendering position.
+
+use super::App;
+use crate::ui::overlays::{Keyboard, Registry, Slot};
+use eframe::egui;
+
+macro_rules! overlay_registry {
+    ($($id:ident: $keyboard:expr => $show:expr),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum OverlayId {
+            $($id),+
+        }
+
+        const OVERLAYS: Registry<App, OverlayId> = Registry::new(&[
+            $(Slot {
+                id: OverlayId::$id,
+                keyboard: $keyboard,
+                show: $show,
+            }),+
+        ]);
+    };
+}
+
+fn dialog(open: bool) -> Option<Keyboard> {
+    open.then_some(Keyboard::Dialog)
+}
+
+overlay_registry! {
+    Bookmark: |_| None => Some(App::bookmark_popup),
+    Settings: |_| None => Some(App::settings_window),
+    Storage: |_| None => Some(App::storage_window),
+    DriveHealth: |_| None => Some(App::drive_health_window),
+    Network: |app| dialog(app.network.modal_open()) => Some(App::network_dialogs),
+    Cloud: |app| dialog(app.cloud.modal_open()) => Some(App::cloud_dialogs),
+    Plugins: |app| dialog(app.plugins.modal_open()) => Some(App::plugin_dialogs),
+    BatchRename: |app| dialog(app.batch.is_some()) => Some(App::batch_rename_window),
+    Duplicates: |app| dialog(app.dups.is_some()) => Some(App::dups_window),
+    DiskUsage: |_| None => Some(App::disk_usage_window),
+    FolderCompare: |app| dialog(app.compare.as_ref().is_some_and(|state| state.window)) => Some(App::compare_window),
+    FileCompare: |app| dialog(app.file_diff.is_some()) => Some(App::file_diff_window),
+    Checksums: |app| dialog(app.checksums.is_some()) => Some(App::checksums_window),
+    Pack: |app| dialog(app.pack.is_some()) => Some(App::pack_dialog),
+    SearchFolder: |app| dialog(app.search_folders.dialog.is_some()) => Some(App::search_folder_dialog),
+    GroupRename: |app| dialog(app.group_rename.is_some()) => Some(App::group_rename_dialog),
+    Properties: |app| dialog(app.props.is_some()) => Some(App::props_window),
+    Tags: |app| dialog(app.tag_editor.is_some()) => Some(App::tag_editor_window),
+    Workspace: |app| dialog(app.ws_dialog.is_some()) => Some(App::ws_dialog_window),
+    Preview: |_| None => Some(App::preview_window),
+    Archive: |_| None => Some(App::archive_window),
+    Palette: |app| app.palette.is_some().then_some(Keyboard::Palette) => Some(App::palette_window),
+    Operations: |app| dialog(app.ops.modal_open()) => Some(App::ops_dialogs),
+    ShortcutCapture: |app| dialog(app.shortcut_edit.capturing.is_some()) => None,
+    Terminal: |app| (app.term_open && app.term_focused).then_some(Keyboard::Terminal) => None,
+}
+
+impl App {
+    pub(super) fn overlay_keys(&mut self, ctx: &egui::Context) {
+        match OVERLAYS.keyboard_owner(self) {
+            Some((_, Keyboard::Dialog | Keyboard::Terminal)) => {}
+            Some((_, Keyboard::Palette)) => self.palette_keys(ctx),
+            None => self.handle_keys(ctx),
+        }
+    }
+
+    pub(super) fn show_overlays(&mut self, ctx: &egui::Context) {
+        OVERLAYS.show(self, ctx);
+    }
+}

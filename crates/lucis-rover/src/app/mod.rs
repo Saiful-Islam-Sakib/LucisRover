@@ -8,6 +8,7 @@ mod layout;
 mod lifecycle;
 mod messages;
 mod navigation;
+mod overlays;
 mod persistence;
 mod preferences;
 mod state;

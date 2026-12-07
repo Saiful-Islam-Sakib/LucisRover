@@ -26,8 +26,9 @@ requests, shared visible-pane retention and refresh-safe generations. Shell icon
 bounded owned requests, native resource guards and refresh/eviction-safe texture identities.
 Compression/extraction jobs now keep
 creator-owned output handles, guarded per-entry history and a stable archive input snapshot.
-Archive-browser Open uses unique owned temporary trees and guarded handoff/cleanup; its raw
-browser/open worker lifecycles are the next item.
+Archive-browser Open uses unique owned temporary trees and guarded handoff/cleanup; catalog/Open
+and primary listings now have named owned tasks. Typed overlay registrations centralize global
+keyboard ownership and rendering order; feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -948,6 +949,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   cleaned then; it contains exactly 100,000 ordinary empty files. No real Bin/admin/global
   change or unrelated process termination was used. Other workers and the remaining Phase
   3-5 safety/persistence/architecture/final system gates remain incomplete.
+
+- R3 dialog/keyboard registry complete: each typed registration declares its global-key policy
+  and rendering callback together. A local declarative macro generates unique slot IDs and the
+  ordered table, removing the separate sixteen-condition modal gate and frame render list.
+  Dialogs/shortcut capture still precede the palette and focused terminal; modeless windows keep
+  their existing policy. Every renderer is still called in the original order, including hidden
+  views that poll/finalize work. Per-view key handling remains view-owned.
+  Models deliberately remain feature-owned instead of moving long-lived comparisons, jobs and
+  accepted archive Opens into disposable UI trait objects; App grouping/narrow environments
+  remain the separate R3 decomposition item.
+  Two focused routing/render-order regressions, formatting, strict app all-target Clippy, build
+  and whitespace checks pass (2498). Native primary navigation and Checksums after attempted
+  Ctrl+Shift+P/Home both match before with **zero raw changed pixels**, no masks (2500).
+  The selected `right.rs` stays selected and its displayed SHA-256 matches the independently
+  verified unchanged fixture bytes (`refactor-overlay-registry/verification.json`).
+  Other workers, symbolic/legacy history, persistence and Phase 3-5/final gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
