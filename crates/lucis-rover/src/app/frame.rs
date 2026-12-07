@@ -98,6 +98,7 @@ impl eframe::App for App {
         self.archive_window(&ctx);
         self.palette_window(&ctx);
         self.ops_dialogs(&ctx);
+        self.finish_quit();
         self.toast(&ctx);
         self.update_item_drag(&ctx);
         self.external_drag_badge(&ctx);

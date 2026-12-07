@@ -44,6 +44,10 @@ impl App {
     /// "Compare files": two selected files, one selected in each pane, a file and its namesake in
     /// the other pane, or the file picked earlier with "Compare files" and the selected one.
     pub(crate) fn compare_files(&mut self, s: usize) {
+        if self.file_diff_saving() {
+            self.notify("A file comparison is saving. Wait before opening another comparison.");
+            return;
+        }
         let files = |side: usize| -> Vec<PathBuf> {
             self.pane(side)
                 .selected_entries()
@@ -90,6 +94,10 @@ impl App {
     }
 
     pub(crate) fn compare_files_for(&mut self, a: PathBuf, b: PathBuf, from_compare: bool) {
+        if self.file_diff_saving() {
+            self.notify("A file comparison is saving. Wait before opening another comparison.");
+            return;
+        }
         let mut d = FileDiff::new(
             Some(a),
             Some(b),
@@ -102,12 +110,19 @@ impl App {
 
     pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
+        let quit_modal = self.ops.confirm_quit;
         let Some(d) = &mut self.file_diff else {
             return;
         };
         d.poll();
+        if let Some(pending) = d.take_after_save() {
+            match pending {
+                Pending::Close => return self.close_file_diff(),
+                Pending::Reload => d.load(&wake(ctx), t.dark),
+            }
+        }
         let mut act = None;
-        if d.confirm.is_none() && !ctx.egui_wants_keyboard_input() {
+        if d.confirm.is_none() && !quit_modal && !ctx.egui_wants_keyboard_input() {
             ctx.input_mut(|i| {
                 act = if i.consume_key(Modifiers::NONE, Key::F8)
                     || i.consume_key(Modifiers::ALT, Key::ArrowDown)
@@ -140,7 +155,9 @@ impl App {
         if !open {
             act = Some(Act::Close);
         }
-        if let Some(p) = d.confirm {
+        if let Some(p) = d.confirm
+            && !quit_modal
+        {
             let r = Modal::new(Id::unique("file-diff-confirm")).show(ctx, |ui| {
                 ui.set_width(380.0);
                 ui.heading("Save changes?");
@@ -166,10 +183,12 @@ impl App {
             }
             if let Some(save) = r.inner {
                 if save {
-                    d.save_all();
+                    d.save_all(&wake(ctx));
                 }
                 d.confirm = None;
-                if !d.dirty() || !save {
+                if d.saving() {
+                    d.after_save = Some(p);
+                } else if !d.dirty() || !save {
                     match p {
                         Pending::Close => return self.close_file_diff(),
                         Pending::Reload => {
@@ -180,6 +199,23 @@ impl App {
             }
         }
         let Some(act) = act else { return };
+        if d.saving() {
+            match act {
+                Act::Close => {
+                    d.after_save = Some(Pending::Close);
+                    d.status.get_or_insert_with(|| {
+                        "Saving file changes; this window will close after successful saves.".into()
+                    });
+                    return;
+                }
+                Act::Reload => {
+                    d.after_save = Some(Pending::Reload);
+                    return;
+                }
+                Act::Copy(..) | Act::Undo | Act::Save(_) | Act::SaveAll | Act::Swap => return,
+                _ => {}
+            }
+        }
         match act {
             Act::Next => {
                 let n = d.count();
@@ -190,8 +226,8 @@ impl App {
             Act::Prev => d.jump_to(d.current.map_or(0, |c| c.saturating_sub(1))),
             Act::Copy(h, to_right) => d.copy(h, to_right),
             Act::Undo => d.undo(),
-            Act::Save(s) => d.save(s),
-            Act::SaveAll => d.save_all(),
+            Act::Save(s) => d.save(s, &wake(ctx)),
+            Act::SaveAll => d.save_all(&wake(ctx)),
             Act::Expand(start) => {
                 d.expanded.insert(start);
                 if let Content::Text(v) = &mut d.content {
@@ -228,7 +264,18 @@ impl App {
         }
     }
 
-    fn close_file_diff(&mut self) {
+    pub(crate) fn file_diff_saving(&self) -> bool {
+        self.file_diff.as_ref().is_some_and(FileDiff::saving)
+    }
+
+    pub(crate) fn file_diff_dirty(&self) -> bool {
+        self.file_diff.as_ref().is_some_and(FileDiff::dirty)
+    }
+
+    pub(crate) fn close_file_diff(&mut self) {
+        if self.file_diff_saving() {
+            return;
+        }
         let Some(d) = self.file_diff.take() else {
             return;
         };
@@ -241,7 +288,7 @@ impl App {
 }
 
 fn body(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
-    paths_row(ui, d, t, act);
+    ui.add_enabled_ui(!d.saving(), |ui| paths_row(ui, d, t, act));
     ui.add_space(6.0);
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
@@ -362,7 +409,7 @@ fn toolbar(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
                 *act = Some(Act::Rediff);
             }
             ui.add_space(6.0);
-            let can_undo = !d.undo.is_empty();
+            let can_undo = !d.saving() && !d.undo.is_empty();
             if ui
                 .add_enabled_ui(can_undo, |ui| {
                     theme::icon_button(ui, glyph::UNDO, can_undo).on_hover_text("Undo (Ctrl+Z)")
@@ -374,6 +421,10 @@ fn toolbar(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if d.saving() {
+                ui.spinner();
+                ui.label("Saving...");
+            }
             match &d.content {
                 Content::Text(v) => {
                     let (lo, ro, ch) = v.diff.counts();
@@ -428,7 +479,15 @@ fn char_width(ui: &Ui, font: &FontId) -> f32 {
 }
 
 /// Header strip for one side: name, encoding, line endings, size, date and a Save button.
-fn side_header(ui: &mut Ui, rect: Rect, f: &File, side: usize, t: &Theme, act: &mut Option<Act>) {
+fn side_header(
+    ui: &mut Ui,
+    rect: Rect,
+    f: &File,
+    side: usize,
+    saving: bool,
+    t: &Theme,
+    act: &mut Option<Act>,
+) {
     let p = ui.painter_at(rect);
     let mut info = vec![
         f.text.encoding.label().to_owned(),
@@ -470,7 +529,7 @@ fn side_header(ui: &mut Ui, rect: Rect, f: &File, side: usize, t: &Theme, act: &
         );
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         if child
-            .button("Save")
+            .add_enabled(!saving, egui::Button::new("Save"))
             .on_hover_text("Save this side (Ctrl+S saves both)")
             .clicked()
         {
@@ -525,6 +584,7 @@ fn line_job(
 }
 
 fn text_body(ui: &mut Ui, rect: Rect, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
+    let saving = d.saving();
     let Content::Text(v) = &d.content else {
         return;
     };
@@ -553,7 +613,7 @@ fn text_body(ui: &mut Ui, rect: Rect, d: &mut FileDiff, t: &Theme, act: &mut Opt
     for (k, f) in v.files.iter().enumerate() {
         let x = area.left() + k as f32 * (col_w + mid);
         let r = Rect::from_min_size(Pos2::new(x, area.top()), Vec2::new(col_w, head_h));
-        side_header(ui, r, f, k, t, act);
+        side_header(ui, r, f, k, saving, t, act);
     }
     ui.painter().hline(
         area.x_range(),
@@ -699,9 +759,17 @@ fn text_body(ui: &mut Ui, rect: Rect, d: &mut FileDiff, t: &Theme, act: &mut Opt
                                 gutter.center().y,
                             );
                             let br = Rect::from_center_size(c, Vec2::splat(18.0));
-                            let b =
-                                ui.interact(br, Id::unique(("diff-copy", h, k)), Sense::click());
-                            if b.hovered() {
+                            let can_copy = !saving;
+                            let b = ui.interact(
+                                br,
+                                Id::unique(("diff-copy", h, k)),
+                                if can_copy {
+                                    Sense::click()
+                                } else {
+                                    Sense::hover()
+                                },
+                            );
+                            if can_copy && b.hovered() {
                                 ui.painter().rect_filled(br, 4, t.hover);
                             }
                             theme::paint_glyph(
@@ -709,9 +777,13 @@ fn text_body(ui: &mut Ui, rect: Rect, d: &mut FileDiff, t: &Theme, act: &mut Opt
                                 c,
                                 g,
                                 9.0,
-                                if b.hovered() { t.accent } else { t.muted },
+                                if can_copy && b.hovered() {
+                                    t.accent
+                                } else {
+                                    t.muted
+                                },
                             );
-                            if b.on_hover_text(tip).clicked() {
+                            if b.on_hover_text(tip).clicked() && can_copy {
                                 *act = Some(Act::Copy(h, k == 0));
                             }
                         }

@@ -356,6 +356,27 @@ Phases 4-5 and the final system/regression gate are still pending.
   then saves the original bytes back successfully. Both added regressions and all twelve
   app comparison tests pass with formatting, strict app all-target Clippy and the build.
   Next: owned protected save tasks, including uncertain-write outcomes and shutdown ownership.
+- R3 protected comparison saves complete: reusable headless save requests verify the original
+  metadata/content, encode, hash and write off the UI thread. Immutable shared text snapshots
+  avoid cloning the entire edit on the UI thread. Cancellation is checked before mutation;
+  an already-started write finishes rather than being interrupted midway.
+  The model owns a named task and a FIFO of per-side outcomes until actual worker exit.
+  Confirmed earlier saves survive a later worker panic; unreported started writes invalidate
+  their saved baseline and retain dirty edits, including Undo after an uncertain write.
+  Copy, Undo, path edits, reload and comparison replacement cannot discard an active save.
+  Close/reload after saving waits for successful outcomes; failures retain the comparison.
+  App close/restart now protects active saves and unsaved comparisons as well as transfers.
+  Every repeated close remains gated while work is stopping. Declining or pausing quit clears
+  a queued restart, and the quit dialog owns Escape instead of leaking it to the comparison.
+  Nine added regressions and all 24 focused comparison, protected-I/O and quit-policy tests
+  pass with formatting, strict app all-target Clippy and the build. The final built comparison
+  matches its fresh reference with zero raw changed pixels and unchanged immutable fixtures.
+  Native owned-file copy/save and copy/save/Undo/save workflows also pass byte-signature
+  assertions, with the successful status visible (`refactor-diff-save-tasks`).
+  The initial scripted click missed its action; a preceding pointer move fixed the replay,
+  and the failed byte assertion was not treated as a passing smoke. CI replay hardening is
+  tracked separately. Writes remain nontransactional. Next: native partial recycle receipts
+  and the remaining feature/service worker lifecycles.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

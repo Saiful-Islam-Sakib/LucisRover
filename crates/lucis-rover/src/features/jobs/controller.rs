@@ -346,9 +346,7 @@ impl App {
                 job.volumes = volumes;
                 if job.control.is_cancelled() {
                     self.ops.jobs.remove(i);
-                    if self.ops.quitting && !self.ops.busy() {
-                        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
+                    self.finish_quit();
                     return;
                 }
                 job.progress.bytes_total = plan.bytes;
@@ -366,9 +364,7 @@ impl App {
             JobEvent::NewFolderReady(path) => {
                 if job.control.is_cancelled() {
                     self.ops.jobs.remove(i);
-                    if self.ops.quitting && !self.ops.busy() {
-                        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
+                    self.finish_quit();
                     return;
                 }
                 if let What::NewFolder { path: prepared, .. } = &mut job.what {
@@ -544,9 +540,7 @@ impl App {
                 is_dir,
             });
         }
-        if self.ops.quitting && !self.ops.busy() {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.finish_quit();
     }
 
     /// Selects new items in every visible pane showing the folder they were created in.
@@ -948,11 +942,11 @@ impl App {
         self.start_steps(What::Redo { entry: id, label }, steps, Policy::KeepBoth);
     }
 
-    /// Window close with jobs running: ask first; afterwards cancel and close when they stop.
+    /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.ops.busy() && !self.ops.quitting {
+        let (saving, unsaved) = (self.file_diff_saving(), self.file_diff_dirty());
+        if ctx.input(|i| i.viewport().close_requested()) && self.ops.gate_close(saving, unsaved) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.ops.confirm_quit = true;
         }
     }
 
@@ -967,7 +961,23 @@ impl App {
         self.ops
             .jobs
             .retain(|j| matches!(j.phase, Phase::Running | Phase::Planning));
-        if !self.ops.busy() {
+        self.finish_quit();
+    }
+
+    pub(crate) fn cancel_quit(&mut self) {
+        self.ops.confirm_quit = false;
+        self.ops.quitting = false;
+        self.restart_on_exit = false;
+    }
+
+    pub(crate) fn finish_quit(&mut self) {
+        if !self.ops.quit_ready(self.file_diff_saving()) {
+            return;
+        }
+        if self.file_diff_dirty() {
+            self.cancel_quit();
+            self.notify("Closing paused because the file comparison still has unsaved changes.");
+        } else {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }

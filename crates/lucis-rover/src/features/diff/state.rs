@@ -1,6 +1,7 @@
 //! Feature state and non-rendering logic.
 
 use crate::services::{
+    file_edit::{self, Outcome, Request, Source},
     highlight::{self, Span},
     tasks::{self, CancelToken, Task},
     wake::Wake,
@@ -13,8 +14,12 @@ use lucis_rover_ops::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
-    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     time::SystemTime,
 };
 
@@ -27,24 +32,22 @@ pub(super) const HEX_ROW: usize = 16;
 
 pub(super) struct File {
     pub(super) path: PathBuf,
-    pub(super) text: Text,
+    pub(super) text: Arc<Text>,
     pub(super) spans: Vec<Vec<Span>>,
     pub(super) size: u64,
     pub(super) modified: Option<SystemTime>,
-    /// Content at load/save; timestamps alone can miss same-size external edits.
-    original_hash: [u8; 32],
+    /// Loaded/saved content, or None after an uncertain write.
+    original_hash: Option<[u8; 32]>,
     pub(super) dirty: bool,
 }
 
 impl File {
-    fn unchanged(&self, opened: &mut std::fs::File) -> std::io::Result<bool> {
-        let metadata = opened.metadata()?;
-        if metadata.len() != self.size || Some(metadata.modified()?) != self.modified {
-            return Ok(false);
+    fn source(&self) -> Source {
+        Source {
+            size: self.size,
+            modified: self.modified,
+            hash: self.original_hash,
         }
-        let bytes = osfs::read_bounded(opened, self.size)?;
-        Ok(bytes.len() as u64 == self.size
-            && <[u8; 32]>::from(Sha256::digest(&bytes)) == self.original_hash)
     }
 }
 
@@ -92,13 +95,35 @@ pub(super) struct Snap {
     pub(super) lines: [Vec<String>; 2],
     pub(super) spans: [Vec<Vec<Span>>; 2],
     pub(super) dirty: [bool; 2],
-    saved_hashes: [[u8; 32]; 2],
+    saved_hashes: [Option<[u8; 32]>; 2],
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Pending {
     Close,
     Reload,
+}
+
+#[derive(Clone)]
+struct SaveIdentity {
+    side: usize,
+    path: PathBuf,
+    source: Source,
+    started: Arc<AtomicBool>,
+}
+
+#[derive(Debug)]
+struct SideSave {
+    side: usize,
+    outcome: Outcome,
+}
+
+struct Saving {
+    task: Task<()>,
+    results: Receiver<SideSave>,
+    requests: Vec<SaveIdentity>,
+    completed: HashSet<usize>,
+    failed: bool,
 }
 
 pub(crate) struct FileDiff {
@@ -114,6 +139,8 @@ pub(crate) struct FileDiff {
     pub(super) hscroll: f32,
     pub(super) undo: Vec<Snap>,
     pub(super) confirm: Option<Pending>,
+    pub(super) after_save: Option<Pending>,
+    saving: Option<Saving>,
     pub(super) status: Option<String>,
     /// Opened from "Compare folders": go back there when closed.
     pub(crate) back_to_compare: bool,
@@ -135,6 +162,8 @@ impl FileDiff {
             hscroll: 0.0,
             undo: Vec::new(),
             confirm: None,
+            after_save: None,
+            saving: None,
             status: None,
             back_to_compare: false,
             saved: false,
@@ -145,8 +174,30 @@ impl FileDiff {
         d
     }
 
-    pub(super) fn dirty(&self) -> bool {
+    pub(crate) fn dirty(&self) -> bool {
         matches!(&self.content, Content::Text(v) if v.files.iter().any(|f| f.dirty))
+    }
+
+    pub(crate) fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    fn block_while_saving(&mut self) -> bool {
+        if self.saving() {
+            self.status.get_or_insert_with(|| {
+                "Saving file changes; wait before editing or replacing the comparison.".into()
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn take_after_save(&mut self) -> Option<Pending> {
+        if self.saving() {
+            return None;
+        }
+        self.after_save.take().filter(|_| !self.dirty())
     }
 
     pub(super) fn load(&mut self, wake: &Wake, dark: bool) {
@@ -163,7 +214,12 @@ impl FileDiff {
         wake: &Wake,
         work: impl FnOnce(&CancelToken) -> Loaded + Send + 'static,
     ) {
+        if self.block_while_saving() {
+            return;
+        }
         self.content = Content::Empty;
+        self.confirm = None;
+        self.after_save = None;
         self.undo.clear();
         self.current = None;
         self.jump = None;
@@ -181,6 +237,7 @@ impl FileDiff {
     }
 
     pub(super) fn poll(&mut self) {
+        self.poll_saves();
         let Content::Loading(task) = &mut self.content else {
             return;
         };
@@ -240,6 +297,9 @@ impl FileDiff {
     }
 
     pub(super) fn copy(&mut self, h: usize, to_right: bool) {
+        if self.block_while_saving() {
+            return;
+        }
         let Content::Text(v) = &mut self.content else {
             return;
         };
@@ -261,7 +321,12 @@ impl FileDiff {
             saved_hashes: [0, 1].map(|k| v.files[k].original_hash),
         });
         let [l, r] = &mut v.files;
-        textdiff::copy_hunk(&mut l.text.lines, &mut r.text.lines, &hunk, to_right);
+        textdiff::copy_hunk(
+            &mut Arc::make_mut(&mut l.text).lines,
+            &mut Arc::make_mut(&mut r.text).lines,
+            &hunk,
+            to_right,
+        );
         if to_right {
             let src = l.spans[hunk.left.clone()].to_vec();
             r.spans.splice(hunk.right.clone(), src);
@@ -280,6 +345,9 @@ impl FileDiff {
     }
 
     pub(super) fn undo(&mut self) {
+        if self.block_while_saving() {
+            return;
+        }
         let Content::Text(v) = &mut self.content else {
             return;
         };
@@ -292,101 +360,224 @@ impl FileDiff {
             .zip([(l0, s0, s.dirty[0]), (l1, s1, s.dirty[1])])
             .enumerate()
         {
-            f.text.lines = lines;
+            Arc::make_mut(&mut f.text).lines = lines;
             f.spans = spans;
-            f.dirty = if f.original_hash == s.saved_hashes[side] {
+            f.dirty = if f.original_hash.is_none() {
+                true
+            } else if f.original_hash == s.saved_hashes[side] {
                 dirty
             } else {
-                <[u8; 32]>::from(Sha256::digest(textdiff::encode(&f.text))) != f.original_hash
+                Some(<[u8; 32]>::from(Sha256::digest(textdiff::encode(&f.text)))) != f.original_hash
             };
         }
         self.rediff();
     }
 
-    pub(super) fn save(&mut self, side: usize) {
-        let Content::Text(v) = &mut self.content else {
+    pub(super) fn save(&mut self, side: usize, wake: &Wake) {
+        if side >= 2 {
+            self.status = Some("Couldn't save: the comparison side is invalid.".into());
+            return;
+        }
+        self.save_selected([side == 0, side == 1], wake);
+    }
+
+    pub(crate) fn save_all(&mut self, wake: &Wake) {
+        self.save_selected([true, true], wake);
+    }
+
+    fn save_selected(&mut self, sides: [bool; 2], wake: &Wake) {
+        if self.block_while_saving() {
+            return;
+        }
+        let Content::Text(view) = &self.content else {
             return;
         };
-        let f = &mut v.files[side];
-        if !f.dirty {
+        let requests: Vec<_> = view
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(side, file)| sides[*side] && file.dirty)
+            .map(|(side, file)| {
+                let source = file.source();
+                (
+                    SaveIdentity {
+                        side,
+                        path: file.path.clone(),
+                        source,
+                        started: Arc::new(AtomicBool::new(false)),
+                    },
+                    Request {
+                        path: file.path.clone(),
+                        source,
+                        text: file.text.clone(),
+                    },
+                )
+            })
+            .collect();
+        if requests.is_empty() {
             return;
         }
-        if f.modified.is_none() {
-            self.status = Some(format!(
-                "Couldn't verify the original modification time of {}. Reload it before saving.",
-                name(&f.path)
-            ));
+        let identities = requests
+            .iter()
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let worker_wake = wake.clone();
+        self.start_save_worker(wake, identities, move |cancel, results| {
+            for (identity, request) in requests {
+                let outcome = file_edit::save(&request, cancel, &identity.started);
+                if let Err(lost) = results.send(SideSave {
+                    side: identity.side,
+                    outcome,
+                }) {
+                    eprintln!(
+                        "File-comparison save owner closed: {}",
+                        lost.0.outcome.message()
+                    );
+                    return;
+                }
+                worker_wake.request();
+            }
+        });
+    }
+
+    fn start_save_worker(
+        &mut self,
+        wake: &Wake,
+        requests: Vec<SaveIdentity>,
+        work: impl FnOnce(&CancelToken, Sender<SideSave>) + Send + 'static,
+    ) {
+        if self.block_while_saving() {
             return;
         }
-        let mut file = match osfs::open_for_update(&f.path) {
-            Ok(file) => file,
-            Err(error) => {
-                self.status = Some(format!("Couldn't save {}: {error}", name(&f.path)));
-                return;
+        let (tx, results) = mpsc::channel();
+        let cancel = CancelToken::default();
+        let worker_cancel = cancel.clone();
+        match tasks::spawn("file-comparison-save", wake, cancel, move || {
+            work(&worker_cancel, tx)
+        }) {
+            Ok(task) => {
+                self.status = None;
+                self.saving = Some(Saving {
+                    task,
+                    results,
+                    requests,
+                    completed: HashSet::new(),
+                    failed: false,
+                });
             }
-        };
-        match f.unchanged(&mut file) {
-            Ok(true) => {}
-            Ok(false) => {
-                self.status = Some(format!(
-                    "{} was changed by another program after it was opened. Reload it before saving.",
-                    name(&f.path)
-                ));
-                return;
-            }
-            Err(error) => {
-                self.status = Some(format!(
-                    "Couldn't verify {} before saving: {error}",
-                    name(&f.path)
-                ));
-                return;
-            }
-        }
-        let bytes = textdiff::encode(&f.text);
-        self.saved = true;
-        if let Err(error) = (|| {
-            file.seek(SeekFrom::Start(0))?;
-            file.write_all(&bytes)?;
-            file.set_len(bytes.len() as u64)?;
-            file.flush()
-        })() {
-            self.status = Some(format!(
-                "Couldn't save {}: {error}. The file may be partly written; your unsaved comparison remains available.",
-                name(&f.path)
-            ));
-            return;
-        }
-        drop(file);
-        f.dirty = false;
-        f.size = bytes.len() as u64;
-        f.original_hash = Sha256::digest(&bytes).into();
-        match osfs::metadata(&f.path).and_then(|metadata| metadata.modified()) {
-            Ok(modified) => {
-                f.modified = Some(modified);
-                self.status = Some(format!("Saved {}", name(&f.path)));
-            }
-            Err(error) => {
-                f.modified = None;
-                self.status = Some(format!(
-                    "Saved {}, but couldn't read its updated modification time: {error}. Reload it before saving again.",
-                    name(&f.path)
-                ));
-            }
+            Err(error) => self.status = Some(error.to_string()),
         }
     }
 
-    pub(super) fn save_all(&mut self) {
-        let mut messages = Vec::new();
-        for side in 0..2 {
-            if matches!(&self.content, Content::Text(view) if view.files[side].dirty) {
-                self.save(side);
-                if let Some(message) = self.status.take() {
-                    messages.push(message);
+    fn poll_saves(&mut self) {
+        let Some(saving) = &mut self.saving else {
+            return;
+        };
+        // Exit is checked before draining, so terminal collection includes every queued result.
+        let terminal = saving.task.try_take();
+        let results: Vec<_> = saving.results.try_iter().collect();
+        for result in results {
+            let identity = self.saving.as_mut().and_then(|saving| {
+                let identity = saving
+                    .requests
+                    .iter()
+                    .find(|request| request.side == result.side)?;
+                saving
+                    .completed
+                    .insert(result.side)
+                    .then(|| identity.clone())
+            });
+            let (message, succeeded) = match identity {
+                Some(identity) => self.apply_save(&identity, result.outcome),
+                None => {
+                    self.saved |= result.outcome.may_have_changed();
+                    ("The file-comparison save returned an unexpected or duplicate result; your edits remain available.".into(), false)
+                }
+            };
+            if let Some(saving) = &mut self.saving {
+                saving.failed |= !succeeded;
+            }
+            self.append_status(message);
+        }
+        let Some(terminal) = terminal else { return };
+        let Some(mut saving) = self.saving.take() else {
+            return;
+        };
+        let missing: Vec<_> = saving
+            .requests
+            .iter()
+            .filter(|request| !saving.completed.contains(&request.side))
+            .collect();
+        if terminal.is_err() || !missing.is_empty() {
+            for request in missing {
+                if request.started.load(Ordering::Acquire) {
+                    self.saved = true;
+                    if let Content::Text(view) = &mut self.content
+                        && let Some(file) = view.files.get_mut(request.side)
+                        && file.path == request.path
+                        && file.source() == request.source
+                    {
+                        file.original_hash = None;
+                        file.modified = None;
+                        file.dirty = true;
+                    }
+                }
+            }
+            let error = match terminal {
+                Err(error) => error.to_string(),
+                Ok(()) => "File-comparison save stopped without all requested results.".into(),
+            };
+            self.append_status(format!("{error} Your unsaved comparison remains available; reload any uncertain files before saving again."));
+            saving.failed = true;
+        }
+        if saving.failed {
+            self.after_save = None;
+        }
+    }
+
+    fn apply_save(&mut self, identity: &SaveIdentity, outcome: Outcome) -> (String, bool) {
+        self.saved |= outcome.may_have_changed();
+        if let Content::Text(view) = &mut self.content
+            && let Some(file) = view.files.get_mut(identity.side)
+            && file.path == identity.path
+            && file.source() == identity.source
+        {
+            match outcome {
+                Outcome::Saved { source, message } => {
+                    file.size = source.size;
+                    file.modified = source.modified;
+                    file.original_hash = source.hash;
+                    file.dirty = false;
+                    return (message, true);
+                }
+                Outcome::Failed {
+                    message,
+                    may_have_changed,
+                } => {
+                    if may_have_changed {
+                        file.original_hash = None;
+                        file.modified = None;
+                    }
+                    return (message, false);
                 }
             }
         }
-        if !messages.is_empty() {
-            self.status = Some(messages.join("; "));
+        (
+            format!(
+                "{}; the comparison changed before the result arrived, so it was not applied. Your edits remain available.",
+                outcome.message()
+            ),
+            false,
+        )
+    }
+
+    fn append_status(&mut self, message: String) {
+        match &mut self.status {
+            Some(status) => {
+                status.push_str("; ");
+                status.push_str(&message);
+            }
+            None => self.status = Some(message),
         }
     }
 }
@@ -527,11 +718,11 @@ pub(super) fn load(
             .unwrap_or_else(|| vec![Vec::new(); text.lines.len()]);
         File {
             path: p.to_path_buf(),
-            text,
+            text: Arc::new(text),
             spans,
             size,
             modified,
-            original_hash: Sha256::digest(bytes).into(),
+            original_hash: Some(Sha256::digest(bytes).into()),
             dirty: false,
         }
     };
@@ -621,6 +812,40 @@ mod tests {
         }
     }
 
+    fn finish_saves(comparison: &mut FileDiff) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while comparison.saving() {
+            assert!(Instant::now() < deadline, "file comparison save timed out");
+            comparison.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn controlled_save(comparison: &mut FileDiff) -> (Sender<SideSave>, Sender<()>, CancelToken) {
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        let file = &view.files[1];
+        let identity = SaveIdentity {
+            side: 1,
+            path: file.path.clone(),
+            source: file.source(),
+            started: Arc::new(AtomicBool::new(false)),
+        };
+        let (ready, worker) = mpsc::channel();
+        let (release, finish) = mpsc::channel();
+        comparison.start_save_worker(
+            &Wake::new(|_| {}),
+            vec![identity],
+            move |cancel, results| {
+                ready.send((results, cancel.clone())).unwrap();
+                finish.recv_timeout(Duration::from_secs(3)).unwrap();
+            },
+        );
+        let (results, cancel) = worker.recv_timeout(Duration::from_secs(3)).unwrap();
+        (results, release, cancel)
+    }
+
     fn on_disk(left: &str, right: &str) -> (crate::archive::tests::Temp, FileDiff) {
         let temp = crate::archive::tests::Temp::new("diff-io");
         let paths = ["left.rs", "right.rs"].map(|name| temp.0.join(name));
@@ -653,11 +878,11 @@ mod tests {
                 .collect();
             File {
                 path: path.into(),
-                text,
+                text: Arc::new(text),
                 spans,
                 size: source.len() as u64,
                 modified: None,
-                original_hash: Sha256::digest(source.as_bytes()).into(),
+                original_hash: Some(Sha256::digest(source.as_bytes()).into()),
                 dirty: false,
             }
         };
@@ -816,7 +1041,8 @@ mod tests {
             } else if let Content::Text(view) = &mut comparison.content {
                 view.files[1].modified = None;
             }
-            comparison.save(1);
+            comparison.save(1, &Wake::new(|_| {}));
+            finish_saves(&mut comparison);
             assert!(comparison.dirty());
             assert!(!comparison.saved);
             assert!(comparison.status.as_deref().unwrap().contains("Couldn't"));
@@ -845,7 +1071,8 @@ mod tests {
         file.set_modified(original).unwrap();
         drop(file);
         assert_eq!(fs::metadata(&right).unwrap().modified().unwrap(), original);
-        comparison.save(1);
+        comparison.save(1, &Wake::new(|_| {}));
+        finish_saves(&mut comparison);
         assert!(comparison.dirty() && !comparison.saved);
         assert!(
             comparison
@@ -866,7 +1093,8 @@ mod tests {
         };
         view.files[0].dirty = true;
         fs::remove_file(temp.0.join("left.rs")).unwrap();
-        comparison.save_all();
+        comparison.save_all(&Wake::new(|_| {}));
+        finish_saves(&mut comparison);
         let status = comparison.status.as_deref().unwrap();
         assert!(status.contains("Couldn't save left.rs") && status.contains("Saved right.rs"));
         assert!(comparison.dirty() && comparison.saved);
@@ -876,9 +1104,10 @@ mod tests {
             panic!("expected text comparison");
         };
         assert!(view.files[0].dirty && !view.files[1].dirty);
-        view.files[1].text.lines[0] = "second".into();
+        Arc::make_mut(&mut view.files[1].text).lines[0] = "second".into();
         view.files[1].dirty = true;
-        comparison.save(1);
+        comparison.save(1, &Wake::new(|_| {}));
+        finish_saves(&mut comparison);
         assert!(
             comparison
                 .status
@@ -894,7 +1123,8 @@ mod tests {
         let (temp, mut comparison) = on_disk("left\n", "right\n");
         let right = temp.0.join("right.rs");
         comparison.copy(0, true);
-        comparison.save(1);
+        comparison.save(1, &Wake::new(|_| {}));
+        finish_saves(&mut comparison);
         assert!(!comparison.dirty());
         assert_eq!(fs::read(&right).unwrap(), b"left\n");
         comparison.undo();
@@ -902,7 +1132,8 @@ mod tests {
             comparison.dirty(),
             "undo restored an obsolete pre-save clean flag"
         );
-        comparison.save(1);
+        comparison.save(1, &Wake::new(|_| {}));
+        finish_saves(&mut comparison);
         assert!(!comparison.dirty());
         assert_eq!(fs::read(right).unwrap(), b"right\n");
     }
@@ -920,6 +1151,176 @@ mod tests {
                 .iter()
                 .all(|file| file.text.mixed_eol && !file.dirty)
         );
+    }
+
+    #[test]
+    fn saving_blocks_edits_and_replacement_and_defers_close_until_worker_exit() {
+        let mut comparison = comparison("left\n", "right\n");
+        comparison.copy(0, true);
+        let (results, release, cancel) = controlled_save(&mut comparison);
+        let generation = comparison.saving.as_ref().unwrap().task.generation();
+        comparison.after_save = Some(Pending::Close);
+        results
+            .send(SideSave {
+                side: 1,
+                outcome: Outcome::Saved {
+                    source: Source {
+                        size: 5,
+                        modified: Some(SystemTime::now()),
+                        hash: Some(Sha256::digest(b"left\n").into()),
+                    },
+                    message: "Saved right.rs".into(),
+                },
+            })
+            .unwrap();
+        comparison.poll();
+        assert!(!comparison.dirty());
+        assert!(comparison.saving());
+        assert_eq!(comparison.take_after_save(), None);
+        comparison.undo();
+        comparison.copy(0, false);
+        comparison.load(&Wake::new(|_| {}), true);
+        comparison.save_all(&Wake::new(|_| {}));
+        assert!(matches!(comparison.content, Content::Text(_)));
+        assert_eq!(comparison.undo.len(), 1);
+        assert_eq!(
+            comparison.saving.as_ref().unwrap().task.generation(),
+            generation
+        );
+        assert!(!cancel.is_cancelled());
+        release.send(()).unwrap();
+        finish_saves(&mut comparison);
+        assert_eq!(comparison.take_after_save(), Some(Pending::Close));
+    }
+
+    #[test]
+    fn uncertain_write_results_keep_undo_dirty_and_cancel_deferred_close() {
+        let mut comparison = comparison("left\n", "right\n");
+        comparison.copy(0, true);
+        let (results, release, _) = controlled_save(&mut comparison);
+        comparison.after_save = Some(Pending::Close);
+        results
+            .send(SideSave {
+                side: 1,
+                outcome: Outcome::Failed {
+                    message: "Controlled partial write; the file may have changed.".into(),
+                    may_have_changed: true,
+                },
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        finish_saves(&mut comparison);
+        assert!(comparison.saved && comparison.dirty());
+        assert_eq!(comparison.take_after_save(), None);
+        comparison.undo();
+        assert!(comparison.dirty());
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        assert_eq!(view.files[1].text.lines, ["right"]);
+        assert!(view.files[1].original_hash.is_none() && view.files[1].modified.is_none());
+        comparison.save(1, &Wake::new(|_| {}));
+        finish_saves(&mut comparison);
+        assert!(
+            comparison
+                .status
+                .as_deref()
+                .unwrap()
+                .contains("Reload it before saving")
+        );
+        assert!(comparison.dirty());
+    }
+
+    #[test]
+    fn save_results_require_the_original_side_source_version() {
+        let mut comparison = comparison("left\n", "right\n");
+        comparison.copy(0, true);
+        let (results, release, _) = controlled_save(&mut comparison);
+        comparison.after_save = Some(Pending::Reload);
+        let Content::Text(view) = &mut comparison.content else {
+            panic!("expected text comparison");
+        };
+        view.files[1].original_hash = Some([1; 32]);
+        results
+            .send(SideSave {
+                side: 1,
+                outcome: Outcome::Saved {
+                    source: Source {
+                        size: 5,
+                        modified: None,
+                        hash: Some([2; 32]),
+                    },
+                    message: "Saved right.rs".into(),
+                },
+            })
+            .unwrap();
+        release.send(()).unwrap();
+        finish_saves(&mut comparison);
+        assert!(comparison.dirty() && comparison.saved);
+        assert_eq!(comparison.take_after_save(), None);
+        assert!(
+            comparison
+                .status
+                .as_deref()
+                .unwrap()
+                .contains("not applied")
+        );
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        assert_eq!(view.files[1].original_hash, Some([1; 32]));
+    }
+
+    #[test]
+    fn a_later_worker_panic_retains_confirmed_side_saves_and_marks_unreported_writes_uncertain() {
+        use std::io::Write;
+        let (temp, mut comparison) = on_disk("left\n", "right\n");
+        let Content::Text(view) = &mut comparison.content else {
+            panic!("expected text comparison");
+        };
+        Arc::make_mut(&mut view.files[0].text).lines[0] = "changed".into();
+        view.files.iter_mut().for_each(|file| file.dirty = true);
+        let identities: Vec<_> = view
+            .files
+            .iter()
+            .enumerate()
+            .map(|(side, file)| SaveIdentity {
+                side,
+                path: file.path.clone(),
+                source: file.source(),
+                started: Arc::new(AtomicBool::new(false)),
+            })
+            .collect();
+        let left = Request {
+            path: view.files[0].path.clone(),
+            source: view.files[0].source(),
+            text: view.files[0].text.clone(),
+        };
+        let worker_identities = identities.clone();
+        comparison.after_save = Some(Pending::Close);
+        comparison.start_save_worker(&Wake::new(|_| {}), identities, move |cancel, results| {
+            let outcome = file_edit::save(&left, cancel, &worker_identities[0].started);
+            assert!(matches!(outcome, Outcome::Saved { .. }));
+            results.send(SideSave { side: 0, outcome }).unwrap();
+            worker_identities[1].started.store(true, Ordering::Release);
+            osfs::open_for_update(&worker_identities[1].path)
+                .unwrap()
+                .write_all(b"X")
+                .unwrap();
+            panic!("controlled later save failure");
+        });
+        finish_saves(&mut comparison);
+        assert_eq!(fs::read(temp.0.join("left.rs")).unwrap(), b"changed\n");
+        assert_eq!(fs::read(temp.0.join("right.rs")).unwrap(), b"Xight\n");
+        let Content::Text(view) = &comparison.content else {
+            panic!("expected text comparison");
+        };
+        assert!(!view.files[0].dirty && view.files[0].original_hash.is_some());
+        assert!(view.files[1].dirty && view.files[1].original_hash.is_none());
+        let status = comparison.status.as_deref().unwrap();
+        assert!(status.contains("Saved left.rs") && status.contains("file-comparison-save"));
+        assert!(status.contains("controlled later save failure"));
+        assert_eq!(comparison.take_after_save(), None);
     }
 
     #[cfg(windows)]

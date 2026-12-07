@@ -539,6 +539,18 @@ impl Ops {
             .any(|j| matches!(j.phase, Phase::Running | Phase::Planning))
     }
 
+    pub(super) fn gate_close(&mut self, saving: bool, unsaved: bool) -> bool {
+        let blocked = self.busy() || saving || unsaved;
+        if blocked && !self.quitting {
+            self.confirm_quit = true;
+        }
+        blocked
+    }
+
+    pub(super) fn quit_ready(&self, saving: bool) -> bool {
+        self.quitting && !self.busy() && !saving
+    }
+
     /// A dialog is waiting for the user (keyboard shortcuts pause meanwhile).
     pub fn modal_open(&self) -> bool {
         self.confirm.is_some()
@@ -562,6 +574,35 @@ pub(super) fn should_open_inline_rename(
 mod tests {
     use super::should_open_inline_rename;
     use std::path::Path;
+
+    #[test]
+    fn repeated_close_waits_for_cancelled_jobs_instead_of_bypassing_the_guard() {
+        use super::*;
+        let mut ops = Ops::default();
+        ops.jobs
+            .push(Job::new(1, What::Trash(vec![]), Phase::Running));
+        assert!(ops.gate_close(false, false) && ops.confirm_quit);
+        ops.quitting = true;
+        ops.confirm_quit = false;
+        ops.jobs[0].cancel();
+        assert!(ops.gate_close(false, false));
+        assert!(!ops.confirm_quit && !ops.quit_ready(false));
+        ops.jobs.clear();
+        assert!(!ops.gate_close(false, false));
+        assert!(ops.quit_ready(false));
+    }
+
+    #[test]
+    fn close_protects_saves_and_unsaved_comparisons_without_transfer_jobs() {
+        use super::*;
+        let mut ops = Ops::default();
+        assert!(ops.gate_close(false, true) && ops.confirm_quit);
+        ops.quitting = true;
+        ops.confirm_quit = false;
+        assert!(ops.gate_close(true, false));
+        assert!(!ops.confirm_quit && !ops.quit_ready(true));
+        assert!(ops.quit_ready(false));
+    }
 
     #[test]
     fn inline_rename_only_opens_in_the_original_folder_when_no_edit_is_active() {

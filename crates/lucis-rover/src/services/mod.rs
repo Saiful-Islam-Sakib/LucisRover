@@ -4,6 +4,7 @@ pub(crate) mod archive;
 pub(crate) mod checksum;
 pub(crate) mod cloud;
 pub(crate) mod content_svc;
+pub(crate) mod file_edit;
 pub(crate) mod foldersize;
 pub(crate) mod git;
 pub(crate) mod highlight;

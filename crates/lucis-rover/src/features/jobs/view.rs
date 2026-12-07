@@ -275,28 +275,65 @@ impl App {
     }
 
     fn quit_dialog(&mut self, ctx: &egui::Context) {
+        enum Choice {
+            Save,
+            Discard,
+            Finish,
+            Keep,
+        }
+        let saving = self.file_diff_saving();
+        let unsaved = self.file_diff_dirty();
+        let transfers = self.ops.busy();
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading("Transfers are still running");
-            ui.label(
-                "Closing now stops them. Files already copied stay where they are, and the \
-                 unfinished transfers are listed next time so you can resume them.",
-            );
+            ui.heading(if saving { "Files are still saving" } else if unsaved {
+                "The comparison has unsaved changes"
+            } else { "Transfers are still running" });
+            if transfers {
+                ui.label(
+                    "Closing stops transfers. Files already copied stay where they are, and the \
+                     unfinished transfers are listed next time so you can resume them.",
+                );
+            }
+            if saving {
+                ui.label("Started saves must finish before closing. If a save fails, the comparison stays open with its unsaved changes.");
+            } else if unsaved {
+                ui.label("Save or discard the file comparison's changes before closing. Failed saves keep your changes available.");
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Cancel transfers and close").clicked() {
-                    choice = Some(true);
+                if unsaved && !saving {
+                    if ui.button("Save changes and close").clicked() {
+                        choice = Some(Choice::Save);
+                    }
+                    if ui.button("Discard changes and close").clicked() {
+                        choice = Some(Choice::Discard);
+                    }
+                } else if ui.button(if saving { "Finish saves and close" } else {
+                    "Cancel transfers and close"
+                }).clicked() {
+                    choice = Some(Choice::Finish);
                 }
                 if ui.button("Keep running").clicked() {
-                    choice = Some(false);
+                    choice = Some(Choice::Keep);
                 }
             });
         });
         match choice {
-            Some(true) => self.quit_cancelling_jobs(),
-            Some(false) => self.ops.confirm_quit = false,
-            None if r.should_close() => self.ops.confirm_quit = false,
+            Some(Choice::Save) => {
+                if let Some(comparison) = &mut self.file_diff {
+                    comparison.save_all(&crate::ui::repaint::wake(ctx));
+                }
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::Discard) => {
+                self.close_file_diff();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::Finish) => self.quit_cancelling_jobs(),
+            Some(Choice::Keep) => self.cancel_quit(),
+            None if r.should_close() => self.cancel_quit(),
             None => {}
         }
     }
