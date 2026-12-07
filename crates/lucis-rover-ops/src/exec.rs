@@ -1791,6 +1791,61 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn native_json_history_retains_guarded_undo_redo_and_display_aliases() {
+        use crate::journal::Journal;
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let (temp, platform) = setup("native-json-handoff");
+        let name = OsString::from_wide(&[b'p'.into(), 0xd800, b'.'.into(), b' '.into()]);
+        let source = temp.path().join("src").join(&name);
+        let destination = temp.path().join("dst").join(&name);
+        let alias = destination.with_file_name(name.to_string_lossy().as_ref());
+        osfs::write(&source, b"native bytes").unwrap();
+        osfs::write(&alias, b"foreign alias").unwrap();
+        let report = run(
+            vec![Step::Copy {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 12,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let mut journal = Journal::default();
+        let id = journal.record("native copy".into(), &report).unwrap();
+        let history = temp.path().join("journal.json");
+        let restart = |journal: &Journal| {
+            let json = serde_json::to_string(journal).expect("native journal must serialize");
+            fs::write(&history, json).unwrap();
+            serde_json::from_slice::<Journal>(&fs::read(&history).unwrap()).unwrap()
+        };
+        let mut journal = restart(&journal);
+        let undone = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        journal.finish_undo(id, &undone);
+        assert!(!osfs::exists(&destination));
+        assert_eq!(osfs::read(&alias).unwrap(), b"foreign alias");
+        let mut journal = restart(&journal);
+        let redone = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(redone.errors.is_empty(), "{:?}", redone.errors);
+        assert!(journal.finish_redo(id, &redone));
+        assert_eq!(osfs::read(&source).unwrap(), b"native bytes");
+        assert_eq!(osfs::read(&destination).unwrap(), b"native bytes");
+        assert_eq!(osfs::read(&alias).unwrap(), b"foreign alias");
+        assert_eq!(restart(&journal).next_undo().unwrap().id, id);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn created_directory_undo_never_removes_an_empty_foreign_replacement() {
         for redo in [false, true] {
             let (t, platform) = setup(if redo {

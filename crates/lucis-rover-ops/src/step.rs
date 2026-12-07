@@ -1,3 +1,4 @@
+use lucis_rover_core::path_serde;
 use lucis_rover_platform::fs::FileIdentity;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -5,6 +6,7 @@ use std::path::{Path, PathBuf};
 /// A persisted guard for a confirmed filesystem entry, not an open filesystem lease.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnedFile {
+    #[serde(with = "path_serde")]
     pub path: PathBuf,
     pub identity: FileIdentity,
 }
@@ -13,8 +15,10 @@ pub struct OwnedFile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     /// Where the item lived before it was recycled.
+    #[serde(with = "path_serde")]
     pub original: PathBuf,
     /// Platform handle for the recycled item (on Windows, its `$I…` info file).
+    #[serde(with = "path_serde")]
     pub handle: PathBuf,
 }
 
@@ -22,22 +26,27 @@ pub struct Ticket {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
     /// Create a folder (merging silently when it already exists).
-    MkDir(PathBuf),
+    MkDir(#[serde(with = "path_serde")] PathBuf),
     /// Copy one file.
     Copy {
+        #[serde(with = "path_serde")]
         src: PathBuf,
+        #[serde(with = "path_serde")]
         dst: PathBuf,
         size: u64,
     },
     /// Move or rename a file or folder: a rename on the same volume, copy + delete across volumes.
     Move {
+        #[serde(with = "path_serde")]
         src: PathBuf,
+        #[serde(with = "path_serde")]
         dst: PathBuf,
         size: u64,
     },
     /// Move a previously confirmed file only while its source identity still matches.
     MoveOwned {
         src: OwnedFile,
+        #[serde(with = "path_serde")]
         dst: PathBuf,
         size: u64,
     },
@@ -48,27 +57,34 @@ pub enum Step {
         size: u64,
     },
     /// Copy a symbolic link or junction itself rather than its target.
-    Link { src: PathBuf, dst: PathBuf },
+    Link {
+        #[serde(with = "path_serde")]
+        src: PathBuf,
+        #[serde(with = "path_serde")]
+        dst: PathBuf,
+    },
     /// Remove a folder left empty after its contents were moved; non-empty folders stay.
-    RemoveDirIfEmpty(PathBuf),
+    RemoveDirIfEmpty(#[serde(with = "path_serde")] PathBuf),
     /// Remove only the confirmed created directory, and only while it is still empty.
     RemoveDirOwnedIfEmpty(OwnedFile),
     /// Send items to the Recycle Bin.
-    Trash(Vec<PathBuf>),
+    Trash(#[serde(with = "path_serde::vec")] Vec<PathBuf>),
     /// Recycle only the confirmed file objects, never later occupants of their pathnames.
     TrashOwned(Vec<OwnedFile>),
     /// Put recycled items back where they came from.
     Restore(Vec<Ticket>),
     /// Delete permanently. Can't be undone.
-    Delete(PathBuf),
+    Delete(#[serde(with = "path_serde")] PathBuf),
     /// Create a new symbolic link, hard link or junction at `link` pointing to `target`.
     MakeLink {
+        #[serde(with = "path_serde")]
         target: PathBuf,
+        #[serde(with = "path_serde")]
         link: PathBuf,
         kind: LinkKind,
     },
     /// Remove a symbolic link or junction (never its target). Refuses anything else.
-    Unlink(PathBuf),
+    Unlink(#[serde(with = "path_serde")] PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,5 +159,114 @@ impl Step {
             Step::TrashOwned(files) => files.first().map(|f| f.path.as_path()),
             Step::Restore(tickets) => tickets.first().map(|t| t.original.as_path()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn native_json_preserves_operation_paths_tickets_and_guards() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let native = PathBuf::from(r"\\?\C:\native").join(OsString::from_wide(&[
+            0xd800,
+            b'.'.into(),
+            b' '.into(),
+        ]));
+        let other = native.join(OsString::from_wide(&[0xdc00]));
+        let owned = OwnedFile {
+            path: native.clone(),
+            identity: FileIdentity {
+                volume: 7,
+                file: [3; 16],
+            },
+        };
+        let steps = vec![
+            Step::MkDir(native.clone()),
+            Step::Copy {
+                src: native.clone(),
+                dst: other.clone(),
+                size: 3,
+            },
+            Step::Move {
+                src: native.clone(),
+                dst: other.clone(),
+                size: 3,
+            },
+            Step::MoveOwned {
+                src: owned.clone(),
+                dst: other.clone(),
+                size: 3,
+            },
+            Step::FinishMove {
+                src: owned.clone(),
+                dst: OwnedFile {
+                    path: other.clone(),
+                    ..owned.clone()
+                },
+                size: 3,
+            },
+            Step::Link {
+                src: native.clone(),
+                dst: other.clone(),
+            },
+            Step::RemoveDirIfEmpty(native.clone()),
+            Step::RemoveDirOwnedIfEmpty(owned.clone()),
+            Step::Trash(vec![native.clone(), "ordinary".into()]),
+            Step::TrashOwned(vec![owned]),
+            Step::Restore(vec![Ticket {
+                original: native.clone(),
+                handle: other.clone(),
+            }]),
+            Step::Delete(native.clone()),
+            Step::MakeLink {
+                target: native.clone(),
+                link: other,
+                kind: LinkKind::Hard,
+            },
+            Step::Unlink(native),
+        ];
+        let json = serde_json::to_string(&steps).expect("native history must serialize");
+        let restored: Vec<Step> =
+            serde_json::from_str(&json).expect("native history must deserialize");
+        assert_eq!(restored, steps);
+
+        let legacy = r#"[{"Copy":{"src":"C:\\old","dst":"D:\\new","size":8}}]"#;
+        let restored: Vec<Step> = serde_json::from_str(legacy).unwrap();
+        assert_eq!(serde_json::to_string(&restored).unwrap(), legacy);
+    }
+
+    #[test]
+    fn native_json_rejects_invalid_paths_without_retargeting_them() {
+        let foreign = if cfg!(windows) {
+            r#"{"MkDir":{"unix_bytes":[255]}}"#
+        } else {
+            r#"{"MkDir":{"windows_utf16":[55296]}}"#
+        };
+        for json in [
+            foreign,
+            r#"{"MkDir":{"windows_utf16":[55296,0]}}"#,
+            r#"{"MkDir":{"windows_utf16":[65536]}}"#,
+            r#"{"MkDir":{"windows_utf16":[55296],"extra":[]}}"#,
+            r#"{"Trash":["okay",{"unix_bytes":[0]}]}"#,
+            r#"{"MkDir":"before\u0000after"}"#,
+        ] {
+            assert!(serde_json::from_str::<Step>(json).is_err(), "{json}");
+        }
+        assert!(serde_json::to_string(&Step::MkDir("before\0after".into())).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_json_preserves_unix_path_bytes_in_mixed_lists() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        let native = PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'.', b' ']));
+        let step = Step::Trash(vec!["ordinary".into(), native]);
+        let json = serde_json::to_string(&step).unwrap();
+        assert_eq!(serde_json::from_str::<Step>(&json).unwrap(), step);
     }
 }

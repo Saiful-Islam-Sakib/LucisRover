@@ -703,6 +703,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   still need their own owned generations/invalidation, separately tracked with the remaining
   workers. Mutation-worker FIFO/actual-exit/shutdown migration is next.
 
+- Native operation JSON is fixed as a prerequisite to persistence-aware shutdown. Three red
+  cases proved default `PathBuf` serialization rejected valid native filenames in every-step
+  history, an actual copied file's restart/Undo/Redo and the saved transfer queue.
+  Core now owns a reusable adapter: ordinary strings remain byte-for-byte compatible; native
+  Windows UTF-16 (or Unix bytes on Unix) has an explicit OS tag. No trimming, display conversion
+  or lexical normalization is used. Invalid NUL/overflow/foreign-OS representations fail
+  explicitly rather than becoming another pathname.
+- All operation path fields, producer guards, recycle tickets and queued transfers use the
+  adapter. Four new Windows cases pass, including actual native/trailing-dot-space file bytes,
+  guarded Undo/Redo across three persisted history handoffs and untouched display-alias data.
+  **175 selected tests pass / three ignored** (35 Core, 97 Ops, 43 app/native/job/archive),
+  with formatting, strict selected-package all-target Clippy, app build and whitespace checks
+  (2394). No dependency changes, real Bin or administrative operations.
+  The Unix adapter has a conditional regression but was not executed on this Windows host.
+  Other stores, corruption recovery/versioning, legacy unguarded history, worker migration and
+  the remaining Phase 3-5/final gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

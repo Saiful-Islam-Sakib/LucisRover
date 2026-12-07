@@ -4,7 +4,7 @@ use crate::{
     services::{operation_changes::Changes, scan_receipts::Recycled},
     session::Session,
 };
-use lucis_rover_core::path::display_path;
+use lucis_rover_core::{path::display_path, path_serde};
 use lucis_rover_ops::{
     exec::{
         Conflict, Control, ErrorChoice, Options, Policy, Progress, Report, Resolution, StepError,
@@ -138,7 +138,9 @@ pub(super) struct ScanOrigins {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SavedTransfer {
     pub kind: Option<Kind>,
+    #[serde(with = "path_serde::vec")]
     pub sources: Vec<PathBuf>,
+    #[serde(with = "path_serde")]
     pub dest: PathBuf,
     #[serde(default)]
     pub policy: Policy,
@@ -627,6 +629,31 @@ mod tests {
         ));
         assert!(!should_open_inline_rename(Some(parent), parent, true));
         assert!(!should_open_inline_rename(None, parent, false));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn native_json_queue_retains_selected_paths_and_native_destination() {
+        use super::*;
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let native = PathBuf::from(r"\\?\C:\selected").join(OsString::from_wide(&[
+            0xd800,
+            b'.'.into(),
+            b' '.into(),
+        ]));
+        let saved = vec![SavedTransfer {
+            kind: Some(Kind::Move),
+            sources: vec![native.clone(), r"\\server\share\ordinary".into()],
+            dest: native.join(OsString::from_wide(&[0xdc00])),
+            policy: Policy::KeepBoth,
+            verify: true,
+            interrupted: true,
+        }];
+        let json = serde_json::to_string(&saved).expect("native queue must serialize");
+        let restored: Vec<SavedTransfer> =
+            serde_json::from_str(&json).expect("native queue must deserialize");
+        assert_eq!(restored, saved);
     }
 
     #[test]
