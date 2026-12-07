@@ -146,6 +146,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
   Formatting, strict app Clippy and the app build pass. The isolated bookmark popup matches
   its pre-composition reference with zero raw changed pixels, using a fixed fixture outside
   the changing session-artifact tree (`refactor-screenshots/cache-before` and `cache-composed`).
+- R2.2 preview composition complete: request generations, loading/data/error state and syntax
+  extraction belong to the feature model. The view owns textures and laid-out code and only
+  rebuilds them for an accepted result. Workers use the wake callback and service syntax spans,
+  so the obsolete rendering-layer span-function re-export was removed.
+  A new generation/reset/stale-success/stale-error regression and all six focused preview/
+  syntax regressions pass; formatting, strict app Clippy and the app build pass.
+  Quick Look matches its controlled pre-composition reference with zero raw changed pixels.
+  Cancellation and task failure reporting remain separate Phase 3 changes.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
