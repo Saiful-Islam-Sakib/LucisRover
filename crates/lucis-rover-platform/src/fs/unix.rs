@@ -1,0 +1,58 @@
+use super::{FileIdentity, FileReference};
+use std::{
+    fs::File,
+    io::{self, Seek},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+
+fn reference(file: File) -> io::Result<FileReference> {
+    let metadata = file.metadata()?;
+    let mut id = [0; 16];
+    id[..8].copy_from_slice(&metadata.ino().to_le_bytes());
+    Ok(FileReference {
+        file,
+        identity: FileIdentity {
+            volume: metadata.dev(),
+            file: id,
+        },
+    })
+}
+
+impl FileReference {
+    pub fn from_file(file: &File) -> io::Result<Self> {
+        reference(file.try_clone()?)
+    }
+
+    pub fn open(path: &Path) -> io::Result<Self> {
+        reference(File::open(path)?)
+    }
+
+    pub fn read_snapshot(&self) -> io::Result<File> {
+        let mut reader = self.file.try_clone()?;
+        reader.rewind()?;
+        Ok(reader)
+    }
+
+    pub fn matches_path(&self, path: &Path) -> io::Result<bool> {
+        Ok(Self::open(path)?.identity == self.identity)
+    }
+
+    pub fn is_removed(&self) -> io::Result<bool> {
+        Ok(self.file.metadata()?.nlink() == 0)
+    }
+
+    pub fn discard(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic by-reference cleanup isn't supported by this adapter",
+        ))
+    }
+
+    pub fn remove_at(&self, _path: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic identity-checked removal isn't supported by this adapter",
+        ))
+    }
+}

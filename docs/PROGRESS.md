@@ -16,7 +16,8 @@ duplicate/comparison/disk-usage scans and file-comparison loading/saves are comp
 workers and architectural seams remain. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Native copy paths/callbacks are now protected;
 copy ownership, verification and partial-effect handling remain in progress.
-Phases 4-5 and the final system/regression gate are still pending.
+The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
+Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
   lint policy from the root manifest. Per-crate Windows features and archive feature sets are
@@ -530,6 +531,23 @@ Phases 4-5 and the final system/regression gate are still pending.
   (shell 2397). Red behavior is in shell 2396; shell 2395 was only a test-placement compile
   failure and is not counted as behavioral evidence.
   Copy verification/cleanup ownership and cross-volume partial effects remain separate work.
+
+- Safe platform foundation is complete as a prerequisite, not completion of Phase 4.
+  `lucis-rover-platform` depends only on Core, serde and Windows, not Ops or egui; the app
+  retains compatibility forwarding. Shared Windows strings, native error categories and
+  protected moves are extracted without changing their existing policies.
+  Native file references retain actual objects across pathname replacement, reopen guarded
+  readers, compare volume/file IDs, reject changed source entries and discard owned objects
+  by handle, including read-only copies without changing a foreign replacement's attributes.
+  Final-component entry checks do not follow reparse points; reopened readers verify identity.
+  New unsafe sites have safety explanations and the crate denies undocumented unsafe blocks.
+  Three new owned reference regressions, both moved string regressions and forty dependent
+  native/job cases pass (three opt-in cases ignored), with formatting, strict all-target Clippy,
+  app build and whitespace checks (shells 2405/2407). No existing dependency versions changed.
+  The three Core copy-ownership cases in shell 2400 remain red in the working tree for the
+  next dependent item: foreign replacement cleanup and dropped cross-volume copy inverses
+  are reproduced, not yet fixed. The full workspace/final gate has not run.
+  Remaining unsafe adapters, worker ownership, providers and other Phase 3-5 seams are pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -2586,6 +2586,7 @@ dependencies = [
  "lucis-rover-index",
  "lucis-rover-launcher",
  "lucis-rover-ops",
+ "lucis-rover-platform",
  "lucis-rover-plugins",
  "lucis-rover-storage",
  "lzma-rust2",
@@ -2666,6 +2667,15 @@ dependencies = [
  "serde_json",
  "similar",
  "xxhash-rust",
+]
+
+[[package]]
+name = "lucis-rover-platform"
+version = "0.1.0"
+dependencies = [
+ "lucis-rover-core",
+ "serde",
+ "windows 0.101.0",
 ]
 
 [[package]]

@@ -17,17 +17,14 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{
-            E_ABORT, ERROR_CANCELLED, ERROR_MORE_DATA, ERROR_OPERATION_ABORTED,
-            ERROR_REQUEST_ABORTED, GlobalFree, HANDLE, HGLOBAL, POINT,
-        },
+        Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, POINT},
         Storage::FileSystem::{
             COPY_FILE_ALLOW_DECRYPTED_DESTINATION, COPY_FILE_FAIL_IF_EXISTS,
             COPY_FILE_NO_BUFFERING, COPYPROGRESSROUTINE_PROGRESS, CopyFileExW,
             FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, GetDiskFreeSpaceExW,
             GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-            LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVE_FILE_FLAGS, MoveFileExW, PROGRESS_CANCEL,
-            PROGRESS_CONTINUE, WIN32_FIND_DATAW,
+            LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE,
+            WIN32_FIND_DATAW,
         },
         System::{
             DataExchange::{
@@ -42,12 +39,7 @@ use windows::{
                 RmStartSession,
             },
         },
-        UI::Shell::{
-            COPYENGINE_E_ACCESS_DENIED_DEST, COPYENGINE_E_ACCESS_DENIED_SRC,
-            COPYENGINE_E_CANCELLED, COPYENGINE_E_SHARING_VIOLATION_DEST,
-            COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_USER_CANCELLED, DROPFILES,
-            DragQueryFileW, HDROP,
-        },
+        UI::Shell::{DROPFILES, DragQueryFileW, HDROP},
     },
     core::{PCWSTR, PWSTR, w},
 };
@@ -57,51 +49,11 @@ const DRIVE_FIXED: u32 = 3;
 use crate::platform::wstr::{from_wide, from_wide_os, wide_path, wide_path_checked};
 
 pub(super) fn io_error(e: windows::core::Error) -> io::Error {
-    let result = e.code();
-    let code = result.0 as u32;
-    let native_cancel = code & 0xFFFF_0000 == 0x8007_0000
-        && [
-            ERROR_CANCELLED.0,
-            ERROR_OPERATION_ABORTED.0,
-            ERROR_REQUEST_ABORTED.0,
-        ]
-        .contains(&(code & 0xFFFF));
-    if native_cancel
-        || [E_ABORT, COPYENGINE_E_CANCELLED, COPYENGINE_E_USER_CANCELLED].contains(&result)
-    {
-        io::Error::new(io::ErrorKind::Interrupted, e.message())
-    } else if [
-        COPYENGINE_E_SHARING_VIOLATION_DEST,
-        COPYENGINE_E_SHARING_VIOLATION_SRC,
-    ]
-    .contains(&result)
-    {
-        io::Error::from_raw_os_error(32)
-    } else if [
-        COPYENGINE_E_ACCESS_DENIED_DEST,
-        COPYENGINE_E_ACCESS_DENIED_SRC,
-    ]
-    .contains(&result)
-    {
-        io::Error::from_raw_os_error(5)
-    } else if code & 0xFFFF_0000 == 0x8007_0000 {
-        io::Error::from_raw_os_error((code & 0xFFFF) as i32)
-    } else {
-        io::Error::other(format!("{} (HRESULT 0x{code:08X})", e.message()))
-    }
+    lucis_rover_platform::error::io_error(e)
 }
 
 pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    let (source, destination) = (wide_path_checked(source)?, wide_path_checked(destination)?);
-    // SAFETY: live terminated native buffers; zero flags forbid replacement and copy/delete.
-    unsafe {
-        MoveFileExW(
-            PCWSTR(source.as_ptr()),
-            PCWSTR(destination.as_ptr()),
-            MOVE_FILE_FLAGS(0),
-        )
-    }
-    .map_err(io_error)
+    lucis_rover_platform::fs::move_no_replace(source, destination)
 }
 
 /// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
