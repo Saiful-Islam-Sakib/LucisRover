@@ -44,6 +44,8 @@ summaries and errors without discarding unrelated folders.
 Git status now has service-owned per-repository queries and an actual-live two-task
 budget instead of detached workers/global results; disabled/offscreen work is retired,
 including cancellation/time/output-bounded private Git subprocesses.
+Repository ancestor/marker discovery also runs in that shared two-live-task budget,
+with retained failures and a persistent Git-unavailable status hint.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1217,6 +1219,27 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   bbox `[422,415,429,422]`, with every other pixel unchanged and no masks/recapture
   (2566; `refactor-git-tasks/process-verification.json`). Exact owned repository cleanup
   and file-byte assertions pass. Root-discovery I/O and F5 freshness remain next.
+
+- Git root discovery is now a renderer-independent owned read, not synchronous ancestor
+  metadata in tab/frame updates. Discovery and status share the same two actual-live
+  slots, including cancelled I/O until exit. Cached nonrepositories remain cached;
+  root invalidation cannot drop pending ownership or accept a just-obsolete marker.
+  Native metadata inspection failures are explicit, cached against retry loops and
+  refreshable. Existing share/WSL/page exclusions remain unchanged.
+  Three added cases exercise owned worktree markers/ancestors, off-thread/absent-cache
+  projection, failed lookup retry and a real inner-marker removal with queued old data,
+  including mixed discovery/status capacity. All **16 selected Git/process/overlay
+  cases**, formatting, strict app all-target Clippy, build and whitespace pass (2568).
+  Native normal Git data, badges, dimming, layout and text remain identical (2569).
+  **4,396 changed pixels** are confined to the four native/fallback file-icon images,
+  bbox `[402,410,432,611]`, max RGB delta 210; every other pixel matches. This is not
+  raw-zero, and no masks/recaptures were used. Provider-ready deterministic image gating
+  remains explicitly tracked in R4; this commit does not change image code/policy.
+  An isolated child environment without Git visibly shows persistent **Git unavailable**
+  plus the start failure. Only that child's inherited PATH is changed; host settings and
+  global Git config are not. Exact owned fixtures are byte-asserted and cleaned.
+  Evidence: `refactor-git-tasks/discovery-verification.json`. Status-cache/F5 freshness
+  remains a separate next functional item; other Phase 3-5/final seams are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

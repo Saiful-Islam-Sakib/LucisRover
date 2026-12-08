@@ -19,6 +19,8 @@ const MIN_REFRESH: Duration = Duration::from_secs(3);
 const MAX_LIVE: usize = 2;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 
+mod discovery;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatus {
     Modified,
@@ -223,23 +225,10 @@ impl Slot {
 
 #[derive(Default)]
 pub struct Git {
-    /// Folder → its work-tree root (or `None` when not in a repository).
-    roots: HashMap<PathBuf, Option<PathBuf>>,
+    roots: HashMap<PathBuf, discovery::RootSlot>,
     repos: HashMap<PathBuf, Slot>,
     /// `git` isn't installed (or failed to start).
     missing: bool,
-}
-
-fn find_root(folder: &Path) -> Option<PathBuf> {
-    let s = folder.to_string_lossy();
-    // Network shares and WSL are too slow for a status run every few seconds.
-    if s.starts_with(r"\\") || lucis_rover_core::path::is_page(folder) {
-        return None;
-    }
-    folder
-        .ancestors()
-        .find(|a| a.join(".git").exists())
-        .map(Path::to_path_buf)
 }
 
 fn run_status(root: &Path, cancel: &CancelToken) -> Result<Repo, String> {
@@ -277,17 +266,25 @@ fn run_status(root: &Path, cancel: &CancelToken) -> Result<Repo, String> {
 }
 
 impl Git {
-    fn root(&mut self, folder: &Path) -> Option<PathBuf> {
-        if let Some(r) = self.roots.get(folder) {
-            return r.clone();
+    fn defer(&self, wake: &Wake) -> bool {
+        let live = self
+            .repos
+            .values()
+            .filter(|slot| slot.query.is_busy())
+            .count()
+            + self.roots.values().filter(|slot| slot.is_busy()).count();
+        if live < MAX_LIVE {
+            return false;
         }
-        let r = find_root(folder);
-        self.roots.insert(folder.to_path_buf(), r.clone());
-        r
+        wake.request_after(Duration::from_millis(150));
+        true
     }
 
     pub fn begin_frame(&mut self) -> Vec<String> {
         let mut notices = Vec::new();
+        for (folder, slot) in &mut self.roots {
+            notices.extend(slot.begin_frame(folder));
+        }
         for (root, slot) in &mut self.repos {
             slot.wanted = false;
             let update = slot.query.poll();
@@ -332,7 +329,7 @@ impl Git {
         if self.missing {
             return Ok(());
         }
-        let Some(root) = self.root(folder) else {
+        let Some(root) = self.lookup(folder, wake)? else {
             return Ok(());
         };
         let path = root.clone();
@@ -358,14 +355,7 @@ impl Git {
                 return Ok(());
             }
         }
-        if self
-            .repos
-            .values()
-            .filter(|slot| slot.query.is_busy())
-            .count()
-            >= MAX_LIVE
-        {
-            wake.request_after(Duration::from_millis(150));
+        if self.defer(wake) {
             return Ok(());
         }
         let slot = self.repos.entry(root.clone()).or_default();
@@ -387,6 +377,9 @@ impl Git {
     }
 
     pub fn end_frame(&mut self) {
+        for slot in self.roots.values_mut() {
+            slot.end_frame();
+        }
         for slot in self.repos.values_mut() {
             if !slot.wanted {
                 slot.query.cancel();
@@ -396,14 +389,23 @@ impl Git {
 
     /// The loaded status for `folder`'s repository, if any.
     pub fn view(&self, folder: &Path) -> Option<GitView<'_>> {
-        let root = self.roots.get(folder)?.as_deref()?;
+        let root = self.roots.get(folder)?.root()?;
         let repo = self.repos.get(root)?.repo.as_ref()?;
         Some(GitView { root, repo })
     }
 
+    pub fn error(&self, folder: &Path) -> Option<&str> {
+        let discovery = self.roots.get(folder)?;
+        discovery
+            .error()
+            .or_else(|| self.repos.get(discovery.root()?)?.error.as_deref())
+    }
+
     /// Forgets cached roots (a `.git` folder may have been created or removed).
     pub fn forget_roots(&mut self) {
-        self.roots.clear();
+        for slot in self.roots.values_mut() {
+            slot.invalidate();
+        }
     }
 }
 

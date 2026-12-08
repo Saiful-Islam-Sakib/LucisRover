@@ -576,6 +576,12 @@ impl App {
             ui.label(text(s)).on_hover_text(
                 "M modified · A added · R renamed · U untracked · ! conflict · dimmed = ignored",
             );
+        } else if self.settings.git_status
+            && let Some(error) = pane.current().and_then(|p| self.git.error(p))
+        {
+            dot(ui);
+            ui.label(text("Git unavailable".to_owned()))
+                .on_hover_text(error);
         }
         match pane.state() {
             LoadState::Loading => {

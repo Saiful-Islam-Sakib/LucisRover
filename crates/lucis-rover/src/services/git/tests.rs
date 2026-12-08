@@ -18,7 +18,9 @@ fn finish(model: &mut Git) -> Vec<String> {
     let mut notices = Vec::new();
     loop {
         notices.extend(model.begin_frame());
-        if model.repos.values().all(|slot| !slot.query.is_busy()) {
+        if model.repos.values().all(|slot| !slot.query.is_busy())
+            && model.roots.values().all(|slot| !slot.is_busy())
+        {
             return notices;
         }
         assert!(Instant::now() < deadline, "Git workers did not exit");
@@ -215,4 +217,142 @@ fn missing_git_is_reported_once_and_does_not_spawn_per_frame_retries() {
         .unwrap();
     assert!(finish(&mut model).is_empty());
     assert!(!attempted.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "lucis-git-{}-{stamp}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
+            eprintln!("Owned Git fixture cleanup failed: {error}");
+        }
+    }
+}
+
+#[test]
+fn repository_discovery_reads_owned_ancestors_off_thread_and_caches_absent_roots() {
+    let fixture = Fixture::new();
+    let nested = fixture.0.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(fixture.0.join(".git"), b"owned worktree marker").unwrap();
+    let wake = Wake::new(|_| {});
+    let mut model = Git::default();
+    model.request(&nested, &wake).unwrap();
+    assert!(model.roots[&nested].root().is_none());
+    assert!(model.repos.is_empty());
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(model.roots[&nested].root(), Some(fixture.0.as_path()));
+
+    let folder = fixture.0.join("not-a-repository");
+    let owner = thread::current().id();
+    model
+        .lookup_using(&folder, &wake, move |_| {
+            assert_ne!(thread::current().id(), owner);
+            Ok(None)
+        })
+        .unwrap();
+    assert!(finish(&mut model).is_empty());
+    model
+        .lookup_using(&folder, &wake, |_| panic!("cached absence was reprobed"))
+        .unwrap();
+    assert!(finish(&mut model).is_empty());
+    for page in [r"\\server\share", lucis_rover_core::path::THIS_PC] {
+        let folder = Path::new(page);
+        model.lookup(folder, &wake).unwrap();
+        assert!(!model.roots.contains_key(folder));
+    }
+}
+
+#[test]
+fn discovery_errors_are_retained_without_retry_loops_and_refresh_can_retry() {
+    let wake = Wake::new(|_| {});
+    let folder = Path::new("owned lookup");
+    let mut model = Git::default();
+    model
+        .lookup_using(folder, &wake, |_| {
+            Err("injected marker inspection failure".into())
+        })
+        .unwrap();
+    let notices = finish(&mut model);
+    assert_eq!(notices.len(), 1);
+    assert!(
+        model
+            .error(folder)
+            .unwrap()
+            .contains("injected marker inspection failure")
+    );
+    model
+        .lookup_using(folder, &wake, |_| panic!("failed lookup retried per frame"))
+        .unwrap();
+    assert!(finish(&mut model).is_empty());
+    model.forget_roots();
+    model
+        .lookup_using(folder, &wake, |_| Ok(Some("recovered repository".into())))
+        .unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert!(model.error(folder).is_none());
+    assert_eq!(
+        model.roots[folder].root(),
+        Some(Path::new("recovered repository"))
+    );
+}
+
+#[test]
+fn refreshed_discovery_retains_live_capacity_and_rejects_a_queued_old_marker() {
+    let fixture = Fixture::new();
+    let inner = fixture.0.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::write(fixture.0.join(".git"), b"outer marker").unwrap();
+    std::fs::write(inner.join(".git"), b"inner marker").unwrap();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner {
+            ready_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    let mut model = Git::default();
+    model.lookup(&inner, &wake).unwrap();
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    std::fs::remove_file(inner.join(".git")).unwrap();
+    model.forget_roots();
+    let wake = Wake::new(|_| {});
+    model.lookup(&inner, &wake).unwrap();
+    model
+        .request_using("other".into(), &wake, |_| Ok(repo("other")))
+        .unwrap();
+    model
+        .lookup_using(Path::new("deferred"), &wake, |_| {
+            panic!("escaped shared budget")
+        })
+        .unwrap();
+    assert!(!model.roots.contains_key(Path::new("deferred")));
+    assert!(model.begin_frame().is_empty());
+    assert!(model.roots[&inner].is_busy() && model.roots[&inner].root().is_none());
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert!(model.roots[&inner].root().is_none());
+    model.lookup(&inner, &wake).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(model.roots[&inner].root(), Some(fixture.0.as_path()));
 }
