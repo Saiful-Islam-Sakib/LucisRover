@@ -1704,6 +1704,18 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Drive-health/admin and accepted storage action ownership are next; other Phase 3-5/
   final workspace/system gates remain incomplete.
 
+- Drive-health source precedence is fixed separately before request ownership. A real
+  model regression reproduced administrator temperature/wear replacing the drive's own
+  facts when the helper finished first (2725: 80 versus expected 35). Native facts now
+  win in either completion order while administrator-only counters remain available.
+  The new order regression and all **five selected app/storage SMART cases pass**,
+  with formatting, strict app all-target Clippy, build and whitespace (2726).
+  Reports are injected/pure; no hardware SMART read, UAC, WSL or disk mutation occurs.
+  No renderer change/native Health capture is claimed. Evidence:
+  `refactor-storage-tasks/health-precedence-verification.json`.
+  Same-disk stale replies, owned read lifetimes, helper transport bounds and all other
+  remaining Phase 3-5/final gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

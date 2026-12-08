@@ -23,9 +23,14 @@ impl HealthView {
             self.loading = false;
         }
         match result {
-            Ok(report) => {
+            Ok(mut report) => {
                 // What the drive itself reports wins over Windows' summary.
-                self.report.merge(&report);
+                if admin {
+                    self.report.merge(&report);
+                } else {
+                    report.merge(&self.report);
+                    self.report = report;
+                }
                 self.admin_done |= admin;
             }
             Err(error) => self.error = Some(error),
@@ -56,5 +61,42 @@ mod tests {
         health.loaded(1, Err("administrator read failed".into()), true);
         assert!(!health.admin_loading && !health.admin_done);
         assert_eq!(health.error.as_deref(), Some("administrator read failed"));
+    }
+
+    #[test]
+    fn native_health_facts_win_regardless_of_read_completion_order() {
+        let native = SmartReport {
+            temperature_c: Some(35),
+            percentage_used: Some(7),
+            ..SmartReport::default()
+        };
+        let admin = SmartReport {
+            temperature_c: Some(80),
+            percentage_used: Some(20),
+            read_errors_total: Some(3),
+            ..SmartReport::default()
+        };
+        for admin_first in [false, true] {
+            let mut health = HealthView {
+                disk: 1,
+                title: "Fixture".into(),
+                report: SmartReport::default(),
+                loading: true,
+                admin_loading: true,
+                admin_done: false,
+                error: None,
+            };
+            if admin_first {
+                health.loaded(1, Ok(admin.clone()), true);
+                health.loaded(1, Ok(native.clone()), false);
+            } else {
+                health.loaded(1, Ok(native.clone()), false);
+                health.loaded(1, Ok(admin.clone()), true);
+            }
+            assert_eq!(health.report.temperature_c, native.temperature_c);
+            assert_eq!(health.report.percentage_used, native.percentage_used);
+            assert_eq!(health.report.read_errors_total, admin.read_errors_total);
+            assert!(!health.loading && !health.admin_loading && health.admin_done);
+        }
     }
 }
