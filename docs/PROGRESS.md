@@ -87,6 +87,8 @@ explicit read-only Retry; metadata receipts and conflict recovery are still sepa
 Cloud saves now retain a typed revisioned snapshot, reject changed on-disk input, use unique
 creator-bound staging and keep failures visible through normal close/metadata-only Retry.
 Durable backend-intent receipts and explicit conflicting-snapshot recovery remain unfinished.
+Explicit recovery copies now preserve pending cloud settings and pause restart/actions, without
+clearing primary dirty state or bypassing live close protection; reconciliation remains open.
 Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2481,6 +2483,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   This validates protocol completion, not durable backend saving: accepted mutation capture,
   preflight/readback, known/unconfirmed receipts, metadata recovery and remaining cloud/
   Phase 3-5/final workspace/system gates are still unfinished.
+
+- Protected pending-configuration export is complete as a recovery prerequisite, not full
+  conflict reconciliation. A bounded versioned `<name>.recovery.json` retains the typed
+  pending document, lossless original path and loaded content signature. Shared creator-bound
+  staging/flush/no-replace publication preserves the primary and any different existing
+  recovery file. Readback is required; retry acknowledges identical bytes without replacing
+  their actual file object. Invalid/unreadable/future recovery blocks ordinary primary saves.
+  Export does not clear the primary dirty revision or unblock live normal close: accepted
+  cloud backend work/unknown effects are not yet fully owned/reconciled, so allowing that
+  would bypass an existing safety boundary. This was corrected during review before commit.
+  Cloud exposes explicit Preserve snapshot/Show recovery folder actions and a persistent
+  paused state. Startup/action admission rejects recovery even for an automount-marked row.
+  Valid pending rows remain visible; corrupt primary input still produces its retained-input
+  load error rather than adopting defaults. Public-field validation rejects secret/unsupported
+  metadata keys without echoing their values; UI-written v0/v1 connections stay compatible.
+  Seven new cases/all **65 selected app cases** pass, with fmt, strict app all-target Clippy,
+  build and whitespace (`cloud-recovery-export-final`). Cases cover both actual conflicting
+  byte versions, existing-copy collisions, readback failure/identity-preserving retry, changed
+  edits, native UTF-16/source paths/display aliases, restart admission and secret rejection.
+  Final isolated recovery startup and actual Show recovery folder replays explicitly exit
+  zero; both metadata hashes and fixture digests survive, no backend config is created, and
+  persisted active-tab identity proves navigation to the owned configuration folder.
+  Images are visually verified (`cloud-recovery-export-verified-native`); no pixel-equivalence
+  claim. Native backends are deliberately disabled; startup rejection is covered headlessly.
+  The Preserve button/save-error/quit routes are headless coverage, not native click claims.
+  Evidence: `refactor-cloud-tasks/recovery-export-verification.json`.
+  Recovery writes remain cooperative/optimistic, not arbitrary namespace CAS or power-loss
+  guarantees. A different existing snapshot requires explicit resolution and is never replaced.
+  Full reconciliation, durable accepted/known/unconfirmed backend receipts, accepted command/
+  task/mount/flush ownership, other-store migration and the remaining Phase 3-5/final gates
+  are still unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

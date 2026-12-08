@@ -174,3 +174,128 @@ fn bounded_native_writes_preserve_display_aliases_and_legacy_temp_files() {
     assert_eq!(osfs::read(&legacy_temp).unwrap(), b"foreign legacy temp");
     assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 3);
 }
+
+#[test]
+fn recovery_keeps_both_versions_and_a_changed_revision_cannot_reuse_an_old_export() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "original".into();
+    store.save().unwrap();
+    let mut other = fixture.open();
+    other.edit().unwrap().text = "newer external state".into();
+    other.save().unwrap();
+    let newer = osfs::read(&fixture.path()).unwrap();
+
+    store.edit().unwrap().text = "pending recovered state".into();
+    assert!(store.save().is_err());
+    let path = store.export_recovery().unwrap();
+    let recovered = osfs::read(&path).unwrap();
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), newer);
+    assert_eq!(
+        store.recovery().unwrap().unwrap().pending.text,
+        "pending recovered state"
+    );
+    assert!(store.is_dirty());
+    let reference = FileReference::open(&path).unwrap();
+    assert_eq!(store.export_recovery().unwrap(), path);
+    assert!(reference.matches_path(&path).unwrap());
+
+    other.edit().unwrap().text = "must not bypass recovery".into();
+    assert!(other.save().unwrap_err().to_string().contains("recovery"));
+    store.edit().unwrap().text = "a different unsaved revision".into();
+    assert!(store.is_dirty());
+    assert_eq!(
+        store.export_recovery().unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(osfs::read(&path).unwrap(), recovered);
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), newer);
+}
+
+#[test]
+fn recovery_readback_failure_does_not_allow_close_and_retry_does_not_republish() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "retained until confirmed".into();
+    let mut blocker = None;
+    let error = store
+        .export_recovery_using(|path| blocker = Some(osfs::open_for_update(path).unwrap()))
+        .unwrap_err();
+    assert!(error.to_string().contains("readback failed"));
+    assert!(store.is_dirty());
+    assert!(!fixture.path().exists());
+    drop(blocker);
+    let reference = FileReference::open(&store.recovery_path().unwrap()).unwrap();
+    let path = store
+        .export_recovery_using(|_| panic!("Confirmed retry must not republish"))
+        .unwrap();
+    assert!(reference.matches_path(&path).unwrap());
+    assert!(store.is_dirty());
+    assert_eq!(
+        store.recovery().unwrap().unwrap().pending.text,
+        "retained until confirmed"
+    );
+}
+
+#[test]
+fn invalid_or_unreadable_recovery_cannot_be_bypassed_by_a_primary_save() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "original".into();
+    store.save().unwrap();
+    let original = osfs::read(&fixture.path()).unwrap();
+    store.edit().unwrap().text = "pending".into();
+    let path = store.export_recovery().unwrap();
+    let valid = osfs::read(&path).unwrap();
+    let mut future: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    future["version"] = 2.into();
+    store.edit().unwrap().text = "later pending".into();
+    for bad in [b"{]".to_vec(), serde_json::to_vec(&future).unwrap()] {
+        osfs::write(&path, &bad).unwrap();
+        assert!(store.save().is_err());
+        assert!(store.recovery().is_err());
+        assert!(store.is_dirty());
+        assert_eq!(osfs::read(&path).unwrap(), bad);
+        assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+    }
+    osfs::write(&path, &valid).unwrap();
+    let _writer = osfs::open_for_update(&path).unwrap();
+    assert!(store.save().is_err());
+    assert!(store.recovery().is_err());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+}
+
+#[test]
+fn native_recovery_names_and_source_paths_do_not_adopt_their_display_aliases() {
+    #[derive(Deserialize)]
+    struct Origin {
+        #[serde(with = "lucis_rover_core::path_serde")]
+        source: PathBuf,
+    }
+
+    let fixture = Fixture::new();
+    let raw = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16, b' ' as u16]);
+    let path = fixture.0.join(&raw);
+    let alias = fixture.0.join(raw.to_string_lossy().as_ref());
+    let mut store = JsonStore::open(&path, 4096, Document::default()).unwrap();
+    store.edit().unwrap().text = "native pending".into();
+    osfs::write(&path, b"foreign source bytes").unwrap();
+    osfs::write(&alias, b"foreign display alias").unwrap();
+    let recovery_path = store.recovery_path().unwrap();
+    let recovery_alias = PathBuf::from(recovery_path.to_string_lossy().as_ref());
+    osfs::write(&recovery_alias, b"foreign recovery display alias").unwrap();
+    assert_eq!(store.export_recovery().unwrap(), recovery_path);
+    let recovered = osfs::read(&recovery_path).unwrap();
+    let origin: Origin = serde_json::from_slice(&recovered).unwrap();
+    assert_eq!(origin.source, path);
+    assert_eq!(
+        store.recovery().unwrap().unwrap().pending.text,
+        "native pending"
+    );
+    assert_eq!(osfs::read(&path).unwrap(), b"foreign source bytes");
+    assert_eq!(osfs::read(&alias).unwrap(), b"foreign display alias");
+    assert_eq!(
+        osfs::read(&recovery_alias).unwrap(),
+        b"foreign recovery display alias"
+    );
+}

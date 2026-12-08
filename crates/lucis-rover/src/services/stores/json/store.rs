@@ -13,6 +13,8 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use super::{decode, read_bytes};
 
+mod recovery;
+
 pub(crate) struct JsonStore<T> {
     path: PathBuf,
     limit: u64,
@@ -75,18 +77,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         if !self.is_dirty() {
             return Ok(());
         }
-        let mut writer = LimitedWriter {
-            bytes: Vec::new(),
-            limit: self.limit,
-        };
-        serde_json::to_writer_pretty(&mut writer, &self.value).map_err(|error| {
-            io::Error::other(format!(
-                "Couldn't encode the configuration within its {}-byte limit ({:?}); the existing file was kept.",
-                self.limit,
-                error.classify()
-            ))
-        })?;
-        let bytes = writer.bytes;
+        let bytes = encode(&self.value, self.limit)?;
         let wanted = blake3::hash(&bytes);
         let parent = self.path.parent().ok_or_else(|| {
             io::Error::new(
@@ -96,6 +87,11 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         })?;
         fs::create_dir_all(os_path(parent))?;
         let _lock = writer_lock(parent)?;
+        if self.recovery()?.is_some() {
+            return Err(io::Error::other(
+                "A configuration recovery snapshot exists. Resolve it explicitly before saving; both files were kept.",
+            ));
+        }
         let current = read_bytes(&self.path, self.limit)?
             .as_deref()
             .map(blake3::hash);
@@ -112,26 +108,10 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
                 "The configuration changed outside this loaded snapshot. The newer file was kept; reload or recover it before saving.",
             ));
         }
-        let (mut created, staging) = stage(&self.path)?;
-        if let Err(error) = created
-            .file_mut()
-            .write_all(&bytes)
-            .and_then(|()| created.file_mut().sync_all())
-        {
-            return Err(cleanup_error(error, created.discard()));
-        }
-        let reference = match FileReference::from_file(created.file_mut()) {
-            Ok(reference) => reference,
-            Err(error) => return Err(cleanup_error(error, created.discard())),
-        };
-        self.unconfirmed = Some(wanted);
-        let published = created.publish(&self.path, self.base.is_some());
-        drop(created);
-        if let Err(error) = published {
-            // Only remove the still-matching staging entry, never the published name.
-            let cleanup = reference.remove_at(&staging);
-            return Err(cleanup_error(error, cleanup));
-        }
+        let unconfirmed = &mut self.unconfirmed;
+        publish_bytes(&self.path, &bytes, self.base.is_some(), || {
+            *unconfirmed = Some(wanted);
+        })?;
         after_publish(&self.path);
         let confirmed = read_bytes(&self.path, self.limit)
             .map_err(|error| {
@@ -154,6 +134,48 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         self.saved_revision = self.revision;
         Ok(())
     }
+}
+
+fn encode(value: &impl Serialize, limit: u64) -> io::Result<Vec<u8>> {
+    let mut writer = LimitedWriter {
+        bytes: Vec::new(),
+        limit,
+    };
+    serde_json::to_writer_pretty(&mut writer, value).map_err(|error| {
+        io::Error::other(format!(
+            "Couldn't encode the configuration within its {limit}-byte limit ({:?}); the existing file was kept.",
+            error.classify()
+        ))
+    })?;
+    Ok(writer.bytes)
+}
+
+fn publish_bytes(
+    path: &Path,
+    bytes: &[u8],
+    replace: bool,
+    before_publish: impl FnOnce(),
+) -> io::Result<()> {
+    let (mut created, staging) = stage(path)?;
+    if let Err(error) = created
+        .file_mut()
+        .write_all(bytes)
+        .and_then(|()| created.file_mut().sync_all())
+    {
+        return Err(cleanup_error(error, created.discard()));
+    }
+    let reference = match FileReference::from_file(created.file_mut()) {
+        Ok(reference) => reference,
+        Err(error) => return Err(cleanup_error(error, created.discard())),
+    };
+    before_publish();
+    let published = created.publish(path, replace);
+    drop(created);
+    if let Err(error) = published {
+        // Only remove the still-matching staging entry, never the published name.
+        return Err(cleanup_error(error, reference.remove_at(&staging)));
+    }
+    Ok(())
 }
 
 fn writer_lock(parent: &Path) -> io::Result<NamedMutex> {

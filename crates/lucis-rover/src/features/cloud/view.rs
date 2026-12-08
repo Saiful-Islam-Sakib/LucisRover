@@ -42,11 +42,10 @@ fn status_text(s: &Status) -> String {
 impl App {
     /// Detects rclone/WinFsp and reconnects "connect at startup" drives.
     pub(crate) fn cloud_start(&self) {
-        if self.cloud.load_error.is_some() {
-            self.cloud.svc.refresh_tools();
-            return;
+        match self.cloud.startup_connections() {
+            Ok(conns) => self.cloud.svc.start(conns),
+            Err(_) => self.cloud.svc.refresh_tools(),
         }
-        self.cloud.svc.start(self.cloud.conns.clone());
     }
 
     fn cloud_save(&mut self) -> bool {
@@ -119,6 +118,23 @@ impl App {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             if ui.button("Retry saving cloud connections").clicked() {
                 action = Some(CloudAction::RetrySave);
+            }
+            if ui.button("Preserve a recovery snapshot").on_hover_text(
+                "Keep pending settings beside cloud.json without replacing it. Reconciliation is still required; exporting does not bypass live close protection."
+            ).clicked() {
+                action = Some(CloudAction::RecoverSave);
+            }
+        }
+        if let Some(path) = self.cloud.recovery_path() {
+            ui.add(egui::Label::new(RichText::new(
+                "Cloud recovery is pending. Automatic connections and configuration changes are paused."
+            ).color(t.warn)).wrap());
+            if ui
+                .button("Show recovery folder")
+                .on_hover_text(path.display().to_string())
+                .clicked()
+            {
+                action = Some(CloudAction::ShowRecovery);
             }
         }
         if self.cloud.conns.is_empty() {
@@ -221,6 +237,8 @@ impl App {
             a,
             CloudAction::Reload
                 | CloudAction::RetrySave
+                | CloudAction::RecoverSave
+                | CloudAction::ShowRecovery
                 | CloudAction::Open(_)
                 | CloudAction::Disconnect(_)
         ) && let Err(error) = self.cloud.metadata_ready()
@@ -238,6 +256,18 @@ impl App {
                 Ok(()) => self.notify("Cloud connections saved. Connect a drive when ready."),
                 Err(error) => self.notify(error),
             },
+            CloudAction::RecoverSave => match self.cloud.recover_persistence() {
+                Ok(path) => self.notify(format!(
+                    "Pending cloud settings preserved at {}. Both snapshots were kept; cloud auto-connect is paused.",
+                    path.display()
+                )),
+                Err(error) => self.notify(error),
+            },
+            CloudAction::ShowRecovery => {
+                if let Some(parent) = self.cloud.recovery_path().and_then(std::path::Path::parent) {
+                    self.navigate(s, parent.to_owned());
+                }
+            }
             CloudAction::Open(id) => {
                 if let Status::On(l) = self.cloud.svc.status(&id) {
                     self.navigate(s, cloud::drive_root(l));

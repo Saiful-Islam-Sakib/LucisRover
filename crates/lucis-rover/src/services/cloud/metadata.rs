@@ -1,4 +1,8 @@
-use std::{collections::HashSet, io, path::Path};
+use std::{
+    collections::HashSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -9,7 +13,7 @@ use crate::{platform::dirs::AppDirs, services::stores::json::JsonStore};
 const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Document {
     #[serde(default)]
     version: u32,
@@ -18,6 +22,7 @@ struct Document {
 
 pub struct Metadata {
     store: JsonStore<Document>,
+    recovery: Option<(PathBuf, Document)>,
 }
 
 pub fn load() -> Result<Metadata, String> {
@@ -39,14 +44,31 @@ impl Metadata {
         )
         .map_err(|error| format!("Couldn't read {FILE}: {error} The existing file was kept."))?;
         validate(store.value())?;
-        Ok(Self { store })
+        let recovery = match store.recovery().map_err(|error| {
+            format!("Couldn't read the cloud recovery snapshot: {error} Both files were kept.")
+        })? {
+            Some(recovery) => {
+                validate(&recovery.pending)?;
+                Some((
+                    store.recovery_path().map_err(|error| error.to_string())?,
+                    recovery.pending,
+                ))
+            }
+            None => None,
+        };
+        Ok(Self { store, recovery })
     }
 
     pub fn connections(&self) -> &[Conn] {
-        &self.store.value().conns
+        &self
+            .recovery
+            .as_ref()
+            .map_or_else(|| self.store.value(), |(_, document)| document)
+            .conns
     }
 
     pub fn save(&mut self, conns: &[Conn]) -> io::Result<()> {
+        self.ready().map_err(io::Error::other)?;
         let document = Document {
             version: VERSION,
             conns: conns.to_vec(),
@@ -58,6 +80,39 @@ impl Metadata {
 
     pub fn is_dirty(&self) -> bool {
         self.store.is_dirty()
+    }
+
+    pub fn ready(&self) -> Result<(), String> {
+        if self.recovery.is_some()
+            || self
+                .store
+                .recovery()
+                .map_err(|error| {
+                    format!(
+                        "Couldn't inspect cloud recovery: {error} Automatic connections are paused."
+                    )
+                })?
+                .is_some()
+        {
+            return Err("A cloud recovery snapshot is pending. Automatic connections and configuration changes are paused; both snapshots were kept.".into());
+        }
+        Ok(())
+    }
+
+    pub fn recovery_path(&self) -> Option<&Path> {
+        self.recovery.as_ref().map(|(path, _)| path.as_path())
+    }
+
+    pub fn recover(&mut self, conns: &[Conn]) -> io::Result<PathBuf> {
+        let document = Document {
+            version: VERSION,
+            conns: conns.to_vec(),
+        };
+        validate(&document).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        *self.store.edit()? = document.clone();
+        let path = self.store.export_recovery()?;
+        self.recovery = Some((path.clone(), document));
+        Ok(path)
     }
 }
 
@@ -73,6 +128,17 @@ fn validate(document: &Document) -> Result<(), String> {
         .map_err(|error| format!("Couldn't validate cloud connection names: {error}"))?;
     let mut ids = HashSet::new();
     for conn in &document.conns {
+        if conn.values.keys().any(|key| {
+            !conn
+                .kind
+                .fields()
+                .iter()
+                .any(|field| field.key == key && field.kind != super::FieldKind::Secret)
+        }) {
+            return Err(format!(
+                "{FILE} contains secret or unsupported connection fields. The existing file was kept; secrets belong only in the encrypted backend configuration."
+            ));
+        }
         if !name.is_match(&conn.id)
             || conn.id.len() == 1 && conn.id.as_bytes()[0].is_ascii_alphabetic()
         {

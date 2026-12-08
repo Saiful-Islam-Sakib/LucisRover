@@ -68,7 +68,11 @@ impl CloudState {
                 Some(error) => Err(format!(
                     "{error}\nRetry saving cloud connections before changing or connecting more drives."
                 )),
-                None => Ok(()),
+                None => self
+                    .metadata
+                    .as_ref()
+                    .ok_or_else(|| "Cloud metadata is unavailable.".to_owned())?
+                    .ready(),
             },
         }
     }
@@ -104,6 +108,29 @@ impl CloudState {
         } else {
             Ok(())
         }
+    }
+
+    pub(super) fn recover_persistence(&mut self) -> Result<std::path::PathBuf, String> {
+        if !self.persistence_pending() {
+            return Err("There are no pending cloud changes to recover.".into());
+        }
+        let result = self
+            .metadata
+            .as_mut()
+            .ok_or_else(|| "Cloud metadata is unavailable.".to_owned())?
+            .recover(&self.conns)
+            .map_err(|error| format!("Couldn't preserve cloud recovery: {error}"));
+        self.persistence_error = result.as_ref().err().cloned();
+        result
+    }
+
+    pub(super) fn recovery_path(&self) -> Option<&std::path::Path> {
+        self.metadata.as_ref()?.recovery_path()
+    }
+
+    pub(super) fn startup_connections(&self) -> Result<Vec<Conn>, String> {
+        self.metadata_ready()?;
+        Ok(self.conns.clone())
     }
 
     pub(super) fn reload(&mut self) -> Result<(), String> {
@@ -158,6 +185,8 @@ pub(crate) struct CloudDialog {
 pub(crate) enum CloudAction {
     Reload,
     RetrySave,
+    RecoverSave,
+    ShowRecovery,
     Open(String),
     Connect(String),
     Disconnect(String),
@@ -289,6 +318,87 @@ mod tests {
             [connection]
         );
         assert_eq!(state.svc.status("mp010203"), Status::Off);
+    }
+
+    #[test]
+    fn recovery_preserves_conflicts_and_pauses_startup_without_bypassing_live_close_guards() {
+        let fixture = Fixture::new();
+        let connection = Conn {
+            id: "mp010203".into(),
+            name: "Original".into(),
+            kind: Kind::Sftp,
+            values: BTreeMap::new(),
+            root: String::new(),
+            letter: None,
+            automount: true,
+            read_only: false,
+        };
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(&[connection]).unwrap();
+        let mut state = CloudState::from_loaded(&Wake::new(|_| {}), Ok(metadata));
+        let mut external = cloud::Metadata::open(&fixture.path()).unwrap();
+        let mut newer = state.conns.clone();
+        newer[0].name = "External state".into();
+        external.save(&newer).unwrap();
+        let bytes = fs::read(fixture.path()).unwrap();
+        state.conns[0].name = "Pending state".into();
+        assert!(state.save_metadata().is_err());
+        assert!(state.persistence_pending());
+        assert!(state.startup_connections().is_err());
+
+        let path = state.recover_persistence().unwrap();
+        assert!(path.is_file());
+        assert_eq!(state.recovery_path(), Some(path.as_path()));
+        assert!(state.persistence_pending());
+        assert!(state.persistence_error().is_none());
+        assert!(state.metadata_ready().is_err());
+        assert!(state.startup_connections().is_err());
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+        let restarted =
+            CloudState::from_loaded(&Wake::new(|_| {}), cloud::Metadata::open(&fixture.path()));
+        assert_eq!(restarted.conns[0].name, "Pending state");
+        assert!(restarted.conns[0].automount);
+        assert!(!restarted.persistence_pending());
+        assert!(restarted.metadata_ready().is_err());
+        assert!(restarted.startup_connections().is_err());
+        assert_eq!(restarted.svc.status("mp010203"), Status::Off);
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn failed_recovery_keeps_close_blocked_and_preserves_existing_recovery_bytes() {
+        let fixture = Fixture::new();
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(&[]).unwrap();
+        let mut state = CloudState::from_loaded(&Wake::new(|_| {}), Ok(metadata));
+        fs::write(fixture.path(), b"externally corrupted primary").unwrap();
+        assert!(state.save_metadata().is_err());
+        let recovery = fixture.0.join("cloud.json.recovery.json");
+        fs::write(&recovery, b"owned existing recovery bytes").unwrap();
+        assert!(state.recover_persistence().is_err());
+        assert!(state.persistence_pending());
+        assert!(state.persistence_error().is_some());
+        assert_eq!(
+            fs::read(&recovery).unwrap(),
+            b"owned existing recovery bytes"
+        );
+        assert_eq!(
+            fs::read(fixture.path()).unwrap(),
+            b"externally corrupted primary"
+        );
+        fs::remove_file(&recovery).unwrap();
+        state.recover_persistence().unwrap();
+        assert!(state.persistence_pending());
+        assert!(state.startup_connections().is_err());
+        let restarted =
+            CloudState::from_loaded(&Wake::new(|_| {}), cloud::Metadata::open(&fixture.path()));
+        assert!(restarted.load_error.is_some());
+        assert!(restarted.startup_connections().is_err());
+        assert!(recovery.is_file());
+        assert_eq!(
+            fs::read(fixture.path()).unwrap(),
+            b"externally corrupted primary"
+        );
     }
 
     #[test]

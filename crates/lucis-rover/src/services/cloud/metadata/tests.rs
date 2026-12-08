@@ -186,3 +186,33 @@ fn unavailable_non_file_and_oversized_inputs_do_not_become_missing_metadata() {
         .is_err()
     );
 }
+
+#[test]
+fn secret_and_unsupported_metadata_fields_are_rejected_without_echoing_or_replacing_them() {
+    let fixture = Fixture::new();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    for (kind, key) in [
+        (Kind::Sftp, "pass"),
+        (Kind::Sftp, "key_file_pass"),
+        (Kind::S3, "secret_access_key"),
+        (Kind::Drive, "token"),
+        (Kind::Sftp, "unsupported_key"),
+    ] {
+        let mut connection = conn();
+        connection.kind = kind;
+        connection
+            .values
+            .insert(key.into(), "owned-secret-fixture-not-a-credential".into());
+        let bytes = serde_json::to_vec(&Document {
+            version: VERSION,
+            conns: vec![connection.clone()],
+        })
+        .unwrap();
+        osfs::write(&fixture.path(), &bytes).unwrap();
+        let error = load_at(&fixture.path()).unwrap_err();
+        assert!(error.contains("secret or unsupported"));
+        assert!(!error.contains("owned-secret-fixture"));
+        assert!(metadata.save(&[connection]).is_err());
+        assert_eq!(osfs::read(&fixture.path()).unwrap(), bytes);
+    }
+}
