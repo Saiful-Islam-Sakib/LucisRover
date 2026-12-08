@@ -3,6 +3,7 @@
 use lucis_rover_storage::smart::SmartReport;
 
 pub(crate) struct HealthView {
+    pub(super) generation: u64,
     pub(super) disk: u32,
     pub(super) title: String,
     pub(super) report: SmartReport,
@@ -33,7 +34,18 @@ impl HealthView {
                 }
                 self.admin_done |= admin;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.record_error(error),
+        }
+    }
+
+    pub(super) fn record_error(&mut self, error: String) {
+        if let Some(previous) = &mut self.error {
+            if previous != &error {
+                previous.push('\n');
+                previous.push_str(&error);
+            }
+        } else {
+            self.error = Some(error);
         }
     }
 }
@@ -45,6 +57,7 @@ mod tests {
     #[test]
     fn reports_for_other_disks_do_not_complete_either_pending_read() {
         let mut health = HealthView {
+            generation: 1,
             disk: 1,
             title: "Fixture".into(),
             report: SmartReport::default(),
@@ -78,6 +91,7 @@ mod tests {
         };
         for admin_first in [false, true] {
             let mut health = HealthView {
+                generation: 1,
                 disk: 1,
                 title: "Fixture".into(),
                 report: SmartReport::default(),

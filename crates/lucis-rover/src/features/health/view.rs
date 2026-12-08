@@ -3,17 +3,12 @@
 //! log, or at least the temperature); "Read more" asks the elevated helper for Windows'
 //! reliability counters, which cover SATA and SAS drives too.
 
-use std::thread;
-
 use eframe::egui::{self, Color32, RichText};
-use lucis_rover_storage::{
-    helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
-    smart::{Level, SmartReport},
-};
+use lucis_rover_storage::smart::Level;
 
-use crate::app::{App, Msg};
+use crate::app::App;
 
-pub(crate) use super::state::HealthView;
+pub(crate) use super::workers::Health;
 
 fn level_color(level: Level, normal: Color32) -> Color32 {
     match level {
@@ -24,62 +19,8 @@ fn level_color(level: Level, normal: Color32) -> Color32 {
 }
 
 impl App {
-    pub(crate) fn open_drive_health(&mut self, disk: u32, title: String) {
-        self.drive_health = Some(HealthView {
-            disk,
-            title,
-            report: SmartReport::default(),
-            loading: true,
-            admin_loading: false,
-            admin_done: false,
-            error: None,
-        });
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let report = crate::winstorage::drive_health(disk);
-            if tx.send(Msg::DriveHealth(disk, Ok(report), false)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    fn read_admin_health(&mut self) {
-        let Some(v) = &mut self.drive_health else {
-            return;
-        };
-        v.admin_loading = true;
-        v.error = None;
-        let disk = v.disk;
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let result = crate::winhelper::perform(HelperRequest {
-                version: HELPER_PROTOCOL_VERSION,
-                action: HelperAction::ReadDriveHealth { disk_number: disk },
-            })
-            .and_then(|json| {
-                serde_json::from_str::<SmartReport>(&json)
-                    .map_err(|_| "The helper sent an unreadable answer.".to_owned())
-            });
-            if tx.send(Msg::DriveHealth(disk, result, true)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    pub(crate) fn drive_health_loaded(
-        &mut self,
-        disk: u32,
-        result: Result<SmartReport, String>,
-        admin: bool,
-    ) {
-        let Some(v) = &mut self.drive_health else {
-            return;
-        };
-        v.loaded(disk, result, admin);
-    }
-
     pub(crate) fn drive_health_window(&mut self, ctx: &egui::Context) {
-        let Some(v) = &self.drive_health else {
+        let Some(v) = &self.drive_health.window else {
             return;
         };
         let mut open = true;
@@ -103,9 +44,11 @@ impl App {
                     return;
                 }
                 if v.report.is_empty() {
-                    ui.label(
-                        "This drive doesn't share health details without administrator rights.",
-                    );
+                    ui.label(if v.error.is_some() {
+                        "No drive-health details were returned."
+                    } else {
+                        "This drive doesn't share health details without administrator rights."
+                    });
                 } else {
                     let (text, level) = v.report.verdict();
                     ui.label(
@@ -139,10 +82,16 @@ impl App {
                         ui.label("Reading Windows' counters…");
                     } else if !v.admin_done
                         && ui
-                            .button("Read more (administrator)…")
+                            .add_enabled(
+                                !self.drive_health.administrator_running(),
+                                egui::Button::new("Read more (administrator)…"),
+                            )
                             .on_hover_text(
                                 "Error and cycle counters from Windows. Read-only; Windows asks \
                                  for permission.",
+                            )
+                            .on_disabled_hover_text(
+                                "Wait for the previous administrator health request to finish, including any open Windows permission prompt.",
                             )
                             .clicked()
                     {
@@ -154,13 +103,10 @@ impl App {
                 });
             });
         if !open {
-            self.drive_health = None;
+            self.drive_health.close_window();
         } else if refresh {
-            let (disk, title) = (v.disk, v.title.clone());
-            let admin = v.admin_done;
-            self.open_drive_health(disk, title);
-            if admin {
-                self.read_admin_health();
+            if let Err(error) = self.drive_health.refresh(&crate::ui::repaint::wake(ctx)) {
+                self.notify(error);
             }
         } else if read_more {
             self.read_admin_health();

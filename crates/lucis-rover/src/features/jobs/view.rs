@@ -289,6 +289,8 @@ impl App {
         let launches = self.external_launches.is_busy();
         let shell = self.shell.is_busy();
         let inventory = self.storage.inventory_running();
+        let administrator_health = self.drive_health.administrator_running();
+        let health = self.drive_health.native_running();
         let persistence = self.ops.persistence_pending();
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -300,7 +302,9 @@ impl App {
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
+            else if administrator_health { "An administrator health read is still running" }
             else if inventory && closing { "Stopping storage discovery" }
+            else if health && closing { "Stopping drive-health discovery" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -336,6 +340,12 @@ impl App {
             if inventory {
                 ui.label("Closing cancels pending storage and WSL discovery reads and waits for their actual exit. An executing native disk query may need time to return.");
             }
+            if administrator_health {
+                ui.label("The accepted read-only administrator request must return before closing. Respond to its Windows permission prompt if one is open. Keep running retains the request.");
+            }
+            if health {
+                ui.label("Closing cancels native drive-health discovery and waits for the executing native query to return.");
+            }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
                 if let Some(error) = &self.ops.journal_error {
@@ -361,6 +371,7 @@ impl App {
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }
+                    else if administrator_health && !transfers { "Finish administrator health read and close" }
                     else if archive && !transfers { "Cancel archive opens and close" }
                     else { "Cancel transfers and close" }
                 )).clicked() {

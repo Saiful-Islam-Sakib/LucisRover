@@ -1716,6 +1716,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Same-disk stale replies, owned read lifetimes, helper transport bounds and all other
   remaining Phase 3-5/final gates are still incomplete.
 
+- Drive-health request ownership is complete, independently of remaining helper IPC
+  work. One persistent latest-native query and one accepted administrator task replace
+  detached threads/global disk-number replies. Nonreused view generations reject old
+  same-disk reports through close/reopen/refresh; accepted administrator reads outlive
+  their window without entering a replacement window or spawning overlapping UAC reads.
+  Returned data/domain failures survive distinct late task failures; confirmed counters
+  remain usable. Closed/refreshed administrator completions are explicitly reported.
+  Normal close blocks new reads, cancels native queries and waits for actual thread exit/
+  accepted administrator return; Keep running resumes native reads in the same generation,
+  retaining the administrator target. Administrator failure pauses closing.
+  Five new lifecycle cases and **32 selected app/storage cases pass** (2730); the final
+  seven health cases, formatting, strict app all-target Clippy, build and whitespace pass
+  (2731). A malformed close-condition patch was corrected after formatting rejected it
+  (2728); this is not behavioral red evidence. Native storage/idle-health integration
+  explicitly exits zero, preserves both hashes and matches with **zero raw changed pixels**,
+  no masks (2732). It does not open Health or exercise SMART, UAC or pending-read quit UI.
+  Evidence: `refactor-storage-tasks/health-ownership-verification.json`.
+  The helper still has unbounded response reads and a synchronous connect-cancellation
+  race; an accepted helper call may therefore hold its worker until the backend returns.
+  Native query calls also remain boundary-cancellable only. This item owns dispatch/
+  actual worker lifetime, not proof of helper-process exit or physical-device identity.
+  `r3-helper-transport` remains a health-family prerequisite; accepted storage actions,
+  other workers and all remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -161,7 +161,7 @@ pub struct App {
     pub(super) save_error_shown: bool,
     pub(crate) ops: crate::jobs::Ops,
     pub(crate) storage: crate::storage_ui::Storage,
-    pub(crate) drive_health: Option<crate::health_ui::HealthView>,
+    pub(crate) drive_health: crate::health_ui::Health,
     pub(crate) search: crate::search_ui::SearchState,
     pub(crate) index: crate::index_svc::IndexService,
     pub(crate) content: crate::content_svc::ContentService,

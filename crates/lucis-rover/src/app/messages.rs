@@ -7,12 +7,6 @@ pub(crate) enum Msg {
     Notice(String),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
-    /// Disk number, the report, and whether it came from the elevated helper.
-    DriveHealth(
-        u32,
-        Result<lucis_rover_storage::smart::SmartReport, String>,
-        bool,
-    ),
     LinuxMounted(
         lucis_rover_storage::Disk,
         lucis_rover_storage::Partition,
@@ -46,9 +40,6 @@ impl App {
                     }
                     Err(error) => self.notify(error),
                 },
-                Msg::DriveHealth(disk, result, admin) => {
-                    self.drive_health_loaded(disk, result, admin)
-                }
                 Msg::LinuxMounted(disk, partition, distro, result) => {
                     self.linux_mounted(disk, partition, distro, result)
                 }

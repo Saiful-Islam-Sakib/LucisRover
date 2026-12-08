@@ -1057,11 +1057,13 @@ impl App {
             self.props.block_edits();
             self.external_launches.block_new();
             self.shell.block_new();
+            self.drive_health.block_new();
             let finishing = self.file_diff_saving()
                 || self.archive.opening()
                 || self.props.is_editing()
                 || self.external_launches.is_busy()
-                || self.shell.is_busy();
+                || self.shell.is_busy()
+                || self.drive_health.administrator_running();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1069,6 +1071,7 @@ impl App {
                 || self.content.is_busy()
                 || self.shell.is_running()
                 || self.storage.inventory_running()
+                || self.drive_health.native_running()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1082,6 +1085,7 @@ impl App {
         self.props.block_edits();
         self.external_launches.block_new();
         self.shell.block_new();
+        self.drive_health.block_new();
         if let Err(error) = self.ops.begin_quit() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1091,6 +1095,7 @@ impl App {
         }
         self.archive.cancel_openings();
         self.storage.close_inventory();
+        self.drive_health.cancel_reads();
         if let Err(error) = self.shell.shutdown() {
             self.cancel_quit();
             self.notify(format!("Closing paused: {error}"));
@@ -1108,6 +1113,13 @@ impl App {
         if self.storage.resume_inventory() {
             self.load_storage();
         }
+        if self.drive_health.resume_reads()
+            && let Err(error) = self
+                .drive_health
+                .reload_native(&crate::ui::repaint::wake(&self.ctx))
+        {
+            self.notify(error);
+        }
         self.restart_on_exit = false;
     }
 
@@ -1116,7 +1128,8 @@ impl App {
             || self.archive.opening()
             || self.props.is_editing()
             || self.external_launches.is_busy()
-            || self.shell.is_busy();
+            || self.shell.is_busy()
+            || self.drive_health.administrator_running();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;
@@ -1131,8 +1144,14 @@ impl App {
         self.index.shutdown();
         self.content.shutdown();
         let inventory = self.storage.inventory_running();
-        if self.index.is_busy() || self.content.is_busy() || self.shell.is_running() || inventory {
-            self.ops.confirm_quit |= inventory;
+        let health = self.drive_health.native_running();
+        if self.index.is_busy()
+            || self.content.is_busy()
+            || self.shell.is_running()
+            || inventory
+            || health
+        {
+            self.ops.confirm_quit |= inventory || health;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

@@ -138,7 +138,7 @@ impl App {
             save_error_shown: false,
             ops: crate::jobs::Ops::load(),
             storage: crate::storage_ui::Storage::default(),
-            drive_health: None,
+            drive_health: Default::default(),
             search: crate::search_ui::SearchState::default(),
             index: Default::default(),
             content: Default::default(),
