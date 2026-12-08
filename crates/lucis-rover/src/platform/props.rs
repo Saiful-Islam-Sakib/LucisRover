@@ -158,7 +158,7 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
         return state;
     }
     if let [one] = paths {
-        match item(one) {
+        match item(one, stop) {
             Ok(item) => state.item = Some(item),
             Err(error) => {
                 record_error(&mut state.totals, one, error);
@@ -196,7 +196,7 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
 }
 
 /// Everything about one item (not following links).
-pub fn item(path: &Path) -> std::io::Result<Item> {
+pub fn item(path: &Path, stop: &AtomicBool) -> std::io::Result<Item> {
     let mut it = Item::default();
     let md = osfs::symlink_metadata(path)?;
     it.is_dir = md.is_dir() || lucis_rover_ops::platform::is_dir_link(&md);
@@ -245,7 +245,7 @@ pub fn item(path: &Path) -> std::io::Result<Item> {
         it.reparse = Some(reparse(path));
     }
     if let Some((distro, p)) = crate::wsl::linux_location(path) {
-        it.linux = Some(crate::wsl::linux_meta(&distro, &p));
+        it.linux = Some(crate::wsl::linux_meta(&distro, &p, stop));
         return Ok(it);
     }
     it.streams = streams(path);
@@ -594,7 +594,7 @@ mod tests {
         zone.push(":Zone.Identifier");
         fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
 
-        let it = item(&file).unwrap();
+        let it = item(&file, &AtomicBool::new(false)).unwrap();
         assert_eq!(it.size, 10_000);
         assert_eq!(it.links, Some(2));
         assert!(it.on_disk.is_some_and(|d| d >= 10_000));
@@ -604,7 +604,7 @@ mod tests {
         assert!(streams(&file).is_empty());
 
         set_attr(&file, READONLY, true).unwrap();
-        assert!(item(&file).unwrap().attrs & READONLY != 0);
+        assert!(item(&file, &AtomicBool::new(false)).unwrap().attrs & READONLY != 0);
         set_attr(&file, READONLY, false).unwrap();
 
         let mut t = Totals::default();

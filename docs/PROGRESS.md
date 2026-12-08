@@ -63,6 +63,8 @@ Properties fact/size discovery now uses a persistent latest-only read owner and 
 progress snapshots; closing its window no longer discards ownership of an executing read.
 Unavailable native metadata and partial enumeration now retain bounded diagnostics instead
 of looking like successful empty files. Link-target status/navigation is captured by the worker.
+WSL Properties reads are cancellation/time/output bounded; permission commands share a
+bounded deadline and explicitly report possible partial or still-running Linux effects.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1557,6 +1559,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   inherited-pipe descendant cleanup. No real WSL command or host setting was changed.
   This prerequisite does not yet bound Properties' WSL commands; their adoption and
   accepted edit/shutdown ownership remain next, with other Phase 3-5/final gates pending.
+
+- WSL Properties commands now use raw bounded private-job capture. Metadata receives
+  the read owner's cancellation flag and a 30-second limit; accepted chmod/chown share
+  a five-minute deadline instead of two unbounded clients. Existing read-root and
+  requested default-user/root edit policies are preserved. All owner/group input is
+  validated before any chmod, and errors retain earlier completion and partial-effect
+  diagnostics. Stopping a Windows WSL client cannot prove Linux work stopped; timeout/
+  capture failures say so explicitly and prohibit assuming a safe automatic retry.
+  The owned red case (2681) also proved non-ASCII UTF-16 output corruption. BOM and
+  NUL-interleaved UTF-16 now decode without corrupting native Unicode or normal UTF-8.
+  Four added WSL cases cover decoding, real command construction/cancellation wiring,
+  prevalidation, shared deadlines, partial errors and both edit identities using
+  injected capture only. All **22 selected WSL/process/Properties cases**, formatting,
+  strict app all-target Clippy, build and whitespace pass (2682).
+  Evidence: `refactor-properties-tasks/wsl-verification.json`.
+  No real WSL, chmod/chown, mounts, privileges or host settings were exercised.
+  Mount/distribution command policies remain untouched. Accepted Properties edit/
+  shutdown ownership and other Phase 3-5/final gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

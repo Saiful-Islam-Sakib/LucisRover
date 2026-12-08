@@ -4,12 +4,17 @@ use std::{
     os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Output},
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
 };
 
 use lucis_rover_storage::{Disk, Partition};
 use serde::Deserialize;
 
-use crate::platform::process::CREATE_NO_WINDOW;
+use crate::platform::process::{CREATE_NO_WINDOW, MAX_OUTPUT, RunError, capture_bytes};
+
+const META_TIMEOUT: Duration = Duration::from_secs(30);
+const EDIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
 struct BlockDevice {
@@ -419,8 +424,11 @@ fn process_message(output: &Output) -> String {
 }
 
 pub(crate) fn decode_output(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
-    if bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).all(|byte| *byte == 0) {
+    let bom = bytes.strip_prefix(&[0xFF, 0xFE]);
+    let bytes = bom.unwrap_or(bytes);
+    if bom.is_some()
+        || bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).any(|byte| *byte == 0)
+    {
         String::from_utf16_lossy(
             &bytes
                 .as_chunks::<2>()
@@ -537,10 +545,43 @@ echo '--link'; [ -L "$1" ] && readlink -- "$1"
 echo '--xattr'; command -v getfattr >/dev/null 2>&1 && getfattr --absolute-names -d -m - -- "$1" 2>/dev/null
 true"#;
 
-pub fn linux_meta(distro: &str, path: &str) -> Result<LinuxMeta, String> {
+pub fn linux_meta(distro: &str, path: &str, stop: &AtomicBool) -> Result<LinuxMeta, String> {
+    linux_meta_with(distro, path, stop, capture_bytes)
+}
+
+fn linux_meta_with(
+    distro: &str,
+    path: &str,
+    stop: &AtomicBool,
+    run: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
+) -> Result<LinuxMeta, String> {
+    validate_property_target(distro, path)?;
+    let mut command = property_command(distro, true, &["sh", "-c", META_SCRIPT, "sh", path]);
+    let output = run(&mut command, META_TIMEOUT, Some(stop), MAX_OUTPUT)
+        .map_err(|error| format!("Couldn't read Linux metadata: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("WSL stat failed: {}", process_message(&output)));
+    }
+    let text = decode_output(&output.stdout);
+    parse_meta(&text).ok_or_else(|| format!("Unexpected output from stat: {}", text.trim()))
+}
+
+fn validate_property_target(distro: &str, path: &str) -> Result<(), String> {
     validate_distro(distro)?;
-    let out = run_linux(distro, &["sh", "-c", META_SCRIPT, "sh", path])?;
-    parse_meta(&out).ok_or_else(|| format!("Unexpected output from stat: {}", out.trim()))
+    if path.is_empty() || path.contains('\0') {
+        return Err("The Linux metadata path is empty or contains a NUL character.".into());
+    }
+    Ok(())
+}
+
+fn property_command(distro: &str, as_root: bool, args: &[&str]) -> Command {
+    let mut command = Command::new("wsl.exe");
+    command.args(["--distribution", distro]);
+    if as_root {
+        command.args(["--user", "root"]);
+    }
+    command.arg("--exec").args(args);
+    command
 }
 
 fn parse_meta(out: &str) -> Option<LinuxMeta> {
@@ -625,24 +666,61 @@ pub fn set_linux_meta(
     recursive: bool,
     as_root: bool,
 ) -> Result<(), String> {
-    validate_distro(distro)?;
-    let run = |args: &[&str]| -> Result<(), String> {
-        let mut cmd = Command::new("wsl.exe");
-        cmd.args(["--distribution", distro]);
-        if as_root {
-            cmd.args(["--user", "root"]);
-        }
-        let out = cmd
-            .arg("--exec")
-            .args(args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| format!("Couldn't start WSL command: {e}"))?;
-        if out.status.success() {
-            Ok(())
+    set_linux_meta_with(distro, path, mode, owner, recursive, as_root, capture_bytes)
+}
+
+fn set_linux_meta_with(
+    distro: &str,
+    path: &str,
+    mode: Option<u32>,
+    owner: Option<(&str, &str)>,
+    recursive: bool,
+    as_root: bool,
+    mut run: impl FnMut(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
+) -> Result<(), String> {
+    validate_property_target(distro, path)?;
+    if let Some((user, group)) = owner
+        && (!valid_account(user) || !valid_account(group))
+    {
+        return Err("Owner and group must be Linux names or numbers.".to_owned());
+    }
+    let started = Instant::now();
+    let mut completed = false;
+    let mut execute = |args: &[&str]| -> Result<(), String> {
+        let earlier = if completed {
+            " An earlier metadata command completed."
         } else {
-            Err(process_message(&out))
+            ""
+        };
+        let mut command = property_command(distro, as_root, args);
+        let output = run(
+            &mut command,
+            EDIT_TIMEOUT.saturating_sub(started.elapsed()),
+            None,
+            MAX_OUTPUT,
+        )
+        .map_err(|error| {
+            let uncertainty = if matches!(&error, RunError::Start { .. }) && !completed {
+                " No permission or owner command was started."
+            } else {
+                " Changes may have been partly applied. A Linux command may still be running \
+                 after its Windows client stops; inspect it before retrying."
+            };
+            format!(
+                "WSL {} couldn't complete: {error}{earlier}{uncertainty}",
+                args[0]
+            )
+        })?;
+        if !output.status.success() {
+            return Err(format!(
+                "WSL {} failed: {}{earlier}\nChanges may have been partly applied; refresh \
+                 and inspect the file or folder before retrying.",
+                args[0],
+                process_message(&output)
+            ));
         }
+        completed = true;
+        Ok(())
     };
     let r = if recursive { Some("-R") } else { None };
     if let Some(mode) = mode {
@@ -652,25 +730,38 @@ pub fn set_linux_meta(
             .chain(r)
             .chain([m.as_str(), "--", path])
             .collect();
-        run(&args)?;
+        execute(&args)?;
     }
     if let Some((user, group)) = owner {
-        if !valid_account(user) || !valid_account(group) {
-            return Err("Owner and group must be Linux names or numbers.".to_owned());
-        }
         let spec = format!("{user}:{group}");
         let args: Vec<&str> = ["chown"]
             .into_iter()
             .chain(r)
             .chain([spec.as_str(), "--", path])
             .collect();
-        run(&args)?;
+        execute(&args)?;
     }
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{os::windows::process::ExitStatusExt, sync::atomic::Ordering};
+
+    fn reply(code: u32, stdout: Vec<u8>, stderr: Vec<u8>) -> Output {
+        Output {
+            status: std::process::ExitStatus::from_raw(code),
+            stdout,
+            stderr,
+        }
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        std::iter::once(0xfeff)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
 
     #[test]
     fn decodes_utf16_wsl_list_output_and_filters_internal_distros() {
@@ -679,6 +770,180 @@ mod tests {
             .flat_map(u16::to_le_bytes)
             .collect();
         assert_eq!(parse_distributions(&bytes), ["Fedora", "Ubuntu"]);
+    }
+
+    #[test]
+    fn decodes_non_ascii_utf16_wsl_output_without_corrupting_utf8() {
+        let text = "\u{00e9}\u{6c49}\u{1f4c1}\r\n";
+        for bom in [false, true] {
+            let bytes: Vec<_> = bom
+                .then_some(0xfeff)
+                .into_iter()
+                .chain(text.encode_utf16())
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            assert_eq!(decode_output(&bytes), text);
+        }
+        assert_eq!(decode_output(text.as_bytes()), text);
+    }
+
+    #[test]
+    fn property_reads_forward_native_output_identity_and_cancellation_to_bounded_capture() {
+        let stop = AtomicBool::new(false);
+        let path = "/owned/a b;$(not-a-command)";
+        let metadata = linux_meta_with("Ubuntu", path, &stop, |cmd, timeout, cancel, limit| {
+            assert_eq!(cmd.get_program(), "wsl.exe");
+            let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+            assert_eq!(
+                args,
+                [
+                    "--distribution",
+                    "Ubuntu",
+                    "--user",
+                    "root",
+                    "--exec",
+                    "sh",
+                    "-c",
+                    META_SCRIPT,
+                    "sh",
+                    path
+                ]
+            );
+            assert!(std::ptr::eq(cancel.unwrap(), &stop));
+            assert_eq!(timeout, META_TIMEOUT);
+            assert_eq!(limit, MAX_OUTPUT);
+            Ok(reply(
+                0,
+                utf16(
+                    "41ed|directory|1000|me|1000|me|1234|3\n--fs\next4\n--link\n--xattr\nuser.note=\"\u{6c49}\"\n",
+                ),
+                Vec::new(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(metadata.mode, 0o755);
+        assert_eq!(
+            metadata.xattrs,
+            [("user.note".to_owned(), "\u{6c49}".to_owned())]
+        );
+        stop.store(true, Ordering::Relaxed);
+        let error = linux_meta_with("Ubuntu", path, &stop, |_, _, cancel, _| {
+            assert!(cancel.unwrap().load(Ordering::Relaxed));
+            Err(RunError::Cancelled)
+        })
+        .unwrap_err();
+        assert!(error.contains("Cancelled"));
+        stop.store(false, Ordering::Relaxed);
+        let error = linux_meta_with("Ubuntu", path, &stop, |_, _, _, _| Err(RunError::TimedOut))
+            .unwrap_err();
+        assert!(error.contains("too long"));
+    }
+
+    #[test]
+    fn invalid_owner_is_rejected_before_an_earlier_chmod_can_run() {
+        let error = set_linux_meta_with(
+            "Ubuntu",
+            "/owned",
+            Some(0o755),
+            Some(("me", "-invalid")),
+            true,
+            false,
+            |_, _, _, _| panic!("Invalid owner was validated only after applying chmod"),
+        )
+        .unwrap_err();
+        assert!(error.contains("Owner and group"));
+    }
+
+    #[test]
+    fn permission_commands_share_a_deadline_and_report_partial_or_unknown_effects() {
+        let mut calls = Vec::new();
+        let path = "/owned/a b;$(not-a-command)";
+        let error = set_linux_meta_with(
+            "Ubuntu",
+            path,
+            Some(0o755),
+            Some(("me", "1000")),
+            true,
+            false,
+            |cmd, timeout, cancel, limit| {
+                assert!(cancel.is_none());
+                assert!(timeout > Duration::ZERO && timeout <= EDIT_TIMEOUT);
+                assert_eq!(limit, MAX_OUTPUT);
+                calls.push((
+                    cmd.get_args()
+                        .map(|arg| arg.to_str().unwrap().to_owned())
+                        .collect::<Vec<_>>(),
+                    timeout,
+                ));
+                if calls.len() == 1 {
+                    std::thread::sleep(Duration::from_millis(2));
+                    Ok(reply(0, Vec::new(), Vec::new()))
+                } else {
+                    Ok(reply(1, Vec::new(), utf16("permission denied: \u{6c49}")))
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0].0,
+            [
+                "--distribution",
+                "Ubuntu",
+                "--exec",
+                "chmod",
+                "-R",
+                "755",
+                "--",
+                path
+            ]
+        );
+        assert_eq!(
+            calls[1].0,
+            [
+                "--distribution",
+                "Ubuntu",
+                "--exec",
+                "chown",
+                "-R",
+                "me:1000",
+                "--",
+                path
+            ]
+        );
+        assert!(calls[1].1 < calls[0].1);
+        assert!(error.contains("permission denied: \u{6c49}"));
+        assert!(error.contains("earlier metadata command completed"));
+        assert!(error.contains("partly applied"));
+
+        let error = set_linux_meta_with(
+            "Ubuntu",
+            path,
+            None,
+            Some(("1000", "2000")),
+            false,
+            true,
+            |cmd, _, _, _| {
+                let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+                assert_eq!(
+                    args,
+                    [
+                        "--distribution",
+                        "Ubuntu",
+                        "--user",
+                        "root",
+                        "--exec",
+                        "chown",
+                        "1000:2000",
+                        "--",
+                        path
+                    ]
+                );
+                Err(RunError::TimedOut)
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("still be running") && error.contains("before retrying"));
     }
 
     #[test]
