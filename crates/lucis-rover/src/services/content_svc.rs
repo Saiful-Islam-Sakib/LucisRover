@@ -101,12 +101,25 @@ impl Shared {
     pub fn covers(&self, folder: &Path) -> bool {
         let p = index_svc::index_path(folder);
         let ex = self.excludes.lock().unwrap();
-        !p.starts_with(r"\\")
+        let included = !p.starts_with(r"\\")
             && !p
                 .split('\\')
                 .skip(1)
                 .any(|seg| ex.names.contains(&seg.to_lowercase()))
-            && !ex.excluded_path(&p.to_lowercase())
+            && !ex.excluded_path(&p.to_lowercase());
+        drop(ex);
+        if !included {
+            return false;
+        }
+        match self.names.read() {
+            Ok(index) => index
+                .lookup(&p)
+                .is_some_and(|id| index.rec(id).flags & F_DIR != 0),
+            Err(error) => {
+                self.set_phase(Phase::Failed(error));
+                false
+            }
+        }
     }
 
     fn set_phase(&self, p: Phase) {
@@ -243,20 +256,18 @@ const COMMIT_FILES: usize = 400;
 const DIFF_GAP: Duration = Duration::from_secs(10);
 
 fn run(shared: Arc<Shared>) {
+    let result = index_dir()
+        .ok_or_else(|| "No folder for the content index.".to_owned())
+        .and_then(|dir| run_at(&shared, &dir));
+    if let Err(error) = result {
+        shared.set_phase(Phase::Failed(error));
+    }
+}
+
+fn run_at(shared: &Shared, dir: &Path) -> Result<(), String> {
     lucis_rover_index::walk::background_priority();
-    let Some(dir) = index_dir() else {
-        shared.set_phase(Phase::Failed("No folder for the content index.".into()));
-        return;
-    };
-    let mut store = match Store::open(&dir) {
-        Ok(s) => s,
-        Err(e) => {
-            shared.set_phase(Phase::Failed(format!(
-                "Couldn't open the content index: {e}"
-            )));
-            return;
-        }
-    };
+    let mut store =
+        Store::open(dir).map_err(|error| format!("Couldn't open the content index: {error}"))?;
     *shared.searcher.lock().unwrap() = Some(store.reader());
     shared.docs.store(store.reader().docs(), Ordering::Relaxed);
     shared.set_phase(Phase::Waiting);
@@ -265,11 +276,9 @@ fn run(shared: Arc<Shared>) {
     let mut last_diff: Option<Instant> = None;
     while !shared.stopped() {
         if shared.rebuild.swap(false, Ordering::Relaxed) {
-            if let Err(e) = store.clear() {
-                shared.set_phase(Phase::Failed(format!(
-                    "Couldn't clear the content index: {e}"
-                )));
-            }
+            store
+                .clear()
+                .map_err(|error| format!("Couldn't clear the content index: {error}"))?;
             shared.docs.store(0, Ordering::Relaxed);
             seen = None;
         }
@@ -281,14 +290,7 @@ fn run(shared: Arc<Shared>) {
             shared.changes.load(Ordering::Relaxed),
         );
         let due = last_diff.is_none_or(|t| t.elapsed() >= DIFF_GAP);
-        let empty = match names.read() {
-            Ok(index) => index.is_empty(),
-            Err(error) => {
-                shared.set_phase(Phase::Failed(error));
-                return;
-            }
-        };
-        if !ready || empty {
+        if !ready || names.read()?.is_empty() {
             thread::sleep(Duration::from_millis(500));
             continue;
         }
@@ -299,21 +301,17 @@ fn run(shared: Arc<Shared>) {
         seen = Some(now);
         last_diff = Some(Instant::now());
         let excludes = shared.excludes.lock().unwrap().clone();
-        let (work, gone) = match diff(&shared, &store, &excludes) {
-            Ok(work) => work,
-            Err(error) => {
-                shared.set_phase(Phase::Failed(error));
-                return;
-            }
-        };
+        let (work, gone) = diff(shared, &store, &excludes)?;
         if shared.stopped() {
             break;
         }
         for k in gone {
-            let _ = store.remove(&k);
+            store
+                .remove(&k)
+                .map_err(|error| format!("Couldn't remove {k} from the content index: {error}"))?;
         }
         if work.is_empty() {
-            finish(&shared, &mut store);
+            finish(shared, &mut store)?;
             continue;
         }
         shared.set_phase(Phase::Indexing);
@@ -333,39 +331,42 @@ fn run(shared: Arc<Shared>) {
                 stamp
             };
             let text = extract::extract(p).ok().flatten();
-            let _ = store.put(&path, stamp, text.as_deref());
+            store
+                .put(&path, stamp, text.as_deref())
+                .map_err(|error| format!("Couldn't update {path} in the content index: {error}"))?;
             shared.done.fetch_add(1, Ordering::Relaxed);
             if store.pending() >= COMMIT_FILES || last_commit.elapsed() >= COMMIT_EVERY {
-                commit(&shared, &mut store);
+                commit(shared, &mut store)?;
                 last_commit = Instant::now();
             }
         }
-        finish(&shared, &mut store);
+        finish(shared, &mut store)?;
     }
-    commit(&shared, &mut store);
+    commit(shared, &mut store)
 }
 
-fn finish(shared: &Shared, store: &mut Store) {
-    commit(shared, store);
+fn finish(shared: &Shared, store: &mut Store) -> Result<(), String> {
+    commit(shared, store)?;
     shared.current.lock().unwrap().clear();
     if !shared.stopped() {
         shared.set_phase(Phase::Ready);
     }
+    Ok(())
 }
 
-fn commit(shared: &Shared, store: &mut Store) {
+fn commit(shared: &Shared, store: &mut Store) -> Result<(), String> {
     if store.pending() == 0 {
-        return;
+        return Ok(());
     }
-    if let Err(e) = store.commit() {
-        shared.set_phase(Phase::Failed(format!(
-            "Couldn't save the content index: {e}"
-        )));
-        return;
+    if let Err(error) = store.commit() {
+        let message = format!("Couldn't save the content index: {error}");
+        shared.set_phase(Phase::Failed(message.clone()));
+        return Err(message);
     }
     shared.docs.store(store.reader().docs(), Ordering::Relaxed);
     shared.changes.fetch_add(1, Ordering::Relaxed);
     shared.repaint.request_repaint();
+    Ok(())
 }
 
 fn stamp_of(m: &std::fs::Metadata) -> Stamp {
@@ -540,43 +541,4 @@ pub(crate) fn read_text(p: &Path) -> Option<String> {
     extract::decode_text(&std::fs::read(p).ok()?)
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splits_content_terms() {
-        let (t, r) = split_query(r#"ext:pdf content:budget  report content:"next year" x"#);
-        assert_eq!(t, ["budget", "next year"]);
-        assert_eq!(r, "ext:pdf report x");
-        let (t, r) = split_query("mycontent:x Content:Y");
-        assert_eq!(t, ["Y"]);
-        assert_eq!(r, "mycontent:x");
-        assert_eq!(
-            field_terms(r#"alpha "two words" beta"#),
-            ["alpha", "two words", "beta"]
-        );
-        assert_eq!(
-            index_terms(&["budg".into(), "a b".into()]),
-            ["budg*", "a b"]
-        );
-        assert!(text_matches(
-            "The Budget Plan",
-            &["budget".into(), "pl*".into()]
-        ));
-    }
-
-    #[test]
-    fn excludes_names_and_paths() {
-        let e = Excludes::new(&[
-            "node_modules".into(),
-            r"?:\Windows".into(),
-            r"D:\Junk\".into(),
-        ]);
-        assert!(e.names.contains("node_modules"));
-        assert!(e.excluded_path(r"c:\windows"));
-        assert!(e.excluded_path(r"e:\windows\system32"));
-        assert!(!e.excluded_path(r"c:\windowsapps"));
-        assert!(e.excluded_path(r"d:\junk\a"));
-        assert!(!e.excluded_path(r"c:\junk"));
-    }
-}
+mod tests;

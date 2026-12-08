@@ -53,7 +53,9 @@ and related listing/F5/operation freshness. Search-result refreshes retain query
 selection and a completed listing revision. Name-index maintenance now retains its
 actual-live task through reconfiguration/shutdown, including scoped rebuilds and
 explicit task/lock/watch/cache diagnostics. Nested folder readers are now supervised,
-bounded and joined through cancellation/failure. Content writer ownership is next.
+bounded and joined through cancellation/failure. Content coverage now checks actual
+indexed folders, and failed content-store mutations/commits cannot become Ready.
+Content writer ownership is next.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1387,6 +1389,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-index-workers/walk-verification.json`. Native entry-name/metadata
   limitations, content writers, other workers and all remaining Phase 3-5/final gates
   remain incomplete; no real-drive traversal/admin action was exercised.
+
+- Content-index integrity is fixed separately before writer ownership. Two real owned
+  regressions reproduced a failed durable-state commit being overwritten by Ready and
+  an out-of-scope search incorrectly claiming an indexed empty result (2621).
+  Coverage now requires an actual indexed directory; unsupported/outside folders walk.
+  Store open/clear/remove/put/commit failures propagate instead of continuing to Ready.
+  Both regressions and all **31 selected content/name/search/snippet cases** pass, with
+  formatting, strict app all-target Clippy, build and whitespace checks (2622).
+  The native isolated content replay explicitly exits zero, preserves selected
+  `right.rs`/132 B, its matching greeting, both caches and the fixture hashes (2624).
+  Its 86 changed pixels are solely the elapsed digit (7 versus 8 ms), inclusive bbox
+  `[1607,1096,1614,1107]`, max RGB delta 139; every other pixel matches (2625).
+  No masks/recapture or raw-zero claim. Evidence:
+  `refactor-content-workers/integrity-verification.json`. Legacy extraction/metadata
+  suppression, raw worker ownership, other workers and all remaining Phase 3-5/final
+  gates remain incomplete. No real-drive scan or administrative action was exercised.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

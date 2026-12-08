@@ -42,6 +42,14 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    #[cfg(test)]
+    pub(super) fn fixture(index: Index) -> Arc<Self> {
+        let shared = Arc::new(Self::new(&Wake::new(|_| {})));
+        shared.swap(index).unwrap();
+        shared.set_phase(Phase::Ready).unwrap();
+        shared
+    }
+
     fn new(wake: &Wake) -> Self {
         Self {
             index: RwLock::new(Index::new()),
