@@ -295,6 +295,7 @@ impl App {
         let storage_persistence = self.storage.persistence_pending();
         let network_reads = self.network.reads_running();
         let network_connection = self.network.connections_running();
+        let plugin_columns = self.plugins.columns.is_busy();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -355,6 +356,9 @@ impl App {
             }
             if network_reads {
                 ui.label("Closing cancels computer/share discovery and waits for executing native queries to return. Keep running safely resumes interrupted reads.");
+            }
+            if plugin_columns {
+                ui.label("Closing cancels plugin column reads and waits for executing file/preview code to return. Keep running can request the visible cells again without overlapping the old worker.");
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");

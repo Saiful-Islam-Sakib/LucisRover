@@ -15,7 +15,6 @@ use crate::{
     services::{
         plugins::{ColRef, ColumnCache},
         snippets::Snippets,
-        wake::Wake,
     },
     settings::{Settings, ViewMode},
     tags::{TagDef, Tags},
@@ -44,8 +43,7 @@ pub(super) struct ListEnv<'a> {
     pub settings: &'a Settings,
     pub icons: &'a Icons,
     pub plugin_cols: &'a [ColRef],
-    pub plugin_cache: &'a ColumnCache,
-    pub plugin_wake: &'a Wake,
+    pub plugin_cache: &'a mut ColumnCache,
     pub tags: &'a Tags,
     pub diff_pick: Option<&'a Path>,
     pub folder_sizes: &'a FolderSizes,

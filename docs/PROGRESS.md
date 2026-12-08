@@ -2000,6 +2000,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   of external shells/programs. Column/action worker ownership and the remaining Phase 3-5/
   final gates are incomplete.
 
+- Plugin columns now have one actual-live named batch worker, a sixteen-result FIFO,
+  newest-first bounded pending requests and native-path/ticket identities. Clear, plugin
+  changes, offscreen rows, F5/listing generations and operation scopes reject old output
+  without releasing an executing worker's slot. Confirmed cells survive later worker/wake
+  failures; missing cells become explicit retryable errors, not infinite pending markers
+  or empty-success values. Normal close blocks/cancels/waits and Keep running safely
+  requests visible cells again. The renderer no longer locks or spawns column workers.
+  Existing 50,000-entry/2,000-queued limits remain; retained result/error strings also
+  have a 64 MiB cache budget (not a total-process memory limit). Native snapshot opening
+  and a shared already-open prefix reader serve column/preview file input; Wasm fuel,
+  input and memory limits remain unchanged. Errors have a warning cell/tooltip and notice.
+  Six new cases plus all nineteen selected app/thirteen library cases pass (2790).
+  Strict plugin/app all-target Clippy and fmt pass after replacing the deprecated UI
+  identity method (2791); app build/whitespace pass (2793). The existing scan fixture
+  now exclusively creates its timestamped root instead of pre-deleting a PID-only path;
+  that case and final strict gates pass (2798).
+  Native before/after explicitly exit zero with unchanged owned image bytes, selected
+  192 B PNG and the correct `64 x 32` Dimensions value (2792/2794). An initial helper
+  invocation used its tolerance defaults; the strict comparison (2796) finds exactly four
+  one-unit RGB differences in the native PNG file icon, bbox `[410,372,423,389]`.
+  Alpha and every other pixel match (2797); no masks, recapture or raw-zero claim.
+  Evidence: `refactor-plugin-tasks/column-ownership-verification.json`.
+  Only isolated file reads/sandboxed Wasm were exercised; no user scripts, associations,
+  credentials, mounts, disk mutations or UAC. Ordinary startup may request read-only WSL
+  distribution discovery. Pending-read quit/error tooltips are headless-covered, not
+  claimed native UI coverage. The owned `columns-fixture` is retained in session artifacts
+  for final regression. Accepted plugin actions and remaining Phase 3-5/final work remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -1,16 +1,15 @@
 //! Enabled plugin registry, preview dispatch and column workers.
 
-use crate::services::wake::Wake;
-
 use crate::session::Session;
 use lucis_rover_core::entry::Entry;
 use lucis_rover_plugins as mp;
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, RwLock},
-    time::SystemTime,
+    sync::{Arc, OnceLock, RwLock},
 };
+
+mod columns;
+pub(crate) use columns::ColumnCache;
 
 /// Enabled, working plugins; read from preview threads too.
 fn active_lock() -> &'static RwLock<Arc<Vec<mp::Plugin>>> {
@@ -56,12 +55,16 @@ pub(crate) fn preview_for(path: &Path) -> Option<(String, Result<mp::PreviewOut,
         else {
             continue;
         };
-        let result = mp::read_prefix(path, pv.bytes())
+        let result = read_prefix(path, pv.bytes())
             .map_err(|e| format!("Couldn't read the file: {e}"))
             .and_then(|data| w.preview(&name, &data));
         return Some((m.name.clone(), result));
     }
     None
+}
+
+fn read_prefix(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    mp::read_prefix_from(lucis_rover_ops::osfs::open_snapshot(path)?, max)
 }
 
 // ---- columns ---------------------------------------------------------------------------
@@ -79,16 +82,15 @@ pub(crate) struct ColRef {
 }
 
 impl ColRef {
-    pub(super) fn column(&self) -> &mp::Column {
-        &self.plugins[self.p]
-            .manifest
-            .as_ref()
-            .expect("ok plugin")
-            .columns[self.c]
+    pub(super) fn column(&self) -> Option<&mp::Column> {
+        self.plugins.get(self.p)?.ok()?.columns.get(self.c)
     }
 
     pub(crate) fn wants(&self, e: &Entry) -> bool {
-        !e.is_dir && mp::manifest::ext_matches(&self.column().extensions, &e.display_name)
+        !e.is_dir
+            && self.column().is_some_and(|column| {
+                mp::manifest::ext_matches(&column.extensions, &e.display_name)
+            })
     }
 }
 
@@ -154,103 +156,6 @@ pub(crate) fn columns_for(
         used[i - 1]
     });
     cols
-}
-
-pub(super) struct Job {
-    pub(super) col: ColRef,
-    pub(super) path: PathBuf,
-    pub(super) name: String,
-}
-
-#[derive(Default)]
-pub(super) struct CacheInner {
-    /// (column key, path) → (modified time, value; `None` while pending).
-    pub(super) map: HashMap<(String, PathBuf), (Option<SystemTime>, Option<String>)>,
-    pub(super) queue: Vec<Job>,
-    pub(super) working: bool,
-}
-
-/// Values of plugin columns, computed on a background thread.
-#[derive(Default, Clone)]
-pub(crate) struct ColumnCache(Arc<Mutex<CacheInner>>);
-
-pub(super) const CACHE_MAX: usize = 50_000;
-
-pub(super) const QUEUE_MAX: usize = 2_000;
-
-impl ColumnCache {
-    /// The value for `e`, or `None` while it's being computed.
-    pub(crate) fn value(&self, wake: &Wake, col: &ColRef, e: &Entry) -> Option<String> {
-        let key = (col.key.clone(), e.path.clone());
-        let mut inner = self.0.lock().ok()?;
-        if let Some((m, v)) = inner.map.get(&key)
-            && *m == e.modified
-        {
-            return v.clone();
-        }
-        if inner.map.len() >= CACHE_MAX {
-            inner.map.clear();
-        }
-        inner.map.insert(key, (e.modified, None));
-        inner.queue.push(Job {
-            col: col.clone(),
-            path: e.path.clone(),
-            name: e.display_name.clone(),
-        });
-        if inner.queue.len() > QUEUE_MAX {
-            // Oldest requests are for rows long scrolled away.
-            let drop: Vec<Job> = inner.queue.drain(..QUEUE_MAX / 2).collect();
-            for j in drop {
-                inner.map.remove(&(j.col.key, j.path));
-            }
-        }
-        if !inner.working {
-            inner.working = true;
-            let me = self.clone();
-            let wake = wake.clone();
-            std::thread::spawn(move || me.work(wake));
-        }
-        None
-    }
-
-    pub(super) fn work(self, wake: Wake) {
-        loop {
-            let job = {
-                let Ok(mut inner) = self.0.lock() else { return };
-                match inner.queue.pop() {
-                    Some(j) => j,
-                    None => {
-                        inner.working = false;
-                        return;
-                    }
-                }
-            };
-            let col = job.col.column();
-            let value = job.col.plugins[job.col.p]
-                .wasm
-                .as_ref()
-                .ok_or_else(String::new)
-                .and_then(|w| {
-                    let data =
-                        mp::read_prefix(&job.path, col.bytes()).map_err(|e| e.to_string())?;
-                    w.column(&col.id, &job.name, &data)
-                })
-                .unwrap_or_default();
-            if let Ok(mut inner) = self.0.lock()
-                && let Some(slot) = inner.map.get_mut(&(job.col.key.clone(), job.path))
-            {
-                slot.1 = Some(value);
-            }
-            wake.request();
-        }
-    }
-
-    pub(crate) fn clear(&self) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.map.clear();
-            inner.queue.clear();
-        }
-    }
 }
 
 pub(super) const SAMPLES: &[(&str, &str, &[u8])] = &[

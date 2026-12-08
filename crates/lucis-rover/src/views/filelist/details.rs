@@ -9,15 +9,14 @@ use crate::theme;
 use egui::{FontId, Pos2, Rect, Ui, Vec2};
 use lucis_rover_core::format::{format_size, format_time};
 
-pub(super) fn paint(ui: &Ui, env: &ListEnv<'_>, item: &ItemPaint<'_>) -> NameLayout {
+pub(super) fn paint(ui: &Ui, env: &mut ListEnv<'_>, item: &ItemPaint<'_>) -> NameLayout {
     let results = env.results;
     let base = env.base;
     let t = env.t;
     let icons = env.icons;
     let folder_sizes = env.folder_sizes;
     let plugin_cols = env.plugin_cols;
-    let plugin_cache = env.plugin_cache;
-    let plugin_wake = env.plugin_wake;
+    let plugin_cache = &mut *env.plugin_cache;
     let checkboxes = env.settings.checkboxes;
     let name_w = env.geometry.name_w;
     let cols = &env.geometry.cols;
@@ -95,10 +94,23 @@ pub(super) fn paint(ui: &Ui, env: &ListEnv<'_>, item: &ItemPaint<'_>) -> NameLay
     }
     for c in plugin_cols {
         if c.wants(e)
-            && let Some(v) = plugin_cache.value(plugin_wake, c, e)
+            && let Some(value) = plugin_cache.value(c, e)
         {
             let r = Rect::from_x_y_ranges(mx..=mx + c.width - 10.0, rect.y_range());
-            theme::paint_text(ui, r, &v, meta.clone(), t.muted, c.right);
+            match value {
+                Ok(value) => {
+                    theme::paint_text(ui, r, &value, meta.clone(), t.muted, c.right);
+                }
+                Err(error) => {
+                    theme::paint_text(ui, r, "!", meta.clone(), t.warn, c.right);
+                    ui.interact(
+                        r,
+                        ui.scope_id().with(("plugin-column-error", &c.key, &e.path)),
+                        egui::Sense::hover(),
+                    )
+                    .on_hover_text(error.as_ref());
+                }
+            }
         }
         mx += c.width;
     }

@@ -32,6 +32,7 @@ impl App {
                     self.column_cache.invalidate_related(&changes);
                     self.tree.invalidate_related(&changes);
                     self.snippets.invalidate_related(&changes);
+                    self.plugins.columns.invalidate_related(&changes);
                 } else {
                     self.icons.clear();
                     if let Some(p) = self.location(s) {

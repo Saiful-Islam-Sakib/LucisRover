@@ -120,8 +120,13 @@ pub fn scan(root: &Path) -> Vec<Plugin> {
 
 /// Reads at most `max` bytes from the start of `path`.
 pub fn read_prefix(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    read_prefix_from(std::fs::File::open(path)?, max)
+}
+
+/// Reads at most `max` bytes from an already-open input.
+pub fn read_prefix_from(reader: impl Read, max: u64) -> std::io::Result<Vec<u8>> {
     let mut buf = Vec::new();
-    std::fs::File::open(path)?.take(max).read_to_end(&mut buf)?;
+    reader.take(max).read_to_end(&mut buf)?;
     Ok(buf)
 }
 
@@ -131,8 +136,13 @@ mod tests {
 
     #[test]
     fn scans_and_reports_errors() {
-        let root = std::env::temp_dir().join(format!("mp-plugins-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("lucis-plugins-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
         for (dir, toml) in [
             (
                 "good",
@@ -150,7 +160,7 @@ mod tests {
         }
         std::fs::create_dir_all(root.join("empty")).unwrap();
         let found = scan(&root);
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found.len(), 4);
         let by = |n: &str| found.iter().find(|p| p.dir.ends_with(n)).unwrap();
         assert!(by("good").ok().is_some());

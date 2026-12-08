@@ -28,8 +28,7 @@ impl App {
         let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
         let settings = &self.settings;
         let icons = &self.icons;
-        let plugin_cache = &self.plugins.columns;
-        let plugin_wake = crate::ui::repaint::wake(&self.ctx);
+        let plugin_cache = &mut self.plugins.columns;
         let tags = &self.tags;
         let diff_pick = self.diff_pick.as_deref();
         let basket_n = self.basket.len();
@@ -184,7 +183,6 @@ impl App {
             icons,
             plugin_cols: &plugin_cols,
             plugin_cache,
-            plugin_wake: &plugin_wake,
             tags,
             diff_pick,
             folder_sizes,

@@ -696,6 +696,7 @@ impl App {
         self.icons.invalidate_related(changes);
         self.tree.invalidate_related(changes);
         self.snippets.invalidate_related(changes);
+        self.plugins.columns.invalidate_related(changes);
         for (side_index, side) in self.sides.iter_mut().enumerate() {
             let visible = side_index == 0 || self.split;
             let active = side.tabs.active_index();
@@ -1092,6 +1093,7 @@ impl App {
             self.storage.block_actions();
             self.network.close_reads();
             self.network.block_connections();
+            self.plugins.columns.close();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -1113,6 +1115,7 @@ impl App {
                 || self.storage.inventory_running()
                 || self.drive_health.native_running()
                 || self.network.reads_running()
+                || self.plugins.columns.is_busy()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1129,6 +1132,7 @@ impl App {
         self.drive_health.block_new();
         self.storage.block_actions();
         self.network.block_connections();
+        self.plugins.columns.close();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1161,6 +1165,7 @@ impl App {
         self.props.keep_running();
         self.external_launches.keep_running();
         self.network.resume_connections();
+        self.plugins.columns.keep_running();
         self.resume_network_reads();
         self.shell.keep_running();
         self.storage.resume_actions();
@@ -1206,14 +1211,16 @@ impl App {
         let inventory = self.storage.inventory_running();
         let health = self.drive_health.native_running();
         let network = self.network.reads_running();
+        let plugin_columns = self.plugins.columns.is_busy();
         if self.index.is_busy()
             || self.content.is_busy()
             || self.shell.is_running()
             || inventory
             || health
             || network
+            || plugin_columns
         {
-            self.ops.confirm_quit |= inventory || health || network;
+            self.ops.confirm_quit |= inventory || health || network || plugin_columns;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
