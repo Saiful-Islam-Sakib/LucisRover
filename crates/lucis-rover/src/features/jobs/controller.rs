@@ -1065,7 +1065,11 @@ impl App {
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if self.index.is_busy() || self.content.is_busy() || self.shell.is_running() {
+            } else if self.index.is_busy()
+                || self.content.is_busy()
+                || self.shell.is_running()
+                || self.storage.inventory_running()
+            {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
             }
@@ -1086,6 +1090,7 @@ impl App {
             return;
         }
         self.archive.cancel_openings();
+        self.storage.close_inventory();
         if let Err(error) = self.shell.shutdown() {
             self.cancel_quit();
             self.notify(format!("Closing paused: {error}"));
@@ -1100,6 +1105,9 @@ impl App {
         self.props.keep_running();
         self.external_launches.keep_running();
         self.shell.keep_running();
+        if self.storage.resume_inventory() {
+            self.load_storage();
+        }
         self.restart_on_exit = false;
     }
 
@@ -1122,7 +1130,9 @@ impl App {
         }
         self.index.shutdown();
         self.content.shutdown();
-        if self.index.is_busy() || self.content.is_busy() || self.shell.is_running() {
+        let inventory = self.storage.inventory_running();
+        if self.index.is_busy() || self.content.is_busy() || self.shell.is_running() || inventory {
+            self.ops.confirm_quit |= inventory;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

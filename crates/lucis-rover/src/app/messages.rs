@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 pub(crate) enum Msg {
     Notice(String),
-    Storage(Box<lucis_rover_storage::Snapshot>),
     Ejected(char, Result<(), String>),
     StorageOperation(Result<String, String>),
     /// Disk number, the report, and whether it came from the elevated helper.
@@ -14,7 +13,6 @@ pub(crate) enum Msg {
         Result<lucis_rover_storage::smart::SmartReport, String>,
         bool,
     ),
-    WslDistros(Result<Vec<String>, String>),
     LinuxMounted(
         lucis_rover_storage::Disk,
         lucis_rover_storage::Partition,
@@ -40,7 +38,6 @@ impl App {
             match msg {
                 Msg::Notice(n) => self.notify(n),
                 Msg::PluginDone(d) => self.plugin_done(*d),
-                Msg::Storage(s) => self.storage_loaded(*s),
                 Msg::Ejected(letter, result) => self.ejected(letter, result),
                 Msg::StorageOperation(result) => match result {
                     Ok(message) => {
@@ -52,7 +49,6 @@ impl App {
                 Msg::DriveHealth(disk, result, admin) => {
                     self.drive_health_loaded(disk, result, admin)
                 }
-                Msg::WslDistros(result) => self.wsl_distros_loaded(result),
                 Msg::LinuxMounted(disk, partition, distro, result) => {
                     self.linux_mounted(disk, partition, distro, result)
                 }

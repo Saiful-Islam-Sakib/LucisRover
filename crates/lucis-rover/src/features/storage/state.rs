@@ -7,12 +7,10 @@ use std::time::Instant;
 #[derive(Default)]
 pub(crate) struct Storage {
     pub snap: Option<Snapshot>,
-    pub(super) loading: bool,
-    pub(super) rescan_pending: bool,
+    pub(super) inventory: super::inventory::Inventory,
     pub open: bool,
     /// Drive letters with an eject in progress.
     pub(super) ejecting: Vec<char>,
-    pub(super) wsl_loading: bool,
     pub(super) wsl_distros: Vec<String>,
     pub(super) wsl_error: Option<String>,
     pub(super) selected_distro: Option<String>,

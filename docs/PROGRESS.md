@@ -1679,6 +1679,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   a Windows client. Native inventory/SMART partial diagnostics and delayed device identity
   are separately tracked for Phase 4. Other Phase 3-5/final gates remain incomplete.
 
+- Storage inventory ownership is complete. Independent latest-only snapshot and WSL
+  discovery owners replace the detached serial thread/global replies; each retains one
+  actual-live read and one pending replacement. Rescan/device bursts coalesce without
+  applying obsolete same-device results, and WSL cannot hold the disk snapshot hostage.
+  Accepted inventory remains visible after native/task failure with persistent diagnostics
+  and Rescan; existing failed-distribution clearing/selection policy is preserved.
+  Normal close cancels these reads, waits for actual exit and exposes Keep running while
+  waiting; resuming requeues interrupted discovery without abandoning its old thread.
+  Executing native snapshot calls are only cooperatively cancellable at their boundaries.
+  Five new cases and **33 selected storage/health/WSL/job cases pass** (2721); final close-
+  wait integration passes all 22 selected storage/job cases, formatting, strict app
+  all-target Clippy, build and whitespace (2722). The first held-wake fixture incorrectly
+  assumed exact task thread names; explicit injected worker identity corrects it (2720),
+  not product red evidence. The first native script lacked a seed property and failed
+  before launch (2718); its exact empty config was removed before the baseline (2719).
+  Native before/after explicitly exit zero with both fixture hashes unchanged and
+  **zero raw changed pixels**, no masks (2723). The dashboard retains one disk/three
+  volumes and the same partition layout. No Health, mount/eject, disk-management or UAC
+  action was selected; normal read-only startup discovery still occurs.
+  Evidence: `refactor-storage-tasks/inventory-verification.json`.
+  Pending-read native quit UI is not covered by the settled capture. Native inventory/
+  SMART diagnostic completeness and device identity remain separate Phase 4 items.
+  Drive-health/admin and accepted storage action ownership are next; other Phase 3-5/
+  final workspace/system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

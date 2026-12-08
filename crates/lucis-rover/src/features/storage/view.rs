@@ -3,7 +3,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
     thread,
     time::{Duration, Instant},
 };
@@ -111,48 +110,11 @@ impl App {
     }
 
     pub(crate) fn load_storage(&mut self) {
-        if self.storage.loading {
-            return;
-        }
-        self.storage.loading = true;
-        self.storage.wsl_loading = true;
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let snap = crate::winstorage::snapshot();
-            if tx.send(Msg::Storage(Box::new(snap))).is_ok() {
-                ctx.request_repaint();
-            }
-            if tx
-                .send(Msg::WslDistros(crate::wsl::distributions(
-                    &AtomicBool::new(false),
-                )))
-                .is_ok()
-            {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    pub(crate) fn wsl_distros_loaded(&mut self, result: Result<Vec<String>, String>) {
-        self.storage.wsl_loading = false;
-        match result {
-            Ok(distros) => {
-                if self
-                    .storage
-                    .selected_distro
-                    .as_ref()
-                    .is_none_or(|selected| !distros.contains(selected))
-                {
-                    self.storage.selected_distro = distros.first().cloned();
-                }
-                self.storage.wsl_error = None;
-                self.storage.wsl_distros = distros;
-            }
-            Err(error) => {
-                self.storage.wsl_error = Some(error);
-                self.storage.wsl_distros.clear();
-                self.storage.selected_distro = None;
-            }
+        let notices = self
+            .storage
+            .refresh_inventory(&crate::ui::repaint::wake(&self.ctx));
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 
@@ -283,21 +245,8 @@ impl App {
         });
     }
 
-    pub(crate) fn storage_loaded(&mut self, snap: Snapshot) {
-        self.storage.loading = false;
-        self.storage.snap = Some(snap);
-        if self.storage.rescan_pending {
-            self.storage.rescan_pending = false;
-            self.load_storage();
-        }
-    }
-
     pub(crate) fn rescan_devices(&mut self) {
         self.load_places();
-        if self.storage.loading {
-            self.storage.rescan_pending = true;
-            return;
-        }
         self.load_storage();
     }
 
@@ -478,11 +427,11 @@ impl App {
                     if ui.button("⟳ Rescan").clicked() {
                         actions.push(Action::Rescan);
                     }
-                    if self.storage.loading {
+                    if self.storage.inventory_loading() {
                         ui.spinner();
                     }
                     ui.separator();
-                    if self.storage.wsl_loading {
+                    if self.storage.distributions_loading() {
                         ui.spinner();
                         ui.label("Checking WSL…");
                     } else if !self.storage.wsl_distros.is_empty() {
@@ -531,9 +480,12 @@ impl App {
                         );
                     }
                 });
+                if let Some(error) = self.storage.inventory_error() {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                }
                 if let Some(error) = &self.storage.wsl_error {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                } else if !self.storage.wsl_loading && self.storage.wsl_distros.is_empty() {
+                } else if !self.storage.distributions_loading() && self.storage.wsl_distros.is_empty() {
                     ui.label(
                         RichText::new(
                             "Install a normal WSL 2 Linux distribution to browse Linux partitions. Docker Desktop's internal distribution is not supported.",
@@ -543,7 +495,11 @@ impl App {
                 }
                 ui.separator();
                 let Some(snap) = &self.storage.snap else {
-                    ui.label("Reading disks…");
+                    ui.label(if self.storage.inventory_loading() {
+                        "Reading disks…"
+                    } else {
+                        "No disk inventory is available. Use Rescan to retry."
+                    });
                     return;
                 };
                 egui::ScrollArea::vertical()

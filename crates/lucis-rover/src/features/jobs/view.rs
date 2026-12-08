@@ -288,6 +288,7 @@ impl App {
         let properties = self.props.is_editing();
         let launches = self.external_launches.is_busy();
         let shell = self.shell.is_busy();
+        let inventory = self.storage.inventory_running();
         let persistence = self.ops.persistence_pending();
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -299,6 +300,7 @@ impl App {
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
+            else if inventory && closing { "Stopping storage discovery" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -330,6 +332,9 @@ impl App {
             }
             if shell {
                 ui.label("Waiting for accepted native menus, Properties and shell commands to return. Close a native menu or respond to its dialog to continue. Shell extensions may continue their own asynchronous work after returning.");
+            }
+            if inventory {
+                ui.label("Closing cancels pending storage and WSL discovery reads and waits for their actual exit. An executing native disk query may need time to return.");
             }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");

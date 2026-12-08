@@ -101,6 +101,7 @@ impl eframe::App for App {
         notices.extend(self.poll_properties());
         notices.extend(self.poll_external_launches());
         notices.extend(self.poll_shell());
+        notices.extend(self.storage.poll_inventory());
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }
