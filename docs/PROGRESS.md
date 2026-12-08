@@ -59,6 +59,8 @@ Content maintenance now retains one actual-live writer through replacement, rebu
 and shutdown; its immutable settings and headless status use the shared task runtime.
 The advanced-search drawer also retains one owned read through Stop/close/reopen,
 with actual-exit projection and hidden-view failure reporting instead of global replies.
+Properties fact/size discovery now uses a persistent latest-only read owner and bounded
+progress snapshots; closing its window no longer discards ownership of an executing read.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1504,6 +1506,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   preserves fixture hashes (2659); no Windows Properties launch or permission change
   was exercised. Evidence: `refactor-properties-tasks/task-outcome-verification.json`.
   Properties ownership and other remaining Phase 3-5/final gates are incomplete.
+
+- Properties fact/size discovery is now caller-owned. One persistent latest-only read
+  retains executing native work through Refresh/close/reopen, rejects obsolete same-path
+  output and coalesces pending requests. Native collection is thread-free; a one-snapshot
+  nonblocking progress channel replaces shared mutable state and render-time mutex unwraps.
+  Progress wakes the owner; final projection waits for actual exit. Read/task failures
+  retain partial facts with an explicit incomplete-details notice and no permanent spinner.
+  Five added cases cover actual native file/folder facts, held terminal exit, rapid
+  replacement/reopen, cancelled native collection, late retired failure, bounded progress,
+  active failure and explicit retry. All **14 selected Properties/search/overlay cases**,
+  formatting, strict app all-target Clippy, build and whitespace pass (2663).
+  Native `after.png` exits zero with unchanged fixture hashes, 132 B size, file identity
+  and Windows Properties option (2664). Its only **209 changed pixels** are the live
+  Accessed minute, 09:34 versus 09:41, inclusive bbox `[850,636,872,650]`, max RGB delta
+  195 (2666-2667). Every other pixel matches; no masks/recapture or raw-zero claim.
+  Evidence: `refactor-properties-tasks/read-verification.json`.
+  This completes reads only. Native fact-error suppression/render-time probes,
+  unbounded WSL commands and metadata-edit task/shutdown ownership remain separate
+  tracked items; Properties as a whole and other Phase 3-5/final gates are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

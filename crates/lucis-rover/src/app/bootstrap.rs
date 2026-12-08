@@ -91,7 +91,7 @@ impl App {
             basket_rect: None,
             folder_sizes: Default::default(),
             search_folders: crate::searchfolders::SearchFolders::load(),
-            props: None,
+            props: Default::default(),
             diff_pick: None,
             compare: None,
             star_rect: Rect::NOTHING,

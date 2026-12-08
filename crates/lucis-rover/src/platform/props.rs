@@ -1,15 +1,12 @@
 //! Facts for the Properties window that Explorer hides or spreads over several tabs: real size vs
 //! size on disk, hard-link count, link targets, alternate data streams, attribute flags, owner
-//! and the programs that have a file open. Gathered on a worker thread.
+//! and the programs that have a file open. Collected by caller-owned workers.
 
 use lucis_rover_ops::{osfs, platform::Platform, step::LinkKind};
 use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
 use windows::{
@@ -125,55 +122,47 @@ pub struct Totals {
     pub done: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct State {
     pub item: Option<Item>,
     pub totals: Totals,
 }
 
-/// Gathers everything for `paths` in the background; `state` fills in as results arrive.
-pub struct Gather {
-    pub state: Arc<Mutex<State>>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Drop for Gather {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+/// Publishes nonterminal progress; the returned snapshot is the terminal outcome.
+pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&State)) -> State {
+    let mut state = State::default();
+    if stop.load(Ordering::Relaxed) {
+        return state;
     }
-}
-
-impl Gather {
-    pub fn start(paths: Vec<PathBuf>, repaint: impl Fn() + Send + 'static) -> Self {
-        let state = Arc::new(Mutex::new(State::default()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (st, sp) = (state.clone(), stop.clone());
-        std::thread::spawn(move || {
-            if let [one] = paths.as_slice() {
-                let item = item(one);
-                st.lock().unwrap().item = Some(item);
-                repaint();
+    if let [one] = paths {
+        state.item = Some(item(one));
+        if stop.load(Ordering::Relaxed) {
+            return state;
+        }
+        publish(&state);
+    }
+    let mut last = std::time::Instant::now();
+    let mut totals = Totals::default();
+    for path in paths {
+        if stop.load(Ordering::Relaxed) {
+            state.totals = totals;
+            return state;
+        }
+        walk(path, &mut totals, stop, &mut |totals| {
+            if last.elapsed().as_millis() > 150 {
+                last = std::time::Instant::now();
+                state.totals = totals.clone();
+                publish(&state);
             }
-            let mut last = std::time::Instant::now();
-            let mut t = Totals::default();
-            for p in &paths {
-                walk(p, &mut t, &sp, &mut |t| {
-                    if last.elapsed().as_millis() > 150 {
-                        last = std::time::Instant::now();
-                        st.lock().unwrap().totals = t.clone();
-                        repaint();
-                    }
-                });
-                if sp.load(Ordering::Relaxed) {
-                    return;
-                }
-            }
-            t.done = true;
-            st.lock().unwrap().totals = t;
-            repaint();
         });
-        Self { state, stop }
+        if stop.load(Ordering::Relaxed) {
+            state.totals = totals;
+            return state;
+        }
     }
+    totals.done = true;
+    state.totals = totals;
+    state
 }
 
 /// Everything about one item (not following links).

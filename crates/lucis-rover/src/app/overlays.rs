@@ -42,7 +42,7 @@ overlay_registry! {
     Pack: |app| dialog(app.pack.is_some()) => Some(App::pack_dialog),
     SearchFolder: |app| dialog(app.search_folders.dialog.is_some()) => Some(App::search_folder_dialog),
     GroupRename: |app| dialog(app.group_rename.is_some()) => Some(App::group_rename_dialog),
-    Properties: |app| dialog(app.props.is_some()) => Some(App::props_window),
+    Properties: |app| dialog(app.props.is_open()) => Some(App::props_window),
     Tags: |app| dialog(app.tag_editor.is_some()) => Some(App::tag_editor_window),
     Workspace: |app| dialog(app.ws_dialog.is_some()) => Some(App::ws_dialog_window),
     Preview: |_| None => Some(App::preview_window),

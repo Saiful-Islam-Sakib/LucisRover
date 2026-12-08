@@ -8,13 +8,13 @@ use std::path::PathBuf;
 
 use crate::{
     app::App,
-    props::{self, FLAGS, Gather, HIDDEN, READONLY},
+    props::{self, FLAGS, HIDDEN, READONLY},
     theme::{Theme, glyph},
     ui::formatting::format_time,
     ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 
-pub(crate) use super::state::PropsWindow;
+pub(crate) use super::state::Properties;
 use super::state::*;
 
 enum Act {
@@ -47,22 +47,16 @@ fn size_text(n: u64) -> String {
 impl App {
     /// Opens our Properties window for `paths` (the selection, or the current folder).
     pub(crate) fn open_properties(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            self.notify("Select something first.");
-            return;
+        if let Err(error) = self.props.open(paths, &crate::ui::repaint::wake(&self.ctx)) {
+            self.notify(error);
         }
-        let ctx = self.ctx.clone();
-        self.props = Some(PropsWindow {
-            gather: Gather::start(paths.clone(), move || ctx.request_repaint()),
-            paths,
-            message: None,
-            linux: None,
-        });
     }
 
     pub(crate) fn props_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(w) = &mut self.props else { return };
+        let Some(w) = &mut self.props.window else {
+            return;
+        };
         let mut act = None;
         if !ctx.egui_wants_keyboard_input()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -124,7 +118,7 @@ impl App {
         let Some(act) = act else { return };
         let paths = w.paths.clone();
         match act {
-            Act::Close => self.props = None,
+            Act::Close => self.props.close(),
             Act::Refresh => self.open_properties(paths),
             Act::Windows => {
                 use crate::shellmenu::{Request, Target};
@@ -199,17 +193,14 @@ fn grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>) {
-    let (item, totals) = {
-        let s = w.gather.state.lock().unwrap();
-        (s.item.clone(), s.totals.clone())
-    };
+    let (item, totals) = (w.facts.item.clone(), w.facts.totals.clone());
     if let Some(m) = &w.message {
         ui.colored_label(t.danger, m);
     }
     let single = w.paths.len() == 1;
     let path = &w.paths[0];
     let is_dir = item.as_ref().map_or(path.is_dir(), |i| i.is_dir);
-    let counting = !totals.done;
+    let counting = w.reading;
     let spinner = |ui: &mut egui::Ui| {
         if counting {
             ui.add(egui::Spinner::new().size(12.0));
@@ -308,7 +299,7 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
     });
 
     let Some(i) = item else {
-        if single {
+        if single && w.reading {
             ui.add(egui::Spinner::new());
         }
         return;

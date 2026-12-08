@@ -116,7 +116,7 @@ pub struct App {
     pub(crate) search_folders: crate::searchfolders::SearchFolders,
     /// Where the sidebar basket was drawn, for drops from other apps.
     pub(crate) basket_rect: Option<egui::Rect>,
-    pub(crate) props: Option<crate::props_ui::PropsWindow>,
+    pub(crate) props: crate::props_ui::Properties,
     /// First file picked for "Compare files", waiting for the second.
     pub(crate) diff_pick: Option<PathBuf>,
     pub(crate) star_rect: Rect,

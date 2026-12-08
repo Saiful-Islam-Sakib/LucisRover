@@ -97,8 +97,10 @@ impl eframe::App for App {
         }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
-        if let Some(error) = self.search.poll() {
-            self.notify(error);
+        let mut notices: Vec<_> = self.search.poll().into_iter().collect();
+        notices.extend(self.props.poll());
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
         self.poll_places();
         self.begin_details_frame();
