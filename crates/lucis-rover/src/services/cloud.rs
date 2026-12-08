@@ -26,7 +26,7 @@ use crate::platform::process::CREATE_NO_WINDOW;
 mod config;
 mod metadata;
 
-pub use metadata::{load, save};
+pub use metadata::{Metadata, load};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";

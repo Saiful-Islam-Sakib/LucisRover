@@ -293,6 +293,7 @@ impl App {
         let health = self.drive_health.native_running();
         let storage = self.storage.actions_running();
         let storage_persistence = self.storage.persistence_pending();
+        let cloud_persistence = self.cloud.persistence_pending();
         let network_reads = self.network.reads_running();
         let network_connection = self.network.connections_running();
         let plugin_columns = self.plugins.columns.is_busy();
@@ -300,7 +301,8 @@ impl App {
         let plugin_action = self.plugins.actions_running();
         let component_installation = self.components.installing();
         let component_reads = self.components.reads_running();
-        let persistence = self.ops.persistence_pending() || storage_persistence;
+        let persistence =
+            self.ops.persistence_pending() || storage_persistence || cloud_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
@@ -387,7 +389,7 @@ impl App {
                 ui.label("Accepted eject, disk, image and Linux mount requests must return and save their outcomes before closing. Respond to any administrator prompt. Keep running retains the original request; started storage changes are not forcibly cancelled.");
             }
             if persistence {
-                ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
+                ui.label("Closing waits until application operation data is saved. Fix the storage problem and retry, or keep the app running.");
                 if let Some(error) = &self.ops.journal_error {
                     ui.label(format!("Undo history: {error}"));
                 }
@@ -397,6 +399,12 @@ impl App {
                 if storage_persistence {
                     ui.label("Linux mount state must also be saved before closing.");
                     if let Some(error) = self.storage.persistence_error() {
+                        ui.label(error);
+                    }
+                }
+                if cloud_persistence {
+                    ui.label("Cloud connection metadata must also be saved before closing. Retrying this save does not replay a configuration or mount action.");
+                    if let Some(error) = self.cloud.persistence_error() {
                         ui.label(error);
                     }
                 }

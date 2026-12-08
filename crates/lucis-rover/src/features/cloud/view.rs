@@ -49,13 +49,17 @@ impl App {
         self.cloud.svc.start(self.cloud.conns.clone());
     }
 
-    fn cloud_save(&mut self) {
+    fn cloud_save(&mut self) -> bool {
         if let Err(error) = self.cloud.metadata_ready() {
             self.notify(error);
-            return;
+            return false;
         }
-        if let Err(e) = cloud::save(&self.cloud.conns) {
-            self.notify(format!("Couldn't save cloud connections: {e}"));
+        match self.cloud.save_metadata() {
+            Ok(()) => true,
+            Err(error) => {
+                self.notify(error);
+                false
+            }
         }
     }
 
@@ -110,6 +114,12 @@ impl App {
                 action = Some(CloudAction::Reload);
             }
             return action;
+        }
+        if let Some(error) = &self.cloud.persistence_error {
+            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+            if ui.button("Retry saving cloud connections").clicked() {
+                action = Some(CloudAction::RetrySave);
+            }
         }
         if self.cloud.conns.is_empty() {
             let (resp, _) = crate::navtree::tree_row(
@@ -207,8 +217,13 @@ impl App {
     }
 
     pub(crate) fn cloud_action(&mut self, a: CloudAction) {
-        if !matches!(a, CloudAction::Reload)
-            && let Err(error) = self.cloud.metadata_ready()
+        if !matches!(
+            a,
+            CloudAction::Reload
+                | CloudAction::RetrySave
+                | CloudAction::Open(_)
+                | CloudAction::Disconnect(_)
+        ) && let Err(error) = self.cloud.metadata_ready()
         {
             self.notify(error);
             return;
@@ -217,6 +232,10 @@ impl App {
         match a {
             CloudAction::Reload => match self.cloud.reload() {
                 Ok(()) => self.notify("Cloud connections reloaded. Connect a drive when ready."),
+                Err(error) => self.notify(error),
+            },
+            CloudAction::RetrySave => match self.cloud.retry_persistence() {
+                Ok(()) => self.notify("Cloud connections saved. Connect a drive when ready."),
                 Err(error) => self.notify(error),
             },
             CloudAction::Open(id) => {
@@ -343,7 +362,9 @@ impl App {
             Some(c) => *c = conn.clone(),
             None => self.cloud.conns.push(conn.clone()),
         }
-        self.cloud_save();
+        if !self.cloud_save() {
+            return;
+        }
         if was_on {
             self.cloud.svc.disconnect(&conn.id);
         }

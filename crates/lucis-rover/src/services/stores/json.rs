@@ -3,7 +3,10 @@ use std::{io, path::Path};
 use lucis_rover_ops::osfs;
 use serde::de::DeserializeOwned;
 
-pub(crate) fn read<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Result<Option<T>> {
+mod store;
+pub(crate) use store::JsonStore;
+
+fn read_bytes(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let file = match osfs::open_snapshot(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -29,7 +32,11 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path, limit: u64) -> io::Result<O
     if bytes.len() as u64 > limit {
         return Err(too_large());
     }
-    serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+    Ok(Some(bytes))
+}
+
+fn decode<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
+    serde_json::from_slice(bytes).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!(

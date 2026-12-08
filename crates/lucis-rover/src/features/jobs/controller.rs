@@ -1125,6 +1125,7 @@ impl App {
                 || self.drive_health.administrator_running()
                 || self.storage.actions_running()
                 || self.storage.persistence_pending()
+                || self.cloud.persistence_pending()
                 || self.network.connections_running()
                 || self.plugins.actions_running()
                 || self.components.installing();
@@ -1163,6 +1164,13 @@ impl App {
             self.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because Linux mount state couldn't be saved: {error}"
+            ));
+            return;
+        }
+        if let Err(error) = self.cloud.retry_persistence() {
+            self.ops.confirm_quit = true;
+            self.notify(format!(
+                "Closing paused because cloud connections couldn't be saved: {error}"
             ));
             return;
         }
@@ -1234,7 +1242,9 @@ impl App {
         if self.ops.quitting
             && !self.ops.busy()
             && !finishing
-            && (self.ops.persistence_pending() || self.storage.persistence_pending())
+            && (self.ops.persistence_pending()
+                || self.storage.persistence_pending()
+                || self.cloud.persistence_pending())
         {
             self.ops.confirm_quit = true;
             return;

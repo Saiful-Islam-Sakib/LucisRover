@@ -83,7 +83,10 @@ lifetime observations instead of trusting an empty job counter. The new running-
 is a platform prerequisite, not yet a replacement for cloud mounts or their upload-flush policy.
 Cloud metadata reads now distinguish missing files from malformed, unavailable, oversized,
 future-version or ambiguous input. Persistent sidebar errors block changes/startup mounts until
-explicit read-only Retry; metadata receipts and protected persistence are still separate work.
+explicit read-only Retry; metadata receipts and conflict recovery are still separate work.
+Cloud saves now retain a typed revisioned snapshot, reject changed on-disk input, use unique
+creator-bound staging and keep failures visible through normal close/metadata-only Retry.
+Durable backend-intent receipts and explicit conflicting-snapshot recovery remain unfinished.
 Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2417,6 +2420,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   This adds reusable primitives, not a migrated JSON writer or a power-loss/external-writer
   guarantee. Protected metadata/store adoption, cloud effects and other Phase 3-5/final
   workspace/system gates remain open.
+
+- Loaded cloud metadata-save protection is complete. The reusable typed `JsonStore` keeps
+  checked dirty/saved revisions and the loaded content signature, with bounded JSON
+  encoding/reading. Unique create-only staging is flushed and published by its actual creator;
+  fixed legacy `.tmp` entries and native display aliases are not adopted or overwritten.
+  Cooperating JsonStore writers serialize by current-user/actual-parent identity, not
+  pathname text, without UI-thread lock waits. Changed/corrupt/deleted input is retained.
+  Native readback must confirm published bytes; an uncertain successful publication can be
+  acknowledged on Retry without replacing its file object again.
+  Cloud state retains the original loaded store instead of rediscovering a fresh baseline.
+  Save errors keep live rows, remain visible with metadata-only Retry, block further
+  configuration/connect work and gate normal close/restart. Failed saves no longer proceed
+  into the automatic disconnect/reconnect path. Existing mounted-drive Open/Disconnect
+  remain available. No backend action is replayed by persistence retry.
+  Six new cases and all **52 selected app cases** pass, with formatting, strict app
+  all-target Clippy, app build and whitespace (`cloud-metadata-persistence-verified`).
+  Cases assert actual old/new/native bytes, lock contention/delete sharing, retained edits,
+  bounded writes and actual-file identity across unconfirmed readback/retry.
+  Final isolated native blocked-command and repaired-file Retry replays both explicitly
+  exit zero, preserve fixture hashes/input bytes and create no backend configuration;
+  persistent error/Retry and recovered Add/manual-connect notice are visually verified.
+  The new save-error/quit behavior is covered headlessly, not by a native pending-save UI.
+  Initial test-only cloned-slice Clippy findings were corrected; they are not behavioral reds.
+  Evidence: `refactor-cloud-tasks/metadata-persistence-verification.json`.
+  The writer requires the existing creator adapter's ordinary final-parent/native identity
+  support. Cooperative locking/optimistic checks are not arbitrary external-writer or
+  directory-replacement CAS, nor a power-loss durability guarantee. Cloud JSON remains v1.
+  Conflicts conservatively keep close blocked until safe persistence; explicit recovery/export
+  and durable accepted-backend intent/receipts are separately tracked and not complete.
+  Other stores still use their legacy persistence. Cloud effects/flush/task ownership and
+  the remaining Phase 3-5/final workspace/system gates also remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -1,0 +1,242 @@
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use lucis_rover_platform::{
+    fs::{CreatedEntry, FileReference, os_path},
+    sync::NamedMutex,
+};
+use serde::{Serialize, de::DeserializeOwned};
+
+use super::{decode, read_bytes};
+
+pub(crate) struct JsonStore<T> {
+    path: PathBuf,
+    limit: u64,
+    value: T,
+    base: Option<blake3::Hash>,
+    unconfirmed: Option<blake3::Hash>,
+    revision: u64,
+    saved_revision: u64,
+}
+
+impl<T: DeserializeOwned + Serialize> JsonStore<T> {
+    pub(crate) fn open(path: &Path, limit: u64, missing: T) -> io::Result<Self> {
+        let path = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            std::env::current_dir()?.join(path)
+        };
+        if !path.is_absolute() || path.file_name().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The configuration requires an unambiguous absolute filename.",
+            ));
+        }
+        let bytes = read_bytes(&path, limit)?;
+        let value = bytes.as_deref().map(decode).transpose()?.unwrap_or(missing);
+        Ok(Self {
+            path,
+            limit,
+            value,
+            base: bytes.as_deref().map(blake3::hash),
+            unconfirmed: None,
+            revision: 0,
+            saved_revision: 0,
+        })
+    }
+
+    pub(crate) fn value(&self) -> &T {
+        &self.value
+    }
+
+    pub(crate) fn edit(&mut self) -> io::Result<&mut T> {
+        self.revision = self.revision.checked_add(1).ok_or_else(|| {
+            io::Error::other(
+                "The configuration revision limit was reached; changes were not applied.",
+            )
+        })?;
+        Ok(&mut self.value)
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.saved_revision != self.revision
+    }
+
+    /// Serializes cooperating writers and rejects changed snapshots; this is not native CAS.
+    pub(crate) fn save(&mut self) -> io::Result<()> {
+        self.save_using(|_| {})
+    }
+
+    fn save_using(&mut self, after_publish: impl FnOnce(&Path)) -> io::Result<()> {
+        if !self.is_dirty() {
+            return Ok(());
+        }
+        let mut writer = LimitedWriter {
+            bytes: Vec::new(),
+            limit: self.limit,
+        };
+        serde_json::to_writer_pretty(&mut writer, &self.value).map_err(|error| {
+            io::Error::other(format!(
+                "Couldn't encode the configuration within its {}-byte limit ({:?}); the existing file was kept.",
+                self.limit,
+                error.classify()
+            ))
+        })?;
+        let bytes = writer.bytes;
+        let wanted = blake3::hash(&bytes);
+        let parent = self.path.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The configuration has no parent folder.",
+            )
+        })?;
+        fs::create_dir_all(os_path(parent))?;
+        let _lock = writer_lock(parent)?;
+        let current = read_bytes(&self.path, self.limit)?
+            .as_deref()
+            .map(blake3::hash);
+        if current == self.unconfirmed && self.unconfirmed.is_some() {
+            self.base = current;
+            self.unconfirmed = None;
+            if current == Some(wanted) {
+                self.saved_revision = self.revision;
+                return Ok(());
+            }
+        }
+        if current != self.base {
+            return Err(io::Error::other(
+                "The configuration changed outside this loaded snapshot. The newer file was kept; reload or recover it before saving.",
+            ));
+        }
+        let (mut created, staging) = stage(&self.path)?;
+        if let Err(error) = created
+            .file_mut()
+            .write_all(&bytes)
+            .and_then(|()| created.file_mut().sync_all())
+        {
+            return Err(cleanup_error(error, created.discard()));
+        }
+        let reference = match FileReference::from_file(created.file_mut()) {
+            Ok(reference) => reference,
+            Err(error) => return Err(cleanup_error(error, created.discard())),
+        };
+        self.unconfirmed = Some(wanted);
+        let published = created.publish(&self.path, self.base.is_some());
+        drop(created);
+        if let Err(error) = published {
+            // Only remove the still-matching staging entry, never the published name.
+            let cleanup = reference.remove_at(&staging);
+            return Err(cleanup_error(error, cleanup));
+        }
+        after_publish(&self.path);
+        let confirmed = read_bytes(&self.path, self.limit)
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "The configuration may have been published, but readback failed: {error}. In-memory changes were kept; retry saving without replaying the original action."
+                    ),
+                )
+            })?
+            .as_deref()
+            .map(blake3::hash);
+        if confirmed != Some(wanted) {
+            return Err(io::Error::other(
+                "The configuration publication could not be confirmed. In-memory changes were kept; retry saving without replaying the original action.",
+            ));
+        }
+        self.base = confirmed;
+        self.unconfirmed = None;
+        self.saved_revision = self.revision;
+        Ok(())
+    }
+}
+
+fn writer_lock(parent: &Path) -> io::Result<NamedMutex> {
+    let parent = FileReference::open(parent)?.identity();
+    let sid = blake3::hash(lucis_rover_platform::identity::current_user_sid()?.as_bytes());
+    let id: String = parent
+        .file
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    NamedMutex::acquire(
+        &format!(r"Global\LucisRoverJson-{sid}-{:016x}-{id}", parent.volume),
+        Duration::ZERO,
+    )
+}
+
+fn stage(path: &Path) -> io::Result<(CreatedEntry, PathBuf)> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The configuration has no parent folder.",
+        )
+    })?;
+    let name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The configuration has no filename.",
+        )
+    })?;
+    for _ in 0..16 {
+        let random = lucis_rover_platform::random::bytes::<16>()?;
+        let mut temporary = name.to_os_string();
+        temporary.push(".tmp-");
+        for byte in random {
+            temporary.push(format!("{byte:02x}"));
+        }
+        let path = parent.join(temporary);
+        match CreatedEntry::create_file(&path) {
+            Ok(created) => return Ok((created, path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "Couldn't reserve a unique configuration staging file; existing files were kept.",
+    ))
+}
+
+fn cleanup_error(error: io::Error, cleanup: io::Result<()>) -> io::Error {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => io::Error::new(
+            error.kind(),
+            format!(
+                "{error} The owned staging entry could not be cleaned: {cleanup}. Its output may remain; it was not removed by an unguarded path."
+            ),
+        ),
+    }
+}
+
+struct LimitedWriter {
+    bytes: Vec<u8>,
+    limit: u64,
+}
+
+impl Write for LimitedWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let length = self.bytes.len() as u64;
+        if bytes.len() as u64 > self.limit.saturating_sub(length) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The encoded configuration exceeds its write limit.",
+            ));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

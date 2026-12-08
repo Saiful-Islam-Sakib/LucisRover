@@ -12,6 +12,8 @@ pub(crate) struct CloudState {
     pub svc: Cloud,
     pub conns: Vec<Conn>,
     pub(super) load_error: Option<String>,
+    metadata: Option<cloud::Metadata>,
+    pub(super) persistence_error: Option<String>,
     pub dialog: Option<CloudDialog>,
     /// Id of the connection waiting for "Remove?" confirmation.
     pub remove: Option<String>,
@@ -28,16 +30,18 @@ impl CloudState {
         Self::from_loaded(wake, cloud::load())
     }
 
-    fn from_loaded(wake: &Wake, loaded: Result<Vec<Conn>, String>) -> Self {
+    fn from_loaded(wake: &Wake, loaded: Result<cloud::Metadata, String>) -> Self {
         let c = wake.clone();
-        let (conns, load_error) = match loaded {
-            Ok(conns) => (conns, None),
-            Err(error) => (Vec::new(), Some(error)),
+        let (conns, metadata, load_error) = match loaded {
+            Ok(metadata) => (metadata.connections().to_vec(), Some(metadata), None),
+            Err(error) => (Vec::new(), None, Some(error)),
         };
         Self {
             svc: Cloud::new(Arc::new(move || c.request())),
             conns,
             load_error,
+            metadata,
+            persistence_error: None,
             dialog: None,
             remove: None,
             install: None,
@@ -60,7 +64,45 @@ impl CloudState {
             Some(error) => Err(format!(
                 "{error}\nRestore cloud.json and choose Retry before changing or connecting cloud drives."
             )),
-            None => Ok(()),
+            None => match &self.persistence_error {
+                Some(error) => Err(format!(
+                    "{error}\nRetry saving cloud connections before changing or connecting more drives."
+                )),
+                None => Ok(()),
+            },
+        }
+    }
+
+    pub(super) fn save_metadata(&mut self) -> Result<(), String> {
+        let result = match &mut self.metadata {
+            Some(metadata) => metadata
+                .save(&self.conns)
+                .map_err(|error| format!("Couldn't save cloud connections: {error}")),
+            None => {
+                Err("Cloud metadata is unavailable; saved connections were not replaced.".into())
+            }
+        };
+        self.persistence_error = result.as_ref().err().cloned();
+        result
+    }
+
+    pub(crate) fn persistence_pending(&self) -> bool {
+        self.persistence_error.is_some()
+            || self
+                .metadata
+                .as_ref()
+                .is_some_and(cloud::Metadata::is_dirty)
+    }
+
+    pub(crate) fn persistence_error(&self) -> Option<&str> {
+        self.persistence_error.as_deref()
+    }
+
+    pub(crate) fn retry_persistence(&mut self) -> Result<(), String> {
+        if self.persistence_pending() {
+            self.save_metadata()
+        } else {
+            Ok(())
         }
     }
 
@@ -70,15 +112,17 @@ impl CloudState {
 
     fn reload_using(
         &mut self,
-        load: impl FnOnce() -> Result<Vec<Conn>, String>,
+        load: impl FnOnce() -> Result<cloud::Metadata, String>,
     ) -> Result<(), String> {
         if self.load_error.is_none() {
             return Err("Cloud connections are already loaded; no live state was replaced.".into());
         }
         match load() {
-            Ok(conns) => {
-                self.conns = conns;
+            Ok(metadata) => {
+                self.conns = metadata.connections().to_vec();
+                self.metadata = Some(metadata);
                 self.load_error = None;
+                self.persistence_error = None;
                 self.seen.clear();
                 self.open_when_ready = None;
                 Ok(())
@@ -113,6 +157,7 @@ pub(crate) struct CloudDialog {
 
 pub(crate) enum CloudAction {
     Reload,
+    RetrySave,
     Open(String),
     Connect(String),
     Disconnect(String),
@@ -135,6 +180,33 @@ pub(super) fn unique_name(base: &str, taken: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, path::PathBuf};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "lucis-cloud-state-{:032x}",
+                windows::core::GUID::new().unwrap().to_u128()
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join(cloud::FILE)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            for entry in fs::read_dir(&self.0).unwrap() {
+                lucis_rover_ops::osfs::remove_file(&entry.unwrap().path()).unwrap();
+            }
+            fs::remove_dir(&self.0).unwrap();
+        }
+    }
 
     #[test]
     fn failed_metadata_stays_blocked_until_explicit_successful_retry_without_losing_live_edits() {
@@ -163,7 +235,10 @@ mod tests {
             automount: false,
             read_only: false,
         };
-        state.reload_using(|| Ok(vec![connection.clone()])).unwrap();
+        let fixture = Fixture::new();
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(std::slice::from_ref(&connection)).unwrap();
+        state.reload_using(|| Ok(metadata)).unwrap();
         assert!(state.metadata_ready().is_ok());
         assert_eq!(state.conns, [connection]);
         state.conns[0].name = "Unsaved live edit".into();
@@ -173,6 +248,47 @@ mod tests {
                 .is_err()
         );
         assert_eq!(state.conns[0].name, "Unsaved live edit");
+    }
+
+    #[test]
+    fn failed_metadata_saves_stay_visible_and_block_close_until_metadata_only_retry_succeeds() {
+        let fixture = Fixture::new();
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(&[]).unwrap();
+        let before = fs::read(fixture.path()).unwrap();
+        let mut state = CloudState::from_loaded(&Wake::new(|_| {}), Ok(metadata));
+        let connection = Conn {
+            id: "mp010203".into(),
+            name: "Retained unsaved connection".into(),
+            kind: Kind::Sftp,
+            values: BTreeMap::new(),
+            root: String::new(),
+            letter: None,
+            automount: true,
+            read_only: false,
+        };
+        state.conns.push(connection.clone());
+        {
+            let _reader = lucis_rover_ops::osfs::open_snapshot(&fixture.path()).unwrap();
+            assert!(state.save_metadata().is_err());
+            assert!(state.persistence_pending());
+            assert!(state.persistence_error().is_some());
+            assert!(state.metadata_ready().is_err());
+            assert!(state.retry_persistence().is_err());
+            assert_eq!(state.conns.as_slice(), std::slice::from_ref(&connection));
+            assert_eq!(fs::read(fixture.path()).unwrap(), before);
+        }
+        state.retry_persistence().unwrap();
+        assert!(!state.persistence_pending());
+        assert!(state.persistence_error().is_none());
+        assert!(state.metadata_ready().is_ok());
+        assert_eq!(
+            cloud::Metadata::open(&fixture.path())
+                .unwrap()
+                .connections(),
+            [connection]
+        );
+        assert_eq!(state.svc.status("mp010203"), Status::Off);
     }
 
     #[test]
