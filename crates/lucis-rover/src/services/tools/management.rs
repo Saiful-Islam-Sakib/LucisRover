@@ -10,6 +10,7 @@ use super::{Comp, Info, State, detect_all, install, long_paths_enabled, updates}
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Install(Comp),
+    InstallMissing(&'static [Comp]),
     UpdateAll,
     LongPaths,
 }
@@ -25,7 +26,8 @@ impl Request {
     pub(super) fn new(kind: Kind, state: &State) -> Self {
         Self {
             kind,
-            info: state.detected.then(|| state.info.clone()),
+            info: (state.detected && !matches!(kind, Kind::InstallMissing(_)))
+                .then(|| state.info.clone()),
             available: state.available.clone(),
             checked: state.checked_updates && state.detected,
         }
@@ -40,6 +42,7 @@ impl Request {
                     .and_then(|info| info.get(&comp))
                     .is_some_and(Info::installed),
             ),
+            Kind::InstallMissing(_) => "Checking required components before installation...".into(),
             Kind::UpdateAll => "Updating components…".into(),
             Kind::LongPaths => "Allowing long paths… Windows will ask for permission.".into(),
         }
@@ -48,6 +51,7 @@ impl Request {
     fn expected(&self) -> Option<Vec<Comp>> {
         match self.kind {
             Kind::Install(comp) => Some(vec![comp]),
+            Kind::InstallMissing(_) => None,
             Kind::LongPaths => Some(Vec::new()),
             Kind::UpdateAll if self.checked => Some(
                 Comp::ALL
@@ -90,6 +94,29 @@ impl Request {
         };
         let targets = match self.kind {
             Kind::Install(comp) => vec![comp],
+            Kind::InstallMissing(comps) => {
+                let mut missing = Vec::new();
+                for &comp in comps {
+                    let selected = info.get(&comp).ok_or_else(|| {
+                        format!(
+                            "{} presence was not checked. No installer was started.",
+                            comp.label()
+                        )
+                    })?;
+                    if !selected.installed() {
+                        if let Some(error) = &selected.error {
+                            return Err(format!(
+                                "{} presence is unconfirmed: {error}. No installer was started.",
+                                comp.label()
+                            ));
+                        }
+                        if !missing.contains(&comp) {
+                            missing.push(comp);
+                        }
+                    }
+                }
+                missing
+            }
             Kind::UpdateAll => {
                 let available = if self.checked {
                     self.available
@@ -264,6 +291,9 @@ impl Pending {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Kind::InstallMissing(_) if self.errors.is_empty() => {
+                "Required components were already present. No installer was started.".into()
+            }
             _ if self.errors.is_empty() => {
                 "No component updates were reported for installed components.".to_owned()
             }

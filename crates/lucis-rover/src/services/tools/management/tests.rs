@@ -312,3 +312,128 @@ fn missing_installer_acknowledgments_cannot_be_empty_or_reported_success() {
         assert_eq!(state.available[&Comp::Git], "2.0");
     }
 }
+
+#[test]
+fn missing_requirements_use_fresh_presence_without_upgrading_already_installed_tools() {
+    let mut state = installed(&Comp::CLOUD);
+    let mut management = Management::default();
+    management.enqueue(Request::new(Kind::InstallMissing(&Comp::CLOUD), &state));
+    let mut info = installed(&[Comp::Rclone, Comp::Git]).info;
+    info.insert(Comp::WinFsp, Info::default());
+    let backend = Fake {
+        info,
+        ..Default::default()
+    };
+    let calls = backend.calls.clone();
+    let detections = backend.detections.clone();
+    let wake = Wake::new(|_| {});
+    start(&mut management, &mut state, &wake, backend);
+    let update = finish(&mut management, &mut state, &wake);
+    assert!(!update.failed);
+    assert_eq!(detections.load(Ordering::Acquire), 1);
+    assert_eq!(*calls.lock().unwrap(), [(Comp::WinFsp, Info::default())]);
+    assert!(update.notice.contains("Installers finished: WinFsp"));
+    assert!(!update.notice.contains("Installers finished: rclone"));
+}
+
+#[test]
+fn present_requirements_return_an_explicit_no_installer_outcome() {
+    let mut state = State::default();
+    let mut management = Management::default();
+    management.enqueue(Request::new(Kind::InstallMissing(&Comp::CLOUD), &state));
+    let backend = Fake {
+        info: installed(&Comp::CLOUD).info,
+        ..Default::default()
+    };
+    let calls = backend.calls.clone();
+    let wake = Wake::new(|_| {});
+    start(&mut management, &mut state, &wake, backend);
+    let update = finish(&mut management, &mut state, &wake);
+    assert!(!update.failed);
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(update.notice.contains("already present"));
+    assert!(update.notice.contains("No installer was started"));
+}
+
+#[test]
+fn missing_or_failed_requirement_inspection_stops_the_whole_batch_before_installation() {
+    for failed in [false, true] {
+        let mut state = State::default();
+        let mut management = Management::default();
+        management.enqueue(Request::new(Kind::InstallMissing(&Comp::CLOUD), &state));
+        let mut info = HashMap::from([(Comp::Rclone, Info::default())]);
+        if failed {
+            info.insert(
+                Comp::WinFsp,
+                Info {
+                    error: Some("injected component presence error".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let backend = Fake {
+            info,
+            ..Default::default()
+        };
+        let calls = backend.calls.clone();
+        let wake = Wake::new(|_| {});
+        start(&mut management, &mut state, &wake, backend);
+        let update = finish(&mut management, &mut state, &wake);
+        assert!(update.failed);
+        assert!(calls.lock().unwrap().is_empty());
+        assert!(update.notice.contains("No installer was started"));
+        assert!(!update.notice.contains("Installers finished"));
+        if failed {
+            assert!(update.notice.contains("injected component presence error"));
+        } else {
+            assert!(update.notice.contains("was not checked"));
+        }
+    }
+}
+
+#[test]
+fn missing_requirement_batches_retain_confirmed_prefixes_through_later_failures() {
+    for panic in [false, true] {
+        let mut state = State::default();
+        let mut management = Management::default();
+        management.enqueue(Request::new(Kind::InstallMissing(&Comp::CLOUD), &state));
+        let backend = Fake {
+            info: Comp::CLOUD
+                .into_iter()
+                .map(|comp| (comp, Info::default()))
+                .collect(),
+            fail: (!panic).then_some(Comp::WinFsp),
+            panic: panic.then_some(Comp::WinFsp),
+            ..Default::default()
+        };
+        let calls = backend.calls.clone();
+        let wake = Wake::new(|_| {});
+        start(&mut management, &mut state, &wake, backend);
+        let update = finish(&mut management, &mut state, &wake);
+        assert!(update.failed);
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(comp, _)| *comp)
+                .collect::<Vec<_>>(),
+            Comp::CLOUD
+        );
+        assert!(update.notice.contains("Installers finished: rclone"));
+        assert!(update.notice.contains("rclone fixture diagnostics"));
+        assert!(update.notice.contains(if panic {
+            "installer panic"
+        } else {
+            "installer failure"
+        }));
+        assert_eq!(update.notice.contains("unconfirmed"), panic);
+        assert!(
+            management
+                .poll_using(&mut state, false, &wake, |_, _, _| panic!(
+                    "A partial installer was replayed"
+                ))
+                .is_none()
+        );
+    }
+}

@@ -252,7 +252,11 @@ fn failed_intent_publication_does_not_spawn_and_spawn_failure_settles_only_an_un
         .unwrap_err();
     assert!(error.contains("spawn failure"));
     assert!(!state.configuration_running());
-    assert!(!state.persistence_pending());
+    assert!(
+        !state.persistence_pending(),
+        "{:?}",
+        state.persistence_error
+    );
     assert!(state.pending_change().is_none());
     assert!(
         Metadata::open(&fixture.path())

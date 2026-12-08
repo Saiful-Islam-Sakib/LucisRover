@@ -312,3 +312,53 @@ fn spawn_failure_is_known_unstarted_and_auto_refresh_does_not_erase_its_error_or
             .contains("automatic rediscovery failure")
     );
 }
+
+#[test]
+fn prerequisite_batch_uses_shared_close_ownership_and_reports_completion_only_after_actual_exit() {
+    let (wake, ready, release) = held_wake(true);
+    let mut owner = Components::new(&wake);
+    owner.action(Action::InstallMissing(&Comp::CLOUD)).unwrap();
+    assert!(owner.installing());
+    assert!(owner.action(Action::Install(Comp::Git)).is_err());
+    owner.poll_using(|request, receipts, wake| {
+        assert!(
+            matches!(request.kind, management::Kind::InstallMissing(comps) if comps == Comp::CLOUD)
+        );
+        tasks::spawn("component-test", wake, CancelToken::default(), move || {
+            receipts
+                .send(Receipt::Planned(Comp::CLOUD.to_vec()))
+                .unwrap();
+            for comp in Comp::CLOUD {
+                receipts.send(Receipt::Starting(comp, false)).unwrap();
+                receipts
+                    .send(Receipt::Installed(comp, Ok(InstallOutcome::default())))
+                    .unwrap();
+            }
+            Ok(Comp::CLOUD.to_vec())
+        })
+    });
+    ready.recv_timeout(TIMEOUT).unwrap();
+    owner.begin_shutdown();
+    owner.keep_running();
+    let pending = poll_reads(&mut owner);
+    assert!(owner.installing());
+    assert!(!pending.installation_completed);
+    owner.begin_shutdown();
+    release.send(()).unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    let completed = loop {
+        let update = poll_reads(&mut owner);
+        if update.installation_completed {
+            break update;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(1));
+    };
+    assert!(!owner.installing());
+    assert!(completed.failed_installation);
+    assert!(completed.notices[0].contains("Installers finished: rclone, WinFsp"));
+    assert!(completed.notices[0].contains("late component worker wake failure"));
+    assert!(!completed.notices[0].contains("unconfirmed"));
+    assert!(owner.state.installation_result.as_ref().unwrap().is_err());
+    assert!(!poll_reads(&mut owner).installation_completed);
+}

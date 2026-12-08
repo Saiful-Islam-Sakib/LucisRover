@@ -3,7 +3,7 @@
 use super::configuration::Configuration;
 use crate::services::wake::Wake;
 
-use crate::cloud::{self, Cloud, Conn, Kind, Status, Task};
+use crate::cloud::{self, Cloud, Conn, Kind, Status};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -20,8 +20,6 @@ pub(crate) struct CloudState {
     pub(super) recovery_dialog: Option<RecoveryDialog>,
     /// Id of the connection waiting for "Remove?" confirmation.
     pub remove: Option<String>,
-    pub install: Option<Arc<Task>>,
-    pub install_error: Option<String>,
     /// Open this connection's drive in a side once it's connected.
     pub(super) open_when_ready: Option<(usize, String)>,
     /// Last seen statuses, to notice drives coming and going.
@@ -49,8 +47,6 @@ impl CloudState {
             dialog: None,
             recovery_dialog: None,
             remove: None,
-            install: None,
-            install_error: None,
             open_when_ready: None,
             seen: HashMap::new(),
         }

@@ -37,9 +37,6 @@ pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
 const CRED_TARGET: &str = "LucisRover/cloud-config-key";
-/// winget package ids.
-pub const RCLONE_PKG: &str = "Rclone.Rclone";
-pub const WINFSP_PKG: &str = "WinFsp.WinFsp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Kind {
@@ -593,18 +590,6 @@ impl Tools {
     pub fn ready(&self) -> bool {
         self.rclone.is_some() && self.winfsp
     }
-
-    /// winget ids of what's missing.
-    pub fn missing(&self) -> Vec<&'static str> {
-        let mut v = Vec::new();
-        if self.rclone.is_none() {
-            v.push(RCLONE_PKG);
-        }
-        if !self.winfsp {
-            v.push(WINFSP_PKG);
-        }
-        v
-    }
 }
 
 /// rclone with our encrypted config.
@@ -710,24 +695,6 @@ pub enum Status {
     Connecting,
     On(char),
     Error(String),
-}
-
-/// A background step the UI waits on (saving, installing).
-#[derive(Default)]
-pub struct Task {
-    pub progress: Mutex<String>,
-    pub done: Mutex<Option<Result<(), String>>>,
-    pub cancel: AtomicBool,
-}
-
-impl Task {
-    fn set(&self, s: &str) {
-        *self.progress.lock().unwrap() = s.to_owned();
-    }
-
-    pub fn result(&self) -> Option<Result<(), String>> {
-        self.done.lock().unwrap().clone()
-    }
 }
 
 struct Mount {
@@ -872,7 +839,10 @@ impl Cloud {
     }
 
     pub fn pause_configuration(&self) -> Result<(), String> {
-        self.inner.lock().unwrap().pause_configuration()
+        self.inner
+            .lock()
+            .map_err(|_| "Cloud drive ownership is unavailable after an earlier task failure.")?
+            .pause_configuration()
     }
 
     pub fn resume_connections(&self) {
@@ -1141,50 +1111,6 @@ impl Cloud {
                 eprintln!("Cloud shutdown: {error}");
             }
         }
-    }
-
-    /// Installs the missing tools with winget (WinFsp asks for administrator rights).
-    pub fn install(&self, pkgs: Vec<&'static str>) -> Arc<Task> {
-        let task = Arc::new(Task::default());
-        let t = task.clone();
-        let me = self.clone();
-        thread::spawn(move || {
-            let mut r = Ok(());
-            for p in pkgs {
-                t.set(&format!(
-                    "Installing {}…{}",
-                    if p == RCLONE_PKG { "rclone" } else { "WinFsp" },
-                    if p == WINFSP_PKG {
-                        " Windows will ask for permission."
-                    } else {
-                        ""
-                    }
-                ));
-                let mut c = Command::new("winget");
-                c.args(["install", "-e", "--id", p, "--silent"])
-                    .args(["--accept-package-agreements", "--accept-source-agreements"])
-                    .arg("--disable-interactivity");
-                if let Err(e) = run(c, Duration::from_secs(900), Some(&t.cancel)) {
-                    r = Err(if e.starts_with("Couldn't start") {
-                        "winget isn't available. Install rclone and WinFsp from rclone.org and winfsp.dev.".into()
-                    } else {
-                        e
-                    });
-                    break;
-                }
-            }
-            let tools = Tools::detect();
-            if r.is_ok() && !tools.ready() {
-                r = Err(
-                    "The install finished, but the tools weren't found. Try restarting the app."
-                        .into(),
-                );
-            }
-            me.inner.lock().unwrap().tools = tools;
-            *t.done.lock().unwrap() = Some(r);
-            (me.repaint)();
-        });
-        task
     }
 }
 

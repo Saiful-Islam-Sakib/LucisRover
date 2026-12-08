@@ -28,6 +28,8 @@ pub enum Comp {
 }
 
 impl Comp {
+    pub const CLOUD: [Comp; 2] = [Comp::Rclone, Comp::WinFsp];
+
     pub const ALL: [Comp; 5] = [
         Comp::Rclone,
         Comp::WinFsp,

@@ -90,7 +90,8 @@ Durable backend-intent receipts now survive failure/restart, with explicit known
 verification and offline application. Conflicting snapshots have archive-first explicit recovery,
 including corrupt-input retention and backend-untouched unknown-shortcut unlink. Request identities
 distinguish different accepted intents; unknown credentials/accounts are never inferred.
-Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
+Cloud prerequisites now reuse the accepted component installer instead of a detached duplicate.
+Cloud mount/service ownership and upload flushing, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2629,6 +2630,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   list WSL. Native/cooperating guards do not promise arbitrary namespace CAS or power-loss
   durability. Other stores, remaining cloud workers/processes/flush/shared installers and
   Phase 3-5/final full workspace/system gates are still unfinished.
+
+- Cloud prerequisite installation now uses the shared accepted component owner. A fresh
+  missing-only batch validates every requested presence before starting, skips installed
+  tools without upgrading them and retains confirmed component prefixes through failures.
+  The duplicate cloud installer/thread/result mutexes are removed. Cloud shows shared
+  progress and persistent outcomes; Connect/save cannot overlap installation. Cloud-tool
+  installation pauses old startup/preparation and rejects active drives rather than
+  stopping them; completion refreshes discovery and conditionally resumes admission.
+  Five new cases and all **125 selected cloud/component/job tests pass**, with formatting,
+  strict app all-target Clippy, build and whitespace (`cloud-shared-installer-final-gate`).
+  Four initially nested test functions were corrected before this gate; the earlier 121
+  did not run them. One existing unstarted-cloud-intent test initially failed its final
+  persistence assertion without an error message. The assertion now includes the retained
+  error; the focused diagnostic, complete gate and eight additional focused runs pass.
+  Its initial cause is not established, so final regression must retain this diagnostic.
+  The isolated native Add dialog exits zero (PID 16060), matches all 2,052,000 pixels at
+  zero tolerances/no masks and preserves metadata, both fixture hashes and absent backend
+  configuration. Install was not clicked: installer effects/partial receipts/close ownership
+  are injected, not a host installation or native pending-installer quit claim.
+  Evidence: session `refactor-cloud-tasks/shared-installer-verification.json`.
+  No host installer/update/registry write/UAC/account/mount mutation; ordinary startup can
+  request read-only WSL discovery. Remaining cloud workers/processes/VFS flush, other stores
+  and Phase 3-5/final full workspace/system gates are still unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

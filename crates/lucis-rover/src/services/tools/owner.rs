@@ -9,6 +9,7 @@ pub enum Action {
     Detect,
     CheckUpdates,
     Install(Comp),
+    InstallMissing(&'static [Comp]),
     UpdateAll,
     EnableLongPaths,
 }
@@ -17,7 +18,7 @@ impl Action {
     pub fn mutates(self) -> bool {
         matches!(
             self,
-            Self::Install(_) | Self::UpdateAll | Self::EnableLongPaths
+            Self::Install(_) | Self::InstallMissing(_) | Self::UpdateAll | Self::EnableLongPaths
         )
     }
 }
@@ -36,6 +37,7 @@ pub struct Components {
 pub struct Update {
     pub notices: Vec<String>,
     pub failed_installation: bool,
+    pub installation_completed: bool,
     pub long_paths_changed: bool,
 }
 
@@ -78,6 +80,7 @@ impl Components {
             Action::Detect => return self.read(queries::Kind::Detect),
             Action::CheckUpdates => return self.read(queries::Kind::Updates),
             Action::Install(comp) => management::Kind::Install(comp),
+            Action::InstallMissing(comps) => management::Kind::InstallMissing(comps),
             Action::UpdateAll => management::Kind::UpdateAll,
             Action::EnableLongPaths => management::Kind::LongPaths,
         };
@@ -211,6 +214,7 @@ impl Components {
             self.management
                 .poll_using(&mut self.state, self.query.is_busy(), &self.wake, spawn)
         {
+            update.installation_completed = true;
             update.failed_installation = completed.failed;
             update.notices.push(completed.notice);
             self.resume = Some(queries::Kind::Detect);

@@ -64,7 +64,7 @@ impl CloudState {
         self.resume_cloud_connections_if_ready();
     }
 
-    pub(super) fn resume_cloud_connections_if_ready(&self) {
+    pub(crate) fn resume_cloud_connections_if_ready(&self) {
         if self.metadata_ready().is_ok() {
             self.svc.resume_connections();
         }

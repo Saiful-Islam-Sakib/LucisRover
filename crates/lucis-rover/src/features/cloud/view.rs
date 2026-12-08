@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::{
     app::App,
-    cloud::{self, Change, Conn, FieldKind, Kind, Status, Task},
+    cloud::{self, Change, Conn, FieldKind, Kind, Status},
     fonts,
     theme::{self, Theme, glyph},
     ui::widgets::{field, ghost_button, primary_button, secret_field, switch},
@@ -373,7 +373,7 @@ impl App {
             }
             CloudAction::Recheck | CloudAction::ResolveKnown => {
                 let apply = matches!(a, CloudAction::ResolveKnown);
-                if self.components.installing() || self.cloud.install.is_some() {
+                if self.components.installing() {
                     self.notify("Wait for component installation before checking cloud configuration.");
                 } else if let Err(error) = self.cloud.reconcile_known(
                     apply, &crate::ui::repaint::wake(&self.ctx)
@@ -395,6 +395,10 @@ impl App {
                 }
             }
             CloudAction::Connect(id) => {
+                if self.components.installing() {
+                    self.notify("Wait for component installation before connecting cloud drives.");
+                    return;
+                }
                 let Some(c) = self.cloud.get(&id).cloned() else {
                     return;
                 };
@@ -541,14 +545,11 @@ impl App {
     fn cloud_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let tools = self.cloud.svc.tools();
-        let installing = self.cloud.install.clone();
-        if let Some(task) = &installing
-            && let Some(r) = task.result()
-        {
-            self.cloud.install = None;
-            self.cloud.install_error = r.err();
-        }
-        let install_error = self.cloud.install_error.clone();
+        let installing = self.components.installing();
+        let install_progress = installing
+            .then(|| self.components.state.busy.clone())
+            .flatten();
+        let install_result = self.components.state.installation_result.clone();
         let taken: Vec<String> = self.cloud.conns.iter().map(|c| c.name.clone()).collect();
         let busy = self.cloud.configuration_running();
         let progress = self.cloud.configuration_progress().map(str::to_owned);
@@ -575,9 +576,19 @@ impl App {
                     ui,
                     &t,
                     &tools,
-                    installing.as_deref(),
-                    install_error.as_deref(),
+                    install_progress.as_deref(),
+                    !self.components.state.requests_blocked && !busy && !installing,
                 );
+            }
+            if let Some(result) = &install_result {
+                let (message, color) = match result {
+                    Ok(message) => (message, t.muted),
+                    Err(error) => (error, t.danger),
+                };
+                ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
+            }
+            if d.picking && let Some(error) = &d.error {
+                ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             }
             ui.add_space(12.0);
             // Keeps the buttons on screen in small windows; the body scrolls instead.
@@ -663,21 +674,26 @@ impl App {
                     } else {
                         "Connect"
                     };
-                    if primary_button(ui, &t, glyph::CHECK, label).clicked() {
-                        save = true;
-                    }
+                    ui.add_enabled_ui(!installing, |ui| {
+                        if primary_button(ui, &t, glyph::CHECK, label).clicked() {
+                            save = true;
+                        }
+                    });
                 });
             });
         });
         if cancel_steps {
             self.cloud.cancel_configuration();
         }
-        if install && installing.is_none() {
-            if let Err(error) = self.cloud.configuration_admission() {
-                self.cloud.install_error = Some(error);
-            } else {
-                self.cloud.install_error = None;
-                self.cloud.install = Some(self.cloud.svc.install(tools.missing()));
+        if install && !installing {
+            let result = self.cloud.configuration_admission().and_then(|()| {
+                self.try_component_action(crate::tools::Action::InstallMissing(
+                    &crate::tools::Comp::CLOUD,
+                ))
+            });
+            if let Some(dialog) = &mut self.cloud.dialog {
+                dialog.error = result.err();
+                dialog.error_shown = false;
             }
         }
         let Some(d) = &mut self.cloud.dialog else {
@@ -690,6 +706,7 @@ impl App {
         if save
             || (!d.picking
                 && !busy
+                && !installing
                 && ctx.input(|i| i.key_pressed(egui::Key::Enter))
                 && !ctx.memory(|m| m.focused().is_some()))
         {
@@ -807,7 +824,7 @@ impl App {
         {
             return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and plugin actions before changing cloud configuration.".into());
         }
-        if self.components.installing() || self.cloud.install.is_some() {
+        if self.components.installing() {
             return Err(
                 "Wait for component installation before changing cloud configuration.".into(),
             );
@@ -821,8 +838,8 @@ fn prereq_banner(
     ui: &mut Ui,
     t: &Theme,
     tools: &cloud::Tools,
-    installing: Option<&Task>,
-    error: Option<&str>,
+    progress: Option<&str>,
+    enabled: bool,
 ) -> bool {
     let mut clicked = false;
     let missing: Vec<&str> = [
@@ -861,23 +878,22 @@ fn prereq_banner(
                     )
                     .wrap(),
                 );
-                if let Some(e) = error {
-                    ui.label(RichText::new(e).size(t.small()).color(t.danger));
-                }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| match installing {
-                    Some(task) => {
+                ui.horizontal(|ui| match progress {
+                    Some(progress) => {
                         ui.add(egui::Spinner::new().size(14.0).color(t.accent));
                         ui.label(
-                            RichText::new(task.progress.lock().unwrap().clone())
+                            RichText::new(progress)
                                 .size(t.small())
                                 .color(t.muted),
                         );
                     }
                     None => {
-                        if primary_button(ui, t, glyph::DOWNLOAD, "Install with winget").clicked() {
-                            clicked = true;
-                        }
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if primary_button(ui, t, glyph::DOWNLOAD, "Install with winget").clicked() {
+                                clicked = true;
+                            }
+                        });
                     }
                 });
             });
