@@ -2,6 +2,7 @@
 
 use lucis_rover_core::{
     entry::Entry,
+    pane::Pane,
     tasks::{self, CancelToken, Task, TaskError, Wake},
 };
 use lucis_rover_index::{
@@ -80,6 +81,7 @@ pub(crate) struct BoxSearch {
     pub(super) edited: Option<Instant>,
     pub(super) sent: Option<Key>,
     request: Option<Request>,
+    listing_generation: u64,
     pub busy: bool,
     pub status: Option<Status>,
     /// The `content:` terms of the shown results (for matching-line snippets).
@@ -132,6 +134,18 @@ impl BoxSearch {
         self.now();
     }
 
+    pub fn refresh(&mut self, pane: &mut Pane) {
+        if pane.is_results() {
+            self.invalidate();
+        } else {
+            pane.refresh();
+        }
+    }
+
+    pub fn listing_generation(&self) -> u64 {
+        self.listing_generation
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.stop();
@@ -166,6 +180,7 @@ impl BoxSearch {
             work(worker_cancel.flag(), &report);
         }) {
             Ok(task) => {
+                self.listing_generation = task.generation();
                 self.request = Some(Request {
                     task,
                     rx,

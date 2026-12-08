@@ -116,6 +116,88 @@ fn invalidation_rejects_old_results_without_clearing_the_query_or_saved_label() 
 }
 
 #[test]
+fn result_refresh_retains_query_selection_and_completed_listing_revision() {
+    use crate::services::listing_changes::{ListingRevisions, PaneListing};
+    use lucis_rover_core::pane::LoadState;
+
+    fn wait(pane: &mut Pane) {
+        let deadline = Instant::now() + TIMEOUT;
+        while matches!(pane.state(), LoadState::Loading) {
+            assert!(Instant::now() < deadline, "Listing did not finish");
+            pane.poll();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(pane.state(), LoadState::Ready { .. }));
+    }
+    let root = Fixture::new();
+    let entry = root.file("result.txt");
+    let path = entry.path.clone();
+    let mut pane = Pane::new(|| {});
+    pane.navigate(root.0.clone());
+    wait(&mut pane);
+    pane.click(0, false, false);
+    let mut search = BoxSearch {
+        text: "content:owned".into(),
+        label: Some("Owned notes".into()),
+        sent: Some(Key {
+            text: "content:owned".into(),
+            folder: root.0.clone(),
+            hidden: false,
+            protected: false,
+            epoch: 0,
+            changes: 0,
+            tags: 0,
+            content: 0,
+        }),
+        ..BoxSearch::default()
+    };
+    let wake = Wake::new(|_| {});
+    search.start("content-search", &wake, move |_, report| {
+        report(snapshot(entry, false));
+    });
+    let found = finish(&mut search).unwrap();
+    pane.show_results(found.entries, found.elapsed);
+    assert_eq!(pane.listing_generation(), 0);
+    let mut listing = PaneListing {
+        tab: 1,
+        generation: search.listing_generation(),
+        path: root.0.clone(),
+    };
+    let mut revisions = ListingRevisions::default();
+    assert!(revisions.update([&listing]).affects(&path));
+    fs::write(&path, b"owned changed matching line").unwrap();
+    search.refresh(&mut pane);
+    assert!(search.sent.is_none() && pane.is_results());
+    assert_eq!(search.text, "content:owned");
+    assert_eq!(search.label.as_deref(), Some("Owned notes"));
+    let current = path.clone();
+    search.start("content-search", &wake, move |_, report| {
+        report(snapshot(Entry::from_path(&current).unwrap(), false));
+    });
+    listing.generation = search.listing_generation();
+    let changed = revisions.update([&listing]);
+    assert!(changed.affects(&path));
+    assert!(!changed.affects(&root.0.with_extension("unrelated")));
+    let found = finish(&mut search).unwrap();
+    pane.show_results(found.entries, found.elapsed);
+    assert_eq!(pane.cursor_entry().unwrap().size, Some(27));
+    assert_eq!(pane.selected_entries().next().unwrap().path, path);
+    listing.generation = search.listing_generation();
+    assert!(!revisions.update([&listing]).affects(&path));
+
+    search.clear();
+    pane.end_results();
+    wait(&mut pane);
+    let previous = pane.listing_generation();
+    fs::write(&path, b"owned").unwrap();
+    search.refresh(&mut pane);
+    assert_ne!(pane.listing_generation(), previous);
+    wait(&mut pane);
+    assert_eq!(pane.cursor_entry().unwrap().size, Some(5));
+    assert_eq!(pane.selected_entries().next().unwrap().path, path);
+}
+
+#[test]
 fn replacement_cancels_and_discards_late_snapshots() {
     let root = Fixture::new();
     let old = root.file("old.txt");

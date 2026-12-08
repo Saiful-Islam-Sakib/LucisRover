@@ -78,7 +78,8 @@ impl App {
                     && !matches!(tab.pane.state(), LoadState::Loading)
                     && tab.watch.take_due(&ctx)
                 {
-                    tab.pane.refresh();
+                    tab.search.refresh(&mut tab.pane);
+                    ctx.request_repaint();
                 }
                 let cur = tab
                     .pane

@@ -19,7 +19,11 @@ impl App {
                     tab.view == ViewMode::Columns,
                     PaneListing {
                         tab: tab.id,
-                        generation: tab.pane.listing_generation(),
+                        generation: if tab.pane.is_results() {
+                            tab.search.listing_generation()
+                        } else {
+                            tab.pane.listing_generation()
+                        },
                         path: path.to_path_buf(),
                     },
                 ))

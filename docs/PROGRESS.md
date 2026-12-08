@@ -1296,6 +1296,19 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   retry are the next separate functional item; legacy indexed-search reads/index workers
   and remaining Phase 3-5/final gates are not complete.
 
+- Search-result refresh routing is fixed separately after the native snippet probe exposed
+  F5/watcher retaining a **27 B** result for an actual **38 B** file (2589). Tabs now route
+  result refreshes to the search owner, preserving query/label/selection; ordinary folders
+  retain their directory reload. Retained nonreused search-task generations identify related
+  refreshes to shared listing caches instead of permanent result generation zero.
+  One new actual-file/Pane/revision case and all **66 selected search/listing-cache cases**,
+  formatting, strict app all-target Clippy, build and whitespace pass (2591).
+  Native replay now shows/selects **38 B** while the old matching line remains, isolating
+  the still-unfixed snippet cache (2592; `refactor-snippet-tasks/results-refresh-verification.json`).
+  Watcher and F5 are combined, not timing-isolated. The exclusive file/root are cleaned
+  nonrecursively. Related snippet invalidation/retry is next; other workers and all remaining
+  tracked Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

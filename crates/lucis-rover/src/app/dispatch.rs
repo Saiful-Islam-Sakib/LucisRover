@@ -39,7 +39,9 @@ impl App {
                         self.load_places();
                     }
                 }
-                self.pane_mut(s).refresh();
+                let tab = self.sides[s].tabs.active_mut();
+                tab.search.refresh(&mut tab.pane);
+                self.ctx.request_repaint();
             }
             Cmd::EditAddress => self.begin_address_edit(s),
             Cmd::Filter => self.sides[s].focus_filter = true,
