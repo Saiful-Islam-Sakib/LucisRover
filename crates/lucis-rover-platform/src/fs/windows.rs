@@ -284,65 +284,69 @@ impl FileReference {
 
     /// Moves the expected entry by handle, forbidding replacement and cross-volume copying.
     pub fn move_at_no_replace(&self, source: &Path, destination: &Path) -> io::Result<()> {
-        destination.file_name().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the destination has no filename",
-            )
-        })?;
-        let name = wide_path_checked(destination)?;
         let file = self.open_at_for_mutation(source)?;
-        let storage_bytes = name.len().checked_mul(2).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the destination name is too large",
-            )
-        })?;
-        let name_bytes = storage_bytes - 2;
-        let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
-        let bytes = offset
-            .checked_add(storage_bytes)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "the destination name is too large",
-                )
-            })?
-            .max(std::mem::size_of::<FILE_RENAME_INFO>());
-        let name_bytes = u32::try_from(name_bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the destination name is too large",
-            )
-        })?;
-        let buffer_bytes = u32::try_from(bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the rename buffer is too large",
-            )
-        })?;
-        let mut buffer = vec![0u64; bytes.div_ceil(std::mem::size_of::<u64>())];
-        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-        // SAFETY: u64 storage has sufficient size/alignment; the counted name fits this allocation.
-        unsafe {
-            info.write(FILE_RENAME_INFO {
-                Anonymous: FILE_RENAME_INFO_0 { ReplaceIfExists: 0 },
-                RootDirectory: HANDLE::default(),
-                FileNameLength: name_bytes,
-                FileName: [0],
-            });
-            std::ptr::copy_nonoverlapping(
-                name.as_ptr(),
-                std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
-                name.len(),
-            );
-        }
-        // SAFETY: DELETE source access and the counted, terminated native buffer stay live.
-        unsafe {
-            SetFileInformationByHandle(handle(&file), FileRenameInfo, info.cast(), buffer_bytes)
-        }
-        .map_err(io_error)
+        rename(&file, destination, false)
     }
+}
+
+pub(super) fn rename(file: &File, destination: &Path, replace: bool) -> io::Result<()> {
+    destination.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination has no filename",
+        )
+    })?;
+    let name = wide_path_checked(destination)?;
+    let storage_bytes = name.len().checked_mul(2).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination name is too large",
+        )
+    })?;
+    let name_bytes = storage_bytes - 2;
+    let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    let bytes = offset
+        .checked_add(storage_bytes)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the destination name is too large",
+            )
+        })?
+        .max(std::mem::size_of::<FILE_RENAME_INFO>());
+    let name_bytes = u32::try_from(name_bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination name is too large",
+        )
+    })?;
+    let buffer_bytes = u32::try_from(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the rename buffer is too large",
+        )
+    })?;
+    let mut buffer = vec![0u64; bytes.div_ceil(std::mem::size_of::<u64>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: u64 storage has sufficient size/alignment; the counted name fits this allocation.
+    unsafe {
+        info.write(FILE_RENAME_INFO {
+            Anonymous: FILE_RENAME_INFO_0 {
+                ReplaceIfExists: u8::from(replace),
+            },
+            RootDirectory: HANDLE::default(),
+            FileNameLength: name_bytes,
+            FileName: [0],
+        });
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+            name.len(),
+        );
+    }
+    // SAFETY: DELETE source access and the counted, terminated native buffer stay live.
+    unsafe { SetFileInformationByHandle(handle(file), FileRenameInfo, info.cast(), buffer_bytes) }
+        .map_err(io_error)
 }
 
 pub fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {

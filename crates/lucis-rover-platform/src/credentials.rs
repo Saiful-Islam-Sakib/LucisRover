@@ -1,23 +1,12 @@
-use std::{
-    ffi::OsStr,
-    io,
-    marker::PhantomData,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    ptr::NonNull,
-    rc::Rc,
-    time::Duration,
-};
+use std::{ffi::OsStr, io, ptr::NonNull, time::Duration};
 
 use windows::{
     Win32::{
-        Foundation::{
-            ERROR_NOT_FOUND, HANDLE, WAIT_ABANDONED, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-        },
+        Foundation::ERROR_NOT_FOUND,
         Security::Credentials::{
             CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
             CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW, CredWriteW,
         },
-        System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
     },
     core::{PCWSTR, PWSTR},
 };
@@ -116,8 +105,7 @@ pub fn write(target: &OsStr, secret: &[u8]) -> io::Result<()> {
 
 /// Serializes this application's credential initialization across processes/logon sessions.
 pub struct StoreLock {
-    handle: OwnedHandle,
-    _thread: PhantomData<Rc<()>>,
+    _guard: crate::sync::NamedMutex,
 }
 
 impl StoreLock {
@@ -127,38 +115,18 @@ impl StoreLock {
     }
 
     fn named(name: &str, timeout: Duration) -> io::Result<Self> {
-        let name = crate::wstr::wide_checked(name)?;
-        // SAFETY: name has retained, terminated storage; security uses the token's default DACL.
-        let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }
-            .map_err(crate::error::io_error)?;
-        if handle.is_invalid() {
-            return Err(io::Error::other("The credential lock handle is invalid."));
-        }
-        // SAFETY: successful CreateMutexW transferred this handle, initially without ownership.
-        let handle = unsafe { OwnedHandle::from_raw_handle(handle.0) };
-        let millis = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
-        // SAFETY: this owned mutex handle remains valid throughout the finite wait.
-        match unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), millis) } {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self {
-                handle,
-                _thread: PhantomData,
-            }),
-            WAIT_TIMEOUT => Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "Another application instance is preparing cloud credentials. Try again after it finishes.",
-            )),
-            WAIT_FAILED => Err(io::Error::last_os_error()),
-            _ => Err(io::Error::other("Unexpected credential lock wait result.")),
-        }
-    }
-}
-
-impl Drop for StoreLock {
-    fn drop(&mut self) {
-        // SAFETY: this non-Send guard owns one successful mutex acquisition on this thread.
-        if let Err(error) = unsafe { ReleaseMutex(HANDLE(self.handle.as_raw_handle())) } {
-            eprintln!("Couldn't release the credential store lock: {error}");
-        }
+        Ok(Self {
+            _guard: crate::sync::NamedMutex::acquire(name, timeout).map_err(|error| {
+                if error.kind() == io::ErrorKind::WouldBlock {
+                    io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "Another application instance is preparing cloud credentials. Try again after it finishes.",
+                    )
+                } else {
+                    error
+                }
+            })?,
+        })
     }
 }
 

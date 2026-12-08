@@ -2399,6 +2399,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   revisioned persistence, corrupt-file recovery, metadata receipts or cloud task ownership.
   Those and the remaining Phase 3-5/final workspace/system gates are still incomplete.
 
+- Creator-bound file publication is complete as the configuration-writer prerequisite.
+  The existing counted native handle-rename primitive is shared by guarded moves and
+  created regular files; staging-path replacement cannot substitute foreign bytes.
+  No-replace remains the default policy supplied by callers; replacement is explicit and
+  unconditional, not a destination compare-and-swap. Native filenames/NUL validation,
+  actual creator identity and delete-sharing failures remain explicit.
+  The credential lock now reuses a safe named-mutex owner with unchanged credential
+  naming, timeout/contention policy and same-thread release. New configuration writers can
+  reuse it without depending on Credential Manager.
+  Three new publication cases and all **103 selected cases pass / three ignored**
+  (65 app, nine Ops, 29 platform), with formatting, strict selected-package all-target
+  Clippy, app build and whitespace checks (`config-publication-gate`).
+  Owned files/native objects and the existing owned lock child are the only effects.
+  No live credentials/accounts/mounts/Bin/UAC/installer/disk/WSL/native app UI was selected.
+  Evidence: `refactor-cloud-tasks/config-publication-verification.json`.
+  This adds reusable primitives, not a migrated JSON writer or a power-loss/external-writer
+  guarantee. Protected metadata/store adoption, cloud effects and other Phase 3-5/final
+  workspace/system gates remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

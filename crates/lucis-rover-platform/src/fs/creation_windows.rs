@@ -1,6 +1,6 @@
 use super::{
     FileIdentity,
-    windows::{identity, mark_removed, open},
+    windows::{identity, mark_removed, open, rename},
 };
 use std::{
     ffi::OsStr,
@@ -90,6 +90,20 @@ impl CreatedEntry {
 
     pub fn file_mut(&mut self) -> &mut File {
         &mut self.file
+    }
+
+    /// Publishes this actual created file, never a later occupant of its staging pathname.
+    /// Replacement is unconditional; callers must enforce their own destination policy.
+    pub fn publish(&self, destination: &Path, replace: bool) -> io::Result<()> {
+        if self.directory
+            || self.file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "only a regular created file can be published",
+            ));
+        }
+        rename(&self.file, destination, replace)
     }
 }
 
@@ -407,5 +421,94 @@ mod tests {
                 .unwrap()
                 .is_dir()
         );
+    }
+
+    #[test]
+    fn publication_uses_the_created_object_after_its_staging_name_is_replaced() {
+        let temp = Temp::new();
+        let stage = temp.0.join("stage");
+        let moved = temp.0.join("moved");
+        let destination = temp.0.join("config.json");
+        let mut entry = CreatedEntry::create_file(&stage).unwrap();
+        let expected = entry.identity().unwrap();
+        entry.file_mut().write_all(b"owned configuration").unwrap();
+        entry.file_mut().sync_all().unwrap();
+        std::fs::rename(&stage, &moved).unwrap();
+        std::fs::write(&stage, b"foreign staging occupant").unwrap();
+
+        entry.publish(&destination, false).unwrap();
+        assert_eq!(
+            super::super::FileReference::open(&destination)
+                .unwrap()
+                .identity(),
+            expected
+        );
+        assert_eq!(std::fs::read(&destination).unwrap(), b"owned configuration");
+        assert_eq!(std::fs::read(&stage).unwrap(), b"foreign staging occupant");
+        assert!(!moved.exists());
+        entry.discard().unwrap();
+        drop(entry);
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read(&stage).unwrap(), b"foreign staging occupant");
+    }
+
+    #[test]
+    fn publication_requires_explicit_replacement_and_preserves_a_locked_destination() {
+        let temp = Temp::new();
+        let stage = temp.0.join("stage");
+        let destination = temp.0.join("config.json");
+        std::fs::write(&destination, b"old configuration").unwrap();
+        let mut entry = CreatedEntry::create_file(&stage).unwrap();
+        entry.file_mut().write_all(b"new configuration").unwrap();
+        assert!(entry.publish(&destination, false).is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"old configuration");
+        assert_eq!(std::fs::read(&stage).unwrap(), b"new configuration");
+        {
+            let _reader = super::super::open_snapshot(&destination).unwrap();
+            assert!(entry.publish(&destination, true).is_err());
+            assert_eq!(std::fs::read(&destination).unwrap(), b"old configuration");
+            assert_eq!(std::fs::read(&stage).unwrap(), b"new configuration");
+        }
+        entry.publish(&destination, true).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"new configuration");
+        assert!(!stage.exists());
+    }
+
+    #[test]
+    fn publication_retains_native_names_and_rejects_null_or_directory_outputs() {
+        let temp = Temp::new();
+        let raw = OsString::from_wide(&[0xd800, b'x' as u16, b'.' as u16, b' ' as u16]);
+        let destination = temp.0.join(&raw);
+        let alias = temp.0.join(raw.to_string_lossy().as_ref());
+        let alias = lucis_rover_core::path::os_path(&alias);
+        std::fs::write(&alias, b"foreign display alias").unwrap();
+        let mut entry = CreatedEntry::create_file(&temp.0.join("stage")).unwrap();
+        entry.file_mut().write_all(b"native configuration").unwrap();
+        entry.publish(&destination, false).unwrap();
+        assert_eq!(
+            std::fs::read(lucis_rover_core::path::os_path(&destination)).unwrap(),
+            b"native configuration"
+        );
+        assert_eq!(std::fs::read(&alias).unwrap(), b"foreign display alias");
+        assert_eq!(
+            entry
+                .publish(&temp.0.join("config\0ignored"), true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            std::fs::read(lucis_rover_core::path::os_path(&destination)).unwrap(),
+            b"native configuration"
+        );
+        let directory = CreatedEntry::create_directory(&temp.0.join("directory")).unwrap();
+        assert_eq!(
+            directory
+                .publish(&temp.0.join("not-created"), true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(!temp.0.join("not-created").exists());
     }
 }
