@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::{fs::File, fs::Metadata, io};
 
+mod access;
+pub use access::{open_for_update, open_snapshot};
+pub use lucis_rover_core::path::os_path;
+
 pub mod copy;
 #[cfg(windows)]
 mod copy_windows;

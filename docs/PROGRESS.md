@@ -2137,6 +2137,32 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Discovery/installer ownership and diagnostics are next; remaining Phase 3-5/final
   workspace/system gates are still incomplete.
 
+- Plugin discovery/input integrity is complete before asynchronous ownership. The actual
+  app red case (2826) silently disabled the previous catalog when the root was a file;
+  root/read/partial/cancelled failures now remain explicit, with previous usable data
+  retained. A first partial scan can expose readable rows with its persistent warning.
+  Reload/install notices no longer overwrite discovery failure with successful counts.
+  Individual invalid plugins remain broken rows, and a missing root remains normal empty.
+  The new oversized-valid-manifest policy case was red at 2827.
+  Discovery now bounds entries/candidates/diagnostics and uses cancellable, chunked
+  per-file/catalog-budget reads before parsing/compilation. Native-aware snapshot opens
+  are shared with Ops without changing its guarded read/save behavior. Per-file Windows
+  sharing and native dot/space-name/alias behavior have actual owned-file coverage.
+  Nine added cases and all **104 selected cases pass** (20 plugin library, 63 app,
+  four Ops and 17 platform; 2830/2831), with formatting, strict four-package all-target
+  Clippy, app build and whitespace. The single new plugin-to-platform lockfile edge
+  changes no versions. Isolated plugin compilation exposed a missing platform-owned
+  Windows Registry binding feature (2828); the manifest now declares it explicitly
+  instead of relying on app feature unification. That compile failure is not behavioral
+  red evidence.
+  Evidence: `refactor-plugin-tasks/scan-integrity-verification.json`.
+  Tests use exclusive temporary files and read-only bundled Wasm, not user scripts,
+  associations/UAC/real WSL/disk mutations. No new native-window replay is claimed.
+  Limits include bounded probe reads and do not promise total compiled-memory bounds,
+  atomic multi-file snapshots or interruption inside native/compilation calls.
+  Discovery/installation are still synchronous; actual-exit query/accepted-management
+  ownership is next. Other Phase 3-5/final workspace/system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

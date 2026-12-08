@@ -8,6 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub use lucis_rover_core::path::os_path;
+pub use lucis_rover_platform::fs::{open_for_update, open_snapshot};
 
 /// Drops a `\\?\` prefix from a drive path (as `read_link` returns for junctions).
 pub fn plain(p: PathBuf) -> PathBuf {
@@ -52,28 +53,6 @@ pub fn read_link(p: &Path) -> io::Result<PathBuf> {
 
 pub fn open(p: &Path) -> io::Result<File> {
     File::open(os_path(p))
-}
-
-/// Opens an existing file for a consistent read, excluding writers/deletion on Windows.
-pub fn open_snapshot(p: &Path) -> io::Result<File> {
-    open_existing(p, false)
-}
-
-/// Opens an existing file without truncation, excluding other writers/deletion on Windows.
-pub fn open_for_update(p: &Path) -> io::Result<File> {
-    open_existing(p, true)
-}
-
-fn open_existing(p: &Path, write: bool) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(write);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_SHARE_READ: readers may continue, but verification and I/O exclude mutations.
-        options.share_mode(1);
-    }
-    options.open(os_path(p))
 }
 
 /// Reads at most `limit` bytes plus one probe byte, even when earlier metadata is stale.

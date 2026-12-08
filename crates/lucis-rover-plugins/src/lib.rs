@@ -2,6 +2,8 @@
 //! WebAssembly previews and list columns. See `docs/PLUGINS.md`.
 
 pub mod action;
+mod discovery;
+mod load;
 pub mod manifest;
 pub mod wasm;
 
@@ -9,6 +11,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub use action::{Item, Run, applies, plan};
+pub use discovery::{ScanReport, scan, scan_cancellable};
 pub use manifest::{Action, Align, Column, Manifest, Mode, Output, Place, Preview, Targets};
 pub use wasm::{PreviewOut, WasmModule};
 
@@ -35,51 +38,6 @@ impl Plugin {
         }
     }
 
-    pub fn load(dir: &Path) -> Self {
-        let mut p = Plugin {
-            dir: dir.to_path_buf(),
-            manifest: None,
-            wasm: None,
-            error: None,
-        };
-        let text = match std::fs::read_to_string(dir.join("plugin.toml")) {
-            Ok(t) => t,
-            Err(e) => {
-                p.error = Some(format!("can't read plugin.toml: {e}"));
-                return p;
-            }
-        };
-        let m = match Manifest::parse(&text) {
-            Ok(m) => m,
-            Err(e) => {
-                p.error = Some(format!("plugin.toml: {e}"));
-                return p;
-            }
-        };
-        if let Some(file) = &m.wasm {
-            match std::fs::read(dir.join(file))
-                .map_err(|e| format!("can't read {file}: {e}"))
-                .and_then(|b| WasmModule::new(&b).map_err(|e| format!("{file}: {e}")))
-            {
-                Ok(w) => {
-                    let missing = [
-                        ("preview", !m.previews.is_empty()),
-                        ("column", !m.columns.is_empty()),
-                    ]
-                    .into_iter()
-                    .find(|(f, used)| *used && !w.exports(f));
-                    match missing {
-                        Some((f, _)) => p.error = Some(format!("{file} doesn't export `{f}`")),
-                        None => p.wasm = Some(w),
-                    }
-                }
-                Err(e) => p.error = Some(e),
-            }
-        }
-        p.manifest = Some(m);
-        p
-    }
-
     /// The manifest, if the plugin is usable.
     pub fn ok(&self) -> Option<&Manifest> {
         if self.error.is_some() {
@@ -90,37 +48,17 @@ impl Plugin {
     }
 }
 
-/// Loads every `<root>/<folder>/plugin.toml`, sorted by name. Duplicate ids are marked broken.
-pub fn scan(root: &Path) -> Vec<Plugin> {
-    let Ok(rd) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<PathBuf> = rd
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.path())
-        .filter(|d| d.join("plugin.toml").is_file())
-        .collect();
-    dirs.sort();
-    let mut out: Vec<Plugin> = dirs.iter().map(|d| Plugin::load(d)).collect();
-    let mut seen = std::collections::HashSet::new();
-    for p in &mut out {
-        if p.manifest.is_some() && !seen.insert(p.id()) {
-            p.error = Some(format!("another plugin already uses the id {:?}", p.id()));
-        }
+fn short(message: String) -> String {
+    let mut text: String = message.chars().take(1024).collect();
+    if text.len() < message.len() {
+        text.push_str("... (message truncated)");
     }
-    out.sort_by_key(|p| {
-        p.manifest
-            .as_ref()
-            .map(|m| m.name.to_lowercase())
-            .unwrap_or_else(|| p.id())
-    });
-    out
+    text
 }
 
 /// Reads at most `max` bytes from the start of `path`.
 pub fn read_prefix(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
-    read_prefix_from(std::fs::File::open(path)?, max)
+    read_prefix_from(lucis_rover_platform::fs::open_snapshot(path)?, max)
 }
 
 /// Reads at most `max` bytes from an already-open input.
@@ -133,6 +71,47 @@ pub fn read_prefix_from(reader: impl Read, max: u64) -> std::io::Result<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) struct Temp(pub(super) PathBuf);
+
+    impl Temp {
+        pub(super) fn new() -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "lucis-plugin-limits-{}-{stamp}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("Owned plugin limit fixture cleanup failed: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_oversized_valid_manifests_before_parsing_them() {
+        let temp = Temp::new();
+        let mut text = b"id = 'large'\nname = 'Large'\n".to_vec();
+        text.resize(1024 * 1024 + 1, b' ');
+        std::fs::write(temp.0.join("plugin.toml"), text).unwrap();
+        let plugin = Plugin::load(&temp.0);
+        assert!(
+            plugin
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("limit")),
+            "Oversized plugin input must be rejected explicitly"
+        );
+    }
 
     #[test]
     fn scans_and_reports_errors() {
@@ -159,7 +138,9 @@ mod tests {
             std::fs::write(root.join(dir).join("plugin.toml"), toml).unwrap();
         }
         std::fs::create_dir_all(root.join("empty")).unwrap();
-        let found = scan(&root);
+        let report = scan(&root).unwrap();
+        assert!(report.complete());
+        let found = report.plugins;
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found.len(), 4);
         let by = |n: &str| found.iter().find(|p| p.dir.ends_with(n)).unwrap();
@@ -172,7 +153,9 @@ mod tests {
     #[test]
     fn sample_plugins_load_and_run() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/samples");
-        let found = scan(&root);
+        let report = scan(&root).unwrap();
+        assert!(report.complete());
+        let found = report.plugins;
         assert_eq!(found.len(), 5);
         for p in &found {
             assert!(p.error.is_none(), "{}: {:?}", p.id(), p.error);

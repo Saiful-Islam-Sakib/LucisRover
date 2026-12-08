@@ -14,6 +14,22 @@ limit. Exceeding either stops the background command and reports an error, rathe
 truncated output as success. Commands explicitly launched with `window = true` remain
 user-controlled and are not subject to capture limits.
 
+## Discovery and input limits
+
+Unreadable or incomplete discovery is reported in Settings instead of silently clearing a
+working catalog. A failed refresh retains the previous catalog; an initial partial scan can
+show readable plugins alongside its warning. A missing plugins folder is an ordinary empty
+catalog. Invalid individual manifests/modules remain visible as disabled, broken entries.
+
+Discovery examines at most 20,000 entries and loads at most 1,024 plugin folders. Manifests
+are limited to 1 MiB, Wasm files to 64 MiB, and each catalog has a 256 MiB input budget
+(bounded reads can use one extra probe byte per file). Discovery retains eight diagnostics
+and counts omitted problems; individual diagnostics are shortened to 1,024 characters.
+Reads preserve native Windows names and exclude writers/deletion while each input is open.
+Cancellation is cooperative between stages, not inside a running native call or Wasm
+compilation. These are input limits, not a bound on total compiled-module memory or an
+atomic snapshot of a multi-file plugin package.
+
 ## Manifest
 
 ```toml

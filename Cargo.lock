@@ -2685,6 +2685,7 @@ dependencies = [
 name = "lucis-rover-plugins"
 version = "0.1.0"
 dependencies = [
+ "lucis-rover-platform",
  "serde",
  "serde_json",
  "toml",

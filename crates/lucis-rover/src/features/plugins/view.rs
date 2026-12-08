@@ -140,6 +140,9 @@ impl App {
     pub(crate) fn plugins_scan(&mut self) {
         self.plugins.scan();
         self.plugins_sync();
+        if let Some(error) = self.plugins.discovery_error() {
+            self.notify(error.to_owned());
+        }
     }
 
     /// Replaces the enabled snapshot after a scan or a settings change.
@@ -164,17 +167,7 @@ impl App {
             }
             PageAction::Reload => {
                 self.plugins_scan();
-                let bad = self
-                    .plugins
-                    .all
-                    .iter()
-                    .filter(|p| p.error.is_some())
-                    .count();
-                self.notify(match (self.plugins.all.len(), bad) {
-                    (0, _) => "No plugins found.".to_owned(),
-                    (n, 0) => format!("Found {n} plugins."),
-                    (n, b) => format!("Found {n} plugins; {b} can't be loaded."),
-                });
+                self.notify(self.plugins.scan_notice());
             }
             PageAction::InstallSamples => {
                 let (report, notice) = match install_samples() {
@@ -193,6 +186,10 @@ impl App {
                     }
                 }
                 self.plugins_scan();
+                let notice = match self.plugins.discovery_error() {
+                    Some(error) => format!("{notice}\n{error}"),
+                    None => notice,
+                };
                 self.notify(notice);
             }
         }
