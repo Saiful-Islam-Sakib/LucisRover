@@ -1,21 +1,21 @@
 //! Git status badges. When a visible folder is inside a Git work tree, `git status` runs in the
 //! background (never on the UI thread) and the list shows a letter per changed file, a dot on
 //! folders containing changes, dimmed ignored items, and the branch in the status bar. Needs
-//! `git` on PATH; without it the feature quietly stays off.
+//! `git` on PATH; status failures are reported without blocking the file list.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Ui};
 
-use crate::app::Msg;
+use super::tasks::{CancelToken, LatestQuery, Wake};
 use crate::theme::Theme;
 
 /// Minimum time between `git status` runs for one repository.
 const MIN_REFRESH: Duration = Duration::from_secs(3);
+const MAX_LIVE: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatus {
@@ -194,12 +194,29 @@ impl GitView<'_> {
     }
 }
 
+struct StatusRead {
+    result: Result<Repo, String>,
+    took: Duration,
+}
+
+#[derive(Default)]
 struct Slot {
     repo: Option<Repo>,
     error: Option<String>,
-    pending: bool,
-    at: Instant,
+    query: LatestQuery<StatusRead>,
+    wanted: bool,
+    at: Option<Instant>,
     took: Duration,
+}
+
+impl Slot {
+    fn fail(&mut self, message: String) -> bool {
+        let changed = self.error.as_deref() != Some(message.as_str());
+        self.repo = None;
+        self.error = Some(message);
+        self.at = Some(Instant::now());
+        changed
+    }
 }
 
 #[derive(Default)]
@@ -258,62 +275,110 @@ impl Git {
         r
     }
 
-    /// Starts a background status run for `folder`'s repository when it's due.
-    pub fn poll(&mut self, folder: &Path, tx: &Sender<Msg>, ctx: &egui::Context) {
-        if self.missing {
-            return;
-        }
-        let Some(root) = self.root(folder) else {
-            return;
-        };
-        if let Some(s) = self.repos.get(&root)
-            && (s.pending || s.at.elapsed() < MIN_REFRESH.max(s.took * 10))
-        {
-            return;
-        }
-        let slot = self.repos.entry(root.clone()).or_insert(Slot {
-            repo: None,
-            error: None,
-            pending: false,
-            at: Instant::now(),
-            took: Duration::ZERO,
-        });
-        slot.pending = true;
-        let (tx, ctx) = (tx.clone(), ctx.clone());
-        std::thread::Builder::new()
-            .name("git-status".into())
-            .spawn(move || {
-                let start = Instant::now();
-                let r = run_status(&root);
-                if tx.send(Msg::Git(root, r, start.elapsed())).is_ok() {
-                    ctx.request_repaint();
+    pub fn begin_frame(&mut self) -> Vec<String> {
+        let mut notices = Vec::new();
+        for (root, slot) in &mut self.repos {
+            slot.wanted = false;
+            let update = slot.query.poll();
+            if let Some(error) = update.retired_error {
+                notices.push(format!(
+                    "A retired Git status request for {} failed: {error}",
+                    root.display()
+                ));
+            }
+            if let Some(result) = update.value {
+                let result = match result {
+                    Ok(read) => {
+                        slot.took = read.took;
+                        read.result
+                    }
+                    Err(error) => Err(error.to_string()),
+                };
+                slot.at = Some(Instant::now());
+                match result {
+                    Ok(repo) => {
+                        slot.repo = Some(repo);
+                        slot.error = None;
+                    }
+                    Err(error) => {
+                        if error.starts_with("git: ") {
+                            self.missing = true;
+                        }
+                        let message =
+                            format!("Couldn't read Git status for {}: {error}", root.display());
+                        if slot.fail(message.clone()) {
+                            notices.push(message);
+                        }
+                    }
                 }
-            })
-            .ok();
+            }
+        }
+        notices
     }
 
-    pub fn finished(&mut self, root: PathBuf, r: Result<Repo, String>, took: Duration) {
-        if r.as_ref().is_err_and(|e| e.starts_with("git: ")) {
-            self.missing = true;
+    /// Starts a background status run for a visible repository when it's due.
+    pub fn request(&mut self, folder: &Path, wake: &Wake) -> Result<(), String> {
+        if self.missing {
+            return Ok(());
         }
-        let slot = self.repos.entry(root).or_insert(Slot {
-            repo: None,
-            error: None,
-            pending: false,
-            at: Instant::now(),
-            took,
-        });
-        slot.pending = false;
-        slot.at = Instant::now();
-        slot.took = took;
-        match r {
-            Ok(repo) => {
-                slot.repo = Some(repo);
-                slot.error = None;
+        let Some(root) = self.root(folder) else {
+            return Ok(());
+        };
+        let path = root.clone();
+        self.request_using(root, wake, move |_| run_status(&path))
+    }
+
+    fn request_using(
+        &mut self,
+        root: PathBuf,
+        wake: &Wake,
+        work: impl FnOnce(&CancelToken) -> Result<Repo, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.missing {
+            return Ok(());
+        }
+        if let Some(slot) = self.repos.get_mut(&root) {
+            slot.wanted = true;
+            if slot.query.is_busy()
+                || slot
+                    .at
+                    .is_some_and(|at| at.elapsed() < MIN_REFRESH.max(slot.took * 10))
+            {
+                return Ok(());
             }
-            Err(e) => {
-                slot.repo = None;
-                slot.error = Some(e);
+        }
+        if self
+            .repos
+            .values()
+            .filter(|slot| slot.query.is_busy())
+            .count()
+            >= MAX_LIVE
+        {
+            wake.request_after(Duration::from_millis(150));
+            return Ok(());
+        }
+        let slot = self.repos.entry(root.clone()).or_default();
+        slot.wanted = true;
+        slot.query
+            .request("git-status", wake, move |cancel| {
+                let start = Instant::now();
+                let result = work(cancel);
+                StatusRead {
+                    result,
+                    took: start.elapsed(),
+                }
+            })
+            .map_err(|error| {
+                let message = format!("Couldn't read Git status for {}: {error}", root.display());
+                slot.fail(message.clone());
+                message
+            })
+    }
+
+    pub fn end_frame(&mut self) {
+        for slot in self.repos.values_mut() {
+            if !slot.wanted {
+                slot.query.cancel();
             }
         }
     }
@@ -345,32 +410,4 @@ pub fn badge(ui: &Ui, right: f32, y: f32, st: Option<GitStatus>, is_dir: bool, t
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_porcelain() {
-        let out = "## main...origin/main [ahead 2, behind 1]\0 M src/app.rs\0A  new.rs\0\
-                   R  docs/b.md\0docs/a.md\0?? tmp/\0!! target/\0UU lib/x.rs\0 D old.txt\0";
-        let r = parse(out);
-        assert_eq!((r.branch.as_str(), r.ahead, r.behind), ("main", 2, 1));
-        assert_eq!(r.changes, 6);
-        assert_eq!(r.status("src/App.rs"), Some(GitStatus::Modified));
-        assert_eq!(r.status("src"), Some(GitStatus::Modified));
-        assert_eq!(r.status("new.rs"), Some(GitStatus::Added));
-        assert_eq!(r.status("docs/b.md"), Some(GitStatus::Renamed));
-        assert_eq!(r.status("docs/a.md"), None);
-        assert_eq!(r.status("tmp/deep/f.txt"), Some(GitStatus::Untracked));
-        assert_eq!(r.status("target/debug/x.exe"), Some(GitStatus::Ignored));
-        assert_eq!(r.status("lib"), Some(GitStatus::Conflict));
-        assert_eq!(r.status("old.txt"), Some(GitStatus::Deleted));
-        assert_eq!(r.status("Cargo.toml"), None);
-    }
-
-    #[test]
-    fn parses_branch_variants() {
-        assert_eq!(parse("## No commits yet on main\0").branch, "main");
-        assert_eq!(parse("## HEAD (no branch)\0").branch, "detached HEAD");
-        assert_eq!(parse("## dev\0").branch, "dev");
-    }
-}
+mod tests;

@@ -30,12 +30,6 @@ pub(crate) enum Msg {
     SearchCompleted(Box<crate::search::SearchReport>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
-    /// `git status` finished for a work tree.
-    Git(
-        PathBuf,
-        Result<crate::git::Repo, String>,
-        std::time::Duration,
-    ),
     /// A plugin action finished.
     PluginDone(Box<crate::plugins_ui::PluginDone>),
 }
@@ -74,7 +68,6 @@ impl App {
                 }
                 Msg::SearchCompleted(report) => self.search_completed(*report),
                 Msg::Network(m) => self.network_msg(m),
-                Msg::Git(root, r, took) => self.git.finished(root, r, took),
             }
         }
     }

@@ -41,6 +41,8 @@ identity, bounded native-aware enumeration and explicit diagnostics/Retry.
 Folder-hover summaries now have an owned, eviction-safe cache with hidden-work cancellation
 and explicit scan/partial-failure output. Related listing/F5 generations invalidate cached
 summaries and errors without discarding unrelated folders.
+Git status now has service-owned per-repository queries and an actual-live two-task
+budget instead of detached workers/global results; disabled/offscreen work is retired.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1179,6 +1181,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   hashes survive. Evidence: `refactor-folder-tip-tasks/refresh-verification.json`.
   Details/completion/hover metadata request ownership is complete. Other worker families,
   application composition, persistence and the remaining Phase 3-5/final gates are not.
+
+- Git status worker ownership is complete: per-repository named latest-query owners
+  retain actual-exit bounds across cancellation, reject retired output and report late
+  infrastructure failures. Two live requests cover both visible panes; navigating or
+  disabling badges cannot bypass that budget. Existing refresh/backoff, branch parsing,
+  badges, folder roll-up and ignored-name dimming remain. Failures are explicit and
+  identical repeated errors do not produce per-frame notifications.
+  Four added lifecycle cases and both moved parser cases cover independent repositories,
+  recent-cache reuse, cancelled actual-live capacity, active/retired panic handling and
+  missing-executable suppression. All **11 selected Git/Places/overlay cases**, formatting,
+  strict app all-target Clippy, build and whitespace pass (2561).
+  The owned native repository retains `main — 4 changes`, Added/Untracked letters,
+  folder dot and dimmed ignored file (2560, 2562). Seven pixels differ by one RGB unit,
+  all in the native `.gitignore` blank-file icon fold, bbox `[422,415,429,422]`;
+  every other pixel matches. This is not a raw-zero pass; no masks or recaptures (2563).
+  Owned repository contents are asserted and its exact temporary tree is cleaned.
+  Evidence: `refactor-git-tasks/ownership-verification.json`.
+  Git subprocess cancellation/time/output bounds, synchronous root discovery and F5
+  freshness are explicitly separate next items; other Phase 3-5/final work remains.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
