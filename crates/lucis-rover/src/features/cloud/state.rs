@@ -11,6 +11,7 @@ use std::{
 
 pub(crate) struct CloudState {
     pub svc: Cloud,
+    pub(super) discovery: cloud::Discovery,
     pub conns: Vec<Conn>,
     pub(super) load_error: Option<String>,
     pub(super) metadata: Option<cloud::Metadata>,
@@ -39,6 +40,7 @@ impl CloudState {
         };
         Self {
             svc: Cloud::new(Arc::new(move || c.request())),
+            discovery: cloud::Discovery::new(wake),
             conns,
             load_error,
             metadata,
@@ -54,6 +56,18 @@ impl CloudState {
 
     pub fn modal_open(&self) -> bool {
         self.dialog.is_some() || self.remove.is_some() || self.recovery_dialog.is_some()
+    }
+
+    pub(crate) fn tools(&self) -> &cloud::Tools {
+        self.discovery.tools()
+    }
+
+    pub(crate) fn refresh_tools(&mut self) -> Result<(), String> {
+        self.discovery.refresh()
+    }
+
+    pub(crate) fn tools_running(&self) -> bool {
+        self.discovery.is_busy()
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&Conn> {
@@ -233,6 +247,7 @@ pub(crate) struct CloudDialog {
 
 pub(crate) enum CloudAction {
     Reload,
+    RecheckTools,
     RetrySave,
     RecoverSave,
     ShowRecovery,

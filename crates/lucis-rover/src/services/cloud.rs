@@ -26,11 +26,13 @@ use crate::platform::process::CREATE_NO_WINDOW;
 mod backend;
 mod command;
 mod config;
+mod discovery;
 mod metadata;
 mod protocol;
 
 pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
+pub(crate) use discovery::Discovery;
 pub use metadata::{Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load};
 pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
 
@@ -707,7 +709,6 @@ struct Inner {
     status: HashMap<String, Status>,
     mounts: HashMap<String, Mount>,
     job: Option<isize>,
-    tools: Tools,
     startup: Option<Arc<AtomicBool>>,
     connections: Arc<AtomicBool>,
 }
@@ -792,44 +793,18 @@ impl Cloud {
             .unwrap_or(Status::Off)
     }
 
-    pub fn tools(&self) -> Tools {
-        self.inner.lock().unwrap().tools.clone()
-    }
-
-    /// Re-checks rclone and WinFsp in the background.
-    pub fn refresh_tools(&self) {
-        let me = self.clone();
-        thread::spawn(move || {
-            let t = Tools::detect();
-            me.inner.lock().unwrap().tools = t;
-            (me.repaint)();
-        });
-    }
-
-    /// Detects the tools, then mounts the connections marked "connect at startup".
-    pub fn start(&self, conns: Vec<Conn>) {
-        let me = self.clone();
+    pub fn begin_startup(&self) -> Result<Arc<AtomicBool>, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
         if let Some(previous) = self
             .inner
             .lock()
-            .unwrap()
+            .map_err(|_| "Cloud startup ownership is unavailable after an earlier task failure.")?
             .startup
             .replace(cancelled.clone())
         {
             previous.store(true, std::sync::atomic::Ordering::Release);
         }
-        thread::spawn(move || {
-            let t = Tools::detect();
-            let ready = t.ready();
-            me.inner.lock().unwrap().tools = t;
-            (me.repaint)();
-            if ready {
-                for c in conns.into_iter().filter(|c| c.automount) {
-                    me.connect_with(c, Some(cancelled.as_ref()));
-                }
-            }
-        });
+        Ok(cancelled)
     }
 
     pub fn cancel_startup(&self) {
@@ -856,7 +831,7 @@ impl Cloud {
         self.connect_with(conn, None);
     }
 
-    fn connect_with(&self, conn: Conn, cancelled: Option<&AtomicBool>) {
+    pub(crate) fn connect_with(&self, conn: Conn, cancelled: Option<&AtomicBool>) {
         let epoch = {
             let mut g = self.inner.lock().unwrap();
             let Some(epoch) = g.begin_connect(&conn.id, cancelled) else {
@@ -891,7 +866,6 @@ impl Cloud {
             return Ok(());
         }
         let tools = Tools::detect();
-        self.inner.lock().unwrap().tools = tools.clone();
         if tools.rclone.is_none() {
             return Err("rclone isn't installed.".into());
         }

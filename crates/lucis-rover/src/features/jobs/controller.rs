@@ -1152,6 +1152,7 @@ impl App {
                 || self.plugins.columns.is_busy()
                 || self.plugins.discovery_running()
                 || self.components.reads_running()
+                || self.cloud.tools_running()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1276,6 +1277,7 @@ impl App {
         let plugin_columns = self.plugins.columns.is_busy();
         let plugin_discovery = self.plugins.discovery_running();
         let component_reads = self.components.reads_running();
+        let cloud_reads = self.cloud.tools_running();
         if self.index.is_busy()
             || self.content.is_busy()
             || self.shell.is_running()
@@ -1285,13 +1287,15 @@ impl App {
             || plugin_columns
             || plugin_discovery
             || component_reads
+            || cloud_reads
         {
             self.ops.confirm_quit |= inventory
                 || health
                 || network
                 || plugin_columns
                 || plugin_discovery
-                || component_reads;
+                || component_reads
+                || cloud_reads;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

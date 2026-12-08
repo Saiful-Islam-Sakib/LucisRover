@@ -53,6 +53,7 @@ impl CloudState {
 
     pub(crate) fn block_configuration(&mut self) {
         self.configuration.closing = true;
+        self.discovery.begin_shutdown();
         self.recovery_dialog = None;
         self.configuration.reconciliation.cancel_read_only();
         self.configuration.recovery.cancel_read_only();
@@ -61,6 +62,7 @@ impl CloudState {
 
     pub(crate) fn resume_configuration(&mut self) {
         self.configuration.closing = false;
+        self.discovery.keep_running();
         self.resume_cloud_connections_if_ready();
     }
 

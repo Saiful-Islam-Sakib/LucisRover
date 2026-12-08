@@ -43,16 +43,35 @@ fn status_text(s: &Status) -> String {
 
 impl App {
     /// Detects rclone/WinFsp and reconnects "connect at startup" drives.
-    pub(crate) fn cloud_start(&self) {
-        match self.cloud.startup_connections() {
-            Ok(conns) => self.cloud.svc.start(conns),
-            Err(_) => self.cloud.svc.refresh_tools(),
+    pub(crate) fn cloud_start(&mut self) {
+        let result = match self.cloud.startup_connections() {
+            Ok(conns) => self
+                .cloud
+                .svc
+                .begin_startup()
+                .and_then(|cancel| self.cloud.discovery.startup(conns, cancel)),
+            Err(_) => self.cloud.refresh_tools(),
+        };
+        if let Err(error) = result {
+            self.notify(error);
         }
     }
 
     /// Per frame: opens drives that just connected and refreshes the drive list when a cloud
     /// drive comes or goes.
     pub(crate) fn cloud_tick(&mut self) {
+        let discovery = self.cloud.discovery.poll();
+        for notice in discovery.notices {
+            self.notify(notice);
+        }
+        if let Some((conns, cancel)) = discovery.startup
+            && !self.ops.quitting
+            && self.cloud.metadata_ready().is_ok()
+        {
+            for conn in conns {
+                self.cloud.svc.connect_with(conn, Some(&cancel));
+            }
+        }
         if let Some(update) = self.cloud.poll_configuration() {
             if let Some(notice) = update.notice {
                 self.notify(notice);
@@ -72,7 +91,7 @@ impl App {
                     Change::Save { connection, .. } => {
                         self.cloud.dialog = None;
                         if !self.ops.quitting && self.cloud.configuration_admission().is_ok() {
-                            if self.cloud.svc.tools().ready() {
+                            if self.cloud.tools().ready() {
                                 self.cloud.open_when_ready =
                                     Some((self.active, connection.id.clone()));
                                 self.cloud.svc.connect(connection);
@@ -139,6 +158,12 @@ impl App {
                 action = Some(CloudAction::Reload);
             }
             return action;
+        }
+        if let Some(error) = self.cloud.discovery.error() {
+            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+            if ui.button("Recheck cloud prerequisites").clicked() {
+                action = Some(CloudAction::RecheckTools);
+            }
         }
         if let Some(warning) = self
             .cloud
@@ -333,6 +358,7 @@ impl App {
         if !matches!(
             a,
             CloudAction::Reload
+                | CloudAction::RecheckTools
                 | CloudAction::RetrySave
                 | CloudAction::RecoverSave
                 | CloudAction::ShowRecovery
@@ -348,6 +374,11 @@ impl App {
         }
         let s = self.active;
         match a {
+            CloudAction::RecheckTools => {
+                if let Err(error) = self.cloud.refresh_tools() {
+                    self.notify(error);
+                }
+            }
             CloudAction::Reload => match self.cloud.reload() {
                 Ok(()) => self.notify("Cloud connections reloaded. Connect a drive when ready."),
                 Err(error) => self.notify(error),
@@ -402,7 +433,7 @@ impl App {
                 let Some(c) = self.cloud.get(&id).cloned() else {
                     return;
                 };
-                if !self.cloud.svc.tools().ready() {
+                if !self.cloud.tools().ready() {
                     // The dialog shows what's missing and offers to install it.
                     self.open_cloud_dialog(Some(&id));
                     return;
@@ -434,7 +465,9 @@ impl App {
             self.notify(error);
             return;
         }
-        self.cloud.svc.refresh_tools();
+        if let Err(error) = self.cloud.refresh_tools() {
+            self.notify(error);
+        }
         let conn = edit.and_then(|id| self.cloud.get(id)).cloned();
         let mut letters = crate::network::free_letters();
         if let Some(l) = conn.as_ref().and_then(|c| c.letter)
@@ -544,7 +577,7 @@ impl App {
 
     fn cloud_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let tools = self.cloud.svc.tools();
+        let tools = self.cloud.tools().clone();
         let installing = self.components.installing();
         let install_progress = installing
             .then(|| self.components.state.busy.clone())
@@ -586,6 +619,9 @@ impl App {
                     Err(error) => (error, t.danger),
                 };
                 ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
+            }
+            if let Some(error) = self.cloud.discovery.error() {
+                ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             }
             if d.picking && let Some(error) = &d.error {
                 ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
@@ -719,7 +755,7 @@ impl App {
             self.notify(error);
             return;
         }
-        let tools = self.cloud.svc.tools();
+        let tools = self.cloud.tools().clone();
         let ids: Vec<Conn> = self.cloud.conns.clone();
         let Some(d) = &mut self.cloud.dialog else {
             return;

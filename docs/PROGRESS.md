@@ -91,6 +91,8 @@ verification and offline application. Conflicting snapshots have archive-first e
 including corrupt-input retention and backend-untouched unknown-shortcut unlink. Request identities
 distinguish different accepted intents; unknown credentials/accounts are never inferred.
 Cloud prerequisites now reuse the accepted component installer instead of a detached duplicate.
+Prerequisite discovery/startup now use one coalescing owned read, actual-exit projection and
+explicit retryable diagnostics instead of detached workers/shared tool-result locks.
 Cloud mount/service ownership and upload flushing, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2653,6 +2655,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   No host installer/update/registry write/UAC/account/mount mutation; ordinary startup can
   request read-only WSL discovery. Remaining cloud workers/processes/VFS flush, other stores
   and Phase 3-5/final full workspace/system gates are still unfinished.
+
+- Cloud prerequisite discovery/startup now own one latest-only named read and one pending
+  replacement. Old results cannot replace current facts or reconnect cancelled startup
+  requests. Confirmed facts survive late failures, but failed-exit discovery cannot start
+  automatic mounts. Persistent sidebar/dialog errors and explicit Recheck replace otherwise
+  lost task failures. Normal close cancels/waits through actual read exit; Keep running
+  resumes detection without reviving old automatic connections.
+  Five added cases/all **130 selected cloud/component/job tests pass**, with fmt, strict
+  app all-target Clippy, build and whitespace (`cloud-discovery-verified-gate`).
+  The first held-wake fixture used the wrong thread-name filter and timed out; correcting it
+  to the existing `lucis-<name>-<generation>` convention is not original-source red evidence.
+  Native Add dialog explicitly exits zero (PID 13420), matches all 2,052,000 pixels at zero
+  tolerances/no masks and preserves metadata, fixture hashes and absent backend config
+  (`refactor-cloud-tasks/discovery-verification.json`). No Install click/host installation/
+  registry write/UAC/account/mount mutation or native pending-discovery quit claim.
+  Read cancellation is cooperative around native discovery. Ordinary startup may list WSL.
+  Remaining connect/mount/log/watch work still uses the legacy service and is not claimed
+  migrated. Contained-process adoption, authenticated upload-safe disconnect, other stores
+  and the remaining Phase 3-5/final workspace/system gates are still unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

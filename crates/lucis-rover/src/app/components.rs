@@ -55,7 +55,9 @@ impl App {
     pub(crate) fn poll_components(&mut self) -> Vec<String> {
         let mut update = self.components.poll();
         if update.installation_completed {
-            self.cloud.svc.refresh_tools();
+            if let Err(error) = self.cloud.refresh_tools() {
+                update.notices.push(error);
+            }
             self.cloud.resume_cloud_connections_if_ready();
         }
         if update.long_paths_changed
