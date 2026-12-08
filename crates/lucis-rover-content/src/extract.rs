@@ -200,9 +200,14 @@ pub fn extract(path: &Path) -> io::Result<Option<String>> {
     let Some(kind) = kind_of(&ext_of(&name)) else {
         return Ok(None);
     };
+    extract_reader(kind, File::open(path)?)
+}
+
+/// Extracts from an already-open source, preserving the caller's file identity and read policy.
+pub fn extract_reader(kind: Kind, reader: impl Read) -> io::Result<Option<String>> {
     let limit = max_bytes(kind);
     let mut bytes = Vec::new();
-    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    reader.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Ok(None);
     }

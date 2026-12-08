@@ -1269,6 +1269,17 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The Git worker/discovery/freshness family is complete; indexing/content/snippet and
   other workers, remaining Phase 3-5 seams and final workspace/system gates are not.
 
+- Shared document extraction now accepts an already-open reader while the existing
+  path API forwards to the same bounded codec pipeline. This pure prerequisite lets
+  upcoming native-aware snippet reads retain their selected file object rather than
+  reopening a display/path alias. Limits, parsing and output truncation are unchanged.
+  All **six content regressions**, formatting, strict content/app all-target Clippy and
+  whitespace pass (2581). Tests use an exclusive temporary root that is cleaned exactly.
+  The selected `content:friend` native baseline visibly retains the expected greeting
+  line and unchanged two-file hashes (2580; `refactor-snippet-tasks/before.png`).
+  Owned snippet requests and their protected native reads are next; no caller migration
+  or remaining Phase 3-5/final completion is claimed by this foundation.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
