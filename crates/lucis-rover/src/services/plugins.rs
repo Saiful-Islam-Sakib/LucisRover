@@ -169,7 +169,7 @@ pub(crate) fn columns_for(
     cols
 }
 
-pub(super) const SAMPLES: &[(&str, &str, &[u8])] = &[
+pub(crate) const SAMPLES: &[(&str, &str, &[u8])] = &[
     (
         "image-size",
         "plugin.toml",
@@ -287,15 +287,6 @@ pub(crate) fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> 
     Ok(all)
 }
 
-/// Adds missing bundled samples without changing or enabling existing plugin entries.
-pub(crate) fn install_samples() -> Result<InstallReport, InstallFailure> {
-    let root = plugins_dir().ok_or_else(|| InstallFailure {
-        report: InstallReport::default(),
-        message: "No settings folder is available.".into(),
-    })?;
-    install_samples_in(&root)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,7 +346,7 @@ mod tests {
         let custom = root.join("copy-sha256");
         std::fs::create_dir_all(&custom).unwrap();
         std::fs::write(custom.join("hash.ps1"), b"owned customized script").unwrap();
-        let report = install_samples_in(&root).unwrap();
+        let report = install_samples_in(&root, |_| Ok(())).unwrap();
         assert_eq!(
             std::fs::read(custom.join("hash.ps1")).unwrap(),
             b"owned customized script"
@@ -377,7 +368,7 @@ mod tests {
         let junction = root.join("copy-sha256");
         let identity =
             lucis_rover_platform::fs::links::create_junction(&target, &junction).unwrap();
-        let report = install_samples_in(&root).unwrap();
+        let report = install_samples_in(&root, |_| Ok(())).unwrap();
         assert_eq!(
             std::fs::read(target.join("hash.ps1")).unwrap(),
             b"owned junction-target script"
@@ -394,7 +385,7 @@ mod tests {
         let root = temp.0.join("plugins");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("hex-view"), b"owned existing file").unwrap();
-        let report = install_samples_in(&root).unwrap();
+        let report = install_samples_in(&root, |_| Ok(())).unwrap();
         assert_eq!(
             std::fs::read(root.join("hex-view")).unwrap(),
             b"owned existing file"

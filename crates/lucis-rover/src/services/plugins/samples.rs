@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct InstallReport {
     pub(crate) installed: Vec<String>,
     pub(crate) preserved: Vec<String>,
@@ -47,13 +47,25 @@ impl std::fmt::Display for InstallFailure {
 
 impl std::error::Error for InstallFailure {}
 
-pub(crate) fn install_samples_in(root: &Path) -> Result<InstallReport, InstallFailure> {
-    install_using(root, |_, file, bytes| file.write_all(bytes))
+pub(crate) fn install_samples_in(
+    root: &Path,
+    receipt: impl FnMut(&InstallReport) -> Result<(), String>,
+) -> Result<InstallReport, InstallFailure> {
+    install_notifying(root, |_, file, bytes| file.write_all(bytes), receipt)
 }
 
+#[cfg(test)]
 pub(super) fn install_using(
     root: &Path,
+    write: impl FnMut(&Path, &mut File, &[u8]) -> io::Result<()>,
+) -> Result<InstallReport, InstallFailure> {
+    install_notifying(root, write, |_| Ok(()))
+}
+
+fn install_notifying(
+    root: &Path,
     mut write: impl FnMut(&Path, &mut File, &[u8]) -> io::Result<()>,
+    mut receipt: impl FnMut(&InstallReport) -> Result<(), String>,
 ) -> Result<InstallReport, InstallFailure> {
     let mut report = InstallReport::default();
     if let Err(error) = osfs::create_dir_all(root) {
@@ -71,6 +83,9 @@ pub(super) fn install_using(
             Ok(true) => report.installed.push(id.into()),
             Ok(false) => report.preserved.push(id.into()),
             Err(message) => return Err(InstallFailure { report, message }),
+        }
+        if let Err(message) = receipt(&report) {
+            return Err(InstallFailure { report, message });
         }
     }
     Ok(report)

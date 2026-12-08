@@ -30,6 +30,11 @@ Cancellation is cooperative between stages, not inside a running native call or 
 compilation. These are input limits, not a bound on total compiled-module memory or an
 atomic snapshot of a multi-file plugin package.
 
+Discovery and Wasm compilation run in the background. Repeated Reload requests coalesce;
+an obsolete result cannot replace the current catalog. Settings shows loading and persistent
+failure state. Closing cancels reads and waits for their actual exit; Keep running resumes
+the latest interrupted request without overlapping its old worker.
+
 ## Manifest
 
 ```toml
@@ -114,6 +119,12 @@ folders, files and junctions are left unchanged and keep their current enabled/d
 installation reports which entries were preserved. To replace an existing example, first back up
 or move its folder yourself. A failed installation retains completed packages and reports the
 failure; cleanup removes only the unfinished files created by that attempt.
+
+Sample installation and plugins-folder creation also run in the background. Accepted requests
+finish before normal app shutdown; confirmed package receipts survive a later worker failure.
+Failures pause closing and are not replayed automatically. Only confirmed newly installed
+samples are enabled. Folder navigation happens only after successful creation, in the pane
+that requested it. These requests serialize with file mutations and plugin actions.
 
 | Sample | Kind |
 |---|---|

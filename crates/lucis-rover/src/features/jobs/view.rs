@@ -296,6 +296,7 @@ impl App {
         let network_reads = self.network.reads_running();
         let network_connection = self.network.connections_running();
         let plugin_columns = self.plugins.columns.is_busy();
+        let plugin_discovery = self.plugins.discovery_running();
         let plugin_action = self.plugins.actions_running();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
@@ -307,7 +308,7 @@ impl App {
             } else if persistence { "Application operation data hasn't been saved" }
             else if storage { "A storage request is still running" }
             else if network_connection { "A network connection request is still running" }
-            else if plugin_action { "A plugin action is still running" }
+            else if plugin_action { "A plugin request is still running" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -315,6 +316,7 @@ impl App {
             else if inventory && closing { "Stopping storage discovery" }
             else if health && closing { "Stopping drive-health discovery" }
             else if network_reads && closing { "Stopping network discovery" }
+            else if plugin_discovery && closing { "Stopping plugin discovery" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -363,7 +365,10 @@ impl App {
                 ui.label("Closing cancels plugin column reads and waits for executing file/preview code to return. Keep running can request the visible cells again without overlapping the old worker.");
             }
             if plugin_action {
-                ui.label("Closing waits for the accepted plugin action rather than cancelling it. Hidden scripts retain their five-minute/output bounds, and a failure may leave partial changes. Windowed programs run independently after dispatch.");
+                ui.label("Closing waits for accepted plugin actions, sample installation and folder creation rather than abandoning them. Completed sample packages are retained after partial failure. Hidden scripts keep their five-minute/output bounds; windowed programs run independently after dispatch.");
+            }
+            if plugin_discovery {
+                ui.label("Closing cancels plugin discovery and waits for executing reads or Wasm compilation to return. Keep running can safely resume the latest request.");
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
@@ -401,7 +406,7 @@ impl App {
                     else if persistence { "Retry saving and close" }
                     else if storage { "Finish storage request and close" }
                     else if network_connection { "Finish network request and close" }
-                    else if plugin_action { "Finish plugin action and close" }
+                    else if plugin_action { "Finish plugin request and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

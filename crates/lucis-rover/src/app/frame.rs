@@ -100,7 +100,7 @@ impl eframe::App for App {
             self.notify(n);
         }
         crate::chrome::edge_resize(&ctx);
-        let mut notices = self.poll_plugin_actions();
+        let mut notices = self.poll_plugin_work();
         notices.extend(self.search.poll());
         notices.extend(self.poll_properties());
         notices.extend(self.poll_external_launches());

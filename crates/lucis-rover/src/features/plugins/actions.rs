@@ -114,7 +114,7 @@ impl Update {
 
 impl PluginState {
     pub(crate) fn actions_running(&self) -> bool {
-        self.actions.pending.is_some()
+        self.actions.pending.is_some() || self.management_running()
     }
 
     pub(crate) fn action_label(&self) -> Option<&str> {
@@ -122,6 +122,7 @@ impl PluginState {
             .pending
             .as_ref()
             .map(|pending| pending.intent.action.title.as_str())
+            .or_else(|| self.management_label())
     }
 
     pub(crate) fn action_error(&self) -> Option<&str> {
@@ -130,17 +131,24 @@ impl PluginState {
 
     pub(crate) fn block_actions(&mut self) {
         self.actions.closing = true;
+        self.close_discovery();
     }
 
     pub(crate) fn resume_actions(&mut self) {
         self.actions.closing = false;
     }
 
+    pub(super) fn requests_blocked(&self) -> bool {
+        self.actions.closing
+    }
+
     pub(super) fn action_admission(&self) -> Result<(), String> {
         if self.actions.closing {
             Err("Choose Keep running before starting another plugin action.".into())
-        } else if self.actions_running() {
+        } else if self.actions.pending.is_some() {
             Err("Wait for the current plugin action to finish before starting another.".into())
+        } else if self.management_running() {
+            Err("Wait for plugin installation or folder creation to finish before starting another plugin request.".into())
         } else {
             Ok(())
         }

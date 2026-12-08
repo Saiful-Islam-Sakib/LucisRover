@@ -12,8 +12,8 @@ use crate::{
 use crate::services::plugins::*;
 pub(crate) use crate::services::plugins::{ActionRef, ColRef, all_columns, columns_for};
 
+pub(crate) use super::state::PluginState;
 use super::state::*;
-pub(crate) use super::state::{PageAction, PluginState};
 
 pub(crate) struct MenuItem {
     pub r: ActionRef,
@@ -137,64 +137,6 @@ pub(crate) fn shortcuts(plugins: &Snapshot) -> Vec<(ActionRef, KeyboardShortcut)
 }
 
 impl App {
-    pub(crate) fn plugins_scan(&mut self) {
-        self.plugins.scan();
-        self.plugins_sync();
-        if let Some(error) = self.plugins.discovery_error() {
-            self.notify(error.to_owned());
-        }
-    }
-
-    /// Replaces the enabled snapshot after a scan or a settings change.
-    pub(crate) fn plugins_sync(&mut self) {
-        self.plugins.sync(&self.settings.plugins_enabled);
-    }
-
-    pub(crate) fn plugin_page_action(&mut self, a: PageAction) {
-        if matches!(a, PageAction::InstallSamples)
-            && let Err(error) = self.plugin_action_allowed()
-        {
-            self.notify(error);
-            return;
-        }
-        match a {
-            PageAction::OpenFolder => {
-                if let Some(d) = plugins_dir() {
-                    let _ = std::fs::create_dir_all(&d);
-                    self.settings_open = false;
-                    self.open_tab(self.active, d, true);
-                }
-            }
-            PageAction::Reload => {
-                self.plugins_scan();
-                self.notify(self.plugins.scan_notice());
-            }
-            PageAction::InstallSamples => {
-                let (report, notice) = match install_samples() {
-                    Ok(report) => {
-                        let notice = report.summary();
-                        (report, notice)
-                    }
-                    Err(failure) => {
-                        let notice = failure.to_string();
-                        (failure.report, notice)
-                    }
-                };
-                for id in report.installed {
-                    if !self.settings.plugins_enabled.contains(&id) {
-                        self.settings.plugins_enabled.push(id);
-                    }
-                }
-                self.plugins_scan();
-                let notice = match self.plugins.discovery_error() {
-                    Some(error) => format!("{notice}\n{error}"),
-                    None => notice,
-                };
-                self.notify(notice);
-            }
-        }
-    }
-
     /// Items an action started from `place` works on: the selection, or the current folder
     /// when nothing is selected (always the folder for the background menu).
     fn plugin_items(&self, s: usize, place: mp::Place) -> Vec<mp::Item> {

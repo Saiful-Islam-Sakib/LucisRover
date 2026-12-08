@@ -1127,6 +1127,7 @@ impl App {
                 || self.drive_health.native_running()
                 || self.network.reads_running()
                 || self.plugins.columns.is_busy()
+                || self.plugins.discovery_running()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1179,6 +1180,12 @@ impl App {
         self.network.resume_connections();
         self.plugins.columns.keep_running();
         self.plugins.resume_actions();
+        if let Err(error) = self
+            .plugins
+            .resume_discovery(&crate::ui::repaint::wake(&self.ctx))
+        {
+            self.notify(error);
+        }
         self.resume_network_reads();
         self.shell.keep_running();
         self.storage.resume_actions();
@@ -1226,6 +1233,7 @@ impl App {
         let health = self.drive_health.native_running();
         let network = self.network.reads_running();
         let plugin_columns = self.plugins.columns.is_busy();
+        let plugin_discovery = self.plugins.discovery_running();
         if self.index.is_busy()
             || self.content.is_busy()
             || self.shell.is_running()
@@ -1233,8 +1241,10 @@ impl App {
             || health
             || network
             || plugin_columns
+            || plugin_discovery
         {
-            self.ops.confirm_quit |= inventory || health || network || plugin_columns;
+            self.ops.confirm_quit |=
+                inventory || health || network || plugin_columns || plugin_discovery;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

@@ -2163,6 +2163,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Discovery/installation are still synchronous; actual-exit query/accepted-management
   ownership is next. Other Phase 3-5/final workspace/system gates remain incomplete.
 
+- Plugin discovery/management ownership is complete. One actual-live latest query
+  performs bounded scanning/Wasm compilation off rendering, coalesces replacements
+  and preserves current/retired domain and late failures. Normal close cancels/waits;
+  Keep running resumes only the latest captured input. Enabled snapshot publication
+  remains on the feature boundary, with the prepared preview-revision refresh policy.
+  One accepted management task owns immutable sample/folder requests through actual
+  exit. A bounded per-package receipt FIFO preserves confirmed installation prefixes
+  after later panic; terminal partial reports and independent late failures also survive.
+  Existing custom entries/settings remain unchanged. Other mutations/plugin actions
+  serialize, late submissions are rejected, accepted work is not cancelled/replayed,
+  failure pauses close, and related panes/caches refresh. Folder location/creation
+  failures are explicit; successful navigation retains its captured pane.
+  Eight added cases and all **157 selected app cases pass** (2834), with formatting,
+  strict app all-target Clippy, app build and whitespace. The initial focused 31 cases
+  passed at 2833; its unused re-export warning was removed before the final strict gate.
+  Native columns exit zero, retain PNG/hash/192 B/64 x 32 and match the accepted snapshot
+  scene with **zero / 2,052,000 raw changed pixels**, zero tolerances/no masks (2835).
+  Three further native Settings replays explicitly exit zero (2837): installation
+  preserves both custom hashes/disabled id and verifies all four new ids/seven bundled
+  files; Open folder actually creates/navigates to the owned directory and persists
+  its tab; an invalid-directory sentinel remains unchanged with the diagnostic visible.
+  All use the same final executable; actions settle the pointer before clicks.
+  Evidence: `refactor-plugin-tasks/discovery-ownership-verification.json`.
+  No plugin scripts/associations/admin/mount mutations were selected; ordinary startup
+  can request read-only WSL discovery. Pending-management native quit UI is not claimed;
+  actual close/Keep running/callback failure contracts are exercised headlessly.
+  External windowed programs remain independent; paths are not object leases and
+  package installation is not transactional/power-loss durable. The entire plugin
+  worker family is complete. Cloud/tools/update/terminal workers and the remaining
+  App/persistence/platform/provider/docs/final workspace/system gates are still open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

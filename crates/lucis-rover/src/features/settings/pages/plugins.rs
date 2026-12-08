@@ -25,6 +25,15 @@ pub(in crate::features::settings) fn plugins_page(
     if let Some(error) = plugins.action_error() {
         ui.label(RichText::new(error).color(t.warn));
     }
+    if plugins.discovery_running() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("Loading plugins...").color(t.muted));
+        });
+    }
+    if let Some(error) = plugins.management_error() {
+        ui.label(RichText::new(error).color(t.warn));
+    }
     if let Some(error) = plugins.discovery_error() {
         ui.label(RichText::new(error).color(t.warn));
     }
@@ -84,7 +93,11 @@ pub(in crate::features::settings) fn plugins_page(
         });
     }
     section(ui, "INSTALLED", t);
-    if all.is_empty() && plugins.discovery_error().is_none() && !filtering() {
+    if all.is_empty()
+        && !plugins.discovery_running()
+        && plugins.discovery_error().is_none()
+        && !filtering()
+    {
         ui.label(
             RichText::new(
                 "No plugins yet. Put each plugin in its own folder (with a plugin.toml) inside \

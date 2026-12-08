@@ -1,13 +1,12 @@
+use super::super::tests::{TIMEOUT, held_wake};
 use super::*;
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
-    sync::{Mutex, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
-
-const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn intent() -> Intent {
     let action = mp::Manifest::parse(
@@ -76,21 +75,6 @@ fn command_arguments(intent: &Intent) -> Vec<OsString> {
     let command = runs[0].command();
     assert_eq!(command.get_current_dir(), Some(intent.dir.as_path()));
     command.get_args().map(OsString::from).collect()
-}
-
-fn held_wake(fail: bool) -> (Wake, mpsc::Receiver<()>, mpsc::Sender<()>) {
-    let owner = thread::current().id();
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let release_rx = Mutex::new(release_rx);
-    let wake = Wake::new(move |_| {
-        if thread::current().id() != owner {
-            ready_tx.send(()).unwrap();
-            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
-            assert!(!fail, "late plugin action wake failure");
-        }
-    });
-    (wake, ready_rx, release_tx)
 }
 
 #[test]
@@ -210,7 +194,7 @@ fn confirmed_output_and_domain_errors_survive_independent_late_exit_failure() {
         assert_eq!(update.result.as_ref(), Some(&expected));
         assert!(update.failed);
         let error = state.action_error().unwrap();
-        assert!(error.contains("late plugin action wake failure"));
+        assert!(error.contains("late plugin worker wake failure"));
         let mut notices = update.notices.clone();
         match expected {
             Ok(text) => {
@@ -227,7 +211,7 @@ fn confirmed_output_and_domain_errors_survive_independent_late_exit_failure() {
         assert!(
             notices
                 .join("\n")
-                .contains("late plugin action wake failure")
+                .contains("late plugin worker wake failure")
         );
         assert!(state.poll_actions().is_none());
     }

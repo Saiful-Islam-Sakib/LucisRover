@@ -1,8 +1,8 @@
 //! Feature state and non-rendering logic.
 
-use crate::services::plugins::{self, ColumnCache, Snapshot};
+use crate::services::plugins::{ColumnCache, Snapshot};
 use lucis_rover_plugins as mp;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the Settings page asked for.
 pub(crate) enum PageAction {
@@ -28,23 +28,18 @@ pub(crate) struct PluginState {
     scan_error: Option<String>,
     pub columns: ColumnCache,
     pub(super) actions: super::actions::Actions,
+    pub(super) discovery: super::discovery::Discovery,
+    pub(super) management: super::management::Management,
     pub(super) confirm: Option<Confirm>,
 }
 
 impl PluginState {
-    pub(super) fn scan(&mut self) {
-        if let Some(dir) = plugins::plugins_dir() {
-            self.scan_in(&dir);
-        } else {
-            self.accept_scan(Err("Couldn't determine the settings/plugins folder.".into()));
-        }
-    }
-
-    fn scan_in(&mut self, dir: &Path) {
+    #[cfg(test)]
+    fn scan_in(&mut self, dir: &std::path::Path) {
         self.accept_scan(mp::scan(dir));
     }
 
-    fn accept_scan(&mut self, result: Result<mp::ScanReport, String>) {
+    pub(super) fn accept_scan(&mut self, result: Result<mp::ScanReport, String>) {
         let report = match result {
             Ok(report) => report,
             Err(error) => {
@@ -67,13 +62,19 @@ impl PluginState {
         self.enabled = None;
     }
 
-    pub(crate) fn discovery_error(&self) -> Option<&str> {
-        self.scan_error.as_deref()
+    pub(crate) fn discovery_error(&self) -> Option<String> {
+        let messages: Vec<_> = self
+            .scan_error
+            .iter()
+            .map(String::as_str)
+            .chain(self.discovery.error())
+            .collect();
+        (!messages.is_empty()).then(|| messages.join("\n"))
     }
 
     pub(super) fn scan_notice(&self) -> String {
         if let Some(error) = self.discovery_error() {
-            return error.to_owned();
+            return error;
         }
         let bad = self
             .all
@@ -156,7 +157,7 @@ mod tests {
     #[test]
     fn a_failed_catalog_refresh_does_not_silently_disable_the_previous_plugins() {
         let mut state = state("retained");
-        let invalid_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let invalid_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         assert!(invalid_root.is_file());
         state.scan_in(&invalid_root);
         state.sync(&["retained".into()]);
