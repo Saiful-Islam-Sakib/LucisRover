@@ -14,7 +14,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::{decode, read_bytes};
 
 mod recovery;
+pub(crate) use recovery::{RecoverySnapshot, ResolutionFiles};
 
+#[derive(Clone)]
 pub(crate) struct JsonStore<T> {
     path: PathBuf,
     limit: u64,
@@ -27,17 +29,7 @@ pub(crate) struct JsonStore<T> {
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     pub(crate) fn open(path: &Path, limit: u64, missing: T) -> io::Result<Self> {
-        let path = if path.is_absolute() {
-            path.to_owned()
-        } else {
-            std::env::current_dir()?.join(path)
-        };
-        if !path.is_absolute() || path.file_name().is_none() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "The configuration requires an unambiguous absolute filename.",
-            ));
-        }
+        let path = Self::absolute_path(path)?;
         let bytes = read_bytes(&path, limit)?;
         let value = bytes.as_deref().map(decode).transpose()?.unwrap_or(missing);
         Ok(Self {
@@ -51,8 +43,27 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         })
     }
 
+    fn absolute_path(path: &Path) -> io::Result<PathBuf> {
+        let path = if path.is_absolute() {
+            path.to_owned()
+        } else {
+            std::env::current_dir()?.join(path)
+        };
+        if !path.is_absolute() || path.file_name().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The configuration requires an unambiguous absolute filename.",
+            ));
+        }
+        Ok(path)
+    }
+
     pub(crate) fn value(&self) -> &T {
         &self.value
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub(crate) fn edit(&mut self) -> io::Result<&mut T> {

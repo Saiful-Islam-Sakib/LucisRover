@@ -11,6 +11,7 @@ use crate::{
 use super::state::CloudState;
 
 mod reconciliation;
+mod recovery;
 
 pub(super) enum Event {
     Progress(String),
@@ -32,6 +33,7 @@ pub(super) struct Configuration {
     progress: String,
     error: Option<String>,
     reconciliation: reconciliation::Reconciliation,
+    recovery: recovery::Recovery,
 }
 
 pub(super) struct Update {
@@ -43,12 +45,17 @@ pub(super) struct Update {
 
 impl CloudState {
     pub(crate) fn configuration_running(&self) -> bool {
-        self.configuration.pending.is_some() || self.configuration.reconciliation.running()
+        self.configuration.pending.is_some()
+            || self.configuration.reconciliation.running()
+            || self.snapshot_recovery_running()
+            || self.recovery_dialog.is_some()
     }
 
     pub(crate) fn block_configuration(&mut self) {
         self.configuration.closing = true;
+        self.recovery_dialog = None;
         self.configuration.reconciliation.cancel_read_only();
+        self.configuration.recovery.cancel_read_only();
         self.svc.cancel_startup();
     }
 
@@ -64,8 +71,10 @@ impl CloudState {
     }
 
     pub(super) fn configuration_progress(&self) -> Option<&str> {
-        self.configuration_running()
-            .then_some(&self.configuration.progress)
+        (self.configuration.pending.is_some()
+            || self.configuration.reconciliation.running()
+            || self.snapshot_recovery_running())
+        .then_some(&self.configuration.progress)
     }
 
     pub(super) fn configuration_error(&self) -> Option<&str> {
@@ -77,11 +86,15 @@ impl CloudState {
             pending.task.cancel();
         }
         self.configuration.reconciliation.cancel();
+        self.configuration.recovery.cancel();
     }
 
     pub(super) fn configuration_admission(&self) -> Result<(), String> {
         if self.configuration.closing {
             return Err("Choose Keep running before changing cloud connections.".into());
+        }
+        if self.recovery_dialog.is_some() {
+            return Err("Close the cloud recovery review before starting another request.".into());
         }
         if self.configuration_running() {
             return Err(
@@ -89,6 +102,11 @@ impl CloudState {
             );
         }
         Ok(())
+    }
+
+    pub(super) fn clear_recovery_errors(&mut self) {
+        self.configuration.error = None;
+        self.configuration.reconciliation.clear_message();
     }
 
     pub(super) fn start_configuration(
@@ -239,6 +257,9 @@ impl CloudState {
     }
 
     pub(super) fn poll_configuration(&mut self) -> Option<Update> {
+        if let Some(update) = self.poll_snapshot_recovery() {
+            return Some(update);
+        }
         if let Some(update) = self.poll_reconciliation() {
             return Some(update);
         }

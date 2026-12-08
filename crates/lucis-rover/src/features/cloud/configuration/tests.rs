@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod snapshot_recovery;
+
 struct Fixture(PathBuf);
 
 impl Fixture {

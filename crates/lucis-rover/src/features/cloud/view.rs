@@ -18,6 +18,8 @@ use crate::{
 use super::state::*;
 pub(crate) use super::state::{CloudAction, CloudState};
 
+mod recovery;
+
 const GREEN: Color32 = Color32::from_rgb(52, 199, 89);
 
 const FIELD_W: f32 = 330.0;
@@ -138,6 +140,14 @@ impl App {
             }
             return action;
         }
+        if let Some(warning) = self
+            .cloud
+            .metadata
+            .as_ref()
+            .and_then(cloud::Metadata::recovery_warning)
+        {
+            ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).wrap());
+        }
         if let Some(progress) = self.cloud.configuration_progress() {
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
@@ -199,6 +209,28 @@ impl App {
                 .on_hover_text(path.display().to_string())
                 .clicked()
             {
+                action = Some(CloudAction::ShowRecovery);
+            }
+        }
+        if (self.cloud.recovery_path().is_some()
+            || self.cloud.pending_change().is_some()
+            || self.cloud.persistence_pending())
+            && !self.cloud.configuration_running()
+            && ui.button("Review retained snapshots").on_hover_text(
+                "Choose a version with immutable archives of all inputs, or explicitly remove unresolved shortcuts without changing the backend."
+            ).clicked()
+        {
+            action = Some(CloudAction::ReviewRecovery);
+        }
+        if let Some(files) = self.cloud.snapshot_archives() {
+            let primary = files.primary.as_ref().map_or_else(
+                || "previously missing".into(),
+                |path| path.display().to_string(),
+            );
+            if ui.button("Show preserved snapshots").on_hover_text(format!(
+                "Last confirmed recovery.\nOriginal primary: {primary}\nRecovery copy: {}\nAccepted snapshot: {}",
+                files.recovery.display(), files.live.display()
+            )).clicked() {
                 action = Some(CloudAction::ShowRecovery);
             }
         }
@@ -306,6 +338,7 @@ impl App {
                 | CloudAction::ShowRecovery
                 | CloudAction::Recheck
                 | CloudAction::ResolveKnown
+                | CloudAction::ReviewRecovery
                 | CloudAction::Open(_)
                 | CloudAction::Disconnect(_)
         ) && let Err(error) = self.cloud.metadata_ready()
@@ -331,7 +364,10 @@ impl App {
                 Err(error) => self.notify(error),
             },
             CloudAction::ShowRecovery => {
-                if let Some(parent) = self.cloud.recovery_path().and_then(std::path::Path::parent) {
+                if let Some(parent) = self.cloud.recovery_path()
+                    .or_else(|| self.cloud.snapshot_archives().map(|files| files.live.as_path()))
+                    .and_then(std::path::Path::parent)
+                {
                     self.navigate(s, parent.to_owned());
                 }
             }
@@ -343,6 +379,14 @@ impl App {
                     apply, &crate::ui::repaint::wake(&self.ctx)
                 ) {
                     self.notify(error);
+                }
+            }
+            CloudAction::ReviewRecovery => {
+                match self.cloud_change_admission().and_then(|()| self.cloud.review_recovery(
+                    &crate::ui::repaint::wake(&self.ctx)
+                )) {
+                    Ok(()) => {}
+                    Err(error) => self.notify(error),
                 }
             }
             CloudAction::Open(id) => {
@@ -433,7 +477,9 @@ impl App {
     }
 
     pub(crate) fn cloud_dialogs(&mut self, ctx: &egui::Context) {
-        if self.cloud.remove.is_some() {
+        if self.cloud.recovery_dialog.is_some() {
+            self.cloud_recovery_dialog(ctx);
+        } else if self.cloud.remove.is_some() {
             self.cloud_remove_dialog(ctx);
         } else if self.cloud.dialog.is_some() {
             self.cloud_dialog(ctx);
@@ -738,6 +784,16 @@ impl App {
         secrets: BTreeMap<String, String>,
         sign_in: bool,
     ) -> Result<(), String> {
+        self.cloud_change_admission()?;
+        self.cloud.start_configuration(
+            change,
+            secrets,
+            sign_in,
+            &crate::ui::repaint::wake(&self.ctx),
+        )
+    }
+
+    fn cloud_change_admission(&self) -> Result<(), String> {
         if let Some(reason) = self.ops.mutation_block_reason() {
             return Err(reason.into());
         }
@@ -756,12 +812,7 @@ impl App {
                 "Wait for component installation before changing cloud configuration.".into(),
             );
         }
-        self.cloud.start_configuration(
-            change,
-            secrets,
-            sign_in,
-            &crate::ui::repaint::wake(&self.ctx),
-        )
+        Ok(())
     }
 }
 

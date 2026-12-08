@@ -1,3 +1,4 @@
+use super::super::read_file;
 use super::*;
 use serde::Deserialize;
 
@@ -15,37 +16,283 @@ pub(crate) struct Recovery<T> {
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     pub(crate) fn recovery_path(&self) -> io::Result<PathBuf> {
-        let mut name = self
-            .path
-            .file_name()
-            .ok_or_else(|| io::Error::other("The configuration has no filename."))?
-            .to_os_string();
-        name.push(".recovery.json");
-        Ok(self.path.with_file_name(name))
+        recovery_path(&self.path)
     }
 
     pub(crate) fn recovery(&self) -> io::Result<Option<Recovery<T>>> {
-        let recovery: Option<Recovery<T>> =
-            read_bytes(&self.recovery_path()?, self.recovery_limit()?)?
-                .as_deref()
-                .map(decode)
-                .transpose()?;
-        if let Some(recovery) = &recovery
-            && (recovery.version != VERSION
-                || !recovery.source.is_absolute()
-                || recovery.source.file_name().is_none()
-                || recovery.base.as_ref().is_some_and(|base| {
-                    base.len() != 64 || !base.bytes().all(|byte| byte.is_ascii_hexdigit())
-                }))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "The configuration recovery snapshot is invalid or uses an unsupported version. Both files were kept.",
-            ));
-        }
-        Ok(recovery)
+        read_bytes(&self.recovery_path()?, self.recovery_limit()?)?
+            .as_deref()
+            .map(decode_recovery)
+            .transpose()
+    }
+}
+
+pub(crate) struct RecoverySnapshot<T> {
+    pub(crate) live: T,
+    pub(crate) saved: Result<Option<T>, String>,
+    pub(crate) recovered: Result<Option<T>, String>,
+    pub(crate) origin: Option<PathBuf>,
+    path: PathBuf,
+    revision: u64,
+    primary: Option<RetainedFile>,
+    recovery: Option<RetainedFile>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ResolutionFiles {
+    pub(crate) primary: Option<PathBuf>,
+    pub(crate) recovery: PathBuf,
+    pub(crate) live: PathBuf,
+}
+
+struct RetainedFile {
+    reference: FileReference,
+    hash: blake3::Hash,
+}
+
+impl RetainedFile {
+    fn open(path: &Path, limit: u64) -> io::Result<Option<(Self, Vec<u8>)>> {
+        let reference = match FileReference::open_source(path) {
+            Ok(reference) => reference,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let bytes = read_file(reference.read_snapshot()?, limit)?;
+        Ok(Some((
+            Self {
+                reference,
+                hash: blake3::hash(&bytes),
+            },
+            bytes,
+        )))
+    }
+}
+
+impl<T: DeserializeOwned + Serialize> JsonStore<T> {
+    /// Loads a valid recovery without claiming the primary was readable or repaired.
+    pub(crate) fn open_recovery(path: &Path, limit: u64) -> io::Result<Self> {
+        let path = Self::absolute_path(path)?;
+        let primary = read_bytes(&path, limit)?;
+        let bytes = read_bytes(&recovery_path(&path)?, recovery_limit(limit)?)?
+            .ok_or_else(|| io::Error::other("There is no configuration recovery snapshot."))?;
+        let recovery: Recovery<T> = decode_recovery(&bytes)?;
+        Ok(Self {
+            path,
+            limit,
+            value: recovery.pending,
+            base: primary.as_deref().map(blake3::hash),
+            unconfirmed: None,
+            revision: 0,
+            saved_revision: 0,
+        })
     }
 
+    pub(crate) fn recovery_snapshot(&self, live: T) -> io::Result<RecoverySnapshot<T>> {
+        encode(&live, self.limit)?;
+        let primary = RetainedFile::open(&self.path, self.limit)?;
+        let recovery = RetainedFile::open(&self.recovery_path()?, self.recovery_limit()?)?;
+        let saved = primary
+            .as_ref()
+            .map(|(_, bytes)| decode(bytes))
+            .transpose()
+            .map_err(|error| error.to_string());
+        let decoded = recovery
+            .as_ref()
+            .map(|(_, bytes)| decode_recovery::<T>(bytes))
+            .transpose();
+        let origin = decoded
+            .as_ref()
+            .ok()
+            .and_then(|recovery| recovery.as_ref().map(|recovery| recovery.source.clone()));
+        Ok(RecoverySnapshot {
+            live,
+            saved,
+            recovered: decoded
+                .map(|recovery| recovery.map(|recovery| recovery.pending))
+                .map_err(|error| error.to_string()),
+            origin,
+            path: self.path.clone(),
+            revision: self.revision,
+            primary: primary.map(|(file, _)| file),
+            recovery: recovery.map(|(file, _)| file),
+        })
+    }
+
+    pub(crate) fn resolve_snapshot(
+        &mut self,
+        snapshot: RecoverySnapshot<T>,
+        selected: T,
+    ) -> io::Result<ResolutionFiles> {
+        self.resolve_snapshot_using(snapshot, selected, |_| {})
+    }
+
+    pub(super) fn resolve_snapshot_using(
+        &mut self,
+        snapshot: RecoverySnapshot<T>,
+        selected: T,
+        after_archive: impl FnOnce(&Path),
+    ) -> io::Result<ResolutionFiles> {
+        if snapshot.path != self.path || snapshot.revision != self.revision {
+            return Err(io::Error::other(
+                "The live configuration changed after review. Reopen recovery; no input was archived.",
+            ));
+        }
+        let next_revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("The configuration revision limit was reached."))?;
+        let selected_bytes = encode(&selected, self.limit)?;
+        let retained_bytes = encode(
+            &Recovery {
+                version: VERSION,
+                source: self.path.clone(),
+                base: self.base.map(|base| base.to_hex().to_string()),
+                pending: &snapshot.live,
+            },
+            self.recovery_limit()?,
+        )?;
+        let marker = self.recovery_path()?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| io::Error::other("The configuration has no parent folder."))?;
+        fs::create_dir_all(os_path(parent))?;
+        let _lock = writer_lock(parent)?;
+        unchanged(snapshot.primary.as_ref(), &self.path)?;
+        unchanged(snapshot.recovery.as_ref(), &marker)?;
+
+        let live_archive = archive_name(&self.path, "live-recovery")?;
+        publish_confirmed(&live_archive, &retained_bytes, self.recovery_limit()?)?;
+        let mut primary_archive = None;
+        let mut recovery_archive = None;
+        let result = (|| {
+            let recovery = match snapshot.recovery {
+                Some(recovery) => recovery,
+                None => publish_confirmed(&marker, &retained_bytes, self.recovery_limit()?)?,
+            };
+            if let Some(primary) = snapshot.primary {
+                let path = archive_name(&self.path, "saved-recovery")?;
+                primary.reference.move_at_no_replace(&self.path, &path)?;
+                primary_archive = Some(path);
+            }
+            after_archive(&self.path);
+            let published = publish_confirmed(&self.path, &selected_bytes, self.limit)?;
+            // Keep the new primary undeletable until its recovery inhibitor is archived.
+            let _reader = published.reference.read_snapshot()?;
+            if !published.reference.matches_path(&self.path)? {
+                return Err(io::Error::other("The resolved configuration was replaced."));
+            }
+            let archived = archive_name(&marker, "resolved")?;
+            recovery.reference.move_at_no_replace(&marker, &archived)?;
+            recovery_archive = Some(archived);
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let primary = primary_archive.as_ref().map_or_else(
+                || "not moved".into(),
+                |path: &PathBuf| path.display().to_string(),
+            );
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "Configuration recovery stopped: {error}. Live state was preserved at {}; original primary: {primary}. Recovery files were not deleted; reopen review before retrying. No foreign collision was replaced.",
+                    live_archive.display()
+                ),
+            ));
+        }
+        let recovery_archive = recovery_archive.ok_or_else(|| {
+            io::Error::other(
+                "The recovery marker archive was not acknowledged; retained files require review.",
+            )
+        })?;
+        self.value = selected;
+        self.base = Some(blake3::hash(&selected_bytes));
+        self.unconfirmed = None;
+        self.revision = next_revision;
+        self.saved_revision = next_revision;
+        Ok(ResolutionFiles {
+            primary: primary_archive,
+            recovery: recovery_archive,
+            live: live_archive,
+        })
+    }
+}
+
+fn recovery_path(path: &Path) -> io::Result<PathBuf> {
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("The configuration has no filename."))?
+        .to_os_string();
+    name.push(".recovery.json");
+    Ok(path.with_file_name(name))
+}
+
+fn recovery_limit(limit: u64) -> io::Result<u64> {
+    limit
+        .checked_add(MAX_OVERHEAD)
+        .ok_or_else(|| io::Error::other("The configuration recovery size limit overflowed."))
+}
+
+fn decode_recovery<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<Recovery<T>> {
+    let recovery: Recovery<T> = decode(bytes)?;
+    if recovery.version != VERSION
+        || !recovery.source.is_absolute()
+        || recovery.source.file_name().is_none()
+        || recovery.base.as_ref().is_some_and(|base| {
+            base.len() != 64 || !base.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The configuration recovery snapshot is invalid or uses an unsupported version. Both files were kept.",
+        ));
+    }
+    Ok(recovery)
+}
+
+fn unchanged(expected: Option<&RetainedFile>, path: &Path) -> io::Result<()> {
+    let matches = match expected {
+        Some(file) => file.reference.matches_path(path)?,
+        None => match FileReference::open(path) {
+            Ok(_) => false,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        },
+    };
+    if !matches {
+        return Err(io::Error::other(
+            "A reviewed configuration entry was replaced. Reopen recovery; no input was archived.",
+        ));
+    }
+    Ok(())
+}
+
+fn publish_confirmed(path: &Path, bytes: &[u8], limit: u64) -> io::Result<RetainedFile> {
+    publish_bytes(path, bytes, false, || {})?;
+    let (file, _) = RetainedFile::open(path, limit)?
+        .ok_or_else(|| io::Error::other("The published recovery file disappeared."))?;
+    if file.hash != blake3::hash(bytes) || !file.reference.matches_path(path)? {
+        return Err(io::Error::other(
+            "The recovery publication could not be confirmed. Existing files were kept.",
+        ));
+    }
+    Ok(file)
+}
+
+fn archive_name(path: &Path, kind: &str) -> io::Result<PathBuf> {
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("The configuration archive has no filename."))?
+        .to_os_string();
+    name.push(format!(".{kind}-"));
+    for byte in lucis_rover_platform::random::bytes::<16>()? {
+        name.push(format!("{byte:02x}"));
+    }
+    name.push(".json");
+    Ok(path.with_file_name(name))
+}
+
+impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     pub(crate) fn export_recovery(&mut self) -> io::Result<PathBuf> {
         self.export_recovery_using(|_| {})
     }
@@ -104,8 +351,6 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     }
 
     fn recovery_limit(&self) -> io::Result<u64> {
-        self.limit
-            .checked_add(MAX_OVERHEAD)
-            .ok_or_else(|| io::Error::other("The configuration recovery size limit overflowed."))
+        recovery_limit(self.limit)
     }
 }

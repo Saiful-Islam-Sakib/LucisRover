@@ -17,6 +17,7 @@ pub(crate) struct CloudState {
     pub(super) configuration: Configuration,
     pub(super) persistence_error: Option<String>,
     pub dialog: Option<CloudDialog>,
+    pub(super) recovery_dialog: Option<RecoveryDialog>,
     /// Id of the connection waiting for "Remove?" confirmation.
     pub remove: Option<String>,
     pub install: Option<Arc<Task>>,
@@ -46,6 +47,7 @@ impl CloudState {
             configuration: Configuration::default(),
             persistence_error: None,
             dialog: None,
+            recovery_dialog: None,
             remove: None,
             install: None,
             install_error: None,
@@ -55,7 +57,7 @@ impl CloudState {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.remove.is_some()
+        self.dialog.is_some() || self.remove.is_some() || self.recovery_dialog.is_some()
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&Conn> {
@@ -64,6 +66,9 @@ impl CloudState {
 
     pub(super) fn metadata_ready(&self) -> Result<(), String> {
         self.configuration_admission()?;
+        if self.snapshot_recovery_unresolved() {
+            return Err("Snapshot recovery stopped. Review the retained files before changing or connecting cloud drives.".into());
+        }
         match &self.load_error {
             Some(error) => Err(format!(
                 "{error}\nRestore cloud.json and choose Retry before changing or connecting cloud drives."
@@ -82,6 +87,14 @@ impl CloudState {
     }
 
     pub(super) fn save_metadata(&mut self) -> Result<(), String> {
+        if self.snapshot_recovery_unresolved() {
+            return Err(
+                "Review the stopped snapshot recovery before saving cloud metadata.".into(),
+            );
+        }
+        if self.snapshot_recovery_running() {
+            return Err("Wait for cloud snapshot recovery before saving metadata.".into());
+        }
         let result = match &mut self.metadata {
             Some(metadata) => metadata
                 .save(&self.conns)
@@ -95,7 +108,8 @@ impl CloudState {
     }
 
     pub(crate) fn persistence_pending(&self) -> bool {
-        self.persistence_error.is_some()
+        self.snapshot_recovery_unresolved()
+            || self.persistence_error.is_some()
             || self
                 .metadata
                 .as_ref()
@@ -107,6 +121,14 @@ impl CloudState {
     }
 
     pub(crate) fn retry_persistence(&mut self) -> Result<(), String> {
+        if self.snapshot_recovery_unresolved() {
+            return Err("Snapshot recovery requires a fresh review. Ordinary save Retry cannot acknowledge or replay its file transaction.".into());
+        }
+        if self.snapshot_recovery_applying()
+            || self.snapshot_recovery_running() && self.persistence_pending()
+        {
+            return Err("Wait for cloud snapshot recovery before retrying metadata.".into());
+        }
         let result = if self.persistence_pending() {
             if let Some(metadata) = &mut self.metadata
                 && metadata.pending_change().is_some()
@@ -189,6 +211,12 @@ impl CloudState {
     }
 }
 
+pub(super) struct RecoveryDialog {
+    pub review: cloud::RecoveryReview,
+    pub choice: cloud::SnapshotChoice,
+    pub unlink: bool,
+}
+
 pub(crate) struct CloudDialog {
     pub(super) picking: bool,
     pub(super) kind: Kind,
@@ -214,6 +242,7 @@ pub(crate) enum CloudAction {
     ShowRecovery,
     Recheck,
     ResolveKnown,
+    ReviewRecovery,
     Open(String),
     Connect(String),
     Disconnect(String),
@@ -419,13 +448,50 @@ mod tests {
         assert!(state.startup_connections().is_err());
         let restarted =
             CloudState::from_loaded(&Wake::new(|_| {}), cloud::Metadata::open(&fixture.path()));
-        assert!(restarted.load_error.is_some());
+        assert!(restarted.load_error.is_none());
+        assert!(
+            restarted
+                .metadata
+                .as_ref()
+                .unwrap()
+                .recovery_warning()
+                .is_some()
+        );
         assert!(restarted.startup_connections().is_err());
         assert!(recovery.is_file());
         assert_eq!(
             fs::read(fixture.path()).unwrap(),
             b"externally corrupted primary"
         );
+    }
+
+    #[test]
+    fn recovery_review_owns_admission_and_close_releases_read_leases_without_writing() {
+        let fixture = Fixture::new();
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(&[]).unwrap();
+        let original = fs::read(fixture.path()).unwrap();
+        let mut state = CloudState::from_loaded(&Wake::new(|_| {}), Ok(metadata));
+        state.review_recovery(&Wake::new(|_| {})).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.poll_configuration().is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(state.modal_open());
+        assert!(state.configuration_running());
+        assert!(state.configuration_admission().is_err());
+        assert!(lucis_rover_ops::osfs::open_for_update(&fixture.path()).is_err());
+        assert!(!state.persistence_pending());
+        state.block_configuration();
+        assert!(!state.modal_open());
+        assert!(!state.configuration_running());
+        assert!(state.configuration_admission().is_err());
+        state.resume_configuration();
+        assert!(state.configuration_admission().is_ok());
+        drop(lucis_rover_ops::osfs::open_for_update(&fixture.path()).unwrap());
+        assert_eq!(fs::read(fixture.path()).unwrap(), original);
+        assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
     }
 
     #[test]

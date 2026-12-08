@@ -11,10 +11,14 @@ use super::{Conn, FILE};
 use crate::{platform::dirs::AppDirs, services::stores::json::JsonStore};
 
 mod changes;
-pub use changes::{Change, ChangeRecord, Receipt};
+pub use changes::{Change, ChangeRecord, Receipt, Resolution};
+mod recovery;
+pub use recovery::{RecoveryReview, SnapshotChoice};
+pub(crate) use recovery::{ResolutionWork, SnapshotResolution};
 
 const VERSION: u32 = 1;
 const CHANGE_VERSION: u32 = 2;
+const RECONCILIATION_VERSION: u32 = 3;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -26,9 +30,12 @@ struct Document {
     change: Option<ChangeRecord>,
 }
 
+#[derive(Clone)]
 pub struct Metadata {
     store: JsonStore<Document>,
     recovery: Option<(PathBuf, Document)>,
+    recovery_location: PathBuf,
+    warning: Option<String>,
 }
 
 pub fn load() -> Result<Metadata, String> {
@@ -40,7 +47,7 @@ pub fn load() -> Result<Metadata, String> {
 
 impl Metadata {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let store = JsonStore::open(
+        let primary = JsonStore::open(
             path,
             MAX_BYTES,
             Document {
@@ -49,21 +56,53 @@ impl Metadata {
                 change: None,
             },
         )
-        .map_err(|error| format!("Couldn't read {FILE}: {error} The existing file was kept."))?;
-        validate(store.value())?;
-        let recovery = match store.recovery().map_err(|error| {
-            format!("Couldn't read the cloud recovery snapshot: {error} Both files were kept.")
-        })? {
-            Some(recovery) => {
-                validate(&recovery.pending)?;
-                Some((
-                    store.recovery_path().map_err(|error| error.to_string())?,
-                    recovery.pending,
-                ))
+        .and_then(|store| {
+            validate(store.value()).map_err(io::Error::other)?;
+            Ok(store)
+        });
+        let (store, mut warning) = match primary {
+            Ok(store) => (store, None),
+            Err(error) => {
+                let store = JsonStore::open_recovery(path, MAX_BYTES).map_err(|recovery| {
+                    format!(
+                        "Couldn't read {FILE}: {error}. Recovery could not be loaded: {recovery}. Existing files were kept."
+                    )
+                })?;
+                validate(store.value())?;
+                (
+                    store,
+                    Some(format!(
+                        "The primary cloud settings could not be read: {error}. A valid recovery is shown, but nothing was repaired or connected. Review both retained files."
+                    )),
+                )
             }
-            None => None,
         };
-        Ok(Self { store, recovery })
+        let recovery_location = store.recovery_path().map_err(|error| error.to_string())?;
+        let recovery = match store.recovery() {
+            Ok(Some(recovery)) => {
+                if let Err(error) = validate(&recovery.pending) {
+                    warning = Some(format!(
+                        "The cloud recovery copy cannot be adopted: {error}. The primary remains loaded; automatic connections are paused and both files were kept."
+                    ));
+                    None
+                } else {
+                    Some((recovery_location.clone(), recovery.pending))
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                warning = Some(format!(
+                    "The cloud recovery copy cannot be read: {error}. Automatic connections are paused and both files were kept."
+                ));
+                None
+            }
+        };
+        Ok(Self {
+            store,
+            recovery,
+            recovery_location,
+            warning,
+        })
     }
 
     pub fn connections(&self) -> &[Conn] {
@@ -88,6 +127,10 @@ impl Metadata {
         self.store.is_dirty()
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.store.revision()
+    }
+
     pub fn ready(&self) -> Result<(), String> {
         self.recovery_ready()?;
         if self.pending_change().is_some() {
@@ -97,7 +140,8 @@ impl Metadata {
     }
 
     fn recovery_ready(&self) -> Result<(), String> {
-        if self.recovery.is_some()
+        if self.warning.is_some()
+            || self.recovery.is_some()
             || self
                 .store
                 .recovery()
@@ -130,12 +174,19 @@ impl Metadata {
             ));
         }
         let document = Document {
-            version: CHANGE_VERSION,
+            version: self.store.value().version.max(RECONCILIATION_VERSION),
             conns: conns.to_vec(),
             change: Some(ChangeRecord {
+                request_id: Some(
+                    lucis_rover_platform::random::bytes::<16>()?
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect(),
+                ),
                 change,
                 receipt: None,
                 settled: false,
+                resolution: None,
             }),
         };
         self.persist(document)
@@ -213,7 +264,12 @@ impl Metadata {
     }
 
     pub fn recovery_path(&self) -> Option<&Path> {
-        self.recovery.as_ref().map(|(path, _)| path.as_path())
+        (self.recovery.is_some() || self.warning.is_some())
+            .then_some(self.recovery_location.as_path())
+    }
+
+    pub fn recovery_warning(&self) -> Option<&str> {
+        self.warning.as_deref()
     }
 
     pub fn recover(&mut self, conns: &[Conn]) -> io::Result<PathBuf> {
@@ -231,7 +287,7 @@ impl Metadata {
 }
 
 fn validate(document: &Document) -> Result<(), String> {
-    if document.version > CHANGE_VERSION {
+    if document.version > RECONCILIATION_VERSION {
         return Err(format!(
             "{FILE} uses unsupported version {}. The existing file was kept; use a compatible Lucis Rover version.",
             document.version
@@ -241,6 +297,14 @@ fn validate(document: &Document) -> Result<(), String> {
         if document.version < CHANGE_VERSION {
             return Err(
                 "cloud.json configuration intents require version 2. The existing file was kept."
+                    .into(),
+            );
+        }
+        if (record.resolution.is_some() || record.request_id.is_some())
+            && document.version < RECONCILIATION_VERSION
+        {
+            return Err(
+                "cloud.json request identities and shortcut unlink resolutions require version 3. The existing file was kept."
                     .into(),
             );
         }

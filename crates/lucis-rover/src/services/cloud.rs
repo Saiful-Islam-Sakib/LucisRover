@@ -31,7 +31,8 @@ mod protocol;
 
 pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
-pub use metadata::{Change, ChangeRecord, Metadata, Receipt, load};
+pub use metadata::{Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load};
+pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -793,6 +794,20 @@ impl Default for Cloud {
 }
 
 impl Cloud {
+    pub fn configuration_lease(
+        &self,
+    ) -> Result<lucis_rover_platform::credentials::StoreLock, String> {
+        let writer = lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(30))
+            .map_err(|error| format!("Couldn't serialize cloud configuration changes: {error}"))?;
+        let inner = self.inner.lock().map_err(|_| {
+            "Cloud drive ownership is unavailable after an earlier task failure. No configuration command was started.".to_owned()
+        })?;
+        if !inner.mounts.is_empty() {
+            return Err("A cloud drive completed an earlier connection request. Disconnect it before changing configuration; no configuration command was started.".into());
+        }
+        Ok(writer)
+    }
+
     pub fn new(repaint: Repaint) -> Self {
         Self {
             inner: Default::default(),
@@ -1202,21 +1217,13 @@ impl Cloud {
             receipt(Receipt::Unchanged)?;
             return Err("The cloud request was cancelled before starting backend work.".into());
         }
-        let _writer = lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(
-            30,
-        ))
-        .map_err(|error| format!("Couldn't serialize cloud configuration changes: {error}"));
-        let _writer = match _writer {
+        let _writer = match self.configuration_lease() {
             Ok(writer) => writer,
             Err(error) => {
                 receipt(Receipt::Unchanged)?;
                 return Err(error);
             }
         };
-        if !self.inner.lock().unwrap().mounts.is_empty() {
-            receipt(Receipt::Unchanged)?;
-            return Err("A cloud drive completed an earlier connection request. Disconnect it before changing configuration; no configuration command was started.".into());
-        }
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             receipt(Receipt::Unchanged)?;
             return Err("The cloud request was cancelled before starting backend work.".into());

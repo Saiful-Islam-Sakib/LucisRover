@@ -3,6 +3,8 @@ use crate::cloud::Kind;
 use lucis_rover_ops::osfs;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+mod recovery;
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -36,17 +38,12 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for name in [
-            FILE,
-            "cloud.json.tmp",
-            "cloud.json.unreadable",
-            "cloud.json.recovery.json",
-            "native",
-            "native. ",
-        ] {
-            if let Err(error) = osfs::remove_file(&self.0.join(name))
-                && error.kind() != io::ErrorKind::NotFound
-            {
+        for entry in fs::read_dir(&self.0).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name().unwrap() == "not-a-file" {
+                continue;
+            }
+            if let Err(error) = osfs::remove_file(&path) {
                 panic!("Couldn't clean owned cloud metadata: {error}");
             }
         }
@@ -78,7 +75,7 @@ fn missing_metadata_is_empty_but_bad_or_future_input_is_preserved_and_rejected()
         b"{}",
         b"\xff",
         br#"{"conns":null}"#,
-        br#"{"version":3,"conns":[]}"#,
+        br#"{"version":4,"conns":[]}"#,
         br#"{"version":1,"conns":[]}trailing"#,
         br#"{"conns":[{"id":"mp010203","name":"owned","kind":"private-input-not-for-diagnostics"}]}"#,
     ] {
@@ -252,7 +249,7 @@ fn accepted_changes_and_known_receipts_survive_restart_before_connections_are_re
     assert!(restarted.pending_change().is_none());
     let json: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
-    assert_eq!(json["version"], 2);
+    assert_eq!(json["version"], 3);
     assert_eq!(json["change"]["receipt"], "saved");
     assert_eq!(json["change"]["settled"], true);
 }
@@ -366,12 +363,14 @@ fn invalid_or_secret_intents_are_rejected_without_mutating_the_saved_metadata() 
         version: VERSION,
         conns: Vec::new(),
         change: Some(ChangeRecord {
+            request_id: None,
             change: Change::Save {
                 previous: None,
                 connection: conn(),
             },
             receipt: None,
             settled: false,
+            resolution: None,
         }),
     };
     for (version, receipt, settled) in [

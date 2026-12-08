@@ -1179,7 +1179,9 @@ impl App {
             ));
             return;
         }
-        if let Err(error) = self.cloud.retry_persistence() {
+        if !self.cloud.snapshot_recovery_applying()
+            && let Err(error) = self.cloud.retry_persistence()
+        {
             self.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because cloud connections couldn't be saved: {error}"

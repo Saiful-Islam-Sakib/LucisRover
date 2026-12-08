@@ -86,9 +86,10 @@ future-version or ambiguous input. Persistent sidebar errors block changes/start
 explicit read-only Retry; metadata receipts and conflict recovery are still separate work.
 Cloud saves now retain a typed revisioned snapshot, reject changed on-disk input, use unique
 creator-bound staging and keep failures visible through normal close/metadata-only Retry.
-Durable backend-intent receipts and explicit conflicting-snapshot recovery remain unfinished.
-Explicit recovery copies now preserve pending cloud settings and pause restart/actions, without
-clearing primary dirty state or bypassing live close protection; reconciliation remains open.
+Durable backend-intent receipts now survive failure/restart, with explicit known-outcome
+verification and offline application. Conflicting snapshots have archive-first explicit recovery,
+including corrupt-input retention and backend-untouched unknown-shortcut unlink. Request identities
+distinguish different accepted intents; unknown credentials/accounts are never inferred.
 Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2596,6 +2597,38 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   account/secret outcomes still need explicit retention/unlink recovery. Complete those
   before claiming full cloud metadata/conflict recovery; cloud workers/flush/shared installers,
   other stores and the remaining Phase 3-5/final workspace/system gates also remain.
+
+- Protected snapshot reconciliation is complete for the shared JSON store and cloud caller.
+  Frozen native source objects and live revisions guard review; exact primary/recovery inputs
+  and typed current accepted state are preserved under unique archive names. Create-only
+  publication never replaces a foreign collision, and the canonical recovery inhibitor remains
+  until the primary is confirmed and the marker archived. Failures require fresh explicit review,
+  not optimistic restoration over newer files or ordinary save acknowledgment.
+  Valid recovery can be shown beside a corrupt primary; malformed/future recovery stays
+  explicit and can be archived without being adopted. Both-invalid/unreadable/oversized inputs
+  remain fail-closed and need repair/restore, never silent defaults.
+  Version 3 adds nonsecret request identities and explicit shortcut-unlink resolution; old
+  versions remain readable. Different requests with identical public settings cannot erase
+  each other. Unlink removes affected managed shortcuts, keeps backend data/unknown receipts
+  untouched, archives all original intents and disables other automatic connections.
+  Review and publication have feature-owned named tasks. Actual exit/UI revision gate
+  projection; read-only close cancellation cannot reopen a modal, accepted publication survives
+  normal close, and original unsaved UI metadata survives panic/missing output. Confirmed
+  results survive late failures; failed/uncertain transactions retain fresh-review close guards.
+  All **107 selected cloud/store/job cases pass**, including eighteen new focused cases, with
+  formatting, strict app all-target Clippy, build and whitespace (`cloud-snapshot-resolution-final-gate`).
+  Four final isolated native applications and actual archive-folder navigation explicitly
+  exit zero. Exact original archive hashes, selected metadata, unknown receipt/unrelated
+  offline shortcut, live archives and both fixture hashes are asserted; no backend config is
+  created. Choosers and final status are visually verified, without a pixel-equivalence claim.
+  Initial unstable-sidebar clicks and a capture that preceded click release are rejected as
+  action coverage; settled input and step-count-based delay verify the actual actions.
+  Full archive paths now stay in a current-session navigation button/tooltip, not an overflowing
+  single-line success notice. Evidence: `refactor-cloud-tasks/snapshot-resolution-verification.json`.
+  No actual credentials/account/mount/installation/UAC/disk/Bin mutation; passive startup can
+  list WSL. Native/cooperating guards do not promise arbitrary namespace CAS or power-loss
+  durability. Other stores, remaining cloud workers/processes/flush/shared installers and
+  Phase 3-5/final full workspace/system gates are still unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -1,10 +1,10 @@
-use std::{io, path::Path};
+use std::{fs::File, io, path::Path};
 
 use lucis_rover_ops::osfs;
 use serde::de::DeserializeOwned;
 
 mod store;
-pub(crate) use store::JsonStore;
+pub(crate) use store::{JsonStore, RecoverySnapshot, ResolutionFiles};
 
 fn read_bytes(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let file = match osfs::open_snapshot(path) {
@@ -12,6 +12,10 @@ fn read_bytes(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    read_file(file, limit).map(Some)
+}
+
+fn read_file(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(
@@ -32,7 +36,7 @@ fn read_bytes(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     if bytes.len() as u64 > limit {
         return Err(too_large());
     }
-    Ok(Some(bytes))
+    Ok(bytes)
 }
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {

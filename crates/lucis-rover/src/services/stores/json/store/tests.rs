@@ -3,6 +3,8 @@ use lucis_rover_ops::osfs;
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, thread};
 
+mod reconciliation;
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -36,7 +38,7 @@ impl Drop for Fixture {
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Document {
     version: u32,
     text: String,
