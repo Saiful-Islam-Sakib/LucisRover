@@ -1490,6 +1490,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-advanced-search-tasks/ownership-verification.json`.
   Properties/other workers and the remaining Phase 3-5/final gates are incomplete.
 
+- The shared task API now offers `try_outcome`: a returned value or original work
+  failure remains separate from a later thread/wake failure. Accepted helper actions
+  can therefore retain confirmed completion without hiding an infrastructure error.
+  Existing `try_take` and retired-task error precedence are preserved; both paths
+  share the same actual-exit gate and nonblocking collection.
+  Two added regressions hold terminal exit, preserve completed output through a wake
+  panic, retain both early/late errors and verify the legacy precedence.
+  All **44 Core / 29 selected dependent app cases**, formatting, strict Core/app
+  all-target Clippy and whitespace pass (2660). No dependencies changed.
+  This is a shared prerequisite only: production callers have not opted into the new
+  outcome API yet. Properties' owned-file native baseline explicitly exits zero and
+  preserves fixture hashes (2659); no Windows Properties launch or permission change
+  was exercised. Evidence: `refactor-properties-tasks/task-outcome-verification.json`.
+  Properties ownership and other remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -83,6 +83,22 @@ impl Error for TaskError {
     }
 }
 
+/// Work results and failures after they were produced are independent outcomes.
+#[derive(Debug)]
+pub struct TaskOutcome<T> {
+    pub result: Result<T, TaskError>,
+    pub exit_error: Option<TaskError>,
+}
+
+impl<T> TaskOutcome<T> {
+    fn into_result(self) -> Result<T, TaskError> {
+        match self.exit_error {
+            Some(error) => Err(error),
+            None => self.result,
+        }
+    }
+}
+
 pub struct Task<T: Send + 'static> {
     generation: u64,
     name: String,
@@ -171,6 +187,11 @@ impl<T: Send + 'static> Task<T> {
 
     /// Returns one result only after the worker has exited, without blocking the caller.
     pub fn try_take(&mut self) -> Option<Result<T, TaskError>> {
+        self.try_outcome().map(TaskOutcome::into_result)
+    }
+
+    /// Retains the work result even if the worker's subsequent wake/cleanup panics.
+    pub fn try_outcome(&mut self) -> Option<TaskOutcome<T>> {
         if !self.handle.as_ref()?.is_finished() {
             // A queued result is not proof the worker has finished its wake/cleanup callbacks.
             if self.queued.load(Ordering::Acquire) {
@@ -179,7 +200,7 @@ impl<T: Send + 'static> Task<T> {
             return None;
         }
         let handle = self.handle.take()?;
-        Some(collect(&self.name, self.rx.take(), handle.join()))
+        Some(collect_outcome(&self.name, self.rx.take(), handle.join()))
     }
 
     /// Transfers ownership to the cleanup service without cancelling the work.
@@ -231,17 +252,25 @@ fn collect<T>(
     rx: Option<Receiver<Result<T, TaskError>>>,
     joined: thread::Result<()>,
 ) -> Result<T, TaskError> {
-    if let Err(payload) = joined {
-        return Err(TaskError::Panicked {
-            name: name.into(),
-            message: panic_message(payload),
-        });
-    }
-    let Some(rx) = rx else {
-        return Err(TaskError::Incomplete { name: name.into() });
+    collect_outcome(name, rx, joined).into_result()
+}
+
+fn collect_outcome<T>(
+    name: &str,
+    rx: Option<Receiver<Result<T, TaskError>>>,
+    joined: thread::Result<()>,
+) -> TaskOutcome<T> {
+    let exit_error = joined.err().map(|payload| TaskError::Panicked {
+        name: name.into(),
+        message: panic_message(payload),
+    });
+    let result = match rx {
+        Some(rx) => rx
+            .recv()
+            .unwrap_or_else(|_| Err(TaskError::Incomplete { name: name.into() })),
+        None => Err(TaskError::Incomplete { name: name.into() }),
     };
-    rx.recv()
-        .unwrap_or_else(|_| Err(TaskError::Incomplete { name: name.into() }))
+    TaskOutcome { result, exit_error }
 }
 
 pub fn panic_message(payload: Box<dyn Any + Send>) -> String {
@@ -367,6 +396,83 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "task timed out");
             thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn outcome<T: Send + 'static>(task: &mut Task<T>) -> TaskOutcome<T> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Some(result) = task.try_outcome() {
+                return result;
+            }
+            assert!(Instant::now() < deadline, "task outcome timed out");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn completed_results_survive_late_failure_but_still_wait_for_actual_exit() {
+        let (queued_tx, queued_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let wake = Wake::new(move |delay| {
+            if delay.is_zero() {
+                queued_tx.send(()).unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap();
+                panic!("controlled final wake failure");
+            }
+        });
+        let mut task = spawn("completed-effect", &wake, CancelToken::default(), || 42).unwrap();
+        queued_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(task.try_outcome().is_none());
+        release_tx.send(()).unwrap();
+        let result = outcome(&mut task);
+        assert_eq!(result.result.unwrap(), 42);
+        let error = result.exit_error.unwrap().to_string();
+        assert!(error.contains("completed-effect") && error.contains("final wake failure"));
+        assert!(task.try_outcome().is_none());
+    }
+
+    #[test]
+    fn both_failures_survive_without_changing_legacy_error_precedence() {
+        for keep_both in [false, true] {
+            let wake = Wake::new(|delay| {
+                if delay.is_zero() {
+                    panic!("controlled exit failure");
+                }
+            });
+            let mut task = spawn::<()>("two-failures", &wake, CancelToken::default(), || {
+                panic!("original work failure");
+            })
+            .unwrap();
+            if keep_both {
+                let result = outcome(&mut task);
+                assert!(
+                    result
+                        .result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("original work failure")
+                );
+                assert!(
+                    result
+                        .exit_error
+                        .unwrap()
+                        .to_string()
+                        .contains("controlled exit failure")
+                );
+            } else {
+                assert!(
+                    take(&mut task)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("controlled exit failure")
+                );
+            }
         }
     }
 
