@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use crate::platform::dirs::AppDirs;
 use crate::platform::process::CREATE_NO_WINDOW;
 
+mod config;
+
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
 const CRED_TARGET: &str = "LucisRover/cloud-config-key";
@@ -371,14 +373,24 @@ pub fn save(conns: &[Conn]) -> std::io::Result<()> {
 }
 
 /// A fresh rclone remote name.
-pub fn new_id(taken: &[Conn]) -> String {
-    loop {
-        let r = random_bytes::<3>();
+pub fn new_id(taken: &[Conn]) -> Result<String, String> {
+    new_id_with(taken, lucis_rover_platform::random::bytes::<3>)
+}
+
+fn new_id_with(
+    taken: &[Conn],
+    mut random: impl FnMut() -> std::io::Result<[u8; 3]>,
+) -> Result<String, String> {
+    for _ in 0..128 {
+        let r = random().map_err(|error| {
+            format!("Couldn't securely generate a cloud connection ID: {error}")
+        })?;
         let id = format!("mp{}", hex(&r));
         if !taken.iter().any(|c| c.id == id) {
-            return id;
+            return Ok(id);
         }
     }
+    Err("Couldn't allocate an unused cloud connection ID. Try again.".into())
 }
 
 /// Checks the form; `secrets_kept` is true when editing (empty secret = unchanged).
@@ -484,68 +496,6 @@ pub fn clean_error(log: &str) -> String {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-fn random_bytes<const N: usize>() -> [u8; N] {
-    use windows::Win32::Security::Cryptography::{
-        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
-    };
-    let mut b = [0u8; N];
-    let st = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
-    if st.is_err() {
-        // Never expected; fall back to the clock so ids still differ.
-        let n = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        for (i, x) in b.iter_mut().enumerate() {
-            *x = (n >> ((i % 16) * 8)) as u8 ^ i as u8;
-        }
-    }
-    b
-}
-
-/// Windows Credential Manager (generic credentials).
-mod cred {
-    use crate::platform::wstr::wide;
-
-    use windows::{
-        Win32::Security::Credentials::{
-            CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredFree,
-            CredReadW, CredWriteW,
-        },
-        core::{PCWSTR, PWSTR},
-    };
-
-    pub fn read(target: &str) -> Option<String> {
-        let t = wide(target);
-        let mut p: *mut CREDENTIALW = std::ptr::null_mut();
-        unsafe {
-            CredReadW(PCWSTR(t.as_ptr()), CRED_TYPE_GENERIC, None, &mut p).ok()?;
-            let c = &*p;
-            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
-                .to_vec();
-            CredFree(p as *const _);
-            String::from_utf8(bytes).ok()
-        }
-    }
-
-    pub fn write(target: &str, secret: &str) -> Result<(), String> {
-        let mut t = wide(target);
-        let mut user = wide("LucisRover");
-        let mut blob = secret.as_bytes().to_vec();
-        let c = CREDENTIALW {
-            Flags: CRED_FLAGS(0),
-            Type: CRED_TYPE_GENERIC,
-            TargetName: PWSTR(t.as_mut_ptr()),
-            CredentialBlobSize: blob.len() as u32,
-            CredentialBlob: blob.as_mut_ptr(),
-            Persist: CRED_PERSIST_LOCAL_MACHINE,
-            UserName: PWSTR(user.as_mut_ptr()),
-            ..Default::default()
-        };
-        unsafe { CredWriteW(&c, 0) }.map_err(|e| e.message())
-    }
 }
 
 /// Is WinFsp (the driver rclone mounts with) installed?
@@ -681,39 +631,29 @@ impl Rc {
         let dir = AppDirs::discover()
             .data
             .ok_or("There's no settings folder.")?;
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let conf = dir.join(CONF);
-        let target = cred_target();
-        let key = match cred::read(&target) {
-            Some(k) if !k.is_empty() => k,
-            _ => {
-                if conf.exists() {
-                    // Encrypted with a key we no longer have: start over.
-                    let _ = std::fs::rename(&conf, dir.join(format!("{CONF}.unreadable")));
-                }
-                let k = hex(&random_bytes::<32>());
-                cred::write(&target, &k)?;
-                k
-            }
+        let conf = config::backend_path(&dir.join(CONF))?;
+        let parent = conf
+            .parent()
+            .ok_or("The cloud configuration has no parent folder.")?;
+        lucis_rover_ops::osfs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let (prepared, _key_lock) = config::prepare(&conf, &config::credential_target())?;
+        let rc = Self {
+            exe,
+            conf,
+            key: prepared.key,
         };
-        let rc = Self { exe, conf, key };
-        rc.ensure_encrypted()?;
+        if !prepared.encrypted {
+            rc.ensure_encrypted()?;
+        }
         Ok(rc)
     }
 
     fn ensure_encrypted(&self) -> Result<(), String> {
-        let head = std::fs::read(&self.conf).unwrap_or_default();
-        if head.starts_with(b"# Encrypted rclone configuration File") {
-            return Ok(());
-        }
-        if !self.conf.exists() {
-            std::fs::write(&self.conf, b"").map_err(|e| e.to_string())?;
-        }
         let mut cmd = Command::new(&self.exe);
         cmd.arg("--config")
             .arg(&self.conf)
             .args(["config", "encryption", "set"])
-            .args(["--password-command", "cmd /c echo %MP_NEWKEY%"])
+            .args(["--password-command", "cmd /d /c echo %MP_NEWKEY%"])
             .env("MP_NEWKEY", &self.key)
             .env_remove("RCLONE_CONFIG_PASS");
         run(cmd, Duration::from_secs(30), None).map(|_| ())
@@ -767,14 +707,6 @@ impl Rc {
             )?;
         }
         Err("rclone kept asking questions; try again.".into())
-    }
-}
-
-fn cred_target() -> String {
-    // Tests use their own settings folder; give them their own key too.
-    match std::env::var("LUCIS_ROVER_CONFIG_DIR") {
-        Ok(d) => format!("{CRED_TARGET}/{d}"),
-        Err(_) => CRED_TARGET.into(),
     }
 }
 
@@ -1320,6 +1252,37 @@ mod tests {
         p.iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn connection_ids_report_randomness_failure_and_retry_collisions_without_an_infinite_loop() {
+        let taken = [Conn {
+            id: "mp010203".into(),
+            name: "Fixture".into(),
+            kind: Kind::Sftp,
+            values: BTreeMap::new(),
+            root: String::new(),
+            letter: None,
+            automount: false,
+            read_only: false,
+        }];
+        assert!(
+            new_id_with(&taken, || Err(std::io::Error::other(
+                "injected RNG failure"
+            )))
+            .unwrap_err()
+            .contains("securely generate")
+        );
+        let mut candidates = [[1, 2, 3], [4, 5, 6]].into_iter();
+        assert_eq!(
+            new_id_with(&taken, || Ok(candidates.next().unwrap())).unwrap(),
+            "mp040506"
+        );
+        assert!(
+            new_id_with(&taken, || Ok([1, 2, 3]))
+                .unwrap_err()
+                .contains("unused")
+        );
     }
 
     #[test]

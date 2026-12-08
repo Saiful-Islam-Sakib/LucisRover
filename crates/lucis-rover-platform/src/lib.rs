@@ -4,14 +4,20 @@
 #[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
+pub mod credentials;
+#[cfg(windows)]
 pub mod error;
 pub mod fs;
+#[cfg(windows)]
+pub mod identity;
 #[cfg(windows)]
 pub mod network;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
+pub mod random;
 #[cfg(windows)]
 pub mod shell_images;
 #[cfg(windows)]

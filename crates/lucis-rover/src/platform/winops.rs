@@ -316,7 +316,7 @@ pub(super) fn recycle_directly(path: &Path, cancel: &CancelToken) -> io::Result<
 
 fn recycle_bin_for(path: &Path) -> io::Result<PathBuf> {
     let root = volume_root(path).ok_or_else(|| io::Error::other("no volume for this path"))?;
-    let sid = user_sid().ok_or_else(|| io::Error::other("couldn't read the user's SID"))?;
+    let sid = lucis_rover_platform::identity::current_user_sid()?;
     let bin = root.join("$Recycle.Bin").join(sid);
     if !osfs::exists(&bin) {
         return Err(io::Error::other(
@@ -478,40 +478,6 @@ fn tree_size(dir: &Path, cancel: &CancelToken) -> io::Result<u64> {
             .ok_or_else(|| io::Error::other("the folder size is too large"))?;
     }
     Ok(total)
-}
-
-/// The current user's SID as text ("S-1-5-21-…"), the name of their Recycle Bin folder.
-fn user_sid() -> Option<String> {
-    use windows::Win32::{
-        Foundation::{CloseHandle, HLOCAL, LocalFree},
-        Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
-            TokenUser,
-        },
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
-    };
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buf.as_mut_ptr().cast()),
-            len,
-            &mut len,
-        );
-        let _ = CloseHandle(token);
-        ok.ok()?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-        let sid = text.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
-        sid
-    }
 }
 
 /// Parses a Recycle Bin `$I` file: (original path, deletion FILETIME).

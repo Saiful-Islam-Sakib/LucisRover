@@ -565,8 +565,19 @@ impl App {
                 values.insert(f.key.to_owned(), v);
             }
         }
+        let id = if let Some(id) = &d.edit {
+            id.clone()
+        } else {
+            match cloud::new_id(&ids) {
+                Ok(id) => id,
+                Err(error) => {
+                    d.error = Some(error);
+                    return;
+                }
+            }
+        };
         let conn = Conn {
-            id: d.edit.clone().unwrap_or_else(|| cloud::new_id(&ids)),
+            id,
             name,
             kind: d.kind,
             values,

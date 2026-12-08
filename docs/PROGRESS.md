@@ -75,8 +75,10 @@ Health/storage and network reads and accepted mutations now retain feature-owned
 including helper/process acknowledgments and normal-close protection. Plugin column batches
 and accepted actions are also owned; the final global App payload channel has been removed.
 Plugin discovery/sample installation now also retain owned lifetimes and partial receipts.
-Component checks retain explicit source/version diagnostics and use bounded native decoding;
-their worker ownership, cloud/update/terminal and feature-model composition remain.
+Component checks and accepted installers now retain feature-owned lifetimes, receipts and
+explicit source/version diagnostics. Cloud key preparation now preserves existing files and
+credentials on absence/read/randomness errors, with bounded native header inspection.
+Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2290,6 +2292,39 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   this owner. Cloud's duplicate installer is still legacy and must next adopt this owner,
   together with cloud outcome integrity/worker lifetimes. Updater/terminal/App/persistence/
   platform/provider/docs and final workspace/system regression remain incomplete.
+
+- Cloud encryption-key integrity is complete before accepted configuration/task migration.
+  Safe platform adapters distinguish a genuinely missing credential from access/session/native
+  failures, validate native blobs/targets and own credential allocations. Secure RNG failures
+  propagate instead of generating clock-derived keys or IDs. Checked, owned current-user token/
+  SID lookup also replaces the old Recycle Bin helper without suppressing its native error.
+  Existing 64-hex-character application keys and the ordinary credential target are retained.
+  Invalid/empty credentials never become permission to replace a key. Missing keys beside
+  nonempty plain/encrypted configurations now stop explicitly without moving either the
+  configuration or an existing `.unreadable` recovery copy.
+  A per-user native mutex serializes cooperating-process key initialization through encryption;
+  timeout happens before credential/config changes, not by terminating another process. Header
+  inspection holds a read snapshot and reads only the marker; new files use create-new, so
+  competing files cannot be truncated. A late credential-write error retains its uncertainty,
+  and an explicit later attempt rereads any stored key instead of regenerating it.
+  Native Unicode configuration names retain their extended-path argument; unsupported invalid
+  UTF-16/NUL and ambiguous drive-relative backend paths fail before credential access.
+  Native override-target construction no longer falls back to another namespace on invalid
+  UTF-16. The internal password helper disables CMD AutoRun; actual encryption is unexercised.
+  Thirteen added cases include one supervised child entrypoint. **42 selected cases pass /
+  three ignored** (38 app, four platform; execution 2857), with formatting, strict two-package
+  all-target Clippy and the app build. After strengthening backend-path/alias handling, all
+  fourteen cloud cases, formatting, strict app all-target Clippy/build/whitespace pass (2859).
+  Execution 2856's missing adjacent safety comment was corrected; it is not behavioral red
+  evidence. Tests use injected key stores/failures, owned byte-asserted files, a read-only
+  current-process token query and an isolated named-mutex child. They never read/write real
+  Credential Manager records or invoke rclone, remote accounts, mounts, installation or UAC.
+  No new native UI/system-regression claim; full workspace/final gates remain pending.
+  Evidence: session `refactor-cloud-tasks/key-integrity-verification.json`.
+  This does not claim race-free external config writers or crash/power-loss recovery.
+  Accepted encryption/create/update/delete still need mutation capture and explicit effects;
+  legacy verification rollback/removal ordering, worker/process ownership and shared component
+  reuse are the next cloud items. The remaining Phase 3-5 work is not complete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
