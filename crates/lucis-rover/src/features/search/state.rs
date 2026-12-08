@@ -88,6 +88,20 @@ pub(crate) struct SearchState {
     pub(super) filters_collapsed: bool,
 }
 
+impl SearchState {
+    pub(super) fn toggle(&mut self, root: String) {
+        if self.open && !self.running {
+            self.open = false;
+            return;
+        }
+        if !self.running && (self.form.root.is_empty() || self.report.is_none()) {
+            self.form.root = root;
+        }
+        self.open = true;
+        self.focus = true;
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct SavedSearch {
     pub(super) label: String,
@@ -212,6 +226,17 @@ pub(super) fn active_filters(f: &Form) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_an_active_drawer_preserves_its_root() {
+        let mut state = SearchState::default();
+        state.toggle(r"C:\original".into());
+        state.running = true;
+        state.open = false;
+        state.toggle(r"C:\different".into());
+        assert!(state.open);
+        assert_eq!(state.form.root, r"C:\original");
+    }
 
     #[test]
     fn parses_sizes() {

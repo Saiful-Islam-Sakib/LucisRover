@@ -1457,6 +1457,18 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   workers/Phase 3-5 seams remain; no real-drive/admin/hardware action was exercised,
   and the final full workspace/system/regression gate has not yet run.
 
+- The advanced-search drawer retains its active root when reopened from a different
+  folder. A headless regression reproduced the original relabeling (2649); the toggle
+  policy is now state-owned and cannot replace a still-running request's root.
+  All **four focused drawer cases**, formatting, strict app all-target Clippy, build
+  and whitespace pass (2650). The native two-result scene explicitly exits zero,
+  preserves both fixture hashes and matches the original with **zero raw changed
+  pixels**, no masks/recapture (2647, 2651-2652).
+  Evidence: `refactor-advanced-search-tasks/root-verification.json`.
+  This is the separate functional prerequisite; the drawer's detached worker and
+  global completion message have not yet been migrated. Other Phase 3-5/final
+  workspace/system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

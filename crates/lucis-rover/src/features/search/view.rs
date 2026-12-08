@@ -92,15 +92,7 @@ impl App {
     }
 
     pub(crate) fn open_search(&mut self) {
-        if self.search.open && !self.search.running {
-            self.search.open = false;
-            return;
-        }
-        if self.search.form.root.is_empty() || self.search.report.is_none() {
-            self.search.form.root = self.default_search_root();
-        }
-        self.search.open = true;
-        self.search.focus = true;
+        self.search.toggle(self.default_search_root());
     }
 
     fn default_search_root(&self) -> String {
