@@ -1055,8 +1055,11 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.archive.block_openings();
             self.props.block_edits();
-            let finishing =
-                self.file_diff_saving() || self.archive.opening() || self.props.is_editing();
+            self.external_launches.block_new();
+            let finishing = self.file_diff_saving()
+                || self.archive.opening()
+                || self.props.is_editing()
+                || self.external_launches.is_busy();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1071,6 +1074,7 @@ impl App {
     pub(crate) fn quit_cancelling_jobs(&mut self) {
         self.archive.block_openings();
         self.props.block_edits();
+        self.external_launches.block_new();
         if let Err(error) = self.ops.begin_quit() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1086,12 +1090,15 @@ impl App {
         self.ops.cancel_closing();
         self.archive.keep_running();
         self.props.keep_running();
+        self.external_launches.keep_running();
         self.restart_on_exit = false;
     }
 
     pub(crate) fn finish_quit(&mut self) {
-        let finishing =
-            self.file_diff_saving() || self.archive.opening() || self.props.is_editing();
+        let finishing = self.file_diff_saving()
+            || self.archive.opening()
+            || self.props.is_editing()
+            || self.external_launches.is_busy();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;

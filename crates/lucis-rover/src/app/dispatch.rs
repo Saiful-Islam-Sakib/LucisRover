@@ -1,17 +1,17 @@
 //! Existing command routing and native menu targets.
 
-use super::{App, Msg, navigation::MAX_OPEN_AT_ONCE};
+use super::{App, navigation::MAX_OPEN_AT_ONCE};
 use crate::{
     commands::Cmd,
     palette::{Palette, PaletteMode},
-    services::operation_changes::Changes,
+    services::{external_launch::Request, operation_changes::Changes},
     settings::ViewMode,
     win,
 };
 use eframe::egui;
 use lucis_rover_core::path::display_path;
 use lucis_rover_ops::step::LinkKind;
-use std::{path::PathBuf, thread};
+use std::path::PathBuf;
 
 impl App {
     // ---- commands -------------------------------------------------------------
@@ -115,13 +115,7 @@ impl App {
             }
             Cmd::Terminal => {
                 if let Some(dir) = self.current(s) {
-                    let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                    thread::spawn(move || {
-                        if let Err(e) = win::open_terminal(&dir) {
-                            let _ = tx.send(Msg::Notice(e));
-                            ctx.request_repaint();
-                        }
-                    });
+                    self.launch_external(vec![Request::Terminal(dir)]);
                 }
             }
             Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),

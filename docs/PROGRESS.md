@@ -67,6 +67,8 @@ WSL Properties reads are cancellation/time/output bounded; permission commands s
 bounded deadline and explicitly report possible partial or still-running Linux effects.
 Attribute/Unblock/Linux edits now retain immutable accepted tasks through dialog closure;
 normal quit/restart waits for actual exit and applies confirmed results alongside late failures.
+File/Open with/terminal/elevated/new-window requests now retain owned tasks and per-request
+receipts; ordinary close waits for dispatch to finish, not for launched applications to exit.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1606,6 +1608,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   not claimed covered by these completed-action replays. Filesystem-object-bound
   Properties targets remain a separate Phase 4 identity seam; other workers, remaining
   Phase 3-5 seams and final workspace/system/regression gates remain incomplete.
+
+- Application launch ownership is complete. Four detached App workers and synchronous
+  new-window spawning are replaced by immutable accepted requests with per-action FIFO
+  start/result receipts. Errors remain visible while later requests are pending; confirmed
+  returned results survive later panic/wake failures. Unconfirmed effects and unstarted
+  requests are distinguished rather than automatically retried.
+  Normal close/restart blocks new requests and waits for actual worker exit; failure pauses
+  closing and Keep running preserves accepted work. Launched apps remain independent;
+  this does not wait for them to close or claim they are ready. Forced owner drop cancels
+  unstarted requests without terminating a native dispatch already in progress.
+  Five new injected lifecycle cases and **42 selected launch/jobs/Properties/comparison
+  cases pass** (2700), with formatting, strict app all-target Clippy, build and whitespace
+  (2701). Both isolated native scenes explicitly exit zero with unchanged owned hashes;
+  **zero raw changed pixels**, no masks/recapture (2699, 2702-2703).
+  Evidence: `refactor-external-launch-tasks/app-verification.json`.
+  No real associations, Open with, UAC, external terminal or extra app windows were launched;
+  native pending-launch quit UI is not covered by the settled scene. The native STA shell
+  menu/Properties host remains the next lifecycle item. Native argument/target identity
+  is tracked separately for Phase 4; other workers/Phase 3-5/final gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

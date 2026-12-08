@@ -286,6 +286,7 @@ impl App {
         let transfers = self.ops.busy();
         let archive = self.archive.opening();
         let properties = self.props.is_editing();
+        let launches = self.external_launches.is_busy();
         let persistence = self.ops.persistence_pending();
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -295,6 +296,7 @@ impl App {
                 "The comparison has unsaved changes"
             } else if persistence { "Operation data hasn't been saved" }
             else if properties { "Properties changes are still applying" }
+            else if launches { "Applications are still opening" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -321,6 +323,9 @@ impl App {
             if properties {
                 ui.label("Accepted attribute, Unblock and Linux permission changes must finish before closing. A failure pauses closing so its outcome can be inspected.");
             }
+            if launches {
+                ui.label("Accepted application launches must return before closing. A native Open with or administrator prompt may need your response. Already launched applications keep running independently.");
+            }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
                 if let Some(error) = &self.ops.journal_error {
@@ -344,6 +349,7 @@ impl App {
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
                     else if properties { "Finish Properties changes and close" }
+                    else if launches && !transfers { "Finish application launches and close" }
                     else if archive && !transfers { "Cancel archive opens and close" }
                     else { "Cancel transfers and close" }
                 )).clicked() {

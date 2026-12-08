@@ -1,12 +1,9 @@
 //! Folder/file activation, tab navigation and external-open policy.
 
-use super::{App, Msg};
-use crate::{settings::OpenFolders, win};
+use super::App;
+use crate::{services::external_launch::Request, settings::OpenFolders};
 use lucis_rover_core::path::display_path;
-use std::{
-    path::{Path, PathBuf},
-    thread,
-};
+use std::path::{Path, PathBuf};
 
 pub(super) const MAX_OPEN_AT_ONCE: usize = 32;
 
@@ -94,32 +91,16 @@ impl App {
             OpenFolders::SameTab => self.navigate(side, path),
             OpenFolders::NewTab => self.open_tab(side, path, true),
             OpenFolders::NewWindow => {
-                let spawned = crate::update::launch_exe()
-                    .and_then(|exe| std::process::Command::new(exe).arg(&path).spawn());
-                if let Err(e) = spawned {
-                    self.notify(format!("Couldn't open a new window: {e}"));
-                }
+                self.launch_external(vec![Request::Window(path)]);
             }
         }
     }
 
-    pub(crate) fn open_files(&self, files: Vec<PathBuf>) {
+    pub(crate) fn open_files(&mut self, files: Vec<PathBuf>) {
         if files.is_empty() {
             return;
         }
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            for f in files {
-                if let Err(e) = win::shell_open(&f) {
-                    let name = f
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let _ = tx.send(Msg::Notice(format!("Couldn't open \"{name}\": {e}")));
-                    ctx.request_repaint();
-                }
-            }
-        });
+        self.launch_external(files.into_iter().map(Request::File).collect());
     }
 
     pub(super) fn open_with_selected(&mut self, side: usize) {
@@ -139,19 +120,7 @@ impl App {
                 return;
             }
         };
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            if let Err(error) = win::shell_verb(&path, "openas") {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let _ = tx.send(Msg::Notice(format!(
-                    "Couldn't show Open with for \"{name}\": {error}"
-                )));
-                ctx.request_repaint();
-            }
-        });
+        self.launch_external(vec![Request::OpenWith(path)]);
     }
 
     pub(crate) fn is_bookmarked(&self, path: Option<&Path>) -> bool {

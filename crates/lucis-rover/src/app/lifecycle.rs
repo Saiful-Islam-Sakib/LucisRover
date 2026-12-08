@@ -1,10 +1,9 @@
 //! Startup updates, restart/elevation and native window-title lifecycle.
 
-use super::{App, Msg};
-use crate::win;
+use super::App;
+use crate::{services::external_launch::Request, win};
 use eframe::egui::{self, ViewportCommand};
 use lucis_rover_core::path::display_path;
-use std::thread;
 
 impl App {
     /// Opens this folder in a new elevated window, after the UAC prompt.
@@ -36,13 +35,7 @@ impl App {
             return;
         }
         let folder = self.current(s);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            if let Err(e) = win::relaunch_elevated(folder.as_deref()) {
-                let _ = tx.send(Msg::Notice(e));
-                ctx.request_repaint();
-            }
-        });
+        self.launch_external(vec![Request::Elevated(folder)]);
     }
 
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {

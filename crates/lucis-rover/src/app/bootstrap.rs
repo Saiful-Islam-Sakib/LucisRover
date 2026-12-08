@@ -145,6 +145,7 @@ impl App {
             snippets: Default::default(),
             preview: crate::preview_ui::PreviewState::default(),
             archive: crate::archive_ui::ArchiveState::default(),
+            external_launches: Default::default(),
             tips: Default::default(),
             details: Default::default(),
             icons: Default::default(),

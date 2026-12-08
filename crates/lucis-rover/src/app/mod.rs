@@ -4,6 +4,7 @@ mod bootstrap;
 mod dispatch;
 mod frame;
 mod keyboard;
+mod launches;
 mod layout;
 mod lifecycle;
 mod messages;

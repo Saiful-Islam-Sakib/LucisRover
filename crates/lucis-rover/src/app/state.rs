@@ -169,6 +169,7 @@ pub struct App {
     pub(crate) snippets: crate::services::snippets::Snippets,
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
+    pub(crate) external_launches: crate::services::external_launch::Launches,
     pub(crate) tips: crate::tips::FolderTips,
     pub(crate) details: [crate::details::DetailsState; 2],
     pub(crate) icons: crate::icons::Icons,
