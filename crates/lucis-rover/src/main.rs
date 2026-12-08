@@ -21,9 +21,9 @@ pub(crate) use features::{
     storage::view as storage_ui, tags::view as tags_ui, workspaces,
 };
 pub(crate) use platform::{
-    everything, keyhook, media, network, props, shellmenu, win, winhelper, winops, winsearch,
-    winstorage,
+    everything, keyhook, media, network, props, win, winhelper, winops, winsearch, winstorage,
 };
+pub(crate) use services::shell_host as shellmenu;
 pub(crate) use services::stores::{bookmarks, session, settings, tags};
 pub(crate) use services::{
     archive, checksum, cloud, content_svc, foldersize, git, index_svc, preview, search, tools,

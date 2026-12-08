@@ -238,7 +238,7 @@ impl App {
                 let items = matches!(cmd, Cmd::WindowsProperties | Cmd::ShellMenu);
                 if let Some(target) = self.shell_target(s, items) {
                     use crate::shellmenu::Request;
-                    self.shell.send(if cmd == Cmd::WindowsProperties {
+                    self.send_shell(if cmd == Cmd::WindowsProperties {
                         Request::Verb {
                             target,
                             verb: "properties",

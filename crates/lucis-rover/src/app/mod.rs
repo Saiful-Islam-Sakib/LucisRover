@@ -12,6 +12,7 @@ mod navigation;
 mod overlays;
 mod persistence;
 mod preferences;
+mod shell;
 mod state;
 mod tabs;
 

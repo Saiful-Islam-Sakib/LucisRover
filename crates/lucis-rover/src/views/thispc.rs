@@ -273,11 +273,11 @@ impl App {
             Some(Act::Disconnect(letter)) => self.disconnect_drive(letter, false),
             Some(Act::Storage) => self.open_storage(),
             Some(Act::DiskUsage(p)) => self.disk_usage_for(p),
-            Some(Act::Properties(p)) => self.shell.send(Request::Verb {
+            Some(Act::Properties(p)) => self.send_shell(Request::Verb {
                 target: Target::Items(vec![p]),
                 verb: "properties",
             }),
-            Some(Act::ShellMenu(p)) => self.shell.send(Request::Menu {
+            Some(Act::ShellMenu(p)) => self.send_shell(Request::Menu {
                 target: if lucis_rover_core::path::is_this_pc(&p) {
                     Target::Background(p)
                 } else {

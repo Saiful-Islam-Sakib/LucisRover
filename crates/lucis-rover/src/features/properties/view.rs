@@ -118,7 +118,7 @@ impl App {
             Act::Refresh => self.open_properties(paths),
             Act::Windows => {
                 use crate::shellmenu::{Request, Target};
-                self.shell.send(Request::Verb {
+                self.send_shell(Request::Verb {
                     target: Target::Items(paths),
                     verb: "properties",
                 });

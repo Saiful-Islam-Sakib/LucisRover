@@ -287,6 +287,7 @@ impl App {
         let archive = self.archive.opening();
         let properties = self.props.is_editing();
         let launches = self.external_launches.is_busy();
+        let shell = self.shell.is_busy();
         let persistence = self.ops.persistence_pending();
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -297,6 +298,7 @@ impl App {
             } else if persistence { "Operation data hasn't been saved" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
+            else if shell { "Windows shell requests are still running" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -326,6 +328,9 @@ impl App {
             if launches {
                 ui.label("Accepted application launches must return before closing. A native Open with or administrator prompt may need your response. Already launched applications keep running independently.");
             }
+            if shell {
+                ui.label("Waiting for accepted native menus, Properties and shell commands to return. Close a native menu or respond to its dialog to continue. Shell extensions may continue their own asynchronous work after returning.");
+            }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
                 if let Some(error) = &self.ops.journal_error {
@@ -350,6 +355,7 @@ impl App {
                     else if persistence { "Retry saving and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
+                    else if shell && !transfers { "Finish Windows shell requests and close" }
                     else if archive && !transfers { "Cancel archive opens and close" }
                     else { "Cancel transfers and close" }
                 )).clicked() {

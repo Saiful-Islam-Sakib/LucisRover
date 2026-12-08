@@ -124,7 +124,7 @@ impl App {
             palette: None,
             path_completions: Default::default(),
             fonts: crate::fonts::Fonts::install(&ctx),
-            shell: crate::shellmenu::ShellHost::start(tx.clone(), ctx.clone()),
+            shell: crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx)),
             by_keyboard: false,
             tx,
             rx,

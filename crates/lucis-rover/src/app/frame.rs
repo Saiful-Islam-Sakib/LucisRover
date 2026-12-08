@@ -100,6 +100,7 @@ impl eframe::App for App {
         let mut notices: Vec<_> = self.search.poll().into_iter().collect();
         notices.extend(self.poll_properties());
         notices.extend(self.poll_external_launches());
+        notices.extend(self.poll_shell());
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }

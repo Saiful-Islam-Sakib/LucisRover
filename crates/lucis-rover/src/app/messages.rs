@@ -27,7 +27,6 @@ pub(crate) enum Msg {
         String,
         Result<String, String>,
     ),
-    Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     /// A plugin action finished.
     PluginDone(Box<crate::plugins_ui::PluginDone>),
@@ -41,11 +40,6 @@ impl App {
             match msg {
                 Msg::Notice(n) => self.notify(n),
                 Msg::PluginDone(d) => self.plugin_done(*d),
-                Msg::Shell(reply) => match reply {
-                    crate::shellmenu::Reply::Run(cmd) => self.run(cmd),
-                    crate::shellmenu::Reply::OpenFolder(p) => self.open_folder(self.active, p),
-                    crate::shellmenu::Reply::Notice(n) => self.notify(n),
-                },
                 Msg::Storage(s) => self.storage_loaded(*s),
                 Msg::Ejected(letter, result) => self.ejected(letter, result),
                 Msg::StorageOperation(result) => match result {

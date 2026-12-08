@@ -759,7 +759,7 @@ impl App {
             Some(Act::SignIn(p)) => self.sign_in(p),
             Some(Act::Retry(server)) => self.load_shares(server),
             Some(Act::Back) => self.pane_mut(s).back(1),
-            Some(Act::Properties(p)) => self.shell.send(Request::Verb {
+            Some(Act::Properties(p)) => self.send_shell(Request::Verb {
                 target: Target::Items(vec![p]),
                 verb: "properties",
             }),

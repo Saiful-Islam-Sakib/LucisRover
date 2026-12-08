@@ -69,6 +69,8 @@ Attribute/Unblock/Linux edits now retain immutable accepted tasks through dialog
 normal quit/restart waits for actual exit and applies confirmed results alongside late failures.
 File/Open with/terminal/elevated/new-window requests now retain owned tasks and per-request
 receipts; ordinary close waits for dispatch to finish, not for launched applications to exit.
+The native STA shell host and pointer refresh now retain named tasks, callback diagnostics
+and actual-exit shutdown; they no longer depend on detached threads/global shell messages.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1627,6 +1629,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   native pending-launch quit UI is not covered by the settled scene. The native STA shell
   menu/Properties host remains the next lifecycle item. Native argument/target identity
   is tracked separately for Phase 4; other workers/Phase 3-5/final gates remain incomplete.
+
+- Native shell dispatch safety/lifetime is complete. A service-owned STA task and bounded
+  pointer-refresh tasks replace the immortal/unreported host and detached pointer thread.
+  FIFO start/result/reply events retain accepted request outcomes through late failures;
+  startup errors, unknown effects and never-started requests are explicit, not retried.
+  A private owned kernel event wakes the native loop instead of publishing a possibly
+  stale HWND. COM uses the shared apartment guard; hidden-window/COM teardown precedes
+  actual thread exit. Rust callback panics cannot unwind through the Win32 procedure,
+  failed callbacks stop further dispatch, and a drop guard restores reentrancy state.
+  Normal close/restart blocks new requests, waits for dispatch and actual host/helper exit,
+  and pauses on failure. Keep running restarts only after the old host exits. Native menu
+  commands arriving during closing pause it before App routing; their notices are retained
+  alongside worker errors. Windows Properties/menu entry points remain connected.
+  This is a safety/lifetime fix, including required callback/cleanup changes, not a pure move.
+  Five added cases and **16 selected shell/launch/job cases pass** (2707), including an
+  owned bounded callback-panic child and real private STA/window start/stop/restart with
+  injected actions. Formatting, strict app all-target Clippy, build and whitespace pass
+  after final notice routing (2710; initial full gate 2708). Binding-name compile errors
+  (2705-2706) are not behavioral red evidence.
+  Native idle-host shutdown explicitly exits zero, preserves both fixture hashes and
+  matches the launch baseline with **zero raw changed pixels**, no masks (2709/2711).
+  The final build independently exits zero and matches raw-zero after the notice-only
+  change (2713); no image was overwritten or recaptured to hide a difference.
+  Evidence: `refactor-external-launch-tasks/shell-verification.json`.
+  No real menu verb/association/clipboard/UAC operation was invoked. Synchronous shell
+  invocation is requested, but **CMIC_MASK_NOASYNC is advisory**: extension/application
+  background work is not proven stopped by return. Real native dialogs/third-party async
+  compatibility and original/native target binding remain Phase 4 seams, not claims made
+  by injected actions. Health/storage and other workers, remaining Phase 3-5/final gates
+  are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

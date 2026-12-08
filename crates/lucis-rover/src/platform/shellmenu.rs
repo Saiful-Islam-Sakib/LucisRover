@@ -6,50 +6,58 @@
 
 use std::{
     cell::{Cell, RefCell},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicIsize, Ordering},
-        mpsc::{self, Receiver, Sender},
+        atomic::Ordering,
+        mpsc::{Receiver, Sender, TryRecvError},
     },
-    thread,
 };
 
 use crate::platform::wstr::wide;
-use eframe::egui;
+use lucis_rover_core::tasks::{CancelToken, Wake, panic_message};
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Foundation::{
+            ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT,
+            WAIT_FAILED, WPARAM,
+        },
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
-        System::Com::{
-            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree,
+        System::{
+            Com::CoTaskMemFree,
+            Threading::{CreateEventW, SetEvent},
         },
         UI::{
             Shell::{
                 BHID_SFViewObject, CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL,
                 CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, Common::ITEMIDLIST,
                 GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILFindLastID, IShellFolder,
-                IShellItem, SHBindToParent, SHCreateItemFromParsingName, SHGetDesktopFolder,
-                SHParseDisplayName,
+                IShellItem, SEE_MASK_NOASYNC, SHBindToParent, SHCreateItemFromParsingName,
+                SHGetDesktopFolder, SHParseDisplayName,
             },
             WindowsAndMessaging::{
-                CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-                GA_ROOT, GetAncestor, GetCursorPos, GetMessageW, HMENU, MSG, PostMessageW,
-                RegisterClassW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenuEx, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_DRAWITEM,
-                WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEMOVE, WM_NULL, WNDCLASSW,
-                WS_POPUP, WindowFromPoint,
+                CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+                DispatchMessageW, GA_ROOT, GetAncestor, GetCursorPos, HMENU, MSG,
+                MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+                PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassW, SW_SHOWNORMAL,
+                SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+                TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_DRAWITEM, WM_INITMENUPOPUP,
+                WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEMOVE, WM_NULL, WM_QUIT, WNDCLASSW, WS_POPUP,
+                WindowFromPoint,
             },
         },
     },
     core::{Interface, PCSTR, PCWSTR, PSTR, w},
 };
 
-use crate::{app::Msg, commands::Cmd};
+use crate::commands::Cmd;
 
 const FIRST_ID: u32 = 1;
 const LAST_ID: u32 = 0x7FFF;
 const CMIC_MASK_UNICODE: u32 = 0x4000;
+const CMIC_MASK_NOASYNC: u32 = SEE_MASK_NOASYNC;
 const ERROR_CANCELLED: i32 = 0x8007_04C7_u32 as i32;
 
 static DARK_MENUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -88,6 +96,7 @@ fn apply_menu_theme() {
         flush();
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     /// Items, in one folder or spread over several (e.g. search results).
     Items(Vec<PathBuf>),
@@ -106,24 +115,59 @@ pub enum Request {
         target: Target,
         verb: &'static str,
     },
+    #[cfg(test)]
+    Probe(Box<dyn FnOnce() -> Result<(), String> + Send>),
 }
 
 /// What the shell menu asked the app to do instead of running a shell verb.
 pub enum Reply {
     Run(Cmd),
     OpenFolder(PathBuf),
-    Notice(String),
 }
 
-pub struct ShellHost {
-    tx: Sender<Request>,
-    hwnd: Arc<AtomicIsize>,
+pub(crate) enum Work {
+    Request(u64, Request),
+    Stop,
+}
+
+pub(crate) enum Event {
+    Started(u64),
+    Returned(u64, Result<(), String>),
+    Reply(Reply),
+    NudgePointer(isize),
+}
+
+#[derive(Clone)]
+pub(crate) struct Signal(Arc<OwnedHandle>);
+
+impl Signal {
+    pub(crate) fn new() -> Result<Self, String> {
+        // SAFETY: The unnamed auto-reset event is private to this owner and its worker.
+        let handle = unsafe { CreateEventW(None, false, false, None) }
+            .map_err(|error| format!("Couldn't create the native shell wake event: {error}"))?;
+        // SAFETY: The successful call returned one owned, non-null event handle.
+        Ok(Self(Arc::new(unsafe {
+            OwnedHandle::from_raw_handle(handle.0)
+        })))
+    }
+
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.0.as_raw_handle())
+    }
+
+    pub(crate) fn notify(&self) -> Result<(), String> {
+        // SAFETY: The Arc keeps this event alive across notification and worker teardown.
+        unsafe { SetEvent(self.handle()) }
+            .map_err(|error| format!("Couldn't wake the native shell: {error}"))
+    }
 }
 
 struct Host {
-    rx: Receiver<Request>,
-    out: Sender<Msg>,
-    ctx: egui::Context,
+    rx: Receiver<Work>,
+    out: Sender<Event>,
+    wake: Wake,
+    cancel: CancelToken,
+    stopping: Cell<bool>,
     hwnd: HWND,
 }
 
@@ -131,45 +175,36 @@ thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     static ACTIVE: RefCell<Option<IContextMenu>> = const { RefCell::new(None) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    static CALLBACK_FAILURE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-impl ShellHost {
-    pub fn start(out: Sender<Msg>, ctx: egui::Context) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let hwnd = Arc::new(AtomicIsize::new(0));
-        let published = hwnd.clone();
-        let _ = thread::Builder::new()
-            .name("shell-menu".into())
-            .spawn(move || unsafe { host_thread(rx, out, ctx, published) });
-        Self { tx, hwnd }
-    }
-
-    pub fn send(&self, request: Request) {
-        let _ = self.tx.send(request);
-        let h = self.hwnd.load(Ordering::Acquire);
-        if h != 0 {
-            unsafe {
-                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
-            }
+pub(crate) fn run(
+    rx: Receiver<Work>,
+    out: Sender<Event>,
+    wake: Wake,
+    signal: Signal,
+    cancel: CancelToken,
+) -> Result<(), String> {
+    let _apartment = lucis_rover_platform::com::Apartment::sta()
+        .map_err(|error| format!("Couldn't initialize the native shell apartment: {error}"))?;
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(wndproc),
+        lpszClassName: w!("LucisRoverShellMenuHost"),
+        ..Default::default()
+    };
+    // SAFETY: The process-local class has a static name/callback and no borrowed class data.
+    if unsafe { RegisterClassW(&class) } == 0 {
+        // SAFETY: Reads the immediately preceding registration error on this thread.
+        if unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(format!(
+                "Couldn't register the native shell window: {}",
+                std::io::Error::last_os_error()
+            ));
         }
     }
-}
-
-unsafe fn host_thread(
-    rx: Receiver<Request>,
-    out: Sender<Msg>,
-    ctx: egui::Context,
-    published: Arc<AtomicIsize>,
-) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(wndproc),
-            lpszClassName: w!("LucisRoverShellMenuHost"),
-            ..Default::default()
-        };
-        RegisterClassW(&class);
-        let Ok(hwnd) = CreateWindowExW(
+    // SAFETY: The static class is registered; this thread alone owns/destroys the hidden window.
+    let hwnd = unsafe {
+        CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("LucisRoverShellMenuHost"),
             w!(""),
@@ -182,21 +217,133 @@ unsafe fn host_thread(
             None,
             None,
             None,
-        ) else {
-            return;
+        )
+    }
+    .map_err(|error| format!("Couldn't create the native shell window: {error}"))?;
+    let mut scope = HostScope(Some(hwnd));
+    HOST.with(|host| {
+        *host.borrow_mut() = Some(Host {
+            rx,
+            out,
+            wake,
+            cancel: cancel.clone(),
+            stopping: Cell::new(false),
+            hwnd,
+        });
+    });
+    let result = message_loop(&signal, &cancel);
+    let cleanup = scope.close();
+    match (result, cleanup) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(format!("{error}\n{cleanup}")),
+    }
+}
+
+struct HostScope(Option<HWND>);
+
+impl HostScope {
+    fn close(&mut self) -> Result<(), String> {
+        let Some(hwnd) = self.0.take() else {
+            return Ok(());
         };
-        HOST.with(|h| *h.borrow_mut() = Some(Host { rx, out, ctx, hwnd }));
-        published.store(hwnd.0 as isize, Ordering::Release);
+        ACTIVE.with(|active| active.borrow_mut().take());
+        HOST.with(|host| host.borrow_mut().take());
+        BUSY.set(false);
+        // SAFETY: This scope still owns the hidden window on its creating STA thread.
+        unsafe { DestroyWindow(hwnd) }
+            .map_err(|error| format!("Couldn't destroy the native shell window: {error}"))
+    }
+}
+
+impl Drop for HostScope {
+    fn drop(&mut self) {
+        if let Err(error) = self.close() {
+            eprintln!("{error}");
+        }
+    }
+}
+
+fn message_loop(signal: &Signal, cancel: &CancelToken) -> Result<(), String> {
+    loop {
+        if let Some(error) = CALLBACK_FAILURE.with(|failure| failure.borrow_mut().take()) {
+            return Err(error);
+        }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         pump();
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if CALLBACK_FAILURE.with(|failure| failure.borrow().is_some()) {
+            continue;
+        }
+        if HOST.with(|host| {
+            host.borrow()
+                .as_ref()
+                .is_none_or(|host| host.stopping.get())
+        }) {
+            return Ok(());
+        }
+        // SAFETY: The event stays owned through this wait; this thread dispatches its own queue.
+        let wait = unsafe {
+            MsgWaitForMultipleObjectsEx(
+                Some(&[signal.handle()]),
+                100,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            )
+        };
+        if wait == WAIT_FAILED {
+            return Err(format!(
+                "The native shell message wait failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut message = MSG::default();
+        // SAFETY: The initialized buffer belongs to this thread and PM_REMOVE drains its queue.
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if message.message == WM_QUIT {
+                return Err(CALLBACK_FAILURE.with(|failure| {
+                    failure.borrow_mut().take().unwrap_or_else(|| {
+                        "The native shell message loop stopped before shutdown.".into()
+                    })
+                }));
+            }
+            // SAFETY: The message came from this thread's queue; wndproc contains Rust panics.
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            if CALLBACK_FAILURE.with(|failure| failure.borrow().is_some()) {
+                break;
+            }
         }
     }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match catch_unwind(AssertUnwindSafe(|| {
+        window_message(hwnd, msg, wparam, lparam)
+    })) {
+        Ok(result) => result,
+        Err(payload) => {
+            CALLBACK_FAILURE.with(|failure| {
+                *failure.borrow_mut() = Some(format!(
+                    "The native shell callback failed: {}",
+                    panic_message(payload)
+                ));
+            });
+            // SAFETY: Stops this thread's modal/message loops without unwinding through Win32.
+            unsafe { PostQuitMessage(1) };
+            LRESULT(0)
+        }
+    }
+}
+
+fn window_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if CALLBACK_FAILURE.with(|failure| failure.borrow().is_some()) {
+        // SAFETY: After failure, only default window teardown/message processing is allowed.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
     match msg {
         WM_APP => {
             pump();
@@ -206,11 +353,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if let Some(menu) = ACTIVE.with(|a| a.borrow().clone()) {
                 if let Ok(m3) = menu.cast::<IContextMenu3>() {
                     let mut result = LRESULT(0);
+                    // SAFETY: The live STA interface receives the original native message data.
                     if unsafe { m3.HandleMenuMsg2(msg, wparam, lparam, Some(&mut result)) }.is_ok()
                     {
                         return result;
                     }
                 } else if let Ok(m2) = menu.cast::<IContextMenu2>()
+                    // SAFETY: The live STA interface receives the original native message data.
                     && unsafe { m2.HandleMenuMsg(msg, wparam, lparam) }.is_ok()
                 {
                     return LRESULT(0);
@@ -219,7 +368,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         _ => {}
     }
+    // SAFETY: Unhandled messages and their untouched parameters go to the default procedure.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+struct PumpGuard;
+
+impl Drop for PumpGuard {
+    fn drop(&mut self) {
+        BUSY.set(false);
+    }
 }
 
 /// Handles queued requests. A menu's modal loop can dispatch `WM_APP` again; those wait.
@@ -227,25 +385,77 @@ fn pump() {
     if BUSY.replace(true) {
         return;
     }
+    let _guard = PumpGuard;
     while let Some((request, hwnd)) = HOST.with(|h| {
         let h = h.borrow();
         let h = h.as_ref()?;
-        Some((h.rx.try_recv().ok()?, h.hwnd))
+        if h.stopping.get() || h.cancel.is_cancelled() {
+            return None;
+        }
+        match h.rx.try_recv() {
+            Ok(work) => Some((work, h.hwnd)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                h.stopping.set(true);
+                None
+            }
+        }
     }) {
-        if let Err(e) = unsafe { handle(hwnd, request) } {
-            reply(Reply::Notice(e));
+        match request {
+            Work::Stop => {
+                HOST.with(|host| {
+                    if let Some(host) = host.borrow().as_ref() {
+                        host.stopping.set(true);
+                    }
+                });
+                break;
+            }
+            Work::Request(id, request) => {
+                if !emit(Event::Started(id))
+                    || HOST.with(|host| {
+                        host.borrow()
+                            .as_ref()
+                            .is_none_or(|host| host.cancel.is_cancelled() || host.stopping.get())
+                    })
+                    || CALLBACK_FAILURE.with(|failure| failure.borrow().is_some())
+                {
+                    break;
+                }
+                // SAFETY: The window and all shell interfaces stay on their owning STA thread.
+                let result = unsafe { handle(hwnd, request) };
+                if CALLBACK_FAILURE.with(|failure| failure.borrow().is_some()) {
+                    break;
+                }
+                emit(Event::Returned(id, result));
+            }
         }
     }
-    BUSY.set(false);
 }
 
 fn reply(r: Reply) {
+    emit(Event::Reply(r));
+}
+
+fn emit(event: Event) -> bool {
     HOST.with(|h| {
         if let Some(h) = h.borrow().as_ref() {
-            let _ = h.out.send(Msg::Shell(r));
-            h.ctx.request_repaint();
+            if let Err(lost) = h.out.send(event) {
+                if let Event::Returned(_, Err(error)) = lost.0 {
+                    eprintln!("The native shell owner closed before receiving: {error}");
+                } else {
+                    eprintln!("The native shell owner closed before receiving its progress.");
+                }
+                h.stopping.set(true);
+                false
+            } else {
+                h.wake.request();
+                true
+            }
+        } else {
+            eprintln!("The native shell tried to report progress without an owner.");
+            false
         }
-    });
+    })
 }
 
 struct Pidl(*mut ITEMIDLIST);
@@ -319,6 +529,8 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
                 at,
             } => (target, extended, None, at),
             Request::Verb { target, verb } => (target, false, Some(verb), None),
+            #[cfg(test)]
+            Request::Probe(work) => return work(),
         };
         let menu = context_menu(hwnd, &target)?;
         let popup = Menu(CreatePopupMenu().map_err(|e| e.message())?);
@@ -379,36 +591,52 @@ fn refocus_main() {
         unsafe {
             let _ = SetForegroundWindow(main);
         }
-        let raw = main.0 as isize;
-        std::thread::spawn(move || nudge_pointer(HWND(raw as *mut _)));
+        emit(Event::NudgePointer(main.0 as isize));
     }
 }
 
 /// The popup gave the window a mouse-leave, and egui ignores presses until the pointer moves
 /// again, so a click without moving the mouse would be lost. Once the menu has faded out and the
 /// cursor is back over the window, post a synthetic move.
-fn nudge_pointer(main: HWND) {
+pub(crate) fn nudge_pointer(main: isize, cancel: &CancelToken) -> Result<(), String> {
+    let main = HWND(main as *mut _);
     for _ in 0..20 {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        // SAFETY: Normal app close retains this task until exit, keeping its main window alive.
         unsafe {
             let mut pt = POINT::default();
-            if GetCursorPos(&mut pt).is_err() {
-                return;
-            }
+            GetCursorPos(&mut pt).map_err(|error| {
+                format!("Couldn't refresh the pointer after the shell menu: {error}")
+            })?;
             if GetAncestor(WindowFromPoint(pt), GA_ROOT) != main {
                 continue;
             }
             if !ScreenToClient(main, &mut pt).as_bool() {
-                return;
+                return Err(format!(
+                    "Couldn't translate the pointer after the shell menu: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
             // winit drops moves to an unchanged position, so wiggle by a pixel.
             for x in [pt.x + 1, pt.x] {
                 let xy = (x as u16 as usize) | ((pt.y as u16 as usize) << 16);
-                let _ = PostMessageW(Some(main), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize));
+                if cancel.is_cancelled() {
+                    return Ok(());
+                }
+                PostMessageW(Some(main), WM_MOUSEMOVE, WPARAM(0), LPARAM(xy as isize)).map_err(
+                    |error| format!("Couldn't refresh shell-menu pointer input: {error}"),
+                )?;
             }
-            return;
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 unsafe fn command_verb(menu: &IContextMenu, offset: u32) -> Option<String> {
@@ -478,7 +706,7 @@ unsafe fn invoke(
     };
     let info = CMINVOKECOMMANDINFOEX {
         cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-        fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
+        fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | CMIC_MASK_NOASYNC,
         hwnd: crate::keyhook::main_window(),
         lpVerb: lp_verb,
         lpVerbW: lp_verb_w,
@@ -500,6 +728,83 @@ unsafe fn invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{process::Command, sync::mpsc, time::Duration};
+
+    #[test]
+    fn native_window_callback_contains_panics_in_an_owned_child() {
+        const MODE: &str = "LUCIS_ROVER_SHELL_CALLBACK_PROBE";
+        const MARKER: &str = "contained native shell callback panic";
+        if std::env::var_os(MODE).as_deref() == Some(std::ffi::OsStr::new("1")) {
+            crate::win::suppress_critical_error_dialogs();
+            let (tx, rx) = mpsc::channel();
+            let (out, events) = mpsc::channel();
+            let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let second_ran = ran.clone();
+            assert!(
+                tx.send(Work::Request(
+                    1,
+                    Request::Probe(Box::new(|| { panic!("injected shell callback panic") }))
+                ))
+                .is_ok()
+            );
+            assert!(
+                tx.send(Work::Request(
+                    2,
+                    Request::Probe(Box::new(move || {
+                        second_ran.store(true, Ordering::Relaxed);
+                        Ok(())
+                    }))
+                ))
+                .is_ok()
+            );
+            HOST.with(|host| {
+                *host.borrow_mut() = Some(Host {
+                    rx,
+                    out,
+                    wake: Wake::new(|_| {}),
+                    cancel: CancelToken::default(),
+                    stopping: Cell::new(false),
+                    hwnd: HWND::default(),
+                });
+            });
+            // SAFETY: The private probe has no shell objects or real windows/verbs; the
+            // callback must contain the injected panic before returning through its ABI.
+            unsafe {
+                wndproc(HWND::default(), WM_APP, WPARAM(0), LPARAM(0));
+                wndproc(HWND::default(), WM_APP, WPARAM(0), LPARAM(0));
+            }
+            assert!(!BUSY.get() && !ran.load(Ordering::Relaxed));
+            let failure = CALLBACK_FAILURE
+                .with(|failure| failure.borrow_mut().take())
+                .unwrap();
+            assert!(failure.contains("injected shell callback panic"));
+            let events: Vec<_> = events.try_iter().collect();
+            assert!(matches!(events.as_slice(), [Event::Started(1)]));
+            HOST.with(|host| host.borrow_mut().take());
+            println!("{MARKER}");
+            return;
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args([
+            "--exact",
+            "platform::shellmenu::tests::native_window_callback_contains_panics_in_an_owned_child",
+            "--nocapture",
+        ]).env(MODE, "1");
+        let output = crate::platform::process::capture(
+            &mut command,
+            Duration::from_secs(15),
+            None,
+            64 * 1024,
+        )
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            output.stdout,
+            output.stderr
+        );
+        assert!(output.stdout.contains(MARKER), "{}", output.stdout);
+    }
 
     /// Touches the real clipboard, so it only runs on request.
     #[test]
