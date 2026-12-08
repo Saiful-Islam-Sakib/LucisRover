@@ -1821,6 +1821,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   or target identity. Accepted storage-action ownership, mutating command output/WSL
   lifetime policies, other workers and remaining Phase 3-5/final gates are incomplete.
 
+- Accepted helper commands now reuse contained capture without an automatic timeout or
+  overflow-triggered kill. Their stdout/stderr retention is bounded while excess bytes
+  continue draining until primary-process exit; truncation is explicit and fatal I/O errors
+  report unconfirmed effects. Disk-management PowerShell and helper WSL attach/detach adopt
+  this policy; existing disk/system/mount validation remains. Read-only capture keeps its
+  cancellation/deadline/excess-output failure contract.
+  Windows/WSL text decoding is shared; helper diagnostics now preserve mixed non-ASCII
+  UTF-16 instead of using the old ASCII-only heuristic.
+  Four added cases/all **51 selected cases pass** (23 app, nine helper, two index,
+  15 platform, two storage), with fmt, strict five-package all-target Clippy,
+  app/helper builds and whitespace (2749). The bounded parent/owned child probe emits
+  256 KiB with zero/1 KiB retained limits and still writes the exact owned completion file
+  and exits seven. Only that owned fixture/process tree is used; helper commands are injected.
+  No real disk, UAC, actual helper service, WSL or unrelated process mutation.
+  App-side WSL mount transaction diagnostics/rollback and feature-level storage ownership
+  remain next; primary Windows exit is not proof every Linux/service effect has stopped.
+  Other workers and remaining Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

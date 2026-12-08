@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use lucis_rover_platform::process::{self, MAX_OUTPUT, RunError};
+use lucis_rover_platform::process::{self, MAX_OUTPUT, MutationOutput, RunError};
 use lucis_rover_storage::helper::{
     HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest, HelperResponse, MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
@@ -170,6 +170,12 @@ fn process_request(request: HelperRequest) -> HelperResponse {
     }
     let answer = match &request.action {
         HelperAction::ReadDriveHealth { disk_number } => Some(read_drive_health(*disk_number)),
+        HelperAction::AttachLinuxDisk { disk_number } => {
+            Some(change_linux_disk(*disk_number, true))
+        }
+        HelperAction::DetachLinuxDisk { disk_number } => {
+            Some(change_linux_disk(*disk_number, false))
+        }
         HelperAction::FormatPartition { .. }
         | HelperAction::CreatePartition { .. }
         | HelperAction::DeletePartition { .. }
@@ -183,25 +189,18 @@ fn process_request(request: HelperRequest) -> HelperResponse {
             Err(message) => HelperResponse { ok: false, message },
         };
     }
-    let success_message = match &request.action {
-        HelperAction::AttachLinuxDisk { .. } => "The physical disk is attached to WSL.",
-        HelperAction::DetachLinuxDisk { .. } => "The physical disk is detached from WSL.",
-        _ => "Storage mount point updated.",
-    };
     let result = match request.action {
         HelperAction::SetMountPoint {
             volume_path,
             mount_point,
         } => set_mount_point(&volume_path, &mount_point),
         HelperAction::RemoveMountPoint { mount_point } => remove_mount_point(&mount_point),
-        HelperAction::AttachLinuxDisk { disk_number } => attach_linux_disk(disk_number),
-        HelperAction::DetachLinuxDisk { disk_number } => detach_linux_disk(disk_number),
         _ => unreachable!("answered above"),
     };
     match result {
         Ok(()) => HelperResponse {
             ok: true,
-            message: success_message.into(),
+            message: "Storage mount point updated.".into(),
         },
         Err(message) => HelperResponse { ok: false, message },
     }
@@ -245,36 +244,71 @@ fn read_drive_health_using(
     serde_json::to_string(&report).map_err(|e| e.to_string())
 }
 
-fn attach_linux_disk(disk_number: u32) -> Result<(), String> {
-    validate_linux_disk(disk_number)?;
-    let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
-    let output = Command::new("wsl.exe")
-        .args(["--mount", &path, "--bare"])
-        .output()
-        .map_err(|e| format!("Couldn't start WSL to attach the disk: {e}"))?;
-    if output.status.success() {
-        Ok(())
+const TRUNCATED_OUTPUT: &str =
+    "Additional command output was discarded at its byte limit; the command was allowed to finish.";
+
+fn run_mutating_command(command: &mut Command) -> Result<MutationOutput, String> {
+    run_mutating_command_using(command, process::capture_mutation)
+}
+
+fn run_mutating_command_using(
+    command: &mut Command,
+    run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
+) -> Result<MutationOutput, String> {
+    run(command, MAX_OUTPUT).map_err(|error| format!(
+        "Couldn't complete the storage command: {error} Its effects are unconfirmed; rescan before retrying."
+    ))
+}
+
+fn mutation_message(output: &MutationOutput) -> String {
+    let message = process_message(&output.output.stderr, &output.output.stdout);
+    if output.truncated {
+        format!("{message} {TRUNCATED_OUTPUT}")
     } else {
-        Err(format!(
-            "WSL couldn't attach {path}. The disk must not be in use by Windows; USB/SD devices and the Windows system disk aren't supported. {}",
-            process_message(&output.stderr, &output.stdout)
-        ))
+        message
     }
 }
 
-fn detach_linux_disk(disk_number: u32) -> Result<(), String> {
+fn linux_disk_command(disk_number: u32, attach: bool) -> Command {
+    let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
+    let mut command = Command::new("wsl.exe");
+    if attach {
+        command.args(["--mount", &path, "--bare"]);
+    } else {
+        command.args(["--unmount", &path]);
+    }
+    command
+}
+
+fn change_linux_disk(disk_number: u32, attach: bool) -> Result<String, String> {
     validate_linux_disk(disk_number)?;
     let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
-    let output = Command::new("wsl.exe")
-        .args(["--unmount", &path])
-        .output()
-        .map_err(|e| format!("Couldn't start WSL to detach the disk: {e}"))?;
-    if output.status.success() {
-        Ok(())
+    let captured =
+        run_mutating_command(&mut linux_disk_command(disk_number, attach)).map_err(|error| {
+            format!(
+                "{error} Stopping a Windows WSL client does not prove a Linux-side action stopped."
+            )
+        })?;
+    if captured.output.status.success() {
+        let message = if attach {
+            "The physical disk is attached to WSL."
+        } else {
+            "The physical disk is detached from WSL."
+        };
+        Ok(if captured.truncated {
+            format!("{message} {TRUNCATED_OUTPUT}")
+        } else {
+            message.into()
+        })
+    } else if attach {
+        Err(format!(
+            "WSL couldn't attach {path}. The disk must not be in use by Windows; USB/SD devices and the Windows system disk aren't supported. {}",
+            mutation_message(&captured)
+        ))
     } else {
         Err(format!(
             "WSL couldn't detach {path}. Confirm no Linux files are open and unmount the filesystem first. {}",
-            process_message(&output.stderr, &output.stdout)
+            mutation_message(&captured)
         ))
     }
 }
@@ -493,17 +527,7 @@ fn read<T: Copy>(bytes: &[u8], offset: usize) -> Option<T> {
 
 fn process_message(stderr: &[u8], stdout: &[u8]) -> String {
     let bytes = if stderr.is_empty() { stdout } else { stderr };
-    let text = if bytes.len() % 2 == 0 && bytes.iter().skip(1).step_by(2).all(|b| *b == 0) {
-        let words: Vec<u16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_le_bytes(*pair))
-            .collect();
-        String::from_utf16_lossy(&words)
-    } else {
-        String::from_utf8_lossy(bytes).into_owned()
-    };
+    let text = process::decode_windows_text(bytes);
     let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\0');
     if text.is_empty() {
         "No additional details were provided.".into()
@@ -594,6 +618,50 @@ fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn mutation_capture_preserves_status_unicode_diagnostics_and_output_limit_notices() {
+        let text = "Error: \u{00e9} \u{65e5}\u{5fd7} \u{1f600}";
+        for attach in [false, true] {
+            let mut command = linux_disk_command(23, attach);
+            let captured = run_mutating_command_using(&mut command, |command, limit| {
+                assert_eq!(command.get_program(), "wsl.exe");
+                let expected = if attach {
+                    vec!["--mount", r"\\.\PHYSICALDRIVE23", "--bare"]
+                } else {
+                    vec!["--unmount", r"\\.\PHYSICALDRIVE23"]
+                };
+                assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
+                assert_eq!(limit, MAX_OUTPUT);
+                Ok(MutationOutput {
+                    output: Output {
+                        status: std::process::ExitStatus::from_raw(7),
+                        stdout: vec![],
+                        stderr: text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                    },
+                    truncated: true,
+                })
+            })
+            .unwrap();
+            assert_eq!(captured.output.status.code(), Some(7));
+            let message = mutation_message(&captured);
+            assert!(message.contains(text));
+            assert!(message.contains("allowed to finish"));
+        }
+    }
+
+    #[test]
+    fn mutation_capture_failures_do_not_claim_that_storage_was_unchanged() {
+        let error = run_mutating_command_using(&mut Command::new("owned-fake"), |_, _| {
+            Err(RunError::Io {
+                operation: "read owned fake output",
+                source: std::io::Error::other("injected pipe failure"),
+            })
+        })
+        .unwrap_err();
+        assert!(error.contains("injected pipe failure"));
+        assert!(error.contains("effects are unconfirmed"));
+    }
 
     #[test]
     fn only_a_complete_bounded_request_frame_can_be_dispatched() {

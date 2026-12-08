@@ -2,11 +2,10 @@
 //! Storage cmdlets. Every value reaches PowerShell through environment variables (never spliced
 //! into the script), and the script re-checks the disk and partition against what the app saw.
 
-use std::{os::windows::process::CommandExt, process::Command};
+use std::process::Command;
 
 use lucis_rover_storage::helper::{DiskRef, FsChoice, HelperAction, PartRef, label_problem};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MIB: u64 = 1 << 20;
 
 /// Checks the disk is the one the app listed and isn't the one Windows runs from.
@@ -162,18 +161,29 @@ pub fn run(action: &HelperAction) -> Result<String, String> {
     {
         return Err("This disk holds Windows and is protected.".into());
     }
-    let output = Command::new("powershell.exe")
+    let mut command = Command::new("powershell.exe");
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .envs(env)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Couldn't start PowerShell: {e}"))?;
-    if output.status.success() {
-        Ok(done)
+        .envs(env);
+    let captured = super::run_mutating_command(&mut command)?;
+    if captured.output.status.success() {
+        Ok(if captured.truncated {
+            format!("{done} {}", super::TRUNCATED_OUTPUT)
+        } else {
+            done
+        })
     } else {
         // PowerShell follows the message with "At line:… char:…" details.
-        let message = super::process_message(&output.stderr, &output.stdout);
-        Err(message.lines().next().unwrap_or_default().trim().to_owned())
+        let message = super::process_message(&captured.output.stderr, &captured.output.stdout);
+        let first = message
+            .split_once('\n')
+            .map_or(message.as_str(), |(first, _)| first)
+            .trim();
+        Err(if captured.truncated {
+            format!("{first} {}", super::TRUNCATED_OUTPUT)
+        } else {
+            first.to_owned()
+        })
     }
 }
 

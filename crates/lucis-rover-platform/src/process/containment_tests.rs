@@ -30,7 +30,13 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for name in ["control", "control.tmp", "result", "result.tmp"] {
+        for name in [
+            "control",
+            "control.tmp",
+            "result",
+            "result.tmp",
+            "mutation-finished",
+        ] {
             if let Err(error) = fs::remove_file(self.0.join(name))
                 && error.kind() != io::ErrorKind::NotFound
             {
@@ -77,6 +83,55 @@ fn owned_job_probe_entry() {
         .publish("result", &inside.as_bool().to_string())
         .unwrap();
     thread::sleep(Duration::from_millis(200));
+}
+
+#[test]
+fn owned_mutation_probe_entry() {
+    let Some(root) = std::env::var_os(PROBE_ROOT) else {
+        return;
+    };
+    let marker = PathBuf::from(root).join("mutation-finished");
+    for limit in [0, 1024] {
+        let mut command = Command::new("powershell.exe");
+        command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::Write('x' * 131072); [Console]::Error.Write('y' * 131072); \
+             [IO.File]::WriteAllText($env:LUCIS_OWNED_MUTATION_MARKER, 'completed'); exit 7",
+            ])
+            .env("LUCIS_OWNED_MUTATION_MARKER", &marker);
+        let captured = capture_mutation(&mut command, limit).unwrap();
+        assert_eq!(captured.output.status.code(), Some(7));
+        assert!(captured.truncated);
+        assert!(captured.output.stdout.len() + captured.output.stderr.len() <= limit);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "completed");
+    }
+}
+
+#[test]
+fn excess_mutation_output_is_drained_without_stopping_the_owned_effect() {
+    let fixture = Fixture::new();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "process::containment_tests::owned_mutation_probe_entry",
+            "--nocapture",
+        ])
+        .env(PROBE_ROOT, &fixture.0);
+    let captured = capture(&mut command, Duration::from_secs(20), None, 16 * 1024).unwrap();
+    assert!(
+        captured.status.success(),
+        "{}\n{}",
+        captured.stdout,
+        captured.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("mutation-finished")).unwrap(),
+        "completed"
+    );
 }
 
 #[test]

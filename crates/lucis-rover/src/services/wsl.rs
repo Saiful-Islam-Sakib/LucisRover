@@ -430,22 +430,7 @@ fn process_message(output: &Output) -> String {
 }
 
 pub(crate) fn decode_output(bytes: &[u8]) -> String {
-    let bom = bytes.strip_prefix(&[0xFF, 0xFE]);
-    let bytes = bom.unwrap_or(bytes);
-    if bom.is_some()
-        || bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).any(|byte| *byte == 0)
-    {
-        String::from_utf16_lossy(
-            &bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .collect::<Vec<_>>(),
-        )
-    } else {
-        String::from_utf8_lossy(bytes).into_owned()
-    }
+    crate::platform::process::decode_windows_text(bytes)
 }
 
 /// Read-only mounts also skip journal replay so nothing at all is written. Read-write mounts

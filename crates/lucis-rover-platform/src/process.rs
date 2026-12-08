@@ -149,6 +149,50 @@ pub fn capture_bytes(
     capture_bytes_using(cmd, timeout, cancel, max_output, |_, _| Ok(()))
 }
 
+#[derive(Debug)]
+pub struct MutationOutput {
+    pub output: Output,
+    pub truncated: bool,
+}
+
+/// Drains an accepted command through primary-process exit without a timeout or
+/// output-overflow cancellation. Fatal I/O failures still have unconfirmed effects.
+pub fn capture_mutation(cmd: &mut Command, max_output: usize) -> Result<MutationOutput, RunError> {
+    capture_using(
+        cmd,
+        Policy {
+            timeout: None,
+            cancel: None,
+            max_output,
+            drain_excess: true,
+        },
+        |_, _| Ok(()),
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Policy<'a> {
+    timeout: Option<Duration>,
+    cancel: Option<&'a AtomicBool>,
+    max_output: usize,
+    drain_excess: bool,
+}
+
+impl Policy<'_> {
+    fn check(self, started: Instant) -> Result<(), RunError> {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RunError::Cancelled);
+        }
+        if self
+            .timeout
+            .is_some_and(|timeout| started.elapsed() >= timeout)
+        {
+            return Err(RunError::TimedOut);
+        }
+        Ok(())
+    }
+}
+
 fn capture_bytes_using(
     cmd: &mut Command,
     timeout: Duration,
@@ -156,13 +200,26 @@ fn capture_bytes_using(
     max_output: usize,
     before_assign: impl FnOnce(&Child, &Job) -> io::Result<()>,
 ) -> Result<Output, RunError> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        return Err(RunError::Cancelled);
-    }
-    if timeout.is_zero() {
-        return Err(RunError::TimedOut);
-    }
+    capture_using(
+        cmd,
+        Policy {
+            timeout: Some(timeout),
+            cancel,
+            max_output,
+            drain_excess: false,
+        },
+        before_assign,
+    )
+    .map(|captured| captured.output)
+}
+
+fn capture_using(
+    cmd: &mut Command,
+    policy: Policy<'_>,
+    before_assign: impl FnOnce(&Child, &Job) -> io::Result<()>,
+) -> Result<MutationOutput, RunError> {
     let started = Instant::now();
+    policy.check(started)?;
     let job = Job::new().map_err(|e| failure("create a background-process job", e))?;
     let mut child = cmd
         .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED.0)
@@ -187,20 +244,10 @@ fn capture_bytes_using(
     let result = (|| {
         let primary = startup::primary_thread(&mut child)
             .map_err(|error| failure("identify the suspended background thread", error))?;
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(RunError::Cancelled);
-        }
-        if started.elapsed() >= timeout {
-            return Err(RunError::TimedOut);
-        }
+        policy.check(started)?;
         startup::resume(&primary)
             .map_err(|error| failure("resume the contained background process", error))?;
-        collect(
-            &mut child,
-            timeout.saturating_sub(started.elapsed()),
-            cancel,
-            max_output,
-        )
+        collect(&mut child, started, policy)
     })();
     if let Err(cleanup) = job.stop(&mut child) {
         let source = match &result {
@@ -214,10 +261,9 @@ fn capture_bytes_using(
 
 fn collect(
     child: &mut Child,
-    timeout: Duration,
-    cancel: Option<&AtomicBool>,
-    max_output: usize,
-) -> Result<Output, RunError> {
+    started: Instant,
+    policy: Policy<'_>,
+) -> Result<MutationOutput, RunError> {
     let missing_pipe = || {
         failure(
             "capture process output",
@@ -227,30 +273,28 @@ fn collect(
     let mut stdout = child.stdout.take().ok_or_else(missing_pipe)?;
     let mut stderr = child.stderr.take().ok_or_else(missing_pipe)?;
     let (mut out, mut err, mut total) = (Vec::new(), Vec::new(), 0);
-    let started = Instant::now();
+    let mut truncated = false;
     let mut status = None;
     loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(RunError::Cancelled);
-        }
-        if started.elapsed() >= timeout {
-            return Err(RunError::TimedOut);
-        }
+        policy.check(started)?;
         if status.is_none() {
             status = child
                 .try_wait()
                 .map_err(|e| failure("check the background process", e))?;
         }
-        let read_out = drain(&mut stdout, &mut out, &mut total, max_output)?;
-        let read_err = drain(&mut stderr, &mut err, &mut total, max_output)?;
+        let read_out = drain(&mut stdout, &mut out, &mut total, policy, &mut truncated)?;
+        let read_err = drain(&mut stderr, &mut err, &mut total, policy, &mut truncated)?;
         if let Some(status) = status
             && !read_out
             && !read_err
         {
-            return Ok(Output {
-                status,
-                stdout: out,
-                stderr: err,
+            return Ok(MutationOutput {
+                output: Output {
+                    status,
+                    stdout: out,
+                    stderr: err,
+                },
+                truncated,
             });
         }
         if !read_out && !read_err {
@@ -263,7 +307,8 @@ fn drain(
     pipe: &mut (impl Read + AsRawHandle),
     bytes: &mut Vec<u8>,
     total: &mut usize,
-    limit: usize,
+    policy: Policy<'_>,
+    truncated: &mut bool,
 ) -> Result<bool, RunError> {
     let mut available = 0;
     // SAFETY: this is a live pipe with one reader. Only the available-byte count is requested.
@@ -290,12 +335,38 @@ fn drain(
     let read = pipe
         .read(&mut buffer[..count])
         .map_err(|e| failure("read process output", e))?;
-    if read > limit.saturating_sub(*total) {
-        return Err(RunError::OutputLimit { limit });
+    let retained = read.min(policy.max_output.saturating_sub(*total));
+    if retained < read {
+        if !policy.drain_excess {
+            return Err(RunError::OutputLimit {
+                limit: policy.max_output,
+            });
+        }
+        *truncated = true;
     }
-    bytes.extend_from_slice(&buffer[..read]);
-    *total += read;
+    bytes.extend_from_slice(&buffer[..retained]);
+    *total += retained;
     Ok(read != 0)
+}
+
+/// Decodes the UTF-8/UTF-16 text conventions used by WSL and Windows command diagnostics.
+pub fn decode_windows_text(bytes: &[u8]) -> String {
+    let bom = bytes.strip_prefix(&[0xFF, 0xFE]);
+    let bytes = bom.unwrap_or(bytes);
+    if bom.is_some()
+        || bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).any(|byte| *byte == 0)
+    {
+        String::from_utf16_lossy(
+            &bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
 }
 
 pub fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
