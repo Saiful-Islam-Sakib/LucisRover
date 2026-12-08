@@ -6,7 +6,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -125,6 +125,21 @@ pub(crate) fn capture(
     cancel: Option<&AtomicBool>,
     max_output: usize,
 ) -> Result<Captured, RunError> {
+    let output = capture_bytes(cmd, timeout, cancel, max_output)?;
+    Ok(Captured {
+        status: output.status,
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+/// Preserves native output (including UTF-16) under the same process and output bounds.
+pub(crate) fn capture_bytes(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    max_output: usize,
+) -> Result<Output, RunError> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(RunError::Cancelled);
     }
@@ -174,7 +189,7 @@ fn collect(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
     max_output: usize,
-) -> Result<Captured, RunError> {
+) -> Result<Output, RunError> {
     let missing_pipe = || {
         failure(
             "capture process output",
@@ -204,10 +219,10 @@ fn collect(
             && !read_out
             && !read_err
         {
-            return Ok(Captured {
+            return Ok(Output {
                 status,
-                stdout: String::from_utf8_lossy(&out).into_owned(),
-                stderr: String::from_utf8_lossy(&err).into_owned(),
+                stdout: out,
+                stderr: err,
             });
         }
         if !read_out && !read_err {
@@ -306,6 +321,24 @@ mod tests {
         assert_eq!(out.status.code(), Some(7));
         assert!(out.stdout.contains("stdout"));
         assert!(out.stderr.contains("stderr"));
+    }
+
+    #[test]
+    fn raw_capture_preserves_utf16_and_binary_bytes_on_both_streams() {
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$out = [Console]::OpenStandardOutput(); \
+             $out.Write([byte[]]@(255,254,233,0,73,108,0,0),0,8); \
+             $err = [Console]::OpenStandardError(); \
+             $err.Write([byte[]]@(0,128,255,1,254),0,5); exit 7",
+        ]);
+        let output = capture_bytes(&mut cmd, Duration::from_secs(10), None, 1024).unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert_eq!(output.stdout, [255, 254, 233, 0, 73, 108, 0, 0]);
+        assert_eq!(output.stderr, [0, 128, 255, 1, 254]);
     }
 
     #[test]

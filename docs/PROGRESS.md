@@ -1548,6 +1548,16 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   WSL property command bounds, accepted edits/shutdown ownership and all other pending
   Phase 3-5/final gates remain incomplete. No real WSL/symbolic creation or privilege change.
 
+- Bounded command capture now exposes raw `std::process::Output` without changing the
+  existing text API. Text capture forwards through the same private-job/cancellation/
+  timeout/output-limit/cleanup policy; WSL can adopt it without lossy UTF-8 round trips.
+  One new owned-child case preserves exact UTF-16/binary bytes on both streams and a
+  nonzero exit status. All **five process cases**, formatting, strict app all-target
+  Clippy and whitespace pass (2679), including timeout/cancellation/output-limit and
+  inherited-pipe descendant cleanup. No real WSL command or host setting was changed.
+  This prerequisite does not yet bound Properties' WSL commands; their adoption and
+  accepted edit/shutdown ownership remain next, with other Phase 3-5/final gates pending.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
