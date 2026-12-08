@@ -261,6 +261,156 @@ fn read_and_task_failures_are_cached_errors_not_no_match_or_retry_loops() {
 }
 
 #[test]
+fn actual_pane_refresh_reloads_related_lines_and_retries_errors_without_losing_selection() {
+    use lucis_rover_core::pane::{LoadState, Pane};
+
+    fn wait(pane: &mut Pane) {
+        let deadline = Instant::now() + TIMEOUT;
+        while matches!(pane.state(), LoadState::Loading) {
+            assert!(Instant::now() < deadline, "Listing did not finish");
+            pane.poll();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(pane.state(), LoadState::Ready { .. }));
+    }
+    fn listing(pane: &Pane) -> PaneListing {
+        PaneListing {
+            tab: 1,
+            generation: pane.listing_generation(),
+            path: pane.current().unwrap().to_path_buf(),
+        }
+    }
+    let fixture = Fixture::new();
+    let path = fixture.0.join("notes.txt");
+    fs::write(&path, b"old line").unwrap();
+    let mut pane = Pane::new(|| {});
+    pane.navigate(fixture.0.clone());
+    wait(&mut pane);
+    pane.click(0, false, false);
+    let terms = vec!["line".to_owned()];
+    let wake = Wake::new(|_| {});
+    let mut model = Snippets::default();
+    model.observe([&listing(&pane)]);
+    model.request(&path, &terms);
+    assert!(model.end_frame(&wake).is_empty());
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(
+        model.request(&path, &terms),
+        Some(&Snippet::Line("old line".into()))
+    );
+    fs::write(&path, b"refreshed line").unwrap();
+    pane.refresh();
+    model.observe([&listing(&pane)]);
+    assert!(model.begin_frame().is_empty());
+    assert!(model.request(&path, &terms).is_none());
+    assert!(model.end_frame(&wake).is_empty());
+    assert!(finish(&mut model).is_empty());
+    wait(&mut pane);
+    assert_eq!(
+        model.request(&path, &terms),
+        Some(&Snippet::Line("refreshed line".into()))
+    );
+    assert_eq!(pane.selected_entries().next().unwrap().path, path);
+
+    let missing = fixture.0.join("missing.txt");
+    model.request(&missing, &terms);
+    assert!(model.end_frame(&wake).is_empty());
+    assert_eq!(finish(&mut model).len(), 1);
+    fs::write(&missing, b"line restored").unwrap();
+    model.observe([&listing(&pane)]);
+    assert!(matches!(
+        model.request(&missing, &terms),
+        Some(Snippet::Error(error)) if error.contains("Refresh to retry")
+    ));
+    assert!(model.end_frame(&wake).is_empty());
+    assert!(!model.query.is_busy());
+    pane.refresh();
+    model.observe([&listing(&pane)]);
+    assert!(model.begin_frame().is_empty());
+    assert!(model.request(&missing, &terms).is_none());
+    assert!(model.end_frame(&wake).is_empty());
+    assert!(finish(&mut model).is_empty());
+    wait(&mut pane);
+    assert_eq!(
+        model.request(&missing, &terms),
+        Some(&Snippet::Line("line restored".into()))
+    );
+    assert_eq!(pane.selected_entries().next().unwrap().path, path);
+}
+
+#[test]
+fn scoped_changes_reject_old_queued_lines_but_retain_unrelated_and_repeated_contexts() {
+    let fixture = Fixture::new();
+    let related = fixture.0.join("related");
+    let other = fixture.0.join("other");
+    fs::create_dir(&related).unwrap();
+    fs::create_dir(&other).unwrap();
+    let path = related.join("notes.txt");
+    let kept = fixture.0.join("kept.txt");
+    fs::write(&path, b"old line").unwrap();
+    fs::write(&kept, b"kept line").unwrap();
+    let terms = vec!["line".to_owned()];
+    let mut listing = PaneListing {
+        tab: 1,
+        generation: 1,
+        path: related,
+    };
+    let mut unrelated = PaneListing {
+        tab: 2,
+        generation: 1,
+        path: other,
+    };
+    for operation in [false, true] {
+        fs::write(&path, b"old line").unwrap();
+        let mut model = Snippets::default();
+        model.observe([&listing, &unrelated]);
+        model.request(&kept, &terms);
+        assert!(model.end_frame(&Wake::new(|_| {})).is_empty());
+        assert!(finish(&mut model).is_empty());
+        let (wake, ready, release) = blocked_wake(None);
+        model.request(&path, &terms);
+        assert!(model.end_frame(&wake).is_empty());
+        ready.recv_timeout(TIMEOUT).unwrap();
+        fs::write(&path, b"refreshed line").unwrap();
+        unrelated.generation += 1;
+        model.observe([&listing, &unrelated]);
+        assert_eq!(model.current.as_ref().unwrap().path, path);
+        if operation {
+            let mut changes = Changes::default();
+            changes.include(&path);
+            model.invalidate_related(&changes);
+        } else {
+            listing.generation += 1;
+            model.observe([&listing, &unrelated]);
+        }
+        assert!(model.query.is_busy() && model.current.is_none());
+        assert!(model.begin_frame().is_empty());
+        assert!(model.request(&path, &terms).is_none());
+        model.observe([&listing, &unrelated]);
+        assert!(
+            model
+                .end_frame_using(&Wake::new(|_| {}), |_, _, _| {
+                    panic!("Invalidation bypassed actual-exit ownership")
+                })
+                .is_empty()
+        );
+        release.send(()).unwrap();
+        assert!(finish(&mut model).is_empty());
+        assert!(model.request(&path, &terms).is_none());
+        assert!(model.end_frame(&Wake::new(|_| {})).is_empty());
+        assert!(finish(&mut model).is_empty());
+        assert_eq!(
+            model.request(&path, &terms),
+            Some(&Snippet::Line("refreshed line".into()))
+        );
+        assert_eq!(
+            model.request(&kept, &terms),
+            Some(&Snippet::Line("kept line".into()))
+        );
+    }
+}
+
+#[test]
 fn guarded_reads_keep_unknown_text_limits_and_document_decoding_with_cancellation() {
     let fixture = Fixture::new();
     let terms = vec!["needle".to_owned()];

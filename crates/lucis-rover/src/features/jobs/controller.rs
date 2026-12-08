@@ -656,6 +656,7 @@ impl App {
         self.column_cache.invalidate_related(changes);
         self.icons.invalidate_related(changes);
         self.tree.invalidate_related(changes);
+        self.snippets.invalidate_related(changes);
         for (side_index, side) in self.sides.iter_mut().enumerate() {
             let visible = side_index == 0 || self.split;
             let active = side.tabs.active_index();

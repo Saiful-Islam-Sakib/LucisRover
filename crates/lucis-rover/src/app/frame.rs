@@ -42,6 +42,7 @@ impl App {
         self.git.end_frame();
         self.tips.observe(panes.iter().map(|(_, pane)| pane));
         notices.extend(self.tips.begin_frame());
+        self.snippets.observe(panes.iter().map(|(_, pane)| pane));
         notices.extend(self.snippets.begin_frame());
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
         for details in &mut self.details {

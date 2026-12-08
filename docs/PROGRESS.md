@@ -1309,6 +1309,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   nonrecursively. Related snippet invalidation/retry is next; other workers and all remaining
   tracked Phase 3-5/final gates are incomplete.
 
+- Snippet same-path freshness is fixed separately after native results showed correct
+  **38 B** metadata with the old cached matching line (2592). Shared directory/search
+  revisions invalidate related accepted/pending/error contexts before polling; explicit F5
+  and operation scopes also reject obsolete work without bypassing actual-exit ownership.
+  Cached failures are refresh-retryable, while repeated/unrelated revisions retain caches.
+  Two new cases and all **30 selected snippet/search/operation cases**, formatting, strict
+  app all-target Clippy, build and whitespace pass (2594).
+  Native live replay now shows the actual refreshed matching line/38 B with selection
+  retained; watcher/F5 are combined, not timing-isolated. The ordinary scene remains
+  **raw-zero**, no masks, with unchanged persistent fixture hashes (2595). Exclusive
+  temporary storage and live file/root are cleaned exactly/nonrecursively.
+  Evidence: `refactor-snippet-tasks/refresh-verification.json`. Snippet ownership/freshness
+  is complete; name/content index and other workers, remaining Phase 3-5 seams and final
+  workspace/system/regression gates are not complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

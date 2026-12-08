@@ -1,6 +1,10 @@
 //! Immutable content-query contexts with bounded queues and actual-exit read ownership.
 
-use super::tasks::{CancelToken, LatestQuery, Wake};
+use super::{
+    listing_changes::{ListingRevisions, PaneListing},
+    operation_changes::Changes,
+    tasks::{CancelToken, LatestQuery, Wake},
+};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -38,9 +42,28 @@ pub(crate) struct Snippets {
     queued: VecDeque<Key>,
     current: Option<Key>,
     query: LatestQuery<Result<Option<String>, String>>,
+    observed: ListingRevisions,
 }
 
 impl Snippets {
+    pub(crate) fn observe<'a>(&mut self, panes: impl IntoIterator<Item = &'a PaneListing>) {
+        let changes = self.observed.update(panes);
+        self.invalidate_related(&changes);
+    }
+
+    pub(crate) fn invalidate_related(&mut self, changes: &Changes) {
+        if let Some(key) = self
+            .current
+            .as_ref()
+            .filter(|key| changes.affects(&key.path))
+            .cloned()
+        {
+            self.forget(&key);
+        }
+        self.cache.retain(|key, _| !changes.affects(&key.path));
+        self.queued.retain(|key| !changes.affects(&key.path));
+    }
+
     pub(crate) fn begin_frame(&mut self) -> Vec<String> {
         for cached in self.cache.values_mut() {
             cached.wanted = false;
@@ -156,7 +179,7 @@ impl Snippets {
 
     fn fail(&mut self, key: &Key, error: &str) -> String {
         let message = format!(
-            "Couldn't read the content snippet for {}: {error}",
+            "Couldn't read the content snippet for {}: {error}\nRefresh to retry.",
             key.path.display()
         );
         if let Some(cached) = self.cache.get_mut(key) {
