@@ -1771,6 +1771,17 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   unrelated process termination or native UI replay. Helper IPC/lifetime, storage actions,
   other workers and remaining Phase 3-5/final gates remain incomplete.
 
+- The platform now supplies owned overlapped one-client pipe I/O as the helper transport
+  prerequisite. Pinned operation state and borrowed buffers remain alive through completion;
+  timeout/cancellation target and drain the exact operation, without a connection thread
+  or a cancellation-before-call race. Native names, first-instance and remote-client rejection
+  are retained. Five new exclusively owned-pipe cases cover early/pending connection,
+  bidirectional bytes, deadline/pre-cancel, read-buffer reuse, backpressured-write cancellation
+  and EOF. All five, formatting, strict platform all-target Clippy and whitespace pass (2743).
+  No production caller has adopted it yet; helper request framing, bounds, acknowledgments
+  and actual-process lifetime follow separately. No UAC, actual helper, hardware/disk action,
+  real WSL or unrelated process was used. Remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
