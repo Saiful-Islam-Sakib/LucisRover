@@ -25,6 +25,7 @@ use crate::platform::process::CREATE_NO_WINDOW;
 
 mod config;
 mod metadata;
+mod protocol;
 
 pub use metadata::{Metadata, load};
 
@@ -662,71 +663,9 @@ impl Rc {
 
     /// Runs `config create/update … --non-interactive` and answers any follow-up questions
     /// with their defaults (e.g. OneDrive's drive choice).
-    fn configure(&self, mut args: Vec<String>, id: &str) -> Result<(), String> {
-        args.push("--non-interactive".into());
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let mut out = self.run(&refs, 120, None)?;
-        for _ in 0..12 {
-            let Some(q) = parse_question(&out) else {
-                return Ok(());
-            };
-            if !q.error.is_empty() {
-                return Err(q.error);
-            }
-            if q.state.is_empty() {
-                return Ok(());
-            }
-            out = self.run(
-                &[
-                    "config",
-                    "update",
-                    id,
-                    "--continue",
-                    "--state",
-                    &q.state,
-                    "--result",
-                    &q.answer,
-                    "--non-interactive",
-                ],
-                120,
-                None,
-            )?;
-        }
-        Err("rclone kept asking questions; try again.".into())
+    fn configure(&self, args: Vec<String>, id: &str) -> Result<(), String> {
+        protocol::configure(args, id, |args| self.run(args, 120, None))
     }
-}
-
-struct Question {
-    state: String,
-    answer: String,
-    error: String,
-}
-
-fn parse_question(out: &str) -> Option<Question> {
-    let start = out.find('{')?;
-    let v: serde_json::Value = serde_json::from_str(out[start..].trim()).ok()?;
-    let s =
-        |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_owned();
-    let opt = v.get("Option").cloned().unwrap_or_default();
-    let name = s(&opt, "Name");
-    let answer = if name == "config_refresh_token" {
-        "false".to_owned()
-    } else {
-        let d = s(&opt, "DefaultStr");
-        if d.is_empty() {
-            opt.get("Examples")
-                .and_then(|e| e.get(0))
-                .map(|e| s(e, "Value"))
-                .unwrap_or_default()
-        } else {
-            d
-        }
-    };
-    Some(Question {
-        state: s(&v, "State"),
-        answer,
-        error: s(&v, "Error"),
-    })
 }
 
 /// Pulls the token JSON out of `rclone authorize` output.
@@ -1350,17 +1289,7 @@ mod tests {
     }
 
     #[test]
-    fn questions_and_tokens_parse() {
-        let q = parse_question(
-            "{\"State\":\"*oauth-confirm,choose_type,,\",\"Option\":{\"Name\":\"config_refresh_token\",\"DefaultStr\":\"true\"},\"Error\":\"\"}",
-        )
-        .unwrap();
-        assert_eq!(
-            (q.state.as_str(), q.answer.as_str()),
-            ("*oauth-confirm,choose_type,,", "false")
-        );
-        let q = parse_question("{\"State\":\"s\",\"Option\":{\"Name\":\"drive\",\"DefaultStr\":\"\",\"Examples\":[{\"Value\":\"abc\"}]},\"Error\":\"\"}").unwrap();
-        assert_eq!(q.answer, "abc");
+    fn authorization_tokens_parse() {
         let out = "Paste the following into your remote machine --->\n{\"access_token\":\"a\",\"expiry\":\"x\"}\n<---End paste\n";
         assert_eq!(
             parse_token(out).unwrap(),

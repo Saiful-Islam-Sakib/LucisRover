@@ -2462,6 +2462,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Cloud metadata recovery/receipts, effect/worker/flush ownership and the remaining
   Phase 3-5/final workspace/system gates are still unfinished.
 
+- Cloud configuration reply validation is complete before accepted-effect migration.
+  The existing continuation loop was isolated without changing it; its injected production
+  seam reproduced missing-output false success (`cloud-protocol-red`).
+  Typed object-only responses now require explicit terminal state or a valid question;
+  malformed/missing/duplicate fields, array-shaped objects, contradictory terminal questions
+  and required unanswered prompts fail explicitly without another command. Existing default/
+  first-example and refresh-token policy remain. Twelve continuations can finish at their
+  terminal reply; a thirteenth question cannot issue another mutation.
+  Four new protocol cases plus the separated existing question case/all **27 selected cloud
+  cases** pass (`cloud-protocol-gate`). Import placement triggered a test-module Clippy finding,
+  corrected before final fmt/strict app all-target Clippy/build/whitespace passed
+  (`cloud-protocol-final`); it is not behavioral-red evidence.
+  Upstream wire semantics were checked at rclone `3e3c647` in `cmd/config/config.go`,
+  `fs/backend_config.go` and `fs/registry.go`. Injected replies only; no real backend,
+  credentials, sign-in or mount action/native UI. Evidence:
+  `refactor-cloud-tasks/protocol-verification.json`.
+  This validates protocol completion, not durable backend saving: accepted mutation capture,
+  preflight/readback, known/unconfirmed receipts, metadata recovery and remaining cloud/
+  Phase 3-5/final workspace/system gates are still unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
