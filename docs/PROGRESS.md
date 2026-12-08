@@ -2452,6 +2452,16 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Other stores still use their legacy persistence. Cloud effects/flush/task ownership and
   the remaining Phase 3-5/final workspace/system gates also remain unfinished.
 
+- Cloud diagnostic UTF-8 safety is fixed separately before configuration-effect migration.
+  The actual red case panicked when byte 20 fell inside an emoji after a date-shaped prefix.
+  Timestamp removal now requires the complete ASCII timestamp shape at a character boundary;
+  malformed prefixes and non-ASCII diagnostics stay intact. One new case/all 22 selected
+  cloud cases, fmt, strict app all-target Clippy, build and whitespace pass
+  (`cloud-diagnostics-gate`; red `cloud-diagnostics-red`). No backend/credentials/mount/
+  native-window action. Evidence: `refactor-cloud-tasks/diagnostics-verification.json`.
+  Cloud metadata recovery/receipts, effect/worker/flush ownership and the remaining
+  Phase 3-5/final workspace/system gates are still unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

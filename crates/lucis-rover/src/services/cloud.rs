@@ -434,8 +434,18 @@ pub fn clean_error(log: &str) -> String {
         .map(|l| {
             let mut s = l.trim();
             // "2026/12/05 08:44:14 "
-            if s.len() > 20 && s.as_bytes()[4] == b'/' && s.as_bytes()[10] == b' ' {
-                s = s[20..].trim_start();
+            if let Some((timestamp, rest)) = s.split_at_checked(20)
+                && timestamp
+                    .bytes()
+                    .enumerate()
+                    .all(|(index, byte)| match index {
+                        4 | 7 => byte == b'/',
+                        10 | 19 => byte == b' ',
+                        13 | 16 => byte == b':',
+                        _ => byte.is_ascii_digit(),
+                    })
+            {
+                s = rest.trim_start();
             }
             for p in ["CRITICAL:", "ERROR :", "ERROR:", "NOTICE:", "Fatal error:"] {
                 if let Some(rest) = s.strip_prefix(p) {
@@ -1323,6 +1333,20 @@ mod tests {
             "couldn't connect SSH: dial tcp: connection refused"
         );
         assert_eq!(clean_error(""), "rclone stopped without saying why.");
+    }
+
+    #[test]
+    fn log_timestamp_removal_preserves_utf8_and_rejects_non_timestamps() {
+        let not_a_timestamp = "2026/12/05 \u{1f600}\u{1f600}\u{1f600} failed";
+        assert_eq!(clean_error(not_a_timestamp), not_a_timestamp);
+        assert_eq!(
+            clean_error("2026/12/05 08:41:19 ERROR: \u{63a5}\u{7d9a} failed \u{1f600}"),
+            "\u{63a5}\u{7d9a} failed \u{1f600}"
+        );
+        assert_eq!(
+            clean_error("abcd/ef/gh ij:kl:mn failed"),
+            "abcd/ef/gh ij:kl:mn failed"
+        );
     }
 
     #[test]
