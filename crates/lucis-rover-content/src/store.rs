@@ -22,6 +22,8 @@ use tantivy::{
     store::StoreReader,
 };
 
+mod directory;
+
 /// What the index holds for one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
@@ -75,7 +77,7 @@ impl Store {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         fs::write(&version, VERSION).map_err(|e| e.to_string())?;
         let (schema, key, path, body) = schema();
-        let mdir = tantivy::directory::MmapDirectory::open(dir).map_err(|e| e.to_string())?;
+        let mdir = directory::CacheDirectory::open(dir).map_err(|e| e.to_string())?;
         let index = Index::open_or_create(mdir, schema).map_err(|e| e.to_string())?;
         let reader = index
             .reader_builder()
@@ -166,6 +168,14 @@ impl Store {
             path: self.path,
             body: self.body,
         }
+    }
+
+    /// Releases the writer after its indexing and merging work finishes. Does not commit.
+    pub fn close(mut self) -> io::Result<()> {
+        if let Some(writer) = self.writer.take() {
+            writer.wait_merging_threads().map_err(io::Error::other)?;
+        }
+        Ok(())
     }
 }
 
@@ -473,5 +483,46 @@ mod tests {
         assert_eq!(s.reader().docs(), 2);
         drop(s);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_drains_committed_segments_and_releases_the_writer() {
+        let dir = temp();
+        let mut store = Store::open(&dir).unwrap();
+        for n in 0..16 {
+            store
+                .put(
+                    &format!(r"C:\Owned\{n}.txt"),
+                    Stamp { mtime: n, size: 6 },
+                    Some("needle"),
+                )
+                .unwrap();
+            store
+                .commit()
+                .unwrap_or_else(|error| panic!("Commit {n} in {} failed: {error}", dir.display()));
+        }
+        let reader = store.reader();
+        store.close().unwrap();
+        let mut reopened = Store::open(&dir).unwrap();
+        assert_eq!(reopened.state.len(), 16);
+        reopened
+            .put(
+                r"C:\Owned\last.txt",
+                Stamp { mtime: 17, size: 6 },
+                Some("needle"),
+            )
+            .unwrap();
+        reopened.commit().unwrap();
+        assert_eq!(
+            reopened
+                .reader()
+                .search(&["needle".into()], None, 100, &AtomicBool::new(false))
+                .unwrap()
+                .len(),
+            17
+        );
+        reopened.close().unwrap();
+        drop(reader);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

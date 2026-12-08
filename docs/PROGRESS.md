@@ -1414,6 +1414,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Clippy pass (2631). That command subsequently found a separate content-library
   metadata-write failure; the library/build gate was not declared complete.
 
+- The content-cache foundation now bounds Windows atomic metadata replacement retries
+  for native access/sharing/lock denials, without replaying document insertion or an
+  entire commit. Persistent failures still return errors and keep the old metadata;
+  other errors are not retried. Four waits total at most 150 ms per replacement.
+  Concurrent rapid-commit tests exposed native error 5 twice (2631/2634). An owned
+  deny-delete lease deterministically reproduces that metadata replacement failure
+  (2636); the original external blocker in the concurrent observations was not identified.
+  The adapter preserves mmap reads, native index locks and watcher behavior.
+  `Store::close` explicitly drains Tantivy indexing/merging before releasing its writer;
+  a 16-commit/reopen/search case retains all 17 documents across the handoff.
+  Four added library cases and all **10 content-library / 52 selected app cases**,
+  formatting, strict selected all-target Clippy, app build and whitespace pass (2638).
+  Owned temporary evidence/test roots are cleaned. No dependency versions changed.
+  Evidence: `refactor-content-workers/cache-verification.json`. App service ownership
+  is the next separate commit; cache-corruption recovery and other Phase 3-5/final
+  gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
