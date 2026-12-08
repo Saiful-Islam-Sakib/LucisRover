@@ -3,6 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     thread,
     time::{Duration, Instant},
 };
@@ -122,7 +123,9 @@ impl App {
                 ctx.request_repaint();
             }
             if tx
-                .send(Msg::WslDistros(crate::wsl::distributions()))
+                .send(Msg::WslDistros(crate::wsl::distributions(
+                    &AtomicBool::new(false),
+                )))
                 .is_ok()
             {
                 ctx.request_repaint();

@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::platform::process::{CREATE_NO_WINDOW, MAX_OUTPUT, RunError, capture_bytes};
 
-const META_TIMEOUT: Duration = Duration::from_secs(30);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const EDIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -28,12 +28,18 @@ struct BlockDevice {
     children: Option<Vec<BlockDevice>>,
 }
 
-pub fn distributions() -> Result<Vec<String>, String> {
-    let output = Command::new("wsl.exe")
-        .args(["--list", "--quiet"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Couldn't query WSL distributions: {e}"))?;
+pub fn distributions(stop: &AtomicBool) -> Result<Vec<String>, String> {
+    distributions_with(stop, capture_bytes)
+}
+
+fn distributions_with(
+    stop: &AtomicBool,
+    run: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
+) -> Result<Vec<String>, String> {
+    let mut command = Command::new("wsl.exe");
+    command.args(["--list", "--quiet"]);
+    let output = run(&mut command, READ_TIMEOUT, Some(stop), MAX_OUTPUT)
+        .map_err(|error| format!("Couldn't query WSL distributions: {error}"))?;
     if !output.status.success() {
         return Err(format!("WSL isn't available: {}", process_message(&output)));
     }
@@ -557,7 +563,7 @@ fn linux_meta_with(
 ) -> Result<LinuxMeta, String> {
     validate_property_target(distro, path)?;
     let mut command = property_command(distro, true, &["sh", "-c", META_SCRIPT, "sh", path]);
-    let output = run(&mut command, META_TIMEOUT, Some(stop), MAX_OUTPUT)
+    let output = run(&mut command, READ_TIMEOUT, Some(stop), MAX_OUTPUT)
         .map_err(|error| format!("Couldn't read Linux metadata: {error}"))?;
     if !output.status.success() {
         return Err(format!("WSL stat failed: {}", process_message(&output)));
@@ -788,6 +794,56 @@ mod tests {
     }
 
     #[test]
+    fn distribution_discovery_preserves_unicode_and_uses_bounded_cancellable_capture() {
+        let stop = AtomicBool::new(false);
+        let names = distributions_with(&stop, |command, timeout, cancel, limit| {
+            assert_eq!(command.get_program(), "wsl.exe");
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_str().unwrap())
+                .collect();
+            assert_eq!(args, ["--list", "--quiet"]);
+            assert_eq!(timeout, READ_TIMEOUT);
+            assert_eq!(limit, MAX_OUTPUT);
+            assert!(std::ptr::eq(cancel.unwrap(), &stop));
+            Ok(reply(
+                0,
+                utf16("* Ubuntu\r\nDocker-Desktop\r\nFedora-\u{6c49}\u{1f4c1}\r\nubuntu\r\n"),
+                Vec::new(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(names, ["Fedora-\u{6c49}\u{1f4c1}", "Ubuntu"]);
+    }
+
+    #[test]
+    fn distribution_discovery_reports_cancel_timeout_output_and_exit_failures() {
+        let stop = AtomicBool::new(true);
+        let error = distributions_with(&stop, |_, _, cancel, _| {
+            assert!(cancel.unwrap().load(Ordering::Relaxed));
+            Err(RunError::Cancelled)
+        })
+        .unwrap_err();
+        assert!(error.contains("Couldn't query WSL distributions") && error.contains("Cancelled"));
+        stop.store(false, Ordering::Relaxed);
+        for (error, message) in [
+            (RunError::TimedOut, "too long"),
+            (RunError::OutputLimit { limit: 17 }, "17-byte limit"),
+        ] {
+            let error = distributions_with(&stop, |_, _, _, _| Err(error)).unwrap_err();
+            assert!(error.contains(message));
+        }
+        let error = distributions_with(&stop, |_, _, _, _| {
+            Ok(reply(1, Vec::new(), utf16("WSL refused: \u{6c49}")))
+        })
+        .unwrap_err();
+        assert!(error.contains("WSL isn't available: WSL refused: \u{6c49}"));
+        let error = distributions_with(&stop, |_, _, _, _| Ok(reply(1, Vec::new(), Vec::new())))
+            .unwrap_err();
+        assert!(error.contains("process exited with"));
+    }
+
+    #[test]
     fn property_reads_forward_native_output_identity_and_cancellation_to_bounded_capture() {
         let stop = AtomicBool::new(false);
         let path = "/owned/a b;$(not-a-command)";
@@ -810,7 +866,7 @@ mod tests {
                 ]
             );
             assert!(std::ptr::eq(cancel.unwrap(), &stop));
-            assert_eq!(timeout, META_TIMEOUT);
+            assert_eq!(timeout, READ_TIMEOUT);
             assert_eq!(limit, MAX_OUTPUT);
             Ok(reply(
                 0,

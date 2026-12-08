@@ -1660,6 +1660,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   by injected actions. Health/storage and other workers, remaining Phase 3-5/final gates
   are still incomplete.
 
+- WSL distribution discovery is bounded before storage query migration. The existing
+  read-only `wsl --list --quiet` request now uses raw private-job capture with a 30-second
+  read deadline, the shared output cap and caller cancellation. Unicode decoding,
+  internal-distribution filtering, ordering and default-user policy are unchanged;
+  cancellation, timeout, excess output and nonzero/empty-error exits are explicit.
+  Two new injected discovery cases and **27 selected WSL/process/Properties cases pass**,
+  with formatting, strict app all-target Clippy, build and whitespace (2715).
+  Existing process cases exercise real owned child cancellation/timeout/output/descendants;
+  the WSL discovery cases inject capture and do not invoke WSL.
+  The current detached storage caller still supplies a noncancelled flag; persistent
+  query ownership/cancellation is the next item, not claimed by this prerequisite.
+  Evidence: `refactor-storage-tasks/discovery-verification.json`.
+  Validation-scope clarification: ordinary native application startup already requests
+  read-only WSL distribution discovery. Prior "no real WSL" native-replay wording does
+  not establish absence of that startup request; Linux metadata/permission/mount actions
+  remain injected/unexercised. No Linux termination guarantee is inferred from stopping
+  a Windows client. Native inventory/SMART partial diagnostics and delayed device identity
+  are separately tracked for Phase 4. Other Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
