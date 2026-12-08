@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, path::PathBuf};
+use std::{fs, os::windows::io::FromRawHandle, path::PathBuf};
 use windows::Win32::{
     Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
     System::{JobObjects::IsProcessInJob, Threading::GetCurrentProcess},

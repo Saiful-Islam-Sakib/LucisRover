@@ -78,6 +78,9 @@ Plugin discovery/sample installation now also retain owned lifetimes and partial
 Component checks and accepted installers now retain feature-owned lifetimes, receipts and
 explicit source/version diagnostics. Cloud key preparation now preserves existing files and
 credentials on absence/read/randomness errors, with bounded native header inspection.
+Contained process completion now retains native exit handles and rejects incomplete Windows
+lifetime observations instead of trusting an empty job counter. The new running-process owner
+is a platform prerequisite, not yet a replacement for cloud mounts or their upload-flush policy.
 Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2325,6 +2328,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Accepted encryption/create/update/delete still need mutation capture and explicit effects;
   legacy verification rollback/removal ordering, worker/process ownership and shared component
   reuse are the next cloud items. The remaining Phase 3-5 work is not complete.
+
+- Contained running-process ownership is complete as a platform prerequisite. Shared suspended
+  startup/checked job assignment and available-byte pipe reads now serve capture and the new
+  worker-owned `RunningProcess`. Each poll retains bounded newest-output tails and drains at
+  most 16 KiB per stream; no log/watch reader threads or UI-thread waits are introduced.
+  The original-handle regression failed in the first prototype (2861): empty job accounting
+  did not mean every retained process handle was signaled. This corrects the earlier
+  process-tree completion claim; a counter alone is not an actual-exit acknowledgment.
+  A private completion port is associated before assignment. Live reported members are
+  verified against the retained job and held through native handle signaling; completed
+  observations are checked against the job's cumulative process count. Windows notifications
+  are best effort, so lost/invalid/unverifiable observations or exhausted tracking budgets
+  report unconfirmed completion rather than success. Explicit stop targets only the retained
+  private job, never a PID; Drop performs emergency cleanup and logs failures. Setup errors
+  and panics also retain/stop the original suspended process before entry.
+  Seven added cases include one child entrypoint. Original parent/descendant handles are
+  asserted immediately after explicit stop (before Drop), emergency Drop and natural exit.
+  Missing-notification injection cannot acknowledge an empty job; bounded 0/1 KiB tails,
+  excess output, delegated completion and already-exited setup cleanup are covered.
+  All **94 selected cases pass** (64 app, 21 platform, nine helper), formatting, strict
+  three-package all-target Clippy, app/helper builds and whitespace checks pass (2868).
+  Execution 2862 was corrected binding/import compilation, not behavioral red evidence.
+  The 2864 missing-notification fixture initially assumed CMD waited for its final child;
+  its bounded counter-settle step was corrected (2867), without weakening the assertion.
+  No host installation/update/UAC, credentials/accounts/mounts, WSL/Linux/disk operation,
+  real Recycle Bin, unrelated process termination or native UI replay was exercised.
+  Evidence: session `refactor-cloud-tasks/process-lifetime-verification.json`.
+  This is not a security sandbox, external-assigner/service/broker/Linux lifetime guarantee,
+  crash recovery or an application flush acknowledgment. Cloud adoption, queued-upload
+  protection, metadata/effects and shared installer reuse remain open, along with other
+  Phase 3-5 items and the final full workspace/system/regression gate.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

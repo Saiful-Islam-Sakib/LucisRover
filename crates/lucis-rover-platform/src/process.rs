@@ -3,7 +3,7 @@ use std::{
     fmt,
     io::{self, Read},
     os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -14,22 +14,17 @@ use std::{
 
 use windows::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE},
-    System::{
-        JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-            QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-        },
-        Pipes::PeekNamedPipe,
-        Threading::CREATE_SUSPENDED,
-    },
+    System::{Pipes::PeekNamedPipe, Threading::CREATE_SUSPENDED},
 };
 
+mod job;
 mod owned;
+mod running;
 mod startup;
 
+use job::Job;
 pub use owned::OwnedProcess;
+pub use running::RunningProcess;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
@@ -80,60 +75,84 @@ pub struct Captured {
     pub stderr: String,
 }
 
-struct Job(OwnedHandle);
+struct ContainedChild {
+    child: Child,
+    job: Job,
+    assigned: bool,
+    cleaned: bool,
+}
 
-impl Job {
-    fn new() -> io::Result<Self> {
-        // SAFETY: no name/security pointer is supplied; success returns an owned job handle.
-        let handle = unsafe { CreateJobObjectW(None, None) }.map_err(io::Error::other)?;
-        // SAFETY: the newly created handle is valid and has exactly one owner.
-        let job = Self(unsafe { OwnedHandle::from_raw_handle(handle.0) });
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: info has the documented layout and remains alive for the synchronous call.
-        unsafe {
-            SetInformationJobObject(
-                job.handle(),
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const _,
-                std::mem::size_of_val(&info) as u32,
-            )
+impl ContainedChild {
+    fn stop(&mut self) -> io::Result<()> {
+        if self.cleaned {
+            return Ok(());
         }
-        .map_err(io::Error::other)?;
-        Ok(job)
-    }
-
-    fn handle(&self) -> HANDLE {
-        HANDLE(self.0.as_raw_handle())
-    }
-
-    fn assign(&self, child: &Child) -> io::Result<()> {
-        // SAFETY: both handles remain owned and valid throughout the call.
-        unsafe { AssignProcessToJobObject(self.handle(), HANDLE(child.as_raw_handle())) }
-            .map_err(io::Error::other)
-    }
-
-    fn is_empty(&self) -> io::Result<bool> {
-        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        // SAFETY: this is the retained private job and the accounting output has the
-        // required layout and remains valid throughout the synchronous query.
-        unsafe {
-            QueryInformationJobObject(
-                Some(self.handle()),
-                JobObjectBasicAccountingInformation,
-                (&raw mut info).cast(),
-                std::mem::size_of_val(&info) as u32,
-                None,
-            )
+        if self.assigned {
+            self.job.stop(&mut self.child)?;
+        } else {
+            self.child.kill()?;
+            self.child.wait()?;
         }
-        .map_err(io::Error::other)?;
-        Ok(info.ActiveProcesses == 0)
+        self.cleaned = true;
+        Ok(())
     }
 
-    fn stop(&self, child: &mut Child) -> io::Result<()> {
-        // SAFETY: this private job contains only this command and its descendants.
-        unsafe { TerminateJobObject(self.handle(), 1) }.map_err(io::Error::other)?;
-        child.wait().map(|_| ())
+    fn complete<T>(&mut self, result: Result<T, RunError>) -> Result<T, RunError> {
+        if let Err(cleanup) = self.stop() {
+            let source = match &result {
+                Ok(_) => cleanup,
+                Err(error) => io::Error::other(format!("{error}; cleanup also failed: {cleanup}")),
+            };
+            return Err(failure("stop the background process", source));
+        }
+        result
+    }
+}
+
+impl Drop for ContainedChild {
+    fn drop(&mut self) {
+        if let Err(error) = self.stop() {
+            eprintln!("Couldn't finish owned background-process cleanup: {error}");
+        }
+    }
+}
+
+fn suspended_child(
+    cmd: &mut Command,
+    before_assign: impl FnOnce(&Child, &Job) -> io::Result<()>,
+) -> Result<(ContainedChild, OwnedHandle), RunError> {
+    let job = Job::new().map_err(|error| failure("create a background-process job", error))?;
+    let child = cmd
+        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| RunError::Start {
+            program: cmd.get_program().to_owned(),
+            source,
+        })?;
+    let mut process = ContainedChild {
+        child,
+        job,
+        assigned: false,
+        cleaned: false,
+    };
+    let result = (|| {
+        before_assign(&process.child, &process.job)
+            .and_then(|_| process.job.assign(&process.child))
+            .map_err(|error| failure("manage the background process", error))?;
+        process.assigned = true;
+        process
+            .job
+            .track_primary(&process.child)
+            .map_err(|error| failure("retain the original background process", error))?;
+        startup::primary_thread(&mut process.child)
+            .map_err(|error| failure("identify the suspended background thread", error))
+    })();
+    match result {
+        Ok(primary) => Ok((process, primary)),
+        Err(error) => process.complete(Err(error)),
     }
 }
 
@@ -241,48 +260,19 @@ fn capture_using(
 ) -> Result<MutationOutput, RunError> {
     let started = Instant::now();
     policy.check(started)?;
-    let job = Job::new().map_err(|e| failure("create a background-process job", e))?;
-    let mut child = cmd
-        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED.0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| RunError::Start {
-            program: cmd.get_program().to_owned(),
-            source,
-        })?;
-    if let Err(error) = before_assign(&child, &job).and_then(|_| job.assign(&child)) {
-        let cleanup = child.kill().and_then(|_| child.wait().map(|_| ()));
-        let source = match cleanup {
-            Ok(()) => error,
-            Err(cleanup) => {
-                io::Error::other(format!("{error}; stopping the child failed: {cleanup}"))
-            }
-        };
-        return Err(failure("manage the background process", source));
-    }
+    let (mut process, primary) = suspended_child(cmd, before_assign)?;
     let result = (|| {
-        let primary = startup::primary_thread(&mut child)
-            .map_err(|error| failure("identify the suspended background thread", error))?;
         policy.check(started)?;
         startup::resume(&primary)
             .map_err(|error| failure("resume the contained background process", error))?;
-        collect(&mut child, &job, started, policy)
+        collect(&mut process.child, &mut process.job, started, policy)
     })();
-    if let Err(cleanup) = job.stop(&mut child) {
-        let source = match &result {
-            Ok(_) => cleanup,
-            Err(error) => io::Error::other(format!("{error}; cleanup also failed: {cleanup}")),
-        };
-        return Err(failure("stop the background process", source));
-    }
-    result
+    process.complete(result)
 }
 
 fn collect(
     child: &mut Child,
-    job: &Job,
+    job: &mut Job,
     started: Instant,
     policy: Policy<'_>,
 ) -> Result<MutationOutput, RunError> {
@@ -305,11 +295,10 @@ fn collect(
                 .map_err(|e| failure("check the background process", e))?;
         }
         // Check before draining so the last child's final output cannot arrive after the check.
-        let finished = status.is_some()
-            && (!policy.wait_descendants
-                || job.is_empty().map_err(|error| {
-                    failure("check delegated background-process completion", error)
-                })?);
+        let tree_finished = job
+            .poll_completion()
+            .map_err(|error| failure("check delegated background-process completion", error))?;
+        let finished = status.is_some() && (!policy.wait_descendants || tree_finished);
         let read_out = drain(&mut stdout, &mut out, &mut total, policy, &mut truncated)?;
         let read_err = drain(&mut stderr, &mut err, &mut total, policy, &mut truncated)?;
         if let Some(status) = status
@@ -339,6 +328,23 @@ fn drain(
     policy: Policy<'_>,
     truncated: &mut bool,
 ) -> Result<bool, RunError> {
+    let mut buffer = [0; 16 * 1024];
+    let read = read_pipe(pipe, &mut buffer)?;
+    let retained = read.min(policy.max_output.saturating_sub(*total));
+    if retained < read {
+        if !policy.drain_excess {
+            return Err(RunError::OutputLimit {
+                limit: policy.max_output,
+            });
+        }
+        *truncated = true;
+    }
+    bytes.extend_from_slice(&buffer[..retained]);
+    *total += retained;
+    Ok(read != 0)
+}
+
+fn read_pipe(pipe: &mut (impl Read + AsRawHandle), buffer: &mut [u8]) -> Result<usize, RunError> {
     let mut available = 0;
     // SAFETY: this is a live pipe with one reader. Only the available-byte count is requested.
     if let Err(error) = unsafe {
@@ -352,30 +358,16 @@ fn drain(
         )
     } {
         if error.code() == ERROR_BROKEN_PIPE.to_hresult() {
-            return Ok(false);
+            return Ok(0);
         }
         return Err(failure("inspect process output", io::Error::other(error)));
     }
     if available == 0 {
-        return Ok(false);
+        return Ok(0);
     }
-    let mut buffer = [0; 16 * 1024];
     let count = (available as usize).min(buffer.len());
-    let read = pipe
-        .read(&mut buffer[..count])
-        .map_err(|e| failure("read process output", e))?;
-    let retained = read.min(policy.max_output.saturating_sub(*total));
-    if retained < read {
-        if !policy.drain_excess {
-            return Err(RunError::OutputLimit {
-                limit: policy.max_output,
-            });
-        }
-        *truncated = true;
-    }
-    bytes.extend_from_slice(&buffer[..retained]);
-    *total += retained;
-    Ok(read != 0)
+    pipe.read(&mut buffer[..count])
+        .map_err(|error| failure("read process output", error))
 }
 
 /// Decodes the UTF-8/UTF-16 text conventions used by WSL and Windows command diagnostics.
@@ -429,7 +421,7 @@ mod containment_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{os::windows::io::FromRawHandle, sync::Arc};
 
     use super::*;
 
