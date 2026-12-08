@@ -227,7 +227,7 @@ impl App {
                                 }
                                 Page::Startup => startup(ui, s, &t),
                                 Page::Plugins => {
-                                    if let Some(a) = plugins_page(ui, s, &t, &self.plugins.all) {
+                                    if let Some(a) = plugins_page(ui, s, &t, &self.plugins) {
                                         plugin_action = Some(a);
                                     }
                                 }

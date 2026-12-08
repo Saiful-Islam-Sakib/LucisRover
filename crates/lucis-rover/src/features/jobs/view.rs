@@ -296,6 +296,7 @@ impl App {
         let network_reads = self.network.reads_running();
         let network_connection = self.network.connections_running();
         let plugin_columns = self.plugins.columns.is_busy();
+        let plugin_action = self.plugins.actions_running();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -306,6 +307,7 @@ impl App {
             } else if persistence { "Application operation data hasn't been saved" }
             else if storage { "A storage request is still running" }
             else if network_connection { "A network connection request is still running" }
+            else if plugin_action { "A plugin action is still running" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -360,6 +362,9 @@ impl App {
             if plugin_columns {
                 ui.label("Closing cancels plugin column reads and waits for executing file/preview code to return. Keep running can request the visible cells again without overlapping the old worker.");
             }
+            if plugin_action {
+                ui.label("Closing waits for the accepted plugin action rather than cancelling it. Hidden scripts retain their five-minute/output bounds, and a failure may leave partial changes. Windowed programs run independently after dispatch.");
+            }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
             }
@@ -384,7 +389,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !self.storage.changing_storage() && !network_connection, Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !self.storage.changing_storage() && !network_connection && !plugin_action, Button::new("Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
                     if ui.button("Discard changes and close").clicked() {
@@ -396,6 +401,7 @@ impl App {
                     else if persistence { "Retry saving and close" }
                     else if storage { "Finish storage request and close" }
                     else if network_connection { "Finish network request and close" }
+                    else if plugin_action { "Finish plugin action and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

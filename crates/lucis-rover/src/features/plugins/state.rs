@@ -11,15 +11,6 @@ pub(crate) enum PageAction {
     InstallSamples,
 }
 
-// ---- state and running actions ---------------------------------------------------------
-
-pub(crate) struct PluginDone {
-    pub(super) title: String,
-    pub(super) result: Result<String, String>,
-    pub(super) output: mp::Output,
-    pub(super) refresh: Option<PathBuf>,
-}
-
 pub(super) struct Confirm {
     pub(super) text: String,
     pub(super) action: mp::Action,
@@ -34,6 +25,7 @@ pub(crate) struct PluginState {
     pub all: Vec<mp::Plugin>,
     enabled: Option<Vec<String>>,
     pub columns: ColumnCache,
+    pub(super) actions: super::actions::Actions,
     pub(super) confirm: Option<Confirm>,
 }
 

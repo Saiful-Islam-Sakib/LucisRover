@@ -17,9 +17,10 @@ impl App {
             || self.file_diff_saving()
             || self.storage.changing_storage()
             || self.network.connections_running()
+            || self.plugins.actions_running()
         {
             Err(
-                "Wait for current file operations, saves, storage changes and network requests to finish before changing Properties."
+                "Wait for current file operations, saves, storage/network requests and plugin actions to finish before changing Properties."
                     .into(),
             )
         } else {

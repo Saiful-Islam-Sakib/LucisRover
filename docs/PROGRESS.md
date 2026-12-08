@@ -71,7 +71,10 @@ File/Open with/terminal/elevated/new-window requests now retain owned tasks and 
 receipts; ordinary close waits for dispatch to finish, not for launched applications to exit.
 The native STA shell host and pointer refresh now retain named tasks, callback diagnostics
 and actual-exit shutdown; they no longer depend on detached threads/global shell messages.
-Feature-model composition and other workers remain.
+Health/storage and network reads and accepted mutations now retain feature-owned lifetimes,
+including helper/process acknowledgments and normal-close protection. Plugin column batches
+and accepted actions are also owned; the final global App payload channel has been removed.
+Plugin discovery/sample installation, feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2027,6 +2030,44 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   distribution discovery. Pending-read quit/error tooltips are headless-covered, not
   claimed native UI coverage. The owned `columns-fixture` is retained in session artifacts
   for final regression. Accepted plugin actions and remaining Phase 3-5/final work remain.
+
+- Accepted plugin actions now retain one named task and immutable native selection,
+  action/configuration and folder intent through actual exit. Argument planning runs off
+  the UI thread; captured execution keeps its existing five-minute/8 MiB stdout policy.
+  Normal close/restart blocks new actions and waits without cancelling accepted scripts;
+  Keep running cannot replace the original work. File jobs/history/queues, Properties,
+  comparison saves, storage/network requests, archive Opens and sample installation
+  serialize against owned execution/dispatch. Windowed programs remain independent:
+  successful dispatch no longer claims their execution finished or output was captured.
+  Domain results and independent late failures are retained together. Confirmed clipboard/
+  notification output cannot overwrite a late error. Missing or failed reports explicitly
+  warn about possible partial external effects and never automatically replay the action.
+  Known folder/selection scopes refresh panes, related caches and folder sizes after
+  requested success or uncertain failure. Busy/error state persists in Plugin Settings,
+  and failure pauses normal closing.
+  Six injected lifecycle cases cover frozen native command arguments, changed drafts,
+  actual-exit close/Keep running, domain/late failures, spawn failure, lost partial-effect
+  acknowledgment and windowed dispatch. All 111 selected app plus thirteen library cases
+  pass (124 distinct; 2802/2805); after the final installation-admission guard the fourteen
+  plugin cases, strict app all-target Clippy, formatting, build and whitespace pass (2806).
+  Strict plugin-library all-target Clippy also passed (2802). The first test compile used
+  a non-exported helper (2801); the corrected cases build actual exported Commands, not
+  behavioral red evidence.
+  The final isolated native replay explicitly exits zero, preserves the owned PNG/hash/
+  192 B/64 x 32 result, and matches the pre-action-owner scene with **zero raw changed
+  pixels**, channel/changed-pixel tolerance zero, no masks or recapture-to-match (2806).
+  An earlier replay (2803) preceded the final refresh/admission/close-wording edits.
+  Evidence: `refactor-plugin-tasks/action-ownership-verification.json`.
+  Execution is injected; no actual plugin script, association/clipboard/UAC/mount or shared
+  account change is exercised. Dependent tests mutate only their owned files/attributes;
+  ordinary native startup can request read-only WSL discovery. Close/Keep running
+  ownership and persistent errors have injected model tests; pending-action quit and
+  Settings error UI were not exercised through native interactions.
+  Batch failure does not provide per-run stdout/effect receipts or transactional rollback;
+  arbitrary scripts/programs are trusted external code, and captured paths are not object
+  leases. Synchronous plugin scanning/sample installation and registry diagnostics are
+  separately tracked. Column/action ownership and global App message removal are complete;
+  other Phase 3-5 work and final workspace/system/regression gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -1,6 +1,5 @@
 //! Window-owned resources, pane/tab state and shared accessors.
 
-use super::Msg;
 use crate::{
     palette::Palette,
     services::places::Places,
@@ -12,7 +11,6 @@ use eframe::egui::{self, Rect};
 use lucis_rover_core::{pane::Pane, path::display_path, tabs::TabSet};
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, Sender},
     time::{Duration, Instant},
 };
 
@@ -149,8 +147,6 @@ pub struct App {
     pub(crate) palette: Option<Palette>,
     pub(crate) path_completions: crate::services::path_completion::PathCompletions,
     pub(crate) fonts: crate::fonts::Fonts,
-    pub(crate) tx: Sender<Msg>,
-    pub(super) rx: Receiver<Msg>,
     pub(super) closed: Vec<PathBuf>,
     pub(super) next_tab_id: u64,
     pub(super) type_ahead: (String, Instant),

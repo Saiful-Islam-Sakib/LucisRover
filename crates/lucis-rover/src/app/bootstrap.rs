@@ -8,7 +8,7 @@ use crate::{
 };
 use eframe::egui::{self, Rect};
 use lucis_rover_core::{pane::Pane, tabs::TabSet};
-use std::{path::PathBuf, sync::mpsc, time::Instant};
+use std::{path::PathBuf, time::Instant};
 
 impl App {
     /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
@@ -16,7 +16,6 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
-        let (tx, rx) = mpsc::channel();
         let mut saved = Session::load();
         let settings = Settings::load(&saved);
         if !settings.restore_tabs {
@@ -126,8 +125,6 @@ impl App {
             fonts: crate::fonts::Fonts::install(&ctx),
             shell: crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx)),
             by_keyboard: false,
-            tx,
-            rx,
             closed: Vec::new(),
             next_tab_id: 1,
             type_ahead: (String::new(), Instant::now()),

@@ -11,10 +11,20 @@ pub(in crate::features::settings) fn plugins_page(
     ui: &mut Ui,
     s: &mut Settings,
     t: &Theme,
-    all: &[lucis_rover_plugins::Plugin],
+    plugins: &crate::features::plugins::state::PluginState,
 ) -> Option<crate::features::plugins::state::PageAction> {
     use crate::features::plugins::state::PageAction;
+    let all = &plugins.all;
     let mut action = None;
+    if let Some(title) = plugins.action_label() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(format!("Running {title}")).color(t.muted));
+        });
+    }
+    if let Some(error) = plugins.action_error() {
+        ui.label(RichText::new(error).color(t.warn));
+    }
     let intro = shown(
         ui,
         t,

@@ -59,8 +59,9 @@ impl App {
             || self.file_diff_saving()
             || self.storage.actions_running()
             || self.archive.opening()
+            || self.plugins.actions_running()
         {
-            return Err("Wait for file operations, Properties changes, saves, storage requests and archive opens before changing a network connection.".into());
+            return Err("Wait for file operations, Properties changes, saves, storage requests, archive opens and plugin actions before changing a network connection.".into());
         }
         self.network.start_connection(
             request,

@@ -113,7 +113,8 @@ impl App {
         let quit_modal = self.ops.confirm_quit;
         let mutations_busy = self.props.is_editing()
             || self.storage.changing_storage()
-            || self.network.connections_running();
+            || self.network.connections_running()
+            || self.plugins.actions_running();
         let Some(d) = &mut self.file_diff else {
             return;
         };

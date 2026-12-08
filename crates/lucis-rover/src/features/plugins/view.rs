@@ -1,13 +1,11 @@
 //! Plugins in the app: the enabled set, running script actions, the WebAssembly column cache,
 //! preview hand-off and the sample installer. The core lives in `lucis-rover-plugins`.
 
-use std::path::PathBuf;
-
 use eframe::egui::{self, Key, KeyboardShortcut, Modal, Modifiers, RichText};
 use lucis_rover_plugins as mp;
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     theme::{Theme, glyph},
 };
 
@@ -15,7 +13,7 @@ use crate::services::plugins::*;
 pub(crate) use crate::services::plugins::{ActionRef, ColRef, all_columns, columns_for};
 
 use super::state::*;
-pub(crate) use super::state::{PageAction, PluginDone, PluginState};
+pub(crate) use super::state::{PageAction, PluginState};
 
 pub(crate) struct MenuItem {
     pub r: ActionRef,
@@ -146,6 +144,12 @@ impl App {
     }
 
     pub(crate) fn plugin_page_action(&mut self, a: PageAction) {
+        if matches!(a, PageAction::InstallSamples)
+            && let Err(error) = self.plugin_action_allowed()
+        {
+            self.notify(error);
+            return;
+        }
         match a {
             PageAction::OpenFolder => {
                 if let Some(d) = plugins_dir() {
@@ -211,6 +215,10 @@ impl App {
     }
 
     pub(crate) fn run_plugin(&mut self, r: &ActionRef, place: mp::Place) {
+        if let Err(error) = self.plugin_action_allowed() {
+            self.notify(error);
+            return;
+        }
         let s = self.active;
         let plugins = active();
         let found = plugins.iter().find_map(|p| {
@@ -253,67 +261,6 @@ impl App {
             return;
         }
         self.start_plugin(action, plugin_dir, items, dir);
-    }
-
-    fn start_plugin(
-        &mut self,
-        action: mp::Action,
-        plugin_dir: PathBuf,
-        items: Vec<mp::Item>,
-        dir: PathBuf,
-    ) {
-        let runs = mp::plan(&action, &items, &dir, &plugin_dir);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        std::thread::spawn(move || {
-            let result = execute(&runs, action.window);
-            let done = PluginDone {
-                title: action.title.clone(),
-                result,
-                output: action.output,
-                refresh: action.refresh.then_some(dir),
-            };
-            let _ = tx.send(Msg::PluginDone(Box::new(done)));
-            ctx.request_repaint();
-        });
-    }
-
-    pub(crate) fn plugin_done(&mut self, d: PluginDone) {
-        match d.result {
-            Ok(out) => match d.output {
-                mp::Output::None => {}
-                mp::Output::Notify => {
-                    let line = out.lines().map(str::trim).find(|l| !l.is_empty());
-                    self.notify(
-                        line.map(str::to_owned)
-                            .unwrap_or(format!("{} finished.", d.title)),
-                    );
-                }
-                mp::Output::Clipboard => {
-                    let text = out.trim_end();
-                    if text.is_empty() {
-                        self.notify(format!("{} gave no output.", d.title));
-                    } else {
-                        self.ctx.copy_text(text.to_owned());
-                        let first = text.lines().next().unwrap_or_default();
-                        let short: String = first.chars().take(48).collect();
-                        let more = if short.len() < first.len() || text.lines().count() > 1 {
-                            "…"
-                        } else {
-                            ""
-                        };
-                        self.notify(format!("Copied: {short}{more}"));
-                    }
-                }
-            },
-            Err(e) => self.notify(format!("{} failed: {e}", d.title)),
-        }
-        if let Some(dir) = d.refresh {
-            for s in 0..2 {
-                if self.current(s).as_deref() == Some(dir.as_path()) {
-                    self.sides[s].tabs.active_mut().pane.refresh();
-                }
-            }
-        }
     }
 
     pub(crate) fn plugin_dialogs(&mut self, ctx: &egui::Context) {
