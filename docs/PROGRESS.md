@@ -1985,6 +1985,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Network worker ownership is complete. Other worker families, App/persistence/platform/
   provider work and the Phase 3-5/final workspace/system gates remain incomplete.
 
+- Plugin command arguments are lossless before worker migration. Two pure actual-command
+  red cases reproduced a substituted non-Unicode PowerShell script path and recursive
+  expansion of literal `{dir}`/`{name}` filename text (2787).
+  Argument plans now retain native OS strings, including selected names, script/plugin
+  directories and embedded template fragments. Expansion visits the template once, never
+  treating inserted path text as new tokens. Existing ordinary Unicode, quoting, multi-item
+  and per-item behavior remains covered. Both new cases and all thirteen selected cases
+  pass (eleven plugin library/two app); fmt, strict plugin/app all-target Clippy, app build
+  and whitespace pass (2788). No process/script or native UI was launched; command builders
+  only, with no fixture mutation.
+  Evidence: `refactor-plugin-tasks/native-arguments-verification.json`.
+  This protects prepared arguments, not delayed filesystem-object identity or the behavior
+  of external shells/programs. Column/action worker ownership and the remaining Phase 3-5/
+  final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
