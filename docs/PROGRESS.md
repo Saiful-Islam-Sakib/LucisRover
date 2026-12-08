@@ -42,7 +42,8 @@ Folder-hover summaries now have an owned, eviction-safe cache with hidden-work c
 and explicit scan/partial-failure output. Related listing/F5 generations invalidate cached
 summaries and errors without discarding unrelated folders.
 Git status now has service-owned per-repository queries and an actual-live two-task
-budget instead of detached workers/global results; disabled/offscreen work is retired.
+budget instead of detached workers/global results; disabled/offscreen work is retired,
+including cancellation/time/output-bounded private Git subprocesses.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1200,6 +1201,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-git-tasks/ownership-verification.json`.
   Git subprocess cancellation/time/output bounds, synchronous root discovery and F5
   freshness are explicitly separate next items; other Phase 3-5/final work remains.
+
+- Git subprocess bounds are complete as a separate behavior/safety item. Status reads
+  reuse the shared private-process runner with cooperative cancellation, a 30-second
+  timeout and the existing 16 MiB combined output limit; owned children/descendants are
+  stopped/reaped, not unrelated processes. Nonzero status without stderr has an explicit
+  exit-status error. Cancellation/time/output errors no longer masquerade as a missing
+  Git executable or a successful truncated status snapshot.
+  One new Git cancellation/classification case plus all **11 selected Git/process
+  cases**, formatting, strict app all-target Clippy, build and whitespace pass (2565).
+  Existing shared runner cases exercise actual owned timeout/cancel/output/inherited-pipe
+  behavior; the new Git case verifies cancellation before launch.
+  The native repository still shows the same branch/four changes/badges; only the same
+  seven one-unit native blank-file-icon fold pixels differ from the original reference,
+  bbox `[422,415,429,422]`, with every other pixel unchanged and no masks/recapture
+  (2566; `refactor-git-tasks/process-verification.json`). Exact owned repository cleanup
+  and file-byte assertions pass. Root-discovery I/O and F5 freshness remain next.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -53,6 +53,14 @@ fn parses_branch_variants() {
 }
 
 #[test]
+fn cancelled_status_does_not_run_git_or_report_a_missing_executable() {
+    let cancel = CancelToken::default();
+    cancel.cancel();
+    let error = run_status(Path::new("."), &cancel).unwrap_err();
+    assert!(error.contains("Cancelled") && !error.starts_with("git: "));
+}
+
+#[test]
 fn visible_repositories_are_independent_and_recent_results_are_not_restarted() {
     let wake = Wake::new(|_| {});
     let mut model = Git::default();

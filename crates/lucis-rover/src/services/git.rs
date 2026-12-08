@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 use egui::{Color32, Ui};
 
 use super::tasks::{CancelToken, LatestQuery, Wake};
+use crate::platform::process::{self, RunError};
 use crate::theme::Theme;
 
 /// Minimum time between `git status` runs for one repository.
 const MIN_REFRESH: Duration = Duration::from_secs(3);
 const MAX_LIVE: usize = 2;
+const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitStatus {
@@ -240,7 +242,7 @@ fn find_root(folder: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn run_status(root: &Path) -> Result<Repo, String> {
+fn run_status(root: &Path, cancel: &CancelToken) -> Result<Repo, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(root)
@@ -253,16 +255,25 @@ fn run_status(root: &Path) -> Result<Repo, String> {
             "--ignored=matching",
         ])
         .env("GIT_OPTIONAL_LOCKS", "0");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(crate::platform::process::CREATE_NO_WINDOW);
-    }
-    let out = cmd.output().map_err(|e| format!("git: {e}"))?;
+    let out = process::capture(
+        &mut cmd,
+        STATUS_TIMEOUT,
+        Some(cancel.flag()),
+        process::MAX_OUTPUT,
+    )
+    .map_err(|error| match error {
+        RunError::Start { .. } => format!("git: {error}"),
+        error => error.to_string(),
+    })?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        let error = out.stderr.trim();
+        return Err(if error.is_empty() {
+            format!("git status failed: {}.", out.status)
+        } else {
+            error.to_owned()
+        });
     }
-    Ok(parse(&String::from_utf8_lossy(&out.stdout)))
+    Ok(parse(&out.stdout))
 }
 
 impl Git {
@@ -325,7 +336,7 @@ impl Git {
             return Ok(());
         };
         let path = root.clone();
-        self.request_using(root, wake, move |_| run_status(&path))
+        self.request_using(root, wake, move |cancel| run_status(&path, cancel))
     }
 
     fn request_using(
