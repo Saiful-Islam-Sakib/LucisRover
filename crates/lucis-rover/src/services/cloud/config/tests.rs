@@ -109,6 +109,44 @@ fn bytes(encrypted: bool) -> Vec<u8> {
 }
 
 #[test]
+fn read_only_key_lookup_never_initializes_encrypts_or_replaces_configuration_or_credentials() {
+    let fixture = Fixture::new();
+    let mut store = Store::existing();
+    assert!(existing_key_with(&fixture.conf(), &mut store).is_err());
+    assert!(!fixture.conf().exists());
+    assert_eq!((store.reads, store.randoms, store.writes), (0, 0, 0));
+    for data in [Vec::new(), bytes(false)] {
+        fs::write(fixture.conf(), &data).unwrap();
+        assert!(existing_key_with(&fixture.conf(), &mut store).is_err());
+        assert_eq!(fs::read(fixture.conf()).unwrap(), data);
+        assert_eq!((store.reads, store.randoms, store.writes), (0, 0, 0));
+    }
+    let encrypted = bytes(true);
+    fs::write(fixture.conf(), &encrypted).unwrap();
+    for mut store in [
+        Store::default(),
+        Store {
+            key: Some(vec![b'x'; 64]),
+            ..Store::default()
+        },
+        Store {
+            read_error: Some(io::ErrorKind::PermissionDenied),
+            ..Store::default()
+        },
+    ] {
+        assert!(existing_key_with(&fixture.conf(), &mut store).is_err());
+        assert_eq!((store.reads, store.randoms, store.writes), (1, 0, 0));
+        assert_eq!(fs::read(fixture.conf()).unwrap(), encrypted);
+    }
+    assert_eq!(
+        existing_key_with(&fixture.conf(), &mut store).unwrap(),
+        "a".repeat(64)
+    );
+    assert_eq!((store.reads, store.randoms, store.writes), (1, 0, 0));
+    assert_eq!(fs::read(fixture.conf()).unwrap(), encrypted);
+}
+
+#[test]
 fn encryption_exit_alone_cannot_confirm_missing_empty_or_plain_configuration() {
     let fixture = Fixture::new();
     assert!(confirm_encrypted(&fixture.conf()).is_err());

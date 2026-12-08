@@ -52,8 +52,11 @@ impl App {
     /// drive comes or goes.
     pub(crate) fn cloud_tick(&mut self) {
         if let Some(update) = self.cloud.poll_configuration() {
+            if let Some(notice) = update.notice {
+                self.notify(notice);
+            }
             if let Some(error) = update.error {
-                if self.ops.quitting {
+                if update.pause_close && self.ops.quitting {
                     self.cancel_quit();
                 }
                 if let Some(dialog) = &mut self.cloud.dialog {
@@ -144,10 +147,37 @@ impl App {
         if let Some(error) = self.cloud.configuration_error() {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
         }
-        if self.cloud.pending_change().is_some() && !self.cloud.configuration_running() {
+        if let Some(record) = self.cloud.pending_change()
+            && !self.cloud.configuration_running()
+        {
             ui.add(egui::Label::new(RichText::new(
                 "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
             ).color(t.warn)).wrap());
+            if ui.button("Recheck backend").on_hover_text(
+                "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts."
+            ).clicked() {
+                action = Some(CloudAction::Recheck);
+            }
+            if matches!(record.receipt, Some(cloud::Receipt::Saved | cloud::Receipt::Deleted | cloud::Receipt::Unchanged))
+                && self.cloud.recovery_path().is_none()
+                && ui.button("Apply known receipt offline").on_hover_text(
+                    "Recheck the known outcome, apply metadata only, and disable automatic connections. Backend writes are never replayed."
+                ).clicked()
+            {
+                action = Some(CloudAction::ResolveKnown);
+            }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Checks compare public settings, not passwords or the signed-in account.",
+                    )
+                    .color(t.muted),
+                )
+                .wrap(),
+            );
+        }
+        if let Some(message) = self.cloud.reconciliation_message() {
+            ui.add(egui::Label::new(RichText::new(message).color(t.muted)).wrap());
         }
         if let Some(error) = &self.cloud.persistence_error {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
@@ -274,6 +304,8 @@ impl App {
                 | CloudAction::RetrySave
                 | CloudAction::RecoverSave
                 | CloudAction::ShowRecovery
+                | CloudAction::Recheck
+                | CloudAction::ResolveKnown
                 | CloudAction::Open(_)
                 | CloudAction::Disconnect(_)
         ) && let Err(error) = self.cloud.metadata_ready()
@@ -301,6 +333,16 @@ impl App {
             CloudAction::ShowRecovery => {
                 if let Some(parent) = self.cloud.recovery_path().and_then(std::path::Path::parent) {
                     self.navigate(s, parent.to_owned());
+                }
+            }
+            CloudAction::Recheck | CloudAction::ResolveKnown => {
+                let apply = matches!(a, CloudAction::ResolveKnown);
+                if self.components.installing() || self.cloud.install.is_some() {
+                    self.notify("Wait for component installation before checking cloud configuration.");
+                } else if let Err(error) = self.cloud.reconcile_known(
+                    apply, &crate::ui::repaint::wake(&self.ctx)
+                ) {
+                    self.notify(error);
                 }
             }
             CloudAction::Open(id) => {

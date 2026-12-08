@@ -212,6 +212,8 @@ pub(crate) enum CloudAction {
     RetrySave,
     RecoverSave,
     ShowRecovery,
+    Recheck,
+    ResolveKnown,
     Open(String),
     Connect(String),
     Disconnect(String),

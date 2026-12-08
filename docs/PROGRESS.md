@@ -2569,6 +2569,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   snapshot reconciliation, complete cloud workers/processes/flush/shared installers, other
   stores and the remaining Phase 3-5/final workspace/system gates are still unfinished.
 
+- Known cloud receipts now have explicit Recheck/Apply offline actions and one owned,
+  bounded read-only verification task. Fresh public settings/type or remote absence must
+  agree with a known Saved/Deleted receipt; public matches never upgrade an unknown
+  password/account outcome. Applying an acknowledged Unchanged request needs no backend
+  initialization. All automatic connections are disabled on offline resolution, and no
+  backend write is replayed. The UI explicitly distinguishes public checks from credentials.
+  Read-only key lookup cannot create files/keys, encrypt, generate randomness or replace
+  credentials. The existing key parser is shared without changing initialization policy.
+  Actual exit gates projection, late/domain errors survive, and close cancels pure reads
+  while retaining accepted offline application. Pure-read failure does not unnecessarily
+  block safe close; unsaved metadata still does. Failed offline saves retain their state
+  and Retry does not rerun verification.
+  Seven added cases/all **80 selected cloud/job cases** pass, with fmt, strict app all-target
+  Clippy, build and whitespace (`cloud-known-reconciliation-verified`). Owned fixtures cover
+  key lookup, public-only inspection, actual exit/close, unknown/mismatched receipts, partial
+  persistence/retry and confirmed deletion without removing other shortcuts.
+  Both final isolated native replays explicitly exit zero and preserve intent/receipt and
+  fixture hashes, with no backend config. Controls and the actual Recheck missing-tool
+  error are visually verified. An earlier click used physical instead of logical coordinates
+  and collapsed Locations; it was rejected as action coverage, then corrected.
+  No raw-pixel equivalence or native successful-account/quit claim is made.
+  Evidence: `refactor-cloud-tasks/known-reconciliation-verification.json`.
+  No actual credentials/account/mount/installation/UAC/disk/Bin mutation was selected;
+  passive native startup can list WSL. Pending conflicting recovery snapshots and unconfirmed
+  account/secret outcomes still need explicit retention/unlink recovery. Complete those
+  before claiming full cloud metadata/conflict recovery; cloud workers/flush/shared installers,
+  other stores and the remaining Phase 3-5/final workspace/system gates also remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

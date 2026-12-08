@@ -6,7 +6,7 @@ use serde::{
 };
 
 use super::{
-    Conn, FieldKind, Kind, Rc, Receipt, command::Reply, config_pairs, parse_token, protocol,
+    Change, Conn, FieldKind, Kind, Rc, Receipt, command::Reply, config_pairs, parse_token, protocol,
 };
 use protocol::Object;
 
@@ -64,8 +64,11 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for UniqueMap<T> {
     }
 }
 
-fn configuration(backend: &mut impl Backend) -> Result<Configuration, String> {
-    let output = backend.read(&["config", "dump"], 30, None)?;
+fn configuration(
+    backend: &mut impl Backend,
+    cancel: Option<&AtomicBool>,
+) -> Result<Configuration, String> {
+    let output = backend.read(&["config", "dump"], 30, cancel)?;
     let UniqueMap(remotes): UniqueMap<UniqueMap<String>> =
         serde_json::from_str(&output).map_err(|_| {
             "rclone did not return a valid, unambiguous configuration dump. No configuration acknowledgment was inferred."
@@ -96,8 +99,12 @@ struct OptionSpec {
 
 type Options = BTreeMap<String, OptionSpec>;
 
-fn options(backend: &mut impl Backend, kind: Kind) -> Result<Options, String> {
-    let output = backend.read(&["config", "providers"], 30, None)?;
+fn options(
+    backend: &mut impl Backend,
+    kind: Kind,
+    cancel: Option<&AtomicBool>,
+) -> Result<Options, String> {
+    let output = backend.read(&["config", "providers"], 30, cancel)?;
     let providers: Vec<Object<Provider>> = serde_json::from_str(&output)
         .map_err(|_| "rclone returned invalid provider metadata.".to_owned())?;
     let mut matching = providers
@@ -221,6 +228,59 @@ fn check_listing(output: &str) -> Result<(), String> {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inspection {
+    pub saved_fields_match: bool,
+    pub previous_fields_match: bool,
+    pub remote_absent: bool,
+}
+
+impl Inspection {
+    pub fn confirms(&self, receipt: Receipt) -> bool {
+        match receipt {
+            Receipt::Saved => self.saved_fields_match,
+            Receipt::Deleted => self.remote_absent,
+            Receipt::Unchanged => true,
+            Receipt::Unconfirmed => false,
+        }
+    }
+}
+
+pub(super) fn inspect(
+    backend: &mut impl Backend,
+    change: &Change,
+    cancel: &AtomicBool,
+) -> Result<Inspection, String> {
+    let current = configuration(backend, Some(cancel))?;
+    let conn = change.connection();
+    if !current.contains_key(&conn.id) {
+        return Ok(Inspection {
+            previous_fields_match: change.previous().is_none(),
+            remote_absent: true,
+            ..Inspection::default()
+        });
+    }
+    let options = options(backend, conn.kind, Some(cancel))?;
+    let matches = |conn: &Conn| -> Result<bool, String> {
+        match current.get(&conn.id) {
+            Some(remote)
+                if remote.get("type").map(String::as_str) == Some(conn.kind.rclone_type()) =>
+            {
+                matches_values(remote, &pairs(conn, &conn.values, true), &options)
+            }
+            _ => Ok(false),
+        }
+    };
+    Ok(Inspection {
+        saved_fields_match: matches(conn)?,
+        previous_fields_match: match change.previous() {
+            Some(previous) => matches(previous)?,
+            None => !current.contains_key(&conn.id),
+        },
+        remote_absent: !current.contains_key(&conn.id),
+    })
+}
+
 pub(super) struct Save<'a> {
     pub connection: &'a Conn,
     pub previous: Option<&'a Conn>,
@@ -258,8 +318,8 @@ pub(super) fn save(
         receipt(Receipt::Unchanged)?;
         return Err("The connection contains an unsupported field or a null/newline value. No remote was changed.".into());
     }
-    let before = configuration(backend)?;
-    let options = options(backend, conn.kind)?;
+    let before = configuration(backend, None)?;
+    let options = options(backend, conn.kind, None)?;
     if let Some(previous) = previous {
         expected_remote(&before, previous, &options)?;
     } else if before.contains_key(&conn.id) {
@@ -352,7 +412,7 @@ pub(super) fn save(
             format!("{error}\nBackend diagnostics: {}", warnings.join("\n"))
         }
     })?;
-    let after = configuration(backend)?;
+    let after = configuration(backend, None)?;
     let saved = after.get(&conn.id)
         .filter(|remote| remote.get("type").map(String::as_str) == Some(conn.kind.rclone_type()))
         .ok_or("rclone finished, but fresh readback did not confirm the requested remote. Configuration is unconfirmed.")?;
@@ -407,15 +467,15 @@ pub(super) fn remove(
     conn: &Conn,
     receipt: &impl Fn(Receipt) -> Result<(), String>,
 ) -> Result<(), String> {
-    let before = configuration(backend)?;
+    let before = configuration(backend, None)?;
     if !before.contains_key(&conn.id) {
         receipt(Receipt::Deleted)?;
         return Ok(());
     }
-    let options = options(backend, conn.kind)?;
+    let options = options(backend, conn.kind, None)?;
     expected_remote(&before, conn, &options)?;
     let reply = backend.mutate(&["config", "delete", &conn.id])?;
-    let after = configuration(backend)?;
+    let after = configuration(backend, None)?;
     if after.contains_key(&conn.id) || !other_remotes_unchanged(&before, &after, &conn.id) {
         return Err("rclone finished, but deletion readback was not confirmed or other remotes changed. Saved metadata was kept; do not retry automatically.".into());
     }

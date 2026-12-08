@@ -464,3 +464,41 @@ fn exit_zero_listing_requires_directory_rows_and_keeps_saved_configuration_on_in
         .save(&conn, None, Remote::new(), &RefCell::new(Vec::new()))
         .unwrap();
 }
+
+#[test]
+fn reconciliation_inspects_public_states_without_writes_or_secret_account_inferences() {
+    let conn = connection(Kind::Sftp);
+    let mut previous = conn.clone();
+    previous.values.insert("host".into(), "old.invalid".into());
+    let change = Change::Save {
+        previous: Some(previous),
+        connection: conn.clone(),
+    };
+    for (fields, saved, previous) in [
+        (
+            vec![
+                ("host", "fixture.invalid"),
+                ("pass", "owned-private-not-verified"),
+            ],
+            true,
+            false,
+        ),
+        (vec![("host", "old.invalid")], false, true),
+        (vec![("host", "foreign.invalid")], false, false),
+    ] {
+        let mut backend = Fake::new(conn.kind, &dump(&conn, &fields), "{}");
+        let inspection = inspect(&mut backend, &change, &AtomicBool::new(false)).unwrap();
+        assert_eq!(inspection.saved_fields_match, saved);
+        assert_eq!(inspection.previous_fields_match, previous);
+        assert!(!inspection.remote_absent);
+        assert!(!inspection.confirms(Receipt::Unconfirmed));
+        assert!(backend.writes.is_empty());
+        assert!(backend.obscured.is_empty());
+        assert!(!format!("{inspection:?}").contains("owned-private"));
+    }
+    let mut backend = Fake::new(conn.kind, "{}", "{}");
+    backend.providers = "Provider lookup must not be needed to prove absence".into();
+    let inspection = inspect(&mut backend, &change, &AtomicBool::new(false)).unwrap();
+    assert!(inspection.confirms(Receipt::Deleted));
+    assert!(backend.writes.is_empty());
+}

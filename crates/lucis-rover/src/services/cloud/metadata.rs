@@ -170,10 +170,7 @@ impl Metadata {
             .ok_or_else(|| io::Error::other("There is no pending cloud configuration intent."))?;
         match record.receipt {
             Some(Receipt::Saved) => {
-                let mut connection = record.change.connection().clone();
-                if offline {
-                    connection.automount = false;
-                }
+                let connection = record.change.connection().clone();
                 match document
                     .conns
                     .iter_mut()
@@ -196,6 +193,11 @@ impl Metadata {
             }
         }
         record.settled = true;
+        if offline {
+            for connection in &mut document.conns {
+                connection.automount = false;
+            }
+        }
         self.persist(document)
     }
 

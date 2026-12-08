@@ -123,6 +123,35 @@ pub(super) fn prepare(path: &Path, target: &OsStr) -> Result<(Prepared, StoreLoc
     Ok((prepared, lock))
 }
 
+pub(super) fn existing_key(path: &Path, target: &OsStr) -> Result<(String, StoreLock), String> {
+    let lock = StoreLock::acquire(Duration::from_secs(30))
+        .map_err(|error| format!("Couldn't protect cloud configuration inspection: {error}"))?;
+    Ok((existing_key_with(path, &mut WindowsStore(target))?, lock))
+}
+
+fn existing_key_with(path: &Path, store: &mut impl KeyStore) -> Result<String, String> {
+    let snapshot = inspect(path).map_err(|error| {
+        format!("Couldn't inspect the existing cloud configuration: {error}. Nothing was initialized or replaced.")
+    })?;
+    if snapshot.format != Format::Encrypted {
+        return Err("Read-only verification requires an existing encrypted cloud configuration. No file or key was created, encrypted or replaced.".into());
+    }
+    let key = store.read().map_err(|error| {
+        format!("Couldn't read the existing cloud encryption key: {error}. Nothing was replaced.")
+    })?.ok_or("The matching cloud encryption key is missing. Restore it before checking; no replacement was generated.")?;
+    validate_key(key)
+}
+
+fn validate_key(key: Vec<u8>) -> Result<String, String> {
+    let key = String::from_utf8(key).map_err(|_| {
+        "The stored cloud encryption key is not valid UTF-8. Nothing was replaced.".to_owned()
+    })?;
+    if key.len() != 64 || !key.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+        return Err("The stored cloud encryption key is invalid. The existing configuration and credential were not replaced.".into());
+    }
+    Ok(key)
+}
+
 fn prepare_with(path: &Path, store: &mut impl KeyStore) -> Result<Prepared, String> {
     let snapshot = inspect(path).map_err(|error| {
         format!("Couldn't inspect the cloud configuration: {error}. No key was replaced.")
@@ -133,13 +162,7 @@ fn prepare_with(path: &Path, store: &mut impl KeyStore) -> Result<Prepared, Stri
     let key = if let Some(key) = stored {
         // All application-generated keys are 32 bytes encoded as hexadecimal. Besides
         // detecting corrupt credentials, this keeps the legacy password command literal.
-        let key = String::from_utf8(key).map_err(|_| {
-            "The stored cloud encryption key is not valid UTF-8. Nothing was replaced.".to_owned()
-        })?;
-        if key.len() != 64 || !key.as_bytes().iter().all(u8::is_ascii_hexdigit) {
-            return Err("The stored cloud encryption key is invalid. The existing configuration and credential were not replaced.".into());
-        }
-        key
+        validate_key(key)?
     } else {
         if matches!(snapshot.format, Format::Plain | Format::Encrypted) {
             return Err("The cloud configuration exists, but its encryption key is missing. Restore the matching key or recover the configuration before reconnecting. The existing file was not renamed or replaced.".into());

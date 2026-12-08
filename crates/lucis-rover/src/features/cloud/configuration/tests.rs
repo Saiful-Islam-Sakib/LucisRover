@@ -336,3 +336,207 @@ fn normal_close_does_not_cancel_accepted_work_but_explicit_read_cancellation_rem
     assert!(state.pending_change().is_none());
     assert!(!state.configuration_running());
 }
+
+fn pending_receipt(state: &mut CloudState, receipt: Receipt) {
+    let metadata = state.metadata.as_mut().unwrap();
+    metadata.begin_change(change(), &state.conns).unwrap();
+    metadata.record_receipt(receipt).unwrap();
+}
+
+#[test]
+fn known_reconciliation_waits_for_exit_then_persists_offline_without_backend_replay() {
+    let fixture = Fixture::new();
+    let mut other = connection();
+    other.id = "owned-other".into();
+    let mut state = fixture.state(&[other]);
+    pending_receipt(&mut state, Receipt::Saved);
+    let barrier = Arc::new(Barrier::new(2));
+    let worker_barrier = barrier.clone();
+    let (entered, receiver) = mpsc::channel();
+    let held = AtomicBool::new(false);
+    let wake = Wake::new(move |_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-cloud-configuration-check"))
+            && !held.swap(true, Ordering::AcqRel)
+        {
+            entered.send(()).unwrap();
+            worker_barrier.wait();
+        }
+    });
+    state
+        .start_reconciliation_using(true, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    let release = Release(barrier);
+    state.block_configuration();
+    assert!(state.poll_configuration().is_none());
+    assert_eq!(state.conns.len(), 1);
+    assert!(state.pending_change().is_some());
+    state.resume_configuration();
+    drop(release);
+    let update = finish(&mut state);
+    assert!(update.error.is_none());
+    assert!(update.notice.unwrap().contains("offline"));
+    assert!(update.completed.is_none());
+    assert_eq!(state.conns.len(), 2);
+    assert!(state.conns.iter().all(|conn| !conn.automount));
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert!(restarted.ready().is_ok());
+    assert!(restarted.connections().iter().all(|conn| !conn.automount));
+}
+
+#[test]
+fn public_rechecks_cannot_upgrade_unknown_receipts_or_apply_mismatched_known_outcomes() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[]);
+    pending_receipt(&mut state, Receipt::Unconfirmed);
+    let wake = Wake::new(|_| {});
+    assert!(
+        state
+            .start_reconciliation_using(true, &wake, |_| panic!(
+                "Unknown effects must not be applied"
+            ))
+            .is_err()
+    );
+    state
+        .start_reconciliation_using(false, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    let update = finish(&mut state);
+    assert!(update.notice.unwrap().contains("not verified"));
+    assert_eq!(
+        state.pending_change().unwrap().receipt,
+        Some(Receipt::Unconfirmed)
+    );
+    assert!(state.conns.is_empty());
+    state
+        .metadata
+        .as_mut()
+        .unwrap()
+        .record_receipt(Receipt::Saved)
+        .unwrap();
+    state
+        .start_reconciliation_using(true, &wake, |_| Ok(Some(Default::default())))
+        .unwrap();
+    assert!(finish(&mut state).error.unwrap().contains("disagrees"));
+    assert_eq!(
+        state.pending_change().unwrap().receipt,
+        Some(Receipt::Saved)
+    );
+    assert!(state.conns.is_empty());
+}
+
+#[test]
+fn reconciliation_retains_read_and_late_errors_and_does_not_block_safe_close_for_read_only_failure()
+{
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[]);
+    pending_receipt(&mut state, Receipt::Saved);
+    let wake = Wake::new(|_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-cloud-configuration-check"))
+        {
+            panic!("injected recheck wake failure");
+        }
+    });
+    let (entered, receiver) = mpsc::channel();
+    state
+        .start_reconciliation_using(false, &wake, move |_| {
+            entered.send(()).unwrap();
+            Err("injected read-only check failure".into())
+        })
+        .unwrap();
+    receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.block_configuration();
+    let update = finish(&mut state);
+    let error = update.error.unwrap();
+    assert!(
+        error.contains("check failure") && error.contains("wake failure"),
+        "{error}"
+    );
+    assert!(!update.pause_close);
+    assert!(state.conns.is_empty());
+    assert!(state.pending_change().is_some());
+    state.resume_configuration();
+    assert!(state.startup_connections().is_err());
+}
+
+#[test]
+fn failed_offline_reconciliation_save_is_retained_and_retry_never_runs_the_check_again() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[]);
+    pending_receipt(&mut state, Receipt::Saved);
+    let count = Arc::new(AtomicUsize::new(0));
+    let worker_count = count.clone();
+    state
+        .start_reconciliation_using(true, &Wake::new(|_| {}), move |_| {
+            worker_count.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    let reader = lucis_rover_ops::osfs::open_snapshot(&fixture.path()).unwrap();
+    let update = finish(&mut state);
+    assert!(update.error.unwrap().contains("could not be saved"));
+    assert!(state.persistence_pending());
+    assert_eq!(state.conns.len(), 1);
+    assert!(!state.conns[0].automount);
+    drop(reader);
+    state.retry_persistence().unwrap();
+    assert!(!state.persistence_pending());
+    assert!(state.pending_change().is_none());
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert!(Metadata::open(&fixture.path()).unwrap().ready().is_ok());
+}
+
+#[test]
+fn known_deletion_reconciliation_requires_fresh_absence_and_preserves_other_shortcuts_offline() {
+    let fixture = Fixture::new();
+    let connection = connection();
+    let mut other = connection.clone();
+    other.id = "owned-other".into();
+    let mut state = fixture.state(&[connection.clone(), other.clone()]);
+    let metadata = state.metadata.as_mut().unwrap();
+    metadata
+        .begin_change(Change::Remove { connection }, &state.conns)
+        .unwrap();
+    metadata.record_receipt(Receipt::Deleted).unwrap();
+    state
+        .start_reconciliation_using(true, &Wake::new(|_| {}), |_| {
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(finish(&mut state).error.is_some());
+    assert_eq!(state.conns.len(), 2);
+    state
+        .start_reconciliation_using(true, &Wake::new(|_| {}), |_| {
+            Ok(Some(crate::cloud::Inspection {
+                remote_absent: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(finish(&mut state).error.is_none());
+    other.automount = false;
+    assert_eq!(state.conns, [other.clone()]);
+    assert_eq!(
+        Metadata::open(&fixture.path()).unwrap().connections(),
+        &[other]
+    );
+}

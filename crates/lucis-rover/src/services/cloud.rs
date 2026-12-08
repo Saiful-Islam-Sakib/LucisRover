@@ -29,6 +29,7 @@ mod config;
 mod metadata;
 mod protocol;
 
+pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
 pub use metadata::{Change, ChangeRecord, Metadata, Receipt, load};
 
@@ -614,6 +615,16 @@ struct Rc {
 }
 
 impl Rc {
+    fn existing() -> Result<(Self, lucis_rover_platform::credentials::StoreLock), String> {
+        let exe = find_rclone().ok_or("rclone isn't installed.")?;
+        let dir = AppDirs::discover()
+            .data
+            .ok_or("There's no settings folder.")?;
+        let conf = config::backend_path(&dir.join(CONF))?;
+        let (key, lock) = config::existing_key(&conf, &config::credential_target())?;
+        Ok((Self { exe, conf, key }, lock))
+    }
+
     /// Finds rclone, gets (or makes) the config key, and makes sure the config file exists and
     /// is encrypted.
     fn open() -> Result<Self, String> {
@@ -1163,6 +1174,21 @@ impl Cloud {
 }
 
 impl Cloud {
+    pub fn inspect_change(
+        &self,
+        change: &Change,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Inspection>, String> {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        let (mut rc, _reader) = Rc::existing()?;
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(None);
+        }
+        backend::inspect(&mut rc, change, cancel).map(Some)
+    }
+
     pub fn perform_change(
         &self,
         change: &Change,

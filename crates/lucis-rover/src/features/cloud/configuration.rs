@@ -10,6 +10,8 @@ use crate::{
 
 use super::state::CloudState;
 
+mod reconciliation;
+
 pub(super) enum Event {
     Progress(String),
     Receipt(Receipt),
@@ -29,20 +31,24 @@ pub(super) struct Configuration {
     closing: bool,
     progress: String,
     error: Option<String>,
+    reconciliation: reconciliation::Reconciliation,
 }
 
 pub(super) struct Update {
     pub completed: Option<Change>,
     pub error: Option<String>,
+    pub notice: Option<String>,
+    pub pause_close: bool,
 }
 
 impl CloudState {
     pub(crate) fn configuration_running(&self) -> bool {
-        self.configuration.pending.is_some()
+        self.configuration.pending.is_some() || self.configuration.reconciliation.running()
     }
 
     pub(crate) fn block_configuration(&mut self) {
         self.configuration.closing = true;
+        self.configuration.reconciliation.cancel_read_only();
         self.svc.cancel_startup();
     }
 
@@ -70,6 +76,7 @@ impl CloudState {
         if let Some(pending) = &self.configuration.pending {
             pending.task.cancel();
         }
+        self.configuration.reconciliation.cancel();
     }
 
     pub(super) fn configuration_admission(&self) -> Result<(), String> {
@@ -161,6 +168,7 @@ impl CloudState {
         });
         self.configuration.progress = "Preparing cloud configuration...".into();
         self.configuration.error = None;
+        self.configuration.reconciliation.clear_message();
         Ok(())
     }
 
@@ -231,6 +239,9 @@ impl CloudState {
     }
 
     pub(super) fn poll_configuration(&mut self) -> Option<Update> {
+        if let Some(update) = self.poll_reconciliation() {
+            return Some(update);
+        }
         self.configuration_events();
         let outcome = self.configuration.pending.as_mut()?.task.try_outcome()?;
         self.configuration_events();
@@ -317,6 +328,8 @@ impl CloudState {
         Some(Update {
             completed,
             error: self.configuration.error.clone(),
+            notice: None,
+            pause_close: self.configuration.error.is_some(),
         })
     }
 }
