@@ -48,6 +48,90 @@ fn finish(query: &mut LatestQuery<u8>) -> Vec<QueryUpdate<u8>> {
     updates
 }
 
+fn finish_outcomes<T: Send + 'static>(query: &mut LatestQuery<T>) -> Vec<QueryOutcomes<T>> {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut updates = Vec::new();
+    while query.is_busy() {
+        let update = query.poll_outcomes();
+        if update.current.is_some() || update.retired.is_some() {
+            updates.push(update);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Latest query outcomes did not exit"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    updates
+}
+
+#[test]
+fn current_outcomes_keep_confirmed_data_and_domain_errors_alongside_late_failures() {
+    let mut query = LatestQuery::default();
+    let (release, _) = blocked(&mut query, true);
+    let held = query.poll_outcomes();
+    assert!(held.current.is_none() && held.retired.is_none() && query.is_busy());
+    release.send(()).unwrap();
+    let mut updates = finish_outcomes(&mut query);
+    assert_eq!(updates.len(), 1);
+    let outcome = updates.pop().unwrap().current.unwrap();
+    assert_eq!(outcome.result.unwrap(), 1);
+    assert!(
+        outcome
+            .exit_error
+            .unwrap()
+            .to_string()
+            .contains("retired query wake failed")
+    );
+
+    let owner = thread::current().id();
+    let wake = Wake::new(move |_| {
+        assert_eq!(thread::current().id(), owner, "late current wake failure");
+    });
+    let mut query = LatestQuery::default();
+    query
+        .request("domain-query", &wake, |_| {
+            Err::<u8, _>("domain read failed")
+        })
+        .unwrap();
+    let outcome = finish_outcomes(&mut query).pop().unwrap().current.unwrap();
+    assert_eq!(outcome.result.unwrap().unwrap_err(), "domain read failed");
+    assert!(
+        outcome
+            .exit_error
+            .unwrap()
+            .to_string()
+            .contains("late current wake failure")
+    );
+}
+
+#[test]
+fn retired_outcomes_and_deferred_spawn_errors_remain_distinct() {
+    let mut query = LatestQuery::default();
+    let (release, _) = blocked(&mut query, true);
+    query
+        .request("", &Wake::new(|_| {}), |_| panic!("invalid task ran"))
+        .unwrap();
+    release.send(()).unwrap();
+    let mut updates = finish_outcomes(&mut query);
+    assert_eq!(updates.len(), 1);
+    let update = updates.pop().unwrap();
+    let retired = update.retired.unwrap();
+    assert_eq!(retired.result.unwrap(), 1);
+    assert!(
+        retired
+            .exit_error
+            .unwrap()
+            .to_string()
+            .contains("retired query wake failed")
+    );
+    let current = update.current.unwrap();
+    assert!(matches!(current.result, Err(TaskError::Spawn { .. })));
+    assert!(current.exit_error.is_none());
+    let settled = query.poll_outcomes();
+    assert!(settled.current.is_none() && settled.retired.is_none());
+}
+
 #[test]
 fn replacements_wait_for_actual_exit_and_only_the_latest_work_runs() {
     let mut query = LatestQuery::default();

@@ -1920,6 +1920,16 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   but the old raw callers still pass a noncancelled flag until the next ownership item.
   Other workers and remaining Phase 3-5/final gates are incomplete.
 
+- Shared latest-only queries now offer outcome-preserving polling: confirmed read/domain
+  results and independent late failures remain available together; retired values stay
+  explicitly diagnostic-only. Existing `poll` behavior/error precedence is unchanged.
+  Two new cases, all fourteen Core task cases and 55 selected dependent app cases,
+  fmt, strict Core/app all-target Clippy and whitespace pass (2774).
+  No production caller has opted into the new seam yet; network ownership is next.
+  No actual network/native UI/credential/mapping action was invoked.
+  Evidence: `refactor-network-tasks/query-outcomes-verification.json`.
+  Remaining worker families and Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

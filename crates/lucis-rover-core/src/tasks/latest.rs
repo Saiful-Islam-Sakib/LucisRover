@@ -1,4 +1,4 @@
-use super::{CancelToken, Task, TaskError, Wake, spawn};
+use super::{CancelToken, Task, TaskError, TaskOutcome, Wake, spawn};
 
 struct Job<T> {
     name: String,
@@ -17,6 +17,13 @@ pub struct LatestQuery<T: Send + 'static> {
 pub struct QueryUpdate<T> {
     pub value: Option<Result<T, TaskError>>,
     pub retired_error: Option<TaskError>,
+}
+
+/// Current read data and independent late failures are retained together.
+/// Retired outcomes are diagnostic only; their values must not update the current snapshot.
+pub struct QueryOutcomes<T> {
+    pub current: Option<TaskOutcome<T>>,
+    pub retired: Option<TaskOutcome<T>>,
 }
 
 impl<T: Send + 'static> Default for LatestQuery<T> {
@@ -58,21 +65,34 @@ impl<T: Send + 'static> LatestQuery<T> {
     }
 
     pub fn poll(&mut self) -> QueryUpdate<T> {
-        let mut update = QueryUpdate {
-            value: None,
-            retired_error: None,
+        let update = self.poll_outcomes();
+        QueryUpdate {
+            value: update.current.map(TaskOutcome::into_result),
+            retired_error: update
+                .retired
+                .and_then(|outcome| outcome.into_result().err()),
+        }
+    }
+
+    pub fn poll_outcomes(&mut self) -> QueryOutcomes<T> {
+        let mut update = QueryOutcomes {
+            current: None,
+            retired: None,
         };
-        if let Some(result) = self.task.as_mut().and_then(Task::try_take) {
+        if let Some(outcome) = self.task.as_mut().and_then(Task::try_outcome) {
             self.task = None;
             if self.accept {
-                update.value = Some(result);
-            } else if let Err(error) = result {
-                update.retired_error = Some(error);
+                update.current = Some(outcome);
+            } else {
+                update.retired = Some(outcome);
             }
             self.accept = false;
         }
         if let Err(error) = self.start_next() {
-            update.value = Some(Err(error));
+            update.current = Some(TaskOutcome {
+                result: Err(error),
+                exit_error: None,
+            });
         }
         update
     }

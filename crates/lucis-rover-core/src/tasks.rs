@@ -15,7 +15,7 @@ use std::{
 };
 
 mod latest;
-pub use latest::{LatestQuery, QueryUpdate};
+pub use latest::{LatestQuery, QueryOutcomes, QueryUpdate};
 
 #[derive(Clone)]
 pub struct Wake(Arc<dyn Fn(Duration) + Send + Sync>);
