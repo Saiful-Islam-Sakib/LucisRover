@@ -1,5 +1,11 @@
-use crate::{app::App, ui::repaint::wake};
+use super::connections::ConnectionRequest;
+use crate::{
+    app::App,
+    network::{self, NetError},
+    ui::repaint::wake,
+};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 impl App {
     fn visible_network_servers(&self) -> HashSet<String> {
@@ -41,6 +47,146 @@ impl App {
         }
         for server in servers {
             self.load_shares(server);
+        }
+    }
+
+    fn start_network_request(&mut self, request: ConnectionRequest) -> Result<(), String> {
+        if let Some(reason) = self.ops.mutation_block_reason() {
+            return Err(reason.into());
+        }
+        if self.ops.busy()
+            || self.props.is_editing()
+            || self.file_diff_saving()
+            || self.storage.actions_running()
+            || self.archive.opening()
+        {
+            return Err("Wait for file operations, Properties changes, saves, storage requests and archive opens before changing a network connection.".into());
+        }
+        self.network.start_connection(
+            request,
+            network::DialogParent::new(crate::keyhook::main_window()),
+            &wake(&self.ctx),
+        )
+    }
+
+    pub(crate) fn sign_in(&mut self, path: PathBuf) {
+        let Some(remote) = network::connection_root(&path) else {
+            self.notify("Select a valid network computer or shared folder before signing in.");
+            return;
+        };
+        if let Err(error) = self.start_network_request(ConnectionRequest::SignIn { path, remote }) {
+            self.notify(error);
+        }
+    }
+
+    pub(super) fn map_network_drive(
+        &mut self,
+        letter: char,
+        remote: String,
+        reconnect: bool,
+        other_credentials: bool,
+    ) {
+        let request = ConnectionRequest::Map {
+            letter,
+            remote,
+            reconnect,
+            other_credentials,
+        };
+        if let Err(error) = self.start_network_request(request) {
+            if let Some(dialog) = &mut self.network.map {
+                dialog.error = Some(error);
+            } else {
+                self.notify(error);
+            }
+        }
+    }
+
+    pub(crate) fn disconnect_drive(&mut self, letter: char, force: bool) {
+        if let Err(error) =
+            self.start_network_request(ConnectionRequest::Disconnect { letter, force })
+        {
+            self.notify(error);
+        } else if let Some(label) = self.network.connection_label() {
+            self.notify(label);
+        }
+    }
+
+    pub(crate) fn poll_network_connections(&mut self) -> Vec<String> {
+        let Some(mut update) = self.network.poll_connections() else {
+            return Vec::new();
+        };
+        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+            self.cancel_quit();
+            update.notices.push(
+                "Closing paused because a network request failed. Inspect its outcome before retrying or closing.".into()
+            );
+        }
+        if let Some(result) = update.result {
+            self.connection_finished(update.request, result, &mut update.notices);
+        } else {
+            self.network.force = None;
+            self.load_places();
+        }
+        update.notices
+    }
+
+    fn connection_finished(
+        &mut self,
+        request: ConnectionRequest,
+        result: Result<(), NetError>,
+        notices: &mut Vec<String>,
+    ) {
+        if result.as_ref().is_err_and(NetError::cancelled) {
+            return;
+        }
+        match (request, result) {
+            (ConnectionRequest::SignIn { path, .. }, Ok(())) => {
+                if let Some(server) = lucis_rover_core::path::server_of(&path) {
+                    self.network.invalidate_server(server);
+                    if !self.ops.quitting && !self.ops.confirm_quit {
+                        self.load_shares(server.to_owned());
+                    }
+                }
+                for side in &mut self.sides {
+                    for tab in side.tabs.iter_mut() {
+                        if tab.pane.current() == Some(path.as_path()) {
+                            tab.pane.refresh();
+                        }
+                    }
+                }
+            }
+            (ConnectionRequest::Map { letter, remote, .. }, Ok(())) => {
+                self.network.map = None;
+                notices.push(format!("{letter}: is now connected to {remote}"));
+                self.load_places();
+                if !self.ops.quitting && !self.ops.confirm_quit {
+                    self.navigate(self.active, PathBuf::from(format!("{letter}:\\")));
+                }
+            }
+            (ConnectionRequest::Disconnect { letter, .. }, Ok(())) => {
+                self.network.force = None;
+                notices.push(format!("Disconnected {letter}:"));
+                self.load_places();
+            }
+            (ConnectionRequest::Map { .. }, Err(error)) if self.network.map.is_some() => {
+                let message = self
+                    .network
+                    .connection_error()
+                    .unwrap_or(&error.message)
+                    .to_owned();
+                if let Some(dialog) = &mut self.network.map {
+                    dialog.error = Some(message);
+                }
+            }
+            (ConnectionRequest::Disconnect { letter, .. }, Err(error))
+                if network::files_open(&error) =>
+            {
+                self.network.force = Some((letter, error.message));
+            }
+            (request, Err(error)) => {
+                self.network.force = None;
+                notices.push(request.failure(&error.message));
+            }
         }
     }
 }

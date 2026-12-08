@@ -19,6 +19,8 @@ pub(crate) enum Request {
     Terminal(PathBuf),
     Elevated(Option<PathBuf>),
     Window(PathBuf),
+    Explorer(PathBuf),
+    SharingSettings,
 }
 
 impl Request {
@@ -32,6 +34,21 @@ impl Request {
                 .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
                 .map(|_| ())
                 .map_err(|error| error.to_string()),
+            Self::Explorer(path) => std::process::Command::new("explorer.exe")
+                .arg(path)
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            Self::SharingSettings => std::process::Command::new("control.exe")
+                .args([
+                    "/name",
+                    "Microsoft.NetworkAndSharingCenter",
+                    "/page",
+                    "Advanced",
+                ])
+                .spawn()
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
         }
     }
 
@@ -42,6 +59,8 @@ impl Request {
             Self::Terminal(path) => format!("open a terminal in {}", path.display()),
             Self::Elevated(_) => "start the app as administrator".into(),
             Self::Window(path) => format!("open a new window for {}", path.display()),
+            Self::Explorer(path) => format!("open {} in Windows Explorer", path.display()),
+            Self::SharingSettings => "open sharing settings".into(),
         }
     }
 
@@ -53,7 +72,13 @@ impl Request {
             }
             Self::Window(_) => format!("Couldn't open a new window: {error}"),
             Self::Terminal(_) | Self::Elevated(_) => error,
+            Self::Explorer(path) => format!("Couldn't open {}: {error}", path.display()),
+            Self::SharingSettings => format!("Couldn't open sharing settings: {error}"),
         }
+    }
+
+    fn success(&self) -> Option<&'static str> {
+        matches!(self, Self::Explorer(_)).then_some("FTP sites open in Windows Explorer.")
     }
 }
 
@@ -227,6 +252,8 @@ impl Launching {
                     if let Err(error) = result {
                         self.failed = true;
                         notices.push(entry.request.failure(error));
+                    } else if let Some(notice) = entry.request.success() {
+                        notices.push(notice.into());
                     }
                 }
             }

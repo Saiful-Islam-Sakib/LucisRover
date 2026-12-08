@@ -4,7 +4,7 @@ use super::App;
 use crate::services::external_launch::Request;
 
 impl App {
-    pub(super) fn launch_external(&mut self, requests: Vec<Request>) {
+    pub(crate) fn launch_external(&mut self, requests: Vec<Request>) {
         if let Err(error) = self
             .external_launches
             .submit(requests, &crate::ui::repaint::wake(&self.ctx))

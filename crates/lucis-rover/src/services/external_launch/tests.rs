@@ -224,3 +224,48 @@ fn dropping_the_owner_retains_started_work_but_cancels_unstarted_launches() {
     done_rx.recv_timeout(TIMEOUT).unwrap();
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn network_launches_freeze_targets_and_report_success_only_after_dispatch() {
+    let mut requests = vec![
+        Request::Explorer(PathBuf::from("ftp://owned/original")),
+        Request::SharingSettings,
+    ];
+    let original = requests.clone();
+    let owner = thread::current().id();
+    let wakes = AtomicUsize::new(0);
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner && wakes.fetch_add(1, Ordering::Relaxed) == 2 {
+            panic!("late network launch wake failure");
+        }
+    });
+    let (seen_tx, seen_rx) = mpsc::channel();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut launches = Launches::default();
+    launches
+        .submit_with(requests.clone(), &wake, move |request| {
+            seen_tx.send(request.clone()).unwrap();
+            match request {
+                Request::Explorer(_) => {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv_timeout(TIMEOUT).unwrap();
+                    Ok(())
+                }
+                Request::SharingSettings => Err("injected sharing settings failure".into()),
+                _ => panic!("Unexpected network launch"),
+            }
+        })
+        .unwrap();
+    requests.clear();
+    started_rx.recv_timeout(TIMEOUT).unwrap();
+    assert!(launches.is_busy() && launches.poll().notices.is_empty());
+    release_tx.send(()).unwrap();
+    let update = finish(&mut launches);
+    assert_eq!(seen_rx.try_iter().collect::<Vec<_>>(), original);
+    let notices = update.notices.join("\n");
+    assert!(update.failed && notices.contains("FTP sites open in Windows Explorer."));
+    assert!(notices.contains("injected sharing settings failure"));
+    assert!(notices.contains("late network launch wake failure"));
+    assert!(!notices.contains("no confirmed outcome"));
+}

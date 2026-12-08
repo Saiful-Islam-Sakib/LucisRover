@@ -1963,6 +1963,28 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   separate platform work; accepted connection/launch ownership is next. Other Phase 3-5/
   final gates remain incomplete.
 
+- Accepted network connection actions now use one feature-owned named task and immutable
+  sign-in/map/disconnect intent, not detached threads/global replies. Completion waits
+  for actual exit and retains native results alongside independent late failures.
+  Missing acknowledgments explicitly warn about unknown effects and never auto-replay.
+  Normal close/restart blocks new connections and waits; Keep running cannot replace
+  accepted work. File operations/history/queues, Properties edits, comparison saves,
+  storage changes and archive Opens serialize against accepted connections. Busy/error
+  feedback is persistent, and map drafts cannot change beneath a submitted request.
+  FTP Explorer and sharing-settings dispatch reuse the existing accepted launch owner;
+  FTP success is announced only after the actual dispatch returns.
+  Six new connection cases plus one launch case and all 126 selected cases pass
+  (106 app, fourteen Core, six platform; 2783). Formatting, strict platform/app
+  all-target Clippy, app build and whitespace pass (2783-2784).
+  All connection/launch effects are injected: no actual discovery, shares, credentials,
+  mapping, disconnection, Explorer/control/UAC launch or native pending-request quit UI.
+  The parent token is a borrowed HWND identity, not a native-window lease; normal-close
+  retention is enforced, while native-dialog compatibility and delayed/forced mapping
+  identity remain separate Phase 4 work. No network screenshot/pixel claim is made.
+  Evidence: `refactor-network-tasks/connection-ownership-verification.json`.
+  Network worker ownership is complete. Other worker families, App/persistence/platform/
+  provider work and the Phase 3-5/final workspace/system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

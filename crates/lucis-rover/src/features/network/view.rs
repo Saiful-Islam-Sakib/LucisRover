@@ -4,7 +4,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 
@@ -15,7 +14,7 @@ use eframe::egui::{
 use lucis_rover_core::path::{self as mpath, display_path};
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     commands::Cmd,
     fonts,
     network::{self, Computer, Share},
@@ -29,7 +28,7 @@ use crate::{
 use crate::ui::widgets::section_with as section;
 
 use super::state::*;
-pub(crate) use super::state::{NetMsg, NetworkState, place_path};
+pub(crate) use super::state::{NetworkState, place_path};
 
 /// Discovery fills in over a few seconds, so the page looks again a couple of times.
 const RESCAN_AFTER: Duration = Duration::from_secs(5);
@@ -158,36 +157,19 @@ impl App {
         if !mpath::is_ftp(path) {
             return false;
         }
-        match std::process::Command::new("explorer.exe").arg(path).spawn() {
-            Ok(_) => self.notify("FTP sites open in Windows Explorer."),
-            Err(e) => self.notify(format!("Couldn't open {}: {e}", path.display())),
-        }
+        self.launch_external(vec![crate::services::external_launch::Request::Explorer(
+            path.to_path_buf(),
+        )]);
         true
     }
 
-    /// Asks Windows for a user name and password for the share (or computer) holding `path`.
-    pub(crate) fn sign_in(&mut self, path: PathBuf) {
-        let Some(root) = network::connection_root(&path) else {
-            self.notify("Select a valid network computer or shared folder before signing in.");
-            return;
-        };
-        if self.network.busy.is_some() {
+    pub(crate) fn open_map_dialog(&mut self, folder: Option<String>) {
+        if self.network.connections_running() {
+            self.notify(
+                "Wait for the current network request before opening another connection dialog.",
+            );
             return;
         }
-        self.network.busy = Some(format!("Signing in to {}…", display_path(&path)));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        let owner = crate::keyhook::main_window();
-        let owner = owner.0 as isize;
-        thread::spawn(move || {
-            let owner = windows::Win32::Foundation::HWND(owner as *mut _);
-            let r = network::sign_in(owner, &root);
-            if tx.send(Msg::Network(NetMsg::SignedIn(path, r))).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    pub(crate) fn open_map_dialog(&mut self, folder: Option<String>) {
         let letters = network::free_letters();
         let Some(&letter) = letters.first() else {
             self.notify("Every drive letter is already in use.");
@@ -218,19 +200,6 @@ impl App {
         });
     }
 
-    pub(crate) fn disconnect_drive(&mut self, letter: char, force: bool) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let r = network::disconnect(letter, force);
-            if tx
-                .send(Msg::Network(NetMsg::Disconnected(letter, r)))
-                .is_ok()
-            {
-                ctx.request_repaint();
-            }
-        });
-    }
-
     pub(crate) fn remove_place(&mut self, i: usize) {
         if i < self.network_places.len() {
             let p = self.network_places.remove(i);
@@ -246,64 +215,6 @@ impl App {
         let name = default_place_name(&address);
         self.notify(format!("Saved \"{name}\" to network locations."));
         self.network_places.push(NetPlace { name, address });
-    }
-
-    pub(crate) fn network_msg(&mut self, msg: NetMsg) {
-        match msg {
-            NetMsg::SignedIn(path, r) => {
-                self.network.busy = None;
-                match r {
-                    Ok(()) => {
-                        if let Some(server) = mpath::server_of(&path) {
-                            self.load_shares(server.to_owned());
-                        }
-                        for side in &mut self.sides {
-                            for tab in side.tabs.iter_mut() {
-                                if tab.pane.current() == Some(path.as_path()) {
-                                    tab.pane.refresh();
-                                }
-                            }
-                        }
-                    }
-                    Err(e) if e.cancelled() => {}
-                    Err(e) => self.notify(format!("Couldn't sign in: {}", e.message)),
-                }
-            }
-            NetMsg::Mapped(letter, remote, r) => {
-                self.network.busy = None;
-                match r {
-                    Ok(()) => {
-                        self.network.map = None;
-                        self.notify(format!("{letter}: is now connected to {remote}"));
-                        self.load_places();
-                        let s = self.active;
-                        self.navigate(s, PathBuf::from(format!("{letter}:\\")));
-                    }
-                    Err(e) if e.cancelled() => {}
-                    Err(e) => {
-                        if let Some(d) = &mut self.network.map {
-                            d.error = Some(e.message);
-                        } else {
-                            self.notify(e.message);
-                        }
-                    }
-                }
-            }
-            NetMsg::Disconnected(letter, r) => match r {
-                Ok(()) => {
-                    self.network.force = None;
-                    self.notify(format!("Disconnected {letter}:"));
-                    self.load_places();
-                }
-                Err(e) if network::files_open(&e) => {
-                    self.network.force = Some((letter, e.message));
-                }
-                Err(e) => {
-                    self.network.force = None;
-                    self.notify(format!("Couldn't disconnect {letter}: {}", e.message));
-                }
-            },
-        }
     }
 
     fn mapped_drives(&self) -> Vec<(char, PathBuf, String)> {
@@ -367,6 +278,8 @@ impl App {
         let scanning = self.network.scanning;
         let first_scan = scanning && self.network.scans == 0;
         let discovery_error = self.network.discovery_error.clone();
+        let connection_error = self.network.connection_error().map(str::to_owned);
+        let connection_label = self.network.connection_label();
 
         page_scroll(ui, |ui| {
             ui.horizontal(|ui| {
@@ -408,7 +321,14 @@ impl App {
                 {
                     act = Some(Act::SharingSettings);
                 }
+                if let Some(label) = &connection_label {
+                    ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                    ui.label(RichText::new(label).size(t.small()).color(t.muted));
+                }
             });
+            if let Some(error) = &connection_error {
+                ui.label(RichText::new(error).color(t.warn));
+            }
             ui.add_space(14.0);
 
             section(ui, "Computers", t, |ui| {
@@ -546,9 +466,12 @@ impl App {
         }
         let server_path = mpath::server_path(server);
         let mut act = None;
-        let busy = self.network.busy.clone();
+        let busy = self.network.connection_label();
         let refreshing = self.network.shares_loading(server);
         let can_back = self.pane(s).history().can_go_back();
+        if let Some(error) = self.network.connection_error() {
+            ui.label(RichText::new(error).color(t.warn));
+        }
         match self.network.servers.get(&key) {
             None | Some(ServerState::Loading) => {
                 ui.vertical_centered(|ui| {
@@ -742,17 +665,9 @@ impl App {
                 self.notify("Path copied.");
             }
             Some(Act::SharingSettings) => {
-                let r = std::process::Command::new("control.exe")
-                    .args([
-                        "/name",
-                        "Microsoft.NetworkAndSharingCenter",
-                        "/page",
-                        "Advanced",
-                    ])
-                    .spawn();
-                if let Err(e) = r {
-                    self.notify(format!("Couldn't open sharing settings: {e}"));
-                }
+                self.launch_external(vec![
+                    crate::services::external_launch::Request::SharingSettings,
+                ]);
             }
             Some(Act::Cmd(c)) => {
                 self.active = s;
@@ -778,7 +693,8 @@ impl App {
 
     fn map_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let busy = self.network.busy.clone();
+        let busy = self.network.connection_label();
+        let connection_error = self.network.connection_error().map(str::to_owned);
         let Some(d) = &mut self.network.map else {
             return;
         };
@@ -798,6 +714,9 @@ impl App {
                 .num_columns(2)
                 .spacing([12.0, 10.0])
                 .show(ui, |ui| {
+                    if busy.is_some() {
+                        ui.disable();
+                    }
                     ui.label("Drive");
                     egui::ComboBox::from_id_salt("map-letter")
                         .selected_text(format!("{}:", d.letter))
@@ -823,12 +742,18 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(6.0);
-            ui.checkbox(&mut d.reconnect, "Reconnect at sign-in");
-            ui.checkbox(
-                &mut d.other_credentials,
-                "Connect using different credentials",
+            ui.add_enabled(
+                busy.is_none(),
+                egui::Checkbox::new(&mut d.reconnect, "Reconnect at sign-in"),
             );
-            if let Some(e) = &d.error {
+            ui.add_enabled(
+                busy.is_none(),
+                egui::Checkbox::new(
+                    &mut d.other_credentials,
+                    "Connect using different credentials",
+                ),
+            );
+            if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
                 ui.add_space(6.0);
                 ui.label(RichText::new(e).color(t.danger));
             }
@@ -841,7 +766,10 @@ impl App {
                 {
                     connect = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add_enabled(busy.is_none(), Button::new("Cancel"))
+                    .clicked()
+                {
                     close = true;
                 }
                 if let Some(b) = &busy {
@@ -863,19 +791,7 @@ impl App {
         };
         d.error = None;
         let (letter, reconnect, other) = (d.letter, d.reconnect, d.other_credentials);
-        self.network.busy = Some(format!("Connecting {letter}: to {remote}…"));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        let owner = crate::keyhook::main_window().0 as isize;
-        thread::spawn(move || {
-            let owner = windows::Win32::Foundation::HWND(owner as *mut _);
-            let r = network::map_drive(owner, letter, &remote, reconnect, other);
-            if tx
-                .send(Msg::Network(NetMsg::Mapped(letter, remote, r)))
-                .is_ok()
-            {
-                ctx.request_repaint();
-            }
-        });
+        self.map_network_drive(letter, remote, reconnect, other);
     }
 
     fn place_dialog(&mut self, ctx: &egui::Context) {
@@ -982,11 +898,18 @@ impl App {
     fn disconnect_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let mapped = self.mapped_drives();
+        let busy = self.network.connection_label();
         let mut pick = None;
         let mut close = false;
         let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading("Disconnect network drive");
+            if let Some(label) = &busy {
+                ui.label(RichText::new(label).color(t.muted));
+            }
+            if let Some(error) = self.network.connection_error() {
+                ui.label(RichText::new(error).color(t.warn));
+            }
             ui.add_space(8.0);
             if mapped.is_empty() {
                 ui.label(RichText::new("No network drives are mapped.").color(t.muted));
@@ -1004,7 +927,10 @@ impl App {
                     ui.label(RichText::new(format!("{letter}:")).strong());
                     ui.label(RichText::new(target).color(t.muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Disconnect").clicked() {
+                        if ui
+                            .add_enabled(busy.is_none(), Button::new("Disconnect"))
+                            .clicked()
+                        {
                             pick = Some(*letter);
                         }
                     });

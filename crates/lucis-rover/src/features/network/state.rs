@@ -9,12 +9,6 @@ use std::{
     time::Instant,
 };
 
-pub(crate) enum NetMsg {
-    SignedIn(PathBuf, Result<(), NetError>),
-    Mapped(char, String, Result<(), NetError>),
-    Disconnected(char, Result<(), NetError>),
-}
-
 pub(super) enum ServerState {
     Loading,
     Ready(Vec<Share>, Option<NetError>),
@@ -30,12 +24,11 @@ pub(crate) struct NetworkState {
     pub(super) discovery_error: Option<String>,
     pub(super) servers: HashMap<String, ServerState>,
     pub(super) reads: super::reads::Reads,
+    pub(super) connections: super::connections::Connections,
     pub(super) map: Option<MapDialog>,
     pub(super) place: Option<PlaceDialog>,
     pub(crate) disconnect_open: bool,
     pub(super) force: Option<(char, String)>,
-    /// What's waiting on Windows (a sign-in or connection), shown with a spinner.
-    pub(super) busy: Option<String>,
 }
 
 impl NetworkState {

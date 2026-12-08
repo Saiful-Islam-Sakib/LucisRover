@@ -111,7 +111,9 @@ impl App {
     pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let quit_modal = self.ops.confirm_quit;
-        let mutations_busy = self.props.is_editing() || self.storage.changing_storage();
+        let mutations_busy = self.props.is_editing()
+            || self.storage.changing_storage()
+            || self.network.connections_running();
         let Some(d) = &mut self.file_diff else {
             return;
         };

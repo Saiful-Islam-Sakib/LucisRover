@@ -447,7 +447,7 @@ pub fn connection_root(path: &Path) -> Option<PathBuf> {
 
 /// Shows Windows' own "Enter network credentials" dialog for `remote` and connects with them.
 /// `Err` with [`NetError::cancelled`] when the user closes it.
-pub fn sign_in(owner: HWND, remote: &Path) -> Result<(), NetError> {
+pub fn sign_in(owner: DialogParent, remote: &Path) -> Result<(), NetError> {
     let ipc = matches!(remote.components().next(), Some(Component::Prefix(prefix))
         if matches!(prefix.kind(), Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share)
             if share.to_str().is_some_and(|share| share.eq_ignore_ascii_case("IPC$"))));
@@ -466,7 +466,7 @@ pub fn sign_in(owner: HWND, remote: &Path) -> Result<(), NetError> {
 
 /// Maps `letter` to `remote`. Windows asks for a password itself when the share needs one.
 pub fn map_drive(
-    owner: HWND,
+    owner: DialogParent,
     letter: char,
     remote: &str,
     reconnect: bool,
@@ -497,6 +497,21 @@ struct ConnectionNames {
     remote: Vec<u16>,
 }
 
+/// A borrowed parent identity, not ownership of a native window.
+/// The UI must retain the parent until its synchronous connection request returns.
+#[derive(Clone, Copy, Default)]
+pub struct DialogParent(isize);
+
+impl DialogParent {
+    pub fn new(window: HWND) -> Self {
+        Self(window.0 as isize)
+    }
+
+    fn window(self) -> HWND {
+        HWND(self.0 as *mut _)
+    }
+}
+
 impl ConnectionNames {
     fn new(local: Option<&str>, remote: &Path) -> Result<Self, NetError> {
         let invalid = |error: std::io::Error| NetError {
@@ -522,7 +537,7 @@ fn drive_name(letter: char) -> Result<String, NetError> {
 }
 
 fn connect(
-    owner: HWND,
+    owner: DialogParent,
     local: Option<&str>,
     remote: &Path,
     ty: windows::Win32::NetworkManagement::WNet::NET_RESOURCE_TYPE,
@@ -538,6 +553,7 @@ fn connect(
         lpRemoteName: PWSTR(names.remote.as_mut_ptr()),
         ..Default::default()
     };
+    let owner = owner.window();
     let owner = (!owner.is_invalid()).then_some(owner);
     // SAFETY: Resource strings remain live and terminated during this synchronous call.
     // Windows manages any credential dialog; no password pointers are supplied.

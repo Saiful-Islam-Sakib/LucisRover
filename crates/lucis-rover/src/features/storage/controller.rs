@@ -35,8 +35,9 @@ impl App {
             || self.props.is_editing()
             || self.file_diff_saving()
             || self.archive.opening()
+            || self.network.connections_running()
         {
-            return Err("Wait for file operations, Properties changes, saves and archive opens before a storage action.".into());
+            return Err("Wait for file operations, Properties changes, saves, archive opens and network requests before a storage action.".into());
         }
         self.storage.ensure_action_allowed(request)
     }

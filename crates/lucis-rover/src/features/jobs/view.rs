@@ -294,6 +294,7 @@ impl App {
         let storage = self.storage.actions_running();
         let storage_persistence = self.storage.persistence_pending();
         let network_reads = self.network.reads_running();
+        let network_connection = self.network.connections_running();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -303,6 +304,7 @@ impl App {
                 "The comparison has unsaved changes"
             } else if persistence { "Application operation data hasn't been saved" }
             else if storage { "A storage request is still running" }
+            else if network_connection { "A network connection request is still running" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -354,6 +356,9 @@ impl App {
             if network_reads {
                 ui.label("Closing cancels computer/share discovery and waits for executing native queries to return. Keep running safely resumes interrupted reads.");
             }
+            if network_connection {
+                ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
+            }
             if storage {
                 ui.label("Accepted eject, disk, image and Linux mount requests must return and save their outcomes before closing. Respond to any administrator prompt. Keep running retains the original request; started storage changes are not forcibly cancelled.");
             }
@@ -375,7 +380,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !self.storage.changing_storage(), Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !self.storage.changing_storage() && !network_connection, Button::new("Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
                     if ui.button("Discard changes and close").clicked() {
@@ -386,6 +391,7 @@ impl App {
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
                     else if storage { "Finish storage request and close" }
+                    else if network_connection { "Finish network request and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

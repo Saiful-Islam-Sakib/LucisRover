@@ -32,6 +32,12 @@ impl App {
 
     /// Extracts one file to a temp folder and opens it with its default app.
     fn open_archive_file(&mut self, name: String) {
+        if self.network.connections_running() {
+            self.notify(
+                "Wait for the network connection request to finish before opening an archive file.",
+            );
+            return;
+        }
         if let Err(error) = self.archive.open_file(name, &wake(&self.ctx)) {
             self.notify(error);
         }

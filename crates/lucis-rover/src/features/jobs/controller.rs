@@ -55,6 +55,9 @@ impl App {
                     "Wait for the storage change to finish before starting another file operation.",
                 )
             })
+            .or_else(|| self.network.connections_running().then_some(
+                "Wait for the network connection request to finish before starting another file operation."
+            ))
         {
             self.notify(reason);
             false
@@ -76,6 +79,11 @@ impl App {
                 self.storage
                     .changing_storage()
                     .then_some("Wait for the storage change to finish before Undo or Redo.")
+            })
+            .or_else(|| {
+                self.network.connections_running().then_some(
+                    "Wait for the network connection request to finish before Undo or Redo.",
+                )
             })
         {
             self.notify(reason);
@@ -396,6 +404,7 @@ impl App {
             || self.ops.history_busy()
             || self.props.is_editing()
             || self.storage.changing_storage()
+            || self.network.connections_running()
         {
             return;
         }
@@ -1082,6 +1091,7 @@ impl App {
             self.drive_health.block_new();
             self.storage.block_actions();
             self.network.close_reads();
+            self.network.block_connections();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -1092,7 +1102,8 @@ impl App {
                 || self.shell.is_busy()
                 || self.drive_health.administrator_running()
                 || self.storage.actions_running()
-                || self.storage.persistence_pending();
+                || self.storage.persistence_pending()
+                || self.network.connections_running();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1117,6 +1128,7 @@ impl App {
         self.shell.block_new();
         self.drive_health.block_new();
         self.storage.block_actions();
+        self.network.block_connections();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1148,6 +1160,7 @@ impl App {
         self.archive.keep_running();
         self.props.keep_running();
         self.external_launches.keep_running();
+        self.network.resume_connections();
         self.resume_network_reads();
         self.shell.keep_running();
         self.storage.resume_actions();
@@ -1171,7 +1184,8 @@ impl App {
             || self.external_launches.is_busy()
             || self.shell.is_busy()
             || self.drive_health.administrator_running()
-            || self.storage.actions_running();
+            || self.storage.actions_running()
+            || self.network.connections_running();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;
