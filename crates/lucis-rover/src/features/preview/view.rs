@@ -41,7 +41,7 @@ impl App {
     }
 
     pub(crate) fn preview_window(&mut self, ctx: &egui::Context) {
-        self.preview.poll(ctx);
+        self.preview.poll(ctx, &self.plugins.active);
         if !self.preview.state.open {
             return;
         }
@@ -203,7 +203,17 @@ impl PreviewState {
         );
     }
 
-    fn poll(&mut self, ctx: &egui::Context) {
+    fn poll(&mut self, ctx: &egui::Context, plugins: &crate::services::plugins::Snapshot) {
+        if self.state.open
+            && self.state.refresh_plugins(
+                plugins,
+                crate::theme::Theme::get(ctx).dark,
+                &crate::ui::repaint::wake(ctx),
+            )
+        {
+            self.texture = None;
+            self.code = None;
+        }
         let Some(id) = self.state.poll() else {
             return;
         };

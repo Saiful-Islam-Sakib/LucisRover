@@ -1,12 +1,56 @@
 use super::*;
-use crate::preview::PreviewContent;
+use crate::{preview::PreviewContent, services::plugins::Snapshot};
 use std::{
+    fs,
+    path::Path,
     sync::{Mutex, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "lucis-details-{label}-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("selected.txt")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for result in [fs::remove_file(self.path()), fs::remove_dir(&self.0)] {
+            if let Err(error) = result {
+                eprintln!("Owned details fixture cleanup failed: {error}");
+            }
+        }
+    }
+}
+
+fn hex_plugins() -> Snapshot {
+    let mut plugin = lucis_rover_plugins::Plugin::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\plugins\samples\hex-view"),
+    );
+    assert!(plugin.ok().is_some(), "{:?}", plugin.error);
+    plugin.manifest.as_mut().unwrap().previews[0]
+        .extensions
+        .clear();
+    Snapshot::new(vec![plugin])
+}
 
 fn data(path: &str, text: &str) -> DetailsData {
     DetailsData {
@@ -144,21 +188,6 @@ fn failures_remain_explicit_without_retries_or_repopulating_a_cleared_selection(
 #[test]
 fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selection() {
     use lucis_rover_core::pane::{LoadState, Pane};
-    use std::{fs, time::SystemTime};
-
-    struct Fixture(PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            for result in [
-                fs::remove_file(self.0.join("selected.txt")),
-                fs::remove_dir(&self.0),
-            ] {
-                if let Err(error) = result {
-                    eprintln!("Owned details fixture cleanup failed: {error}");
-                }
-            }
-        }
-    }
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
         while matches!(pane.state(), LoadState::Loading) {
@@ -178,17 +207,8 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
             path: pane.current().unwrap().to_path_buf(),
         }
     }
-    let stamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "lucis-details-refresh-{}-{stamp}",
-        std::process::id()
-    ));
-    fs::create_dir(&root).unwrap();
-    let fixture = Fixture(root);
-    let path = fixture.0.join("selected.txt");
+    let fixture = Fixture::new("refresh");
+    let path = fixture.path();
     fs::write(&path, "original").unwrap();
     let mut pane = Pane::new(|| {});
     pane.navigate(fixture.0.clone());
@@ -241,6 +261,72 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     assert_eq!(pane.selected_entries().next().unwrap().path, path);
     model.observe([&listing(&pane)]);
     assert!(!model.request(Some(path), Default::default(), &wake));
+}
+
+#[test]
+fn plugin_revisions_refresh_accepted_same_path_previews_without_restarting_unchanged_sets() {
+    let fixture = Fixture::new("plugins");
+    let path = fixture.path();
+    fs::write(&path, "MZ hello").unwrap();
+    let mut model = Details::default();
+    let wake = Wake::new(|_| {});
+    assert!(model.request(Some(path.clone()), Snapshot::default(), &wake));
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(text(&model), Some("MZ hello"));
+
+    let plugins = hex_plugins();
+    assert!(
+        model.request(Some(path.clone()), plugins.clone(), &wake),
+        "A newly loaded plugin must replace the cached builtin preview"
+    );
+    assert!(finish(&mut model).is_empty());
+    assert!(matches!(
+        &model.data().unwrap().as_ref().unwrap().preview.content,
+        PreviewContent::Plugin(_, output) if output.text.starts_with("00000000  4D 5A")
+    ));
+    assert!(!model.request(Some(path.clone()), plugins, &wake));
+
+    assert!(model.request(Some(path.clone()), Snapshot::default(), &wake));
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(text(&model), Some("MZ hello"));
+    assert!(!model.request(Some(path.clone()), Snapshot::default(), &wake));
+    assert_eq!(fs::read(path).unwrap(), b"MZ hello");
+}
+
+#[test]
+fn plugin_revisions_reject_queued_old_output_but_retain_its_late_failure() {
+    let fixture = Fixture::new("queued-plugins");
+    let path = fixture.path();
+    fs::write(&path, "MZ hello").unwrap();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let held_wake = Wake::new(move |_| {
+        if thread::current().id() != owner {
+            ready_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            panic!("obsolete plugin preview wake failed");
+        }
+    });
+    let mut model = Details::default();
+    model.request(Some(path.clone()), Snapshot::default(), &held_wake);
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    let wake = Wake::new(|_| {});
+    assert!(
+        model.request(Some(path.clone()), hex_plugins(), &wake),
+        "A plugin revision must supersede an executing same-path request"
+    );
+    assert!(model.poll().is_empty() && model.data().is_none());
+    release_tx.send(()).unwrap();
+    let notices = finish(&mut model);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("obsolete plugin preview wake failed"));
+    assert!(matches!(
+        &model.data().unwrap().as_ref().unwrap().preview.content,
+        PreviewContent::Plugin(_, output) if output.text.starts_with("00000000  4D 5A")
+    ));
+    assert_eq!(fs::read(path).unwrap(), b"MZ hello");
 }
 
 #[test]

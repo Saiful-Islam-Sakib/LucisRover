@@ -88,6 +88,8 @@ The return value packs `(ptr << 32) | len` of a UTF-8 result; `0` means "nothing
 
 Each call gets a fresh instance, so modules may leak memory freely. Column values are computed on a background thread, newest rows first, and cached until the plugin set changes.
 
+When enabled plugins change, open previews refresh automatically without changing the file selection.
+
 ## Samples
 
 `plugins/samples/` holds five examples. **Settings → Plugins → Install sample plugins** adds missing

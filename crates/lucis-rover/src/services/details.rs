@@ -2,6 +2,7 @@
 
 use super::{
     listing_changes::{ListingRevisions, PaneListing},
+    plugins::Snapshot,
     preview::{self, PreviewData},
     tasks::{CancelToken, LatestQuery, TaskError, Wake},
 };
@@ -19,6 +20,7 @@ pub(crate) struct Details {
     query: LatestQuery<Result<DetailsData, String>>,
     reload: bool,
     observed: ListingRevisions,
+    plugins: Snapshot,
 }
 
 impl Details {
@@ -41,9 +43,13 @@ impl Details {
     pub(crate) fn request(
         &mut self,
         path: Option<PathBuf>,
-        plugins: super::plugins::Snapshot,
+        plugins: Snapshot,
         wake: &Wake,
     ) -> bool {
+        if !self.plugins.same_revision(&plugins) {
+            self.plugins = plugins.clone();
+            self.reload = true;
+        }
         let Some(path) = path else {
             return self.clear();
         };

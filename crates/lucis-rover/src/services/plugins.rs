@@ -21,6 +21,11 @@ impl Snapshot {
     pub(crate) fn new(plugins: Vec<mp::Plugin>) -> Self {
         Self(Arc::new(plugins))
     }
+
+    /// Empty sets are equivalent; nonempty sets retain their publication identity.
+    pub(crate) fn same_revision(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || (self.is_empty() && other.is_empty())
+    }
 }
 
 impl std::ops::Deref for Snapshot {

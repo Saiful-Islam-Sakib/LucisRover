@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::services::{
     highlight,
+    plugins::Snapshot,
     preview::{self, PreviewContent, PreviewData},
     tasks::{self, CancelToken, Task},
     wake::Wake,
@@ -16,6 +17,12 @@ pub(super) struct PreviewModel {
     pub(super) loading: bool,
     pub(super) data: Option<PreviewData>,
     pub(super) error: Option<String>,
+    requested: Option<Requested>,
+}
+
+struct Requested {
+    path: PathBuf,
+    plugins: Snapshot,
 }
 
 impl PreviewModel {
@@ -29,6 +36,7 @@ impl PreviewModel {
         self.loading = true;
         self.data = None;
         self.error = None;
+        self.requested = None;
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
         match tasks::spawn("preview", wake, cancel, move || work(&worker_cancel)) {
@@ -40,13 +48,11 @@ impl PreviewModel {
         }
     }
 
-    pub(super) fn request(
-        &mut self,
-        path: PathBuf,
-        dark: bool,
-        plugins: crate::services::plugins::Snapshot,
-        wake: &Wake,
-    ) {
+    pub(super) fn request(&mut self, path: PathBuf, dark: bool, plugins: Snapshot, wake: &Wake) {
+        let requested = Requested {
+            path: path.clone(),
+            plugins: plugins.clone(),
+        };
         self.start(wake, move |cancel| {
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
@@ -62,6 +68,22 @@ impl PreviewModel {
             }
             Ok(data)
         });
+        self.requested = Some(requested);
+    }
+
+    pub(super) fn refresh_plugins(&mut self, plugins: &Snapshot, dark: bool, wake: &Wake) -> bool {
+        if !self.open {
+            return false;
+        }
+        let Some(requested) = &self.requested else {
+            return false;
+        };
+        if requested.plugins.same_revision(plugins) {
+            return false;
+        }
+        let path = requested.path.clone();
+        self.request(path, dark, plugins.clone(), wake);
+        true
     }
 
     pub(super) fn poll(&mut self) -> Option<u64> {
@@ -93,6 +115,7 @@ impl PreviewModel {
         self.loading = false;
         self.data = None;
         self.error = None;
+        self.requested = None;
     }
 }
 
@@ -206,5 +229,46 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("preview") && e.contains("controlled preview failure"))
         );
+    }
+
+    #[test]
+    fn open_previews_follow_plugin_revisions_without_reopening_closed_windows() {
+        let root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(r"..\..\plugins\samples\hex-view");
+        let path = root.join("hex_view.wasm");
+        let original = std::fs::read(&path).unwrap();
+        let mut plugin = lucis_rover_plugins::Plugin::load(&root);
+        assert!(plugin.ok().is_some(), "{:?}", plugin.error);
+        plugin.manifest.as_mut().unwrap().previews[0].extensions = vec!["wasm".into()];
+        let enabled = Snapshot::new(vec![plugin]);
+        let disabled = Snapshot::default();
+        let wake = Wake::new(|_| {});
+        let mut model = PreviewModel::default();
+        model.request(path.clone(), false, disabled.clone(), &wake);
+        finish(&mut model);
+        assert!(!matches!(
+            &model.data.as_ref().unwrap().content,
+            PreviewContent::Plugin(..)
+        ));
+
+        assert!(model.refresh_plugins(&enabled, false, &wake));
+        finish(&mut model);
+        assert!(matches!(
+            &model.data.as_ref().unwrap().content,
+            PreviewContent::Plugin(_, output) if !output.text.is_empty()
+        ));
+        assert!(!model.refresh_plugins(&enabled.clone(), false, &wake));
+        assert!(model.refresh_plugins(&disabled, false, &wake));
+        finish(&mut model);
+        assert!(!matches!(
+            &model.data.as_ref().unwrap().content,
+            PreviewContent::Plugin(..)
+        ));
+        assert!(!model.refresh_plugins(&Snapshot::default(), false, &wake));
+
+        model.close();
+        assert!(!model.refresh_plugins(&enabled, false, &wake));
+        assert!(!model.open && model.data.is_none());
+        assert_eq!(std::fs::read(path).unwrap(), original);
     }
 }

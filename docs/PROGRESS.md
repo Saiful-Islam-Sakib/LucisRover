@@ -2118,6 +2118,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   plugin-revision-aware preview freshness as a separate functional prerequisite;
   discovery diagnostics/ownership and other Phase 3-5/final gates remain incomplete.
 
+- Plugin-revision preview freshness is fixed before asynchronous catalog loading.
+  Two actual red cases reproduced an accepted builtin preview and a queued same-path
+  read surviving a newly enabled module (2822). Details now includes the immutable
+  enabled revision in its refresh decision; obsolete output cannot populate the new
+  view, and its independent late failure remains explicit. Open Quick Look reloads
+  its original path with current plugin/theme input and clears presentation caches;
+  closed windows stay closed. Shared empty revisions and unchanged published sets
+  retain ordinary cache reuse, without per-frame retries.
+  Three added cases and all forty selected app cases, formatting, strict app all-target
+  Clippy, build and whitespace pass (2824). The Quick Look fixture initially assumed
+  the bundled hex manifest handled `.wasm` (2823); it does not, so the test now opts
+  that read-only fixture into the in-memory manifest explicitly. This was corrected
+  setup, not another production bug. Owned input bytes and bundled asset bytes survive.
+  Evidence: `refactor-plugin-tasks/preview-revision-verification.json`.
+  This item is verified through actual filesystem/sandboxed-Wasm/state lifecycles;
+  no new native-window replay or user-script/association/admin/mount action is claimed.
+  Discovery/installer ownership and diagnostics are next; remaining Phase 3-5/final
+  workspace/system gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
