@@ -7,22 +7,21 @@ use eframe::egui::{Button, RichText, Ui, Vec2};
 pub(in crate::features::settings) fn components_page(
     ui: &mut Ui,
     t: &Theme,
-    comps: &crate::tools::Components,
-) {
-    use crate::tools::Comp;
-    comps.detect(false);
-    let (info, available, busy, message, detected, checked, check_output) = {
-        let s = comps.state.lock().unwrap();
-        (
-            s.info.clone(),
-            s.available.clone(),
-            s.busy.clone(),
-            s.message.clone(),
-            s.detected,
-            s.checked.clone(),
-            s.check_output.clone(),
-        )
-    };
+    state: &crate::tools::State,
+) -> Option<crate::tools::Action> {
+    use crate::tools::{Action, Comp};
+    let crate::tools::State {
+        info,
+        available,
+        busy,
+        message,
+        detected,
+        checked,
+        check_output,
+        ..
+    } = state;
+    let idle = busy.is_none() && !state.requests_blocked;
+    let mut action = (!state.detection_requested && idle).then_some(Action::Detect);
     if shown(
         ui,
         t,
@@ -39,7 +38,7 @@ pub(in crate::features::settings) fn components_page(
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(busy.is_none(), |ui| {
+            ui.add_enabled_ui(idle, |ui| {
                 if crate::ui::widgets::ghost_button(
                     ui,
                     t,
@@ -49,7 +48,7 @@ pub(in crate::features::settings) fn components_page(
                 )
                 .clicked()
                 {
-                    comps.check_updates();
+                    action = Some(Action::CheckUpdates);
                 }
                 let n = available
                     .keys()
@@ -65,7 +64,7 @@ pub(in crate::features::settings) fn components_page(
                     )
                     .clicked()
                 {
-                    comps.update_all();
+                    action = Some(Action::UpdateAll);
                 }
             });
         });
@@ -74,13 +73,19 @@ pub(in crate::features::settings) fn components_page(
                 ui.spinner();
                 ui.label(RichText::new(b).size(t.small()).color(t.text));
             });
-        } else if let Some(m) = &message {
-            let (text, color) = match m {
-                Ok(m) => (m.as_str(), t.muted),
-                Err(e) => (e.as_str(), t.danger),
-            };
-            if !text.is_empty() {
-                ui.label(RichText::new(text).size(t.small()).color(color));
+        } else {
+            let installation = state.installation_result.as_ref();
+            let message = message
+                .as_ref()
+                .filter(|message| Some(*message) != installation);
+            for result in installation.into_iter().chain(message) {
+                let (text, color) = match result {
+                    Ok(text) => (text.as_str(), t.muted),
+                    Err(error) => (error.as_str(), t.danger),
+                };
+                if !text.is_empty() {
+                    ui.label(RichText::new(text).size(t.small()).color(color));
+                }
             }
         }
         if !check_output.is_empty() {
@@ -94,7 +99,7 @@ pub(in crate::features::settings) fn components_page(
                     .id_salt("component-update-output")
                     .max_height(160.0)
                     .show(ui, |ui| {
-                        for output in &check_output {
+                        for output in check_output {
                             ui.label(RichText::new(output.source).strong());
                             ui.label(RichText::new(&output.text).monospace().size(t.small()));
                         }
@@ -105,8 +110,13 @@ pub(in crate::features::settings) fn components_page(
     section(ui, "COMPONENTS", t);
     for c in Comp::ALL {
         let i = info.get(&c).cloned().unwrap_or_default();
-        let status = if !detected {
-            "Checking…".to_owned()
+        let status = if !*detected {
+            if busy.is_some() {
+                "Checking…"
+            } else {
+                "Not verified"
+            }
+            .to_owned()
         } else if let Some(error) = &i.error {
             format!("Could not verify: {error}")
         } else if let Some(v) = available.get(&c).filter(|_| i.installed()) {
@@ -141,25 +151,25 @@ pub(in crate::features::settings) fn components_page(
         };
         let desc = format!("{}\n{status}", c.purpose());
         row(ui, t, c.label(), &desc, |ui| {
-            let action = if !i.installed() {
+            let label = if !i.installed() {
                 Some("Install")
             } else if available.contains_key(&c) {
                 Some("Update")
             } else {
                 None
             };
-            if let Some(a) = action {
-                let b = ui.add_enabled(busy.is_none() && detected, Button::new(a));
+            if let Some(a) = label {
+                let b = ui.add_enabled(idle && *detected, Button::new(a));
                 let b = if c.needs_admin() {
                     b.on_hover_text("Windows will ask for administrator permission")
                 } else {
                     b
                 };
                 if b.clicked() {
-                    comps.install(c);
+                    action = Some(Action::Install(c));
                 }
             }
-            if action.is_some() && c.needs_admin() {
+            if label.is_some() && c.needs_admin() {
                 theme::paint_glyph(
                     ui,
                     ui.cursor().right_center() - Vec2::new(10.0, 0.0),
@@ -173,21 +183,26 @@ pub(in crate::features::settings) fn components_page(
     }
     section(ui, "WINDOWS SETTINGS", t);
     if shown(ui, t, "long paths 260 characters MAX_PATH LongPathsEnabled") {
-        let setting = crate::tools::long_paths_enabled();
-        let can_enable = matches!(&setting, Ok(false));
-        let desc = match setting {
-            Ok(true) => "On: opted-in Windows programs can use paths longer than 260 characters. Filesystem limits still apply.".to_owned(),
-            Ok(false) => "Off: Lucis Rover still handles long paths itself, but programs it opens them in may fail.".to_owned(),
-            Err(error) => error,
+        let can_enable = matches!(&state.long_paths, Some(Ok(false)));
+        let desc = match &state.long_paths {
+            Some(Ok(true)) => {
+                "On: opted-in Windows programs can use paths longer than 260 characters. Filesystem limits still apply."
+            }
+            Some(Ok(false)) => {
+                "Off: Lucis Rover still handles long paths itself, but programs it opens them in may fail."
+            }
+            Some(Err(error)) => error,
+            None if busy.is_some() => "Checking Windows settings…",
+            None => "Not verified. Check for updates to retry reading Windows settings.",
         };
-        row(ui, t, "Long paths", &desc, |ui| {
+        row(ui, t, "Long paths", desc, |ui| {
             if can_enable {
                 if ui
-                    .add_enabled(busy.is_none(), Button::new("Turn on"))
+                    .add_enabled(idle, Button::new("Turn on"))
                     .on_hover_text("Windows will ask for administrator permission")
                     .clicked()
                 {
-                    comps.enable_long_paths();
+                    action = Some(Action::EnableLongPaths);
                 }
                 theme::paint_glyph(
                     ui,
@@ -200,4 +215,5 @@ pub(in crate::features::settings) fn components_page(
             }
         });
     }
+    action
 }

@@ -12,7 +12,7 @@ impl App {
             UpdateAction::Install => self.updater.check(source, true, false),
             UpdateAction::Everything => {
                 self.updater.check(source, installed, false);
-                self.components.update_all();
+                self.component_action(crate::tools::Action::UpdateAll);
             }
             UpdateAction::Restart => self.restart_app(),
             UpdateAction::Switch(v, restore) => match crate::update::switch_to(&v, restore) {

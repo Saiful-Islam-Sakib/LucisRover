@@ -2261,6 +2261,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Component worker ownership/cloud reuse is next. Remaining Phase 3-5/final workspace/system
   regression gates are still incomplete.
 
+- Shared component management ownership is complete. A renderer-independent snapshot and
+  one latest-only read owner replace raw threads/shared result locks. Replacements coalesce,
+  obsolete data cannot apply, command reads receive cancellation and retired/late failures
+  remain explicit. Settings emits typed actions and performs no registry reads/shared locking.
+  Accepted immutable install/update/long-path requests wait for old reads to actually exit,
+  then use one named owner with a bounded per-component FIFO. Confirmed prefixes, native
+  warnings and failed checks survive later panic; missing acknowledgments invalidate freshness
+  and never trigger automatic replay. Confirmed installers invalidate offers rather than guess
+  equivalence between package versions and four-field file versions. An unopened Components
+  page no longer leaves Update Everything without an installed-component snapshot.
+  File operations/history/queues, saves, Properties, storage/network/plugin work and archive
+  Opens serialize with component installation. Normal close/restart waits for accepted work
+  and actual read exit; Keep running retains original work and safely resumes interrupted
+  reads. Failures pause closing. The last installation result remains separately visible even
+  if automatic rediscovery subsequently fails.
+  Twelve new cases/all **132 selected app cases pass** (2850); the final strengthened receipt/
+  rediscovery case and all 27 component cases, fmt, strict app all-target Clippy, build and
+  whitespace checks pass (2853). Initial parsing/needless-borrow errors (2847/2849) were
+  corrected, not behavioral red evidence. Native before/final processes explicitly exit zero,
+  preserve both fixture hashes and match with **zero raw changed pixels**, zero tolerances/
+  no masks (2846/2853). The intermediate scene also matched exactly (2850/2851).
+  Evidence: `refactor-tools-tasks/ownership-verification.json`. All mutation tests are
+  injected; no host installation/update, registry write/UAC, credential/account/mount change
+  or pending-installer native quit UI is claimed. Native passive startup/component discovery
+  can request read-only WSL list/version commands. Native calls are boundary-cancellable only;
+  external services/brokers/Linux lifetimes and delayed executable identity remain outside
+  this owner. Cloud's duplicate installer is still legacy and must next adopt this owner,
+  together with cloud outcome integrity/worker lifetimes. Updater/terminal/App/persistence/
+  platform/provider/docs and final workspace/system regression remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

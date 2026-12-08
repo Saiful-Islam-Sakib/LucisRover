@@ -32,9 +32,12 @@ impl App {
 
     /// Extracts one file to a temp folder and opens it with its default app.
     fn open_archive_file(&mut self, name: String) {
-        if self.network.connections_running() || self.plugins.actions_running() {
+        if self.network.connections_running()
+            || self.plugins.actions_running()
+            || self.components.installing()
+        {
             self.notify(
-                "Wait for network requests and plugin actions to finish before opening an archive file.",
+                "Wait for network requests, plugin actions and component installations to finish before opening an archive file.",
             );
             return;
         }

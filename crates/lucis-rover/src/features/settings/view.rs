@@ -62,6 +62,7 @@ impl App {
         let before = self.settings.clone();
         let mut plugin_action = None;
         let mut update_action = None;
+        let mut component_action = None;
         let backdrop_active = self.backdrop_active();
         let screen = ctx.content_rect();
         let radius = if t.liquid.is_some() {
@@ -231,7 +232,13 @@ impl App {
                                         plugin_action = Some(a);
                                     }
                                 }
-                                Page::Components => components_page(ui, &t, &self.components),
+                                Page::Components => {
+                                    if let Some(action) =
+                                        components_page(ui, &t, &self.components.state)
+                                    {
+                                        component_action = Some(action);
+                                    }
+                                }
                                 Page::Updates => {
                                     if let Some(a) = updates_page(ui, s, &t, &self.updater) {
                                         update_action = Some(a);
@@ -274,6 +281,9 @@ impl App {
         }
         if let Some(a) = update_action {
             self.update_page_action(a);
+        }
+        if let Some(action) = component_action {
+            self.component_action(action);
         }
         if self.settings != before {
             self.apply_settings(ctx);

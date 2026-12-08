@@ -61,6 +61,9 @@ impl App {
             .or_else(|| self.plugins.actions_running().then_some(
                 "Wait for the plugin action to finish before starting another file operation."
             ))
+            .or_else(|| self.components.installing().then_some(
+                "Wait for component installation to finish before starting another file operation."
+            ))
         {
             self.notify(reason);
             false
@@ -92,6 +95,11 @@ impl App {
                 self.plugins
                     .actions_running()
                     .then_some("Wait for the plugin action to finish before Undo or Redo.")
+            })
+            .or_else(|| {
+                self.components
+                    .installing()
+                    .then_some("Wait for component installation to finish before Undo or Redo.")
             })
         {
             self.notify(reason);
@@ -414,6 +422,7 @@ impl App {
             || self.storage.changing_storage()
             || self.network.connections_running()
             || self.plugins.actions_running()
+            || self.components.installing()
         {
             return;
         }
@@ -1104,6 +1113,7 @@ impl App {
             self.network.block_connections();
             self.plugins.columns.close();
             self.plugins.block_actions();
+            self.components.begin_shutdown();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -1116,7 +1126,8 @@ impl App {
                 || self.storage.actions_running()
                 || self.storage.persistence_pending()
                 || self.network.connections_running()
-                || self.plugins.actions_running();
+                || self.plugins.actions_running()
+                || self.components.installing();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1128,6 +1139,7 @@ impl App {
                 || self.network.reads_running()
                 || self.plugins.columns.is_busy()
                 || self.plugins.discovery_running()
+                || self.components.reads_running()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1146,6 +1158,7 @@ impl App {
         self.network.block_connections();
         self.plugins.columns.close();
         self.plugins.block_actions();
+        self.components.begin_shutdown();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1180,6 +1193,7 @@ impl App {
         self.network.resume_connections();
         self.plugins.columns.keep_running();
         self.plugins.resume_actions();
+        self.components.keep_running();
         if let Err(error) = self
             .plugins
             .resume_discovery(&crate::ui::repaint::wake(&self.ctx))
@@ -1211,7 +1225,8 @@ impl App {
             || self.drive_health.administrator_running()
             || self.storage.actions_running()
             || self.network.connections_running()
-            || self.plugins.actions_running();
+            || self.plugins.actions_running()
+            || self.components.installing();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;
@@ -1234,6 +1249,7 @@ impl App {
         let network = self.network.reads_running();
         let plugin_columns = self.plugins.columns.is_busy();
         let plugin_discovery = self.plugins.discovery_running();
+        let component_reads = self.components.reads_running();
         if self.index.is_busy()
             || self.content.is_busy()
             || self.shell.is_running()
@@ -1242,9 +1258,14 @@ impl App {
             || network
             || plugin_columns
             || plugin_discovery
+            || component_reads
         {
-            self.ops.confirm_quit |=
-                inventory || health || network || plugin_columns || plugin_discovery;
+            self.ops.confirm_quit |= inventory
+                || health
+                || network
+                || plugin_columns
+                || plugin_discovery
+                || component_reads;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

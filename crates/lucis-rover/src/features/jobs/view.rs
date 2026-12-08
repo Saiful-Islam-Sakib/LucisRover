@@ -298,6 +298,8 @@ impl App {
         let plugin_columns = self.plugins.columns.is_busy();
         let plugin_discovery = self.plugins.discovery_running();
         let plugin_action = self.plugins.actions_running();
+        let component_installation = self.components.installing();
+        let component_reads = self.components.reads_running();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -309,6 +311,7 @@ impl App {
             else if storage { "A storage request is still running" }
             else if network_connection { "A network connection request is still running" }
             else if plugin_action { "A plugin request is still running" }
+            else if component_installation { "A component request is still running" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -317,6 +320,7 @@ impl App {
             else if health && closing { "Stopping drive-health discovery" }
             else if network_reads && closing { "Stopping network discovery" }
             else if plugin_discovery && closing { "Stopping plugin discovery" }
+            else if component_reads && closing { "Stopping component checks" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -370,6 +374,12 @@ impl App {
             if plugin_discovery {
                 ui.label("Closing cancels plugin discovery and waits for executing reads or Wasm compilation to return. Keep running can safely resume the latest request.");
             }
+            if component_installation {
+                ui.label("Accepted component installers and Windows setting changes must finish before closing. Respond to any administrator prompt. Keep running retains the original request; started installers are not forcibly cancelled.");
+            }
+            if component_reads {
+                ui.label("Closing cancels component/version checks and waits for their actual exit. Keep running can safely resume interrupted reads.");
+            }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
             }
@@ -394,7 +404,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !self.storage.changing_storage() && !network_connection && !plugin_action, Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !self.storage.changing_storage() && !network_connection && !plugin_action && !component_installation, Button::new("Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
                     if ui.button("Discard changes and close").clicked() {
@@ -407,6 +417,7 @@ impl App {
                     else if storage { "Finish storage request and close" }
                     else if network_connection { "Finish network request and close" }
                     else if plugin_action { "Finish plugin request and close" }
+                    else if component_installation { "Finish component request and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

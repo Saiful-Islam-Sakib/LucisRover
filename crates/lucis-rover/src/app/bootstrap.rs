@@ -98,10 +98,7 @@ impl App {
             network: Default::default(),
             cloud: crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx)),
             plugins: Default::default(),
-            components: {
-                let ctx = ctx.clone();
-                crate::tools::Components::new(move || ctx.request_repaint())
-            },
+            components: crate::tools::Components::new(&crate::ui::repaint::wake(&ctx)),
             updater: {
                 let ctx = ctx.clone();
                 crate::update::Updater::new(move || ctx.request_repaint())
@@ -153,17 +150,10 @@ impl App {
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();
-        if !app.settings.long_paths_offered {
-            match crate::tools::long_paths_enabled() {
-                Ok(false) => {
-                    app.settings.long_paths_offered = true;
-                    startup_notices.push(
-                        "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.".to_owned(),
-                    );
-                }
-                Ok(true) => {}
-                Err(error) => startup_notices.push(error),
-            }
+        if !app.settings.long_paths_offered
+            && let Err(error) = app.components.refresh_long_paths()
+        {
+            startup_notices.push(error);
         }
         if !startup_notices.is_empty() {
             app.notify(startup_notices.join("\n"));

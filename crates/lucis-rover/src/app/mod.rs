@@ -1,6 +1,7 @@
 //! Application facade for window-owned state and responsibility-based coordination.
 
 mod bootstrap;
+mod components;
 mod dispatch;
 mod frame;
 mod keyboard;

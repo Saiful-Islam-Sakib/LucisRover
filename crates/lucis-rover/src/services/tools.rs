@@ -4,15 +4,18 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
-    thread,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 pub(crate) use crate::platform::process::output;
 
 mod install;
+mod management;
+mod owner;
+mod queries;
 mod reads;
 mod updates;
+pub use owner::{Action, Components};
 pub use updates::CheckOutput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -97,9 +100,13 @@ pub struct State {
     pub checked_updates: bool,
     pub checked: HashSet<Comp>,
     pub check_output: Vec<CheckOutput>,
+    pub long_paths: Option<Result<bool, String>>,
+    pub detection_requested: bool,
+    pub requests_blocked: bool,
     /// What's running now, e.g. "Installing Git…".
     pub busy: Option<String>,
     pub message: Option<Result<String, String>>,
+    pub installation_result: Option<Result<String, String>>,
 }
 
 impl State {
@@ -119,158 +126,28 @@ impl State {
         for comp in Comp::ALL {
             let before = self.info.get(&comp);
             let after = info.get(&comp);
-            if before.map(|i| (&i.path, i.bundled)) != after.map(|i| (&i.path, i.bundled)) {
-                self.available.remove(&comp);
-                self.checked.remove(&comp);
-                self.checked_updates = false;
+            let target_changed =
+                before.map(|i| (&i.path, i.bundled)) != after.map(|i| (&i.path, i.bundled));
+            let version_changed = before
+                .and_then(|i| i.version.as_ref())
+                .zip(after.and_then(|i| i.version.as_ref()))
+                .is_some_and(|(before, after)| before != after);
+            if target_changed || version_changed {
+                self.invalidate(comp, true);
+            } else if after.is_some_and(|i| i.error.is_some()) {
+                self.invalidate(comp, false);
             }
         }
         self.info = info;
         self.detected = true;
     }
-}
 
-#[derive(Clone)]
-pub struct Components {
-    pub state: Arc<Mutex<State>>,
-    repaint: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl Components {
-    pub fn new(repaint: impl Fn() + Send + Sync + 'static) -> Self {
-        Self {
-            state: Default::default(),
-            repaint: Arc::new(repaint),
+    fn invalidate(&mut self, comp: Comp, remove_offer: bool) {
+        if remove_offer {
+            self.available.remove(&comp);
         }
-    }
-
-    fn start(
-        &self,
-        status: &str,
-        job: impl FnOnce(&Self) -> Result<String, String> + Send + 'static,
-    ) {
-        {
-            let mut s = self.state.lock().unwrap();
-            if s.busy.is_some() {
-                return;
-            }
-            s.busy = Some(status.to_owned());
-            s.message = None;
-        }
-        (self.repaint)();
-        let me = self.clone();
-        thread::spawn(move || {
-            let r = job(&me);
-            let info = detect_all();
-            {
-                let mut s = me.state.lock().unwrap();
-                s.apply_detection(info);
-                s.busy = None;
-                if r.is_ok() {
-                    // An exact installed match no longer needs that offer.
-                    let info = s.info.clone();
-                    s.available
-                        .retain(|c, v| info.get(c).and_then(|i| i.version.as_ref()) != Some(v));
-                }
-                s.message = Some(r);
-            }
-            (me.repaint)();
-        });
-    }
-
-    /// Finds what's installed (once, unless `force`).
-    pub fn detect(&self, force: bool) {
-        if !force && self.state.lock().unwrap().detected {
-            return;
-        }
-        self.start("Looking for components…", |_| Ok(String::new()));
-    }
-
-    /// Asks winget (and rclone) which components have newer versions.
-    pub fn check_updates(&self) {
-        self.start("Checking for component updates…", |me| {
-            let info = me.state.lock().unwrap().info.clone();
-            let report = updates::check(&info, None);
-            let mut s = me.state.lock().unwrap();
-            s.apply_check(report)
-        });
-    }
-
-    pub fn install(&self, c: Comp) {
-        let verb = if self
-            .state
-            .lock()
-            .unwrap()
-            .info
-            .get(&c)
-            .is_some_and(Info::installed)
-        {
-            "Updating"
-        } else {
-            "Installing"
-        };
-        let note = if c.needs_admin() {
-            " Windows may ask for permission."
-        } else {
-            ""
-        };
-        self.start(&format!("{verb} {}…{note}", c.label()), move |me| {
-            let info = me
-                .state
-                .lock()
-                .unwrap()
-                .info
-                .get(&c)
-                .cloned()
-                .unwrap_or_default();
-            let outcome = install::install(c, &info)?;
-            Ok(outcome.message(format!("{} installer finished.", c.label())))
-        });
-    }
-
-    /// Updates reported installed components, checking first when necessary.
-    /// Runs one after another; stops at the first failure.
-    pub fn update_all(&self) {
-        self.start("Updating components…", |me| {
-            let (info, available, checked) = {
-                let s = me.state.lock().unwrap();
-                (s.info.clone(), s.available.clone(), s.checked_updates)
-            };
-            let available = if checked {
-                available
-            } else {
-                let report = updates::check(&info, None);
-                let mut state = me.state.lock().unwrap();
-                state.apply_check(report)?;
-                state.available.clone()
-            };
-            let mut done = Vec::new();
-            let mut warnings = Vec::new();
-            for c in Comp::ALL {
-                let i = info.get(&c).cloned().unwrap_or_default();
-                if !i.installed() || !available.contains_key(&c) {
-                    continue;
-                }
-                me.state.lock().unwrap().busy = Some(format!("Updating {}…", c.label()));
-                (me.repaint)();
-                let outcome = install::install(c, &i).map_err(|error| {
-                    let completed = if done.is_empty() {
-                        String::new()
-                    } else {
-                        format!("Installers already finished: {}.\n", done.join(", "))
-                    };
-                    format!("{completed}{}: {error}\n{}", c.label(), warnings.join("\n"))
-                })?;
-                warnings.extend(outcome.warnings);
-                done.push(c.label());
-            }
-            let message = if done.is_empty() {
-                "No component updates were reported by this check.".to_owned()
-            } else {
-                format!("Installers finished: {}.", done.join(", "))
-            };
-            Ok(install::InstallOutcome { warnings }.message(message))
-        });
+        self.checked.remove(&comp);
+        self.checked_updates = false;
     }
 }
 
@@ -286,16 +163,27 @@ pub fn bundled(name: &str) -> Option<PathBuf> {
     bundled_dir().map(|d| d.join(name)).filter(|p| p.is_file())
 }
 
-fn detect_all() -> HashMap<Comp, Info> {
-    Comp::ALL.iter().map(|&c| (c, detect(c))).collect()
+fn detect_all(cancel: Option<&AtomicBool>) -> HashMap<Comp, Info> {
+    let mut info = HashMap::new();
+    for comp in Comp::ALL {
+        if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+            break;
+        }
+        let value = detect(comp, cancel);
+        if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+            break;
+        }
+        info.insert(comp, value);
+    }
+    info
 }
 
-fn detect(c: Comp) -> Info {
+fn detect(c: Comp, cancel: Option<&AtomicBool>) -> Info {
     match c {
         Comp::Rclone => {
             let path = crate::cloud::find_rclone();
             let bundled = path.is_some() && path == bundled("rclone.exe");
-            reads::command_info(path, bundled, &["version"], reads::rclone_version, None)
+            reads::command_info(path, bundled, &["version"], reads::rclone_version, cancel)
         }
         Comp::WinFsp => {
             let path = crate::cloud::winfsp_dll();
@@ -309,12 +197,12 @@ fn detect(c: Comp) -> Info {
             let path = find_on_path("git.exe").or_else(|| {
                 Some(PathBuf::from(r"C:\Program Files\Git\cmd\git.exe")).filter(|p| p.is_file())
             });
-            reads::command_info(path, false, &["--version"], reads::git_version, None)
+            reads::command_info(path, false, &["--version"], reads::git_version, cancel)
         }
         Comp::Wsl => {
             // The inbox wsl.exe exists even when WSL isn't installed; --version only works on
             // the Store/MSI WSL.
-            reads::wsl_info(None)
+            reads::wsl_info(cancel)
         }
     }
 }
@@ -341,30 +229,34 @@ pub fn long_paths_enabled() -> Result<bool, String> {
         .map_err(|error| format!("Couldn't read Windows' long-path setting: {error}"))
 }
 
-impl Components {
-    /// Turns on `LongPathsEnabled` (asks for administrator rights).
-    pub fn enable_long_paths(&self) {
-        self.start(
-            "Allowing long paths… Windows will ask for permission.",
-            |_| {
-                install::elevated(
-                    "reg.exe",
-                    r"add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f",
-                )?;
-                if long_paths_enabled()? {
-                    Ok("Windows long-path support is on. Compatible programs can use it after restarting.".to_owned())
-                } else {
-                    Err("Windows didn't save the setting.".to_owned())
-                }
-            },
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::updates::{parse_rclone_check, parse_winget_upgrades};
     use super::*;
+    use crate::services::tasks::Wake;
+    use std::{
+        sync::{Mutex, atomic::AtomicBool, mpsc},
+        thread,
+        time::Duration,
+    };
+
+    pub(super) const TIMEOUT: Duration = Duration::from_secs(5);
+
+    pub(super) fn held_wake(late_failure: bool) -> (Wake, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let owner = thread::current().id();
+        let held = AtomicBool::new(false);
+        let (ready, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let released = Mutex::new(released);
+        let wake = Wake::new(move |_| {
+            if thread::current().id() != owner && !held.swap(true, Ordering::AcqRel) {
+                ready.send(()).unwrap();
+                released.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+                assert!(!late_failure, "late component worker wake failure");
+            }
+        });
+        (wake, waiting, release)
+    }
 
     #[test]
     fn winget_upgrade_rows() {
@@ -448,5 +340,40 @@ mod tests {
         assert!(!state.checked.contains(&Comp::Rclone));
         assert!(state.checked.contains(&Comp::Git));
         assert!(!state.checked_updates);
+    }
+
+    #[test]
+    fn detected_version_changes_and_failed_reads_do_not_leave_old_offers_verified() {
+        let info = Info {
+            path: Some(PathBuf::from("git.exe")),
+            version: Some("1.0".into()),
+            ..Default::default()
+        };
+        let mut state = State {
+            info: HashMap::from([(Comp::Git, info.clone())]),
+            available: HashMap::from([(Comp::Git, "2.0".into())]),
+            checked: HashSet::from([Comp::Git]),
+            checked_updates: true,
+            ..Default::default()
+        };
+        state.apply_detection(HashMap::from([(
+            Comp::Git,
+            Info {
+                version: None,
+                error: Some("version query failed".into()),
+                ..info.clone()
+            },
+        )]));
+        assert_eq!(state.available.get(&Comp::Git).unwrap(), "2.0");
+        assert!(!state.checked.contains(&Comp::Git) && !state.checked_updates);
+        state.info.insert(Comp::Git, info.clone());
+        state.apply_detection(HashMap::from([(
+            Comp::Git,
+            Info {
+                version: Some("2.0.0.0".into()),
+                ..info
+            },
+        )]));
+        assert!(!state.available.contains_key(&Comp::Git));
     }
 }

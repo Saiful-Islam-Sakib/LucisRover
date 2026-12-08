@@ -110,6 +110,7 @@ impl eframe::App for App {
         notices.extend(self.poll_drive_health());
         notices.extend(self.poll_network_connections());
         notices.extend(self.poll_network_reads());
+        notices.extend(self.poll_components());
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }
