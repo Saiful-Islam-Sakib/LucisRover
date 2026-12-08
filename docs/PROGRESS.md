@@ -1949,6 +1949,20 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Executing native calls remain boundary-cancellable only. Accepted sign-in/map/disconnect,
   FTP/sharing-settings launches, other worker families and Phase 3-5/final gates remain.
 
+- Network mutation inputs are protected before connection-worker adoption. Selected UNC
+  server/share roots remain native paths/UTF-16 instead of lossy display strings; checked
+  native buffers reject embedded NUL, and invalid drive letters fail before WNet dispatch.
+  Missing provider-error details cannot turn a failed request into an error saying success.
+  Invalid sign-in targets now have an explicit notification. Two new builder/diagnostic
+  cases plus all fourteen selected app/platform network cases, fmt, strict platform/app
+  all-target Clippy, build and whitespace pass (2780).
+  Tests exercise the actual input builders/parsers, never live WNet calls, even for
+  invalid input. No actual network/credential/mapping/disconnect/native UI operation.
+  Evidence: `refactor-network-tasks/connection-input-verification.json`.
+  Live protocol compatibility, delayed mapping identity and native-dialog lifetime remain
+  separate platform work; accepted connection/launch ownership is next. Other Phase 3-5/
+  final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -168,6 +168,7 @@ impl App {
     /// Asks Windows for a user name and password for the share (or computer) holding `path`.
     pub(crate) fn sign_in(&mut self, path: PathBuf) {
         let Some(root) = network::connection_root(&path) else {
+            self.notify("Select a valid network computer or shared folder before signing in.");
             return;
         };
         if self.network.busy.is_some() {

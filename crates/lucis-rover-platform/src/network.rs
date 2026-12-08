@@ -3,6 +3,7 @@
 //! and mapping/disconnecting network drives. Everything here blocks; call it from worker threads.
 
 use std::{
+    ffi::OsString,
     path::{Component, Path, PathBuf, Prefix},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -261,19 +262,23 @@ struct SharePage {
 /// Uses 64 KiB preferred native pages, retaining confirmed pages on failure/cancellation.
 /// A running native call is not forcibly interrupted.
 pub fn shares(server: &str, cancel: &AtomicBool) -> ReadReport<Share> {
-    let name = match wide_checked(format!(r"\\{server}")) {
+    let name = match share_server_name(server) {
         Ok(name) => name,
         Err(error) => {
             return ReadReport {
-                error: Some(NetError {
-                    code: 87,
-                    message: format!("Invalid network computer name: {error}"),
-                }),
+                error: Some(error),
                 ..Default::default()
             };
         }
     };
     shares_using(cancel, |resume| share_page(server, &name, resume))
+}
+
+fn share_server_name(server: &str) -> Result<Vec<u16>, NetError> {
+    wide_checked(format!(r"\\{server}")).map_err(|error| NetError {
+        code: 87,
+        message: format!("Invalid network computer name: {error}"),
+    })
 }
 
 fn shares_using(
@@ -420,17 +425,20 @@ impl NetError {
 
 /// The connection root for a network path: `\\server\share` for a share or anything in it,
 /// `\\server\IPC$` for a bare computer (signing in there lets its share list load).
-pub fn connection_root(path: &Path) -> Option<String> {
+pub fn connection_root(path: &Path) -> Option<PathBuf> {
+    wide_checked(path.as_os_str()).ok()?;
     if let Some(server) = lucis_rover_core::path::server_of(path) {
-        return Some(format!(r"\\{server}\IPC$"));
+        return Some(PathBuf::from(format!(r"\\{server}\IPC$")));
     }
     match path.components().next() {
         Some(Component::Prefix(p)) => match p.kind() {
-            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => Some(format!(
-                r"\\{}\{}",
-                server.to_string_lossy(),
-                share.to_string_lossy()
-            )),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                let mut remote = OsString::from(r"\\");
+                remote.push(server);
+                remote.push("\\");
+                remote.push(share);
+                Some(PathBuf::from(remote))
+            }
             _ => None,
         },
         _ => None,
@@ -439,8 +447,10 @@ pub fn connection_root(path: &Path) -> Option<String> {
 
 /// Shows Windows' own "Enter network credentials" dialog for `remote` and connects with them.
 /// `Err` with [`NetError::cancelled`] when the user closes it.
-pub fn sign_in(owner: HWND, remote: &str) -> Result<(), NetError> {
-    let ipc = remote.to_ascii_uppercase().ends_with(r"\IPC$");
+pub fn sign_in(owner: HWND, remote: &Path) -> Result<(), NetError> {
+    let ipc = matches!(remote.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share)
+            if share.to_str().is_some_and(|share| share.eq_ignore_ascii_case("IPC$"))));
     connect(
         owner,
         None,
@@ -462,6 +472,7 @@ pub fn map_drive(
     reconnect: bool,
     other_credentials: bool,
 ) -> Result<(), NetError> {
+    let local = drive_name(letter)?;
     let mut flags = CONNECT_INTERACTIVE;
     flags |= if reconnect {
         CONNECT_UPDATE_PROFILE
@@ -473,28 +484,58 @@ pub fn map_drive(
     }
     connect(
         owner,
-        Some(&format!("{letter}:")),
-        remote,
+        Some(&local),
+        Path::new(remote),
         RESOURCETYPE_DISK,
         flags,
     )
 }
 
+#[derive(Debug)]
+struct ConnectionNames {
+    local: Option<Vec<u16>>,
+    remote: Vec<u16>,
+}
+
+impl ConnectionNames {
+    fn new(local: Option<&str>, remote: &Path) -> Result<Self, NetError> {
+        let invalid = |error: std::io::Error| NetError {
+            code: 87,
+            message: format!("Invalid network connection name: {error}"),
+        };
+        Ok(Self {
+            local: local.map(wide_checked).transpose().map_err(invalid)?,
+            remote: wide_checked(remote.as_os_str()).map_err(invalid)?,
+        })
+    }
+}
+
+fn drive_name(letter: char) -> Result<String, NetError> {
+    let letter = letter.to_ascii_uppercase();
+    if !letter.is_ascii_uppercase() {
+        return Err(NetError {
+            code: 87,
+            message: "Select a drive letter from A to Z.".into(),
+        });
+    }
+    Ok(format!("{letter}:"))
+}
+
 fn connect(
     owner: HWND,
     local: Option<&str>,
-    remote: &str,
+    remote: &Path,
     ty: windows::Win32::NetworkManagement::WNet::NET_RESOURCE_TYPE,
     flags: NET_CONNECT_FLAGS,
 ) -> Result<(), NetError> {
-    let mut local = local.map(wide);
-    let mut remote = wide(remote);
+    let mut names = ConnectionNames::new(local, remote)?;
     let res = NETRESOURCEW {
         dwType: ty,
-        lpLocalName: local
+        lpLocalName: names
+            .local
             .as_mut()
             .map_or(PWSTR::null(), |l| PWSTR(l.as_mut_ptr())),
-        lpRemoteName: PWSTR(remote.as_mut_ptr()),
+        lpRemoteName: PWSTR(names.remote.as_mut_ptr()),
         ..Default::default()
     };
     let owner = (!owner.is_invalid()).then_some(owner);
@@ -506,7 +547,7 @@ fn connect(
 
 /// Disconnects a mapped drive and forgets it at sign-in. With `force`, open files are closed.
 pub fn disconnect(letter: char, force: bool) -> Result<(), NetError> {
-    let name = wide(format!("{letter}:"));
+    let name = wide(drive_name(letter)?);
     // SAFETY: The terminated local name remains valid throughout the synchronous call.
     let r = unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, force) };
     check(r)
@@ -524,21 +565,33 @@ fn check(r: WIN32_ERROR) -> Result<(), NetError> {
             let mut text = [0u16; 512];
             let mut provider = [0u16; 128];
             // SAFETY: Both writable slices and the error output remain valid for the call.
-            unsafe {
-                let _ = WNetGetLastErrorW(&mut code, &mut text, &mut provider);
-            }
-            let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-            let message = String::from_utf16_lossy(&text[..end]).trim().to_owned();
-            Err(NetError {
-                code,
-                message: if message.is_empty() {
-                    self::message(code)
-                } else {
-                    message
-                },
-            })
+            let status = unsafe { WNetGetLastErrorW(&mut code, &mut text, &mut provider) };
+            Err(extended_error(status, code, &text))
         }
         code => Err(NetError::new(code)),
+    }
+}
+
+fn extended_error(status: WIN32_ERROR, code: u32, text: &[u16]) -> NetError {
+    if status.0 != 0 {
+        return NetError {
+            code: ERROR_EXTENDED_ERROR,
+            message: format!(
+                "Windows reported an extended network error, but its details couldn't be read: {}",
+                message(status.0)
+            ),
+        };
+    }
+    let code = if code == 0 {
+        ERROR_EXTENDED_ERROR
+    } else {
+        code
+    };
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    let text = String::from_utf16_lossy(&text[..end]).trim().to_owned();
+    NetError {
+        code,
+        message: if text.is_empty() { message(code) } else { text },
     }
 }
 
@@ -583,6 +636,9 @@ pub fn free_letters() -> Vec<char> {
 /// `\\server\share`, `//server/share` or an http(s) WebDAV address.
 pub fn remote_from_input(input: &str) -> Option<String> {
     let s = input.trim().trim_matches('"');
+    if s.contains('\0') {
+        return None;
+    }
     if let Some(dav) = lucis_rover_core::path::webdav_unc(s) {
         return Some(dav.to_string_lossy().into_owned());
     }
@@ -729,9 +785,58 @@ mod tests {
         let mut invalid = [0xd800, 0];
         let error = from_ptr(PWSTR(invalid.as_mut_ptr())).unwrap_err();
         assert!(error.message.contains("valid Unicode"));
-        let report = shares("owned\0other", &AtomicBool::new(false));
-        assert!(report.items.is_empty() && !report.cancelled);
-        assert!(report.error.unwrap().message.contains("null"));
+        assert!(
+            share_server_name("owned\0other")
+                .unwrap_err()
+                .message
+                .contains("null")
+        );
+    }
+
+    #[test]
+    fn native_connection_builders_keep_selected_roots_and_reject_truncating_input() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+        // A broken guard must not reach live WNet calls; exercise their actual input builders.
+        let mut units: Vec<_> = r"\\owned".encode_utf16().chain([0xd800]).collect();
+        units.extend(r"\share".encode_utf16().chain([0xd801]));
+        let expected = units.clone();
+        units.extend(r"\child".encode_utf16().chain([0xd802]));
+        let selected = PathBuf::from(OsString::from_wide(&units));
+        let root = connection_root(&selected).unwrap();
+        assert_eq!(root.as_os_str().encode_wide().collect::<Vec<_>>(), expected);
+        let names = ConnectionNames::new(None, &root).unwrap();
+        assert_eq!(
+            names.remote,
+            expected.into_iter().chain([0]).collect::<Vec<_>>()
+        );
+        assert!(names.local.is_none());
+
+        let nul = PathBuf::from(format!("{}\0other", r"\\owned\share"));
+        assert!(connection_root(&nul).is_none());
+        assert!(
+            ConnectionNames::new(None, &nul)
+                .unwrap_err()
+                .message
+                .contains("null")
+        );
+        assert!(ConnectionNames::new(Some("Z:\0alias"), Path::new(r"\\owned\share")).is_err());
+        assert!(remote_from_input(nul.to_str().unwrap()).is_none());
+        assert!(drive_name('\0').is_err() && drive_name('\\').is_err());
+    }
+
+    #[test]
+    fn missing_extended_error_details_cannot_report_success_as_the_failure() {
+        let error = extended_error(WIN32_ERROR(1222), 0, &[]);
+        assert_eq!(error.code, ERROR_EXTENDED_ERROR);
+        assert!(error.message.contains("details couldn't be read"));
+        let error = extended_error(WIN32_ERROR(0), 0, &[]);
+        assert_eq!(error.code, ERROR_EXTENDED_ERROR);
+        assert_ne!(error.message, message(0));
+        let text: Vec<_> = "Acc\u{e8}s refus\u{e9}".encode_utf16().chain([0]).collect();
+        let error = extended_error(WIN32_ERROR(0), 5, &text);
+        assert!(error.needs_sign_in());
+        assert_eq!(error.message, "Acc\u{e8}s refus\u{e9}");
     }
 
     #[test]
@@ -748,11 +853,11 @@ mod tests {
         );
         assert_eq!(
             connection_root(Path::new(r"\\nas\media\films\x")).as_deref(),
-            Some(r"\\nas\media")
+            Some(Path::new(r"\\nas\media"))
         );
         assert_eq!(
             connection_root(Path::new(r"\\nas")).as_deref(),
-            Some(r"\\nas\IPC$")
+            Some(Path::new(r"\\nas\IPC$"))
         );
     }
 }
