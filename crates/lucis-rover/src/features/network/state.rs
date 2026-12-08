@@ -10,9 +10,6 @@ use std::{
 };
 
 pub(crate) enum NetMsg {
-    Found(Computer),
-    Computers(ReadReport<Computer>),
-    Shares(String, ReadReport<Share>),
     SignedIn(PathBuf, Result<(), NetError>),
     Mapped(char, String, Result<(), NetError>),
     Disconnected(char, Result<(), NetError>),
@@ -32,6 +29,7 @@ pub(crate) struct NetworkState {
     pub(super) last_scan: Option<Instant>,
     pub(super) discovery_error: Option<String>,
     pub(super) servers: HashMap<String, ServerState>,
+    pub(super) reads: super::reads::Reads,
     pub(super) map: Option<MapDialog>,
     pub(super) place: Option<PlaceDialog>,
     pub(crate) disconnect_open: bool,
@@ -78,9 +76,24 @@ impl NetworkState {
                 message: "Share discovery stopped before its list was complete.".into(),
             })
         });
+        let previous = self.servers.remove(&server.to_lowercase());
+        let mut shares = report.items;
+        if error.is_some()
+            && let Some(ServerState::Ready(previous, _)) = previous
+        {
+            for share in previous {
+                if !shares
+                    .iter()
+                    .any(|current| current.name.eq_ignore_ascii_case(&share.name))
+                {
+                    shares.push(share);
+                }
+            }
+            shares.sort_by_key(|share| share.name.to_lowercase());
+        }
         let state = match error {
-            Some(error) if report.items.is_empty() => ServerState::Failed(error),
-            error => ServerState::Ready(report.items, error),
+            Some(error) if shares.is_empty() => ServerState::Failed(error),
+            error => ServerState::Ready(shares, error),
         };
         self.servers.insert(server.to_lowercase(), state);
     }

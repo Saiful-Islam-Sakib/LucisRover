@@ -201,7 +201,7 @@ impl App {
         self.sides[side].tabs.active().path().map(Path::to_path_buf)
     }
 
-    pub(super) fn visible_sides(&self) -> std::ops::Range<usize> {
+    pub(crate) fn visible_sides(&self) -> std::ops::Range<usize> {
         0..if self.split { 2 } else { 1 }
     }
 

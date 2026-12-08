@@ -1081,6 +1081,7 @@ impl App {
             self.shell.block_new();
             self.drive_health.block_new();
             self.storage.block_actions();
+            self.network.close_reads();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -1100,6 +1101,7 @@ impl App {
                 || self.shell.is_running()
                 || self.storage.inventory_running()
                 || self.drive_health.native_running()
+                || self.network.reads_running()
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
@@ -1132,6 +1134,7 @@ impl App {
         self.archive.cancel_openings();
         self.storage.close_inventory();
         self.drive_health.cancel_reads();
+        self.network.close_reads();
         if let Err(error) = self.shell.shutdown() {
             self.cancel_quit();
             self.notify(format!("Closing paused: {error}"));
@@ -1145,6 +1148,7 @@ impl App {
         self.archive.keep_running();
         self.props.keep_running();
         self.external_launches.keep_running();
+        self.resume_network_reads();
         self.shell.keep_running();
         self.storage.resume_actions();
         if self.storage.resume_inventory() {
@@ -1187,13 +1191,15 @@ impl App {
         self.content.shutdown();
         let inventory = self.storage.inventory_running();
         let health = self.drive_health.native_running();
+        let network = self.network.reads_running();
         if self.index.is_busy()
             || self.content.is_busy()
             || self.shell.is_running()
             || inventory
             || health
+            || network
         {
-            self.ops.confirm_quit |= inventory || health;
+            self.ops.confirm_quit |= inventory || health || network;
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

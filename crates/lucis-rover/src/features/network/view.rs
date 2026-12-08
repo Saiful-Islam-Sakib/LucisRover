@@ -4,7 +4,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
     thread,
     time::Duration,
 };
@@ -166,38 +165,6 @@ impl App {
         true
     }
 
-    pub(crate) fn scan_network(&mut self) {
-        if self.network.scanning {
-            return;
-        }
-        self.network.scanning = true;
-        self.network.discovery_error = None;
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let found = network::discover(&AtomicBool::new(false), |c| {
-                if tx.send(Msg::Network(NetMsg::Found(c.clone()))).is_ok() {
-                    ctx.request_repaint();
-                }
-            });
-            if tx.send(Msg::Network(NetMsg::Computers(found))).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    fn load_shares(&mut self, server: String) {
-        self.network
-            .servers
-            .insert(server.to_lowercase(), ServerState::Loading);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let r = network::shares(&server, &AtomicBool::new(false));
-            if tx.send(Msg::Network(NetMsg::Shares(server, r))).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
     /// Asks Windows for a user name and password for the share (or computer) holding `path`.
     pub(crate) fn sign_in(&mut self, path: PathBuf) {
         let Some(root) = network::connection_root(&path) else {
@@ -282,15 +249,6 @@ impl App {
 
     pub(crate) fn network_msg(&mut self, msg: NetMsg) {
         match msg {
-            NetMsg::Found(c) => {
-                self.network.found_computer(c);
-            }
-            NetMsg::Computers(found) => {
-                self.network.computers_loaded(found);
-            }
-            NetMsg::Shares(server, r) => {
-                self.network.shares_loaded(server, r);
-            }
             NetMsg::SignedIn(path, r) => {
                 self.network.busy = None;
                 match r {
@@ -375,7 +333,7 @@ impl App {
             .last_scan
             .is_some_and(|at| at.elapsed() >= RESCAN_AFTER && n.scans < AUTO_SCANS)
             && n.discovery_error.is_none();
-        if !n.scanning && (n.computers.is_none() || due) {
+        if !n.scanning && !n.reads_closing() && (n.computers.is_none() || due) {
             self.scan_network();
         } else if n.scans < AUTO_SCANS && n.discovery_error.is_none() {
             ui.ctx().request_repaint_after(RESCAN_AFTER);
@@ -582,15 +540,16 @@ impl App {
 
     pub(crate) fn server_page(&mut self, ui: &mut Ui, s: usize, t: &Theme, server: &str) {
         let key = server.to_lowercase();
-        if !self.network.servers.contains_key(&key) {
+        if self.network.needs_shares(&key) && !self.network.reads_closing() {
             self.load_shares(server.to_owned());
         }
         let server_path = mpath::server_path(server);
         let mut act = None;
         let busy = self.network.busy.clone();
+        let refreshing = self.network.shares_loading(server);
         let can_back = self.pane(s).history().can_go_back();
-        match &self.network.servers[&key] {
-            ServerState::Loading => {
+        match self.network.servers.get(&key) {
+            None | Some(ServerState::Loading) => {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.2);
                     ui.add(egui::Spinner::new().size(22.0).color(t.muted));
@@ -601,7 +560,7 @@ impl App {
                     );
                 });
             }
-            ServerState::Failed(e) => {
+            Some(ServerState::Failed(e)) => {
                 let sign_in = e.needs_sign_in();
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.18);
@@ -637,7 +596,7 @@ impl App {
                     act = Some(Act::Retry(server.to_owned()));
                 }
             }
-            ServerState::Ready(shares, error) => {
+            Some(ServerState::Ready(shares, error)) => {
                 let filter = self.pane(s).filter().to_lowercase();
                 let hidden = shares.iter().filter(|s| s.hidden).count();
                 let show_hidden = self.settings.show_hidden;
@@ -651,6 +610,9 @@ impl App {
                     if let Some(error) = error {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&error.message).color(t.warn));
+                            ui.label(
+                                RichText::new("Previous rows may be out of date.").color(t.muted),
+                            );
                             if ui.button("Retry").clicked() {
                                 act = Some(Act::Retry(server.to_owned()));
                             }
@@ -685,6 +647,14 @@ impl App {
                         if let Some(b) = &busy {
                             ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                             ui.label(RichText::new(b).size(t.small()).color(t.muted));
+                        }
+                        if refreshing {
+                            ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                            ui.label(
+                                RichText::new("Refreshing shared folders...")
+                                    .size(t.small())
+                                    .color(t.muted),
+                            );
                         }
                     });
                     ui.add_space(14.0);

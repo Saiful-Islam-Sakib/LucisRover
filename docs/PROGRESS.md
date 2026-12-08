@@ -1930,6 +1930,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-network-tasks/query-outcomes-verification.json`.
   Remaining worker families and Phase 3-5/final gates are incomplete.
 
+- Network discovery/share reads now use persistent latest-only owners, including the first
+  production outcome-preserving query caller. One discovery task and two actual-live share
+  queries retain their slots through cancellation and actual exit; pending work is bounded
+  and coalesced. A 64-entry nonblocking preview stream cannot lose terminal computer data.
+  New/F5/offscreen requests reject old same-key results; both visible server pages retain
+  independent requests. Refresh keeps old rows visible, and partial/late failures preserve
+  diagnostics without replacing data with empty success.
+  Normal close blocks read submission immediately, cancels and waits; Keep running resumes
+  interrupted reads without abandoning the old slots. Closed-page loading markers cannot
+  strand a later visit, including interrupted refreshes of already-cached rows.
+  Six new memory/injected lifecycle cases and 44 selected app/Core/platform cases pass
+  (2777); final 24 selected app cases, fmt, strict app all-target Clippy, build and whitespace
+  pass after the close-submission guard (2778). Core/platform strict gates pass 2777.
+  No live network discovery/share query, credential, mapping, disconnect or native network
+  UI/quit replay was invoked; lifecycle cases hold actual workers through their final wakes.
+  Evidence: `refactor-network-tasks/read-ownership-verification.json`.
+  Executing native calls remain boundary-cancellable only. Accepted sign-in/map/disconnect,
+  FTP/sharing-settings launches, other worker families and Phase 3-5/final gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -293,6 +293,7 @@ impl App {
         let health = self.drive_health.native_running();
         let storage = self.storage.actions_running();
         let storage_persistence = self.storage.persistence_pending();
+        let network_reads = self.network.reads_running();
         let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
@@ -308,6 +309,7 @@ impl App {
             else if administrator_health { "An administrator health read is still running" }
             else if inventory && closing { "Stopping storage discovery" }
             else if health && closing { "Stopping drive-health discovery" }
+            else if network_reads && closing { "Stopping network discovery" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" });
@@ -348,6 +350,9 @@ impl App {
             }
             if health {
                 ui.label("Closing cancels native drive-health discovery and waits for the executing native query to return.");
+            }
+            if network_reads {
+                ui.label("Closing cancels computer/share discovery and waits for executing native queries to return. Keep running safely resumes interrupted reads.");
             }
             if storage {
                 ui.label("Accepted eject, disk, image and Linux mount requests must return and save their outcomes before closing. Respond to any administrator prompt. Keep running retains the original request; started storage changes are not forcibly cancelled.");
