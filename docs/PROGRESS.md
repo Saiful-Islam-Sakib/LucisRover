@@ -2069,6 +2069,35 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   separately tracked. Column/action ownership and global App message removal are complete;
   other Phase 3-5 work and final workspace/system/regression gates remain incomplete.
 
+- Sample installation now preserves existing plugin namespaces before catalog ownership
+  migration. Three owned red cases reproduced overwritten customized scripts, writes
+  through an existing junction and a file-name collision aborting the remaining install
+  (2808). New packages use atomic create-only directories and creator-relative files;
+  final identities are checked before reporting them installed. Cleanup removes only
+  actual owned unfinished objects, never foreign replacements/nonempty directories.
+  Existing folders/files/junctions are reported as preserved, with no writes or automatic
+  enabling. Known completed packages and cleanup errors survive later write failure.
+  Newly installed packages alone are enabled, including confirmed prefixes on failure.
+  This intentionally replaces the old destructive overwrite/re-enable behavior;
+  the button tooltip and `PLUGINS.md` explain the safer policy.
+  Six new cases and all twenty focused app cases pass; fmt, strict app all-target Clippy,
+  app build and whitespace pass (2811). The first implementation treated native reparse
+  error 4395 as an ordinary failure; native no-follow inspection after failed create now
+  identifies a preserved existing entry (2809). A parent-rename injection failed with
+  access denied before its intended race (2810); the corrected real created-file
+  replacement verifies guarded cleanup and explicit nonempty-directory diagnostics.
+  The isolated native Settings button is exercised with a preceding pointer move and
+  persisted-data assertions (2812/2814). Both processes explicitly exit zero; all four
+  missing samples/seven files match bundled SHA-256 values, while the existing custom
+  manifest/script hashes remain unchanged and its id stays disabled. The owned PNG
+  hash also survives. No actual plugin script/association/UAC/mount was invoked;
+  native startup can still request read-only WSL discovery.
+  Evidence: `refactor-plugin-tasks/sample-safety-verification.json`.
+  This is a functional safety fix, not a pure move or transactional installer. New
+  output uses the safe creator's ordinary-parent contract; unreadable/unsupported
+  creation is explicit. Synchronous discovery/installation, registry diagnostics and
+  other Phase 3-5/final workspace/system gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

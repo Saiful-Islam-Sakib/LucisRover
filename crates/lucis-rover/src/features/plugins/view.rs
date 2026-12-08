@@ -172,18 +172,25 @@ impl App {
                     (n, b) => format!("Found {n} plugins; {b} can't be loaded."),
                 });
             }
-            PageAction::InstallSamples => match install_samples() {
-                Ok(ids) => {
-                    for id in ids {
-                        if !self.settings.plugins_enabled.contains(&id) {
-                            self.settings.plugins_enabled.push(id);
-                        }
+            PageAction::InstallSamples => {
+                let (report, notice) = match install_samples() {
+                    Ok(report) => {
+                        let notice = report.summary();
+                        (report, notice)
                     }
-                    self.plugins_scan();
-                    self.notify("Installed and turned on the sample plugins.");
+                    Err(failure) => {
+                        let notice = failure.to_string();
+                        (failure.report, notice)
+                    }
+                };
+                for id in report.installed {
+                    if !self.settings.plugins_enabled.contains(&id) {
+                        self.settings.plugins_enabled.push(id);
+                    }
                 }
-                Err(e) => self.notify(format!("Couldn't install the samples: {e}")),
-            },
+                self.plugins_scan();
+                self.notify(notice);
+            }
         }
     }
 

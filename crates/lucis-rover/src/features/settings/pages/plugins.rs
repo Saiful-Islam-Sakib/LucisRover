@@ -73,7 +73,7 @@ pub(in crate::features::settings) fn plugins_page(
                 "Install sample plugins",
                 false,
             )
-            .on_hover_text("Copy five example plugins into the plugins folder and turn them on")
+            .on_hover_text("Add missing examples without replacing existing plugin entries. Only newly installed samples are enabled.")
             .clicked()
             {
                 action = Some(PageAction::InstallSamples);

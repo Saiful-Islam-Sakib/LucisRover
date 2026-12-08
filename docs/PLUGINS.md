@@ -90,7 +90,12 @@ Each call gets a fresh instance, so modules may leak memory freely. Column value
 
 ## Samples
 
-`plugins/samples/` holds five examples. **Settings → Plugins → Install sample plugins** copies them (they are built into the app) and turns them on.
+`plugins/samples/` holds five examples. **Settings → Plugins → Install sample plugins** adds missing
+examples (they are built into the app) and enables only those newly installed. Existing plugin
+folders, files and junctions are left unchanged and keep their current enabled/disabled setting;
+installation reports which entries were preserved. To replace an existing example, first back up
+or move its folder yourself. A failed installation retains completed packages and reports the
+failure; cleanup removes only the unfinished files created by that attempt.
 
 | Sample | Kind |
 |---|---|

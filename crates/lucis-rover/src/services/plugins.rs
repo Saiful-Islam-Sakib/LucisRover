@@ -9,7 +9,9 @@ use std::{
 };
 
 mod columns;
+mod samples;
 pub(crate) use columns::ColumnCache;
+pub(crate) use samples::{InstallFailure, InstallReport, install_samples_in};
 
 /// Enabled, working plugins; read from preview threads too.
 fn active_lock() -> &'static RwLock<Arc<Vec<mp::Plugin>>> {
@@ -276,24 +278,52 @@ pub(crate) fn execute(runs: &[mp::Run], window: bool) -> Result<String, String> 
     Ok(all)
 }
 
-/// Writes the bundled samples into the plugins folder; returns their ids.
-pub(crate) fn install_samples() -> std::io::Result<Vec<String>> {
-    let root = plugins_dir().ok_or_else(|| std::io::Error::other("no settings folder"))?;
-    let mut ids = Vec::new();
-    for (id, file, bytes) in SAMPLES {
-        let dir = root.join(id);
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(file), bytes)?;
-        if !ids.iter().any(|i| i == id) {
-            ids.push((*id).to_owned());
-        }
-    }
-    Ok(ids)
+/// Adds missing bundled samples without changing or enabling existing plugin entries.
+pub(crate) fn install_samples() -> Result<InstallReport, InstallFailure> {
+    let root = plugins_dir().ok_or_else(|| InstallFailure {
+        report: InstallReport::default(),
+        message: "No settings folder is available.".into(),
+    })?;
+    install_samples_in(&root)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-sample-install-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!(
+                    "Owned plugin installation fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            }
+        }
+    }
 
     #[test]
     fn samples_are_valid() {
@@ -307,5 +337,139 @@ mod tests {
             let manifest = mp::Manifest::parse(std::str::from_utf8(toml.2).unwrap()).unwrap();
             assert_eq!(manifest.id, dir);
         }
+    }
+
+    #[test]
+    fn sample_installation_preserves_custom_plugin_folders_without_enabling_them() {
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        let custom = root.join("copy-sha256");
+        std::fs::create_dir_all(&custom).unwrap();
+        std::fs::write(custom.join("hash.ps1"), b"owned customized script").unwrap();
+        let report = install_samples_in(&root).unwrap();
+        assert_eq!(
+            std::fs::read(custom.join("hash.ps1")).unwrap(),
+            b"owned customized script"
+        );
+        assert!(!custom.join("plugin.toml").exists());
+        assert!(!report.installed.iter().any(|id| id == "copy-sha256"));
+        assert_eq!(report.preserved, ["copy-sha256"]);
+        assert_eq!(report.installed.len(), 4);
+    }
+
+    #[test]
+    fn sample_installation_preserves_junction_targets_without_writing_through_them() {
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        let target = temp.0.join("other-data");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("hash.ps1"), b"owned junction-target script").unwrap();
+        let junction = root.join("copy-sha256");
+        let identity =
+            lucis_rover_platform::fs::links::create_junction(&target, &junction).unwrap();
+        let report = install_samples_in(&root).unwrap();
+        assert_eq!(
+            std::fs::read(target.join("hash.ps1")).unwrap(),
+            b"owned junction-target script"
+        );
+        assert!(!target.join("plugin.toml").exists());
+        assert!(!report.installed.iter().any(|id| id == "copy-sha256"));
+        assert_eq!(report.preserved, ["copy-sha256"]);
+        lucis_rover_platform::fs::links::remove_link(&junction, identity).unwrap();
+    }
+
+    #[test]
+    fn sample_installation_preserves_non_directory_collisions_and_installs_other_samples() {
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("hex-view"), b"owned existing file").unwrap();
+        let report = install_samples_in(&root).unwrap();
+        assert_eq!(
+            std::fs::read(root.join("hex-view")).unwrap(),
+            b"owned existing file"
+        );
+        assert!(!report.installed.iter().any(|id| id == "hex-view"));
+        assert_eq!(report.preserved, ["hex-view"]);
+        assert_eq!(report.installed.len(), 4);
+    }
+
+    #[test]
+    fn sample_installation_retains_completed_packages_and_cleans_an_owned_partial_write() {
+        use std::io::Write;
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        let failure = samples::install_using(&root, |path, file, bytes| {
+            if path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("hex-view")) {
+                file.write_all(&bytes[..1])?;
+                return Err(std::io::Error::other("injected sample write failure"));
+            }
+            file.write_all(bytes)
+        })
+        .unwrap_err();
+        assert_eq!(failure.report.installed, ["image-size"]);
+        assert!(
+            failure
+                .to_string()
+                .contains("injected sample write failure")
+        );
+        assert!(!root.join("hex-view").exists());
+        assert!(!root.join("open-in-vscode").exists());
+        for (_, name, bytes) in SAMPLES.iter().filter(|sample| sample.0 == "image-size") {
+            assert_eq!(
+                std::fs::read(root.join("image-size").join(name)).unwrap(),
+                *bytes
+            );
+        }
+    }
+
+    #[test]
+    fn sample_installation_preserves_foreign_file_replacements_during_owned_cleanup() {
+        use std::io::Write;
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        let package = root.join("image-size");
+        let moved = temp.0.join("moved-output");
+        let failure = samples::install_using(&root, |path, file, bytes| {
+            file.write_all(bytes)?;
+            if path.file_name() == Some(std::ffi::OsStr::new("plugin.toml")) {
+                std::fs::rename(path, &moved)?;
+                std::fs::write(path, b"owned replacement manifest")?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(failure.report.installed.is_empty());
+        assert!(
+            failure.to_string().contains("moved or replaced"),
+            "{failure}"
+        );
+        assert_eq!(
+            std::fs::read(package.join("plugin.toml")).unwrap(),
+            b"owned replacement manifest"
+        );
+        assert!(!package.join("image_size.wasm").exists());
+        assert!(
+            failure
+                .to_string()
+                .contains("Couldn't clean up owned sample output")
+        );
+        assert!(!moved.exists());
+    }
+
+    #[test]
+    fn sample_installation_cleans_creator_owned_partial_files_during_unwinding() {
+        use std::io::Write;
+        let temp = Temp::new();
+        let root = temp.0.join("plugins");
+        let result = std::panic::catch_unwind(|| {
+            samples::install_using(&root, |_, file, bytes| {
+                file.write_all(&bytes[..1]).unwrap();
+                panic!("injected sample writer panic");
+            })
+        });
+        assert!(result.is_err());
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none());
     }
 }
