@@ -21,8 +21,11 @@ use windows::Win32::{
             SetInformationJobObject, TerminateJobObject,
         },
         Pipes::PeekNamedPipe,
+        Threading::CREATE_SUSPENDED,
     },
 };
+
+mod startup;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
@@ -140,6 +143,16 @@ pub fn capture_bytes(
     cancel: Option<&AtomicBool>,
     max_output: usize,
 ) -> Result<Output, RunError> {
+    capture_bytes_using(cmd, timeout, cancel, max_output, |_, _| Ok(()))
+}
+
+fn capture_bytes_using(
+    cmd: &mut Command,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    max_output: usize,
+    before_assign: impl FnOnce(&Child, &Job) -> io::Result<()>,
+) -> Result<Output, RunError> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(RunError::Cancelled);
     }
@@ -149,7 +162,7 @@ pub fn capture_bytes(
     let started = Instant::now();
     let job = Job::new().map_err(|e| failure("create a background-process job", e))?;
     let mut child = cmd
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED.0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -158,7 +171,7 @@ pub fn capture_bytes(
             program: cmd.get_program().to_owned(),
             source,
         })?;
-    if let Err(error) = job.assign(&child) {
+    if let Err(error) = before_assign(&child, &job).and_then(|_| job.assign(&child)) {
         let cleanup = child.kill().and_then(|_| child.wait().map(|_| ()));
         let source = match cleanup {
             Ok(()) => error,
@@ -168,12 +181,24 @@ pub fn capture_bytes(
         };
         return Err(failure("manage the background process", source));
     }
-    let result = collect(
-        &mut child,
-        timeout.saturating_sub(started.elapsed()),
-        cancel,
-        max_output,
-    );
+    let result = (|| {
+        let primary = startup::primary_thread(&mut child)
+            .map_err(|error| failure("identify the suspended background thread", error))?;
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(RunError::Cancelled);
+        }
+        if started.elapsed() >= timeout {
+            return Err(RunError::TimedOut);
+        }
+        startup::resume(&primary)
+            .map_err(|error| failure("resume the contained background process", error))?;
+        collect(
+            &mut child,
+            timeout.saturating_sub(started.elapsed()),
+            cancel,
+            max_output,
+        )
+    })();
     if let Err(cleanup) = job.stop(&mut child) {
         let source = match &result {
             Ok(_) => cleanup,
@@ -295,6 +320,9 @@ pub fn output(cmd: &mut Command, secs: u64) -> Result<String, String> {
         last.to_owned()
     })
 }
+
+#[cfg(test)]
+mod containment_tests;
 
 #[cfg(test)]
 mod tests {

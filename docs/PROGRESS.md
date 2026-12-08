@@ -1756,6 +1756,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Helper transport, storage actions, other workers and remaining Phase 3-5/final gates
   remain incomplete.
 
+- Captured command startup is now contained before command entry. The owned exact-job
+  probe reproduced execution before assignment against the old runner (2738); commands
+  now start suspended, enter their private job, and resume only the verified sole thread
+  of the still-live original process. Cancellation/deadline checks also precede resume.
+  Unexpected thread/setup states fail explicitly and stop the owned process; std Command
+  retains native argument, environment and current-directory handling. This uses stable,
+  documented ToolHelp/thread APIs, not nightly startup attributes or reconstructed quoting.
+  All **32 selected cases pass** (seven platform, 25 app Git/WSL), with formatting,
+  strict selected all-target Clippy, app build and whitespace (2739). The first probe
+  attempt (2737) had a binding import error and is not behavioral red evidence.
+  Evidence: `refactor-storage-tasks/process-containment-verification.json`.
+  Only exact owned children/private jobs were used; no helper/UAC, WSL, disk action,
+  unrelated process termination or native UI replay. Helper IPC/lifetime, storage actions,
+  other workers and remaining Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
