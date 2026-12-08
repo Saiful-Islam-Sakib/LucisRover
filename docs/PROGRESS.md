@@ -1891,6 +1891,17 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The health/storage worker family is complete; native diagnostics/device identity, corrupt
   store recovery, other worker families and remaining Phase 3-5/final gates are incomplete.
 
+- The native network adapter now lives in platform behind the unchanged app facade.
+  Windows API allocation/string contracts have safety explanations under the platform
+  undocumented-unsafe deny lint. Only existing Windows features moved across the crate
+  boundary; versions and discovery/connection/credential policies are unchanged.
+  Both relocated/dependent network cases, fmt, strict platform/app all-target Clippy,
+  app build and whitespace pass (2768). No actual discovery, credentials, mappings,
+  disconnect, native UI or host configuration was invoked for this pure extraction.
+  Evidence: `refactor-network-tasks/platform-verification.json`.
+  COM balancing, explicit native read diagnostics/cancellation and request ownership
+  remain the next coupled item; no network family/final-system completion is claimed.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

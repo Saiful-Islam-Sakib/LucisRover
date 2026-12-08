@@ -7,6 +7,8 @@ pub mod com;
 pub mod error;
 pub mod fs;
 #[cfg(windows)]
+pub mod network;
+#[cfg(windows)]
 pub mod pipe;
 #[cfg(windows)]
 pub mod process;
