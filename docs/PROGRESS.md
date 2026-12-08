@@ -55,7 +55,8 @@ actual-live task through reconfiguration/shutdown, including scoped rebuilds and
 explicit task/lock/watch/cache diagnostics. Nested folder readers are now supervised,
 bounded and joined through cancellation/failure. Content coverage now checks actual
 indexed folders, and failed content-store mutations/commits cannot become Ready.
-Content writer ownership is next.
+Content maintenance now retains one actual-live writer through replacement, rebuild
+and shutdown; its immutable settings and headless status use the shared task runtime.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1430,6 +1431,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-content-workers/cache-verification.json`. App service ownership
   is the next separate commit; cache-corruption recovery and other Phase 3-5/final
   gates remain incomplete.
+
+- Content-index ownership is complete. One named actual-live task remains owned through
+  disable/name-service/exclusion replacement, rebuild and ordinary close/restart.
+  New settings coalesce and parse only when starting their immutable request; an old
+  cancelled reader cannot claim complete coverage. Failed/unexpected work stays failed
+  without per-frame restarts, while Rebuild explicitly retries stopped failures.
+  Headless shared status replaces egui context/raw detached threads and mutex unwraps.
+  Store cleanup drains even after a maintenance/wake panic; early/late errors are retained
+  together, including an open failure followed by a terminal wake failure. Fallible
+  consumers report errors; advanced search retains direct-walk fallback with a diagnostic.
+  Close waits for both index owners without inventing a transfer modal.
+  Five added service regressions exercise held actual exit, rapid intent changes,
+  failure/rebuild retry, real indexing/search/exclusions, writer-lock release, poisoned
+  state and real store/wake failures. All **52 selected app cases**, formatting, strict
+  app all-target Clippy, build and whitespace pass (2641); the ten library cases passed
+  the preceding selected-package gate (2638).
+  Native `after.png` matches `fixed.png` with **zero raw changed pixels**, no masks (2639).
+  The final built replay explicitly exits zero, preserves selected `right.rs`/132 B,
+  matching greeting, both caches and fixture hashes (2642). Its only 75 changed pixels
+  are the elapsed digit (8 versus 6 ms), inclusive bbox `[1607,1096,1614,1107]`, max
+  RGB delta 139 (2643); every other pixel matches, no masks/recapture.
+  Evidence: `refactor-content-workers/ownership-verification.json`. All temporary
+  validation roots are cleaned. Legacy extraction/metadata suppression and other
+  workers/Phase 3-5 seams remain; no real-drive/admin/hardware action was exercised,
+  and the final full workspace/system/regression gate has not yet run.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

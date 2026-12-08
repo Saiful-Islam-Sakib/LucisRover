@@ -10,17 +10,18 @@ use std::time::Duration;
 
 impl App {
     fn poll_indexers(&mut self) {
-        let notices = self.index.configure(
+        let wake = wake(&self.ctx);
+        let mut notices = self.index.configure(
             self.settings.index_enabled && !self.ops.quitting,
             self.settings.index_admin,
-            &wake(&self.ctx),
+            &wake,
         );
-        self.content.configure(
+        notices.extend(self.content.configure(
             self.settings.content_index && !self.ops.quitting,
             self.index.shared(),
             &self.settings.content_exclude,
-            &self.ctx,
-        );
+            &wake,
+        ));
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }

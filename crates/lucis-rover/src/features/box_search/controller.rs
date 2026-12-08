@@ -155,8 +155,8 @@ impl App {
                     everything: self.settings.everything_ipc,
                     index: self.content.shared().cloned(),
                 };
-                b.start("content-search", &wake, move |cancel, report| {
-                    job.run(cancel, report);
+                b.start_fallible("content-search", &wake, move |cancel, report| {
+                    job.run(cancel, report)
                 });
                 continue;
             }

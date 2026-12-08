@@ -62,12 +62,15 @@ pub(in crate::features::settings) fn search(
             Phase::Waiting => "Waiting for the file name index…".to_owned(),
             Phase::Indexing => {
                 let (d, q) = (c.done.load(Relaxed), c.queued.load(Relaxed));
-                format!(
-                    "Reading {} of {} files · {docs} documents indexed\n{}",
-                    crate::boxsearch::thousands(d),
-                    crate::boxsearch::thousands(q),
-                    c.current()
-                )
+                match c.current() {
+                    Ok(current) => format!(
+                        "Reading {} of {} files · {docs} documents indexed\n{}",
+                        crate::boxsearch::thousands(d),
+                        crate::boxsearch::thousands(q),
+                        current
+                    ),
+                    Err(error) => format!("The content index failed: {error}"),
+                }
             }
             Phase::Ready => format!("{docs} documents indexed; changes are picked up live"),
             Phase::Failed(e) => format!("The content index failed: {e}"),

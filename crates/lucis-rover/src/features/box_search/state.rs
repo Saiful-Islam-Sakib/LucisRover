@@ -387,9 +387,13 @@ impl ContentJob {
                 .is_none_or(|q| q.matches(&mut EntryItem::new(e)))
     }
 
-    pub(super) fn run(&self, cancel: &AtomicBool, mut report: impl FnMut(Found)) {
+    pub(super) fn run(
+        &self,
+        cancel: &AtomicBool,
+        mut report: impl FnMut(Found),
+    ) -> Result<(), String> {
         if cancel.load(Ordering::Relaxed) {
-            return;
+            return Ok(());
         }
         let start = Instant::now();
         let mut seen = std::collections::HashSet::new();
@@ -408,23 +412,23 @@ impl ContentJob {
             && self.folder.is_absolute();
         // Our index first: it's the quick one, and it reads Office and PDF files.
         let mut covered = false;
-        if let Some(ix) = self.index.as_ref().filter(|ix| ix.covers(&self.folder)) {
-            covered = ix.ready();
-            if let Some(searcher) = ix.searcher() {
+        if let Some(ix) = &self.index
+            && ix.covers(&self.folder)?
+        {
+            if let Some(searcher) = ix.searcher()? {
                 let terms = crate::content_svc::index_terms(&self.terms);
                 let scope = crate::index_svc::index_path(&self.folder);
-                if let Ok(paths) = searcher.search(&terms, Some(&scope), MAX_RESULTS, cancel) {
-                    for p in paths {
-                        if cancel.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if let Ok(e) = Entry::from_path(Path::new(&p))
-                            && self.keep(&e)
-                        {
-                            add(e, &mut found, &mut total);
-                        }
+                for p in searcher.search(&terms, Some(&scope), MAX_RESULTS, cancel)? {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    if let Ok(e) = Entry::from_path(Path::new(&p))
+                        && self.keep(&e)
+                    {
+                        add(e, &mut found, &mut total);
                     }
                 }
+                covered = ix.ready();
             }
             if covered || everything {
                 report(Found {
@@ -448,7 +452,7 @@ impl ContentJob {
             if let Ok(r) = crate::everything::query(&q, 0, MAX_RESULTS as u32) {
                 for h in r.hits {
                     if cancel.load(Ordering::Relaxed) {
-                        return;
+                        return Ok(());
                     }
                     let e = h.entry();
                     if self.keep(&e) {
@@ -458,31 +462,32 @@ impl ContentJob {
                 covered = true;
             }
             if cancel.load(Ordering::Relaxed) {
-                return;
+                return Ok(());
             }
         }
         if covered {
-            return report(Found {
+            report(Found {
                 entries: found,
                 total,
                 elapsed: start.elapsed(),
                 indexed: true,
                 partial: false,
             });
+            return Ok(());
         }
         // Neither index covers the folder: read the files.
         let mut last = Instant::now();
         let mut queue = std::collections::VecDeque::from([self.folder.clone()]);
         while let Some(dir) = queue.pop_front() {
             if cancel.load(Ordering::Relaxed) {
-                return;
+                return Ok(());
             }
             let Ok(rd) = fs::read_dir(&dir) else {
                 continue;
             };
             for de in rd.flatten() {
                 if cancel.load(Ordering::Relaxed) {
-                    return;
+                    return Ok(());
                 }
                 let Ok(e) = Entry::from_dir_entry(&de) else {
                     continue;
@@ -531,6 +536,7 @@ impl ContentJob {
             indexed: false,
             partial: false,
         });
+        Ok(())
     }
 }
 

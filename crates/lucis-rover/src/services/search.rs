@@ -253,8 +253,14 @@ pub(crate) fn run_best(
     engines: Engines,
     cancel: &AtomicBool,
 ) -> SearchReport {
-    if let Some(report) = from_content_indexes(&request, &engines, cancel) {
-        return report;
+    match from_content_indexes(&request, &engines, cancel) {
+        Ok(Some(report)) => return report,
+        Err(error) => {
+            let mut report = run(request, cancel);
+            report.note = Some(format!("{error}; searched the folder directly."));
+            return report;
+        }
+        Ok(None) => {}
     }
     let use_index = engines.windows_search;
     if !use_index || !request.index_ok {
@@ -287,13 +293,13 @@ fn from_content_indexes(
     request: &SearchRequest,
     engines: &Engines,
     cancel: &AtomicBool,
-) -> Option<SearchReport> {
+) -> Result<Option<SearchReport>, String> {
     if request.content_pattern.is_empty() || request.content_regex.is_some() {
-        return None;
+        return Ok(None);
     }
     let terms = crate::content_svc::field_terms(&request.content_pattern);
     if terms.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut report = SearchReport {
         results: Vec::new(),
@@ -329,23 +335,19 @@ fn from_content_indexes(
         });
     };
     let mut used = Vec::new();
-    if let Some(ix) = engines
-        .content
-        .as_ref()
-        .filter(|ix| ix.covers(&request.root))
+    if let Some(ix) = &engines.content
+        && ix.covers(&request.root)?
         && ix.ready()
-        && let Some(searcher) = ix.searcher()
+        && let Some(searcher) = ix.searcher()?
     {
         let scope = crate::index_svc::index_path(&request.root);
         let index_terms = crate::content_svc::index_terms(&terms);
-        if let Ok(paths) = searcher.search(&index_terms, Some(&scope), 20_000, cancel) {
-            for p in paths {
-                if let Ok(e) = Entry::from_path(Path::new(&p)) {
-                    keep(e, &mut report);
-                }
+        for p in searcher.search(&index_terms, Some(&scope), 20_000, cancel)? {
+            if let Ok(e) = Entry::from_path(Path::new(&p)) {
+                keep(e, &mut report);
             }
-            used.push("the content index");
         }
+        used.push("the content index");
     }
     if engines.everything && crate::everything::info().is_some_and(|i| i.db_loaded) {
         let mut q = crate::everything::scope(&request.root);
@@ -365,7 +367,7 @@ fn from_content_indexes(
         }
     }
     if used.is_empty() {
-        return None;
+        return Ok(None);
     }
     if cancel.load(Ordering::Relaxed) {
         report.cancelled = true;
@@ -378,7 +380,7 @@ fn from_content_indexes(
         r.snippet = crate::content_svc::read_text(&r.path)
             .and_then(|text| extract::snippet(&text, &terms, SNIPPET_WIDTH));
     }
-    Some(report)
+    Ok(Some(report))
 }
 
 /// The line around byte `at` of `text`, trimmed to a snippet's width.

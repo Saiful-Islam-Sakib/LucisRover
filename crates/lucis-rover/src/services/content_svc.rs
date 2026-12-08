@@ -1,30 +1,26 @@
-//! Keeps the full-text content index of every fixed drive. It follows the instant name index:
-//! whenever that index changes (it watches the drives live), the files whose size or date
-//! changed are read again, new files are added and deleted ones dropped. Reading happens on a
-//! low-priority background thread; the index lives in `%LOCALAPPDATA%\LucisRover\content`.
+//! Owned full-text maintenance following the name index, with portable-aware cache placement.
 //!
 //! Also holds the `content:` query helpers shared by the search box and the Search drawer.
 
 use std::{
     collections::HashSet,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use eframe::egui;
-use lucis_rover_content::{
-    extract,
-    store::{Searcher, Stamp, Store},
-};
-use lucis_rover_index::store::{F_DELETED, F_DIR, F_REPARSE, F_SYSTEM, UNKNOWN_SIZE};
+use lucis_rover_content::{extract, store::Searcher};
+use lucis_rover_index::store::F_DIR;
 
 pub(crate) use super::snippets::SNIPPET_WIDTH;
+use super::tasks::{self, CancelToken, Task, Wake};
 use crate::index_svc;
+
+mod worker;
 
 /// Folder names never indexed (anywhere below a drive).
 pub(crate) const DEFAULT_EXCLUDES: &[&str] = &[
@@ -61,74 +57,117 @@ pub(crate) enum Phase {
     Failed(String),
 }
 
+struct Status {
+    searcher: Option<Searcher>,
+    phase: Phase,
+    current: String,
+}
+
 pub(crate) struct Shared {
-    searcher: Mutex<Option<Searcher>>,
-    phase: Mutex<Phase>,
+    status: Mutex<Status>,
     /// Files with text in the index.
     pub docs: AtomicU64,
     /// Files read so far in this pass, and the pass's total.
     pub done: AtomicUsize,
     pub queued: AtomicUsize,
-    current: Mutex<String>,
-    stop: AtomicBool,
-    rebuild: AtomicBool,
+    cancel: CancelToken,
     /// Bumped after each commit (search results may have changed).
     pub changes: AtomicU64,
-    excludes: Mutex<Excludes>,
+    excludes: Excludes,
     names: Arc<index_svc::Shared>,
-    repaint: egui::Context,
+    wake: Wake,
 }
 
 impl Shared {
-    pub fn searcher(&self) -> Option<Searcher> {
-        self.searcher.lock().unwrap().clone()
+    fn new(wanted: &Wanted, wake: &Wake) -> Self {
+        Self {
+            status: Mutex::new(Status {
+                searcher: None,
+                phase: Phase::Starting,
+                current: String::new(),
+            }),
+            docs: AtomicU64::new(0),
+            done: AtomicUsize::new(0),
+            queued: AtomicUsize::new(0),
+            cancel: CancelToken::default(),
+            changes: AtomicU64::new(0),
+            excludes: Excludes::new(&wanted.excludes),
+            names: wanted.names.clone(),
+            wake: wake.clone(),
+        }
+    }
+
+    fn status(&self) -> Result<std::sync::MutexGuard<'_, Status>, String> {
+        self.status.lock().map_err(|_| {
+            self.cancel.cancel();
+            "The content-index state lock is poisoned.".into()
+        })
+    }
+
+    pub fn searcher(&self) -> Result<Option<Searcher>, String> {
+        Ok(self.status()?.searcher.clone())
     }
 
     pub fn phase(&self) -> Phase {
-        self.phase.lock().unwrap().clone()
+        self.status()
+            .map(|status| status.phase.clone())
+            .unwrap_or_else(Phase::Failed)
     }
 
-    pub fn current(&self) -> String {
-        self.current.lock().unwrap().clone()
+    pub fn current(&self) -> Result<String, String> {
+        Ok(self.status()?.current.clone())
     }
 
     /// Whether search results can come from the index alone.
     pub fn ready(&self) -> bool {
-        self.phase() == Phase::Ready
+        !self.stopped() && self.phase() == Phase::Ready
     }
 
     /// Whether `folder` is below an indexed drive and not excluded.
-    pub fn covers(&self, folder: &Path) -> bool {
+    pub fn covers(&self, folder: &Path) -> Result<bool, String> {
+        if let Phase::Failed(error) = &self.status()?.phase {
+            return Err(error.clone());
+        }
         let p = index_svc::index_path(folder);
-        let ex = self.excludes.lock().unwrap();
-        let included = !p.starts_with(r"\\")
+        let ex = &self.excludes;
+        let included = !self.stopped()
+            && !p.starts_with(r"\\")
             && !p
                 .split('\\')
                 .skip(1)
                 .any(|seg| ex.names.contains(&seg.to_lowercase()))
             && !ex.excluded_path(&p.to_lowercase());
-        drop(ex);
         if !included {
-            return false;
+            return Ok(false);
         }
-        match self.names.read() {
-            Ok(index) => index
+        self.names.read().map(|index| {
+            index
                 .lookup(&p)
-                .is_some_and(|id| index.rec(id).flags & F_DIR != 0),
-            Err(error) => {
-                self.set_phase(Phase::Failed(error));
-                false
-            }
-        }
+                .is_some_and(|id| index.rec(id).flags & F_DIR != 0)
+        })
     }
 
-    fn set_phase(&self, p: Phase) {
-        *self.phase.lock().unwrap() = p;
-        self.repaint.request_repaint();
+    fn set_phase(&self, phase: Phase) -> Result<(), String> {
+        self.status()?.phase = phase;
+        self.wake.request();
+        Ok(())
+    }
+
+    fn fail(&self, error: String) -> Result<(), String> {
+        self.cancel.cancel();
+        self.status()?.phase = Phase::Failed(error);
+        Ok(())
     }
 
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
+    }
+
+    fn nap(&self, duration: Duration) {
+        let end = Instant::now() + duration;
+        while !self.stopped() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 
@@ -168,9 +207,23 @@ impl Excludes {
     }
 }
 
+struct Wanted {
+    names: Arc<index_svc::Shared>,
+    excludes: Vec<String>,
+}
+
+struct Running {
+    task: Task<Result<(), String>>,
+    shared: Arc<Shared>,
+}
+
 #[derive(Default)]
 pub(crate) struct ContentService {
     shared: Option<Arc<Shared>>,
+    running: Option<Running>,
+    wanted: Option<Wanted>,
+    attempted: bool,
+    rebuild: bool,
 }
 
 impl ContentService {
@@ -180,48 +233,102 @@ impl ContentService {
         enabled: bool,
         names: Option<&Arc<index_svc::Shared>>,
         excludes: &[String],
-        ctx: &egui::Context,
-    ) {
+        wake: &Wake,
+    ) -> Vec<String> {
+        self.configure_using(enabled, names, excludes, wake, worker::run)
+    }
+
+    fn configure_using(
+        &mut self,
+        enabled: bool,
+        names: Option<&Arc<index_svc::Shared>>,
+        excludes: &[String],
+        wake: &Wake,
+        run: impl FnOnce(Arc<Shared>, bool) -> Result<(), String> + Send + 'static,
+    ) -> Vec<String> {
         let want = enabled.then_some(names).flatten();
-        match (&self.shared, want) {
-            (Some(s), Some(n)) if Arc::ptr_eq(&s.names, n) => {
-                let ex = Excludes::new(excludes);
-                let mut cur = s.excludes.lock().unwrap();
-                if *cur != ex {
-                    *cur = ex;
-                    // Re-diff against the new exclusions.
-                    s.changes.fetch_add(1, Ordering::Relaxed);
+        let same = match (&self.wanted, want) {
+            (None, None) => true,
+            (Some(wanted), Some(names)) => {
+                Arc::ptr_eq(&wanted.names, names) && wanted.excludes == excludes
+            }
+            _ => false,
+        };
+        if !same {
+            self.retire();
+            self.wanted = want.map(|names| Wanted {
+                names: names.clone(),
+                excludes: excludes.to_vec(),
+            });
+            self.attempted = false;
+        }
+        let mut notices = Vec::new();
+        if let Some(outcome) = self
+            .running
+            .as_mut()
+            .and_then(|running| running.task.try_take())
+            && let Some(running) = self.running.take()
+        {
+            let failure = match outcome {
+                Err(error) => Some(error.to_string()),
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) => match running.shared.phase() {
+                    Phase::Failed(error) => Some(error),
+                    _ if self.shared.is_some() => {
+                        Some("The content-index worker stopped unexpectedly.".into())
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(mut error) = failure {
+                if let Phase::Failed(specific) = running.shared.phase()
+                    && specific != error
+                {
+                    error = format!("{specific}\n{error}");
                 }
-            }
-            (None, None) => {}
-            (Some(s), _) => {
-                s.stop.store(true, Ordering::Relaxed);
-                self.shared = None;
-                self.configure(enabled, names, excludes, ctx);
-            }
-            (None, Some(n)) => {
-                let shared = Arc::new(Shared {
-                    searcher: Mutex::new(None),
-                    phase: Mutex::new(Phase::Starting),
-                    docs: AtomicU64::new(0),
-                    done: AtomicUsize::new(0),
-                    queued: AtomicUsize::new(0),
-                    current: Mutex::new(String::new()),
-                    stop: AtomicBool::new(false),
-                    rebuild: AtomicBool::new(false),
-                    changes: AtomicU64::new(0),
-                    excludes: Mutex::new(Excludes::new(excludes)),
-                    names: n.clone(),
-                    repaint: ctx.clone(),
-                });
-                let s = shared.clone();
-                thread::Builder::new()
-                    .name("content-index".into())
-                    .spawn(move || run(s))
-                    .ok();
-                self.shared = Some(shared);
+                if let Err(status_error) = running.shared.fail(error.clone())
+                    && status_error != error
+                {
+                    notices.push(status_error);
+                }
+                notices.push(error);
             }
         }
+        if self.running.is_none()
+            && !self.attempted
+            && let Some(wanted) = &self.wanted
+        {
+            self.attempted = true;
+            let shared = Arc::new(Shared::new(wanted, wake));
+            let input = shared.clone();
+            let rebuild = std::mem::take(&mut self.rebuild);
+            match tasks::spawn("content-index", wake, shared.cancel.clone(), move || {
+                let result = run(input.clone(), rebuild);
+                if let Err(error) = &result
+                    && let Err(status_error) = input.fail(error.clone())
+                    && status_error != *error
+                {
+                    return Err(format!("{error}\n{status_error}"));
+                }
+                result
+            }) {
+                Ok(task) => {
+                    self.running = Some(Running {
+                        task,
+                        shared: shared.clone(),
+                    });
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Err(error) = shared.fail(message.clone()) {
+                        notices.push(error);
+                    }
+                    notices.push(message);
+                }
+            }
+            self.shared = Some(shared);
+        }
+        notices
     }
 
     pub fn shared(&self) -> Option<&Arc<Shared>> {
@@ -229,226 +336,37 @@ impl ContentService {
     }
 
     /// Forgets the index and reads every file again.
-    pub fn rebuild(&self) {
-        if let Some(s) = &self.shared {
-            s.rebuild.store(true, Ordering::Relaxed);
+    pub fn rebuild(&mut self) {
+        if let Some(shared) = &self.shared {
+            shared.wake.request();
         }
+        self.retire();
+        self.rebuild = true;
+        self.attempted = false;
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    fn retire(&mut self) {
+        if let Some(running) = &self.running {
+            running.task.cancel();
+        }
+        self.shared = None;
+    }
+
+    pub fn shutdown(&mut self) {
+        self.retire();
+        self.wanted = None;
+        self.rebuild = false;
     }
 }
 
 impl Drop for ContentService {
     fn drop(&mut self) {
-        if let Some(s) = &self.shared {
-            s.stop.store(true, Ordering::Relaxed);
-        }
+        self.shutdown();
     }
-}
-
-fn index_dir() -> Option<PathBuf> {
-    crate::platform::dirs::AppDirs::discover()
-        .cache
-        .map(|dir| dir.join("content"))
-}
-
-const COMMIT_EVERY: Duration = Duration::from_secs(15);
-const COMMIT_FILES: usize = 400;
-/// Don't re-diff more often than this while the name index keeps changing.
-const DIFF_GAP: Duration = Duration::from_secs(10);
-
-fn run(shared: Arc<Shared>) {
-    let result = index_dir()
-        .ok_or_else(|| "No folder for the content index.".to_owned())
-        .and_then(|dir| run_at(&shared, &dir));
-    if let Err(error) = result {
-        shared.set_phase(Phase::Failed(error));
-    }
-}
-
-fn run_at(shared: &Shared, dir: &Path) -> Result<(), String> {
-    lucis_rover_index::walk::background_priority();
-    let mut store =
-        Store::open(dir).map_err(|error| format!("Couldn't open the content index: {error}"))?;
-    *shared.searcher.lock().unwrap() = Some(store.reader());
-    shared.docs.store(store.reader().docs(), Ordering::Relaxed);
-    shared.set_phase(Phase::Waiting);
-
-    let mut seen: Option<(u64, u64, u64)> = None;
-    let mut last_diff: Option<Instant> = None;
-    while !shared.stopped() {
-        if shared.rebuild.swap(false, Ordering::Relaxed) {
-            store
-                .clear()
-                .map_err(|error| format!("Couldn't clear the content index: {error}"))?;
-            shared.docs.store(0, Ordering::Relaxed);
-            seen = None;
-        }
-        let names = &shared.names;
-        let ready = !matches!(names.phase(), index_svc::Phase::Loading);
-        let now = (
-            names.epoch.load(Ordering::Relaxed),
-            names.changes.load(Ordering::Relaxed),
-            shared.changes.load(Ordering::Relaxed),
-        );
-        let due = last_diff.is_none_or(|t| t.elapsed() >= DIFF_GAP);
-        if !ready || names.read()?.is_empty() {
-            thread::sleep(Duration::from_millis(500));
-            continue;
-        }
-        if seen == Some(now) || !due {
-            thread::sleep(Duration::from_millis(500));
-            continue;
-        }
-        seen = Some(now);
-        last_diff = Some(Instant::now());
-        let excludes = shared.excludes.lock().unwrap().clone();
-        let (work, gone) = diff(shared, &store, &excludes)?;
-        if shared.stopped() {
-            break;
-        }
-        for k in gone {
-            store
-                .remove(&k)
-                .map_err(|error| format!("Couldn't remove {k} from the content index: {error}"))?;
-        }
-        if work.is_empty() {
-            finish(shared, &mut store)?;
-            continue;
-        }
-        shared.set_phase(Phase::Indexing);
-        shared.done.store(0, Ordering::Relaxed);
-        shared.queued.store(work.len(), Ordering::Relaxed);
-        let mut last_commit = Instant::now();
-        for (path, stamp) in work {
-            if shared.stopped() || shared.rebuild.load(Ordering::Relaxed) {
-                break;
-            }
-            *shared.current.lock().unwrap() = path.clone();
-            let p = Path::new(&path);
-            // Stamps from a fast (NTFS table) index lack sizes and dates: read them now.
-            let stamp = if stamp.mtime == 0 || stamp.size == UNKNOWN_SIZE {
-                std::fs::metadata(p).map(|m| stamp_of(&m)).unwrap_or(stamp)
-            } else {
-                stamp
-            };
-            let text = extract::extract(p).ok().flatten();
-            store
-                .put(&path, stamp, text.as_deref())
-                .map_err(|error| format!("Couldn't update {path} in the content index: {error}"))?;
-            shared.done.fetch_add(1, Ordering::Relaxed);
-            if store.pending() >= COMMIT_FILES || last_commit.elapsed() >= COMMIT_EVERY {
-                commit(shared, &mut store)?;
-                last_commit = Instant::now();
-            }
-        }
-        finish(shared, &mut store)?;
-    }
-    commit(shared, &mut store)
-}
-
-fn finish(shared: &Shared, store: &mut Store) -> Result<(), String> {
-    commit(shared, store)?;
-    shared.current.lock().unwrap().clear();
-    if !shared.stopped() {
-        shared.set_phase(Phase::Ready);
-    }
-    Ok(())
-}
-
-fn commit(shared: &Shared, store: &mut Store) -> Result<(), String> {
-    if store.pending() == 0 {
-        return Ok(());
-    }
-    if let Err(error) = store.commit() {
-        let message = format!("Couldn't save the content index: {error}");
-        shared.set_phase(Phase::Failed(message.clone()));
-        return Err(message);
-    }
-    shared.docs.store(store.reader().docs(), Ordering::Relaxed);
-    shared.changes.fetch_add(1, Ordering::Relaxed);
-    shared.repaint.request_repaint();
-    Ok(())
-}
-
-fn stamp_of(m: &std::fs::Metadata) -> Stamp {
-    let mtime = m
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32);
-    Stamp {
-        mtime,
-        size: m.len(),
-    }
-}
-
-/// Files to (re)read, newest first, and index keys to drop.
-type Work = (Vec<(String, Stamp)>, Vec<String>);
-
-fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
-    let ix = shared.names.read()?;
-    let mut live: HashSet<String> = HashSet::new();
-    let mut work: Vec<(String, Stamp)> = Vec::new();
-    let mut stack: Vec<(u32, String)> = ix
-        .roots()
-        .iter()
-        .map(|&r| (r, ix.name(r).to_owned()))
-        .collect();
-    while let Some((dir, path)) = stack.pop() {
-        if shared.stopped() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        for c in ix.children(dir) {
-            let r = ix.rec(c);
-            if r.flags & F_DELETED != 0 {
-                continue;
-            }
-            let name = ix.name(c);
-            let mut full = String::with_capacity(path.len() + name.len() + 1);
-            full.push_str(&path);
-            full.push('\\');
-            full.push_str(name);
-            if r.flags & F_DIR != 0 {
-                let lower = name.to_lowercase();
-                if r.flags & F_REPARSE != 0
-                    || (r.flags & F_SYSTEM != 0 && name.starts_with('$'))
-                    || ex.names.contains(&lower)
-                    || ex.excluded_path(&full.to_lowercase())
-                {
-                    continue;
-                }
-                stack.push((c, full));
-                continue;
-            }
-            let size = if r.size == UNKNOWN_SIZE { 0 } else { r.size };
-            if !extract::wanted(name, size) {
-                continue;
-            }
-            let key = full.to_lowercase();
-            let stamp = Stamp {
-                mtime: r.mtime,
-                size: r.size,
-            };
-            let changed = match store.state.get(&key) {
-                None => true,
-                // Without real stamps (fast index) only new files count as changed.
-                Some(_) if r.mtime == 0 || r.size == UNKNOWN_SIZE => false,
-                Some(old) => *old != stamp,
-            };
-            if changed {
-                work.push((full, stamp));
-            }
-            live.insert(key);
-        }
-    }
-    drop(ix);
-    let gone = store
-        .state
-        .keys()
-        .filter(|k| !live.contains(*k))
-        .cloned()
-        .collect();
-    work.sort_by_key(|a| std::cmp::Reverse(a.1.mtime));
-    Ok((work, gone))
 }
 
 /// Splits `content:` terms out of a search-box query: `content:word`, `content:"a phrase"`.
