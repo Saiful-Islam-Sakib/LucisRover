@@ -1280,6 +1280,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Owned snippet requests and their protected native reads are next; no caller migration
   or remaining Phase 3-5/final completion is claimed by this foundation.
 
+- Content snippets now have immutable native-path/term keys, one actual-live owned read,
+  a newest-first 400-entry pending queue and a 1,500-entry cache. Both panes retain their
+  independent query contexts; hidden/evicted work cannot repopulate replacement entries.
+  The immortal sleep loop, mutable shared terms and wrapping generations are removed.
+  Native-aware opened-file readers preserve selected names and bound document/text input;
+  unknown-extension text retains its existing larger character window. Read/task failures
+  have explicit cached/inline diagnostics rather than false no-match results or retry loops.
+  Six new cases and all **11 selected snippet/content/search cases**, formatting, strict
+  app all-target Clippy, build and whitespace pass (2584). Exclusive test storage is cleaned.
+  The native selected matching line and full scene match with **zero raw changed pixels**,
+  no masks, and unchanged two-file hashes (2585, strict comparison 2587).
+  Evidence: `refactor-snippet-tasks/ownership-verification.json`. Cancellation is cooperative,
+  not forcible native/parser interruption. Same-path listing/F5 freshness and failed-cache
+  retry are the next separate functional item; legacy indexed-search reads/index workers
+  and remaining Phase 3-5/final gates are not complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

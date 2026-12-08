@@ -178,7 +178,7 @@ pub(super) fn row_ui(
     }
 
     // Tooltips: folder tips setting, or the full name when truncated.
-    let resp = super::hints::tooltip(ui, resp, &item, name_layout, env, out);
+    let resp = super::hints::tooltip(resp, &item, name_layout, env, out);
 
     super::interaction::item(ui, resp, &item, env, out);
 }

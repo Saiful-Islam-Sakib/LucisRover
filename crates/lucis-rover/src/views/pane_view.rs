@@ -14,6 +14,7 @@ use crate::{
     commands::{Cmd, shortcut_text},
     filelist::{group_menu, sort_menu, view_menu},
     fonts,
+    services::snippets::Snippet,
     settings::ViewMode,
     theme::{self, Theme, glyph},
 };
@@ -503,13 +504,26 @@ impl App {
             }
             if !search.content_terms.is_empty()
                 && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
-                && let Some(Some(line)) =
-                    self.snippets.get(ui.ctx(), &e.path, &search.content_terms)
+                && let Some(snippet) = self.snippets.request(&e.path, &search.content_terms)
             {
-                dot(ui);
-                let w = (ui.available_width() - 160.0).max(60.0);
-                let g = theme::galley(ui, &line, FontId::proportional(t.small()), t.text, w);
-                ui.label(g).on_hover_text(&line);
+                match snippet {
+                    Snippet::Line(line) => {
+                        dot(ui);
+                        let w = (ui.available_width() - 160.0).max(60.0);
+                        let g = theme::galley(ui, line, FontId::proportional(t.small()), t.text, w);
+                        ui.label(g).on_hover_text(line);
+                    }
+                    Snippet::Error(error) => {
+                        dot(ui);
+                        ui.label(
+                            RichText::new("Snippet unavailable")
+                                .size(t.small())
+                                .color(t.warn),
+                        )
+                        .on_hover_text(error);
+                    }
+                    Snippet::NoMatch => {}
+                }
             }
             if let Some(st) = st.filter(|s| s.error.is_none() && !search.busy) {
                 let how = if st.indexed {

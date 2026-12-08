@@ -3,16 +3,14 @@
 //! changed are read again, new files are added and deleted ones dropped. Reading happens on a
 //! low-priority background thread; the index lives in `%LOCALAPPDATA%\LucisRover\content`.
 //!
-//! Also holds the `content:` query helpers and the background snippet reader shared by the
-//! search box and the Search drawer.
+//! Also holds the `content:` query helpers shared by the search box and the Search drawer.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -25,6 +23,7 @@ use lucis_rover_content::{
 };
 use lucis_rover_index::store::{F_DELETED, F_DIR, F_REPARSE, F_SYSTEM, UNKNOWN_SIZE};
 
+pub(crate) use super::snippets::SNIPPET_WIDTH;
 use crate::index_svc;
 
 /// Folder names never indexed (anywhere below a drive).
@@ -511,108 +510,6 @@ pub(crate) fn text_matches(text: &str, terms: &[String]) -> bool {
             .filter(|p| !p.is_empty())
             .all(|p| lower.contains(p))
     })
-}
-
-/// Reads matching lines for content-search results in the background, one file at a time.
-pub(crate) struct Snippets {
-    terms: Vec<String>,
-    map: HashMap<PathBuf, Option<String>>,
-    pending: HashSet<PathBuf>,
-    /// Shared with the worker: requested paths (newest last), the terms, and a generation that
-    /// changes with the terms so stale answers are dropped.
-    queue: Arc<Mutex<Vec<PathBuf>>>,
-    worker_terms: Arc<Mutex<Vec<String>>>,
-    generation: Arc<AtomicU64>,
-    tx: mpsc::Sender<(u64, PathBuf, Option<String>)>,
-    rx: mpsc::Receiver<(u64, PathBuf, Option<String>)>,
-    worker: bool,
-}
-
-impl Default for Snippets {
-    fn default() -> Self {
-        let (tx, rx) = mpsc::channel();
-        Snippets {
-            terms: Vec::new(),
-            map: HashMap::new(),
-            pending: HashSet::new(),
-            queue: Arc::default(),
-            worker_terms: Arc::default(),
-            generation: Arc::default(),
-            tx,
-            rx,
-            worker: false,
-        }
-    }
-}
-
-pub(crate) const SNIPPET_WIDTH: usize = 140;
-
-impl Snippets {
-    /// The matching line of `path` for `terms`: `None` while it's being read, `Some(None)`
-    /// when the file has no matching line.
-    pub fn get(
-        &mut self,
-        ctx: &egui::Context,
-        path: &Path,
-        terms: &[String],
-    ) -> Option<Option<String>> {
-        if terms.is_empty() {
-            return None;
-        }
-        while let Ok((g, p, s)) = self.rx.try_recv() {
-            if g == self.generation.load(Ordering::Relaxed) {
-                self.pending.remove(&p);
-                self.map.insert(p, s);
-            }
-        }
-        if self.terms != terms {
-            self.terms = terms.to_vec();
-            self.map.clear();
-            self.pending.clear();
-            self.queue.lock().unwrap().clear();
-            *self.worker_terms.lock().unwrap() = self.terms.clone();
-            self.generation.fetch_add(1, Ordering::Relaxed);
-        }
-        if let Some(s) = self.map.get(path) {
-            return Some(s.clone());
-        }
-        if !self.pending.insert(path.to_owned()) {
-            return None;
-        }
-        self.queue.lock().unwrap().push(path.to_owned());
-        if !self.worker {
-            self.worker = true;
-            let (queue, terms, generation, tx, ctx) = (
-                self.queue.clone(),
-                self.worker_terms.clone(),
-                self.generation.clone(),
-                self.tx.clone(),
-                ctx.clone(),
-            );
-            thread::Builder::new()
-                .name("snippets".into())
-                .spawn(move || {
-                    loop {
-                        // Newest requests first: they're the rows on screen now.
-                        let next = queue.lock().unwrap().pop();
-                        let Some(p) = next else {
-                            thread::sleep(Duration::from_millis(60));
-                            continue;
-                        };
-                        let g = generation.load(Ordering::Relaxed);
-                        let terms = terms.lock().unwrap().clone();
-                        let s =
-                            read_text(&p).and_then(|t| extract::snippet(&t, &terms, SNIPPET_WIDTH));
-                        if tx.send((g, p, s)).is_err() {
-                            return;
-                        }
-                        ctx.request_repaint();
-                    }
-                })
-                .ok();
-        }
-        None
-    }
 }
 
 /// The text of a file for matching: parsed documents, or any other file that decodes as text.

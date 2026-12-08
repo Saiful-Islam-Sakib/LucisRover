@@ -21,6 +21,7 @@ pub(crate) mod plugins;
 pub(crate) mod preview;
 pub(crate) mod scan_receipts;
 pub(crate) mod search;
+pub(crate) mod snippets;
 pub(crate) mod stores;
 pub(crate) mod tools;
 pub(crate) mod tree_children;

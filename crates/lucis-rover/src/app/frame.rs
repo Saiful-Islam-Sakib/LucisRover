@@ -38,6 +38,7 @@ impl App {
         self.git.end_frame();
         self.tips.observe(panes.iter().map(|(_, pane)| pane));
         notices.extend(self.tips.begin_frame());
+        notices.extend(self.snippets.begin_frame());
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
         for details in &mut self.details {
             details.observe(panes.iter().map(|(_, pane)| pane));
@@ -116,6 +117,10 @@ impl eframe::App for App {
         self.column_cache.end_frame();
         self.end_details_frame();
         self.tips.end_frame();
+        let snippet_notices = self.snippets.end_frame(&wake(&ctx));
+        if !snippet_notices.is_empty() {
+            self.notify(snippet_notices.join("\n"));
+        }
         self.show_overlays(&ctx);
         self.finish_quit();
         self.toast(&ctx);

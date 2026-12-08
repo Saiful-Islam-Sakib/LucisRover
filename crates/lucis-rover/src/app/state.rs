@@ -166,7 +166,7 @@ pub struct App {
     pub(crate) index: crate::index_svc::IndexService,
     pub(crate) content: crate::content_svc::ContentService,
     /// Matching lines of `content:` results.
-    pub(crate) snippets: crate::content_svc::Snippets,
+    pub(crate) snippets: crate::services::snippets::Snippets,
     pub(crate) preview: crate::preview_ui::PreviewState,
     pub(crate) archive: crate::archive_ui::ArchiveState,
     pub(crate) tips: crate::tips::FolderTips,

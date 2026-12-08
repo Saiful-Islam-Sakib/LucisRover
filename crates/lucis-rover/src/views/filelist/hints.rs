@@ -5,11 +5,11 @@ use super::{
     entry::file_tip,
     menus::Outcome,
 };
-use egui::{Response, Ui};
+use crate::services::snippets::Snippet;
+use egui::Response;
 use lucis_rover_core::format::format_time;
 
 pub(super) fn tooltip(
-    ui: &Ui,
     resp: Response,
     item: &ItemPaint<'_>,
     name: NameLayout,
@@ -26,10 +26,10 @@ pub(super) fn tooltip(
     } = *item;
     let elided = name.elided;
     if hovered && !renaming && !e.is_dir && !content_terms.is_empty() {
-        let line = match env.snippets.get(ui.ctx(), &e.path, content_terms) {
+        let line = match env.snippets.request(&e.path, content_terms) {
             None => "Reading…".to_owned(),
-            Some(None) => "No matching line (the match may be in metadata).".to_owned(),
-            Some(Some(s)) => s,
+            Some(Snippet::NoMatch) => "No matching line (the match may be in metadata).".to_owned(),
+            Some(Snippet::Line(line) | Snippet::Error(line)) => line.clone(),
         };
         resp.on_hover_text(format!("{}\n\n{line}", e.display_name))
     } else if tips_on && hovered && !renaming {

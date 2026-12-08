@@ -7,7 +7,6 @@ use lucis_rover_core::{entry::Entry, pane::Pane};
 use lucis_rover_ops::compare::State;
 
 use crate::{
-    content_svc::Snippets,
     features::compare::state::PaneView,
     foldersize::FolderSizes,
     git::{GitStatus, GitView},
@@ -15,6 +14,7 @@ use crate::{
     jobs::Rename,
     services::{
         plugins::{ColRef, ColumnCache},
+        snippets::Snippets,
         wake::Wake,
     },
     settings::{Settings, ViewMode},
