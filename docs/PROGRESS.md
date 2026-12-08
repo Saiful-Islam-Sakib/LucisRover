@@ -2217,6 +2217,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   tool workers are not claimed fixed by this read-integrity item. Other Phase 3-5/final
   workspace/system gates remain incomplete.
 
+- Accepted process-tree completion is fixed before component installers adopt the shared
+  mutation capture. An actual bounded owned-parent/child red probe reproduced the delegated
+  child being killed when its primary exited (tools execution 2833). Accepted capture now waits
+  until the private job has no active Windows processes, then finishes draining output before
+  cleanup; late child output is retained. Read-only commands keep their existing timeout,
+  cancellation, output-limit and descendant-stop policy.
+  One new behavioral regression plus two child entrypoints, all **55 selected cases** (13
+  platform process, nine helper, 33 app tools/WSL), formatting, strict three-package all-target
+  Clippy, app/helper builds and whitespace checks pass (tools 2834/2835).
+  Evidence: `refactor-tools-tasks/mutation-descendants-verification.json`.
+  The child writes only an exclusive fixture, and cleanup targets its exact named files/root.
+  No host installer, actual helper/UAC, WSL/Linux/disk operation or native app window was used.
+  This proves contained Windows-process lifetime, not Linux/service/broker lifetime outside
+  that job. Fatal native capture failures still report unconfirmed effects; accepted commands
+  intentionally have no destructive automatic timeout. Component native facts/elevation and
+  accepted installers, then worker ownership/cloud reuse, remain next. Other Phase 3-5/final
+  workspace/system gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

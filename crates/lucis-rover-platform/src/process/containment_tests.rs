@@ -36,6 +36,7 @@ impl Drop for Fixture {
             "result",
             "result.tmp",
             "mutation-finished",
+            "mutation-child-finished",
         ] {
             if let Err(error) = fs::remove_file(self.0.join(name))
                 && error.kind() != io::ErrorKind::NotFound
@@ -132,6 +133,86 @@ fn excess_mutation_output_is_drained_without_stopping_the_owned_effect() {
         fs::read_to_string(fixture.0.join("mutation-finished")).unwrap(),
         "completed"
     );
+}
+
+#[test]
+fn owned_mutation_descendant_entry() {
+    let Some(root) = std::env::var_os("LUCIS_OWNED_MUTATION_TREE_ROOT") else {
+        return;
+    };
+    if std::env::var_os("LUCIS_OWNED_MUTATION_TREE_CHILD").is_some() {
+        thread::sleep(Duration::from_millis(300));
+        fs::write(
+            PathBuf::from(root).join("mutation-child-finished"),
+            "completed",
+        )
+        .unwrap();
+        println!("delegated-output-confirmed");
+        return;
+    }
+    // Model an installer that delegates work and exits without waiting for its child.
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process::containment_tests::owned_mutation_descendant_entry",
+            "--nocapture",
+        ])
+        .env("LUCIS_OWNED_MUTATION_TREE_CHILD", "1")
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    drop(child);
+}
+
+#[test]
+fn owned_mutation_tree_probe_entry() {
+    let Some(root) = std::env::var_os("LUCIS_OWNED_MUTATION_TREE_ROOT") else {
+        return;
+    };
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args([
+        "--exact",
+        "process::containment_tests::owned_mutation_descendant_entry",
+        "--nocapture",
+    ]);
+    let output = capture_mutation(&mut command, 16 * 1024).unwrap();
+    assert!(output.output.status.success());
+    assert!(String::from_utf8_lossy(&output.output.stdout).contains("delegated-output-confirmed"));
+    assert_eq!(
+        fs::read_to_string(PathBuf::from(root).join("mutation-child-finished"))
+            .expect("delegated mutation must finish before accepted capture returns"),
+        "completed"
+    );
+}
+
+#[test]
+fn accepted_mutation_waits_for_its_delegated_child() {
+    let fixture = Fixture::new();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "process::containment_tests::owned_mutation_tree_probe_entry",
+            "--nocapture",
+        ])
+        .env("LUCIS_OWNED_MUTATION_TREE_ROOT", &fixture.0);
+    let output = capture(&mut command, Duration::from_secs(20), None, 16 * 1024).unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        output.stdout,
+        output.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("mutation-child-finished")).unwrap(),
+        "completed"
+    );
+    let root = fixture.0.clone();
+    drop(fixture);
+    assert!(!root.try_exists().unwrap());
 }
 
 #[test]

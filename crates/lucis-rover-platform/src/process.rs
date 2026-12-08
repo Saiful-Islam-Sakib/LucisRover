@@ -17,8 +17,9 @@ use windows::Win32::{
     System::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, TerminateJobObject,
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+            QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
         },
         Pipes::PeekNamedPipe,
         Threading::CREATE_SUSPENDED,
@@ -112,6 +113,23 @@ impl Job {
             .map_err(io::Error::other)
     }
 
+    fn is_empty(&self) -> io::Result<bool> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: this is the retained private job and the accounting output has the
+        // required layout and remains valid throughout the synchronous query.
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.handle()),
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                std::mem::size_of_val(&info) as u32,
+                None,
+            )
+        }
+        .map_err(io::Error::other)?;
+        Ok(info.ActiveProcesses == 0)
+    }
+
     fn stop(&self, child: &mut Child) -> io::Result<()> {
         // SAFETY: this private job contains only this command and its descendants.
         unsafe { TerminateJobObject(self.handle(), 1) }.map_err(io::Error::other)?;
@@ -155,8 +173,8 @@ pub struct MutationOutput {
     pub truncated: bool,
 }
 
-/// Drains an accepted command through primary-process exit without a timeout or
-/// output-overflow cancellation. Fatal I/O failures still have unconfirmed effects.
+/// Drains an accepted command and waits for every contained process to exit without a
+/// timeout or output-overflow cancellation. Fatal I/O failures still have unconfirmed effects.
 pub fn capture_mutation(cmd: &mut Command, max_output: usize) -> Result<MutationOutput, RunError> {
     capture_using(
         cmd,
@@ -165,6 +183,7 @@ pub fn capture_mutation(cmd: &mut Command, max_output: usize) -> Result<Mutation
             cancel: None,
             max_output,
             drain_excess: true,
+            wait_descendants: true,
         },
         |_, _| Ok(()),
     )
@@ -176,6 +195,7 @@ struct Policy<'a> {
     cancel: Option<&'a AtomicBool>,
     max_output: usize,
     drain_excess: bool,
+    wait_descendants: bool,
 }
 
 impl Policy<'_> {
@@ -207,6 +227,7 @@ fn capture_bytes_using(
             cancel,
             max_output,
             drain_excess: false,
+            wait_descendants: false,
         },
         before_assign,
     )
@@ -247,7 +268,7 @@ fn capture_using(
         policy.check(started)?;
         startup::resume(&primary)
             .map_err(|error| failure("resume the contained background process", error))?;
-        collect(&mut child, started, policy)
+        collect(&mut child, &job, started, policy)
     })();
     if let Err(cleanup) = job.stop(&mut child) {
         let source = match &result {
@@ -261,6 +282,7 @@ fn capture_using(
 
 fn collect(
     child: &mut Child,
+    job: &Job,
     started: Instant,
     policy: Policy<'_>,
 ) -> Result<MutationOutput, RunError> {
@@ -282,9 +304,16 @@ fn collect(
                 .try_wait()
                 .map_err(|e| failure("check the background process", e))?;
         }
+        // Check before draining so the last child's final output cannot arrive after the check.
+        let finished = status.is_some()
+            && (!policy.wait_descendants
+                || job.is_empty().map_err(|error| {
+                    failure("check delegated background-process completion", error)
+                })?);
         let read_out = drain(&mut stdout, &mut out, &mut total, policy, &mut truncated)?;
         let read_err = drain(&mut stderr, &mut err, &mut total, policy, &mut truncated)?;
         if let Some(status) = status
+            && finished
             && !read_out
             && !read_err
         {
