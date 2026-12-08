@@ -1,10 +1,12 @@
 //! Feature state and non-rendering logic.
 
-use crate::search::{FileKind, SearchOptions, SearchReport};
+use crate::{
+    search::{self, Engines, FileKind, SearchOptions, SearchReport, SearchRequest},
+    services::tasks::{self, CancelToken, Task, Wake},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
     time::{Duration, SystemTime},
 };
 
@@ -78,8 +80,7 @@ pub(super) struct Form {
 pub(crate) struct SearchState {
     pub open: bool,
     pub(super) form: Form,
-    pub(super) running: bool,
-    pub(super) cancel: Option<Arc<AtomicBool>>,
+    request: Option<Running>,
     pub(super) report: Option<SearchReport>,
     pub(super) error: Option<String>,
     pub(super) saved: Vec<SavedSearch>,
@@ -88,17 +89,92 @@ pub(crate) struct SearchState {
     pub(super) filters_collapsed: bool,
 }
 
+struct Running {
+    task: Task<SearchReport>,
+    cancel: CancelToken,
+}
+
 impl SearchState {
     pub(super) fn toggle(&mut self, root: String) {
-        if self.open && !self.running {
+        if self.open && !self.running() {
             self.open = false;
             return;
         }
-        if !self.running && (self.form.root.is_empty() || self.report.is_none()) {
+        if !self.running() && (self.form.root.is_empty() || self.report.is_none()) {
             self.form.root = root;
         }
         self.open = true;
         self.focus = true;
+    }
+
+    pub(super) fn running(&self) -> bool {
+        self.request.is_some()
+    }
+
+    pub(super) fn stopping(&self) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|request| request.cancel.is_cancelled())
+    }
+
+    pub(super) fn stop(&mut self) {
+        if let Some(request) = &self.request {
+            request.task.cancel();
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        self.stop();
+        self.open = false;
+    }
+
+    pub(super) fn start(
+        &mut self,
+        request: SearchRequest,
+        engines: Engines,
+        wake: &Wake,
+    ) -> Result<(), String> {
+        self.start_worker(wake, move |cancel| {
+            search::run_best(request, engines, cancel.flag())
+        })
+    }
+
+    fn start_worker(
+        &mut self,
+        wake: &Wake,
+        work: impl FnOnce(&CancelToken) -> SearchReport + Send + 'static,
+    ) -> Result<(), String> {
+        if self.running() {
+            return Err("Wait for the current search to finish.".into());
+        }
+        self.error = None;
+        self.report = None;
+        self.selected = None;
+        let cancel = CancelToken::default();
+        let token = cancel.clone();
+        let task = tasks::spawn("advanced-search", wake, cancel.clone(), move || {
+            work(&token)
+        })
+        .map_err(|error| error.to_string())?;
+        self.request = Some(Running { task, cancel });
+        Ok(())
+    }
+
+    pub(crate) fn poll(&mut self) -> Option<String> {
+        let result = self.request.as_mut()?.task.try_take()?;
+        self.request = None;
+        self.selected = None;
+        match result {
+            Ok(report) => {
+                self.report = Some(report);
+                None
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.error = Some(message.clone());
+                Some(message)
+            }
+        }
     }
 }
 
@@ -224,57 +300,4 @@ pub(super) fn active_filters(f: &Form) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reopening_an_active_drawer_preserves_its_root() {
-        let mut state = SearchState::default();
-        state.toggle(r"C:\original".into());
-        state.running = true;
-        state.open = false;
-        state.toggle(r"C:\different".into());
-        assert!(state.open);
-        assert_eq!(state.form.root, r"C:\original");
-    }
-
-    #[test]
-    fn parses_sizes() {
-        assert_eq!(parse_size(""), Ok(None));
-        assert_eq!(parse_size("10"), Ok(Some(10 << 20)));
-        assert_eq!(parse_size("1.5 GB"), Ok(Some(3 << 29)));
-        assert_eq!(parse_size("512kb"), Ok(Some(512 << 10)));
-        assert_eq!(parse_size("7 b"), Ok(Some(7)));
-        assert!(parse_size("ten").is_err());
-        assert!(parse_size("5 parsecs").is_err());
-    }
-
-    #[test]
-    fn custom_dates_include_the_whole_end_day() {
-        let f = Form {
-            root: "C:\\".into(),
-            date: DatePreset::Custom,
-            date_from: "2024-01-01".into(),
-            date_to: "2024-01-01".into(),
-            ..Form::default()
-        };
-        let (from, to) = options(&f).unwrap().modified;
-        let span = to.unwrap().duration_since(from.unwrap()).unwrap();
-        assert_eq!(span, Duration::from_secs(86_400));
-        let bad = Form {
-            date_from: "01/02/2024".into(),
-            ..f
-        };
-        assert!(options(&bad).is_err());
-    }
-
-    #[test]
-    fn old_saved_searches_still_load() {
-        let old = r#"[{"label":"x · src","root":"C:\\src","name_pattern":"*.rs",
-            "content_pattern":"","regex":false,"include_hidden":true}]"#;
-        let saved: Vec<SavedSearch> = serde_json::from_str(old).unwrap();
-        assert_eq!(saved[0].form.name_pattern, "*.rs");
-        assert!(saved[0].form.include_hidden);
-        assert_eq!(saved[0].form.kind, FileKind::Any);
-    }
-}
+mod tests;

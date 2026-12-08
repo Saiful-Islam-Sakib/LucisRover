@@ -97,6 +97,9 @@ impl eframe::App for App {
         }
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
+        if let Some(error) = self.search.poll() {
+            self.notify(error);
+        }
         self.poll_places();
         self.begin_details_frame();
         self.poll_tree_children();

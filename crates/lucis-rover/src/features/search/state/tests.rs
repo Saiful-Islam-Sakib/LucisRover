@@ -1,0 +1,261 @@
+use super::*;
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Instant,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "lucis-advanced-search-{}-{stamp}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        let fixture = Self(path);
+        fs::write(fixture.0.join("left.rs"), b"hello other\n").unwrap();
+        fs::write(fixture.0.join("right.rs"), b"hello friend\n").unwrap();
+        fs::write(fixture.0.join("ignored.txt"), b"hello friend\n").unwrap();
+        fixture
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
+            eprintln!("Owned advanced-search fixture cleanup failed: {error}");
+        }
+    }
+}
+
+fn request(root: &Path) -> SearchRequest {
+    SearchRequest::new(SearchOptions {
+        root: root.to_path_buf(),
+        name_pattern: "*.rs".into(),
+        content_pattern: "friend".into(),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn finish(state: &mut SearchState) -> Vec<String> {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut notices = Vec::new();
+    loop {
+        notices.extend(state.poll());
+        if !state.running() {
+            return notices;
+        }
+        assert!(Instant::now() < deadline, "Advanced search did not exit");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn reopening_an_active_drawer_preserves_its_root() {
+    let fixture = Fixture::new();
+    let root = fixture.0.display().to_string();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (queued_tx, queued_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner {
+            queued_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    let query = request(&fixture.0);
+    let mut state = SearchState::default();
+    state.toggle(root.clone());
+    state
+        .start_worker(&wake, move |cancel| {
+            let mut report = search::run_best(query, Engines::default(), cancel.flag());
+            started_tx.send(()).unwrap();
+            let deadline = Instant::now() + TIMEOUT;
+            while !cancel.is_cancelled() {
+                assert!(Instant::now() < deadline, "Search stop was not delivered");
+                thread::sleep(Duration::from_millis(1));
+            }
+            report.cancelled = true;
+            report
+        })
+        .unwrap();
+    started_rx.recv_timeout(TIMEOUT).unwrap();
+    state.close();
+    state.toggle(r"C:\different".into());
+    queued_rx.recv_timeout(TIMEOUT).unwrap();
+    assert!(state.open && state.running() && state.stopping());
+    assert_eq!(state.form.root, root);
+    assert!(state.poll().is_none() && state.report.is_none());
+    assert!(
+        state
+            .start_worker(&Wake::new(|_| {}), |_| {
+                panic!("An overlapping advanced search was started")
+            })
+            .is_err()
+    );
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut state).is_empty());
+    assert!(state.open && !state.stopping());
+    assert_eq!(state.form.root, root);
+    let report = state.report.as_ref().unwrap();
+    assert!(report.cancelled && !report.indexed);
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(report.results[0].path, fixture.0.join("right.rs"));
+    assert_eq!(report.results[0].size, Some(13));
+    assert!(
+        report.results[0]
+            .snippet
+            .as_ref()
+            .unwrap()
+            .contains("hello friend")
+    );
+}
+
+#[test]
+fn closing_before_a_read_cancels_the_real_backend_and_polls_while_hidden() {
+    let fixture = Fixture::new();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut state = SearchState::default();
+    state.toggle(fixture.0.display().to_string());
+    let query = request(&fixture.0);
+    state
+        .start_worker(&Wake::new(|_| {}), move |cancel| {
+            started_tx.send(cancel.clone()).unwrap();
+            release_rx.recv_timeout(TIMEOUT).unwrap();
+            search::run_best(query, Engines::default(), cancel.flag())
+        })
+        .unwrap();
+    let cancel = started_rx.recv_timeout(TIMEOUT).unwrap();
+    state.close();
+    assert!(cancel.is_cancelled() && state.running() && !state.open);
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut state).is_empty());
+    assert!(!state.open);
+    let report = state.report.as_ref().unwrap();
+    assert!(report.cancelled && report.results.is_empty());
+    assert_eq!(report.error_count, 0);
+}
+
+#[test]
+fn work_and_late_wake_failures_remain_visible_while_closed_and_allow_retry() {
+    let fixture = Fixture::new();
+    let mut state = SearchState::default();
+    for late in [false, true] {
+        let owner = thread::current().id();
+        let wake = Wake::new(move |_| {
+            if late && thread::current().id() != owner {
+                panic!("advanced search final wake failure");
+            }
+        });
+        let query = request(&fixture.0);
+        state
+            .start_worker(&wake, move |cancel| {
+                if !late {
+                    panic!("advanced search work failure");
+                }
+                search::run_best(query, Engines::default(), cancel.flag())
+            })
+            .unwrap();
+        state.close();
+        let notices = finish(&mut state);
+        assert_eq!(notices.len(), 1);
+        let error = state.error.as_deref().unwrap();
+        assert!(error.contains("advanced-search") && error.contains("failure"));
+        assert!(state.report.is_none() && !state.open);
+        assert!(state.poll().is_none() && state.error.is_some());
+
+        state
+            .start(request(&fixture.0), Engines::default(), &Wake::new(|_| {}))
+            .unwrap();
+        assert!(state.error.is_none());
+        assert!(finish(&mut state).is_empty());
+        let report = state.report.as_ref().unwrap();
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(report.results[0].path, fixture.0.join("right.rs"));
+    }
+}
+
+#[test]
+fn real_directory_failures_keep_the_report_diagnostics_after_repeated_queries() {
+    let fixture = Fixture::new();
+    let mut state = SearchState::default();
+    let wake = Wake::new(|_| {});
+    state
+        .start(request(&fixture.0), Engines::default(), &wake)
+        .unwrap();
+    assert!(finish(&mut state).is_empty());
+    assert_eq!(state.report.as_ref().unwrap().results.len(), 1);
+    state.selected = Some(0);
+    let missing = fixture.0.join("missing");
+    state
+        .start(request(&missing), Engines::default(), &wake)
+        .unwrap();
+    assert!(state.report.is_none() && state.selected.is_none());
+    assert!(finish(&mut state).is_empty());
+    let report = state.report.as_ref().unwrap();
+    assert!(report.results.is_empty() && !report.cancelled && !report.indexed);
+    assert_eq!(report.error_count, 1);
+    assert_eq!(report.errors.len(), 1);
+    assert!(report.errors[0].contains(&missing.display().to_string()));
+    assert!(state.error.is_none());
+}
+
+#[test]
+fn parses_sizes() {
+    assert_eq!(parse_size(""), Ok(None));
+    assert_eq!(parse_size("10"), Ok(Some(10 << 20)));
+    assert_eq!(parse_size("1.5 GB"), Ok(Some(3 << 29)));
+    assert_eq!(parse_size("512kb"), Ok(Some(512 << 10)));
+    assert_eq!(parse_size("7 b"), Ok(Some(7)));
+    assert!(parse_size("ten").is_err());
+    assert!(parse_size("5 parsecs").is_err());
+}
+
+#[test]
+fn custom_dates_include_the_whole_end_day() {
+    let f = Form {
+        root: "C:\\".into(),
+        date: DatePreset::Custom,
+        date_from: "2024-01-01".into(),
+        date_to: "2024-01-01".into(),
+        ..Form::default()
+    };
+    let (from, to) = options(&f).unwrap().modified;
+    let span = to.unwrap().duration_since(from.unwrap()).unwrap();
+    assert_eq!(span, Duration::from_secs(86_400));
+    let bad = Form {
+        date_from: "01/02/2024".into(),
+        ..f
+    };
+    assert!(options(&bad).is_err());
+}
+
+#[test]
+fn old_saved_searches_still_load() {
+    let old = r#"[{"label":"x \u00b7 src","root":"C:\\src","name_pattern":"*.rs",
+        "content_pattern":"","regex":false,"include_hidden":true}]"#;
+    let saved: Vec<SavedSearch> = serde_json::from_str(old).unwrap();
+    assert_eq!(saved[0].form.name_pattern, "*.rs");
+    assert!(saved[0].form.include_hidden);
+    assert_eq!(saved[0].form.kind, FileKind::Any);
+}

@@ -27,7 +27,6 @@ pub(crate) enum Msg {
         String,
         Result<String, String>,
     ),
-    SearchCompleted(Box<crate::search::SearchReport>),
     Shell(crate::shellmenu::Reply),
     Network(crate::network_ui::NetMsg),
     /// A plugin action finished.
@@ -66,7 +65,6 @@ impl App {
                 Msg::LinuxUnmounted(disk, partition, distro, result) => {
                     self.linux_unmounted(disk, partition, distro, result)
                 }
-                Msg::SearchCompleted(report) => self.search_completed(*report),
                 Msg::Network(m) => self.network_msg(m),
             }
         }

@@ -57,6 +57,8 @@ bounded and joined through cancellation/failure. Content coverage now checks act
 indexed folders, and failed content-store mutations/commits cannot become Ready.
 Content maintenance now retains one actual-live writer through replacement, rebuild
 and shutdown; its immutable settings and headless status use the shared task runtime.
+The advanced-search drawer also retains one owned read through Stop/close/reopen,
+with actual-exit projection and hidden-view failure reporting instead of global replies.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1468,6 +1470,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   This is the separate functional prerequisite; the drawer's detached worker and
   global completion message have not yet been migrated. Other Phase 3-5/final
   workspace/system gates remain incomplete.
+
+- Advanced-search worker ownership is complete. Its persistent headless state retains
+  one named task through Stop/close/reopen, keeps returned partial results and blocks
+  replacement until actual exit. Immutable request/engine snapshots replace raw
+  threads, redundant running flags and the unkeyed global completion message.
+  Frame polling continues while hidden; spawn errors reach the drawer, and work/late
+  wake failures stay visible and notify once instead of leaving a permanent spinner.
+  Three added lifecycle/backend cases plus the strengthened active-root regression
+  exercise held actual exit, rejected overlap, partial-output retention, real backend
+  pre-read cancellation, hidden polling, early/late failure/retry and real filesystem
+  diagnostics. All **ten selected drawer/backend cases**, formatting, strict app
+  all-target Clippy, build and whitespace pass (2654).
+  Native `after.png` explicitly exits zero, preserves both fixture hashes and matches
+  `fixed.png` with **zero raw changed pixels**, no masks/recapture (2655, 2657).
+  Both expected result rows/sizes remain visible. Native pending Stop/close races
+  are covered by controlled headless workers, not claimed exercised by this small
+  native scene. Cancellation remains cooperative around native/backend boundaries.
+  Evidence: `refactor-advanced-search-tasks/ownership-verification.json`.
+  Properties/other workers and the remaining Phase 3-5/final gates are incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

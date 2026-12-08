@@ -1,23 +1,16 @@
 //! "Search in files": a glass drawer on the right of the window with name, contents, type, date
-//! and size filters; runs the search on a thread and lists results under the form.
+//! and size filters; renders the owned search state and its results under the form.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-};
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Align, FontId, Key, Layout, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
 
 use crate::{
-    app::{App, Msg},
+    app::App,
     fonts,
-    search::{FileKind, SearchReport, SearchRequest, SearchResult},
+    search::{FileKind, SearchRequest, SearchResult},
     theme::{self, Theme, glyph},
     ui::widgets::{chip, field, ghost_button, heading, primary_button, switch},
 };
@@ -102,13 +95,6 @@ impl App {
             .unwrap_or_default()
     }
 
-    pub(crate) fn search_completed(&mut self, report: SearchReport) {
-        self.search.running = false;
-        self.search.cancel = None;
-        self.search.selected = None;
-        self.search.report = Some(report);
-    }
-
     /// The drawer's contents, inside the right panel the app reserves while it's open.
     pub(crate) fn search_drawer(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
@@ -122,7 +108,7 @@ impl App {
         header(ui, &t, &mut actions);
         ui.add_space(10.0);
 
-        let has_results = self.search.report.is_some() || self.search.running;
+        let has_results = self.search.report.is_some() || self.search.running();
         let form_h = if has_results {
             (ui.available_height() * 0.62).max(220.0)
         } else {
@@ -166,11 +152,8 @@ impl App {
     fn search_action(&mut self, action: Action) {
         match action {
             Action::Start => self.start_search(),
-            Action::Cancel => self.cancel_search(),
-            Action::Close => {
-                self.cancel_search();
-                self.search.open = false;
-            }
+            Action::Cancel => self.search.stop(),
+            Action::Close => self.search.close(),
             Action::Reset => {
                 let root = std::mem::take(&mut self.search.form.root);
                 self.search.form = Form {
@@ -209,14 +192,8 @@ impl App {
         }
     }
 
-    fn cancel_search(&mut self) {
-        if let Some(cancel) = &self.search.cancel {
-            cancel.store(true, Ordering::Relaxed);
-        }
-    }
-
     fn form_ui(&mut self, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-        let enabled = !self.search.running;
+        let enabled = !self.search.running();
         let current = self.default_search_root();
         let f = &mut self.search.form;
         let collapsed = &mut self.search.filters_collapsed;
@@ -364,7 +341,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(18.0);
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_enabled_ui(!self.search.running, |ui| {
+            ui.add_enabled_ui(!self.search.running(), |ui| {
                 let saved = ghost_button(ui, t, Some(glyph::STAR), "Saved", true)
                     .on_hover_text("Saved searches");
                 egui::Popup::menu(&saved).show(|ui| {
@@ -396,7 +373,7 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(18.0);
-                if self.search.running {
+                if self.search.running() {
                     if primary_button(ui, t, glyph::CLOSE, "Stop").clicked() {
                         actions.push(Action::Cancel);
                     }
@@ -420,15 +397,10 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            if self.search.running {
+            if self.search.running() {
                 ui.add(egui::Spinner::new().size(14.0).color(t.accent));
-                let stopping = self
-                    .search
-                    .cancel
-                    .as_ref()
-                    .is_some_and(|c| c.load(Ordering::Relaxed));
                 ui.label(
-                    RichText::new(if stopping {
+                    RichText::new(if self.search.stopping() {
                         "Stopping…"
                     } else {
                         "Searching…"
@@ -574,7 +546,7 @@ impl App {
 
     fn start_search(&mut self) {
         self.search.filters_collapsed = true;
-        if self.search.running {
+        if self.search.running() {
             return;
         }
         let request = match options(&self.search.form).and_then(SearchRequest::new) {
@@ -584,24 +556,17 @@ impl App {
                 return;
             }
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.search.cancel = Some(cancel.clone());
-        self.search.running = true;
-        self.search.error = None;
-        self.search.report = None;
-        self.search.selected = None;
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let engines = crate::search::Engines {
             windows_search: self.settings.windows_search,
             everything: self.settings.everything_ipc,
             content: self.content.shared().cloned(),
         };
-        thread::spawn(move || {
-            let report = crate::search::run_best(request, engines, &cancel);
-            if tx.send(Msg::SearchCompleted(Box::new(report))).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+        if let Err(error) =
+            self.search
+                .start(request, engines, &crate::ui::repaint::wake(&self.ctx))
+        {
+            self.search.error = Some(error);
+        }
     }
 }
 
