@@ -3,6 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use lucis_rover_platform::fs::os_path;
+
 #[derive(Debug)]
 pub(crate) struct AppDirs {
     pub config: Option<PathBuf>,
@@ -48,14 +50,15 @@ impl AppDirs {
     pub fn read_config(&self, name: &str) -> Option<String> {
         self.config
             .as_ref()
-            .and_then(|dir| fs::read_to_string(dir.join(name)).ok())
+            .and_then(|dir| fs::read_to_string(os_path(&dir.join(name))).ok())
     }
 
     pub fn write_config(&self, name: &str, contents: &str) -> std::io::Result<()> {
         let Some(dir) = &self.config else {
             return Ok(());
         };
-        fs::create_dir_all(dir)?;
+        let dir = os_path(dir);
+        fs::create_dir_all(&dir)?;
         let file = dir.join(name);
         let tmp = dir.join(format!("{name}.tmp"));
         fs::write(&tmp, contents)?;
@@ -77,6 +80,88 @@ impl AppDirs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lucis_rover_ops::osfs;
+
+    struct ConfigFixture(PathBuf);
+
+    impl ConfigFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "lucis-config-path-{:032x}",
+                windows::core::GUID::new().unwrap().to_u128()
+            ));
+            fs::create_dir(&root).unwrap();
+            for name in ["settings", "settings.", "settings "] {
+                osfs::create_dir_all(&root.join(name)).unwrap();
+            }
+            Self(root)
+        }
+
+        fn dirs(&self, name: &str) -> AppDirs {
+            let root = self.0.join(name);
+            AppDirs {
+                config: Some(root.clone()),
+                data: Some(root),
+                cache: None,
+            }
+        }
+    }
+
+    impl Drop for ConfigFixture {
+        fn drop(&mut self) {
+            for name in ["settings", "settings.", "settings "] {
+                let root = self.0.join(name);
+                for file in ["owned.json", "owned.json.tmp"] {
+                    if let Err(error) = osfs::remove_file(&root.join(file))
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        panic!("Couldn't clean owned configuration fixture: {error}");
+                    }
+                }
+                osfs::remove_dir(&root).unwrap();
+            }
+            fs::remove_dir(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn reads_preserve_literal_configuration_parents_instead_of_display_aliases() {
+        let fixture = ConfigFixture::new();
+        osfs::write(
+            &fixture.0.join("settings").join("owned.json"),
+            br#"{"source":"alias"}"#,
+        )
+        .unwrap();
+        for name in ["settings.", "settings "] {
+            osfs::write(
+                &fixture.0.join(name).join("owned.json"),
+                br#"{"source":"literal"}"#,
+            )
+            .unwrap();
+            assert_eq!(
+                fixture.dirs(name).read_config("owned.json").as_deref(),
+                Some(r#"{"source":"literal"}"#)
+            );
+        }
+    }
+
+    #[test]
+    fn writes_preserve_existing_alias_bytes_and_update_only_the_literal_parent() {
+        let fixture = ConfigFixture::new();
+        let alias = fixture.0.join("settings").join("owned.json");
+        osfs::write(&alias, br#"{"source":"alias"}"#).unwrap();
+        for name in ["settings.", "settings "] {
+            fixture
+                .dirs(name)
+                .write_config("owned.json", r#"{"source":"literal"}"#)
+                .unwrap();
+            assert_eq!(osfs::read(&alias).unwrap(), br#"{"source":"alias"}"#);
+            assert_eq!(
+                osfs::read(&fixture.0.join(name).join("owned.json")).unwrap(),
+                br#"{"source":"literal"}"#
+            );
+        }
+    }
 
     #[test]
     fn installed_data_locations_are_preserved() {

@@ -2360,6 +2360,20 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   protection, metadata/effects and shared installer reuse remain open, along with other
   Phase 3-5 items and the final full workspace/system/regression gate.
 
+- Configuration-directory native naming is fixed before cloud metadata-read migration.
+  Two owned red cases reproduced reading the trimmed directory alias and actually overwriting
+  that alias's different JSON bytes (2870). Shared `AppDirs` reads and atomic temp/rename writes
+  now use the existing native path preparer without changing discovery/portable/cache policy,
+  JSON formats or serialization. Both dot/space parents preserve their own contents and leave
+  the ordinary sibling untouched. The two new cases/all **31 selected cases pass**, formatting,
+  strict app all-target Clippy, build and whitespace pass (2871).
+  Evidence: session `refactor-cloud-tasks/config-path-verification.json`.
+  Only exact owned temporary files/directories were created/cleaned; no live settings,
+  credentials/accounts/mounts/UAC/WSL/disk/Bin/native UI were used. This does not fix the legacy
+  fixed temp-name collision, corruption recovery, revision tracking, missing-folder save policy
+  or arbitrary external writers. Those remain the separate JSON-store/persistence work.
+  Explicit cloud metadata input/Retry protection is next; other Phase 3-5/final gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
