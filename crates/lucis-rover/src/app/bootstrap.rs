@@ -148,18 +148,25 @@ impl App {
             icons: Default::default(),
             ctx,
         };
-        let restore_errors: Vec<_> = [app.restore_linux_mounts(), app.restore_saved_searches()]
-            .into_iter()
-            .filter_map(Result::err)
-            .collect();
-        if !restore_errors.is_empty() {
-            app.notify(restore_errors.join("\n"));
+        let mut startup_notices: Vec<_> =
+            [app.restore_linux_mounts(), app.restore_saved_searches()]
+                .into_iter()
+                .filter_map(Result::err)
+                .collect();
+        if !app.settings.long_paths_offered {
+            match crate::tools::long_paths_enabled() {
+                Ok(false) => {
+                    app.settings.long_paths_offered = true;
+                    startup_notices.push(
+                        "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.".to_owned(),
+                    );
+                }
+                Ok(true) => {}
+                Err(error) => startup_notices.push(error),
+            }
         }
-        if !app.settings.long_paths_offered && !crate::tools::long_paths_enabled() {
-            app.settings.long_paths_offered = true;
-            app.notify(
-                "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.",
-            );
+        if !startup_notices.is_empty() {
+            app.notify(startup_notices.join("\n"));
         }
         app.apply_settings(&app.ctx.clone());
         let fresh = saved.sides.is_empty();

@@ -80,6 +80,24 @@ pub(super) fn command_info(
     info(Some(path), bundled, result)
 }
 
+pub(super) fn file_info(path: Option<PathBuf>) -> Info {
+    let result = path.as_deref().map(lucis_rover_platform::fs::file_version);
+    let (version, error) = match result {
+        None => (None, None),
+        Some(Ok(version)) => (version, None),
+        Some(Err(error)) => (
+            None,
+            Some(format!("Couldn't read the file version: {error}")),
+        ),
+    };
+    Info {
+        path,
+        version,
+        bundled: false,
+        error,
+    }
+}
+
 fn parsed_version(text: &str, parse: fn(&str) -> Option<String>) -> Result<String, String> {
     parse(text)
         .filter(|value| is_version(value))

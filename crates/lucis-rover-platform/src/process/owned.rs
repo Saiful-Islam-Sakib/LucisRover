@@ -13,7 +13,7 @@ use windows::{
             Shell::{
                 SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
             },
-            WindowsAndMessaging::SW_HIDE,
+            WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL},
         },
     },
     core::{PCWSTR, w},
@@ -27,6 +27,15 @@ impl OwnedProcess {
     }
 
     pub fn elevated(executable: &Path, parameters: &OsStr) -> io::Result<Self> {
+        Self::elevated_with_show(executable, parameters, SW_HIDE.0)
+    }
+
+    /// Preserves interactive installer windows while retaining the returned process.
+    pub fn elevated_visible(executable: &Path, parameters: &OsStr) -> io::Result<Self> {
+        Self::elevated_with_show(executable, parameters, SW_SHOWNORMAL.0)
+    }
+
+    fn elevated_with_show(executable: &Path, parameters: &OsStr, show: i32) -> io::Result<Self> {
         let executable = crate::wstr::wide_path_checked(executable)?;
         let parameters = crate::wstr::wide_checked(parameters)?;
         let _apartment = crate::com::Apartment::sta()?;
@@ -36,12 +45,12 @@ impl OwnedProcess {
             lpVerb: w!("runas"),
             lpFile: PCWSTR(executable.as_ptr()),
             lpParameters: PCWSTR(parameters.as_ptr()),
-            nShow: SW_HIDE.0,
+            nShow: show,
             ..Default::default()
         };
         // SAFETY: every input pointer has terminated, retained storage; COM is initialized
         // on this thread. The successful process handle is transferred to one owner.
-        unsafe { ShellExecuteExW(&mut launch) }.map_err(io::Error::other)?;
+        unsafe { ShellExecuteExW(&mut launch) }.map_err(crate::error::io_error)?;
         if launch.hProcess.is_invalid() {
             return Err(io::Error::other(
                 "The elevated launch did not return an owned process handle.",
@@ -77,13 +86,15 @@ impl OwnedProcess {
     pub fn wait(&self) -> io::Result<u32> {
         // SAFETY: the retained process object cannot be closed during this wait.
         let result = unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), INFINITE) };
-        if result != WAIT_OBJECT_0 {
-            return Err(io::Error::last_os_error());
+        match result {
+            WAIT_OBJECT_0 => {}
+            WAIT_FAILED => return Err(io::Error::last_os_error()),
+            _ => return Err(io::Error::other("Unexpected process wait result.")),
         }
         let mut code = 0;
         // SAFETY: the signalled process remains owned and the output is valid for this query.
         unsafe { GetExitCodeProcess(HANDLE(self.0.as_raw_handle()), &mut code) }
-            .map_err(io::Error::other)?;
+            .map_err(crate::error::io_error)?;
         Ok(code)
     }
 }
@@ -95,6 +106,20 @@ mod tests {
         os::windows::process::CommandExt,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn visible_elevation_rejects_nul_before_native_dispatch() {
+        let error =
+            OwnedProcess::elevated_visible(Path::new("cmd.exe\0other"), OsStr::new("/c exit 0"))
+                .err()
+                .expect("an embedded path NUL must fail before any elevation");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let error =
+            OwnedProcess::elevated_visible(Path::new("cmd.exe"), OsStr::new("/c exit\0other"))
+                .err()
+                .expect("an embedded argument NUL must fail before any elevation");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn waits_on_the_owned_process_and_retains_its_nonzero_exit() {

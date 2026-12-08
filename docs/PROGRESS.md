@@ -2235,6 +2235,32 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   accepted installers, then worker ownership/cloud reuse, remain next. Other Phase 3-5/final
   workspace/system gates are still incomplete.
 
+- Component installation/native-fact safety is complete before worker ownership. Accepted
+  WinGet/bundled-rclone installers now use retained-output-bounded mutation capture instead
+  of destructive read timeouts. Failures retain partial/unconfirmed effects; truncation and
+  successful stderr remain explicit, and the read-only empty-list status is never installation
+  success. WSL/registry elevation preserves visible windows while owning/checking its returned
+  process and exit code. Messages promise installer completion, not component readiness.
+  Long-path registry failures are unknown, not disabled; startup/Settings retain diagnostics
+  and correctly describe compatible-program/filesystem limits.
+  The existing version reader's actual red case dropped the fourth field (tools 2837).
+  Extracted native API prototypes also exposed compatibility-adjusted version facts and
+  literal-native-path failures (2838/2840); those prototypes were discarded, not shipped.
+  A safe bounded PE resource reader now uses the selected opened native file, preserves all
+  four on-disk fields and never loads an image or searches an alternate DLL name.
+  Ten new cases and all **65 selected cases pass** (19 platform facts/process, nine helper,
+  37 app tools/WSL), with formatting, strict three-package all-target Clippy, app/helper builds
+  and whitespace checks (tools 2842). An intermediate binding compile error (2839) and the
+  corrected array-chunk Clippy findings (2841) are not behavioral reds.
+  Evidence: `refactor-tools-tasks/install-integrity-verification.json`. Version checks read
+  system CMD and exclusive native-name/extensionless copies; process tests use owned children.
+  No host installation/update, registry write/UAC, actual helper, WSL/Linux/disk operation or
+  new native-window replay was performed. Captured Windows descendants are retained, but
+  external services/brokers/Linux work are not thereby proven finished; visible elevation
+  owns the returned process, not an arbitrary external process tree.
+  Component worker ownership/cloud reuse is next. Remaining Phase 3-5/final workspace/system
+  regression gates are still incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

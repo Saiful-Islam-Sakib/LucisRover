@@ -5,6 +5,15 @@ mod access;
 pub use access::{open_for_update, open_snapshot};
 pub use lucis_rover_core::path::os_path;
 
+#[cfg(windows)]
+mod config;
+#[cfg(windows)]
+pub use config::long_paths_enabled;
+#[cfg(windows)]
+mod version;
+#[cfg(windows)]
+pub use version::file_version;
+
 pub mod copy;
 #[cfg(windows)]
 mod copy_windows;

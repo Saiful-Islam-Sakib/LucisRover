@@ -3,14 +3,14 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
 };
 
 pub(crate) use crate::platform::process::output;
 
+mod install;
 mod reads;
 mod updates;
 pub use updates::CheckOutput;
@@ -223,8 +223,8 @@ impl Components {
                 .get(&c)
                 .cloned()
                 .unwrap_or_default();
-            install(c, &info)?;
-            Ok(format!("{} is ready.", c.label()))
+            let outcome = install::install(c, &info)?;
+            Ok(outcome.message(format!("{} installer finished.", c.label())))
         });
     }
 
@@ -245,6 +245,7 @@ impl Components {
                 state.available.clone()
             };
             let mut done = Vec::new();
+            let mut warnings = Vec::new();
             for c in Comp::ALL {
                 let i = info.get(&c).cloned().unwrap_or_default();
                 if !i.installed() || !available.contains_key(&c) {
@@ -252,14 +253,23 @@ impl Components {
                 }
                 me.state.lock().unwrap().busy = Some(format!("Updating {}…", c.label()));
                 (me.repaint)();
-                install(c, &i).map_err(|e| format!("{}: {e}", c.label()))?;
+                let outcome = install::install(c, &i).map_err(|error| {
+                    let completed = if done.is_empty() {
+                        String::new()
+                    } else {
+                        format!("Installers already finished: {}.\n", done.join(", "))
+                    };
+                    format!("{completed}{}: {error}\n{}", c.label(), warnings.join("\n"))
+                })?;
+                warnings.extend(outcome.warnings);
                 done.push(c.label());
             }
-            Ok(if done.is_empty() {
+            let message = if done.is_empty() {
                 "No component updates were reported by this check.".to_owned()
             } else {
-                format!("Updated {}.", done.join(", "))
-            })
+                format!("Installers finished: {}.", done.join(", "))
+            };
+            Ok(install::InstallOutcome { warnings }.message(message))
         });
     }
 }
@@ -289,23 +299,11 @@ fn detect(c: Comp) -> Info {
         }
         Comp::WinFsp => {
             let path = crate::cloud::winfsp_dll();
-            let version = path.as_deref().and_then(file_version);
-            Info {
-                path,
-                version,
-                bundled: false,
-                error: None,
-            }
+            reads::file_info(path)
         }
         Comp::Everything => {
             let path = everything_exe();
-            let version = path.as_deref().and_then(file_version);
-            Info {
-                path,
-                version,
-                bundled: false,
-                error: None,
-            }
+            reads::file_info(path)
         }
         Comp::Git => {
             let path = find_on_path("git.exe").or_else(|| {
@@ -338,93 +336,9 @@ fn everything_exe() -> Option<PathBuf> {
     cands.into_iter().find(|p| p.is_file())
 }
 
-/// "1.2.3.4" from a file's version resource.
-pub fn file_version(path: &Path) -> Option<String> {
-    use windows::{
-        Win32::Storage::FileSystem::{
-            GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-        },
-        core::{PCWSTR, w},
-    };
-    let wide = crate::platform::wstr::wide(path);
-    unsafe {
-        let size = GetFileVersionInfoSizeW(PCWSTR(wide.as_ptr()), None);
-        if size == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; size as usize];
-        GetFileVersionInfoW(PCWSTR(wide.as_ptr()), None, size, buf.as_mut_ptr().cast()).ok()?;
-        let mut ptr = std::ptr::null_mut();
-        let mut len = 0;
-        if !VerQueryValueW(buf.as_ptr().cast(), w!("\\"), &mut ptr, &mut len).as_bool()
-            || ptr.is_null()
-        {
-            return None;
-        }
-        let info = &*(ptr as *const VS_FIXEDFILEINFO);
-        let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
-        Some(format!("{}.{}.{}", ms >> 16, ms & 0xffff, ls >> 16))
-    }
-}
-
-// ---- updates and installs --------------------------------------------------------------
-
-fn install(c: Comp, info: &Info) -> Result<(), String> {
-    match c {
-        Comp::Rclone if info.bundled => {
-            let p = info.path.as_ref().ok_or("rclone is missing.")?;
-            output(Command::new(p).args(["selfupdate", "--stable"]), 600).map(|_| ())
-        }
-        Comp::Wsl => {
-            let args = if info.installed() {
-                "--update"
-            } else {
-                "--install --no-distribution"
-            };
-            elevated("wsl.exe", args)
-        }
-        _ => {
-            let id = c.winget_id().ok_or("No installer is known.")?;
-            let verb = if info.installed() {
-                "upgrade"
-            } else {
-                "install"
-            };
-            let mut cmd = Command::new("winget");
-            cmd.args([verb, "-e", "--id", id, "--silent"])
-                .args(["--accept-package-agreements", "--accept-source-agreements"])
-                .arg("--disable-interactivity");
-            match output(&mut cmd, 900) {
-                Ok(_) => Ok(()),
-                Err(e) if e.starts_with("Couldn't start") => Err(
-                    "winget (App Installer) isn't available. Get it from the Microsoft Store."
-                        .into(),
-                ),
-                Err(e) => Err(e),
-            }
-        }
-    }
-}
-
-/// Whether Windows' system-wide `LongPathsEnabled` switch is on. The app's manifest already opts
-/// in, so with it on every path length works, including in programs we start.
-pub fn long_paths_enabled() -> bool {
-    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
-    use windows::core::w;
-    let mut v: u32 = 0;
-    let mut size = size_of::<u32>() as u32;
-    let ok = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!(r"SYSTEM\CurrentControlSet\Control\FileSystem"),
-            w!("LongPathsEnabled"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut v).cast()),
-            Some(&mut size),
-        )
-    };
-    ok.is_ok() && v == 1
+pub fn long_paths_enabled() -> Result<bool, String> {
+    lucis_rover_platform::fs::long_paths_enabled()
+        .map_err(|error| format!("Couldn't read Windows' long-path setting: {error}"))
 }
 
 impl Components {
@@ -433,61 +347,17 @@ impl Components {
         self.start(
             "Allowing long paths… Windows will ask for permission.",
             |_| {
-                elevated(
+                install::elevated(
                     "reg.exe",
                     r"add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f",
                 )?;
-                if long_paths_enabled() {
-                    Ok("Long paths are on. Programs started from now on can use them.".to_owned())
+                if long_paths_enabled()? {
+                    Ok("Windows long-path support is on. Compatible programs can use it after restarting.".to_owned())
                 } else {
                     Err("Windows didn't save the setting.".to_owned())
                 }
             },
         );
-    }
-}
-
-/// Runs a program as administrator (UAC prompt) and waits for it.
-fn elevated(exe: &str, args: &str) -> Result<(), String> {
-    use windows::{
-        Win32::{
-            Foundation::CloseHandle,
-            System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
-            UI::{
-                Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
-                WindowsAndMessaging::SW_SHOWNORMAL,
-            },
-        },
-        core::{PCWSTR, w},
-    };
-    let exe_w: Vec<u16> = exe.encode_utf16().chain([0]).collect();
-    let args_w: Vec<u16> = args.encode_utf16().chain([0]).collect();
-    let mut info = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: w!("runas"),
-        lpFile: PCWSTR(exe_w.as_ptr()),
-        lpParameters: PCWSTR(args_w.as_ptr()),
-        nShow: SW_SHOWNORMAL.0,
-        ..Default::default()
-    };
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
-        if e.code().0 as u32 == 0x800704C7 {
-            "Cancelled.".to_owned()
-        } else {
-            format!("Couldn't start {exe}: {}", e.message())
-        }
-    })?;
-    let mut code = 0;
-    unsafe {
-        WaitForSingleObject(info.hProcess, INFINITE);
-        let _ = GetExitCodeProcess(info.hProcess, &mut code);
-        let _ = CloseHandle(info.hProcess);
-    }
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(format!("{exe} finished with error code {code:#x}."))
     }
 }
 

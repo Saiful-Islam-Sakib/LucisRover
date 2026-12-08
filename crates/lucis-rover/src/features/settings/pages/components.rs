@@ -173,14 +173,15 @@ pub(in crate::features::settings) fn components_page(
     }
     section(ui, "WINDOWS SETTINGS", t);
     if shown(ui, t, "long paths 260 characters MAX_PATH LongPathsEnabled") {
-        let on = crate::tools::long_paths_enabled();
-        let desc = if on {
-            "On: paths longer than 260 characters work here and in other programs."
-        } else {
-            "Off: Lucis Rover still handles long paths itself, but programs it opens them in may fail."
+        let setting = crate::tools::long_paths_enabled();
+        let can_enable = matches!(&setting, Ok(false));
+        let desc = match setting {
+            Ok(true) => "On: opted-in Windows programs can use paths longer than 260 characters. Filesystem limits still apply.".to_owned(),
+            Ok(false) => "Off: Lucis Rover still handles long paths itself, but programs it opens them in may fail.".to_owned(),
+            Err(error) => error,
         };
-        row(ui, t, "Long paths", desc, |ui| {
-            if !on {
+        row(ui, t, "Long paths", &desc, |ui| {
+            if can_enable {
                 if ui
                     .add_enabled(busy.is_none(), Button::new("Turn on"))
                     .on_hover_text("Windows will ask for administrator permission")
