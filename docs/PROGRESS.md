@@ -1344,11 +1344,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   corrupt cache, blocked cache parent and missing watch roots have explicit diagnostics.
   Native two-file indexed search still shows selected `right.rs`, 132 B and "from the index";
   the entire before/after scene is **raw-zero**, no masks, and both fixture hashes survive.
-  The process exits normally with its background service stopped (2603).
+  The helper observed process exit (2603), but did not yet assert its exit code;
+  the later exit-checked replay is recorded below.
   Evidence: `refactor-index-workers/verification.json`. Index roots are restricted to the
   exclusive fixture; no real drive scan/admin action is exercised. The underlying scoped
   directory-reader pool still needs separate failure/cancellation supervision; content writer
   ownership and remaining Phase 3-5/final workspace/system gates are not complete.
+
+- The native capture helper now rejects nonzero app exits before converting a captured
+  image and includes the exit code in successful output. An owned mock reproduced the
+  old false success for exit **42** (2611); exit 42 is now rejected and exit zero accepted,
+  with no real mock process launched (2615).
+  A real, isolated indexed-search replay asserts **exit=0**, selected `right.rs`/132 B,
+  cache creation and unchanged fixture hashes (2612). Its strict comparison has **66**
+  changed pixels, all in the elapsed digit (1 ms versus 2 ms), bounding box
+  `[1607,1096,1614,1107]`; every other pixel matches (2614). No masks or recapture.
+  Earlier pixel references remain valid, but observed process termination alone must
+  not be described as a successful exit-code assertion.
+  Evidence: `refactor-index-workers/harness-exit-verification.json`. This strengthens
+  the existing harness; full asserted native CI/performance/system coverage remains pending.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -19,8 +19,9 @@ Start-Sleep -Milliseconds 2500
 $p.Refresh()
 $mem = "privateMB=$([math]::Round($p.PrivateMemorySize64/1MB)) workingSetMB=$([math]::Round($p.WorkingSet64/1MB))"
 if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id; Write-Output "TIMEOUT $mem"; exit 1 }
+if ($p.ExitCode -ne 0) { Write-Output "APP FAILED exit=$($p.ExitCode) $mem"; exit 1 }
 if (-not (Test-Path $bmpPath)) { Write-Output "NO SNAPSHOT exit=$($p.ExitCode) $mem"; exit 1 }
 Add-Type -AssemblyName System.Drawing
 $b = [Drawing.Bitmap]::new($bmpPath); $b.Save($Out, [Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
 Remove-Item $bmpPath
-Write-Output "pid=$($p.Id) $mem shot=$Out"
+Write-Output "pid=$($p.Id) exit=$($p.ExitCode) $mem shot=$Out"
