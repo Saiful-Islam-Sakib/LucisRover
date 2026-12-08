@@ -6,9 +6,11 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     mem::size_of,
     os::windows::{ffi::OsStrExt, io::FromRawHandle},
-    process::Command,
+    process::{Command, Output},
+    time::Duration,
 };
 
+use lucis_rover_platform::process::{self, MAX_OUTPUT, RunError};
 use lucis_rover_storage::helper::{
     HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest, HelperResponse,
 };
@@ -186,8 +188,15 @@ fn process_request(request: HelperRequest) -> HelperResponse {
 /// Reads Windows' reliability counters for one disk (needs admin) and returns them as a JSON
 /// `SmartReport`. Read-only.
 fn read_drive_health(disk_number: u32) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    read_drive_health_using(disk_number, |command, timeout, limit| {
+        process::capture_bytes(command, timeout, None, limit)
+    })
+}
+
+fn read_drive_health_using(
+    disk_number: u32,
+    run: impl FnOnce(&mut Command, Duration, usize) -> Result<Output, RunError>,
+) -> Result<String, String> {
     let script = format!(
         "$d = Get-PhysicalDisk | Where-Object {{ $_.DeviceId -eq '{disk_number}' }}; \
          if (-not $d) {{ exit 2 }}; \
@@ -196,11 +205,10 @@ fn read_drive_health(disk_number: u32) -> Result<String, String> {
          WriteErrorsUncorrected, StartStopCycleCount, LoadUnloadCycleCount | \
          ConvertTo-Json -Compress"
     );
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Couldn't start PowerShell to read the drive's health: {e}"))?;
+    let mut command = Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    let output = run(&mut command, Duration::from_secs(30), MAX_OUTPUT)
+        .map_err(|error| format!("Couldn't read the drive's health counters: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "Windows couldn't read this drive's health counters. {}",
@@ -563,6 +571,52 @@ fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn health_commands_use_private_job_capture_with_time_and_output_bounds() {
+        let json = read_drive_health_using(7, |command, timeout, limit| {
+            assert_eq!(command.get_program(), "powershell.exe");
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(&args[..3], ["-NoProfile", "-NonInteractive", "-Command"]);
+            let script = args[3].to_str().unwrap();
+            assert!(script.contains("$_.DeviceId -eq '7'"));
+            assert!(script.contains("Get-StorageReliabilityCounter"));
+            assert_eq!(timeout, Duration::from_secs(30));
+            assert_eq!(limit, MAX_OUTPUT);
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout: br#"{"Temperature":35,"ReadErrorsTotal":4}"#.to_vec(),
+                stderr: vec![],
+            })
+        })
+        .unwrap();
+        let report: lucis_rover_storage::smart::SmartReport = serde_json::from_str(&json).unwrap();
+        assert_eq!(report.temperature_c, Some(35));
+        assert_eq!(report.read_errors_total, Some(4));
+    }
+
+    #[test]
+    fn health_capture_and_native_failures_are_explicit() {
+        for error in [
+            RunError::TimedOut,
+            RunError::OutputLimit { limit: MAX_OUTPUT },
+        ] {
+            let expected = error.to_string();
+            let message = read_drive_health_using(7, |_, _, _| Err(error)).unwrap_err();
+            assert!(message.contains(&expected));
+        }
+        let error = read_drive_health_using(7, |_, _, _| {
+            Ok(Output {
+                status: std::process::ExitStatus::from_raw(2),
+                stdout: vec![],
+                stderr: vec![],
+            })
+        })
+        .unwrap_err();
+        assert!(error.contains("Windows couldn't read"));
+        assert!(error.contains("No additional details"));
+    }
 
     #[test]
     fn validates_only_volume_guids_and_local_mount_points() {

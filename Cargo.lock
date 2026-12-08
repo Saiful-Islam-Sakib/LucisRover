@@ -2633,6 +2633,7 @@ version = "0.1.0"
 dependencies = [
  "embed-manifest",
  "lucis-rover-index",
+ "lucis-rover-platform",
  "lucis-rover-storage",
  "serde_json",
  "windows 0.101.0",

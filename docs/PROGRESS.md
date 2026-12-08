@@ -1782,6 +1782,16 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   and actual-process lifetime follow separately. No UAC, actual helper, hardware/disk action,
   real WSL or unrelated process was used. Remaining Phase 3-5/final gates are incomplete.
 
+- Administrator health PowerShell now adopts shared contained raw capture with a
+  30-second deadline and 16 MiB output cap instead of unbounded `.output()`.
+  Existing script/counter projection and explicit native errors are retained.
+  Two injected command/bounds/failure cases and seven process cases pass, with formatting,
+  strict helper all-target Clippy, helper build and whitespace (2745). Added the existing
+  platform dependency edge only; no versions or packages changed. No PowerShell hardware
+  query, UAC, actual helper, WSL or disk action was invoked. Mutating helper commands
+  intentionally did not acquire a destructive timeout. IPC and actual helper-process
+  lifetime remain the next prerequisite; remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
