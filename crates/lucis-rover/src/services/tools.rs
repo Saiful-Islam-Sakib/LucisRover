@@ -2,16 +2,18 @@
 //! them with winget (rclone selfupdate for the copy we ship, `wsl --update` for WSL).
 
 use std::{
-    collections::HashMap,
-    os::windows::process::CommandExt,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{Arc, Mutex},
     thread,
 };
 
-use crate::platform::process::CREATE_NO_WINDOW;
 pub(crate) use crate::platform::process::output;
+
+mod reads;
+mod updates;
+pub use updates::CheckOutput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Comp {
@@ -77,6 +79,7 @@ pub struct Info {
     pub version: Option<String>,
     /// The copy shipped with the app (in its `tools` folder).
     pub bundled: bool,
+    pub error: Option<String>,
 }
 
 impl Info {
@@ -92,9 +95,39 @@ pub struct State {
     pub available: HashMap<Comp, String>,
     pub detected: bool,
     pub checked_updates: bool,
+    pub checked: HashSet<Comp>,
+    pub check_output: Vec<CheckOutput>,
     /// What's running now, e.g. "Installing Git…".
     pub busy: Option<String>,
     pub message: Option<Result<String, String>>,
+}
+
+impl State {
+    fn apply_check(&mut self, report: updates::UpdateCheck) -> Result<String, String> {
+        let message = report.message();
+        for comp in &report.checked {
+            self.available.remove(comp);
+        }
+        self.checked_updates = report.errors.is_empty();
+        self.available.extend(report.available);
+        self.checked = report.checked;
+        self.check_output = report.output;
+        message
+    }
+
+    fn apply_detection(&mut self, info: HashMap<Comp, Info>) {
+        for comp in Comp::ALL {
+            let before = self.info.get(&comp);
+            let after = info.get(&comp);
+            if before.map(|i| (&i.path, i.bundled)) != after.map(|i| (&i.path, i.bundled)) {
+                self.available.remove(&comp);
+                self.checked.remove(&comp);
+                self.checked_updates = false;
+            }
+        }
+        self.info = info;
+        self.detected = true;
+    }
 }
 
 #[derive(Clone)]
@@ -131,11 +164,10 @@ impl Components {
             let info = detect_all();
             {
                 let mut s = me.state.lock().unwrap();
-                s.info = info;
-                s.detected = true;
+                s.apply_detection(info);
                 s.busy = None;
                 if r.is_ok() {
-                    // Anything now at or past the offered version is up to date.
+                    // An exact installed match no longer needs that offer.
                     let info = s.info.clone();
                     s.available
                         .retain(|c, v| info.get(c).and_then(|i| i.version.as_ref()) != Some(v));
@@ -157,16 +189,10 @@ impl Components {
     /// Asks winget (and rclone) which components have newer versions.
     pub fn check_updates(&self) {
         self.start("Checking for component updates…", |me| {
-            let available = check_updates();
-            let n = available.len();
+            let info = me.state.lock().unwrap().info.clone();
+            let report = updates::check(&info, None);
             let mut s = me.state.lock().unwrap();
-            s.available = available;
-            s.checked_updates = true;
-            Ok(match n {
-                0 => "All components are up to date.".to_owned(),
-                1 => "1 update is available.".to_owned(),
-                n => format!("{n} updates are available."),
-            })
+            s.apply_check(report)
         });
     }
 
@@ -202,15 +228,22 @@ impl Components {
         });
     }
 
-    /// Updates every installed component that has an update (all installed ones if no check
-    /// has run). Runs one after another; stops at the first failure.
+    /// Updates reported installed components, checking first when necessary.
+    /// Runs one after another; stops at the first failure.
     pub fn update_all(&self) {
         self.start("Updating components…", |me| {
             let (info, available, checked) = {
                 let s = me.state.lock().unwrap();
                 (s.info.clone(), s.available.clone(), s.checked_updates)
             };
-            let available = if checked { available } else { check_updates() };
+            let available = if checked {
+                available
+            } else {
+                let report = updates::check(&info, None);
+                let mut state = me.state.lock().unwrap();
+                state.apply_check(report)?;
+                state.available.clone()
+            };
             let mut done = Vec::new();
             for c in Comp::ALL {
                 let i = info.get(&c).cloned().unwrap_or_default();
@@ -223,7 +256,7 @@ impl Components {
                 done.push(c.label());
             }
             Ok(if done.is_empty() {
-                "All components are up to date.".to_owned()
+                "No component updates were reported by this check.".to_owned()
             } else {
                 format!("Updated {}.", done.join(", "))
             })
@@ -252,18 +285,7 @@ fn detect(c: Comp) -> Info {
         Comp::Rclone => {
             let path = crate::cloud::find_rclone();
             let bundled = path.is_some() && path == bundled("rclone.exe");
-            let version = path.as_ref().and_then(|p| {
-                let out = output(Command::new(p).arg("version"), 15).ok()?;
-                out.lines()
-                    .next()?
-                    .strip_prefix("rclone v")
-                    .map(str::to_owned)
-            });
-            Info {
-                path,
-                version,
-                bundled,
-            }
+            reads::command_info(path, bundled, &["version"], reads::rclone_version, None)
         }
         Comp::WinFsp => {
             let path = crate::cloud::winfsp_dll();
@@ -272,6 +294,7 @@ fn detect(c: Comp) -> Info {
                 path,
                 version,
                 bundled: false,
+                error: None,
             }
         }
         Comp::Everything => {
@@ -281,48 +304,19 @@ fn detect(c: Comp) -> Info {
                 path,
                 version,
                 bundled: false,
+                error: None,
             }
         }
         Comp::Git => {
             let path = find_on_path("git.exe").or_else(|| {
                 Some(PathBuf::from(r"C:\Program Files\Git\cmd\git.exe")).filter(|p| p.is_file())
             });
-            let version = path.as_ref().and_then(|p| {
-                let out = output(Command::new(p).arg("--version"), 15).ok()?;
-                let v = out.trim().strip_prefix("git version ")?;
-                Some(v.split(".windows").next().unwrap_or(v).to_owned())
-            });
-            Info {
-                path,
-                version,
-                bundled: false,
-            }
+            reads::command_info(path, false, &["--version"], reads::git_version, None)
         }
         Comp::Wsl => {
             // The inbox wsl.exe exists even when WSL isn't installed; --version only works on
             // the Store/MSI WSL.
-            let out = Command::new("wsl.exe")
-                .arg("--version")
-                .creation_flags(CREATE_NO_WINDOW)
-                .stdin(Stdio::null())
-                .output();
-            match out {
-                Ok(o) if o.status.success() => {
-                    let text = crate::wsl::decode_output(&o.stdout);
-                    let version = text.lines().next().and_then(|l| {
-                        l.rsplit(':')
-                            .next()
-                            .map(|v| v.trim().to_owned())
-                            .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                    });
-                    Info {
-                        path: Some(PathBuf::from("wsl.exe")),
-                        version,
-                        bundled: false,
-                    }
-                }
-                _ => Info::default(),
-            }
+            reads::wsl_info(None)
         }
     }
 }
@@ -374,57 +368,6 @@ pub fn file_version(path: &Path) -> Option<String> {
 }
 
 // ---- updates and installs --------------------------------------------------------------
-
-fn check_updates() -> HashMap<Comp, String> {
-    let mut found = HashMap::new();
-    let mut cmd = Command::new("winget");
-    cmd.args([
-        "upgrade",
-        "--include-unknown",
-        "--accept-source-agreements",
-        "--disable-interactivity",
-    ]);
-    if let Ok(out) = output(&mut cmd, 300) {
-        found.extend(parse_winget_upgrades(&out));
-    }
-    // The bundled rclone isn't known to winget; ask rclone itself.
-    if let Some(p) = bundled("rclone.exe")
-        && let Ok(out) = output(Command::new(p).args(["selfupdate", "--check"]), 60)
-        && let Some(v) = parse_rclone_check(&out)
-    {
-        found.insert(Comp::Rclone, v);
-    }
-    found
-}
-
-/// Rows of `winget upgrade` look like `Name  Id  Version  Available  Source`.
-fn parse_winget_upgrades(out: &str) -> HashMap<Comp, String> {
-    let mut found = HashMap::new();
-    for line in out.lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        for c in Comp::ALL {
-            let Some(id) = c.winget_id() else { continue };
-            if let Some(i) = words.iter().position(|w| w.eq_ignore_ascii_case(id))
-                && let Some(avail) = words.get(i + 2)
-            {
-                found.insert(c, (*avail).to_owned());
-            }
-        }
-    }
-    found
-}
-
-/// `rclone selfupdate --check` prints `yours:  1.66.0` and `latest: 1.68.1  (released …)`.
-fn parse_rclone_check(out: &str) -> Option<String> {
-    let field = |name: &str| {
-        out.lines()
-            .find_map(|l| l.trim().strip_prefix(name))
-            .and_then(|r| r.split_whitespace().next())
-            .map(|v| v.trim_start_matches('v').to_owned())
-    };
-    let (yours, latest) = (field("yours:")?, field("latest:")?);
-    (yours != latest).then_some(latest)
-}
 
 fn install(c: Comp, info: &Info) -> Result<(), String> {
     match c {
@@ -550,6 +493,7 @@ fn elevated(exe: &str, args: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::updates::{parse_rclone_check, parse_winget_upgrades};
     use super::*;
 
     #[test]
@@ -571,8 +515,68 @@ mod tests {
     #[test]
     fn rclone_selfupdate_check() {
         let newer = "yours:  1.66.0\nlatest: 1.68.1  (released 2024-09-24)\n";
-        assert_eq!(parse_rclone_check(newer).as_deref(), Some("1.68.1"));
+        assert_eq!(
+            parse_rclone_check(newer).unwrap().as_deref(),
+            Some("1.68.1")
+        );
         let same = "yours:  1.68.1\nlatest: 1.68.1  (released 2024-09-24)\n";
-        assert_eq!(parse_rclone_check(same), None);
+        assert_eq!(parse_rclone_check(same).unwrap(), None);
+    }
+
+    #[test]
+    fn failed_sources_keep_known_offers_without_marking_them_current() {
+        let mut state = State {
+            available: HashMap::from([(Comp::Git, "2.47.1".to_owned())]),
+            checked: HashSet::from([Comp::Git]),
+            checked_updates: true,
+            ..Default::default()
+        };
+        let report = updates::UpdateCheck {
+            checked: HashSet::from([Comp::Rclone]),
+            errors: vec!["WinGet is unavailable".to_owned()],
+            ..Default::default()
+        };
+        assert!(state.apply_check(report).is_err());
+        assert_eq!(
+            state.available.get(&Comp::Git).map(String::as_str),
+            Some("2.47.1")
+        );
+        assert!(!state.checked.contains(&Comp::Git));
+        assert!(!state.checked_updates);
+        let report = updates::UpdateCheck {
+            checked: HashSet::from([Comp::Git]),
+            ..Default::default()
+        };
+        assert!(state.apply_check(report).is_ok());
+        assert!(!state.available.contains_key(&Comp::Git));
+    }
+
+    #[test]
+    fn detection_target_changes_invalidate_only_related_offers() {
+        let before = Info {
+            path: Some(PathBuf::from(r"C:\system\rclone.exe")),
+            ..Default::default()
+        };
+        let after = Info {
+            path: Some(PathBuf::from(r"C:\bundled\rclone.exe")),
+            bundled: true,
+            ..Default::default()
+        };
+        let mut state = State {
+            info: HashMap::from([(Comp::Rclone, before)]),
+            available: HashMap::from([
+                (Comp::Rclone, "1.69.0".to_owned()),
+                (Comp::Git, "2.47.1".to_owned()),
+            ]),
+            checked: HashSet::from([Comp::Rclone, Comp::Git]),
+            checked_updates: true,
+            ..Default::default()
+        };
+        state.apply_detection(HashMap::from([(Comp::Rclone, after)]));
+        assert!(!state.available.contains_key(&Comp::Rclone));
+        assert!(state.available.contains_key(&Comp::Git));
+        assert!(!state.checked.contains(&Comp::Rclone));
+        assert!(state.checked.contains(&Comp::Git));
+        assert!(!state.checked_updates);
     }
 }

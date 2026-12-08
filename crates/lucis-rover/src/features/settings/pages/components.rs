@@ -11,7 +11,7 @@ pub(in crate::features::settings) fn components_page(
 ) {
     use crate::tools::Comp;
     comps.detect(false);
-    let (info, available, busy, message, detected, checked) = {
+    let (info, available, busy, message, detected, checked, check_output) = {
         let s = comps.state.lock().unwrap();
         (
             s.info.clone(),
@@ -19,7 +19,8 @@ pub(in crate::features::settings) fn components_page(
             s.busy.clone(),
             s.message.clone(),
             s.detected,
-            s.checked_updates,
+            s.checked.clone(),
+            s.check_output.clone(),
         )
     };
     if shown(
@@ -82,15 +83,40 @@ pub(in crate::features::settings) fn components_page(
                 ui.label(RichText::new(text).size(t.small()).color(color));
             }
         }
+        if !check_output.is_empty() {
+            ui.collapsing("Update-check output (including source warnings)", |ui| {
+                ui.label(
+                    RichText::new("These sources report available updates; an empty list is not proof every installed version is current.")
+                        .size(t.small())
+                        .color(t.muted),
+                );
+                eframe::egui::ScrollArea::vertical()
+                    .id_salt("component-update-output")
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        for output in &check_output {
+                            ui.label(RichText::new(output.source).strong());
+                            ui.label(RichText::new(&output.text).monospace().size(t.small()));
+                        }
+                    });
+            });
+        }
     }
     section(ui, "COMPONENTS", t);
     for c in Comp::ALL {
         let i = info.get(&c).cloned().unwrap_or_default();
         let status = if !detected {
             "Checking…".to_owned()
+        } else if let Some(error) = &i.error {
+            format!("Could not verify: {error}")
         } else if let Some(v) = available.get(&c).filter(|_| i.installed()) {
+            let label = if checked.contains(&c) {
+                "Update reported"
+            } else {
+                "Previously reported update (recheck needed)"
+            };
             format!(
-                "Update available: {} → {v}",
+                "{label}: {} → {v}",
                 i.version.as_deref().unwrap_or("installed")
             )
         } else if i.installed() {
@@ -99,7 +125,11 @@ pub(in crate::features::settings) fn components_page(
                 .as_deref()
                 .map(|v| format!("Version {v}"))
                 .unwrap_or_else(|| "Installed".to_owned());
-            let up = if checked { " · up to date" } else { "" };
+            let up = if checked.contains(&c) {
+                " · no update reported"
+            } else {
+                ""
+            };
             let b = if i.bundled {
                 " · included with the app"
             } else {

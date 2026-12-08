@@ -74,7 +74,9 @@ and actual-exit shutdown; they no longer depend on detached threads/global shell
 Health/storage and network reads and accepted mutations now retain feature-owned lifetimes,
 including helper/process acknowledgments and normal-close protection. Plugin column batches
 and accepted actions are also owned; the final global App payload channel has been removed.
-Plugin discovery/sample installation, feature-model composition and other workers remain.
+Plugin discovery/sample installation now also retain owned lifetimes and partial receipts.
+Component checks retain explicit source/version diagnostics and use bounded native decoding;
+their worker ownership, cloud/update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2193,6 +2195,27 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   package installation is not transactional/power-loss durable. The entire plugin
   worker family is complete. Cloud/tools/update/terminal workers and the remaining
   App/persistence/platform/provider/docs/final workspace/system gates are still open.
+
+- Component-check integrity is complete before installer/worker migration. Three injected
+  behavioral reds reproduced failed checks appearing successful, malformed bundled responses
+  appearing current and a system-rclone update being offered to the bundled copy (tools
+  execution 2829). Checks now retain readable offers alongside explicit source errors and
+  per-component freshness. Failed sources preserve previous offers as unverified, not current;
+  changed selected paths invalidate related offers. Bundled checks use the actually selected
+  bundled executable, never the unrelated system package. Missing version facts from command
+  failures remain explicit; WSL version reads now use cancellable 30-second/16 MiB raw capture.
+  Nine added cases and all **33 selected app tool/WSL cases pass**, with formatting, strict
+  app all-target Clippy, app build and whitespace checks (tools execution 2830).
+  WinGet's exact no-matches listing status is recognized; other exit failures retain native
+  diagnostics. Its upstream listing can downgrade source failures to warnings, so Settings
+  exposes bounded source output and says "reported", not a guarantee of "up to date".
+  Evidence: session `refactor-tools-tasks/read-integrity-verification.json`, including the
+  upstream source commit. All new command outcomes are injected; no host installation,
+  update, registry/UAC/WSL command or new native-window replay was performed.
+  Shared tools ownership is deliberately next, before cloud so cloud can reuse one installer.
+  Existing accepted-install destructive timeouts, unchecked elevation/native facts and raw
+  tool workers are not claimed fixed by this read-integrity item. Other Phase 3-5/final
+  workspace/system gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
