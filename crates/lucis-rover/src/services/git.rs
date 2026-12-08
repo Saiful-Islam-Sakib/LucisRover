@@ -10,7 +10,11 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Ui};
 
-use super::tasks::{CancelToken, LatestQuery, Wake};
+use super::{
+    listing_changes::{ListingRevisions, PaneListing},
+    operation_changes::Changes,
+    tasks::{CancelToken, LatestQuery, Wake},
+};
 use crate::platform::process::{self, RunError};
 use crate::theme::Theme;
 
@@ -201,6 +205,7 @@ impl GitView<'_> {
 struct StatusRead {
     result: Result<Repo, String>,
     took: Duration,
+    executable_epoch: CancelToken,
 }
 
 #[derive(Default)]
@@ -229,6 +234,8 @@ pub struct Git {
     repos: HashMap<PathBuf, Slot>,
     /// `git` isn't installed (or failed to start).
     missing: bool,
+    executable_epoch: CancelToken,
+    observed: ListingRevisions,
 }
 
 fn run_status(root: &Path, cancel: &CancelToken) -> Result<Repo, String> {
@@ -295,12 +302,12 @@ impl Git {
                 ));
             }
             if let Some(result) = update.value {
-                let result = match result {
+                let (result, current_executable) = match result {
                     Ok(read) => {
                         slot.took = read.took;
-                        read.result
+                        (read.result, !read.executable_epoch.is_cancelled())
                     }
-                    Err(error) => Err(error.to_string()),
+                    Err(error) => (Err(error.to_string()), false),
                 };
                 slot.at = Some(Instant::now());
                 match result {
@@ -309,7 +316,7 @@ impl Git {
                         slot.error = None;
                     }
                     Err(error) => {
-                        if error.starts_with("git: ") {
+                        if current_executable && error.starts_with("git: ") {
                             self.missing = true;
                         }
                         let message =
@@ -360,6 +367,7 @@ impl Git {
         }
         let slot = self.repos.entry(root.clone()).or_default();
         slot.wanted = true;
+        let executable_epoch = self.executable_epoch.clone();
         slot.query
             .request("git-status", wake, move |cancel| {
                 let start = Instant::now();
@@ -367,6 +375,7 @@ impl Git {
                 StatusRead {
                     result,
                     took: start.elapsed(),
+                    executable_epoch,
                 }
             })
             .map_err(|error| {
@@ -401,10 +410,36 @@ impl Git {
             .or_else(|| self.repos.get(discovery.root()?)?.error.as_deref())
     }
 
-    /// Forgets cached roots (a `.git` folder may have been created or removed).
-    pub fn forget_roots(&mut self) {
-        for slot in self.roots.values_mut() {
-            slot.invalidate();
+    pub fn observe<'a>(&mut self, panes: impl IntoIterator<Item = &'a PaneListing>) {
+        let changed = self.observed.update(panes);
+        self.invalidate_related(&changed);
+    }
+
+    pub fn refresh(&mut self, folder: &Path) {
+        // Older unrelated reads must not disable this explicit executable retry.
+        self.executable_epoch.cancel();
+        self.executable_epoch = CancelToken::default();
+        self.missing = false;
+        let mut changes = Changes::default();
+        changes.include(folder);
+        self.invalidate_related(&changes);
+    }
+
+    fn invalidate_related(&mut self, changes: &Changes) {
+        if changes.paths().next().is_none() {
+            return;
+        }
+        for (folder, slot) in &mut self.roots {
+            if changes.affects(folder) {
+                slot.invalidate();
+            }
+        }
+        for (root, slot) in &mut self.repos {
+            if changes.affects(root) {
+                slot.query.cancel();
+                slot.at = None;
+                slot.error = None;
+            }
         }
     }
 }

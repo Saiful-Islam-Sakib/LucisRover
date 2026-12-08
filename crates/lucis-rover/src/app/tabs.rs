@@ -39,22 +39,6 @@ impl App {
         let visible = self.visible_sides();
         let remember = self.settings.remember_views;
         let default_view = self.settings.default_view;
-        let notices = self.git.begin_frame();
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
-        }
-        if self.settings.git_status {
-            let wake = crate::ui::repaint::wake(&ctx);
-            for si in visible.clone() {
-                let side = &self.sides[si];
-                if let Some(p) = side.tabs.active().pane.current()
-                    && let Err(error) = self.git.request(p, &wake)
-                {
-                    self.notify(error);
-                }
-            }
-        }
-        self.git.end_frame();
         for (si, side) in self.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {

@@ -23,8 +23,8 @@ impl App {
             Cmd::Forward => self.pane_mut(s).forward(1),
             Cmd::Up => self.pane_mut(s).up(),
             Cmd::Refresh => {
-                self.git.forget_roots();
                 if let Some(dir) = self.current(s) {
+                    self.git.refresh(&dir);
                     self.icons.forget_files(&dir);
                     self.folder_sizes_refresh(&dir);
                     let mut changes = Changes::default();

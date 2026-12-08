@@ -4,6 +4,8 @@ use std::{
     thread,
 };
 
+mod refresh;
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn repo(branch: &str) -> Repo {
@@ -302,7 +304,7 @@ fn discovery_errors_are_retained_without_retry_loops_and_refresh_can_retry() {
         .lookup_using(folder, &wake, |_| panic!("failed lookup retried per frame"))
         .unwrap();
     assert!(finish(&mut model).is_empty());
-    model.forget_roots();
+    model.refresh(folder);
     model
         .lookup_using(folder, &wake, |_| Ok(Some("recovered repository".into())))
         .unwrap();
@@ -335,7 +337,7 @@ fn refreshed_discovery_retains_live_capacity_and_rejects_a_queued_old_marker() {
     model.lookup(&inner, &wake).unwrap();
     ready_rx.recv_timeout(TIMEOUT).unwrap();
     std::fs::remove_file(inner.join(".git")).unwrap();
-    model.forget_roots();
+    model.refresh(&inner);
     let wake = Wake::new(|_| {});
     model.lookup(&inner, &wake).unwrap();
     model

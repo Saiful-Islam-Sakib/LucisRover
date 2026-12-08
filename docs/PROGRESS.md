@@ -45,7 +45,9 @@ Git status now has service-owned per-repository queries and an actual-live two-t
 budget instead of detached workers/global results; disabled/offscreen work is retired,
 including cancellation/time/output-bounded private Git subprocesses.
 Repository ancestor/marker discovery also runs in that shared two-live-task budget,
-with retained failures and a persistent Git-unavailable status hint.
+with retained failures and a persistent Git-unavailable status hint. Related listing
+revisions/F5 reject stale status results and bypass old backoff; explicit refresh can
+retry Git installation/start failures without dropping unrelated caches.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1240,6 +1242,32 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   global Git config are not. Exact owned fixtures are byte-asserted and cleaned.
   Evidence: `refactor-git-tasks/discovery-verification.json`. Status-cache/F5 freshness
   remains a separate next functional item; other Phase 3-5/final seams are incomplete.
+
+- Git freshness is fixed separately after **three genuine red cases** reproduced
+  accepted status staying behind backoff, queued obsolete status being accepted after
+  F5, and a missing-executable latch surviving refresh (2571).
+  Shared listing revisions now invalidate related root/status reads before polling.
+  F5 scopes invalidation to the current folder/repository and bypasses old refresh
+  timing while retaining unrelated caches and actual-live cancellation ownership.
+  An availability epoch prevents an older unrelated start failure from disabling a
+  newer explicit executable retry. Listing-cache notices are combined instead of
+  overwriting one another inside that frame stage.
+  Five added cases include owned file-backed status inputs, an actual Pane reload/
+  selection check, unrelated/repeated-cache retention and the late-availability race.
+  All **47 selected Git/details/hover/tree/operation/overlay/process cases**, formatting,
+  strict app all-target Clippy, build and whitespace pass (2577).
+  Native owned-file creation plus watcher activity/F5 shows six rows, `main — 5 changes`,
+  Untracked on `late.txt`, and the original `.gitignore` selection retained (2578).
+  This verifies integration, not independently isolated watcher/F5 timing.
+  Normal native rendering again has only seven one-unit icon-fold pixels different
+  from the original, bbox `[422,415,429,422]`; every other pixel matches, no masks.
+  The attempted native slow-monitor red replay was **rejected**: an existing command-scope
+  fsmonitor override prevented the owned local hook. It was not changed/bypassed
+  (2572-2576); deterministic production-service red cases are the race evidence.
+  Exact owned fixtures are byte-asserted/cleaned; temporary rejected BMP removed.
+  Evidence: `refactor-git-tasks/refresh-verification.json` and `rejected-slow-probe.json`.
+  The Git worker/discovery/freshness family is complete; indexing/content/snippet and
+  other workers, remaining Phase 3-5 seams and final workspace/system gates are not.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

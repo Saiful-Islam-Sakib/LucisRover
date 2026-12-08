@@ -25,23 +25,31 @@ impl App {
                 ))
             })
             .collect();
-        self.tips.observe(panes.iter().map(|(_, pane)| pane));
-        let notices = self.tips.begin_frame();
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
+        self.git.observe(panes.iter().map(|(_, pane)| pane));
+        let mut notices = self.git.begin_frame();
+        if self.settings.git_status {
+            let wake = wake(&self.ctx);
+            for (_, pane) in &panes {
+                if let Err(error) = self.git.request(&pane.path, &wake) {
+                    notices.push(error);
+                }
+            }
         }
+        self.git.end_frame();
+        self.tips.observe(panes.iter().map(|(_, pane)| pane));
+        notices.extend(self.tips.begin_frame());
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
         for details in &mut self.details {
             details.observe(panes.iter().map(|(_, pane)| pane));
         }
-        let errors = self.tree.begin_frame(
+        notices.extend(self.tree.begin_frame(
             panes.iter().map(|(_, pane)| pane),
             self.settings.show_hidden,
             self.settings.show_protected,
             &wake(&self.ctx),
-        );
-        if !errors.is_empty() {
-            self.notify(errors.join("\n"));
+        ));
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
         let columns: Vec<_> = panes
             .into_iter()
