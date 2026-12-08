@@ -1,7 +1,7 @@
-//! Keeps the instant-search index of all fixed drives: loads the on-disk cache so search works
-//! right away, rebuilds it in the background at low priority, and follows changes through
-//! file-system notifications (rescanning just the folders that changed).
+//! Owned name-index maintenance and shared searchable snapshots.
 
+use super::tasks::{self, CancelToken, Task, Wake};
+use lucis_rover_index::store::Index;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -13,16 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui;
-use lucis_rover_index::store::Index;
-use notify::{RecursiveMode, Watcher};
+mod worker;
+
+const MAX_DIRTY: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Phase {
     Loading,
-    /// Searchable (possibly stale cache) while a fresh index is built.
     Scanning,
-    /// Searchable; a background refresh of the cached index is running.
     Refreshing,
     Ready,
     Failed(String),
@@ -30,390 +28,261 @@ pub(crate) enum Phase {
 
 pub(crate) struct Shared {
     index: RwLock<Index>,
-    /// Bumped whenever the whole index is replaced (record ids change).
     pub epoch: AtomicU64,
-    /// Bumped after each batch of folder rescans (results may have changed).
     pub changes: AtomicU64,
     pub progress: AtomicUsize,
     phase: Mutex<Phase>,
     note: Mutex<Option<String>>,
-    stop: AtomicBool,
+    cancel: CancelToken,
     dirty: Mutex<HashSet<PathBuf>>,
-    /// Folders changed while a rebuild runs; replayed on the new index.
     replay: Mutex<Option<HashSet<PathBuf>>>,
     overflow: AtomicBool,
-    repaint: egui::Context,
+    wake: Wake,
 }
 
 impl Shared {
-    pub fn read(&self) -> std::sync::RwLockReadGuard<'_, Index> {
-        self.index.read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// For the UI thread, which mustn't wait while a large change is being applied.
-    pub fn try_read(&self) -> Option<std::sync::RwLockReadGuard<'_, Index>> {
-        match self.index.try_read() {
-            Ok(g) => Some(g),
-            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => None,
+    fn new(wake: &Wake) -> Self {
+        Self {
+            index: RwLock::new(Index::new()),
+            epoch: AtomicU64::new(0),
+            changes: AtomicU64::new(0),
+            progress: AtomicUsize::new(0),
+            phase: Mutex::new(Phase::Loading),
+            note: Mutex::new(None),
+            cancel: CancelToken::default(),
+            dirty: Mutex::new(HashSet::new()),
+            replay: Mutex::new(None),
+            overflow: AtomicBool::new(false),
+            wake: wake.clone(),
         }
     }
 
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Index> {
-        self.index.write().unwrap_or_else(|e| e.into_inner())
+    pub fn read(&self) -> Result<std::sync::RwLockReadGuard<'_, Index>, String> {
+        self.index
+            .read()
+            .map_err(|_| "The file-name index data lock is poisoned.".into())
+    }
+
+    pub fn try_read(&self) -> Result<Option<std::sync::RwLockReadGuard<'_, Index>>, String> {
+        match self.index.try_read() {
+            Ok(guard) => Ok(Some(guard)),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                Err("The file-name index data lock is poisoned.".into())
+            }
+        }
+    }
+
+    fn write(&self) -> Result<std::sync::RwLockWriteGuard<'_, Index>, String> {
+        self.index
+            .write()
+            .map_err(|_| "The file-name index data lock is poisoned.".into())
     }
 
     pub fn phase(&self) -> Phase {
-        self.phase.lock().unwrap().clone()
+        match self.phase.lock() {
+            Ok(phase) => phase.clone(),
+            Err(_) => Phase::Failed("The file-name index status lock is poisoned.".into()),
+        }
     }
 
     pub fn note(&self) -> Option<String> {
-        self.note.lock().unwrap().clone()
-    }
-
-    fn set_phase(&self, p: Phase) {
-        *self.phase.lock().unwrap() = p;
-        self.repaint.request_repaint();
-    }
-
-    fn swap(&self, fresh: Index) {
-        *self.write() = fresh;
-        self.epoch.fetch_add(1, Ordering::Relaxed);
-        self.repaint.request_repaint();
-    }
-
-    fn mark_dirty(&self, dir: PathBuf) {
-        if let Some(r) = self.replay.lock().unwrap().as_mut() {
-            r.insert(dir.clone());
+        match self.note.lock() {
+            Ok(note) => note.clone(),
+            Err(_) => Some("The file-name index diagnostic lock is poisoned.".into()),
         }
-        self.dirty.lock().unwrap().insert(dir);
+    }
+
+    fn set_phase(&self, phase: Phase) -> Result<(), String> {
+        *self
+            .phase
+            .lock()
+            .map_err(|_| "The file-name index status lock is poisoned.")? = phase;
+        self.wake.request();
+        Ok(())
+    }
+
+    fn set_note(&self, message: String) -> Result<(), String> {
+        let mut note = self
+            .note
+            .lock()
+            .map_err(|_| "The file-name index diagnostic lock is poisoned.")?;
+        if note.as_ref() != Some(&message) {
+            *note = Some(message);
+            drop(note);
+            self.wake.request();
+        }
+        Ok(())
+    }
+
+    fn fail(&self, message: String) -> Result<(), String> {
+        let result = self
+            .phase
+            .lock()
+            .map(|mut phase| *phase = Phase::Failed(message))
+            .map_err(|_| "The file-name index status lock is poisoned.".into());
+        self.cancel.cancel();
+        result
+    }
+
+    fn swap(&self, fresh: Index) -> Result<(), String> {
+        *self.write()? = fresh;
+        self.epoch.fetch_add(1, Ordering::Relaxed);
+        self.wake.request();
+        Ok(())
+    }
+
+    fn mark_dirty(&self, directory: PathBuf) -> Result<(), String> {
+        if self.overflow.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let mut replay = self
+            .replay
+            .lock()
+            .map_err(|_| "The file-name index replay lock is poisoned.")?;
+        let mut dirty = self
+            .dirty
+            .lock()
+            .map_err(|_| "The file-name index change lock is poisoned.")?;
+        if dirty.len() >= MAX_DIRTY
+            || replay
+                .as_ref()
+                .is_some_and(|replay| replay.len() >= MAX_DIRTY)
+        {
+            dirty.clear();
+            if let Some(replay) = replay.as_mut() {
+                replay.clear();
+            }
+            self.overflow.store(true, Ordering::Relaxed);
+        } else {
+            if let Some(replay) = replay.as_mut() {
+                replay.insert(directory.clone());
+            }
+            dirty.insert(directory);
+        }
+        Ok(())
     }
 
     fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.cancel.is_cancelled()
     }
 
-    /// Sleeps up to `d`, waking early on stop.
-    fn nap(&self, d: Duration) {
-        let end = Instant::now() + d;
+    fn nap(&self, duration: Duration) {
+        let end = Instant::now() + duration;
         while !self.stopped() && Instant::now() < end {
             thread::sleep(Duration::from_millis(100));
         }
     }
 }
 
+struct Running {
+    task: Task<Result<(), String>>,
+    shared: Arc<Shared>,
+}
+
 #[derive(Default)]
 pub(crate) struct IndexService {
     shared: Option<Arc<Shared>>,
-    admin: bool,
+    running: Option<Running>,
+    wanted: Option<bool>,
+    attempted: bool,
 }
 
 impl IndexService {
-    /// Starts or stops indexing to match the settings.
-    pub fn configure(&mut self, enabled: bool, admin: bool, ctx: &egui::Context) {
-        self.admin = admin;
-        match (&self.shared, enabled) {
-            (Some(_), true) | (None, false) => {}
-            (Some(s), false) => {
-                s.stop.store(true, Ordering::Relaxed);
-                self.shared = None;
-            }
-            (None, true) => {
-                let shared = Arc::new(Shared {
-                    index: RwLock::new(Index::new()),
-                    epoch: AtomicU64::new(0),
-                    changes: AtomicU64::new(0),
-                    progress: AtomicUsize::new(0),
-                    phase: Mutex::new(Phase::Loading),
-                    note: Mutex::new(None),
-                    stop: AtomicBool::new(false),
-                    dirty: Mutex::new(HashSet::new()),
-                    replay: Mutex::new(None),
-                    overflow: AtomicBool::new(false),
-                    repaint: ctx.clone(),
-                });
-                let s = shared.clone();
-                thread::Builder::new()
-                    .name("index".into())
-                    .spawn(move || run(s, admin))
-                    .ok();
-                self.shared = Some(shared);
+    pub fn configure(&mut self, enabled: bool, admin: bool, wake: &Wake) -> Vec<String> {
+        self.configure_using(enabled, admin, wake, worker::run)
+    }
+
+    fn configure_using(
+        &mut self,
+        enabled: bool,
+        admin: bool,
+        wake: &Wake,
+        run: impl FnOnce(Arc<Shared>, bool) -> Result<(), String> + Send + 'static,
+    ) -> Vec<String> {
+        let wanted = enabled.then_some(admin);
+        if self.wanted != wanted {
+            self.shutdown();
+            self.wanted = wanted;
+            self.attempted = false;
+        }
+        let mut notices = Vec::new();
+        if let Some(outcome) = self
+            .running
+            .as_mut()
+            .and_then(|running| running.task.try_take())
+            && let Some(running) = self.running.take()
+        {
+            let failure = match outcome {
+                Err(error) => Some(error.to_string()),
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) => match running.shared.phase() {
+                    Phase::Failed(error) => Some(error),
+                    _ if self.shared.is_some() => {
+                        Some("The file-name index worker stopped unexpectedly.".into())
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(error) = failure {
+                if let Err(status_error) = running.shared.set_phase(Phase::Failed(error.clone())) {
+                    notices.push(status_error);
+                }
+                notices.push(error);
             }
         }
+        if self.running.is_none()
+            && !self.attempted
+            && let Some(admin) = self.wanted
+        {
+            self.attempted = true;
+            let shared = Arc::new(Shared::new(wake));
+            let input = shared.clone();
+            match tasks::spawn("name-index", wake, shared.cancel.clone(), move || {
+                run(input, admin)
+            }) {
+                Ok(task) => {
+                    self.running = Some(Running {
+                        task,
+                        shared: shared.clone(),
+                    });
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    if let Err(error) = shared.set_phase(Phase::Failed(message.clone())) {
+                        notices.push(error);
+                    }
+                    notices.push(message);
+                }
+            }
+            self.shared = Some(shared);
+        }
+        notices
     }
 
     pub fn shared(&self) -> Option<&Arc<Shared>> {
         self.shared.as_ref()
     }
-}
 
-impl Drop for IndexService {
-    fn drop(&mut self) {
-        if let Some(s) = &self.shared {
-            s.stop.store(true, Ordering::Relaxed);
+    pub fn is_busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    pub fn shutdown(&mut self) {
+        if let Some(running) = &self.running {
+            running.task.cancel();
         }
+        self.shared = None;
+        self.wanted = None;
     }
 }
 
-/// A path as the index spells it: no `\\?\` prefix, no trailing separator.
-pub(crate) fn index_path(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.trim_end_matches('\\').to_owned()
+/// A path as the current text-based index spells it.
+pub(crate) fn index_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.trim_end_matches('\\').to_owned()
 }
 
-/// The folders to index: `LUCIS_ROVER_INDEX_ROOTS` (`;`-separated, for tests) or all fixed drives.
-fn roots() -> Vec<PathBuf> {
-    if let Some(r) = std::env::var_os("LUCIS_ROVER_INDEX_ROOTS") {
-        return r
-            .to_string_lossy()
-            .split(';')
-            .filter(|s| !s.is_empty())
-            .map(|s| {
-                let p = std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s));
-                PathBuf::from(index_path(&p) + "\\")
-            })
-            .collect();
-    }
-    lucis_rover_index::walk::fixed_drives()
-        .into_iter()
-        .map(|d| PathBuf::from(format!("{d}:\\")))
-        .collect()
-}
-
-fn cache_file() -> Option<PathBuf> {
-    crate::platform::dirs::AppDirs::discover()
-        .cache
-        .map(|dir| dir.join("index.bin"))
-}
-
-fn save(shared: &Shared) {
-    let Some(file) = cache_file() else { return };
-    let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-    if let Err(e) = lucis_rover_index::cache::save(&shared.read(), &file) {
-        *shared.note.lock().unwrap() = Some(format!("Couldn't save the index: {e}"));
-    }
-}
-
-const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
-const REBUILD_DELAY: Duration = Duration::from_secs(20);
-
-fn run(shared: Arc<Shared>, admin: bool) {
-    let roots = roots();
-    let cached = cache_file().and_then(|f| lucis_rover_index::cache::load(&f).ok());
-    let have_cache = cached.is_some();
-    if let Some(ix) = cached {
-        shared.progress.store(ix.live(), Ordering::Relaxed);
-        shared.swap(ix);
-    }
-    shared.set_phase(if have_cache {
-        Phase::Refreshing
-    } else {
-        Phase::Scanning
-    });
-    let _watchers = watch(&shared, &roots);
-
-    if !have_cache && admin && fast_first_index(&shared, &roots) {
-        shared.set_phase(Phase::Refreshing);
-    }
-    // With a cached index, let the app finish starting before re-reading the drives.
-    let mut build_at = Some(
-        Instant::now()
-            + if have_cache {
-                REBUILD_DELAY
-            } else {
-                Duration::ZERO
-            },
-    );
-    let mut build = None;
-    let mut last_save = Instant::now();
-    let mut saved_changes = shared.changes.load(Ordering::Relaxed);
-    while !shared.stopped() {
-        if build_at.is_some_and(|at| Instant::now() >= at) {
-            build_at = None;
-            build = Some(start_build(&shared, roots.clone()));
-        }
-        shared.nap(Duration::from_secs(1));
-        if build.as_ref().is_some_and(|b| b.is_finished()) {
-            match build.take().and_then(|b| b.join().ok()).flatten() {
-                Some(fresh) => {
-                    let replay = shared.replay.lock().unwrap().take().unwrap_or_default();
-                    shared.swap(fresh);
-                    shared.dirty.lock().unwrap().extend(replay);
-                    apply_dirty(&shared);
-                    shared
-                        .progress
-                        .store(shared.read().live(), Ordering::Relaxed);
-                    shared.set_phase(Phase::Ready);
-                    save(&shared);
-                    last_save = Instant::now();
-                    saved_changes = shared.changes.load(Ordering::Relaxed);
-                }
-                None if shared.stopped() => return,
-                None => shared.set_phase(Phase::Failed("Indexing stopped unexpectedly.".into())),
-            }
-        }
-        if build.is_none() && build_at.is_none() && shared.overflow.swap(false, Ordering::Relaxed) {
-            shared.set_phase(Phase::Refreshing);
-            build = Some(start_build(&shared, roots.clone()));
-        }
-        apply_dirty(&shared);
-        let changes = shared.changes.load(Ordering::Relaxed);
-        if build.is_none() && changes != saved_changes && last_save.elapsed() >= SAVE_EVERY {
-            save(&shared);
-            last_save = Instant::now();
-            saved_changes = changes;
-        }
-    }
-    if build.is_none() && shared.changes.load(Ordering::Relaxed) != saved_changes {
-        save(&shared);
-    }
-}
-
-fn start_build(shared: &Arc<Shared>, roots: Vec<PathBuf>) -> thread::JoinHandle<Option<Index>> {
-    *shared.replay.lock().unwrap() = Some(HashSet::new());
-    let s = shared.clone();
-    thread::spawn(move || {
-        let progress = AtomicUsize::new(0);
-        let cancel = AtomicBool::new(false);
-        thread::scope(|scope| {
-            scope.spawn(|| {
-                while !cancel.load(Ordering::Relaxed) {
-                    if s.stopped() {
-                        cancel.store(true, Ordering::Relaxed);
-                    }
-                    if s.phase() == Phase::Scanning {
-                        s.progress
-                            .store(progress.load(Ordering::Relaxed), Ordering::Relaxed);
-                    }
-                    s.repaint.request_repaint_after(Duration::from_millis(500));
-                    thread::sleep(Duration::from_millis(250));
-                }
-            });
-            let r = lucis_rover_index::walk::build(&roots, &progress, &cancel);
-            cancel.store(true, Ordering::Relaxed);
-            r
-        })
-    })
-}
-
-/// First run with administrator mode: names from the NTFS file tables in seconds, so search
-/// works long before the folder walk (which adds sizes and dates) finishes.
-fn fast_first_index(shared: &Shared, roots: &[PathBuf]) -> bool {
-    let drives: Vec<char> = roots
-        .iter()
-        .filter_map(|r| {
-            let s = r.to_string_lossy();
-            let mut c = s.chars();
-            let d = c.next()?.to_ascii_uppercase();
-            (d.is_ascii_alphabetic() && c.as_str() == ":\\").then_some(d)
-        })
-        .collect();
-    if drives.is_empty() {
-        return false;
-    }
-    match crate::winhelper::index_volumes(&drives) {
-        Ok(volumes) => {
-            let mut ix = Index::new();
-            for (d, records) in volumes {
-                lucis_rover_index::ntfs::add_volume(&mut ix, &format!("{d}:"), records);
-            }
-            shared.progress.store(ix.live(), Ordering::Relaxed);
-            shared.swap(ix);
-            true
-        }
-        Err(e) => {
-            *shared.note.lock().unwrap() = Some(format!("Fast indexing unavailable: {e}"));
-            false
-        }
-    }
-}
-
-fn watch(shared: &Arc<Shared>, roots: &[PathBuf]) -> Vec<notify::RecommendedWatcher> {
-    roots
-        .iter()
-        .filter_map(|root| {
-            let s = Arc::downgrade(shared);
-            let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                let Some(s) = s.upgrade() else { return };
-                match res {
-                    Ok(ev) => {
-                        if ev.need_rescan() {
-                            s.overflow.store(true, Ordering::Relaxed);
-                        }
-                        for p in ev.paths {
-                            if let Some(parent) = p.parent() {
-                                s.mark_dirty(parent.to_path_buf());
-                            }
-                        }
-                    }
-                    Err(_) => s.overflow.store(true, Ordering::Relaxed),
-                }
-            })
-            .ok()?;
-            w.watch(root, RecursiveMode::Recursive).ok()?;
-            Some(w)
-        })
-        .collect()
-}
-
-/// Rescans the folders that changed. Folders are read without holding the index lock.
-fn apply_dirty(shared: &Shared) {
-    let dirs: Vec<PathBuf> = shared.dirty.lock().unwrap().drain().collect();
-    if dirs.is_empty() {
-        return;
-    }
-    let mut pending = dirs;
-    let mut rounds = 0;
-    while !pending.is_empty() && rounds < 64 {
-        rounds += 1;
-        let mut retry = Vec::new();
-        let reads: Vec<_> = pending
-            .into_iter()
-            .map(|d| {
-                let entries = lucis_rover_index::walk::read_entries(&d);
-                (d, entries)
-            })
-            .collect();
-        let mut ix = shared.write();
-        for (dir, entries) in reads {
-            let Some(id) = ix.lookup(&index_path(&dir)) else {
-                // A folder the index doesn't know yet: rescan its parent instead.
-                if let Some(parent) = dir.parent() {
-                    retry.push(parent.to_path_buf());
-                }
-                continue;
-            };
-            match entries {
-                Ok(entries) => {
-                    let new_dirs = ix.rescan_dir(id, &entries);
-                    let starts = new_dirs
-                        .into_iter()
-                        .map(|c| (c, PathBuf::from(ix.path(c) + "\\")))
-                        .collect();
-                    lucis_rover_index::walk::walk_into(
-                        &mut ix,
-                        starts,
-                        &AtomicUsize::new(0),
-                        &shared.stop,
-                    );
-                }
-                // Gone: the parent's rescan removes it.
-                Err(_) => {
-                    if let Some(parent) = dir.parent() {
-                        retry.push(parent.to_path_buf());
-                    }
-                }
-            }
-        }
-        drop(ix);
-        retry.sort();
-        retry.dedup();
-        pending = retry;
-    }
-    shared
-        .progress
-        .store(shared.read().live(), Ordering::Relaxed);
-    shared.changes.fetch_add(1, Ordering::Relaxed);
-    shared.repaint.request_repaint();
-}
+#[cfg(test)]
+mod tests;

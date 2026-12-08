@@ -281,7 +281,14 @@ fn run(shared: Arc<Shared>) {
             shared.changes.load(Ordering::Relaxed),
         );
         let due = last_diff.is_none_or(|t| t.elapsed() >= DIFF_GAP);
-        if !ready || names.read().is_empty() {
+        let empty = match names.read() {
+            Ok(index) => index.is_empty(),
+            Err(error) => {
+                shared.set_phase(Phase::Failed(error));
+                return;
+            }
+        };
+        if !ready || empty {
             thread::sleep(Duration::from_millis(500));
             continue;
         }
@@ -292,7 +299,13 @@ fn run(shared: Arc<Shared>) {
         seen = Some(now);
         last_diff = Some(Instant::now());
         let excludes = shared.excludes.lock().unwrap().clone();
-        let (work, gone) = diff(&shared, &store, &excludes);
+        let (work, gone) = match diff(&shared, &store, &excludes) {
+            Ok(work) => work,
+            Err(error) => {
+                shared.set_phase(Phase::Failed(error));
+                return;
+            }
+        };
         if shared.stopped() {
             break;
         }
@@ -368,8 +381,10 @@ fn stamp_of(m: &std::fs::Metadata) -> Stamp {
 }
 
 /// Files to (re)read, newest first, and index keys to drop.
-fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> (Vec<(String, Stamp)>, Vec<String>) {
-    let ix = shared.names.read();
+type Work = (Vec<(String, Stamp)>, Vec<String>);
+
+fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
+    let ix = shared.names.read()?;
     let mut live: HashSet<String> = HashSet::new();
     let mut work: Vec<(String, Stamp)> = Vec::new();
     let mut stack: Vec<(u32, String)> = ix
@@ -379,7 +394,7 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> (Vec<(String, Stamp)>,
         .collect();
     while let Some((dir, path)) = stack.pop() {
         if shared.stopped() {
-            return (Vec::new(), Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         for c in ix.children(dir) {
             let r = ix.rec(c);
@@ -432,7 +447,7 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> (Vec<(String, Stamp)>,
         .cloned()
         .collect();
     work.sort_by_key(|a| std::cmp::Reverse(a.1.mtime));
-    (work, gone)
+    Ok((work, gone))
 }
 
 /// Splits `content:` terms out of a search-box query: `content:word`, `content:"a phrase"`.

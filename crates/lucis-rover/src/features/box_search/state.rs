@@ -111,7 +111,7 @@ pub(crate) struct Found {
 
 struct Request {
     // Cancel before disconnecting a potentially backpressured snapshot producer.
-    task: Task<()>,
+    task: Task<Result<(), String>>,
     rx: Receiver<Found>,
     name: &'static str,
     final_seen: bool,
@@ -166,6 +166,18 @@ impl BoxSearch {
         wake: &Wake,
         work: impl FnOnce(&AtomicBool, &dyn Fn(Found)) + Send + 'static,
     ) {
+        self.start_fallible(name, wake, move |cancel, report| {
+            work(cancel, report);
+            Ok(())
+        });
+    }
+
+    pub(super) fn start_fallible(
+        &mut self,
+        name: &'static str,
+        wake: &Wake,
+        work: impl FnOnce(&AtomicBool, &dyn Fn(Found)) -> Result<(), String> + Send + 'static,
+    ) {
         self.stop();
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
@@ -177,7 +189,7 @@ impl BoxSearch {
                     worker_wake.request();
                 }
             };
-            work(worker_cancel.flag(), &report);
+            work(worker_cancel.flag(), &report)
         }) {
             Ok(task) => {
                 self.listing_generation = task.generation();
@@ -215,16 +227,20 @@ impl BoxSearch {
         }
         if let Some(outcome) = outcome {
             let error = match outcome {
-                Err(error) => Some(error),
-                Ok(()) if !request.final_seen => Some(TaskError::Incomplete {
-                    name: request.name.into(),
-                }),
-                Ok(()) => None,
+                Err(error) => Some(error.to_string()),
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) if !request.final_seen => Some(
+                    TaskError::Incomplete {
+                        name: request.name.into(),
+                    }
+                    .to_string(),
+                ),
+                Ok(Ok(())) => None,
             };
             self.request = None;
             self.busy = false;
             if let Some(error) = error {
-                self.fail(error.to_string());
+                self.fail(error);
             }
         }
         latest

@@ -704,7 +704,13 @@ impl App {
             return "The file-name index is off (Settings › Search), so searches scan folders."
                 .into();
         };
-        let items = shared.try_read().map_or(0, |ix| ix.len());
+        let items = match shared.try_read() {
+            Ok(index) => index.map_or(0, |index| index.len()),
+            Err(error) => return error,
+        };
+        if let Phase::Failed(error) = shared.phase() {
+            return format!("File-name indexing failed: {error}. Cached results may be stale.");
+        }
         if let Some(note) = shared.note() {
             return note;
         }
@@ -716,7 +722,9 @@ impl App {
             Phase::Ready => format!("{n} items indexed: fixed drives search instantly."),
             Phase::Refreshing => format!("{n} items indexed (refreshing)."),
             Phase::Loading => "Loading the file-name index…".into(),
-            Phase::Failed(e) => format!("The index failed ({e}); searches scan folders."),
+            Phase::Failed(error) => {
+                format!("File-name indexing failed: {error}. Cached results may be stale.")
+            }
         }
     }
 }

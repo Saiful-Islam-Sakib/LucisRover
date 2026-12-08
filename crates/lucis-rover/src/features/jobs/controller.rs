@@ -4,7 +4,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use eframe::egui;
@@ -1050,6 +1050,9 @@ impl App {
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if self.index.is_busy() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_cancelling_jobs();
             }
         }
     }
@@ -1085,6 +1088,11 @@ impl App {
             return;
         }
         if !self.ops.quit_ready(finishing) {
+            return;
+        }
+        self.index.shutdown();
+        if self.index.is_busy() {
+            self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
         if self.file_diff_dirty() {

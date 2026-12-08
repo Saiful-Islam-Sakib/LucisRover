@@ -176,16 +176,16 @@ impl App {
             };
             let shared = self.index.shared().cloned();
             let vis = Visibility { hidden, protected };
-            b.start("box-search", &wake, move |cancel, report| {
+            b.start_fallible("box-search", &wake, move |cancel, report| {
                 if cancel.load(Ordering::Relaxed) {
-                    return;
+                    return Ok(());
                 }
                 let start = Instant::now();
                 if let Some(shared) = shared {
-                    let ix = shared.read();
+                    let ix = shared.read()?;
                     if let Some(scope) = ix.lookup(&crate::index_svc::index_path(&key.folder)) {
                         let Some(mut ids) = ix.search(&query, Some(scope), vis, cancel) else {
-                            return;
+                            return Ok(());
                         };
                         let total = ids.len();
                         if total > MAX_RESULTS {
@@ -195,21 +195,23 @@ impl App {
                         let mut entries = Vec::with_capacity(ids.len());
                         for &id in &ids {
                             if cancel.load(Ordering::Relaxed) {
-                                return;
+                                return Ok(());
                             }
                             entries.push(entry_of(&ix, id));
                         }
                         drop(ix);
-                        return report(Found {
+                        report(Found {
                             entries,
                             total,
                             elapsed: start.elapsed(),
                             indexed: true,
                             partial: false,
                         });
+                        return Ok(());
                     }
                 }
                 walk(&key.folder, &query, vis, cancel, start, report);
+                Ok(())
             });
         }
     }

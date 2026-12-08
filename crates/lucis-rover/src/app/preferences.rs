@@ -83,14 +83,6 @@ impl App {
             self.tree.invalidate();
             self.column_cache.invalidate();
         }
-        self.index
-            .configure(self.settings.index_enabled, self.settings.index_admin, ctx);
-        self.content.configure(
-            self.settings.content_index,
-            self.index.shared(),
-            &self.settings.content_exclude,
-            ctx,
-        );
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
         let options = self.view_options();

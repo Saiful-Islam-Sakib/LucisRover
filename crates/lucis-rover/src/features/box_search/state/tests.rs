@@ -280,6 +280,32 @@ fn late_failure_keeps_final_snapshot_and_reports_error() {
 }
 
 #[test]
+fn domain_failures_preserve_partial_results_without_claiming_successful_completion() {
+    let root = Fixture::new();
+    let entry = root.file("partial.txt");
+    let expected = entry.path.clone();
+    let missing = root.0.join("missing-index-input");
+    let mut search = BoxSearch::default();
+    search.start_fallible("box-search", &Wake::new(|_| {}), move |_, report| {
+        report(snapshot(entry, true));
+        fs::read(&missing).map_err(|error| format!("Name index read failed: {error}"))?;
+        Ok(())
+    });
+    let found = finish(&mut search).unwrap();
+    assert_eq!(found.entries[0].path, expected);
+    let status = search.status.as_ref().unwrap();
+    assert_eq!(status.count, 1);
+    assert!(
+        status
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("Name index read failed")
+    );
+    assert!(!search.busy);
+}
+
+#[test]
 fn missing_final_snapshot_and_worker_panics_are_explicit() {
     let root = Fixture::new();
     let entry = root.file("partial.txt");

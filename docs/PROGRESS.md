@@ -48,6 +48,12 @@ Repository ancestor/marker discovery also runs in that shared two-live-task budg
 with retained failures and a persistent Git-unavailable status hint. Related listing
 revisions/F5 reject stale status results and bypass old backoff; explicit refresh can
 retry Git installation/start failures without dropping unrelated caches.
+Content snippets now have bounded owned native-aware reads, immutable path/query keys
+and related listing/F5/operation freshness. Search-result refreshes retain query,
+selection and a completed listing revision. Name-index maintenance now retains its
+actual-live task through reconfiguration/shutdown, including scoped rebuilds and
+explicit task/lock/watch/cache diagnostics. Nested index-walk supervision and content
+writer ownership are the next worker items.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1323,6 +1329,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Evidence: `refactor-snippet-tasks/refresh-verification.json`. Snippet ownership/freshness
   is complete; name/content index and other workers, remaining Phase 3-5 seams and final
   workspace/system/regression gates are not complete.
+
+- Name-index maintenance now owns its named task and scoped rebuild through actual exit.
+  Disable/re-enable/admin changes coalesce without overlapping cache writers; failed workers
+  retain readable snapshots and require changed intent to restart. Per-frame driving replaces
+  settings-change-only polling, and ordinary close waits for the background worker without a
+  transfer confirmation. Shared data/status/diagnostic/dirty locks report poisoning explicitly.
+  Native watcher callback failures are contained at their thread boundary and retain the root
+  diagnostic; bounded change/replay queues request a full rebuild on overflow. Cache and watch
+  failures are visible. Search and the existing content reader propagate fallible name access.
+  Seven new service cases and one fallible-search case pass with all **34 selected name/search/
+  content/job cases**, formatting, strict app all-target Clippy, build and whitespace (2602).
+  Owned real-folder tests cover live additions, overflow rebuild, durable cache and shutdown;
+  corrupt cache, blocked cache parent and missing watch roots have explicit diagnostics.
+  Native two-file indexed search still shows selected `right.rs`, 132 B and "from the index";
+  the entire before/after scene is **raw-zero**, no masks, and both fixture hashes survive.
+  The process exits normally with its background service stopped (2603).
+  Evidence: `refactor-index-workers/verification.json`. Index roots are restricted to the
+  exclusive fixture; no real drive scan/admin action is exercised. The underlying scoped
+  directory-reader pool still needs separate failure/cancellation supervision; content writer
+  ownership and remaining Phase 3-5/final workspace/system gates are not complete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

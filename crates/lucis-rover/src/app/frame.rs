@@ -9,6 +9,23 @@ use lucis_rover_core::{pane::LoadState, path::is_page};
 use std::time::Duration;
 
 impl App {
+    fn poll_indexers(&mut self) {
+        let notices = self.index.configure(
+            self.settings.index_enabled && !self.ops.quitting,
+            self.settings.index_admin,
+            &wake(&self.ctx),
+        );
+        self.content.configure(
+            self.settings.content_index && !self.ops.quitting,
+            self.index.shared(),
+            &self.settings.content_exclude,
+            &self.ctx,
+        );
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
+        }
+    }
+
     fn begin_listing_caches(&mut self) {
         let panes: Vec<_> = self
             .visible_sides()
@@ -84,6 +101,7 @@ impl eframe::App for App {
         self.poll_tree_children();
         self.poll_job_workers();
         self.poll_archive_workers();
+        self.poll_indexers();
         self.drive_box_search();
         self.update_tabs();
         self.activate_side_under_pointer(&ctx);
