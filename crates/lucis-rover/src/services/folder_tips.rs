@@ -1,6 +1,9 @@
 //! Bounded hover summaries with one actual-live query and eviction-safe cache ownership.
 
-use super::tasks::{CancelToken, LatestQuery, Wake};
+use super::{
+    listing_changes::{ListingRevisions, PaneListing},
+    tasks::{CancelToken, LatestQuery, Wake},
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -16,11 +19,24 @@ pub(crate) struct FolderTips {
     query: LatestQuery<Result<String, String>>,
     current: Option<PathBuf>,
     wanted: bool,
+    observed: ListingRevisions,
 }
 
 impl FolderTips {
     pub(crate) fn get(&self, path: &Path) -> Option<Option<&str>> {
         self.cache.get(path).map(|tip| tip.as_deref())
+    }
+
+    pub(crate) fn observe<'a>(&mut self, panes: impl IntoIterator<Item = &'a PaneListing>) {
+        let changes = self.observed.update(panes);
+        if self
+            .current
+            .as_deref()
+            .is_some_and(|path| changes.affects(path))
+        {
+            self.retire_current();
+        }
+        self.cache.retain(|path, _| !changes.affects(path));
     }
 
     pub(crate) fn begin_frame(&mut self) -> Vec<String> {
@@ -44,7 +60,7 @@ impl FolderTips {
             {
                 *slot = Some(match result {
                     Ok(summary) => summary,
-                    Err(error) => error,
+                    Err(error) => format!("{error}\nRefresh to retry."),
                 });
             }
         }
@@ -82,7 +98,7 @@ impl FolderTips {
         self.cache.insert(path.to_path_buf(), None);
         self.current = Some(path.to_path_buf());
         if let Err(error) = self.query.request("folder-tip", wake, work) {
-            let message = format!("Couldn't calculate the folder tip: {error}");
+            let message = format!("Couldn't calculate the folder tip: {error}\nRefresh to retry.");
             self.current = None;
             self.cache.insert(path.to_path_buf(), Some(message.clone()));
             return Err(message);

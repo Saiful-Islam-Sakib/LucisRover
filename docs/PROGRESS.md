@@ -39,7 +39,8 @@ Details kind/creation metadata is captured by the worker, not queried during ren
 Go to folder completions now have a persistent headless query owner, context-aware input
 identity, bounded native-aware enumeration and explicit diagnostics/Retry.
 Folder-hover summaries now have an owned, eviction-safe cache with hidden-work cancellation
-and explicit scan/partial-failure output.
+and explicit scan/partial-failure output. Related listing/F5 generations invalidate cached
+summaries and errors without discarding unrelated folders.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1161,6 +1162,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   file/empty-directory deletes (2552, 2554; `refactor-folder-tip-tasks/verification.json`).
   Related-listing/F5 hover-cache freshness and cached-error retry are the next separate
   functional item; other workers and the remaining Phase 3-5/final gates are incomplete.
+
+- Folder-tip freshness is fixed separately after a native stale-cache reproduction:
+  the Size column refreshed to 95 B while the hovered summary stayed at 45 B.
+  Shared listing revisions now invalidate related accepted/pending summaries before
+  polling; late same-path output cannot re-enter the cache. Unrelated/repeated generations
+  retain their caches. Cached failures explicitly say to Refresh and the changed listing
+  generation permits retry without an automatic failure loop.
+  Two new cases exercise actual-pane reload/selection, real file bytes, cached read-error
+  recovery and queued obsolete results. All **28 selected hover/details/tree/operation/
+  overlay cases**, formatting, strict app all-target Clippy, build and whitespace pass
+  (2557). The repeated native edit shows 95 B in both the tooltip and column; watcher
+  activity plus F5 are combined, not independently timed (2556, 2558).
+  The ordinary 45-byte reference remains **raw-zero**, without masks; fixture files/
+  empty directories were removed exactly/nonrecursively and the two persistent fixture
+  hashes survive. Evidence: `refactor-folder-tip-tasks/refresh-verification.json`.
+  Details/completion/hover metadata request ownership is complete. Other worker families,
+  application composition, persistence and the remaining Phase 3-5/final gates are not.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

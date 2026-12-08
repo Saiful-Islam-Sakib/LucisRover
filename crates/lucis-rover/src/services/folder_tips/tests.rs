@@ -217,3 +217,138 @@ fn summaries_read_the_native_parent_instead_of_its_trimmed_display_alias() {
         "Size: 7 B\nFiles: right"
     );
 }
+
+#[test]
+fn actual_pane_refresh_reloads_sizes_and_retries_cached_read_failures() {
+    use lucis_rover_core::pane::{LoadState, Pane};
+
+    fn wait(pane: &mut Pane) {
+        let deadline = Instant::now() + TIMEOUT;
+        while matches!(pane.state(), LoadState::Loading) {
+            assert!(
+                Instant::now() < deadline,
+                "Directory listing did not finish"
+            );
+            pane.poll();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(matches!(pane.state(), LoadState::Ready { .. }));
+    }
+    fn listing(pane: &Pane) -> PaneListing {
+        PaneListing {
+            tab: 1,
+            generation: pane.listing_generation(),
+            path: pane.current().unwrap().to_path_buf(),
+        }
+    }
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("file"), b"old").unwrap();
+    let mut pane = Pane::new(|| {});
+    pane.navigate(fixture.0.clone());
+    wait(&mut pane);
+    pane.select_all();
+    let mut model = FolderTips::default();
+    let wake = Wake::new(|_| {});
+    model.observe([&listing(&pane)]);
+    model.request(&folder, &wake).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert!(
+        model
+            .get(&folder)
+            .flatten()
+            .unwrap()
+            .starts_with("Size: 3 B")
+    );
+    fs::write(folder.join("file"), b"changed").unwrap();
+    pane.refresh();
+    model.observe([&listing(&pane)]);
+    assert!(model.get(&folder).is_none());
+    model.request(&folder, &wake).unwrap();
+    assert!(finish(&mut model).is_empty());
+    wait(&mut pane);
+    assert!(
+        model
+            .get(&folder)
+            .flatten()
+            .unwrap()
+            .starts_with("Size: 7 B")
+    );
+    assert_eq!(pane.selected_entries().next().unwrap().path, folder);
+
+    let missing = fixture.0.join("missing");
+    model.request(&missing, &wake).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert!(
+        model
+            .get(&missing)
+            .flatten()
+            .unwrap()
+            .contains("Refresh to retry")
+    );
+    fs::create_dir(&missing).unwrap();
+    model.request(&missing, &wake).unwrap();
+    assert!(!model.query.is_busy());
+    assert!(
+        model
+            .get(&missing)
+            .flatten()
+            .unwrap()
+            .contains("Couldn't read")
+    );
+    pane.refresh();
+    model.observe([&listing(&pane)]);
+    model.request(&missing, &wake).unwrap();
+    assert!(finish(&mut model).is_empty());
+    wait(&mut pane);
+    assert_eq!(model.get(&missing), Some(Some("Empty folder")));
+}
+
+#[test]
+fn related_revision_retires_pending_same_path_output_without_erasing_other_caches() {
+    let mut model = FolderTips::default();
+    let mut listing = PaneListing {
+        tab: 1,
+        generation: 1,
+        path: PathBuf::from(r"C:\tips\parent"),
+    };
+    let mut other = PaneListing {
+        tab: 2,
+        generation: 1,
+        path: PathBuf::from(r"C:\unrelated"),
+    };
+    model.observe([&listing, &other]);
+    let kept = Path::new(r"C:\elsewhere\kept");
+    model.cache.insert(kept.into(), Some("kept summary".into()));
+    let path = listing.path.join("folder");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner {
+            ready_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    model
+        .request_using(&path, &wake, |_| Ok("obsolete".into()))
+        .unwrap();
+    ready_rx.recv_timeout(TIMEOUT).unwrap();
+    other.generation += 1;
+    model.observe([&listing, &other]);
+    assert!(model.current.as_ref() == Some(&path));
+    listing.generation += 1;
+    model.observe([&listing, &other]);
+    assert!(model.current.is_none() && model.get(&path).is_none());
+    model
+        .request_using(&path, &Wake::new(|_| {}), |_| Ok("refreshed".into()))
+        .unwrap();
+    model.observe([&listing, &other]);
+    assert!(model.begin_frame().is_empty() && model.get(&path) == Some(None));
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut model).is_empty());
+    assert_eq!(model.get(&path), Some(Some("refreshed")));
+    assert_eq!(model.get(kept), Some(Some("kept summary")));
+}

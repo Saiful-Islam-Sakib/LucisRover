@@ -10,10 +10,6 @@ use std::time::Duration;
 
 impl App {
     fn begin_listing_caches(&mut self) {
-        let notices = self.tips.begin_frame();
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
-        }
         let panes: Vec<_> = self
             .visible_sides()
             .filter_map(|side| {
@@ -29,6 +25,11 @@ impl App {
                 ))
             })
             .collect();
+        self.tips.observe(panes.iter().map(|(_, pane)| pane));
+        let notices = self.tips.begin_frame();
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
+        }
         self.icons.observe(panes.iter().map(|(_, pane)| pane));
         for details in &mut self.details {
             details.observe(panes.iter().map(|(_, pane)| pane));
