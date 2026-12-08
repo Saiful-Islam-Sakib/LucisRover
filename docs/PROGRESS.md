@@ -1406,6 +1406,14 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   suppression, raw worker ownership, other workers and all remaining Phase 3-5/final
   gates remain incomplete. No real-drive scan or administrative action was exercised.
 
+- Concurrent content validation exposed a name-index regression-test synchronization
+  gap (2629): Ready is published before its subsequent cache-save diagnostic.
+  The bounded test now waits for the actual expected load/save/watch diagnostic as
+  well as readiness, then still asserts it. No production behavior changed.
+  All **52 selected app lifecycle/search/job cases** and strict app/content all-target
+  Clippy pass (2631). That command subsequently found a separate content-library
+  metadata-write failure; the library/build gate was not declared complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

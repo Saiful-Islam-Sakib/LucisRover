@@ -292,18 +292,18 @@ fn cache_and_watcher_failures_are_persistent_diagnostics_not_silent_defaults() {
                 })
                 .is_empty()
         );
+        let expected = match scenario {
+            0 => "Couldn't load",
+            1 => "Couldn't save",
+            _ => "Live file-name indexing is unavailable",
+        };
         wait(&mut fixture.model, |model| {
-            model.shared().unwrap().phase() == Phase::Ready
+            let shared = model.shared().unwrap();
+            shared.phase() == Phase::Ready
+                && shared.note().is_some_and(|note| note.contains(expected))
         });
         let note = fixture.model.shared().unwrap().note().unwrap();
-        assert!(
-            note.contains(match scenario {
-                0 => "Couldn't load",
-                1 => "Couldn't save",
-                _ => "Live file-name indexing is unavailable",
-            }),
-            "{note}"
-        );
+        assert!(note.contains(expected), "{note}");
         assert!(fixture.stop().is_empty());
     }
 }
