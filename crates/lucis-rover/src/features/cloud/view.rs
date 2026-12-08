@@ -42,10 +42,18 @@ fn status_text(s: &Status) -> String {
 impl App {
     /// Detects rclone/WinFsp and reconnects "connect at startup" drives.
     pub(crate) fn cloud_start(&self) {
+        if self.cloud.load_error.is_some() {
+            self.cloud.svc.refresh_tools();
+            return;
+        }
         self.cloud.svc.start(self.cloud.conns.clone());
     }
 
     fn cloud_save(&mut self) {
+        if let Err(error) = self.cloud.metadata_ready() {
+            self.notify(error);
+            return;
+        }
         if let Err(e) = cloud::save(&self.cloud.conns) {
             self.notify(format!("Couldn't save cloud connections: {e}"));
         }
@@ -96,6 +104,13 @@ impl App {
     ) -> Option<CloudAction> {
         let t = Theme::get(ui.ctx());
         let mut action = None;
+        if let Some(error) = &self.cloud.load_error {
+            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+            if ui.button("Retry cloud connections").clicked() {
+                action = Some(CloudAction::Reload);
+            }
+            return action;
+        }
         if self.cloud.conns.is_empty() {
             let (resp, _) = crate::navtree::tree_row(
                 ui,
@@ -192,8 +207,18 @@ impl App {
     }
 
     pub(crate) fn cloud_action(&mut self, a: CloudAction) {
+        if !matches!(a, CloudAction::Reload)
+            && let Err(error) = self.cloud.metadata_ready()
+        {
+            self.notify(error);
+            return;
+        }
         let s = self.active;
         match a {
+            CloudAction::Reload => match self.cloud.reload() {
+                Ok(()) => self.notify("Cloud connections reloaded. Connect a drive when ready."),
+                Err(error) => self.notify(error),
+            },
             CloudAction::Open(id) => {
                 if let Status::On(l) = self.cloud.svc.status(&id) {
                     self.navigate(s, cloud::drive_root(l));
@@ -229,6 +254,10 @@ impl App {
     }
 
     pub(crate) fn open_cloud_dialog(&mut self, edit: Option<&str>) {
+        if let Err(error) = self.cloud.metadata_ready() {
+            self.notify(error);
+            return;
+        }
         self.cloud.svc.refresh_tools();
         let conn = edit.and_then(|id| self.cloud.get(id)).cloned();
         let mut letters = crate::network::free_letters();
@@ -527,6 +556,10 @@ impl App {
     }
 
     fn cloud_submit(&mut self) {
+        if let Err(error) = self.cloud.metadata_ready() {
+            self.notify(error);
+            return;
+        }
         let tools = self.cloud.svc.tools();
         let ids: Vec<Conn> = self.cloud.conns.clone();
         let Some(d) = &mut self.cloud.dialog else {

@@ -24,6 +24,9 @@ use crate::platform::dirs::AppDirs;
 use crate::platform::process::CREATE_NO_WINDOW;
 
 mod config;
+mod metadata;
+
+pub use metadata::{load, save};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -343,33 +346,6 @@ impl Conn {
     fn remote(&self) -> String {
         format!("{}:{}", self.id, self.root.trim())
     }
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct CloudFile {
-    #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    conns: Vec<Conn>,
-}
-
-pub fn load() -> Vec<Conn> {
-    AppDirs::discover()
-        .read_config(FILE)
-        .and_then(|s| serde_json::from_str::<CloudFile>(&s).ok())
-        .map(|f| f.conns)
-        .unwrap_or_default()
-}
-
-pub fn save(conns: &[Conn]) -> std::io::Result<()> {
-    let file = CloudFile {
-        version: 1,
-        conns: conns.to_vec(),
-    };
-    AppDirs::discover().write_config(
-        FILE,
-        &serde_json::to_string_pretty(&file).unwrap_or_default(),
-    )
 }
 
 /// A fresh rclone remote name.

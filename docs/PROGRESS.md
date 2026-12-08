@@ -81,6 +81,9 @@ credentials on absence/read/randomness errors, with bounded native header inspec
 Contained process completion now retains native exit handles and rejects incomplete Windows
 lifetime observations instead of trusting an empty job counter. The new running-process owner
 is a platform prerequisite, not yet a replacement for cloud mounts or their upload-flush policy.
+Cloud metadata reads now distinguish missing files from malformed, unavailable, oversized,
+future-version or ambiguous input. Persistent sidebar errors block changes/startup mounts until
+explicit read-only Retry; metadata receipts and protected persistence are still separate work.
 Cloud worker/configuration-effect ownership, update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -2373,6 +2376,28 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   fixed temp-name collision, corruption recovery, revision tracking, missing-folder save policy
   or arbitrary external writers. Those remain the separate JSON-store/persistence work.
   Explicit cloud metadata input/Retry protection is next; other Phase 3-5/final gates remain.
+
+- Cloud metadata input protection is complete. A shared bounded native snapshot reader now
+  distinguishes missing files from I/O/JSON errors without echoing invalid field values.
+  The cloud document keeps legacy version compatibility, rejects future versions, missing
+  connection arrays, duplicate/invalid remote IDs and invalid display/drive fields, and
+  preserves existing input/recovery bytes. Missing configuration roots and serialization
+  failures are explicit rather than successful empty saves.
+  Startup mounts and configuration actions are blocked after failed loading. The sidebar
+  retains its diagnostic and explicit read-only Retry; a failed Retry remains blocked,
+  successful Retry does not connect, and rereading loaded state cannot discard live edits.
+  Five new cases and all **35 selected app cases** pass, with formatting, strict app
+  all-target Clippy, app build and whitespace checks (2873).
+  Two isolated native replays explicitly exit zero: the actual Add Cloud command stays
+  blocked with the bad JSON unchanged, and an actual Retry click loads an explicitly repaired
+  empty document without rewriting it or creating backend configuration. The error/Retry
+  and recovered Add row/success notice are visually verified; both fixture hashes survive.
+  The initial Ctrl+P replay opened Go to folder, not the command palette, so it was rejected
+  and is not action coverage. Evidence: `refactor-cloud-tasks/metadata-input-verification.json`.
+  No actual credentials/rclone/account/mount/installation/UAC/disk/Bin mutation was selected;
+  passive native startup can request read-only WSL listing. This is input protection, not
+  revisioned persistence, corrupt-file recovery, metadata receipts or cloud task ownership.
+  Those and the remaining Phase 3-5/final workspace/system gates are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
