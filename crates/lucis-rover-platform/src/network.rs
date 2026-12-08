@@ -2,15 +2,21 @@
 //! the same discovery as Explorer), a computer's shared folders, signing in to protected shares,
 //! and mapping/disconnecting network drives. Everything here blocks; call it from worker threads.
 
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::{
+    path::{Component, Path, PathBuf, Prefix},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-use crate::wstr::wide;
+use crate::{
+    com::Apartment,
+    wstr::{wide, wide_checked},
+};
 
 use windows::{
     Win32::{
         Foundation::{HWND, WIN32_ERROR},
         NetworkManagement::{
-            NetManagement::{MAX_PREFERRED_LENGTH, NetApiBufferFree},
+            NetManagement::NetApiBufferFree,
             WNet::{
                 CONNECT_INTERACTIVE, CONNECT_PROMPT, CONNECT_TEMPORARY, CONNECT_UPDATE_PROFILE,
                 NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCETYPE_ANY, RESOURCETYPE_DISK,
@@ -18,7 +24,7 @@ use windows::{
             },
         },
         Storage::FileSystem::{GetLogicalDrives, NetShareEnum, SHARE_INFO_1, STYPE_SPECIAL},
-        System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree},
+        System::Com::CoTaskMemFree,
         UI::Shell::{
             BHID_EnumItems, FOLDERID_NetworkFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
             SHGetKnownFolderItem, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
@@ -38,12 +44,15 @@ const ERROR_BAD_NET_NAME: u32 = 67;
 const STYPE_MASK: u32 = 0xFF;
 const STYPE_DISKTREE: u32 = 0;
 
-fn from_ptr(p: PWSTR) -> String {
+fn from_ptr(p: PWSTR) -> Result<String, NetError> {
     if p.is_null() {
-        String::new()
+        Ok(String::new())
     } else {
         // SAFETY: Native callers retain the owner of this null-terminated string while decoding.
-        unsafe { p.to_string() }.unwrap_or_default()
+        unsafe { p.to_string() }.map_err(|error| NetError {
+            code: 87,
+            message: format!("A network name or description isn't valid Unicode: {error}"),
+        })
     }
 }
 
@@ -55,67 +64,324 @@ pub struct Computer {
     pub path: PathBuf,
 }
 
-/// Computers that network discovery has found. Empty when discovery is off or nothing answers.
-/// Lists computers on the LAN, calling `found` for each as the shell reports it (a full pass can
-/// take ~30 s on networks where discovery is off).
-pub fn discover(mut found: impl FnMut(&Computer)) -> Vec<Computer> {
-    // SAFETY: COM interfaces remain on this worker thread. Shell-allocated strings are
-    // decoded and freed while their owning interfaces are still live.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let Ok(folder) =
-            SHGetKnownFolderItem::<IShellItem>(&FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, None)
-        else {
-            return Vec::new();
-        };
-        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else {
-            return Vec::new();
-        };
-        let mut out: Vec<Computer> = Vec::new();
-        loop {
-            let mut got = [None];
-            let mut n = 0;
-            if items.Next(&mut got, Some(&mut n)).is_err() || n == 0 {
-                break;
-            }
-            let Some(item) = got[0].take() else { break };
-            let parsing = display_name(&item, SIGDN_DESKTOPABSOLUTEPARSING);
-            let Some(server) = lucis_rover_core::path::server_of(Path::new(&parsing)) else {
-                continue;
-            };
-            if out.iter().any(|c| c.name.eq_ignore_ascii_case(server)) {
-                continue;
-            }
-            let shown = display_name(&item, SIGDN_NORMALDISPLAY);
-            let computer = Computer {
-                name: if shown.is_empty() {
-                    server.to_owned()
-                } else {
-                    shown
-                },
-                path: lucis_rover_core::path::server_path(server),
-            };
-            found(&computer);
-            out.push(computer);
+#[derive(Debug, Clone)]
+pub struct ReadReport<T> {
+    pub items: Vec<T>,
+    pub error: Option<NetError>,
+    pub cancelled: bool,
+}
+
+impl<T> Default for ReadReport<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            error: None,
+            cancelled: false,
         }
-        out.sort_by_key(|c| c.name.to_lowercase());
-        out
     }
 }
 
-unsafe fn display_name(item: &IShellItem, kind: SIGDN) -> String {
-    // SAFETY: The live shell item returns an owned task-allocated, null-terminated string.
-    // It is decoded before exactly one CoTaskMemFree.
-    unsafe {
-        match item.GetDisplayName(kind) {
-            Ok(p) => {
-                let s = from_ptr(p);
-                CoTaskMemFree(Some(p.0 as *const _));
-                s
+/// Computers that network discovery has found. Empty when discovery is off or nothing answers.
+/// Lists computers on the LAN, calling `found` for each as the shell reports it (a full pass can
+/// take ~30 s on networks where discovery is off).
+/// Cancellation is checked between native calls; it cannot interrupt a running shell provider.
+pub fn discover(cancel: &AtomicBool, found: impl FnMut(&Computer)) -> ReadReport<Computer> {
+    if cancel.load(Ordering::Relaxed) {
+        return ReadReport {
+            cancelled: true,
+            ..Default::default()
+        };
+    }
+    let apartment = Apartment::mta();
+    let apartment = match apartment {
+        Ok(apartment) => apartment,
+        Err(error) => {
+            return ReadReport {
+                error: Some(NetError {
+                    code: 0,
+                    message: format!("Couldn't initialize network discovery: {error}"),
+                }),
+                ..Default::default()
+            };
+        }
+    };
+    let result = (|| {
+        // SAFETY: This thread owns COM initialization. Returned interfaces are dropped
+        // before the apartment and are never transferred to another thread.
+        let folder = unsafe {
+            SHGetKnownFolderItem::<IShellItem>(&FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, None)
+        }?;
+        // SAFETY: The live folder is queried on its owning apartment thread.
+        let items = unsafe { folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) }?;
+        Ok::<_, windows::core::Error>((folder, items))
+    })();
+    let report = match result {
+        Ok((folder, items)) => {
+            let report = discover_using(cancel, found, || next_computer(&items, cancel));
+            drop(items);
+            drop(folder);
+            report
+        }
+        Err(error) => ReadReport {
+            error: Some(shell_error(error)),
+            ..Default::default()
+        },
+    };
+    drop(apartment);
+    report
+}
+
+fn discover_using(
+    cancel: &AtomicBool,
+    mut found: impl FnMut(&Computer),
+    mut next: impl FnMut() -> Result<Option<Computer>, NetError>,
+) -> ReadReport<Computer> {
+    let mut report = ReadReport::default();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        match next() {
+            Ok(Some(computer)) => {
+                if !report
+                    .items
+                    .iter()
+                    .any(|other: &Computer| same_computer(other, &computer))
+                {
+                    found(&computer);
+                    report.items.push(computer);
+                }
             }
-            Err(_) => String::new(),
+            Ok(None) => {
+                report.cancelled = cancel.load(Ordering::Relaxed);
+                break;
+            }
+            Err(error) => {
+                report.error = Some(error);
+                break;
+            }
         }
     }
+    report
+        .items
+        .sort_by_key(|computer| computer.name.to_lowercase());
+    report
+}
+
+pub fn same_computer(left: &Computer, right: &Computer) -> bool {
+    match (
+        lucis_rover_core::path::server_of(&left.path),
+        lucis_rover_core::path::server_of(&right.path),
+    ) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+        _ => left.path == right.path,
+    }
+}
+
+fn next_computer(
+    items: &IEnumShellItems,
+    cancel: &AtomicBool,
+) -> Result<Option<Computer>, NetError> {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let mut got = [None];
+        let mut n = 0;
+        // SAFETY: The enumerator remains on its initialized COM thread; output storage is valid.
+        unsafe { items.Next(&mut got, Some(&mut n)) }.map_err(shell_error)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        let item = got[0].take().ok_or_else(|| NetError {
+            code: 0,
+            message: "Windows network discovery returned an empty computer record.".into(),
+        })?;
+        let parsing = display_name(&item, SIGDN_DESKTOPABSOLUTEPARSING)?;
+        let Some(server) = lucis_rover_core::path::server_of(Path::new(&parsing)) else {
+            continue;
+        };
+        let shown = display_name(&item, SIGDN_NORMALDISPLAY)?;
+        return Ok(Some(Computer {
+            name: if shown.is_empty() {
+                server.to_owned()
+            } else {
+                shown
+            },
+            path: lucis_rover_core::path::server_path(server),
+        }));
+    }
+}
+
+fn shell_error(error: windows::core::Error) -> NetError {
+    NetError {
+        code: error.code().0 as u32,
+        message: format!("Windows network discovery failed: {error}"),
+    }
+}
+
+struct ShellText(PWSTR);
+
+impl Drop for ShellText {
+    fn drop(&mut self) {
+        // SAFETY: This is the still-owned allocation returned by GetDisplayName.
+        unsafe { CoTaskMemFree(Some(self.0.0 as *const _)) };
+    }
+}
+
+fn display_name(item: &IShellItem, kind: SIGDN) -> Result<String, NetError> {
+    // SAFETY: The shell item is live on this COM thread. The returned owned string is
+    // guarded before fallible decoding and freed before its item/apartment are released.
+    let text = ShellText(unsafe { item.GetDisplayName(kind) }.map_err(shell_error)?);
+    from_ptr(text.0)
+}
+
+struct NetBuffer(*mut u8);
+
+impl Drop for NetBuffer {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: NetShareEnum allocated this still-owned buffer.
+            let status = unsafe { NetApiBufferFree(Some(self.0 as *const _)) };
+            if status != 0 {
+                eprintln!("Couldn't release a Windows network buffer (error {status}).");
+            }
+        }
+    }
+}
+
+struct SharePage {
+    items: Vec<Share>,
+    entries_read: u32,
+    next: Option<u32>,
+    error: Option<NetError>,
+}
+
+/// Uses 64 KiB preferred native pages, retaining confirmed pages on failure/cancellation.
+/// A running native call is not forcibly interrupted.
+pub fn shares(server: &str, cancel: &AtomicBool) -> ReadReport<Share> {
+    let name = match wide_checked(format!(r"\\{server}")) {
+        Ok(name) => name,
+        Err(error) => {
+            return ReadReport {
+                error: Some(NetError {
+                    code: 87,
+                    message: format!("Invalid network computer name: {error}"),
+                }),
+                ..Default::default()
+            };
+        }
+    };
+    shares_using(cancel, |resume| share_page(server, &name, resume))
+}
+
+fn shares_using(
+    cancel: &AtomicBool,
+    mut read: impl FnMut(u32) -> Result<SharePage, NetError>,
+) -> ReadReport<Share> {
+    let mut report = ReadReport::default();
+    let mut resume = 0;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        match read(resume) {
+            Ok(page) => {
+                report.items.extend(page.items);
+                if let Some(error) = page.error {
+                    report.error = Some(error);
+                    break;
+                }
+                let Some(next) = page.next else { break };
+                if next == resume && page.entries_read == 0 {
+                    report.error = Some(NetError {
+                        code: ERROR_MORE_DATA,
+                        message:
+                            "Windows share enumeration made no progress; the list is incomplete."
+                                .into(),
+                    });
+                    break;
+                }
+                resume = next;
+            }
+            Err(error) => {
+                report.error = Some(error);
+                break;
+            }
+        }
+    }
+    report.items.sort_by_key(|share| share.name.to_lowercase());
+    report
+}
+
+fn share_page(server: &str, name: &[u16], mut resume: u32) -> Result<SharePage, NetError> {
+    let mut buffer = NetBuffer(std::ptr::null_mut());
+    let (mut read, mut total) = (0u32, 0u32);
+    // SAFETY: The server string is terminated; output pointers remain valid for the call.
+    // The returned allocation is guarded through decoding, including error/unwind paths.
+    let status = unsafe {
+        NetShareEnum(
+            PCWSTR(name.as_ptr()),
+            1,
+            &mut buffer.0,
+            64 * 1024,
+            &mut read,
+            &mut total,
+            Some(&mut resume),
+        )
+    };
+    if status != 0 && status != ERROR_MORE_DATA {
+        return Err(NetError::new(status));
+    }
+    let mut page = SharePage {
+        items: Vec::new(),
+        entries_read: read,
+        next: (status == ERROR_MORE_DATA).then_some(resume),
+        error: None,
+    };
+    if buffer.0.is_null() {
+        if read != 0 {
+            page.error = Some(NetError {
+                code: 0,
+                message: "Windows returned a missing share buffer; the list is incomplete.".into(),
+            });
+        }
+        return Ok(page);
+    }
+    // SAFETY: A successful/partial level-one reply owns `read` records until buffer drops.
+    let infos =
+        unsafe { std::slice::from_raw_parts(buffer.0 as *const SHARE_INFO_1, read as usize) };
+    for info in infos {
+        let ty = info.shi1_type.0;
+        if ty & STYPE_MASK != STYPE_DISKTREE {
+            continue;
+        }
+        match (from_ptr(info.shi1_netname), from_ptr(info.shi1_remark)) {
+            (Ok(name), Ok(remark)) if !name.is_empty() => page.items.push(Share {
+                path: PathBuf::from(format!(r"\\{server}\{name}\")),
+                hidden: ty & STYPE_SPECIAL.0 != 0 || name.ends_with('$'),
+                remark,
+                name,
+            }),
+            (name, remark) => {
+                page.error =
+                    Some(
+                        name.err()
+                            .or_else(|| remark.err())
+                            .unwrap_or_else(|| NetError {
+                                code: 0,
+                                message:
+                                    "Windows returned an unnamed share; the list is incomplete."
+                                        .into(),
+                            }),
+                    );
+                break;
+            }
+        }
+    }
+    Ok(page)
 }
 
 #[derive(Debug, Clone)]
@@ -150,62 +416,6 @@ impl NetError {
     pub fn cancelled(&self) -> bool {
         self.code == ERROR_CANCELLED
     }
-}
-
-/// The folders `server` shares (disk shares only; printers and IPC are skipped).
-pub fn shares(server: &str) -> Result<Vec<Share>, NetError> {
-    let name = wide(format!(r"\\{server}"));
-    let mut out = Vec::new();
-    let mut resume = 0u32;
-    loop {
-        let mut buf: *mut u8 = std::ptr::null_mut();
-        let (mut read, mut total) = (0u32, 0u32);
-        // SAFETY: The server string is terminated; output pointers remain valid for the call.
-        // A returned allocation is retained until its reported records have been copied.
-        let status = unsafe {
-            NetShareEnum(
-                PCWSTR(name.as_ptr()),
-                1,
-                &mut buf,
-                MAX_PREFERRED_LENGTH,
-                &mut read,
-                &mut total,
-                Some(&mut resume),
-            )
-        };
-        if status != 0 && status != ERROR_MORE_DATA {
-            if !buf.is_null() {
-                // SAFETY: NetShareEnum returned this allocation; no references remain.
-                unsafe { NetApiBufferFree(Some(buf as *const _)) };
-            }
-            return Err(NetError::new(status));
-        }
-        if !buf.is_null() {
-            // SAFETY: A level-one successful/partial reply owns `read` SHARE_INFO_1 records.
-            let infos =
-                unsafe { std::slice::from_raw_parts(buf as *const SHARE_INFO_1, read as usize) };
-            for info in infos {
-                let ty = info.shi1_type.0;
-                if ty & STYPE_MASK != STYPE_DISKTREE {
-                    continue;
-                }
-                let share = from_ptr(info.shi1_netname);
-                out.push(Share {
-                    path: PathBuf::from(format!(r"\\{server}\{share}\")),
-                    hidden: ty & STYPE_SPECIAL.0 != 0 || share.ends_with('$'),
-                    remark: from_ptr(info.shi1_remark),
-                    name: share,
-                });
-            }
-            // SAFETY: All record strings have been copied; this releases their owning allocation.
-            unsafe { NetApiBufferFree(Some(buf as *const _)) };
-        }
-        if status != ERROR_MORE_DATA {
-            break;
-        }
-    }
-    out.sort_by_key(|s| s.name.to_lowercase());
-    Ok(out)
 }
 
 /// The connection root for a network path: `\\server\share` for a share or anything in it,
@@ -389,6 +599,140 @@ pub fn remote_from_input(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn computer(host: &str, name: &str) -> Computer {
+        Computer {
+            name: name.into(),
+            path: lucis_rover_core::path::server_path(host),
+        }
+    }
+
+    fn share(name: &str) -> Share {
+        Share {
+            name: name.into(),
+            remark: String::new(),
+            path: PathBuf::from(format!(r"\\owned\{name}\")),
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn discovery_retains_partial_hosts_and_errors_without_friendly_name_collisions() {
+        let mut next = [
+            Ok(Some(computer("owned-a", "Same label"))),
+            Ok(Some(computer("owned-b", "Same label"))),
+            Ok(Some(computer("OWNED-A", "Other label"))),
+            Err(NetError::new(53)),
+        ]
+        .into_iter();
+        let mut streamed = Vec::new();
+        let report = discover_using(
+            &AtomicBool::new(false),
+            |computer| streamed.push(computer.path.clone()),
+            || next.next().unwrap(),
+        );
+        assert_eq!(report.items.len(), 2);
+        assert_eq!(streamed.len(), 2);
+        assert!(!report.cancelled);
+        assert_eq!(report.error.unwrap().code, 53);
+        assert_ne!(streamed[0], streamed[1]);
+
+        let cancel = AtomicBool::new(false);
+        let report = discover_using(
+            &cancel,
+            |_| cancel.store(true, Ordering::Relaxed),
+            || Ok(Some(computer("owned-a", "A"))),
+        );
+        assert!(report.cancelled && report.error.is_none());
+        assert_eq!(report.items.len(), 1);
+        let report = discover_using(
+            &cancel,
+            |_| panic!("cancelled stream ran"),
+            || panic!("cancelled native enumeration ran"),
+        );
+        assert!(report.cancelled && report.items.is_empty() && report.error.is_none());
+    }
+
+    #[test]
+    fn share_pages_keep_confirmed_results_on_failure_cancel_and_no_progress() {
+        let cancel = AtomicBool::new(false);
+        let report = shares_using(&cancel, |resume| {
+            if resume == 0 {
+                Ok(SharePage {
+                    items: vec![share("first")],
+                    entries_read: 1,
+                    next: Some(12),
+                    error: None,
+                })
+            } else {
+                assert_eq!(resume, 12);
+                Err(NetError::new(5))
+            }
+        });
+        assert_eq!(report.items[0].name, "first");
+        assert_eq!(report.items.len(), 1);
+        assert!(report.error.unwrap().needs_sign_in());
+        assert!(!report.cancelled);
+
+        let report = shares_using(&cancel, |_| {
+            cancel.store(true, Ordering::Relaxed);
+            Ok(SharePage {
+                items: vec![share("before-cancel")],
+                entries_read: 1,
+                next: Some(7),
+                error: None,
+            })
+        });
+        assert!(report.cancelled && report.error.is_none());
+        assert_eq!(report.items[0].name, "before-cancel");
+
+        let mut calls = 0;
+        let report = shares_using(&AtomicBool::new(false), |resume| {
+            calls += 1;
+            Ok(SharePage {
+                items: if calls == 1 {
+                    vec![share("before-stall")]
+                } else {
+                    Vec::new()
+                },
+                entries_read: u32::from(calls == 1),
+                next: Some(if calls == 1 { 12 } else { resume }),
+                error: None,
+            })
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(report.items[0].name, "before-stall");
+        assert!(report.error.unwrap().message.contains("no progress"));
+
+        let mut calls = 0;
+        let report = shares_using(&AtomicBool::new(false), |resume| {
+            assert_eq!(resume, 0);
+            calls += 1;
+            Ok(SharePage {
+                items: vec![share(if calls == 1 {
+                    "opaque-first"
+                } else {
+                    "opaque-last"
+                })],
+                entries_read: 1,
+                next: (calls == 1).then_some(0),
+                error: None,
+            })
+        });
+        assert_eq!(calls, 2);
+        assert_eq!(report.items.len(), 2);
+        assert!(report.error.is_none());
+    }
+
+    #[test]
+    fn invalid_native_text_and_embedded_nul_do_not_become_empty_or_alias_names() {
+        let mut invalid = [0xd800, 0];
+        let error = from_ptr(PWSTR(invalid.as_mut_ptr())).unwrap_err();
+        assert!(error.message.contains("valid Unicode"));
+        let report = shares("owned\0other", &AtomicBool::new(false));
+        assert!(report.items.is_empty() && !report.cancelled);
+        assert!(report.error.unwrap().message.contains("null"));
+    }
 
     #[test]
     fn share_addresses() {

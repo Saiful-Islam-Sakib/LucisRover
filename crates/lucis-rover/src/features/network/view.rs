@@ -4,8 +4,9 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use eframe::egui::{
@@ -128,7 +129,7 @@ impl App {
             (n, "computer")
         } else if let Some(server) = mpath::server_of(p) {
             let n = match self.network.servers.get(&server.to_lowercase()) {
-                Some(ServerState::Ready(shares)) => shares
+                Some(ServerState::Ready(shares, _)) => shares
                     .iter()
                     .filter(|s| self.settings.show_hidden || !s.hidden)
                     .count(),
@@ -170,9 +171,10 @@ impl App {
             return;
         }
         self.network.scanning = true;
+        self.network.discovery_error = None;
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
-            let found = network::discover(|c| {
+            let found = network::discover(&AtomicBool::new(false), |c| {
                 if tx.send(Msg::Network(NetMsg::Found(c.clone()))).is_ok() {
                     ctx.request_repaint();
                 }
@@ -189,7 +191,7 @@ impl App {
             .insert(server.to_lowercase(), ServerState::Loading);
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
-            let r = network::shares(&server);
+            let r = network::shares(&server, &AtomicBool::new(false));
             if tx.send(Msg::Network(NetMsg::Shares(server, r))).is_ok() {
                 ctx.request_repaint();
             }
@@ -281,33 +283,13 @@ impl App {
     pub(crate) fn network_msg(&mut self, msg: NetMsg) {
         match msg {
             NetMsg::Found(c) => {
-                let all = self.network.computers.get_or_insert_with(Vec::new);
-                if !all.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name)) {
-                    all.push(c);
-                    all.sort_by_key(|c| c.name.to_lowercase());
-                }
+                self.network.found_computer(c);
             }
             NetMsg::Computers(found) => {
-                let n = &mut self.network;
-                n.scanning = false;
-                n.scans += 1;
-                n.last_scan = Some(Instant::now());
-                // Later scans can briefly miss machines; keep what earlier ones saw.
-                let mut all = n.computers.take().unwrap_or_default();
-                for c in found {
-                    if !all.iter().any(|o| o.name.eq_ignore_ascii_case(&c.name)) {
-                        all.push(c);
-                    }
-                }
-                all.sort_by_key(|c| c.name.to_lowercase());
-                n.computers = Some(all);
+                self.network.computers_loaded(found);
             }
             NetMsg::Shares(server, r) => {
-                let state = match r {
-                    Ok(s) => ServerState::Ready(s),
-                    Err(e) => ServerState::Failed(e),
-                };
-                self.network.servers.insert(server.to_lowercase(), state);
+                self.network.shares_loaded(server, r);
             }
             NetMsg::SignedIn(path, r) => {
                 self.network.busy = None;
@@ -391,10 +373,11 @@ impl App {
         let n = &self.network;
         let due = n
             .last_scan
-            .is_some_and(|at| at.elapsed() >= RESCAN_AFTER && n.scans < AUTO_SCANS);
+            .is_some_and(|at| at.elapsed() >= RESCAN_AFTER && n.scans < AUTO_SCANS)
+            && n.discovery_error.is_none();
         if !n.scanning && (n.computers.is_none() || due) {
             self.scan_network();
-        } else if n.scans < AUTO_SCANS {
+        } else if n.scans < AUTO_SCANS && n.discovery_error.is_none() {
             ui.ctx().request_repaint_after(RESCAN_AFTER);
         }
         let filter = self.pane(s).filter().to_lowercase();
@@ -424,6 +407,7 @@ impl App {
             .collect();
         let scanning = self.network.scanning;
         let first_scan = scanning && self.network.scans == 0;
+        let discovery_error = self.network.discovery_error.clone();
 
         page_scroll(ui, |ui| {
             ui.horizontal(|ui| {
@@ -473,11 +457,22 @@ impl App {
                     ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                 }
             });
+            if let Some(error) = &discovery_error {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(error).color(t.warn));
+                    if ui.button("Retry").clicked() {
+                        act = Some(Act::Cmd(Cmd::Refresh));
+                    }
+                });
+            }
             if computers.is_empty() {
                 let msg = if first_scan && filter.is_empty() {
                     "Looking for computers and devices on your network…".to_owned()
                 } else if !filter.is_empty() {
                     format!("No computers match \"{filter}\"")
+                } else if discovery_error.is_some() {
+                    "Discovery didn't finish. Retry, or type \\\\computer-name in the address bar."
+                        .to_owned()
                 } else {
                     "No computers found. Network discovery may be off, or the other computers \
                      may not share anything. You can still type \\\\computer-name in the \
@@ -642,7 +637,7 @@ impl App {
                     act = Some(Act::Retry(server.to_owned()));
                 }
             }
-            ServerState::Ready(shares) => {
+            ServerState::Ready(shares, error) => {
                 let filter = self.pane(s).filter().to_lowercase();
                 let hidden = shares.iter().filter(|s| s.hidden).count();
                 let show_hidden = self.settings.show_hidden;
@@ -653,6 +648,14 @@ impl App {
                     .collect();
                 background_menu(ui, &mut act);
                 page_scroll(ui, |ui| {
+                    if let Some(error) = error {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(&error.message).color(t.warn));
+                            if ui.button("Retry").clicked() {
+                                act = Some(Act::Retry(server.to_owned()));
+                            }
+                        });
+                    }
                     ui.horizontal(|ui| {
                         if theme::command_button(
                             ui,

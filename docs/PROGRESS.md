@@ -1902,6 +1902,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   COM balancing, explicit native read diagnostics/cancellation and request ownership
   remain the next coupled item; no network family/final-system completion is claimed.
 
+- Network read integrity is fixed before worker migration. COM initialization is balanced
+  on the discovery thread, native text/buffers have unwind-safe owners, and failures no
+  longer become successful empty discovery. Confirmed computers/share pages survive later
+  errors or cooperative cancellation. Invalid native text/NUL computer names are explicit;
+  distinct hosts with the same friendly caption are no longer merged.
+  The page retains partial data with persistent diagnostics/Retry, and failed discovery
+  does not start automatic retry loops. Share enumeration requests 64 KiB preferred pages;
+  the resume token remains opaque, including unchanged tokens that still enumerate entries.
+  Five added cases/all eight selected app/platform cases, fmt, strict platform/app
+  all-target Clippy, build and whitespace pass (2772). The earlier binding-signature
+  compile error (2770) is not a legacy behavioral reproduction.
+  Tests use scripted pages/native owned strings and fresh COM-only threads; no actual
+  network discovery/share query, credential, mapping, disconnect or native UI invocation.
+  Evidence: `refactor-network-tasks/read-integrity-verification.json`.
+  Native calls remain noninterruptible while executing. Adapter cancellation is present,
+  but the old raw callers still pass a noncancelled flag until the next ownership item.
+  Other workers and remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
