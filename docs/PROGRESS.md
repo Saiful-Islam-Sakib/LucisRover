@@ -1740,6 +1740,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `r3-helper-transport` remains a health-family prerequisite; accepted storage actions,
   other workers and all remaining Phase 3-5/final gates are incomplete.
 
+- Bounded Windows process capture is now reusable from the platform crate, ahead of
+  helper adoption. The implementation and all five existing process regressions moved
+  with Git history; the app retains a forwarding facade and behavior is unchanged.
+  Public safe capture/raw-output/error APIs retain cancellation, deadlines, output caps
+  and existing cleanup policy. Added only the platform crate's required Windows features;
+  no versions or resolved packages changed. All **30 selected cases pass** (five platform,
+  25 app Git/WSL), with formatting, strict selected all-target Clippy, app build and
+  whitespace (2735). This extraction alone does not change helper commands/IPC.
+  Evidence: `refactor-storage-tasks/process-extraction-verification.json`.
+  Inspection identified the existing spawn-then-job-assignment containment race: an eager
+  descendant may start before its parent enters the private job. The existing delayed-
+  descendant case is not proof against that race. Its separate fix is tracked as
+  `r4-process-start-containment` before helper adoption; no universal containment claim.
+  Helper transport, storage actions, other workers and remaining Phase 3-5/final gates
+  remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

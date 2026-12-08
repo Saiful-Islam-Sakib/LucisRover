@@ -7,6 +7,8 @@ pub mod com;
 pub mod error;
 pub mod fs;
 #[cfg(windows)]
+pub mod process;
+#[cfg(windows)]
 pub mod shell_images;
 #[cfg(windows)]
 pub mod wstr;
