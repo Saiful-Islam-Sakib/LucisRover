@@ -14,6 +14,7 @@ use crate::{
     ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 
+use super::edits::Change;
 pub(crate) use super::state::Properties;
 use super::state::*;
 
@@ -45,15 +46,10 @@ fn size_text(n: u64) -> String {
 }
 
 impl App {
-    /// Opens our Properties window for `paths` (the selection, or the current folder).
-    pub(crate) fn open_properties(&mut self, paths: Vec<PathBuf>) {
-        if let Err(error) = self.props.open(paths, &crate::ui::repaint::wake(&self.ctx)) {
-            self.notify(error);
-        }
-    }
-
     pub(crate) fn props_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
+        let editing = self.props.is_editing();
+        let can_edit = self.props.accepts_edits();
         let Some(w) = &mut self.props.window else {
             return;
         };
@@ -86,7 +82,7 @@ impl App {
                 ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .max_height((ui.available_height() - 52.0).max(120.0))
-                    .show(ui, |ui| body(ui, w, &t, &mut act));
+                    .show(ui, |ui| body(ui, w, &t, &mut act, can_edit, editing));
                 ui.separator();
                 ui.horizontal(|ui| {
                     if primary_button(ui, &t, glyph::CHECK, "Close").clicked() {
@@ -127,40 +123,9 @@ impl App {
                     verb: "properties",
                 });
             }
-            Act::Attr(flag, on) => match props::set_attr(&paths[0], flag, on) {
-                Err(e) => w.message = Some(format!("Couldn't change it: {e}")),
-                Ok(()) => {
-                    self.open_properties(paths);
-                    for s in 0..2 {
-                        self.pane_mut(s).refresh();
-                    }
-                }
-            },
-            Act::ApplyLinux => {
-                let Some(e) = &mut w.linux else { return };
-                let Some((distro, path)) = crate::wsl::linux_location(&paths[0]) else {
-                    return;
-                };
-                let mode = (e.mode != e.base.mode).then_some(e.mode);
-                let owner = (e.user != e.base.user || e.group != e.base.group)
-                    .then(|| (e.user.trim().to_owned(), e.group.trim().to_owned()));
-                let (recursive, as_root) = (e.recursive, e.as_root);
-                let (tx, rx) = std::sync::mpsc::channel();
-                let repaint = ctx.clone();
-                std::thread::spawn(move || {
-                    let owner = owner.as_ref().map(|(u, g)| (u.as_str(), g.as_str()));
-                    let r =
-                        crate::wsl::set_linux_meta(&distro, &path, mode, owner, recursive, as_root);
-                    let _ = tx.send(r);
-                    repaint.request_repaint();
-                });
-                e.busy = Some(rx);
-                w.message = None;
-            }
-            Act::Unblock => match props::unblock(&paths[0]) {
-                Err(e) => w.message = Some(format!("Couldn't unblock it: {e}")),
-                Ok(()) => self.open_properties(paths),
-            },
+            Act::Attr(flag, on) => self.change_properties(Change::Attr(flag, on)),
+            Act::ApplyLinux => self.change_properties(Change::Linux),
+            Act::Unblock => self.change_properties(Change::Unblock),
             Act::OpenTarget(directory) => {
                 let side = self.active;
                 self.navigate(side, directory);
@@ -185,7 +150,14 @@ fn grid(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
         .show(ui, add);
 }
 
-fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>) {
+fn body(
+    ui: &mut egui::Ui,
+    w: &mut PropsWindow,
+    t: &Theme,
+    act: &mut Option<Act>,
+    can_edit: bool,
+    editing: bool,
+) {
     let (item, totals) = (w.facts.item.clone(), w.facts.totals.clone());
     if let Some(m) = &w.message {
         ui.colored_label(t.danger, m);
@@ -198,6 +170,18 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
                     ui.label(error);
                 }
             });
+    }
+    if editing {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Applying a Properties change...");
+        });
+    }
+    if w.edit_blocked {
+        ui.colored_label(
+            t.warn,
+            "Refresh and inspect these properties before trying another change.",
+        );
     }
     let single = w.paths.len() == 1;
     let path = &w.paths[0];
@@ -324,18 +308,20 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
     };
 
     if let Some(meta) = &i.linux {
-        linux_section(ui, w, t, meta, act);
+        linux_section(ui, w, t, meta, act, can_edit, editing);
         return;
     }
 
     section(ui, t, "ATTRIBUTES");
-    ui.horizontal(|ui| {
-        for (flag, label) in [(READONLY, "Read-only"), (HIDDEN, "Hidden")] {
-            let mut on = i.attrs & flag != 0;
-            if ui.checkbox(&mut on, label).changed() {
-                *act = Some(Act::Attr(flag, on));
+    ui.add_enabled_ui(can_edit, |ui| {
+        ui.horizontal(|ui| {
+            for (flag, label) in [(READONLY, "Read-only"), (HIDDEN, "Hidden")] {
+                let mut on = i.attrs & flag != 0;
+                if ui.checkbox(&mut on, label).changed() {
+                    *act = Some(Act::Attr(flag, on));
+                }
             }
-        }
+        });
     });
     ui.horizontal_wrapped(|ui| {
         let mut seen = Vec::new();
@@ -409,7 +395,7 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
                                 .color(t.muted),
                         );
                         if ui
-                            .small_button("Unblock")
+                            .add_enabled(can_edit, egui::Button::new("Unblock").small())
                             .on_hover_text("Remove the mark so Windows stops warning about it")
                             .clicked()
                         {
@@ -444,6 +430,8 @@ fn linux_section(
     t: &Theme,
     meta: &Result<crate::wsl::LinuxMeta, String>,
     act: &mut Option<Act>,
+    can_edit: bool,
+    editing: bool,
 ) {
     use crate::wsl::{mode_text, valid_account};
     section(ui, t, "LINUX");
@@ -489,105 +477,94 @@ fn linux_section(
         }
     });
 
-    let e = w.linux.get_or_insert_with(|| LinuxEdit {
-        base: m.clone(),
-        mode: m.mode,
-        user: m.user.clone(),
-        group: m.group.clone(),
-        recursive: false,
-        as_root: false,
-        busy: None,
-    });
-    if let Some(rx) = &e.busy {
-        match rx.try_recv() {
-            Ok(Ok(())) => {
-                e.busy = None;
-                *act = Some(Act::Refresh);
-            }
-            Ok(Err(msg)) => {
-                e.busy = None;
-                w.message = Some(msg);
-            }
-            Err(_) => {}
-        }
-    }
-    section(ui, t, "CHANGE PERMISSIONS AND OWNER");
-    egui::Grid::new("props-chmod")
-        .num_columns(4)
-        .spacing([18.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("");
-            for h in ["Read", "Write", "Execute"] {
-                ui.label(RichText::new(h).color(t.muted));
-            }
-            ui.end_row();
-            for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
-                ui.label(RichText::new(who).color(t.muted));
-                for bit in [4u32, 2, 1] {
-                    let mask = bit << shift;
-                    let mut on = e.mode & mask != 0;
-                    if ui.checkbox(&mut on, "").changed() {
-                        e.mode ^= mask;
-                    }
+    let Some(e) = &mut w.linux else {
+        ui.colored_label(
+            t.danger,
+            "The Linux editor is unavailable. Refresh these properties.",
+        );
+        return;
+    };
+    ui.add_enabled_ui(can_edit, |ui| {
+        section(ui, t, "CHANGE PERMISSIONS AND OWNER");
+        egui::Grid::new("props-chmod")
+            .num_columns(4)
+            .spacing([18.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("");
+                for h in ["Read", "Write", "Execute"] {
+                    ui.label(RichText::new(h).color(t.muted));
                 }
                 ui.end_row();
+                for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                    ui.label(RichText::new(who).color(t.muted));
+                    for bit in [4u32, 2, 1] {
+                        let mask = bit << shift;
+                        let mut on = e.mode & mask != 0;
+                        if ui.checkbox(&mut on, "").changed() {
+                            e.mode ^= mask;
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        ui.horizontal(|ui| {
+            for (mask, label, tip) in [
+                (0o4000, "Set user ID", "Runs as the file's owner"),
+                (
+                    0o2000,
+                    "Set group ID",
+                    "Runs as the group; in folders, new items get the folder's group",
+                ),
+                (
+                    0o1000,
+                    "Sticky",
+                    "In folders: only owners can delete or rename their items",
+                ),
+            ] {
+                let mut on = e.mode & mask != 0;
+                if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+                    e.mode ^= mask;
+                }
             }
         });
-    ui.horizontal(|ui| {
-        for (mask, label, tip) in [
-            (0o4000, "Set user ID", "Runs as the file's owner"),
-            (
-                0o2000,
-                "Set group ID",
-                "Runs as the group; in folders, new items get the folder's group",
-            ),
-            (
-                0o1000,
-                "Sticky",
-                "In folders: only owners can delete or rename their items",
-            ),
-        ] {
-            let mut on = e.mode & mask != 0;
-            if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
-                e.mode ^= mask;
+        ui.label(
+            RichText::new(format!("{}  ({:04o})", mode_text(e.mode), e.mode))
+                .monospace()
+                .color(t.muted),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Owner");
+            ui.add(egui::TextEdit::singleline(&mut e.user).desired_width(110.0));
+            ui.label("Group");
+            ui.add(egui::TextEdit::singleline(&mut e.group).desired_width(110.0));
+        });
+        ui.horizontal(|ui| {
+            if m.kind == "directory" {
+                ui.checkbox(&mut e.recursive, "Also everything inside");
             }
-        }
-    });
-    ui.label(
-        RichText::new(format!("{}  ({:04o})", mode_text(e.mode), e.mode))
-            .monospace()
-            .color(t.muted),
-    );
-    ui.horizontal(|ui| {
-        ui.label("Owner");
-        ui.add(egui::TextEdit::singleline(&mut e.user).desired_width(110.0));
-        ui.label("Group");
-        ui.add(egui::TextEdit::singleline(&mut e.group).desired_width(110.0));
-    });
-    ui.horizontal(|ui| {
-        if m.kind == "directory" {
-            ui.checkbox(&mut e.recursive, "Also everything inside");
-        }
-        ui.checkbox(&mut e.as_root, "As root")
-            .on_hover_text("Needed to change the owner, or files you don't own");
-    });
-    let accounts_ok = valid_account(e.user.trim()) && valid_account(e.group.trim());
-    let changed = e.mode != e.base.mode || e.user != e.base.user || e.group != e.base.group;
-    ui.horizontal(|ui| {
-        let busy = e.busy.is_some();
-        if ui
-            .add_enabled(changed && accounts_ok && !busy, egui::Button::new("Apply"))
-            .on_disabled_hover_text(if accounts_ok {
-                "Nothing changed yet"
-            } else {
-                "Owner and group must be Linux names (lower case) or numbers"
-            })
-            .clicked()
-        {
-            *act = Some(Act::ApplyLinux);
-        }
-        if busy {
-            ui.spinner();
-        }
+            ui.checkbox(&mut e.as_root, "As root")
+                .on_hover_text("Needed to change the owner, or files you don't own");
+        });
+        let accounts_ok = valid_account(e.user.trim()) && valid_account(e.group.trim());
+        let changed = e.mode != e.base.mode || e.user != e.base.user || e.group != e.base.group;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    changed && accounts_ok && !editing,
+                    egui::Button::new("Apply"),
+                )
+                .on_disabled_hover_text(if accounts_ok {
+                    "Nothing changed yet"
+                } else {
+                    "Owner and group must be Linux names (lower case) or numbers"
+                })
+                .clicked()
+            {
+                *act = Some(Act::ApplyLinux);
+            }
+            if editing {
+                ui.spinner();
+            }
+        });
     });
 }

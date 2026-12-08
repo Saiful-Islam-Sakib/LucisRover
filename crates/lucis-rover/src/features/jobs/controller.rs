@@ -42,7 +42,11 @@ impl App {
     }
 
     fn can_start_operation(&mut self) -> bool {
-        if let Some(reason) = self.ops.mutation_block_reason() {
+        if let Some(reason) = self.ops.mutation_block_reason().or_else(|| {
+            self.props.is_editing().then_some(
+                "Wait for the Properties change to finish before starting another file operation.",
+            )
+        }) {
             self.notify(reason);
             false
         } else {
@@ -51,7 +55,11 @@ impl App {
     }
 
     fn can_start_history(&mut self) -> bool {
-        if let Some(reason) = self.ops.history_block_reason() {
+        if let Some(reason) = self.ops.history_block_reason().or_else(|| {
+            self.props
+                .is_editing()
+                .then_some("Wait for the Properties change to finish before Undo or Redo.")
+        }) {
             self.notify(reason);
             false
         } else {
@@ -366,7 +374,7 @@ impl App {
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
-        if self.ops.quitting || self.ops.history_busy() {
+        if self.ops.quitting || self.ops.history_busy() || self.props.is_editing() {
             return;
         }
         let mut started = false;
@@ -611,7 +619,7 @@ impl App {
         if job.from_cut && report.errors.is_empty() && !report.cancelled {
             winops::clear_clipboard();
         }
-        self.refresh_job_panes(&job.changes, &report.results);
+        self.refresh_changed_panes(&job.changes, &report.results);
         if let Some((side, path, parent)) = open_new_folder_for_rename
             && should_open_inline_rename(
                 self.current(side).as_deref(),
@@ -652,7 +660,7 @@ impl App {
         self.finish_quit();
     }
 
-    fn refresh_job_panes(&mut self, changes: &Changes, results: &[PathBuf]) {
+    pub(crate) fn refresh_changed_panes(&mut self, changes: &Changes, results: &[PathBuf]) {
         self.column_cache.invalidate_related(changes);
         self.icons.invalidate_related(changes);
         self.tree.invalidate_related(changes);
@@ -1046,7 +1054,9 @@ impl App {
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.archive.block_openings();
-            let finishing = self.file_diff_saving() || self.archive.opening();
+            self.props.block_edits();
+            let finishing =
+                self.file_diff_saving() || self.archive.opening() || self.props.is_editing();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1060,6 +1070,7 @@ impl App {
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
         self.archive.block_openings();
+        self.props.block_edits();
         if let Err(error) = self.ops.begin_quit() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1074,11 +1085,13 @@ impl App {
     pub(crate) fn cancel_quit(&mut self) {
         self.ops.cancel_closing();
         self.archive.keep_running();
+        self.props.keep_running();
         self.restart_on_exit = false;
     }
 
     pub(crate) fn finish_quit(&mut self) {
-        let finishing = self.file_diff_saving() || self.archive.opening();
+        let finishing =
+            self.file_diff_saving() || self.archive.opening() || self.props.is_editing();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;

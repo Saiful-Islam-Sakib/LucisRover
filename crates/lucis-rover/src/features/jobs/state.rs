@@ -763,7 +763,7 @@ impl Ops {
         self.jobs.iter().any(|job| job.what.is_history())
     }
 
-    pub(super) fn mutation_block_reason(&self) -> Option<&'static str> {
+    pub(crate) fn mutation_block_reason(&self) -> Option<&'static str> {
         if self.quitting {
             Some(
                 "Closing is waiting for operations to finish. Choose Keep running before starting another operation.",

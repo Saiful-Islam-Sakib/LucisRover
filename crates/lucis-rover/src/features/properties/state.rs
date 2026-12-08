@@ -1,5 +1,6 @@
 //! Feature state and non-rendering logic.
 
+use super::edits::Editing;
 use crate::{
     props,
     services::tasks::{CancelToken, LatestQuery, Wake},
@@ -12,8 +13,10 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Properties {
     pub(super) window: Option<PropsWindow>,
-    query: LatestQuery<props::State>,
-    progress: Option<Receiver<props::State>>,
+    pub(super) query: LatestQuery<props::State>,
+    pub(super) progress: Option<Receiver<props::State>>,
+    pub(super) editing: Option<Editing>,
+    pub(super) closing: bool,
 }
 
 pub(crate) struct PropsWindow {
@@ -22,6 +25,7 @@ pub(crate) struct PropsWindow {
     pub(super) reading: bool,
     pub(super) message: Option<String>,
     pub(super) linux: Option<LinuxEdit>,
+    pub(super) edit_blocked: bool,
 }
 
 impl Properties {
@@ -55,6 +59,7 @@ impl Properties {
             reading: true,
             message: None,
             linux: None,
+            edit_blocked: false,
         });
         if let Err(error) = self.query.request("properties-read", wake, move |cancel| {
             work(
@@ -85,7 +90,7 @@ impl Properties {
             && let Ok(snapshot) = rx.try_recv()
             && let Some(window) = &mut self.window
         {
-            window.facts = snapshot;
+            window.update_facts(snapshot);
         }
         let update = self.query.poll();
         let mut notices = Vec::new();
@@ -97,7 +102,7 @@ impl Properties {
             match result {
                 Ok(snapshot) => {
                     if let Some(window) = &mut self.window {
-                        window.facts = snapshot;
+                        window.update_facts(snapshot);
                         window.reading = false;
                     }
                 }
@@ -115,10 +120,26 @@ impl Properties {
         self.progress = None;
         if let Some(window) = &mut self.window {
             window.reading = false;
-            window.message = Some(format!(
-                "{message}\nThe displayed details may be incomplete."
-            ));
+            let detail = format!("{message}\nThe displayed details may be incomplete.");
+            window.message = Some(match window.message.take() {
+                Some(earlier) => format!("{earlier}\n{detail}"),
+                None => detail,
+            });
         }
+    }
+}
+
+impl PropsWindow {
+    fn update_facts(&mut self, snapshot: props::State) {
+        if self.linux.is_none() {
+            self.linux = snapshot
+                .item
+                .as_ref()
+                .and_then(|item| item.linux.as_ref())
+                .and_then(|result| result.as_ref().ok())
+                .map(LinuxEdit::new);
+        }
+        self.facts = snapshot;
     }
 }
 
@@ -130,7 +151,19 @@ pub(super) struct LinuxEdit {
     pub(super) group: String,
     pub(super) recursive: bool,
     pub(super) as_root: bool,
-    pub(super) busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+}
+
+impl LinuxEdit {
+    fn new(base: &crate::wsl::LinuxMeta) -> Self {
+        Self {
+            base: base.clone(),
+            mode: base.mode,
+            user: base.user.clone(),
+            group: base.group.clone(),
+            recursive: false,
+            as_root: false,
+        }
+    }
 }
 
 #[cfg(test)]

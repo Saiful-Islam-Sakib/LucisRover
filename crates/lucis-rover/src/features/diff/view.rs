@@ -111,6 +111,7 @@ impl App {
     pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let quit_modal = self.ops.confirm_quit;
+        let properties_busy = self.props.is_editing();
         let Some(d) = &mut self.file_diff else {
             return;
         };
@@ -163,10 +164,19 @@ impl App {
                 ui.heading("Save changes?");
                 ui.add_space(6.0);
                 ui.label("The files have changes that haven't been saved.");
+                if properties_busy {
+                    ui.label("Wait for the Properties change to finish before saving.");
+                }
                 ui.add_space(12.0);
                 let mut choice = None;
                 ui.horizontal(|ui| {
-                    if primary_button(ui, &t, glyph::CHECK, "Save").clicked() {
+                    if ui
+                        .add_enabled_ui(!properties_busy, |ui| {
+                            primary_button(ui, &t, glyph::CHECK, "Save")
+                        })
+                        .inner
+                        .clicked()
+                    {
                         choice = Some(true);
                     }
                     if ghost_button(ui, &t, None, "Don't save", false).clicked() {
@@ -199,6 +209,12 @@ impl App {
             }
         }
         let Some(act) = act else { return };
+        if properties_busy && matches!(act, Act::Save(_) | Act::SaveAll) {
+            d.status = Some(
+                "Wait for the Properties change to finish before saving this comparison.".into(),
+            );
+            return;
+        }
         if d.saving() {
             match act {
                 Act::Close => {

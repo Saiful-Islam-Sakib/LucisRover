@@ -98,7 +98,7 @@ impl eframe::App for App {
         crate::chrome::edge_resize(&ctx);
         self.drain_messages();
         let mut notices: Vec<_> = self.search.poll().into_iter().collect();
-        notices.extend(self.props.poll());
+        notices.extend(self.poll_properties());
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }

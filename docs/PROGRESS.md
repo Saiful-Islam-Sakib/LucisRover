@@ -65,6 +65,8 @@ Unavailable native metadata and partial enumeration now retain bounded diagnosti
 of looking like successful empty files. Link-target status/navigation is captured by the worker.
 WSL Properties reads are cancellation/time/output bounded; permission commands share a
 bounded deadline and explicitly report possible partial or still-running Linux effects.
+Attribute/Unblock/Linux edits now retain immutable accepted tasks through dialog closure;
+normal quit/restart waits for actual exit and applies confirmed results alongside late failures.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1577,6 +1579,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   No real WSL, chmod/chown, mounts, privileges or host settings were exercised.
   Mount/distribution command policies remain untouched. Accepted Properties edit/
   shutdown ownership and other Phase 3-5/final gates remain incomplete.
+
+- Properties edit ownership is complete. Native attributes, Unblock and immutable Linux
+  submissions run in one persistent named task, not the UI/detached thread. Closing or
+  replacing the window cannot abandon accepted work. `try_outcome` retains confirmed
+  success/domain errors alongside late exit failure; missing results remain explicitly
+  unconfirmed and require refresh before retry. Native Linux paths that cannot be
+  represented losslessly are rejected before any permission command.
+  Completion refreshes related panes/searches/caches/sizes through the shared Changes
+  policy without selecting unconfirmed results. New operations/Undo/Redo/queued work and
+  comparison saves cannot overlap an accepted Properties change. Ordinary close/restart
+  blocks new edits, waits for actual exit and pauses on edit failure; Keep running
+  retains accepted work. The native Windows Properties button is preserved.
+  Six new cases and **67 selected Properties/native/WSL/process/jobs/comparison/refresh
+  cases pass** (2687); formatting, strict app all-target Clippy, build and whitespace pass
+  (2689). An initial held-wake fixture blocked its own UI-thread tick (2685); fault
+  injection is now worker-thread-only, not claimed as a product red regression.
+  Native `edits.png` exits zero with unchanged two-file hashes (2690). Its **124 changed
+  pixels** are 118 Accessed-digit pixels (10:04 versus 10:24, bbox `[851,636,860,650]`,
+  max delta 195) and six one-unit native-icon-fold pixels (2692); every other pixel matches,
+  no masks/recapture or raw-zero claim.
+  Three extra owned native replays exit zero and assert Read-only false/true/false,
+  unchanged 42-byte SHA-256 and exact nonrecursive cleanup (2693, 2695-2696).
+  Evidence: `refactor-properties-tasks/edit-verification.json`.
+  WSL and its permissions are injected, not exercised; pending-edit native quit UI is
+  not claimed covered by these completed-action replays. Filesystem-object-bound
+  Properties targets remain a separate Phase 4 identity seam; other workers, remaining
+  Phase 3-5 seams and final workspace/system/regression gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
