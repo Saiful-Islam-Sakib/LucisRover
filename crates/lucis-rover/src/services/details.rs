@@ -38,7 +38,12 @@ impl Details {
         }
     }
 
-    pub(crate) fn request(&mut self, path: Option<PathBuf>, wake: &Wake) -> bool {
+    pub(crate) fn request(
+        &mut self,
+        path: Option<PathBuf>,
+        plugins: super::plugins::Snapshot,
+        wake: &Wake,
+    ) -> bool {
         let Some(path) = path else {
             return self.clear();
         };
@@ -47,7 +52,7 @@ impl Details {
             if cancel.is_cancelled() {
                 return Err("Details preview cancelled.".into());
             }
-            let preview = preview::load(input.clone())?;
+            let preview = preview::load(input.clone(), &plugins)?;
             if cancel.is_cancelled() {
                 return Err("Details preview cancelled.".into());
             }

@@ -40,12 +40,18 @@ impl PreviewModel {
         }
     }
 
-    pub(super) fn request(&mut self, path: PathBuf, dark: bool, wake: &Wake) {
+    pub(super) fn request(
+        &mut self,
+        path: PathBuf,
+        dark: bool,
+        plugins: crate::services::plugins::Snapshot,
+        wake: &Wake,
+    ) {
         self.start(wake, move |cancel| {
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
             }
-            let mut data = preview::load(path)?;
+            let mut data = preview::load(path, &plugins)?;
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
             }

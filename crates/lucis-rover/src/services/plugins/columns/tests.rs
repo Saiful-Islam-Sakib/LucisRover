@@ -26,7 +26,7 @@ fn column() -> ColRef {
     )
     .unwrap();
     ColRef {
-        plugins: Arc::new(vec![mp::Plugin {
+        plugins: super::super::Snapshot::new(vec![mp::Plugin {
             dir: PathBuf::from(r"C:\owned\plugin"),
             manifest: Some(manifest),
             wasm: Some(wasm),

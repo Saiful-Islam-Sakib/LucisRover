@@ -33,7 +33,10 @@ pub(crate) enum PreviewContent {
     Plugin(String, lucis_rover_plugins::PreviewOut),
 }
 
-pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
+pub(crate) fn load(
+    path: PathBuf,
+    plugins: &super::plugins::Snapshot,
+) -> Result<PreviewData, String> {
     let metadata = osfs::symlink_metadata(&path)
         .map_err(|error| format!("Couldn't inspect {}: {error}", path.display()))?;
     let is_link = metadata.file_type().is_symlink();
@@ -46,7 +49,7 @@ pub(crate) fn load(path: PathBuf) -> Result<PreviewData, String> {
         folder_preview(&path)?
     } else if is_link {
         PreviewContent::Info("Symbolic link or reparse point; open it to follow the target.".into())
-    } else if let Some((source, result)) = super::plugins::preview_for(&path) {
+    } else if let Some((source, result)) = super::plugins::preview_for(plugins, &path) {
         match result {
             Ok(out) => PreviewContent::Plugin(source, out),
             Err(e) => {
@@ -219,12 +222,41 @@ mod tests {
     fn previews_small_utf8_text_and_folder_contents() {
         let temp = TempDir::new();
         fs::write(temp.0.join("notes.txt"), "hello preview").unwrap();
-        let text = load(temp.0.join("notes.txt")).unwrap();
+        let text = load(temp.0.join("notes.txt"), &Default::default()).unwrap();
         assert!(matches!(text.content, PreviewContent::Text(ref s) if s == "hello preview"));
-        let folder = load(temp.0.clone()).unwrap();
+        let folder = load(temp.0.clone(), &Default::default()).unwrap();
         assert!(
             matches!(folder.content, PreviewContent::Folder(ref names) if names.len() == 1 && names[0] == "notes.txt")
         );
+    }
+
+    #[test]
+    fn plugin_previews_use_the_provided_snapshot_without_changing_other_requests() {
+        let temp = TempDir::new();
+        let path = temp.0.join("sample.bin");
+        fs::write(&path, "MZ hello").unwrap();
+        let plugin = lucis_rover_plugins::Plugin::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\plugins\samples\hex-view"),
+        );
+        assert!(plugin.ok().is_some(), "{:?}", plugin.error);
+        let enabled = crate::services::plugins::Snapshot::new(vec![plugin]);
+        let disabled = crate::services::plugins::Snapshot::default();
+        let captured = enabled.clone();
+        for plugins in [&captured, &disabled, &enabled] {
+            let preview = load(path.clone(), plugins).unwrap();
+            if plugins.is_empty() {
+                assert!(
+                    matches!(preview.content, PreviewContent::Text(ref text) if text == "MZ hello")
+                );
+            } else {
+                assert!(matches!(
+                    preview.content,
+                    PreviewContent::Plugin(_, ref output)
+                        if output.text.starts_with("00000000  4D 5A")
+                ));
+            }
+        }
+        assert_eq!(fs::read(path).unwrap(), b"MZ hello");
     }
 
     #[test]
@@ -237,7 +269,7 @@ mod tests {
             .write_to(&mut encoded, image::ImageFormat::Png)
             .unwrap();
         fs::write(&image_path, encoded.into_inner()).unwrap();
-        let preview = load(image_path).unwrap();
+        let preview = load(image_path, &Default::default()).unwrap();
         match preview.content {
             PreviewContent::Image(image) => assert_eq!(image.dimensions(), (1, 1)),
             PreviewContent::Info(message) => panic!("unexpected image info: {message}"),
@@ -246,7 +278,7 @@ mod tests {
 
         let large_text = temp.0.join("large.txt");
         fs::write(&large_text, vec![b'a'; MAX_TEXT_BYTES as usize + 1]).unwrap();
-        let preview = load(large_text).unwrap();
+        let preview = load(large_text, &Default::default()).unwrap();
         assert!(matches!(preview.content, PreviewContent::Info(_)));
     }
 }

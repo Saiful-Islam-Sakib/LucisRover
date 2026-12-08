@@ -13,7 +13,7 @@ use crate::{
     icons::Icons,
     jobs::Rename,
     services::{
-        plugins::{ColRef, ColumnCache},
+        plugins::{ColRef, ColumnCache, Snapshot},
         snippets::Snippets,
     },
     settings::{Settings, ViewMode},
@@ -43,6 +43,7 @@ pub(super) struct ListEnv<'a> {
     pub settings: &'a Settings,
     pub icons: &'a Icons,
     pub plugin_cols: &'a [ColRef],
+    pub plugins: &'a Snapshot,
     pub plugin_cache: &'a mut ColumnCache,
     pub tags: &'a Tags,
     pub diff_pick: Option<&'a Path>,
@@ -88,4 +89,5 @@ pub(super) struct Background<'a> {
     pub pane: &'a Pane,
     pub view: ViewMode,
     pub basket_n: usize,
+    pub plugins: &'a Snapshot,
 }

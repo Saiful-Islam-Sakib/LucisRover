@@ -55,12 +55,14 @@ pub(super) struct Outcome {
 pub(super) fn item_menu(
     ui: &mut Ui,
     e: &Entry,
-    menu: &mut Option<Option<Cmd>>,
-    tags: &crate::tags::Tags,
-    tag: &mut Option<crate::tags_ui::TagMenu>,
-    plugin: &mut Option<(crate::plugins_ui::ActionRef, lucis_rover_plugins::Place)>,
-    diff_pick: Option<&std::path::Path>,
+    env: &super::context::ListEnv<'_>,
+    out: &mut Outcome,
 ) {
+    let menu = &mut out.menu;
+    let tag = &mut out.tag;
+    let plugin = &mut out.plugin;
+    let tags = env.tags;
+    let diff_pick = env.diff_pick;
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
         let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
@@ -201,7 +203,11 @@ pub(super) fn item_menu(
         path: e.path.clone(),
         is_dir: e.is_dir,
     }];
-    let actions = crate::plugins_ui::menu_items(lucis_rover_plugins::Place::Context, Some(&target));
+    let actions = crate::plugins_ui::menu_items(
+        env.plugins,
+        lucis_rover_plugins::Place::Context,
+        Some(&target),
+    );
     plugin_menu(ui, &actions, lucis_rover_plugins::Place::Context, plugin);
     ui.separator();
     for (label, cmd) in [
@@ -307,6 +313,7 @@ pub(super) fn background_ui(
         pane,
         view,
         basket_n,
+        plugins,
     } = context;
     let bg = ui.interact(body, Id::unique(("list-bg", s, tab_id)), Sense::click());
     if bg.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.shift) {
@@ -407,6 +414,7 @@ pub(super) fn background_ui(
                     is_dir: true,
                 }];
                 let actions = crate::plugins_ui::menu_items(
+                    plugins,
                     lucis_rover_plugins::Place::Background,
                     Some(&target),
                 );

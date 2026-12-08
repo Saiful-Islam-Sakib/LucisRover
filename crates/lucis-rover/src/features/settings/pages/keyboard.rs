@@ -22,8 +22,10 @@ pub(crate) struct ShortcutEdit {
     pub(in crate::features::settings) message: Option<(crate::commands::Cmd, String)>,
 }
 
-pub(in crate::features::settings) fn plugin_shortcuts() -> Vec<(String, egui::KeyboardShortcut)> {
-    crate::plugins_ui::shortcuts()
+pub(in crate::features::settings) fn plugin_shortcuts(
+    plugins: &crate::services::plugins::Snapshot,
+) -> Vec<(String, egui::KeyboardShortcut)> {
+    crate::plugins_ui::shortcuts(plugins)
         .into_iter()
         .map(|(r, sc)| (format!("{} › {}", r.plugin, r.action), sc))
         .collect()

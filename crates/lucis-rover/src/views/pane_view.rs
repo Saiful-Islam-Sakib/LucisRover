@@ -129,8 +129,11 @@ impl App {
         let sort = self.pane(s).sort();
         let group = self.pane(s).group_by();
         let view = self.sides[s].tabs.active().view;
-        let plugin_buttons =
-            crate::plugins_ui::menu_items(lucis_rover_plugins::Place::Toolbar, None);
+        let plugin_buttons = crate::plugins_ui::menu_items(
+            &self.plugins.active,
+            lucis_rover_plugins::Place::Toolbar,
+            None,
+        );
         let mut layout = Layout::left_to_right(Align::Center);
         layout.main_wrap = false;
         const PILL_H: f32 = 37.0;

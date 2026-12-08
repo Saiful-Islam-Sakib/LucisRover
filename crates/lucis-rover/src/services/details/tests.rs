@@ -96,7 +96,7 @@ fn hidden_panes_cancel_pending_work_without_erasing_other_panes_or_accepted_cach
     models[0].suspend();
     assert!(!models[0].request_using("left".into(), &wake, |_| panic!("Cached work restarted")));
     assert_eq!(text(&models[0]), Some("resumed"));
-    assert!(models[0].request(None, &wake));
+    assert!(models[0].request(None, Default::default(), &wake));
     assert!(models[0].data().is_none());
     assert_eq!(text(&models[1]), Some("kept"));
 }
@@ -197,7 +197,7 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     let mut model = Details::default();
     let wake = Wake::new(|_| {});
     model.observe([&listing(&pane)]);
-    assert!(model.request(Some(path.clone()), &wake));
+    assert!(model.request(Some(path.clone()), Default::default(), &wake));
     assert!(finish(&mut model).is_empty());
     assert_eq!(text(&model), Some("original"));
 
@@ -218,7 +218,7 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     );
     pane.refresh();
     model.observe([&listing(&pane)]);
-    assert!(model.request(Some(path.clone()), &wake));
+    assert!(model.request(Some(path.clone()), Default::default(), &wake));
     assert!(finish(&mut model).is_empty());
     wait(&mut pane);
     assert_eq!(text(&model), Some(updated));
@@ -240,7 +240,7 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     );
     assert_eq!(pane.selected_entries().next().unwrap().path, path);
     model.observe([&listing(&pane)]);
-    assert!(!model.request(Some(path), &wake));
+    assert!(!model.request(Some(path), Default::default(), &wake));
 }
 
 #[test]

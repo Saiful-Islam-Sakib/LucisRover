@@ -50,7 +50,10 @@ impl App {
     fn request_details(&mut self, side: usize, path: Option<PathBuf>) {
         let details = &mut self.details[side];
         details.seen = true;
-        if details.model.request(path, &wake(&self.ctx)) {
+        if details
+            .model
+            .request(path, self.plugins.active.clone(), &wake(&self.ctx))
+        {
             details.texture = None;
         }
     }

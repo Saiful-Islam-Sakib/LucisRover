@@ -36,7 +36,8 @@ impl App {
             self.notify("Select a file or folder to preview.");
             return;
         };
-        self.preview.request(path, &self.ctx);
+        self.preview
+            .request(path, self.plugins.active.clone(), &self.ctx);
     }
 
     pub(crate) fn preview_window(&mut self, ctx: &egui::Context) {
@@ -186,12 +187,18 @@ impl App {
 }
 
 impl PreviewState {
-    fn request(&mut self, path: PathBuf, ctx: &egui::Context) {
+    fn request(
+        &mut self,
+        path: PathBuf,
+        plugins: crate::services::plugins::Snapshot,
+        ctx: &egui::Context,
+    ) {
         self.texture = None;
         self.code = None;
         self.state.request(
             path,
             crate::theme::Theme::get(ctx).dark,
+            plugins,
             &crate::ui::repaint::wake(ctx),
         );
     }

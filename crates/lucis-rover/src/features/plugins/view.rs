@@ -84,9 +84,13 @@ pub(crate) fn parse_shortcut(s: &str) -> Option<KeyboardShortcut> {
 }
 
 /// Actions offered at `place`. With `items`, only those that apply to them.
-pub(crate) fn menu_items(place: mp::Place, items: Option<&[mp::Item]>) -> Vec<MenuItem> {
+pub(crate) fn menu_items(
+    plugins: &Snapshot,
+    place: mp::Place,
+    items: Option<&[mp::Item]>,
+) -> Vec<MenuItem> {
     let mut out = Vec::new();
-    for p in active().iter() {
+    for p in plugins.iter() {
         let Some(m) = p.ok() else { continue };
         for a in &m.actions {
             if !a.show.contains(&place) {
@@ -113,9 +117,9 @@ pub(crate) fn menu_items(place: mp::Place, items: Option<&[mp::Item]>) -> Vec<Me
 }
 
 /// Every action with a shortcut.
-pub(crate) fn shortcuts() -> Vec<(ActionRef, KeyboardShortcut)> {
+pub(crate) fn shortcuts(plugins: &Snapshot) -> Vec<(ActionRef, KeyboardShortcut)> {
     let mut out = Vec::new();
-    for p in active().iter() {
+    for p in plugins.iter() {
         let Some(m) = p.ok() else { continue };
         for a in &m.actions {
             if let Some(sc) = a.shortcut.as_deref().and_then(parse_shortcut) {
@@ -138,7 +142,7 @@ impl App {
         self.plugins_sync();
     }
 
-    /// Publishes the enabled set after a scan or a settings change.
+    /// Replaces the enabled snapshot after a scan or a settings change.
     pub(crate) fn plugins_sync(&mut self) {
         self.plugins.sync(&self.settings.plugins_enabled);
     }
@@ -227,7 +231,7 @@ impl App {
             return;
         }
         let s = self.active;
-        let plugins = active();
+        let plugins = self.plugins.active.clone();
         let found = plugins.iter().find_map(|p| {
             let m = p.ok().filter(|m| m.id == r.plugin)?;
             let a = m.actions.iter().find(|a| a.id == r.action)?;

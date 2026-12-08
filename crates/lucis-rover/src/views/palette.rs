@@ -89,7 +89,11 @@ impl App {
                     },
                 });
             }
-            for a in crate::plugins_ui::menu_items(lucis_rover_plugins::Place::Palette, None) {
+            for a in crate::plugins_ui::menu_items(
+                &self.plugins.active,
+                lucis_rover_plugins::Place::Palette,
+                None,
+            ) {
                 let detail = match a.shortcut {
                     Some(k) => self.ctx.format_shortcut(&k),
                     None => format!("{} plugin", a.plugin_name),

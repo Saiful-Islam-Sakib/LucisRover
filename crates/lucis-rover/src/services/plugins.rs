@@ -1,11 +1,11 @@
-//! Enabled plugin registry, preview dispatch and column workers.
+//! Immutable enabled plugin snapshots, preview dispatch and column workers.
 
 use crate::session::Session;
 use lucis_rover_core::entry::Entry;
 use lucis_rover_plugins as mp;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
+    sync::Arc,
 };
 
 mod columns;
@@ -13,19 +13,21 @@ mod samples;
 pub(crate) use columns::ColumnCache;
 pub(crate) use samples::{InstallFailure, InstallReport, install_samples_in};
 
-/// Enabled, working plugins; read from preview threads too.
-fn active_lock() -> &'static RwLock<Arc<Vec<mp::Plugin>>> {
-    static ACTIVE: OnceLock<RwLock<Arc<Vec<mp::Plugin>>>> = OnceLock::new();
-    ACTIVE.get_or_init(Default::default)
+/// An enabled set owned by a feature and captured by its background requests.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Snapshot(Arc<Vec<mp::Plugin>>);
+
+impl Snapshot {
+    pub(crate) fn new(plugins: Vec<mp::Plugin>) -> Self {
+        Self(Arc::new(plugins))
+    }
 }
 
-pub(crate) fn active() -> Arc<Vec<mp::Plugin>> {
-    active_lock().read().map(|a| a.clone()).unwrap_or_default()
-}
+impl std::ops::Deref for Snapshot {
+    type Target = [mp::Plugin];
 
-pub(crate) fn publish(plugins: Vec<mp::Plugin>) {
-    if let Ok(mut active) = active_lock().write() {
-        *active = Arc::new(plugins);
+    fn deref(&self) -> &Self::Target {
+        self.0.as_slice()
     }
 }
 
@@ -43,9 +45,11 @@ pub(crate) struct ActionRef {
 // ---- previews --------------------------------------------------------------------------
 
 /// A plugin's preview of a file, if an enabled plugin handles its extension.
-pub(crate) fn preview_for(path: &Path) -> Option<(String, Result<mp::PreviewOut, String>)> {
+pub(crate) fn preview_for(
+    plugins: &Snapshot,
+    path: &Path,
+) -> Option<(String, Result<mp::PreviewOut, String>)> {
     let name = path.file_name()?.to_string_lossy().into_owned();
-    let plugins = active();
     for p in plugins.iter() {
         let (Some(m), Some(w)) = (p.ok(), &p.wasm) else {
             continue;
@@ -74,7 +78,7 @@ fn read_prefix(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
 /// A plugin column shown in Details view.
 #[derive(Clone)]
 pub(crate) struct ColRef {
-    pub(super) plugins: Arc<Vec<mp::Plugin>>,
+    pub(super) plugins: Snapshot,
     pub(super) p: usize,
     pub(super) c: usize,
     pub key: String,
@@ -97,9 +101,9 @@ impl ColRef {
 }
 
 /// Every column of the enabled plugins: (key, title, shown).
-pub(crate) fn all_columns(hidden: &[String]) -> Vec<(String, String, bool)> {
+pub(crate) fn all_columns(plugins: &Snapshot, hidden: &[String]) -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
-    for p in active().iter() {
+    for p in plugins.iter() {
         let Some(m) = p.ok() else { continue };
         for c in &m.columns {
             let key = format!("{}.{}", m.id, c.id);
@@ -112,10 +116,10 @@ pub(crate) fn all_columns(hidden: &[String]) -> Vec<(String, String, bool)> {
 
 /// Columns to show for a folder: visible ones that apply to at least one listed file.
 pub(crate) fn columns_for(
+    plugins: &Snapshot,
     hidden: &[String],
     entries: &mut dyn Iterator<Item = &Entry>,
 ) -> Vec<ColRef> {
-    let plugins = active();
     let mut cols = Vec::new();
     for (pi, p) in plugins.iter().enumerate() {
         let Some(m) = p.ok() else { continue };

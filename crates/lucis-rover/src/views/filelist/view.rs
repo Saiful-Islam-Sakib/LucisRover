@@ -28,6 +28,7 @@ impl App {
         let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
         let settings = &self.settings;
         let icons = &self.icons;
+        let plugins = self.plugins.active.clone();
         let plugin_cache = &mut self.plugins.columns;
         let tags = &self.tags;
         let diff_pick = self.diff_pick.as_deref();
@@ -72,6 +73,7 @@ impl App {
         // Plugin columns sit between Type and Size; they're dropped first when space is short.
         let mut plugin_cols = if details && show_type {
             crate::plugins_ui::columns_for(
+                &plugins,
                 &settings.plugin_columns_hidden,
                 &mut (0..pane.len()).map(|i| pane.entry(i)),
             )
@@ -95,7 +97,7 @@ impl App {
             let header = Rect::from_min_size(area.min, Vec2::new(area.width(), HEADER_H));
             body.min.y = header.bottom();
             let available = if details {
-                crate::plugins_ui::all_columns(&settings.plugin_columns_hidden)
+                crate::plugins_ui::all_columns(&plugins, &settings.plugin_columns_hidden)
             } else {
                 Vec::new()
             };
@@ -139,6 +141,7 @@ impl App {
                 pane,
                 view,
                 basket_n,
+                plugins: &plugins,
             },
             &mut out,
         );
@@ -182,6 +185,7 @@ impl App {
             settings,
             icons,
             plugin_cols: &plugin_cols,
+            plugins: &plugins,
             plugin_cache,
             tags,
             diff_pick,

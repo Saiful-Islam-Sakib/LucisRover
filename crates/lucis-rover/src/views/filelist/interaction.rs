@@ -15,8 +15,6 @@ pub(super) fn item(
     env: &ListEnv<'_>,
     out: &mut Outcome,
 ) {
-    let tags = env.tags;
-    let diff_pick = env.diff_pick;
     let dragging = env.dragging;
     let checkboxes = env.settings.checkboxes;
     let single = env.settings.click == crate::settings::ClickMode::Single;
@@ -76,15 +74,7 @@ pub(super) fn item(
         out.menu = Some(Some(Cmd::ShellMenu));
     } else {
         resp.context_menu(|ui| {
-            item_menu(
-                ui,
-                e,
-                &mut out.menu,
-                tags,
-                &mut out.tag,
-                &mut out.plugin,
-                diff_pick,
-            );
+            item_menu(ui, e, env, out);
         });
     }
 }

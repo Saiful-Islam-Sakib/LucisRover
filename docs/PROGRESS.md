@@ -2098,6 +2098,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   creation is explicit. Synchronous discovery/installation, registry diagnostics and
   other Phase 3-5/final workspace/system gates remain incomplete.
 
+- Enabled plugin state now belongs to its feature owner. Immutable snapshots flow
+  explicitly through columns, menus, toolbars, palette, key dispatch, shortcut checks,
+  Details and Quick Look requests. The process-global `OnceLock<RwLock<...>>` registry
+  and its silent poison/default/ignored-publication paths are removed rather than
+  replaced with another mutable global. Accepted reads/columns retain their captured
+  modules; existing preview caching/refresh policies are unchanged in this extraction.
+  File-list menus reuse the existing frame environment/outcome instead of adding
+  another independent parameter list. No dependency or native API change.
+  Two new regressions verify independent owners/captured menu/shortcut sets and actual
+  sandboxed hex versus builtin text previews of the same owned file. All 44 distinct
+  selected app cases pass (37 plus eight, one overlapping; 2817/2818), with fmt,
+  strict app all-target Clippy, build and whitespace (2818).
+  Native columns explicitly exit zero with PNG/hash/192 B/64 x 32 unchanged and
+  zero raw changed pixels at zero channel/percentage tolerance, no masks (2819).
+  Evidence: `refactor-plugin-tasks/snapshot-verification.json`.
+  No actual scripts/associations/admin/mount mutations; startup may list WSL.
+  Scanning/installation remain synchronous. Async initial discovery will require
+  plugin-revision-aware preview freshness as a separate functional prerequisite;
+  discovery diagnostics/ownership and other Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -49,7 +49,7 @@ impl App {
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
         let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
         let mut open = true;
-        let plugin_keys = plugin_shortcuts();
+        let plugin_keys = plugin_shortcuts(&self.plugins.active);
         // While a shortcut is being recorded, every key goes to it (Esc cancels).
         capture_shortcut(
             ctx,

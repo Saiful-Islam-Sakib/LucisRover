@@ -35,7 +35,7 @@ impl App {
         let plugin_keys = if typing {
             Vec::new()
         } else {
-            crate::plugins_ui::shortcuts()
+            crate::plugins_ui::shortcuts(&self.plugins.active)
         };
         let mut plugin_fired = Vec::new();
         let keymap = crate::keymap::get(ctx);
