@@ -109,6 +109,19 @@ fn bytes(encrypted: bool) -> Vec<u8> {
 }
 
 #[test]
+fn encryption_exit_alone_cannot_confirm_missing_empty_or_plain_configuration() {
+    let fixture = Fixture::new();
+    assert!(confirm_encrypted(&fixture.conf()).is_err());
+    for data in [Vec::new(), bytes(false)] {
+        fs::write(fixture.conf(), &data).unwrap();
+        assert!(confirm_encrypted(&fixture.conf()).is_err());
+        assert_eq!(fs::read(fixture.conf()).unwrap(), data);
+    }
+    fs::write(fixture.conf(), bytes(true)).unwrap();
+    confirm_encrypted(&fixture.conf()).unwrap();
+}
+
+#[test]
 fn missing_or_unavailable_keys_preserve_plain_and_encrypted_configs_and_old_recovery_files() {
     for encrypted in [false, true] {
         for unavailable in [None, Some(io::ErrorKind::PermissionDenied)] {

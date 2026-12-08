@@ -2532,6 +2532,43 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   deletion must not be changed into another discarded mutating result. No protocol/native-exit
   result alone is claimed to prove durable configuration. Other Phase 3-5/final gates remain.
 
+- Accepted cloud configuration now records versioned nonsecret intent before effects and
+  retains monotonic Saved/Deleted/Unchanged/Unconfirmed receipts, including restart,
+  publication failures and recovery export. Old strict readers reject version 2 instead
+  of ignoring intent and reconnecting obsolete metadata. The last settled receipt remains.
+  One named feature-owned task retains immutable save/delete intent, bounded FIFO progress/
+  receipt events, domain and late errors through actual exit. Normal close waits, blocks
+  new requests and does not cancel started writes; explicit cancellation affects remaining
+  reads. Metadata-only Retry never replays backend commands.
+  Fresh strict `config dump`/provider preflight rejects collisions and changed backend
+  settings/types. Provider-declared passwords are pre-obscured explicitly; API secrets are
+  not double-obscured. Fresh independent readback must confirm requested settings and
+  preserve other remotes/untouched fields. Deletion requires confirmed absence. Saved
+  configuration survives failed connection checks; automatic rollback deletion is removed.
+  Exit-zero diagnostics, continuation warnings and invalid directory-listing responses
+  remain explicit. Command-local rclone overrides cannot mask config-file readback.
+  Mount preparation and configuration use the same cooperating writer lease. Configuration
+  pause permanently retires old preparation tokens, checks actual retained mounts after
+  acquiring the lease, and does not stop connected drives automatically. A mount remains
+  owned until its original process exits; failed exit checks retain it and block edits.
+  This is not completion of raw mount-worker/process-tree ownership or upload flushing.
+  Directly dependent file/history/queue, Properties, save, storage/network, plugin, archive
+  Open and component-install admission now serialize with accepted configuration work.
+  Twenty-three added cases since `2548732` are included in **57 passing cloud cases**;
+  **215 combined cloud/dependent cases** pass. Final fmt, strict app all-target Clippy,
+  build and whitespace pass (`cloud-owned-config-final`). Initial lint findings were fixed;
+  no original-source behavioral-red claim is made for this checkpoint.
+  Two isolated final native replays explicitly exit zero, retain malformed input or pending
+  intent/known receipt and both fixture hashes, create no backend configuration and visibly
+  show persistent blocked/paused state (`cloud-owned-config-native`). Backends are disabled;
+  accepted effects/quit races are injected headless coverage, not native account/quit claims.
+  Evidence: `refactor-cloud-tasks/owned-configuration-verification.json`.
+  No actual credentials/account/mount/installation/UAC/disk/Bin mutation was selected;
+  passive native startup can request read-only WSL listing. Cooperating readback is not
+  arbitrary external-writer CAS or power-loss durability. Explicit pending/conflicting
+  snapshot reconciliation, complete cloud workers/processes/flush/shared installers, other
+  stores and the remaining Phase 3-5/final workspace/system gates are still unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

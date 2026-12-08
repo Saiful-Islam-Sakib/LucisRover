@@ -23,13 +23,14 @@ use serde::{Deserialize, Serialize};
 use crate::platform::dirs::AppDirs;
 use crate::platform::process::CREATE_NO_WINDOW;
 
+mod backend;
 mod command;
 mod config;
 mod metadata;
 mod protocol;
 
 use command::{mutate as run_mutation, read as run};
-pub use metadata::{Metadata, load};
+pub use metadata::{Change, ChangeRecord, Metadata, Receipt, load};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -639,17 +640,26 @@ impl Rc {
 
     fn ensure_encrypted(&self) -> Result<(), String> {
         let mut cmd = Command::new(&self.exe);
+        command::isolate_environment(&mut cmd, std::env::vars_os().map(|(name, _)| name));
         cmd.arg("--config")
             .arg(&self.conf)
             .args(["config", "encryption", "set"])
             .args(["--password-command", "cmd /d /c echo %MP_NEWKEY%"])
             .env("MP_NEWKEY", &self.key)
             .env_remove("RCLONE_CONFIG_PASS");
-        run_mutation(cmd).map(|_| ())
+        let reply = run_mutation(cmd)?;
+        config::confirm_encrypted(&self.conf)?;
+        if let Some(warning) = reply.warning {
+            return Err(format!(
+                "Configuration encryption returned diagnostics: {warning}. The encrypted file and key were kept; review before continuing."
+            ));
+        }
+        Ok(())
     }
 
     fn cmd(&self) -> Command {
         let mut c = Command::new(&self.exe);
+        command::isolate_environment(&mut c, std::env::vars_os().map(|(name, _)| name));
         c.arg("--config")
             .arg(&self.conf)
             .arg("--ask-password=false")
@@ -663,16 +673,10 @@ impl Rc {
         run(c, Duration::from_secs(secs), cancel)
     }
 
-    fn mutate(&self, args: &[&str]) -> Result<String, String> {
+    fn mutate(&self, args: &[&str]) -> Result<command::Reply, String> {
         let mut command = self.cmd();
         command.args(args);
         run_mutation(command)
-    }
-
-    /// Runs `config create/update … --non-interactive` and answers any follow-up questions
-    /// with their defaults (e.g. OneDrive's drive choice).
-    fn configure(&self, args: Vec<String>, id: &str) -> Result<(), String> {
-        protocol::configure(args, id, |args| self.mutate(args))
     }
 }
 
@@ -725,6 +729,41 @@ struct Inner {
     mounts: HashMap<String, Mount>,
     job: Option<isize>,
     tools: Tools,
+    startup: Option<Arc<AtomicBool>>,
+    connections: Arc<AtomicBool>,
+}
+
+impl Inner {
+    fn begin_connect(&mut self, id: &str, startup: Option<&AtomicBool>) -> Option<Arc<AtomicBool>> {
+        if self.connections.load(std::sync::atomic::Ordering::Acquire)
+            || startup.is_some_and(|cancelled| cancelled.load(std::sync::atomic::Ordering::Acquire))
+            || matches!(
+                self.status.get(id),
+                Some(Status::Connecting | Status::On(_))
+            )
+        {
+            return None;
+        }
+        self.status.insert(id.to_owned(), Status::Connecting);
+        Some(self.connections.clone())
+    }
+
+    fn pause_configuration(&mut self) -> Result<(), String> {
+        if !self.mounts.is_empty()
+            || self
+                .status
+                .values()
+                .any(|status| matches!(status, Status::Connecting | Status::On(_)))
+        {
+            return Err("Disconnect cloud drives before changing saved connections. Active uploads will not be stopped automatically.".into());
+        }
+        self.connections
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(startup) = &self.startup {
+            startup.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
 }
 
 type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -777,6 +816,16 @@ impl Cloud {
     /// Detects the tools, then mounts the connections marked "connect at startup".
     pub fn start(&self, conns: Vec<Conn>) {
         let me = self.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = self
+            .inner
+            .lock()
+            .unwrap()
+            .startup
+            .replace(cancelled.clone())
+        {
+            previous.store(true, std::sync::atomic::Ordering::Release);
+        }
         thread::spawn(move || {
             let t = Tools::detect();
             let ready = t.ready();
@@ -784,39 +833,67 @@ impl Cloud {
             (me.repaint)();
             if ready {
                 for c in conns.into_iter().filter(|c| c.automount) {
-                    me.connect(c);
+                    me.connect_with(c, Some(cancelled.as_ref()));
                 }
             }
         });
     }
 
-    fn set(&self, id: &str, s: Status) {
-        self.inner.lock().unwrap().status.insert(id.to_owned(), s);
-        (self.repaint)();
+    pub fn cancel_startup(&self) {
+        if let Some(cancelled) = &self.inner.lock().unwrap().startup {
+            cancelled.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    pub fn pause_configuration(&self) -> Result<(), String> {
+        self.inner.lock().unwrap().pause_configuration()
+    }
+
+    pub fn resume_connections(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.connections.load(std::sync::atomic::Ordering::Acquire) {
+            inner.connections = Arc::new(AtomicBool::new(false));
+        }
     }
 
     pub fn connect(&self, conn: Conn) {
-        {
+        self.connect_with(conn, None);
+    }
+
+    fn connect_with(&self, conn: Conn, cancelled: Option<&AtomicBool>) {
+        let epoch = {
             let mut g = self.inner.lock().unwrap();
-            if matches!(
-                g.status.get(&conn.id),
-                Some(Status::Connecting | Status::On(_))
-            ) {
+            let Some(epoch) = g.begin_connect(&conn.id, cancelled) else {
                 return;
-            }
-            g.status.insert(conn.id.clone(), Status::Connecting);
-        }
+            };
+            epoch
+        };
         (self.repaint)();
         let me = self.clone();
         thread::spawn(move || {
-            let r = me.mount(&conn);
+            let r = me.mount(&conn, &epoch);
             if let Err(e) = r {
-                me.set(&conn.id, Status::Error(e));
+                let mut inner = me.inner.lock().unwrap();
+                if Arc::ptr_eq(&inner.connections, &epoch)
+                    && !epoch.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    inner.status.insert(conn.id.clone(), Status::Error(e));
+                    drop(inner);
+                    (me.repaint)();
+                } else {
+                    eprintln!("Retired cloud connection returned: {e}");
+                }
             }
         });
     }
 
-    fn mount(&self, conn: &Conn) -> Result<(), String> {
+    fn mount(&self, conn: &Conn, cancelled: &AtomicBool) -> Result<(), String> {
+        let _configuration =
+            lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(30))
+                .map_err(|error| format!("Couldn't serialize cloud mount preparation: {error}"))?;
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
         let tools = Tools::detect();
         self.inner.lock().unwrap().tools = tools.clone();
         if tools.rclone.is_none() {
@@ -869,6 +946,9 @@ impl Cloud {
         if conn.read_only {
             cmd.arg("--read-only");
         }
+        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
         cmd.creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -907,8 +987,23 @@ impl Cloud {
                 break;
             }
             if started.elapsed() > Duration::from_secs(45) {
-                let _ = child.kill();
-                return Err("The drive didn't appear in time.".into());
+                let stop_error = child.kill().err();
+                if let Err(error) = child.wait() {
+                    let mut inner = self.inner.lock().unwrap();
+                    inner.mounts.insert(conn.id.clone(), Mount { child, log });
+                    inner.status.insert(conn.id.clone(), Status::Error(
+                        format!("Mount startup timed out and process exit is unconfirmed: {error}. Disconnect it before changing configuration.")
+                    ));
+                    return Err(format!(
+                        "The drive did not appear; its process is retained because exit is unconfirmed: {error}"
+                    ));
+                }
+                return Err(match stop_error {
+                    Some(error) => format!(
+                        "The drive did not appear in time. The process has exited, but stopping it reported: {error}"
+                    ),
+                    None => "The drive didn't appear in time.".into(),
+                });
             }
             thread::sleep(Duration::from_millis(250));
         }
@@ -980,56 +1075,46 @@ impl Cloud {
         }
     }
 
-    pub fn disconnect(&self, id: &str) {
-        let m = {
-            let mut g = self.inner.lock().unwrap();
-            g.status.insert(id.to_owned(), Status::Off);
-            g.mounts.remove(id)
+    pub fn disconnect(&self, id: &str) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let result = if let Some(mount) = inner.mounts.get_mut(id) {
+            let stop_error = mount.child.kill().err();
+            match mount.child.wait() {
+                Ok(_) => {
+                    inner.mounts.remove(id);
+                    inner.status.insert(id.to_owned(), Status::Off);
+                    stop_error.map_or(Ok(()), |error| {
+                        Err(format!(
+                            "The cloud process exited, but stopping it reported: {error}"
+                        ))
+                    })
+                }
+                Err(error) => {
+                    let error = format!(
+                        "Cloud process exit is unconfirmed: {error}. Its ownership and cache were retained; configuration changes remain blocked."
+                    );
+                    inner
+                        .status
+                        .insert(id.to_owned(), Status::Error(error.clone()));
+                    Err(error)
+                }
+            }
+        } else {
+            inner.status.insert(id.to_owned(), Status::Off);
+            Ok(())
         };
-        if let Some(mut m) = m {
-            let _ = m.child.kill();
-            let _ = m.child.wait();
-        }
+        drop(inner);
         (self.repaint)();
+        result
     }
 
     pub fn shutdown(&self) {
         let ids: Vec<String> = self.inner.lock().unwrap().mounts.keys().cloned().collect();
         for id in ids {
-            self.disconnect(&id);
-        }
-    }
-
-    /// Creates or updates the rclone remote (signing in through the browser for OAuth
-    /// providers when `sign_in`), then checks that it can list the folder. A new remote that
-    /// fails the check is removed again.
-    pub fn save(
-        &self,
-        conn: Conn,
-        secrets: BTreeMap<String, String>,
-        is_new: bool,
-        sign_in: bool,
-    ) -> Arc<Task> {
-        let task = Arc::new(Task::default());
-        let t = task.clone();
-        let repaint = self.repaint.clone();
-        thread::spawn(move || {
-            let r = save_remote(&conn, &secrets, is_new, sign_in, &t);
-            *t.done.lock().unwrap() = Some(r);
-            repaint();
-        });
-        task
-    }
-
-    pub fn remove(&self, id: &str) {
-        self.disconnect(id);
-        self.inner.lock().unwrap().status.remove(id);
-        let id = id.to_owned();
-        thread::spawn(move || {
-            if let Ok(rc) = Rc::open() {
-                let _ = rc.run(&["config", "delete", &id], 30, None);
+            if let Err(error) = self.disconnect(&id) {
+                eprintln!("Cloud shutdown: {error}");
             }
-        });
+        }
     }
 
     /// Installs the missing tools with winget (WinFsp asks for administrator rights).
@@ -1077,73 +1162,60 @@ impl Cloud {
     }
 }
 
-fn save_remote(
-    conn: &Conn,
-    secrets: &BTreeMap<String, String>,
-    is_new: bool,
-    sign_in: bool,
-    task: &Task,
-) -> Result<(), String> {
-    task.set("Preparing…");
-    let rc = Rc::open()?;
-    let mut all = conn.values.clone();
-    all.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
-    let mut pairs = config_pairs(conn.kind, &all, !is_new);
-    if conn.kind.oauth() && (is_new || sign_in) {
-        task.set(&format!(
-            "Sign in to {} in your browser, then come back here.",
-            conn.kind.label()
-        ));
-        let mut args = vec!["authorize", conn.kind.rclone_type()];
-        if std::env::var_os("LUCIS_ROVER_NO_BROWSER").is_some() {
-            args.push("--auth-no-open-browser");
+impl Cloud {
+    pub fn perform_change(
+        &self,
+        change: &Change,
+        secrets: &BTreeMap<String, String>,
+        sign_in: bool,
+        cancel: &AtomicBool,
+        progress: &impl Fn(&str),
+        receipt: &impl Fn(Receipt) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            receipt(Receipt::Unchanged)?;
+            return Err("The cloud request was cancelled before starting backend work.".into());
         }
-        let out = rc.run(&args, 600, Some(&task.cancel))?;
-        let token = parse_token(&out).ok_or("Signing in didn't give rclone a token.")?;
-        pairs.push(format!("token={token}"));
-    }
-    task.set("Saving…");
-    let mut args: Vec<String> = if is_new {
-        vec![
-            "config".into(),
-            "create".into(),
-            conn.id.clone(),
-            conn.kind.rclone_type().into(),
-        ]
-    } else {
-        vec!["config".into(), "update".into(), conn.id.clone()]
-    };
-    args.extend(pairs);
-    args.push("--obscure".into());
-    rc.configure(args, &conn.id)?;
-    task.set("Checking the connection…");
-    let remote = conn.remote();
-    let check = rc.run(
-        &[
-            "lsjson",
-            "--max-depth",
-            "1",
-            "--dirs-only",
-            "--contimeout",
-            "15s",
-            "--timeout",
-            "20s",
-            "--retries",
-            "1",
-            "--low-level-retries",
-            "1",
-            &remote,
-        ],
-        60,
-        Some(&task.cancel),
-    );
-    if let Err(e) = check {
-        if is_new {
-            let _ = rc.run(&["config", "delete", &conn.id], 30, None);
+        let _writer = lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(
+            30,
+        ))
+        .map_err(|error| format!("Couldn't serialize cloud configuration changes: {error}"));
+        let _writer = match _writer {
+            Ok(writer) => writer,
+            Err(error) => {
+                receipt(Receipt::Unchanged)?;
+                return Err(error);
+            }
+        };
+        if !self.inner.lock().unwrap().mounts.is_empty() {
+            receipt(Receipt::Unchanged)?;
+            return Err("A cloud drive completed an earlier connection request. Disconnect it before changing configuration; no configuration command was started.".into());
         }
-        return Err(e);
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            receipt(Receipt::Unchanged)?;
+            return Err("The cloud request was cancelled before starting backend work.".into());
+        }
+        progress("Preparing encrypted cloud configuration...");
+        let mut rc = Rc::open()?;
+        match change {
+            Change::Save {
+                previous,
+                connection,
+            } => backend::save(
+                &mut rc,
+                backend::Save {
+                    connection,
+                    previous: previous.as_ref(),
+                    secrets,
+                    sign_in,
+                    cancel,
+                },
+                progress,
+                receipt,
+            ),
+            Change::Remove { connection } => backend::remove(&mut rc, connection, receipt),
+        }
     }
-    Ok(())
 }
 
 /// A connection's drive root while it's mounted.
@@ -1161,6 +1233,53 @@ pub fn letter_of(p: &Path) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configuration_pause_retires_hidden_connection_preparation_and_cannot_revive_old_requests() {
+        use std::sync::atomic::Ordering;
+
+        let service = Cloud::default();
+        let startup = Arc::new(AtomicBool::new(false));
+        let old_request = {
+            let mut inner = service.inner.lock().unwrap();
+            inner.startup = Some(startup.clone());
+            let request = inner.begin_connect("owned", Some(&startup)).unwrap();
+            // Cancel has hidden the row, but preparation has not returned yet.
+            inner.status.insert("owned".into(), Status::Off);
+            request
+        };
+        service.pause_configuration().unwrap();
+        assert!(old_request.load(Ordering::Acquire));
+        assert!(startup.load(Ordering::Acquire));
+        assert!(
+            service
+                .inner
+                .lock()
+                .unwrap()
+                .begin_connect("other", None)
+                .is_none()
+        );
+        service.resume_connections();
+        let mut inner = service.inner.lock().unwrap();
+        assert!(inner.begin_connect("owned", Some(&startup)).is_none());
+        let new_request = inner.begin_connect("owned", None).unwrap();
+        assert!(!Arc::ptr_eq(&old_request, &new_request));
+        assert!(old_request.load(Ordering::Acquire));
+        assert!(!new_request.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn configuration_admission_does_not_cancel_connecting_or_connected_drives() {
+        use std::sync::atomic::Ordering;
+
+        for status in [Status::Connecting, Status::On('Z')] {
+            let mut inner = Inner::default();
+            inner.status.insert("owned".into(), status.clone());
+            assert!(inner.pause_configuration().is_err());
+            assert_eq!(inner.status.get("owned"), Some(&status));
+            assert!(!inner.connections.load(Ordering::Acquire));
+        }
+    }
 
     fn vals(p: &[(&str, &str)]) -> BTreeMap<String, String> {
         p.iter()

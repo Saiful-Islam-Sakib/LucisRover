@@ -70,7 +70,7 @@ struct Example {
 }
 
 // Derived structs alone also accept arrays; rclone's wire format requires objects.
-struct Object<T>(T);
+pub(super) struct Object<T>(pub(super) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

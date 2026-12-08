@@ -38,8 +38,9 @@ impl App {
             || self.network.connections_running()
             || self.plugins.actions_running()
             || self.components.installing()
+            || self.cloud.configuration_running()
         {
-            return Err("Wait for file operations, Properties changes, saves, archive opens, network requests, plugin actions and component installations before a storage action.".into());
+            return Err("Wait for file operations, Properties changes, saves, archive opens, network/cloud requests, plugin actions and component installations before a storage action.".into());
         }
         self.storage.ensure_action_allowed(request)
     }

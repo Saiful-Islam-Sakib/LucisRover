@@ -35,9 +35,10 @@ impl App {
         if self.network.connections_running()
             || self.plugins.actions_running()
             || self.components.installing()
+            || self.cloud.configuration_running()
         {
             self.notify(
-                "Wait for network requests, plugin actions and component installations to finish before opening an archive file.",
+                "Wait for network/cloud requests, plugin actions and component installations to finish before opening an archive file.",
             );
             return;
         }

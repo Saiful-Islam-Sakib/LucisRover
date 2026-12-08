@@ -40,6 +40,7 @@ impl Drop for Fixture {
             FILE,
             "cloud.json.tmp",
             "cloud.json.unreadable",
+            "cloud.json.recovery.json",
             "native",
             "native. ",
         ] {
@@ -77,7 +78,7 @@ fn missing_metadata_is_empty_but_bad_or_future_input_is_preserved_and_rejected()
         b"{}",
         b"\xff",
         br#"{"conns":null}"#,
-        br#"{"version":2,"conns":[]}"#,
+        br#"{"version":3,"conns":[]}"#,
         br#"{"version":1,"conns":[]}trailing"#,
         br#"{"conns":[{"id":"mp010203","name":"owned","kind":"private-input-not-for-diagnostics"}]}"#,
     ] {
@@ -112,6 +113,7 @@ fn metadata_round_trips_legacy_versions_and_native_names_without_reading_the_ali
         serde_json::to_vec(&Document {
             version: VERSION,
             conns: vec![connection.clone()],
+            change: None,
         })
         .unwrap(),
     )
@@ -139,6 +141,7 @@ fn duplicate_or_ambiguous_remote_ids_cannot_be_adopted_as_connections() {
         let bytes = serde_json::to_vec(&Document {
             version: VERSION,
             conns: vec![connection.clone()],
+            change: None,
         })
         .unwrap();
         osfs::write(&fixture.path(), &bytes).unwrap();
@@ -149,6 +152,7 @@ fn duplicate_or_ambiguous_remote_ids_cannot_be_adopted_as_connections() {
     let bytes = serde_json::to_vec(&Document {
         version: VERSION,
         conns: vec![connection.clone(), connection],
+        change: None,
     })
     .unwrap();
     osfs::write(&fixture.path(), &bytes).unwrap();
@@ -206,6 +210,7 @@ fn secret_and_unsupported_metadata_fields_are_rejected_without_echoing_or_replac
         let bytes = serde_json::to_vec(&Document {
             version: VERSION,
             conns: vec![connection.clone()],
+            change: None,
         })
         .unwrap();
         osfs::write(&fixture.path(), &bytes).unwrap();
@@ -214,5 +219,174 @@ fn secret_and_unsupported_metadata_fields_are_rejected_without_echoing_or_replac
         assert!(!error.contains("owned-secret-fixture"));
         assert!(metadata.save(&[connection]).is_err());
         assert_eq!(osfs::read(&fixture.path()).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn accepted_changes_and_known_receipts_survive_restart_before_connections_are_replaced() {
+    let fixture = Fixture::new();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    let mut connection = conn();
+    connection.automount = true;
+    let change = Change::Save {
+        previous: None,
+        connection: connection.clone(),
+    };
+    metadata.begin_change(change.clone(), &[]).unwrap();
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert!(restarted.connections().is_empty());
+    assert_eq!(restarted.pending_change().unwrap().change, change);
+    assert_eq!(restarted.pending_change().unwrap().receipt, None);
+    assert!(restarted.ready().is_err());
+    metadata.record_receipt(Receipt::Saved).unwrap();
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert_eq!(
+        restarted.pending_change().unwrap().receipt,
+        Some(Receipt::Saved)
+    );
+    assert!(restarted.connections().is_empty());
+    metadata.finish_change(false).unwrap();
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert_eq!(restarted.connections(), [connection]);
+    assert!(restarted.ready().is_ok());
+    assert!(restarted.pending_change().is_none());
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
+    assert_eq!(json["version"], 2);
+    assert_eq!(json["change"]["receipt"], "saved");
+    assert_eq!(json["change"]["settled"], true);
+}
+
+#[test]
+fn unconfirmed_changes_cannot_erase_known_receipts_or_settle_without_explicit_reconciliation() {
+    let fixture = Fixture::new();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    let connection = conn();
+    metadata.save(std::slice::from_ref(&connection)).unwrap();
+    metadata
+        .begin_change(
+            Change::Remove {
+                connection: connection.clone(),
+            },
+            std::slice::from_ref(&connection),
+        )
+        .unwrap();
+    metadata.record_receipt(Receipt::Unconfirmed).unwrap();
+    assert!(metadata.finish_change(false).is_err());
+    assert!(metadata.ready().is_err());
+    assert!(metadata.save(&[]).is_err());
+    metadata.record_receipt(Receipt::Deleted).unwrap();
+    let bytes = fs::read(fixture.path()).unwrap();
+    assert!(metadata.record_receipt(Receipt::Unconfirmed).is_err());
+    assert!(metadata.record_receipt(Receipt::Saved).is_err());
+    assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
+    metadata.finish_change(false).unwrap();
+    assert!(
+        Metadata::open(&fixture.path())
+            .unwrap()
+            .connections()
+            .is_empty()
+    );
+}
+
+#[test]
+fn completed_change_and_receipt_survive_failed_save_export_and_metadata_only_retry() {
+    let fixture = Fixture::new();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    let mut connection = conn();
+    connection.automount = true;
+    metadata
+        .begin_change(
+            Change::Save {
+                previous: None,
+                connection,
+            },
+            &[],
+        )
+        .unwrap();
+    metadata.record_receipt(Receipt::Saved).unwrap();
+    let before = fs::read(fixture.path()).unwrap();
+    {
+        let _reader = osfs::open_snapshot(&fixture.path()).unwrap();
+        assert!(metadata.finish_change(true).is_err());
+        assert!(metadata.is_dirty());
+        assert!(!metadata.connections()[0].automount);
+        assert_eq!(fs::read(fixture.path()).unwrap(), before);
+    }
+    let connections = metadata.connections().to_vec();
+    let recovery = metadata.recover(&connections).unwrap();
+    let recovered: serde_json::Value =
+        serde_json::from_slice(&fs::read(&recovery).unwrap()).unwrap();
+    assert_eq!(recovered["pending"]["change"]["receipt"], "saved");
+    assert_eq!(recovered["pending"]["change"]["settled"], true);
+    assert_eq!(recovered["pending"]["conns"][0]["automount"], false);
+    assert!(metadata.retry_change_persistence().is_err());
+    assert_eq!(fs::read(fixture.path()).unwrap(), before);
+
+    fs::remove_file(recovery).unwrap();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    assert_eq!(
+        metadata.pending_change().unwrap().receipt,
+        Some(Receipt::Saved)
+    );
+    metadata.finish_change(true).unwrap();
+    metadata.retry_change_persistence().unwrap();
+    assert!(metadata.ready().is_ok());
+    assert!(!Metadata::open(&fixture.path()).unwrap().connections()[0].automount);
+}
+
+#[test]
+fn invalid_or_secret_intents_are_rejected_without_mutating_the_saved_metadata() {
+    let fixture = Fixture::new();
+    let mut metadata = Metadata::open(&fixture.path()).unwrap();
+    metadata.save(&[]).unwrap();
+    let before = fs::read(fixture.path()).unwrap();
+    let mut connection = conn();
+    connection
+        .values
+        .insert("pass".into(), "owned-secret-not-a-credential".into());
+    let error = metadata
+        .begin_change(
+            Change::Save {
+                previous: None,
+                connection,
+            },
+            &[],
+        )
+        .unwrap_err();
+    assert!(!error.to_string().contains("owned-secret"));
+    assert_eq!(fs::read(fixture.path()).unwrap(), before);
+    assert!(
+        metadata
+            .begin_change(Change::Remove { connection: conn() }, &[])
+            .is_err()
+    );
+    assert_eq!(fs::read(fixture.path()).unwrap(), before);
+    let mut document = Document {
+        version: VERSION,
+        conns: Vec::new(),
+        change: Some(ChangeRecord {
+            change: Change::Save {
+                previous: None,
+                connection: conn(),
+            },
+            receipt: None,
+            settled: false,
+        }),
+    };
+    for (version, receipt, settled) in [
+        (1, None, false),
+        (2, Some(Receipt::Deleted), false),
+        (2, Some(Receipt::Unconfirmed), true),
+        (2, None, true),
+    ] {
+        document.version = version;
+        let record = document.change.as_mut().unwrap();
+        record.receipt = receipt;
+        record.settled = settled;
+        let bytes = serde_json::to_vec(&document).unwrap();
+        fs::write(fixture.path(), &bytes).unwrap();
+        assert!(Metadata::open(&fixture.path()).is_err());
+        assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
     }
 }

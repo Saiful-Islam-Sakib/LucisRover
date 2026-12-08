@@ -67,8 +67,9 @@ impl App {
             || self.network.connections_running()
             || self.archive.opening()
             || self.components.installing()
+            || self.cloud.configuration_running()
         {
-            return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and component installations before starting a plugin action.".into());
+            return Err("Wait for file operations, Properties changes, saves, storage/network/cloud requests, archive opens and component installations before starting a plugin action.".into());
         }
         self.plugins.action_admission()
     }

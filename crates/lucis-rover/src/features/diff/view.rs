@@ -115,7 +115,8 @@ impl App {
             || self.storage.changing_storage()
             || self.network.connections_running()
             || self.plugins.actions_running()
-            || self.components.installing();
+            || self.components.installing()
+            || self.cloud.configuration_running();
         let Some(d) = &mut self.file_diff else {
             return;
         };

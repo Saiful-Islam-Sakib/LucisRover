@@ -10,7 +10,11 @@ use serde::{Deserialize, Serialize};
 use super::{Conn, FILE};
 use crate::{platform::dirs::AppDirs, services::stores::json::JsonStore};
 
+mod changes;
+pub use changes::{Change, ChangeRecord, Receipt};
+
 const VERSION: u32 = 1;
+const CHANGE_VERSION: u32 = 2;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -18,6 +22,8 @@ struct Document {
     #[serde(default)]
     version: u32,
     conns: Vec<Conn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change: Option<ChangeRecord>,
 }
 
 pub struct Metadata {
@@ -40,6 +46,7 @@ impl Metadata {
             Document {
                 version: VERSION,
                 conns: Vec::new(),
+                change: None,
             },
         )
         .map_err(|error| format!("Couldn't read {FILE}: {error} The existing file was kept."))?;
@@ -70,12 +77,11 @@ impl Metadata {
     pub fn save(&mut self, conns: &[Conn]) -> io::Result<()> {
         self.ready().map_err(io::Error::other)?;
         let document = Document {
-            version: VERSION,
+            version: self.store.value().version.max(VERSION),
             conns: conns.to_vec(),
+            change: self.store.value().change.clone(),
         };
-        validate(&document).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        *self.store.edit()? = document;
-        self.store.save()
+        self.persist(document)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -83,6 +89,14 @@ impl Metadata {
     }
 
     pub fn ready(&self) -> Result<(), String> {
+        self.recovery_ready()?;
+        if self.pending_change().is_some() {
+            return Err("A cloud configuration request requires reconciliation. Automatic connections and new configuration changes are paused; the saved intent and any known receipt were kept.".into());
+        }
+        Ok(())
+    }
+
+    fn recovery_ready(&self) -> Result<(), String> {
         if self.recovery.is_some()
             || self
                 .store
@@ -99,14 +113,112 @@ impl Metadata {
         Ok(())
     }
 
+    pub fn pending_change(&self) -> Option<&ChangeRecord> {
+        self.recovery
+            .as_ref()
+            .map_or_else(|| self.store.value(), |(_, document)| document)
+            .change
+            .as_ref()
+            .filter(|record| !record.settled)
+    }
+
+    pub fn begin_change(&mut self, change: Change, conns: &[Conn]) -> io::Result<()> {
+        self.ready().map_err(io::Error::other)?;
+        if conns != self.store.value().conns {
+            return Err(io::Error::other(
+                "Save the current cloud metadata before accepting a configuration change.",
+            ));
+        }
+        let document = Document {
+            version: CHANGE_VERSION,
+            conns: conns.to_vec(),
+            change: Some(ChangeRecord {
+                change,
+                receipt: None,
+                settled: false,
+            }),
+        };
+        self.persist(document)
+    }
+
+    pub fn record_receipt(&mut self, receipt: Receipt) -> io::Result<()> {
+        let mut document = self.store.value().clone();
+        let record = document
+            .change
+            .as_mut()
+            .filter(|record| !record.settled)
+            .ok_or_else(|| io::Error::other("There is no pending cloud configuration intent."))?;
+        if record
+            .receipt
+            .is_some_and(|known| known != Receipt::Unconfirmed && known != receipt)
+        {
+            return Err(io::Error::other(
+                "A known cloud configuration receipt cannot be replaced by a different outcome.",
+            ));
+        }
+        record.receipt = Some(receipt);
+        self.persist(document)
+    }
+
+    pub fn finish_change(&mut self, offline: bool) -> io::Result<()> {
+        self.recovery_ready().map_err(io::Error::other)?;
+        let mut document = self.store.value().clone();
+        let record = document
+            .change
+            .as_mut()
+            .filter(|record| !record.settled)
+            .ok_or_else(|| io::Error::other("There is no pending cloud configuration intent."))?;
+        match record.receipt {
+            Some(Receipt::Saved) => {
+                let mut connection = record.change.connection().clone();
+                if offline {
+                    connection.automount = false;
+                }
+                match document
+                    .conns
+                    .iter_mut()
+                    .find(|conn| conn.id == connection.id)
+                {
+                    Some(existing) => *existing = connection,
+                    None => document.conns.push(connection),
+                }
+            }
+            Some(Receipt::Deleted) => {
+                document
+                    .conns
+                    .retain(|conn| conn.id != record.change.connection().id);
+            }
+            Some(Receipt::Unchanged) => {}
+            None | Some(Receipt::Unconfirmed) => {
+                return Err(io::Error::other(
+                    "Cloud configuration is unconfirmed. Recheck it explicitly before resolving metadata.",
+                ));
+            }
+        }
+        record.settled = true;
+        self.persist(document)
+    }
+
+    pub fn retry_change_persistence(&mut self) -> io::Result<()> {
+        self.recovery_ready().map_err(io::Error::other)?;
+        self.store.save()
+    }
+
+    fn persist(&mut self, document: Document) -> io::Result<()> {
+        validate(&document).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        *self.store.edit()? = document;
+        self.store.save()
+    }
+
     pub fn recovery_path(&self) -> Option<&Path> {
         self.recovery.as_ref().map(|(path, _)| path.as_path())
     }
 
     pub fn recover(&mut self, conns: &[Conn]) -> io::Result<PathBuf> {
         let document = Document {
-            version: VERSION,
+            version: self.store.value().version.max(VERSION),
             conns: conns.to_vec(),
+            change: self.store.value().change.clone(),
         };
         validate(&document).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         *self.store.edit()? = document.clone();
@@ -117,17 +229,34 @@ impl Metadata {
 }
 
 fn validate(document: &Document) -> Result<(), String> {
-    if document.version > VERSION {
+    if document.version > CHANGE_VERSION {
         return Err(format!(
             "{FILE} uses unsupported version {}. The existing file was kept; use a compatible Lucis Rover version.",
             document.version
         ));
     }
+    if let Some(record) = &document.change {
+        if document.version < CHANGE_VERSION {
+            return Err(
+                "cloud.json configuration intents require version 2. The existing file was kept."
+                    .into(),
+            );
+        }
+        validate_connections(std::slice::from_ref(record.change.connection()))?;
+        if let Some(previous) = record.change.previous() {
+            validate_connections(std::slice::from_ref(previous))?;
+        }
+        record.validate(&document.conns)?;
+    }
+    validate_connections(&document.conns)
+}
+
+fn validate_connections(conns: &[Conn]) -> Result<(), String> {
     // Match rclone's config-name grammar, not connection strings with inline overrides.
     let name = Regex::new(r"\A[\p{L}\p{N}_.+@]+(?:[ -]+[\p{L}\p{N}_.+@-]+)*\z")
         .map_err(|error| format!("Couldn't validate cloud connection names: {error}"))?;
     let mut ids = HashSet::new();
-    for conn in &document.conns {
+    for conn in conns {
         if conn.values.keys().any(|key| {
             !conn
                 .kind

@@ -13,8 +13,9 @@ impl App {
             || self.network.connections_running()
             || self.archive.opening()
             || self.plugins.actions_running()
+            || self.cloud.configuration_running()
         {
-            return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and plugin actions before installing components.".into());
+            return Err("Wait for file operations, Properties changes, saves, storage/network/cloud requests, archive opens and plugin actions before installing components.".into());
         }
         Ok(())
     }

@@ -64,6 +64,9 @@ impl App {
             .or_else(|| self.components.installing().then_some(
                 "Wait for component installation to finish before starting another file operation."
             ))
+            .or_else(|| self.cloud.configuration_running().then_some(
+                "Wait for the cloud configuration request to finish before starting another file operation."
+            ))
         {
             self.notify(reason);
             false
@@ -100,6 +103,11 @@ impl App {
                 self.components
                     .installing()
                     .then_some("Wait for component installation to finish before Undo or Redo.")
+            })
+            .or_else(|| {
+                self.cloud.configuration_running().then_some(
+                    "Wait for the cloud configuration request to finish before Undo or Redo.",
+                )
             })
         {
             self.notify(reason);
@@ -423,6 +431,7 @@ impl App {
             || self.network.connections_running()
             || self.plugins.actions_running()
             || self.components.installing()
+            || self.cloud.configuration_running()
         {
             return;
         }
@@ -1114,6 +1123,7 @@ impl App {
             self.plugins.columns.close();
             self.plugins.block_actions();
             self.components.begin_shutdown();
+            self.cloud.block_configuration();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -1126,6 +1136,7 @@ impl App {
                 || self.storage.actions_running()
                 || self.storage.persistence_pending()
                 || self.cloud.persistence_pending()
+                || self.cloud.configuration_running()
                 || self.network.connections_running()
                 || self.plugins.actions_running()
                 || self.components.installing();
@@ -1160,6 +1171,7 @@ impl App {
         self.plugins.columns.close();
         self.plugins.block_actions();
         self.components.begin_shutdown();
+        self.cloud.block_configuration();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1202,6 +1214,7 @@ impl App {
         self.plugins.columns.keep_running();
         self.plugins.resume_actions();
         self.components.keep_running();
+        self.cloud.resume_configuration();
         if let Err(error) = self
             .plugins
             .resume_discovery(&crate::ui::repaint::wake(&self.ctx))
@@ -1234,7 +1247,8 @@ impl App {
             || self.storage.actions_running()
             || self.network.connections_running()
             || self.plugins.actions_running()
-            || self.components.installing();
+            || self.components.installing()
+            || self.cloud.configuration_running();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;

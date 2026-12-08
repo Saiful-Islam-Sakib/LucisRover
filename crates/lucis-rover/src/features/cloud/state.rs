@@ -1,5 +1,6 @@
 //! Feature state and non-rendering logic.
 
+use super::configuration::Configuration;
 use crate::services::wake::Wake;
 
 use crate::cloud::{self, Cloud, Conn, Kind, Status, Task};
@@ -12,7 +13,8 @@ pub(crate) struct CloudState {
     pub svc: Cloud,
     pub conns: Vec<Conn>,
     pub(super) load_error: Option<String>,
-    metadata: Option<cloud::Metadata>,
+    pub(super) metadata: Option<cloud::Metadata>,
+    pub(super) configuration: Configuration,
     pub(super) persistence_error: Option<String>,
     pub dialog: Option<CloudDialog>,
     /// Id of the connection waiting for "Remove?" confirmation.
@@ -30,7 +32,7 @@ impl CloudState {
         Self::from_loaded(wake, cloud::load())
     }
 
-    fn from_loaded(wake: &Wake, loaded: Result<cloud::Metadata, String>) -> Self {
+    pub(super) fn from_loaded(wake: &Wake, loaded: Result<cloud::Metadata, String>) -> Self {
         let c = wake.clone();
         let (conns, metadata, load_error) = match loaded {
             Ok(metadata) => (metadata.connections().to_vec(), Some(metadata), None),
@@ -41,6 +43,7 @@ impl CloudState {
             conns,
             load_error,
             metadata,
+            configuration: Configuration::default(),
             persistence_error: None,
             dialog: None,
             remove: None,
@@ -60,6 +63,7 @@ impl CloudState {
     }
 
     pub(super) fn metadata_ready(&self) -> Result<(), String> {
+        self.configuration_admission()?;
         match &self.load_error {
             Some(error) => Err(format!(
                 "{error}\nRestore cloud.json and choose Retry before changing or connecting cloud drives."
@@ -103,14 +107,33 @@ impl CloudState {
     }
 
     pub(crate) fn retry_persistence(&mut self) -> Result<(), String> {
-        if self.persistence_pending() {
-            self.save_metadata()
+        let result = if self.persistence_pending() {
+            if let Some(metadata) = &mut self.metadata
+                && metadata.pending_change().is_some()
+            {
+                let result = metadata.retry_change_persistence().map_err(|error| {
+                    format!("Couldn't save the retained cloud intent/receipt: {error}")
+                });
+                self.persistence_error = result.as_ref().err().cloned();
+                result
+            } else {
+                self.save_metadata()
+            }
         } else {
             Ok(())
+        };
+        if result.is_ok() {
+            self.resume_cloud_connections_if_ready();
         }
+        result
     }
 
     pub(super) fn recover_persistence(&mut self) -> Result<std::path::PathBuf, String> {
+        if self.configuration_running() {
+            return Err(
+                "Wait for the accepted cloud request to finish before exporting recovery.".into(),
+            );
+        }
         if !self.persistence_pending() {
             return Err("There are no pending cloud changes to recover.".into());
         }
@@ -126,6 +149,10 @@ impl CloudState {
 
     pub(super) fn recovery_path(&self) -> Option<&std::path::Path> {
         self.metadata.as_ref()?.recovery_path()
+    }
+
+    pub(super) fn pending_change(&self) -> Option<&cloud::ChangeRecord> {
+        self.metadata.as_ref()?.pending_change()
     }
 
     pub(super) fn startup_connections(&self) -> Result<Vec<Conn>, String> {
@@ -174,8 +201,6 @@ pub(crate) struct CloudDialog {
     pub(super) automount: bool,
     pub(super) read_only: bool,
     pub(super) sign_in: bool,
-    pub(super) task: Option<Arc<Task>>,
-    pub(super) pending: Option<Conn>,
     pub(super) error: Option<String>,
     /// The error has been scrolled into view once.
     pub(super) error_shown: bool,

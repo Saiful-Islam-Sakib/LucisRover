@@ -19,9 +19,10 @@ impl App {
             || self.network.connections_running()
             || self.plugins.actions_running()
             || self.components.installing()
+            || self.cloud.configuration_running()
         {
             Err(
-                "Wait for current file operations, saves, storage/network requests, plugin actions and component installations to finish before changing Properties."
+                "Wait for current file operations, saves, storage/network/cloud requests, plugin actions and component installations to finish before changing Properties."
                     .into(),
             )
         } else {

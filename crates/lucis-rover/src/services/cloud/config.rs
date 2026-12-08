@@ -83,6 +83,16 @@ fn inspect(path: &Path) -> io::Result<Snapshot> {
     })
 }
 
+pub(super) fn confirm_encrypted(path: &Path) -> Result<(), String> {
+    let snapshot = inspect(path).map_err(|error| {
+        format!("Couldn't verify cloud configuration encryption: {error}. Encryption completion is unconfirmed.")
+    })?;
+    if snapshot.format != Format::Encrypted {
+        return Err("rclone finished, but the configuration is not encrypted. The file and key were kept; configuration completion is unconfirmed.".into());
+    }
+    Ok(())
+}
+
 trait KeyStore {
     fn read(&mut self) -> io::Result<Option<Vec<u8>>>;
     fn random(&mut self) -> io::Result<[u8; 32]>;

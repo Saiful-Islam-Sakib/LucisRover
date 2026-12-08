@@ -1,7 +1,7 @@
 //! Cloud connections UI: the sidebar CLOUD section, the add/edit dialog (provider tiles, then a
 //! form), the rclone/WinFsp install banner and the remove confirmation.
 
-use std::{collections::BTreeMap, sync::atomic::Ordering};
+use std::collections::BTreeMap;
 
 use eframe::egui::{
     self, Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
@@ -9,7 +9,7 @@ use eframe::egui::{
 
 use crate::{
     app::App,
-    cloud::{self, Conn, FieldKind, Kind, Status, Task},
+    cloud::{self, Change, Conn, FieldKind, Kind, Status, Task},
     fonts,
     theme::{self, Theme, glyph},
     ui::widgets::{field, ghost_button, primary_button, secret_field, switch},
@@ -48,23 +48,44 @@ impl App {
         }
     }
 
-    fn cloud_save(&mut self) -> bool {
-        if let Err(error) = self.cloud.metadata_ready() {
-            self.notify(error);
-            return false;
-        }
-        match self.cloud.save_metadata() {
-            Ok(()) => true,
-            Err(error) => {
-                self.notify(error);
-                false
-            }
-        }
-    }
-
     /// Per frame: opens drives that just connected and refreshes the drive list when a cloud
     /// drive comes or goes.
     pub(crate) fn cloud_tick(&mut self) {
+        if let Some(update) = self.cloud.poll_configuration() {
+            if let Some(error) = update.error {
+                if self.ops.quitting {
+                    self.cancel_quit();
+                }
+                if let Some(dialog) = &mut self.cloud.dialog {
+                    dialog.error = Some(error.clone());
+                    dialog.error_shown = false;
+                }
+                self.notify(error);
+            }
+            if let Some(change) = update.completed {
+                match change {
+                    Change::Save { connection, .. } => {
+                        self.cloud.dialog = None;
+                        if !self.ops.quitting && self.cloud.configuration_admission().is_ok() {
+                            if self.cloud.svc.tools().ready() {
+                                self.cloud.open_when_ready =
+                                    Some((self.active, connection.id.clone()));
+                                self.cloud.svc.connect(connection);
+                            } else {
+                                self.notify(format!(
+                                    "Saved {}. Install WinFsp to show it as a drive.",
+                                    connection.name
+                                ));
+                            }
+                        }
+                    }
+                    Change::Remove { connection } => {
+                        self.cloud.seen.remove(&connection.id);
+                        self.cloud.open_when_ready = None;
+                    }
+                }
+            }
+        }
         let mut changed = false;
         let mut failed = Vec::new();
         for c in &self.cloud.conns {
@@ -113,6 +134,20 @@ impl App {
                 action = Some(CloudAction::Reload);
             }
             return action;
+        }
+        if let Some(progress) = self.cloud.configuration_progress() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                ui.label(progress);
+            });
+        }
+        if let Some(error) = self.cloud.configuration_error() {
+            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+        }
+        if self.cloud.pending_change().is_some() && !self.cloud.configuration_running() {
+            ui.add(egui::Label::new(RichText::new(
+                "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
+            ).color(t.warn)).wrap());
         }
         if let Some(error) = &self.cloud.persistence_error {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
@@ -294,7 +329,9 @@ impl App {
                 {
                     self.cloud.open_when_ready = None;
                 }
-                self.cloud.svc.disconnect(&id);
+                if let Err(error) = self.cloud.svc.disconnect(&id) {
+                    self.notify(error);
+                }
             }
             CloudAction::Edit(id) => self.open_cloud_dialog(Some(&id)),
             CloudAction::Remove(id) => self.cloud.remove = Some(id),
@@ -329,8 +366,6 @@ impl App {
                 automount: c.automount,
                 read_only: c.read_only,
                 sign_in: false,
-                task: None,
-                pending: None,
                 error: None,
                 error_shown: false,
                 focus: 3,
@@ -347,8 +382,6 @@ impl App {
                 automount: true,
                 read_only: false,
                 sign_in: false,
-                task: None,
-                pending: None,
                 error: None,
                 error_shown: false,
                 focus: 0,
@@ -358,54 +391,10 @@ impl App {
     }
 
     pub(crate) fn cloud_dialogs(&mut self, ctx: &egui::Context) {
-        self.cloud_finish_save();
         if self.cloud.remove.is_some() {
             self.cloud_remove_dialog(ctx);
         } else if self.cloud.dialog.is_some() {
             self.cloud_dialog(ctx);
-        }
-    }
-
-    /// Applies a finished save: keeps the connection, closes the dialog and connects.
-    fn cloud_finish_save(&mut self) {
-        let Some(d) = &mut self.cloud.dialog else {
-            return;
-        };
-        let Some(r) = d.task.as_ref().and_then(|t| t.result()) else {
-            return;
-        };
-        d.task = None;
-        if let Err(e) = r {
-            d.error = Some(e);
-            d.pending = None;
-            return;
-        }
-        let Some(conn) = d.pending.take() else {
-            return;
-        };
-        self.cloud.dialog = None;
-        let was_on = !matches!(
-            self.cloud.svc.status(&conn.id),
-            Status::Off | Status::Error(_)
-        );
-        match self.cloud.conns.iter_mut().find(|c| c.id == conn.id) {
-            Some(c) => *c = conn.clone(),
-            None => self.cloud.conns.push(conn.clone()),
-        }
-        if !self.cloud_save() {
-            return;
-        }
-        if was_on {
-            self.cloud.svc.disconnect(&conn.id);
-        }
-        if self.cloud.svc.tools().ready() {
-            self.cloud.open_when_ready = Some((self.active, conn.id.clone()));
-            self.cloud.svc.connect(conn);
-        } else {
-            self.notify(format!(
-                "Saved {}. Install WinFsp to show it as a drive.",
-                conn.name
-            ));
         }
     }
 
@@ -426,7 +415,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Its drive is disconnected and its saved sign-in is deleted. Files on the server aren't touched.",
+                    "Disconnect its drive first. Its saved sign-in is deleted only after backend readback confirms removal. Files on the server aren't touched.",
                 )
                 .color(t.muted),
             );
@@ -442,11 +431,20 @@ impl App {
             });
         });
         if yes {
-            self.cloud.svc.remove(&id);
-            self.cloud.conns.retain(|c| c.id != id);
-            self.cloud.seen.remove(&id);
-            self.cloud_save();
-            self.cloud.remove = None;
+            match self.cloud.get(&id).cloned() {
+                Some(connection) => {
+                    match self.cloud_begin_change(
+                        Change::Remove { connection },
+                        BTreeMap::new(),
+                        false,
+                    ) {
+                        Ok(()) => self.cloud.remove = None,
+                        Err(error) => self.notify(error),
+                    }
+                }
+                None => self
+                    .notify("That cloud connection is no longer available; nothing was removed."),
+            }
         } else if no || r.should_close() {
             self.cloud.remove = None;
         }
@@ -464,11 +462,12 @@ impl App {
         }
         let install_error = self.cloud.install_error.clone();
         let taken: Vec<String> = self.cloud.conns.iter().map(|c| c.name.clone()).collect();
+        let busy = self.cloud.configuration_running();
+        let progress = self.cloud.configuration_progress().map(str::to_owned);
         let Some(d) = &mut self.cloud.dialog else {
             return;
         };
-        let busy = d.task.is_some();
-        let (mut save, mut close, mut install) = (false, false, false);
+        let (mut save, mut close, mut install, mut cancel_steps) = (false, false, false, false);
         let r = Modal::new(Id::unique("cloud-dialog")).show(ctx, |ui| {
             ui.set_width(540.0);
             ui.heading(match (&d.edit, d.picking) {
@@ -521,7 +520,7 @@ impl App {
                 });
                 return;
             }
-            let scroll_to_error = d.error.is_some() && d.task.is_none() && !d.error_shown;
+            let scroll_to_error = d.error.is_some() && !busy && !d.error_shown;
             body.show(ui, |ui| {
                 ui.add_enabled_ui(!busy, |ui| form(ui, &t, d));
                 if let Some(e) = &d.error {
@@ -547,11 +546,7 @@ impl App {
             ui.horizontal(|ui| {
                 if busy {
                     ui.add(egui::Spinner::new().size(16.0).color(t.accent));
-                    let msg = d
-                        .task
-                        .as_ref()
-                        .map(|t| t.progress.lock().unwrap().clone())
-                        .unwrap_or_default();
+                    let msg = progress.as_deref().unwrap_or("Preparing cloud configuration...");
                     ui.add(egui::Label::new(RichText::new(msg).color(t.muted)).wrap());
                 } else if d.edit.is_none()
                     && ghost_button(ui, &t, Some(glyph::BACK), "Back", false).clicked()
@@ -561,10 +556,11 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if busy {
-                        if ghost_button(ui, &t, None, "Cancel", false).clicked()
-                            && let Some(task) = &d.task
+                        if ghost_button(ui, &t, None, "Cancel remaining steps", false)
+                            .on_hover_text("Started configuration writes must finish. Cancelling remaining reads does not delete saved configuration.")
+                            .clicked()
                         {
-                            task.cancel.store(true, Ordering::Relaxed);
+                            cancel_steps = true;
                         }
                         return;
                     }
@@ -585,20 +581,27 @@ impl App {
                 });
             });
         });
+        if cancel_steps {
+            self.cloud.cancel_configuration();
+        }
         if install && installing.is_none() {
-            self.cloud.install_error = None;
-            self.cloud.install = Some(self.cloud.svc.install(tools.missing()));
+            if let Err(error) = self.cloud.configuration_admission() {
+                self.cloud.install_error = Some(error);
+            } else {
+                self.cloud.install_error = None;
+                self.cloud.install = Some(self.cloud.svc.install(tools.missing()));
+            }
         }
         let Some(d) = &mut self.cloud.dialog else {
             return;
         };
-        if (close || r.should_close()) && d.task.is_none() {
+        if (close || r.should_close()) && !busy {
             self.cloud.dialog = None;
             return;
         }
         if save
             || (!d.picking
-                && d.task.is_none()
+                && !busy
                 && ctx.input(|i| i.key_pressed(egui::Key::Enter))
                 && !ctx.memory(|m| m.focused().is_some()))
         {
@@ -670,13 +673,53 @@ impl App {
             automount: d.automount,
             read_only: d.read_only,
         };
+        let sign_in = d.sign_in;
         d.error = None;
-        d.task = Some(
-            self.cloud
-                .svc
-                .save(conn.clone(), secrets, !editing, d.sign_in),
-        );
-        d.pending = Some(conn);
+        let previous = self.cloud.get(&conn.id).cloned();
+        if let Err(error) = self.cloud_begin_change(
+            Change::Save {
+                previous,
+                connection: conn,
+            },
+            secrets,
+            sign_in,
+        ) && let Some(dialog) = &mut self.cloud.dialog
+        {
+            dialog.error = Some(error);
+            dialog.error_shown = false;
+        }
+    }
+
+    fn cloud_begin_change(
+        &mut self,
+        change: Change,
+        secrets: BTreeMap<String, String>,
+        sign_in: bool,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.ops.mutation_block_reason() {
+            return Err(reason.into());
+        }
+        if self.ops.busy()
+            || self.props.is_editing()
+            || self.file_diff_saving()
+            || self.storage.changing_storage()
+            || self.network.connections_running()
+            || self.archive.opening()
+            || self.plugins.actions_running()
+        {
+            return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and plugin actions before changing cloud configuration.".into());
+        }
+        if self.components.installing() || self.cloud.install.is_some() {
+            return Err(
+                "Wait for component installation before changing cloud configuration.".into(),
+            );
+        }
+        self.cloud.start_configuration(
+            change,
+            secrets,
+            sign_in,
+            &crate::ui::repaint::wake(&self.ctx),
+        )
     }
 }
 
