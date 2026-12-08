@@ -91,9 +91,6 @@ fn confirmed_replies_survive_distinct_helper_exit_errors_and_wait_for_actual_exi
         if let Some(error) = &completion.exit_error {
             assert!(error.contains("code 7"));
         }
-        let message = completion.into_result().unwrap();
-        assert!(message.starts_with("confirmed"));
-        assert_eq!(message.contains("Warning:"), role == "late-exit");
     }
 }
 

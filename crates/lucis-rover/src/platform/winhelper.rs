@@ -33,20 +33,6 @@ impl<T> Completion<T> {
     }
 }
 
-impl Completion<String> {
-    fn into_result(self) -> Result<String, String> {
-        match (self.result, self.exit_error) {
-            (result, None) => result,
-            (Ok(message), Some(error)) => Ok(format!("{message}\nWarning: {error}")),
-            (Err(message), Some(error)) => Err(format!("{message}\n{error}")),
-        }
-    }
-}
-
-pub fn perform(request: HelperRequest) -> Result<String, String> {
-    perform_detailed(request).into_result()
-}
-
 pub(crate) fn perform_detailed(request: HelperRequest) -> Completion<String> {
     let bytes = match request_frame(&request) {
         Ok(bytes) => bytes,

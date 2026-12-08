@@ -3,13 +3,11 @@
 //! offered; erasing anything needs "ERASE" typed. The work is done by the elevated helper, which
 //! re-checks everything (see `lucis-rover-helper/src/diskadmin.rs`).
 
-use std::thread;
-
 use eframe::egui::{self, RichText};
 use lucis_rover_core::format::format_size;
-use lucis_rover_storage::helper::{FsChoice, HELPER_PROTOCOL_VERSION, HelperRequest};
+use lucis_rover_storage::helper::FsChoice;
 
-use crate::app::{App, Msg};
+use crate::app::App;
 
 use super::state::*;
 pub(crate) use super::state::{
@@ -123,7 +121,8 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let ready = !op.erases() || op.confirm.trim() == CONFIRM_WORD;
+                    let ready = (!op.erases() || op.confirm.trim() == CONFIRM_WORD)
+                        && !self.storage.actions_running();
                     if ui.add_enabled(ready, egui::Button::new(title)).clicked() {
                         go = true;
                     }
@@ -134,20 +133,13 @@ impl App {
             });
         if go {
             match request(op) {
-                Ok(action) => {
-                    let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                    self.notify(format!("{title}…"));
-                    thread::spawn(move || {
-                        let result = crate::winhelper::perform(HelperRequest {
-                            version: HELPER_PROTOCOL_VERSION,
-                            action,
-                        });
-                        if tx.send(Msg::StorageOperation(result)).is_ok() {
-                            ctx.request_repaint();
-                        }
-                    });
-                    return false;
-                }
+                Ok(action) => match self.start_storage_helper(action) {
+                    Ok(()) => {
+                        self.notify(format!("{title}…"));
+                        return false;
+                    }
+                    Err(error) => op.error = Some(error),
+                },
                 Err(e) => op.error = Some(e),
             }
         }

@@ -1859,6 +1859,38 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   mount-state presentation/rechecking and shutdown/persistence guards remain the next item.
   Delayed device identity, other workers and remaining Phase 3-5/final gates are incomplete.
 
+- Accepted storage actions now own one named task and immutable eject/image/helper/Linux
+  intent through actual exit and result application. The Storage window can close without
+  losing work; overlapping storage mutations are rejected explicitly. File operations,
+  metadata edits and comparison saves cannot overlap accepted storage changes. Normal
+  app close/restart blocks new requests and waits; Keep running retains the original work,
+  while domain/helper/late-worker/persistence failure pauses closing.
+  Global storage messages/raw threads and the now-unused helper Result-only facade are gone.
+- Linux mount records distinguish unknown state from last-known read-write flags. Unknown
+  effects survive persistence, including disks without serials; restored records always need
+  explicit verification. Read-only Check mount never attaches, creates directories or writes.
+  A check is a current-facts snapshot, not proof an earlier Linux command stopped.
+  Unresolved partitions protect the whole disk against new Linux mutations; existing Linux
+  records also block disk-management/eject changes until checked/unmounted. These checks use
+  current model identity, not the stronger delayed physical-object guards still tracked in R4.
+  Confirmed outcomes survive helper/task late failures. Save errors remain visible, gate close
+  and retry saving the accepted state without repeating the action. Image success means
+  dispatch only ("Mounting..."), not a claim that the image has finished mounting.
+  Eight new lifecycle/state cases plus two read-only WSL cases and the strengthened inventory
+  case pass; all **96 selected cases**, fmt, strict app all-target Clippy, build and whitespace
+  pass (2763). Earlier test-placement/style failures are development errors, not product red
+  evidence (2758/2761).
+  Native passive Storage replay exits zero with unchanged owned fixture hashes (2764).
+  Its only **225 changed pixels** are live C: free capacity, **198 versus 194 GB** and its
+  progress fill, inclusive bbox `[1094,833,1127,871]`, max RGB delta 133 (2765).
+  Every other pixel matches; no masks, recapture or raw-zero claim.
+  Evidence: `refactor-storage-tasks/action-ownership-verification.json`.
+  No real eject/mount/partition/SMART/UAC/helper/association action was selected. Native
+  startup still requests read-only WSL discovery. Pending-action quit UI and Linux controls
+  are covered by injected lifecycles/state, not privileged native interaction.
+  The health/storage worker family is complete; native diagnostics/device identity, corrupt
+  store recovery, other worker families and remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

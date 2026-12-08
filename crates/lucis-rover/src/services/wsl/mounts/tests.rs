@@ -426,6 +426,7 @@ fn failed_access_verification_after_a_successful_mount_preserves_uncertain_state
         } else {
             steps.extend([devices("ext4", false), absent(), write("mkdir", false)]);
         }
+
         steps.extend([
             write("mount", false),
             Step::Read("OPTIONS", Err(RunError::TimedOut)),
@@ -444,5 +445,49 @@ fn failed_access_verification_after_a_successful_mount_preserves_uncertain_state
                 .unwrap_err()
                 .contains("Earlier Linux changes may have completed")
         );
+    }
+}
+
+#[test]
+fn read_only_checks_settle_present_and_absent_mounts_without_writes_or_attachments() {
+    for mode in 0..3 {
+        let (disk, part) = disk();
+        let inventory = if mode == 2 {
+            read("lsblk", r#"{"blockdevices":[]}"#)
+        } else {
+            devices("ext4", false)
+        };
+        let mut steps = vec![kernel(), inventory];
+        if mode == 0 {
+            steps.extend([read("SOURCE", "/dev/sdc1"), read("OPTIONS", "rw,noatime")]);
+        } else {
+            steps.push(absent());
+        }
+        let mut fake = Fake::new(steps);
+        let outcome = check("Ubuntu", &disk, &part, &mut fake);
+        fake.done();
+        assert_eq!(
+            outcome.result.unwrap(),
+            if mode == 0 { Some(true) } else { None }
+        );
+        assert!(!outcome.uncertain && fake.writes.is_empty());
+    }
+}
+
+#[test]
+fn read_only_checks_never_adopt_foreign_mount_sources_or_empty_success_output() {
+    for attached in [false, true] {
+        for source in ["/dev/foreign", ""] {
+            let (disk, part) = disk();
+            let inventory = if attached {
+                devices("ext4", false)
+            } else {
+                read("lsblk", r#"{"blockdevices":[]}"#)
+            };
+            let mut fake = Fake::new(vec![kernel(), inventory, read("SOURCE", source)]);
+            assert!(check("Ubuntu", &disk, &part, &mut fake).result.is_err());
+            fake.done();
+            assert!(fake.writes.is_empty());
+        }
     }
 }

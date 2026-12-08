@@ -221,6 +221,9 @@ fn current_and_retired_late_failures_cannot_be_hidden_by_returned_snapshots() {
 #[test]
 fn normal_close_and_keep_running_retain_actual_exit_and_cancel_the_original_read() {
     let mut storage = Storage::default();
+    storage.close_inventory();
+    assert!(!storage.changed_inventory());
+    assert!(storage.resume_inventory());
     let (wake, returned, release, worker) = held_wake(false);
     let (started, read) = mpsc::channel();
     assert!(

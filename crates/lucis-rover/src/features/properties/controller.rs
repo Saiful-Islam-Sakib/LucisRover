@@ -13,9 +13,9 @@ impl App {
     pub(super) fn change_properties(&mut self, change: Change) {
         let result = if let Some(reason) = self.ops.mutation_block_reason() {
             Err(reason.into())
-        } else if self.ops.busy() || self.file_diff_saving() {
+        } else if self.ops.busy() || self.file_diff_saving() || self.storage.changing_storage() {
             Err(
-                "Wait for current file operations and saves to finish before changing Properties."
+                "Wait for current file operations, saves and storage changes to finish before changing Properties."
                     .into(),
             )
         } else {

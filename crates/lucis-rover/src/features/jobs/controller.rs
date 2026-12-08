@@ -42,11 +42,20 @@ impl App {
     }
 
     fn can_start_operation(&mut self) -> bool {
-        if let Some(reason) = self.ops.mutation_block_reason().or_else(|| {
-            self.props.is_editing().then_some(
+        if let Some(reason) = self
+            .ops
+            .mutation_block_reason()
+            .or_else(|| {
+                self.props.is_editing().then_some(
                 "Wait for the Properties change to finish before starting another file operation.",
             )
-        }) {
+            })
+            .or_else(|| {
+                self.storage.changing_storage().then_some(
+                    "Wait for the storage change to finish before starting another file operation.",
+                )
+            })
+        {
             self.notify(reason);
             false
         } else {
@@ -55,11 +64,20 @@ impl App {
     }
 
     fn can_start_history(&mut self) -> bool {
-        if let Some(reason) = self.ops.history_block_reason().or_else(|| {
-            self.props
-                .is_editing()
-                .then_some("Wait for the Properties change to finish before Undo or Redo.")
-        }) {
+        if let Some(reason) = self
+            .ops
+            .history_block_reason()
+            .or_else(|| {
+                self.props
+                    .is_editing()
+                    .then_some("Wait for the Properties change to finish before Undo or Redo.")
+            })
+            .or_else(|| {
+                self.storage
+                    .changing_storage()
+                    .then_some("Wait for the storage change to finish before Undo or Redo.")
+            })
+        {
             self.notify(reason);
             false
         } else {
@@ -374,7 +392,11 @@ impl App {
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
-        if self.ops.quitting || self.ops.history_busy() || self.props.is_editing() {
+        if self.ops.quitting
+            || self.ops.history_busy()
+            || self.props.is_editing()
+            || self.storage.changing_storage()
+        {
             return;
         }
         let mut started = false;
@@ -1058,12 +1080,18 @@ impl App {
             self.external_launches.block_new();
             self.shell.block_new();
             self.drive_health.block_new();
+            self.storage.block_actions();
+            if let Err(error) = self.save_linux_mounts() {
+                self.notify(error);
+            }
             let finishing = self.file_diff_saving()
                 || self.archive.opening()
                 || self.props.is_editing()
                 || self.external_launches.is_busy()
                 || self.shell.is_busy()
-                || self.drive_health.administrator_running();
+                || self.drive_health.administrator_running()
+                || self.storage.actions_running()
+                || self.storage.persistence_pending();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1086,6 +1114,14 @@ impl App {
         self.external_launches.block_new();
         self.shell.block_new();
         self.drive_health.block_new();
+        self.storage.block_actions();
+        if let Err(error) = self.save_linux_mounts() {
+            self.ops.confirm_quit = true;
+            self.notify(format!(
+                "Closing paused because Linux mount state couldn't be saved: {error}"
+            ));
+            return;
+        }
         if let Err(error) = self.ops.begin_quit() {
             self.ops.confirm_quit = true;
             self.notify(format!(
@@ -1110,6 +1146,7 @@ impl App {
         self.props.keep_running();
         self.external_launches.keep_running();
         self.shell.keep_running();
+        self.storage.resume_actions();
         if self.storage.resume_inventory() {
             self.load_storage();
         }
@@ -1129,12 +1166,17 @@ impl App {
             || self.props.is_editing()
             || self.external_launches.is_busy()
             || self.shell.is_busy()
-            || self.drive_health.administrator_running();
+            || self.drive_health.administrator_running()
+            || self.storage.actions_running();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;
         }
-        if self.ops.quitting && !self.ops.busy() && !finishing && self.ops.persistence_pending() {
+        if self.ops.quitting
+            && !self.ops.busy()
+            && !finishing
+            && (self.ops.persistence_pending() || self.storage.persistence_pending())
+        {
             self.ops.confirm_quit = true;
             return;
         }

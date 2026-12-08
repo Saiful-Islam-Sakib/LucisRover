@@ -90,6 +90,14 @@ pub fn remount_partition(
     mounts::remount(distro, disk, partition, writable, &mut mounts::Native)
 }
 
+pub fn check_partition(
+    distro: &str,
+    disk: &Disk,
+    partition: &Partition,
+) -> MountOutcome<Option<bool>> {
+    mounts::check(distro, disk, partition, &mut mounts::Native)
+}
+
 fn is_rw_options(options: &str) -> bool {
     options.split(',').next() == Some("rw")
 }

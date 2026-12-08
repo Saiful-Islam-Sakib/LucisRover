@@ -291,14 +291,17 @@ impl App {
         let inventory = self.storage.inventory_running();
         let administrator_health = self.drive_health.administrator_running();
         let health = self.drive_health.native_running();
-        let persistence = self.ops.persistence_pending();
+        let storage = self.storage.actions_running();
+        let storage_persistence = self.storage.persistence_pending();
+        let persistence = self.ops.persistence_pending() || storage_persistence;
         let closing = self.ops.quitting;
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
-            } else if persistence { "Operation data hasn't been saved" }
+            } else if persistence { "Application operation data hasn't been saved" }
+            else if storage { "A storage request is still running" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -346,6 +349,9 @@ impl App {
             if health {
                 ui.label("Closing cancels native drive-health discovery and waits for the executing native query to return.");
             }
+            if storage {
+                ui.label("Accepted eject, disk, image and Linux mount requests must return and save their outcomes before closing. Respond to any administrator prompt. Keep running retains the original request; started storage changes are not forcibly cancelled.");
+            }
             if persistence {
                 ui.label("Closing waits until Undo history and unfinished transfers are saved. Fix the storage problem and retry, or keep the app running.");
                 if let Some(error) = &self.ops.journal_error {
@@ -354,11 +360,17 @@ impl App {
                 if let Some(error) = &self.ops.queue_error {
                     ui.label(format!("Unfinished transfers: {error}"));
                 }
+                if storage_persistence {
+                    ui.label("Linux mount state must also be saved before closing.");
+                    if let Some(error) = self.storage.persistence_error() {
+                        ui.label(error);
+                    }
+                }
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties, Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !self.storage.changing_storage(), Button::new("Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
                     if ui.button("Discard changes and close").clicked() {
@@ -368,6 +380,7 @@ impl App {
                     if closing && !persistence { "Waiting for operations..." }
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
+                    else if storage { "Finish storage request and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

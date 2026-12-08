@@ -122,6 +122,15 @@ impl Storage {
         std::mem::take(&mut self.inventory.refresh_on_resume)
     }
 
+    pub(super) fn changed_inventory(&mut self) -> bool {
+        if self.inventory.closing {
+            self.inventory.refresh_on_resume = true;
+            false
+        } else {
+            true
+        }
+    }
+
     fn inventory_failed(&mut self, error: TaskError) -> String {
         let message = format!(
             "Couldn't load storage inventory: {error}\nAny previous inventory may be out of date. Use Rescan to retry."

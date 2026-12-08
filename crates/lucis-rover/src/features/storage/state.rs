@@ -8,14 +8,14 @@ use std::time::Instant;
 pub(crate) struct Storage {
     pub snap: Option<Snapshot>,
     pub(super) inventory: super::inventory::Inventory,
+    pub(super) actions: super::actions::Actions,
     pub open: bool,
-    /// Drive letters with an eject in progress.
-    pub(super) ejecting: Vec<char>,
     pub(super) wsl_distros: Vec<String>,
     pub(super) wsl_error: Option<String>,
     pub(super) selected_distro: Option<String>,
-    pub(super) linux_busy: Vec<(u32, u32)>,
     pub(super) linux_mounts: Vec<LinuxMount>,
+    pub(super) mounts_dirty: bool,
+    pub(super) mounts_error: Option<String>,
     pub(super) rescan_at: Option<Instant>,
     pub(super) selected: Option<(u32, usize)>,
     pub(super) dialog: Option<StorageDialog>,
@@ -24,7 +24,7 @@ pub(crate) struct Storage {
     pub(super) disk_op: Option<crate::features::disk_management::state::DiskOp>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LinuxMount {
     pub(super) disk_number: u32,
@@ -34,6 +34,8 @@ pub(super) struct LinuxMount {
     pub(super) distro: String,
     #[serde(default)]
     pub(super) writable: bool,
+    #[serde(default)]
+    pub(super) uncertain: bool,
 }
 
 #[derive(Clone)]

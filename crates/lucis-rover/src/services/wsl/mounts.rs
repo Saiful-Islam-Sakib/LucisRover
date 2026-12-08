@@ -209,22 +209,32 @@ impl<B: Bridge> Session<'_, B> {
         Ok((format!("/dev/{}", safe_device_name(&part.name)?), fs))
     }
 
-    fn mounted(&mut self, device: &str, point: &str) -> Result<bool, Problem> {
+    fn source(&mut self, point: &str) -> Result<Option<String>, Problem> {
         let output = self.read(&["findmnt", "-rn", "--mountpoint", point, "-o", "SOURCE"])?;
         if output.status.success() {
             let source = decode_output(&output.stdout).trim().to_owned();
-            if source != device {
-                return Err(format!("The WSL mount path is occupied by {source}, not the selected partition {device}; refusing to replace it.").into());
+            if source.is_empty() {
+                return Err("WSL reported a mount without a verifiable source."
+                    .to_owned()
+                    .into());
             }
-            Ok(true)
+            Ok(Some(source))
         } else if output.status.code() == Some(1) {
-            Ok(false)
+            Ok(None)
         } else {
             Err(format!(
                 "Couldn't inspect the Linux mount point {point}: {}",
                 process_message(&output)
             )
             .into())
+        }
+    }
+
+    fn mounted(&mut self, device: &str, point: &str) -> Result<bool, Problem> {
+        match self.source(point)? {
+            Some(source) if source != device => Err(format!("The WSL mount path is occupied by {source}, not the selected partition {device}; refusing to replace it.").into()),
+            Some(_) => Ok(true),
+            None => Ok(false),
         }
     }
 
@@ -417,6 +427,36 @@ pub(super) fn remount(
             error
         })?;
         Ok((path, actual))
+    })
+}
+
+pub(super) fn check(
+    distro: &str,
+    disk: &Disk,
+    partition: &Partition,
+    bridge: &mut impl Bridge,
+) -> MountOutcome<Option<bool>> {
+    transaction(distro, bridge, |session| {
+        let point = mount_point(disk.number, partition.number);
+        let devices = session.devices()?;
+        let Some(root) = find_disk(&devices, disk.size)? else {
+            return if session.source(&point)?.is_none() {
+                Ok(None)
+            } else {
+                Err(
+                    "The Linux mount path is occupied but its disk identity could not be matched."
+                        .to_owned()
+                        .into(),
+                )
+            };
+        };
+        let part = find_partition(root, partition.number, partition.length)?;
+        let device = format!("/dev/{}", safe_device_name(&part.name)?);
+        if session.mounted(&device, &point)? {
+            Ok(Some(session.writable(&point)?))
+        } else {
+            Ok(None)
+        }
     })
 }
 

@@ -2,8 +2,7 @@
 //! and safe eject.
 
 use std::{
-    path::{Path, PathBuf},
-    thread,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -11,11 +10,10 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Ui, vec2}
 use lucis_rover_core::format::format_size;
 use lucis_rover_storage::{
     BusKind, Disk, DriveType, Health, MappingKind, MediaKind, Partition, PartitionStyle, Segment,
-    Snapshot, Volume,
-    helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
+    Snapshot, Volume, helper::HelperAction,
 };
 
-use crate::app::{App, Msg};
+use crate::app::App;
 
 pub(crate) use super::state::Storage;
 use super::state::*;
@@ -37,6 +35,8 @@ enum Action {
     MountLinux(Disk, Partition, String, bool),
     RemountLinux(Disk, Partition, String, bool),
     UnmountLinux(Disk, Partition, String),
+    CheckLinux(Disk, Partition, String),
+    RetrySave,
     /// Ask before mounting (or switching) read-write; the last field: already mounted.
     ConfirmWritable(Disk, Partition, String, bool),
 }
@@ -86,184 +86,6 @@ fn disk_icon(d: &Disk) -> &'static str {
 }
 
 impl App {
-    pub(crate) fn restore_linux_mounts(&mut self) -> Result<(), String> {
-        let Some(contents) = crate::session::Session::read_config("linux-mounts.json") else {
-            return Ok(());
-        };
-        self.storage.linux_mounts = serde_json::from_str(&contents)
-            .map_err(|error| format!("Couldn't read saved Linux mount state: {error}"))?;
-        Ok(())
-    }
-
-    fn save_linux_mounts(&self) -> Result<(), String> {
-        let saved: Vec<_> = self
-            .storage
-            .linux_mounts
-            .iter()
-            .filter(|mount| !mount.disk_serial.is_empty())
-            .cloned()
-            .collect();
-        let json = serde_json::to_string_pretty(&saved)
-            .map_err(|error| format!("Couldn't serialize Linux mount state: {error}"))?;
-        crate::session::Session::write_config("linux-mounts.json", &json)
-            .map_err(|error| format!("Couldn't save Linux mount state: {error}"))
-    }
-
-    pub(crate) fn load_storage(&mut self) {
-        let notices = self
-            .storage
-            .refresh_inventory(&crate::ui::repaint::wake(&self.ctx));
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
-        }
-    }
-
-    pub(crate) fn linux_mounted(
-        &mut self,
-        disk: Disk,
-        partition: Partition,
-        distro: String,
-        outcome: crate::wsl::MountOutcome<(PathBuf, bool)>,
-    ) {
-        let pair = (disk.number, partition.number);
-        self.storage.linux_busy.retain(|item| *item != pair);
-        let mut notices = outcome.notices;
-        notices.extend(outcome.errors);
-        if outcome.uncertain {
-            notices.push("The previous Linux mount details are last-known, not confirmed; inspect this partition before changing it again.".into());
-        }
-        match outcome.result {
-            Ok((path, writable)) => {
-                let before = self
-                    .storage
-                    .linux_mounts
-                    .iter()
-                    .position(|record| (record.disk_number, record.partition_number) == pair)
-                    .map(|i| self.storage.linux_mounts.remove(i));
-                self.storage.linux_mounts.push(LinuxMount {
-                    disk_number: disk.number,
-                    disk_size: disk.size,
-                    disk_serial: disk.serial,
-                    partition_number: partition.number,
-                    distro,
-                    writable,
-                });
-                if let Err(error) = self.save_linux_mounts() {
-                    notices.push(error);
-                }
-                if before.is_some() {
-                    notices.push(
-                        if writable {
-                            "The Linux partition is now read-write."
-                        } else {
-                            "The Linux partition is now read-only."
-                        }
-                        .into(),
-                    );
-                } else {
-                    self.navigate(self.active, path);
-                }
-            }
-            Err(error) => notices.push(error),
-        }
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
-        }
-    }
-
-    pub(crate) fn linux_unmounted(
-        &mut self,
-        disk: Disk,
-        partition: Partition,
-        distro: String,
-        outcome: crate::wsl::MountOutcome<String>,
-    ) {
-        let pair = (disk.number, partition.number);
-        self.storage.linux_busy.retain(|item| *item != pair);
-        let mut notices = outcome.notices;
-        notices.extend(outcome.errors);
-        if outcome.uncertain {
-            notices.push("The previous Linux mount details are last-known, not confirmed; inspect this partition before changing it again.".into());
-        }
-        match outcome.result {
-            Ok(message) => {
-                self.storage.linux_mounts.retain(|record| {
-                    (
-                        record.disk_number,
-                        record.partition_number,
-                        record.distro.as_str(),
-                    ) != (disk.number, partition.number, distro.as_str())
-                });
-                if let Err(error) = self.save_linux_mounts() {
-                    notices.push(format!("{message} {error}"));
-                } else {
-                    notices.push(message);
-                }
-            }
-            Err(error) => notices.push(error),
-        }
-        if !notices.is_empty() {
-            self.notify(notices.join("\n"));
-        }
-    }
-
-    fn start_linux_mount(
-        &mut self,
-        disk: Disk,
-        partition: Partition,
-        distro: String,
-        writable: bool,
-        remount: bool,
-    ) {
-        if self
-            .storage
-            .linux_busy
-            .contains(&(disk.number, partition.number))
-        {
-            return;
-        }
-        self.storage
-            .linux_busy
-            .push((disk.number, partition.number));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let result = if remount {
-                crate::wsl::remount_partition(&distro, &disk, &partition, writable)
-            } else {
-                crate::wsl::mount_partition(&distro, &disk, &partition, writable)
-            };
-            if tx
-                .send(Msg::LinuxMounted(disk, partition, distro, result))
-                .is_ok()
-            {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    fn start_linux_unmount(&mut self, disk: Disk, partition: Partition, distro: String) {
-        if self
-            .storage
-            .linux_busy
-            .contains(&(disk.number, partition.number))
-        {
-            return;
-        }
-        self.storage
-            .linux_busy
-            .push((disk.number, partition.number));
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let result = crate::wsl::unmount_partition(&distro, &disk, &partition);
-            if tx
-                .send(Msg::LinuxUnmounted(disk, partition, distro, result))
-                .is_ok()
-            {
-                ctx.request_repaint();
-            }
-        });
-    }
-
     pub(crate) fn rescan_devices(&mut self) {
         self.load_places();
         self.load_storage();
@@ -297,7 +119,7 @@ impl App {
             alias_of: None,
             network: None,
             ejectable: matches!(kind, K::Removable | K::Optical),
-            ejecting: self.storage.ejecting.contains(&letter),
+            ejecting: self.storage.ejecting(letter),
             detail: None,
         };
         let Some(snap) = &self.storage.snap else {
@@ -333,64 +155,6 @@ impl App {
         look
     }
 
-    /// Moves tabs off the drive and releases our folder watchers (they hold directory
-    /// handles that would block the eject), then ejects on a worker thread.
-    pub(crate) fn eject_drive(&mut self, letter: char) {
-        if self.storage.ejecting.contains(&letter) {
-            return;
-        }
-        if !self
-            .drive_look(letter, crate::win::DriveKind::Unknown)
-            .ejectable
-        {
-            self.notify(format!("{letter}: is not a removable or ejectable device."));
-            return;
-        }
-        let on_drive = |p: &Path| {
-            p.to_str()
-                .and_then(|s| s.chars().next())
-                .is_some_and(|c| c.eq_ignore_ascii_case(&letter))
-                && p.to_str().is_some_and(|s| s.get(1..2) == Some(":"))
-        };
-        let home = dirs::home_dir()
-            .map(crate::win::long_path)
-            .unwrap_or_else(|| r"C:\".into());
-        let mut moved = 0;
-        for side in &mut self.sides {
-            for tab in side.tabs.iter_mut() {
-                if tab.path().is_some_and(on_drive) {
-                    tab.pane.navigate(home.clone());
-                    tab.watch.release();
-                    moved += 1;
-                }
-            }
-        }
-        if moved > 0 {
-            self.notify(format!(
-                "Moved {moved} tab(s) off {letter}: so it can be ejected."
-            ));
-        }
-        self.storage.ejecting.push(letter);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let r = crate::winstorage::eject(letter);
-            if tx.send(Msg::Ejected(letter, r)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    pub(crate) fn ejected(&mut self, letter: char, result: Result<(), String>) {
-        self.storage.ejecting.retain(|&l| l != letter);
-        match result {
-            Ok(()) => {
-                self.notify(format!("{letter}: can be safely removed."));
-                self.rescan_devices();
-            }
-            Err(e) => self.notify(e),
-        }
-    }
-
     /// Ejects the drive of the active pane's folder (command palette).
     pub(crate) fn eject_current(&mut self) {
         let letter = self
@@ -403,23 +167,6 @@ impl App {
             Some(l) => self.eject_drive(l),
             None => self.notify("This folder isn't on a drive that can be ejected."),
         }
-    }
-
-    pub(crate) fn mount_image(&mut self, path: PathBuf) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let msg = match crate::win::shell_verb(&path, "mount") {
-                Ok(()) => format!("Mounting {name}…"),
-                Err(e) => format!("Couldn't mount {name}: {e}"),
-            };
-            if tx.send(Msg::Notice(msg)).is_ok() {
-                ctx.request_repaint();
-            }
-        });
     }
 
     pub(crate) fn open_storage(&mut self) {
@@ -502,6 +249,15 @@ impl App {
                 if let Some(error) = self.storage.inventory_error() {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                 }
+                if let Some(error) = self.storage.action_error() {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                }
+                if let Some(error) = self.storage.persistence_error() {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                    if ui.button("Retry saving mount state").clicked() {
+                        actions.push(Action::RetrySave);
+                    }
+                }
                 if let Some(error) = &self.storage.wsl_error {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                 } else if !self.storage.distributions_loading() && self.storage.wsl_distros.is_empty() {
@@ -579,6 +335,14 @@ impl App {
                 }
                 Action::UnmountLinux(disk, partition, distro) => {
                     self.start_linux_unmount(disk, partition, distro);
+                }
+                Action::CheckLinux(disk, partition, distro) => {
+                    self.check_linux_mount(disk, partition, distro);
+                }
+                Action::RetrySave => {
+                    if let Err(error) = self.save_linux_mounts() {
+                        self.notify(error);
+                    }
                 }
             }
         }
@@ -718,23 +482,17 @@ impl App {
         if let Some((disk, partition, distro, remount)) = linux_write {
             self.start_linux_mount(*disk, *partition, distro, true, remount);
         }
-        if !open || request.is_some() {
-            self.storage.dialog = None;
-        } else {
-            self.storage.dialog = Some(dialog);
-        }
-        if let Some(action) = request {
-            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-            thread::spawn(move || {
-                let result = crate::winhelper::perform(HelperRequest {
-                    version: HELPER_PROTOCOL_VERSION,
-                    action,
-                });
-                if tx.send(Msg::StorageOperation(result)).is_ok() {
-                    ctx.request_repaint();
+        self.storage.dialog = if let Some(action) = request {
+            match self.start_storage_helper(action) {
+                Ok(()) => None,
+                Err(error) => {
+                    self.notify(error);
+                    Some(dialog)
                 }
-            });
-        }
+            }
+        } else {
+            open.then_some(dialog)
+        };
     }
 }
 
@@ -795,7 +553,7 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                     .find_map(Volume::letter)
             {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let busy = st.ejecting.contains(&l);
+                    let busy = st.ejecting(l);
                     let label = if disk.bus == BusKind::FileBacked {
                         if busy { "Detaching…" } else { "Detach" }
                     } else if busy {
@@ -803,7 +561,10 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                     } else {
                         "⏏ Eject"
                     };
-                    if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                    if ui
+                        .add_enabled(!st.actions_running(), egui::Button::new(label))
+                        .clicked()
+                    {
                         actions.push(Action::Eject(l));
                     }
                 });
@@ -947,8 +708,8 @@ fn partition_row(
         let linux =
             part.ptype.is_linux() || part.probed.as_ref().is_some_and(|fs| fs.kind.is_linux());
         if linux {
-            let pair = (disk.number, part.number);
-            let busy = st.linux_busy.contains(&pair);
+            let busy = st.linux_busy(disk.number, part.number);
+            let available = !st.actions_running();
             let mounted = st.linux_mounts.iter().find(|mount| {
                 mount.disk_number == disk.number
                     && mount.disk_size == disk.size
@@ -957,8 +718,33 @@ fn partition_row(
             });
             if let Some(mount) = mounted {
                 let distro = mount.distro.clone();
+                if ui
+                    .add_enabled(
+                        available,
+                        egui::Button::new(if busy { "Working…" } else { "Check mount" }).small(),
+                    )
+                    .on_hover_text("Read-only check of the current source and access mode. This does not stop or prove the exit of an earlier Linux command.")
+                    .clicked()
+                {
+                    actions.push(Action::CheckLinux(
+                        disk.clone(),
+                        part.clone(),
+                        distro.clone(),
+                    ));
+                }
+                if mount.uncertain {
+                    ui.label(
+                        RichText::new("Mount state unknown")
+                            .small()
+                            .color(ui.visuals().warn_fg_color),
+                    );
+                    return;
+                }
                 let path = crate::wsl::mount_path(&distro, disk.number, part.number);
-                if ui.small_button("Open Linux").clicked() {
+                if ui
+                    .add_enabled(available, egui::Button::new("Open Linux").small())
+                    .clicked()
+                {
                     actions.push(Action::Open(path));
                 }
                 ui.label(
@@ -972,7 +758,7 @@ fn partition_row(
                 );
                 if mount.writable {
                     if ui
-                        .add_enabled(!busy, egui::Button::new("Make read-only"))
+                        .add_enabled(available, egui::Button::new("Make read-only"))
                         .clicked()
                     {
                         actions.push(Action::RemountLinux(
@@ -983,7 +769,7 @@ fn partition_row(
                         ));
                     }
                 } else if ui
-                    .add_enabled(!busy, egui::Button::new("Make writable…"))
+                    .add_enabled(available, egui::Button::new("Make writable…"))
                     .clicked()
                 {
                     actions.push(Action::ConfirmWritable(
@@ -995,7 +781,7 @@ fn partition_row(
                 }
                 if ui
                     .add_enabled(
-                        !busy,
+                        available,
                         egui::Button::new(if busy { "Working…" } else { "Unmount" }),
                     )
                     .clicked()
@@ -1004,7 +790,7 @@ fn partition_row(
                 }
             } else {
                 let blocked = linux_mount_block(snap, disk, part);
-                let enabled = !busy && st.selected_distro.is_some() && blocked.is_none();
+                let enabled = available && st.selected_distro.is_some() && blocked.is_none();
                 let why = blocked.unwrap_or("Select a normal WSL 2 distribution first.");
                 if ui
                     .add_enabled(
@@ -1276,14 +1062,15 @@ fn other_volumes(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<A
                     {
                         actions.push(Action::AddMountPoint(v.path.clone()));
                     }
-                    if let Some(l) = v.letter() {
-                        let busy = st.ejecting.contains(&l);
-                        if ui
-                            .add_enabled(!busy, egui::Button::new("⏏ Eject").small())
+                    if let Some(l) = v.letter()
+                        && ui
+                            .add_enabled(
+                                !st.actions_running(),
+                                egui::Button::new("⏏ Eject").small(),
+                            )
                             .clicked()
-                        {
-                            actions.push(Action::Eject(l));
-                        }
+                    {
+                        actions.push(Action::Eject(l));
                     }
                 });
                 ui.end_row();
