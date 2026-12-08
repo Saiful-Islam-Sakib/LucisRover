@@ -2515,6 +2515,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   task/mount/flush ownership, other-store migration and the remaining Phase 3-5/final gates
   are still unfinished.
 
+- Accepted cloud encryption/create/update/continuation commands now use contained mutation
+  capture rather than destructive read-only time/output limits. Retained output is bounded
+  while excess is drained through actual contained Windows-process exit; truncation, nonzero
+  partial effects and missing acknowledgment fail explicitly without promising an unchanged
+  configuration. A start failure describes only that command, not prior configuration steps.
+  Existing read-only deadline/cancellation/output behavior is extracted unchanged.
+  Three added behavior cases plus their owned-child entrypoint/all **34 selected cloud cases**
+  pass, with fmt, strict app all-target Clippy/build/whitespace (`cloud-config-mutation-gate`).
+  Owned child completion bytes prove excess output does not kill accepted work; exit seven,
+  retained diagnostics and successful exit are checked. No actual rclone/credential/account/
+  installer/mount/WSL/native app window was used. Evidence:
+  `refactor-cloud-tasks/config-mutation-verification.json`.
+  This is the encryption/create/update slice of mutation adoption. Legacy explicit/rollback
+  deletion, task/close ownership and durable preflight/readback/receipts are still unfinished;
+  deletion must not be changed into another discarded mutating result. No protocol/native-exit
+  result alone is claimed to prove durable configuration. Other Phase 3-5/final gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

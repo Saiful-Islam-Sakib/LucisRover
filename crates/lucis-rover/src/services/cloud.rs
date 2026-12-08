@@ -23,10 +23,12 @@ use serde::{Deserialize, Serialize};
 use crate::platform::dirs::AppDirs;
 use crate::platform::process::CREATE_NO_WINDOW;
 
+mod command;
 mod config;
 mod metadata;
 mod protocol;
 
+use command::{mutate as run_mutation, read as run};
 pub use metadata::{Metadata, load};
 
 pub const FILE: &str = "cloud.json";
@@ -643,7 +645,7 @@ impl Rc {
             .args(["--password-command", "cmd /d /c echo %MP_NEWKEY%"])
             .env("MP_NEWKEY", &self.key)
             .env_remove("RCLONE_CONFIG_PASS");
-        run(cmd, Duration::from_secs(30), None).map(|_| ())
+        run_mutation(cmd).map(|_| ())
     }
 
     fn cmd(&self) -> Command {
@@ -661,10 +663,16 @@ impl Rc {
         run(c, Duration::from_secs(secs), cancel)
     }
 
+    fn mutate(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = self.cmd();
+        command.args(args);
+        run_mutation(command)
+    }
+
     /// Runs `config create/update … --non-interactive` and answers any follow-up questions
     /// with their defaults (e.g. OneDrive's drive choice).
     fn configure(&self, args: Vec<String>, id: &str) -> Result<(), String> {
-        protocol::configure(args, id, |args| self.run(args, 120, None))
+        protocol::configure(args, id, |args| self.mutate(args))
     }
 }
 
@@ -678,25 +686,6 @@ fn parse_token(out: &str) -> Option<String> {
         .map(str::trim)
         .find(|l| l.starts_with('{') && l.contains("access_token"))
         .map(str::to_owned)
-}
-
-/// Runs a command without a console window, with a timeout and an optional cancel flag.
-fn run(mut cmd: Command, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<String, String> {
-    use crate::platform::process::{MAX_OUTPUT, RunError, capture};
-    let out = capture(&mut cmd, timeout, cancel, MAX_OUTPUT).map_err(|error| match error {
-        RunError::Start { source, .. } => format!("Couldn't start rclone: {source}"),
-        RunError::TimedOut => "The server didn't answer in time.".into(),
-        other => other.to_string(),
-    })?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(clean_error(if out.stderr.trim().is_empty() {
-            &out.stdout
-        } else {
-            &out.stderr
-        }))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
