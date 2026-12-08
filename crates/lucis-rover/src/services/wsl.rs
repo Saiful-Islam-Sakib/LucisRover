@@ -1,7 +1,6 @@
 //! Linux partition access through WSL 2: read-only by default, read-write when asked.
 
 use std::{
-    os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Output},
     sync::atomic::AtomicBool,
@@ -11,7 +10,10 @@ use std::{
 use lucis_rover_storage::{Disk, Partition};
 use serde::Deserialize;
 
-use crate::platform::process::{CREATE_NO_WINDOW, MAX_OUTPUT, RunError, capture_bytes};
+use crate::platform::process::{MAX_OUTPUT, RunError, capture_bytes};
+
+mod mounts;
+pub(crate) use mounts::MountOutcome;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const EDIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -69,229 +71,32 @@ pub fn mount_partition(
     disk: &Disk,
     partition: &Partition,
     writable: bool,
-) -> Result<(PathBuf, bool), String> {
-    validate_distro(distro)?;
-    verify_wsl2(distro)?;
-    let mount_point = mount_point(disk.number, partition.number);
-    let already_attached = linux_disk(distro, disk.size)?.is_some();
-    let mut attached_by_us = false;
-    if !already_attached {
-        let attach = crate::winhelper::perform(lucis_rover_storage::helper::HelperRequest {
-            version: lucis_rover_storage::helper::HELPER_PROTOCOL_VERSION,
-            action: lucis_rover_storage::helper::HelperAction::AttachLinuxDisk {
-                disk_number: disk.number,
-            },
-        });
-        match attach {
-            Ok(_) => attached_by_us = true,
-            Err(error) => {
-                if linux_disk(distro, disk.size)?.is_none() {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    let result = (|| {
-        let (device, fs) = linux_partition(distro, disk, partition)?;
-        if !ensure_mountpoint_available(distro, &device, &mount_point)? {
-            let options = mount_options(&fs, writable)?;
-            run_linux(
-                distro,
-                &["mount", "-t", &fs, "-o", options, &device, &mount_point],
-            )?;
-        }
-        Ok((
-            mount_path(distro, disk.number, partition.number),
-            is_writable(distro, &mount_point)?,
-        ))
-    })();
-    let error = match result {
-        Ok(path) => return Ok(path),
-        Err(error) => error,
-    };
-    if !attached_by_us {
-        return Err(error);
-    }
-    let can_detach = lsblk(distro)
-        .ok()
-        .and_then(|devices| {
-            find_disk(&devices, disk.size)
-                .ok()
-                .flatten()
-                .map(|node| !has_mounts(node))
-        })
-        .unwrap_or(false);
-    if !can_detach {
-        return Err(format!(
-            "{error} The disk may remain attached to WSL; it was not detached because its state could not be verified or another partition is mounted."
-        ));
-    }
-    if let Err(cleanup_error) =
-        crate::winhelper::perform(lucis_rover_storage::helper::HelperRequest {
-            version: lucis_rover_storage::helper::HELPER_PROTOCOL_VERSION,
-            action: lucis_rover_storage::helper::HelperAction::DetachLinuxDisk {
-                disk_number: disk.number,
-            },
-        })
-    {
-        return Err(format!(
-            "{error} The disk remains attached to WSL because cleanup failed: {cleanup_error}"
-        ));
-    }
-    Err(error)
+) -> MountOutcome<(PathBuf, bool)> {
+    mounts::mount(distro, disk, partition, writable, &mut mounts::Native)
 }
 
-pub fn unmount_partition(
-    distro: &str,
-    disk: &Disk,
-    partition: &Partition,
-) -> Result<String, String> {
-    validate_distro(distro)?;
-    verify_wsl2(distro)?;
-    let (device, _) = linux_partition(distro, disk, partition)?;
-    let mount_point = mount_point(disk.number, partition.number);
-    let mounted = run_linux_optional(
-        distro,
-        &[
-            "findmnt",
-            "-rn",
-            "--mountpoint",
-            &mount_point,
-            "-o",
-            "SOURCE",
-        ],
-    )?;
-    if mounted.status.success() {
-        let source = decode_output(&mounted.stdout).trim().to_owned();
-        if source != device {
-            return Err(format!(
-                "The WSL mount path is occupied by {source}, not the selected partition {device}."
-            ));
-        }
-        run_linux(distro, &["umount", &mount_point])?;
-    } else if mounted.status.code() != Some(1) {
-        return Err(format!(
-            "Couldn't inspect the Linux mount point {mount_point}: {}",
-            process_message(&mounted)
-        ));
-    }
-
-    let nodes = lsblk(distro)?;
-    let root = find_disk(&nodes, disk.size)?
-        .ok_or_else(|| "The disk disappeared from WSL after unmounting.".to_owned())?;
-    if has_mounts(root) {
-        return Ok("Partition unmounted; the disk remains attached because another partition is mounted in WSL.".into());
-    }
-    crate::winhelper::perform(lucis_rover_storage::helper::HelperRequest {
-        version: lucis_rover_storage::helper::HELPER_PROTOCOL_VERSION,
-        action: lucis_rover_storage::helper::HelperAction::DetachLinuxDisk {
-            disk_number: disk.number,
-        },
-    })?;
-    Ok("Linux partition unmounted and disk detached from WSL.".into())
+pub fn unmount_partition(distro: &str, disk: &Disk, partition: &Partition) -> MountOutcome<String> {
+    mounts::unmount(distro, disk, partition, &mut mounts::Native)
 }
 
 /// Switches a mounted partition between read-only and read-write (unmount, then mount again
-/// with the other options; on failure the old mode is restored). Returns the new mode.
+/// with the other options). Uncertain execution is never automatically rolled back.
 pub fn remount_partition(
     distro: &str,
     disk: &Disk,
     partition: &Partition,
     writable: bool,
-) -> Result<(PathBuf, bool), String> {
-    validate_distro(distro)?;
-    verify_wsl2(distro)?;
-    let (device, fs) = linux_partition(distro, disk, partition)?;
-    let mount_point = mount_point(disk.number, partition.number);
-    if !ensure_mountpoint_available(distro, &device, &mount_point)? {
-        return Err("The partition isn't mounted any more; mount it again.".to_owned());
-    }
-    let was = is_writable(distro, &mount_point)?;
-    let path = mount_path(distro, disk.number, partition.number);
-    if was == writable {
-        return Ok((path, was));
-    }
-    run_linux(distro, &["umount", &mount_point])?;
-    let mount = |w: bool| {
-        run_linux(
-            distro,
-            &[
-                "mount",
-                "-t",
-                &fs,
-                "-o",
-                mount_options(&fs, w)?,
-                &device,
-                &mount_point,
-            ],
-        )
-    };
-    if let Err(error) = mount(writable) {
-        return match mount(was) {
-            Ok(_) => Err(error),
-            Err(again) => Err(format!(
-                "{error} Mounting it again as before also failed ({again}); mount it from Storage."
-            )),
-        };
-    }
-    Ok((path, is_writable(distro, &mount_point)?))
-}
-
-/// Whether the mount at `mount_point` accepts writes.
-fn is_writable(distro: &str, mount_point: &str) -> Result<bool, String> {
-    let options = run_linux(
-        distro,
-        &[
-            "findmnt",
-            "-rn",
-            "--mountpoint",
-            mount_point,
-            "-o",
-            "OPTIONS",
-        ],
-    )?;
-    Ok(is_rw_options(options.trim()))
+) -> MountOutcome<(PathBuf, bool)> {
+    mounts::remount(distro, disk, partition, writable, &mut mounts::Native)
 }
 
 fn is_rw_options(options: &str) -> bool {
     options.split(',').next() == Some("rw")
 }
 
-fn verify_wsl2(distro: &str) -> Result<(), String> {
-    let release = run_linux(distro, &["uname", "-r"])?;
-    if is_wsl2_kernel(&release) {
-        Ok(())
-    } else {
-        Err(format!(
-            "The selected distribution is not running a verifiable WSL 2 kernel ({}).",
-            release.trim()
-        ))
-    }
-}
-
 fn is_wsl2_kernel(release: &str) -> bool {
     let release = release.trim().to_ascii_lowercase();
     release.contains("microsoft-standard") || release.contains("wsl2")
-}
-
-fn linux_partition(
-    distro: &str,
-    disk: &Disk,
-    partition: &Partition,
-) -> Result<(String, String), String> {
-    let devices = lsblk(distro)?;
-    let root = find_disk(&devices, disk.size)?.ok_or_else(|| {
-        "The selected physical disk isn't attached to this WSL distribution.".to_owned()
-    })?;
-    let part = find_partition(root, partition.number, partition.length)?;
-    let fs = part
-        .fstype
-        .as_deref()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    mount_options(&fs, false)?;
-    let device = format!("/dev/{}", safe_device_name(&part.name)?);
-    Ok((device, fs))
 }
 
 fn find_partition(disk: &BlockDevice, number: u32, size: u64) -> Result<&BlockDevice, String> {
@@ -314,13 +119,6 @@ fn find_partition(disk: &BlockDevice, number: u32, size: u64) -> Result<&BlockDe
         ));
     }
     Ok(partition)
-}
-
-fn linux_disk(distro: &str, disk_size: u64) -> Result<Option<String>, String> {
-    let devices = lsblk(distro)?;
-    find_disk(&devices, disk_size)?
-        .map(|device| safe_device_name(&device.name).map(|name| format!("/dev/{name}")))
-        .transpose()
 }
 
 fn find_disk(devices: &[BlockDevice], disk_size: u64) -> Result<Option<&BlockDevice>, String> {
@@ -347,72 +145,6 @@ fn has_mounts(device: &BlockDevice) -> bool {
         .children
         .as_ref()
         .is_some_and(|children| children.iter().any(has_mounts))
-}
-
-fn lsblk(distro: &str) -> Result<Vec<BlockDevice>, String> {
-    let output = run_linux(
-        distro,
-        &[
-            "lsblk",
-            "--json",
-            "--bytes",
-            "--output",
-            "NAME,TYPE,SIZE,PARTN,FSTYPE,MOUNTPOINTS",
-        ],
-    )?;
-    #[derive(Deserialize)]
-    struct Output {
-        blockdevices: Vec<BlockDevice>,
-    }
-    serde_json::from_str::<Output>(&output)
-        .map(|result| result.blockdevices)
-        .map_err(|e| format!("WSL returned invalid block-device data: {e}"))
-}
-
-fn ensure_mountpoint_available(distro: &str, device: &str, path: &str) -> Result<bool, String> {
-    let output = run_linux_optional(
-        distro,
-        &["findmnt", "-rn", "--mountpoint", path, "-o", "SOURCE"],
-    )?;
-    if output.status.success() {
-        let source = decode_output(&output.stdout).trim().to_owned();
-        if source == device {
-            return Ok(true);
-        }
-        return Err(format!(
-            "The WSL mount path is already used by {source}; refusing to replace it."
-        ));
-    } else if output.status.code() != Some(1) {
-        return Err(format!(
-            "Couldn't inspect the WSL mount path {path}: {}",
-            process_message(&output)
-        ));
-    }
-    run_linux(distro, &["mkdir", "-p", path])?;
-    Ok(false)
-}
-
-fn run_linux(distro: &str, args: &[&str]) -> Result<String, String> {
-    let output = run_linux_optional(distro, args)?;
-    if output.status.success() {
-        Ok(decode_output(&output.stdout))
-    } else {
-        Err(format!(
-            "WSL command '{}' failed: {}",
-            args.first().copied().unwrap_or(""),
-            process_message(&output)
-        ))
-    }
-}
-
-fn run_linux_optional(distro: &str, args: &[&str]) -> Result<Output, String> {
-    let output = Command::new("wsl.exe")
-        .args(["--distribution", distro, "--user", "root", "--exec"])
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("Couldn't start WSL command: {e}"))?;
-    Ok(output)
 }
 
 fn process_message(output: &Output) -> String {

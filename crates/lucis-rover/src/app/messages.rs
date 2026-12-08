@@ -11,13 +11,13 @@ pub(crate) enum Msg {
         lucis_rover_storage::Disk,
         lucis_rover_storage::Partition,
         String,
-        Result<(PathBuf, bool), String>,
+        crate::wsl::MountOutcome<(PathBuf, bool)>,
     ),
     LinuxUnmounted(
         lucis_rover_storage::Disk,
         lucis_rover_storage::Partition,
         String,
-        Result<String, String>,
+        crate::wsl::MountOutcome<String>,
     ),
     Network(crate::network_ui::NetMsg),
     /// A plugin action finished.

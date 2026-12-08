@@ -123,11 +123,16 @@ impl App {
         disk: Disk,
         partition: Partition,
         distro: String,
-        result: Result<(PathBuf, bool), String>,
+        outcome: crate::wsl::MountOutcome<(PathBuf, bool)>,
     ) {
         let pair = (disk.number, partition.number);
         self.storage.linux_busy.retain(|item| *item != pair);
-        match result {
+        let mut notices = outcome.notices;
+        notices.extend(outcome.errors);
+        if outcome.uncertain {
+            notices.push("The previous Linux mount details are last-known, not confirmed; inspect this partition before changing it again.".into());
+        }
+        match outcome.result {
             Ok((path, writable)) => {
                 let before = self
                     .storage
@@ -144,19 +149,25 @@ impl App {
                     writable,
                 });
                 if let Err(error) = self.save_linux_mounts() {
-                    self.notify(error);
+                    notices.push(error);
                 }
                 if before.is_some() {
-                    self.notify(if writable {
-                        "The Linux partition is now read-write."
-                    } else {
-                        "The Linux partition is now read-only."
-                    });
+                    notices.push(
+                        if writable {
+                            "The Linux partition is now read-write."
+                        } else {
+                            "The Linux partition is now read-only."
+                        }
+                        .into(),
+                    );
                 } else {
                     self.navigate(self.active, path);
                 }
             }
-            Err(error) => self.notify(error),
+            Err(error) => notices.push(error),
+        }
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 
@@ -165,11 +176,16 @@ impl App {
         disk: Disk,
         partition: Partition,
         distro: String,
-        result: Result<String, String>,
+        outcome: crate::wsl::MountOutcome<String>,
     ) {
         let pair = (disk.number, partition.number);
         self.storage.linux_busy.retain(|item| *item != pair);
-        match result {
+        let mut notices = outcome.notices;
+        notices.extend(outcome.errors);
+        if outcome.uncertain {
+            notices.push("The previous Linux mount details are last-known, not confirmed; inspect this partition before changing it again.".into());
+        }
+        match outcome.result {
             Ok(message) => {
                 self.storage.linux_mounts.retain(|record| {
                     (
@@ -179,12 +195,15 @@ impl App {
                     ) != (disk.number, partition.number, distro.as_str())
                 });
                 if let Err(error) = self.save_linux_mounts() {
-                    self.notify(format!("{message} {error}"));
+                    notices.push(format!("{message} {error}"));
                 } else {
-                    self.notify(message);
+                    notices.push(message);
                 }
             }
-            Err(error) => self.notify(error),
+            Err(error) => notices.push(error),
+        }
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 

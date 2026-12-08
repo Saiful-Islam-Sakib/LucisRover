@@ -1,0 +1,448 @@
+use super::*;
+use std::{collections::VecDeque, os::windows::process::ExitStatusExt};
+
+enum Step {
+    Read(&'static str, Result<Output, RunError>),
+    Write(&'static str, Result<MutationOutput, RunError>),
+    Helper(bool, crate::winhelper::Completion<String>),
+}
+
+struct Fake {
+    steps: VecDeque<Step>,
+    writes: Vec<Vec<String>>,
+}
+
+impl Fake {
+    fn new(steps: Vec<Step>) -> Self {
+        Self {
+            steps: steps.into(),
+            writes: vec![],
+        }
+    }
+
+    fn done(&self) {
+        assert!(
+            self.steps.is_empty(),
+            "{} expected calls were not made",
+            self.steps.len()
+        );
+    }
+}
+
+fn key<'a>(args: &'a [&str]) -> &'a str {
+    if args[0] == "findmnt" {
+        args[args.len() - 1]
+    } else {
+        args[0]
+    }
+}
+
+impl Bridge for Fake {
+    fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
+        assert_eq!(distro, "Ubuntu");
+        let Some(Step::Read(expected, result)) = self.steps.pop_front() else {
+            panic!("Unexpected read: {args:?}")
+        };
+        assert_eq!(key(args), expected);
+        result
+    }
+
+    fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError> {
+        assert_eq!(distro, "Ubuntu");
+        self.writes
+            .push(args.iter().map(|arg| (*arg).to_owned()).collect());
+        let Some(Step::Write(expected, result)) = self.steps.pop_front() else {
+            panic!("Unexpected Linux mutation: {args:?}")
+        };
+        assert_eq!(key(args), expected);
+        result
+    }
+
+    fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String> {
+        let attach = match action {
+            HelperAction::AttachLinuxDisk { disk_number: 3 } => true,
+            HelperAction::DetachLinuxDisk { disk_number: 3 } => false,
+            action => panic!("Unexpected helper action: {action:?}"),
+        };
+        let Some(Step::Helper(expected, completion)) = self.steps.pop_front() else {
+            panic!("Unexpected helper mutation: {action:?}")
+        };
+        assert_eq!(attach, expected);
+        completion
+    }
+}
+
+fn output(code: u32, text: &str) -> Output {
+    Output {
+        status: std::process::ExitStatus::from_raw(code),
+        stdout: text.as_bytes().to_vec(),
+        stderr: vec![],
+    }
+}
+
+fn read(name: &'static str, text: &str) -> Step {
+    Step::Read(name, Ok(output(0, text)))
+}
+
+fn kernel() -> Step {
+    read("uname", "5.15.167.4-microsoft-standard-WSL2")
+}
+
+fn absent() -> Step {
+    Step::Read("SOURCE", Ok(output(1, "")))
+}
+
+fn write(name: &'static str, truncated: bool) -> Step {
+    Step::Write(
+        name,
+        Ok(MutationOutput {
+            output: output(0, ""),
+            truncated,
+        }),
+    )
+}
+
+fn not_started(name: &'static str) -> Step {
+    Step::Write(
+        name,
+        Err(RunError::Start {
+            program: "owned fake wsl.exe".into(),
+            source: std::io::ErrorKind::NotFound.into(),
+        }),
+    )
+}
+
+fn helper(attach: bool, late_error: bool) -> Step {
+    Step::Helper(
+        attach,
+        crate::winhelper::Completion {
+            result: Ok(if attach {
+                "confirmed attach"
+            } else {
+                "confirmed detach"
+            }
+            .into()),
+            exit_error: late_error.then(|| "helper exited with code 7".into()),
+        },
+    )
+}
+
+fn devices(fs: &str, other_mounted: bool) -> Step {
+    read("lsblk", &serde_json::json!({
+        "blockdevices": [{
+            "name": "sdc", "type": "disk", "size": 1000,
+            "children": [
+                {"name": "sdc1", "type": "part", "partn": 1, "size": 900, "fstype": fs, "mountpoints": [null]},
+                {"name": "sdc2", "type": "part", "partn": 2, "size": 100, "fstype": "ext4",
+                    "mountpoints": if other_mounted { vec![Some("/other")] } else { vec![None] }}
+            ]
+        }]
+    }).to_string())
+}
+
+fn disk() -> (Disk, Partition) {
+    use lucis_rover_storage::{BusKind, Health, MediaKind, PartitionStyle, parttype::PartType};
+    let partition = Partition {
+        number: 1,
+        offset: 0,
+        length: 900,
+        ptype: PartType::Mbr(0x83),
+        name: "owned fake".into(),
+        probed: None,
+    };
+    (
+        Disk {
+            number: 3,
+            model: "owned fake".into(),
+            serial: "fake-serial".into(),
+            bus: BusKind::Usb,
+            media: MediaKind::Unknown,
+            removable: true,
+            size: 1000,
+            sector_size: 512,
+            style: PartitionStyle::Mbr,
+            usable: (0, 1000),
+            partitions: vec![partition.clone()],
+            health: Health::Unknown,
+            image: None,
+        },
+        partition,
+    )
+}
+
+#[test]
+fn successful_mount_retains_helper_and_output_warnings_and_uses_actual_access_mode() {
+    let (disk, part) = disk();
+    let mut fake = Fake::new(vec![
+        kernel(),
+        read("lsblk", r#"{"blockdevices":[]}"#),
+        helper(true, true),
+        devices("ext4", false),
+        absent(),
+        write("mkdir", false),
+        write("mount", true),
+        read("OPTIONS", "ro,noload"),
+    ]);
+    let outcome = mount("Ubuntu", &disk, &part, true, &mut fake);
+    fake.done();
+    assert_eq!(outcome.result.unwrap(), (mount_path("Ubuntu", 3, 1), false));
+    assert!(!outcome.uncertain);
+    assert!(
+        outcome
+            .notices
+            .iter()
+            .any(|message| message.contains("allowed to finish"))
+    );
+    assert!(
+        outcome
+            .notices
+            .iter()
+            .any(|message| message.contains("confirmed attach"))
+    );
+    assert_eq!(outcome.errors, ["helper exited with code 7"]);
+    assert!(fake.writes[1].iter().any(|arg| arg == "rw,noatime"));
+}
+
+#[test]
+fn uncertain_mount_execution_cannot_trigger_detachment_or_automatic_replay() {
+    for result in [
+        Err(RunError::Io {
+            operation: "read fake output",
+            source: std::io::Error::other("lost command channel"),
+        }),
+        Ok(MutationOutput {
+            output: output(1, "partially completed"),
+            truncated: false,
+        }),
+    ] {
+        let (disk, part) = disk();
+        let mut fake = Fake::new(vec![
+            kernel(),
+            read("lsblk", r#"{"blockdevices":[]}"#),
+            helper(true, false),
+            devices("ext4", false),
+            absent(),
+            write("mkdir", false),
+            Step::Write("mount", result),
+        ]);
+        let outcome = mount("Ubuntu", &disk, &part, false, &mut fake);
+        fake.done();
+        assert!(outcome.uncertain);
+        let error = outcome.result.unwrap_err();
+        assert!(error.contains("left attached"));
+        assert!(error.contains("No automatic replay"));
+        assert_eq!(fake.writes.len(), 2);
+    }
+}
+
+#[test]
+fn uncertain_remount_does_not_issue_a_second_mount_to_restore_the_old_mode() {
+    let (disk, part) = disk();
+    let mut fake = Fake::new(vec![
+        kernel(),
+        devices("ext4", false),
+        read("SOURCE", "/dev/sdc1"),
+        read("OPTIONS", "ro,noload"),
+        write("umount", false),
+        Step::Write(
+            "mount",
+            Err(RunError::Io {
+                operation: "read fake output",
+                source: std::io::Error::other("unconfirmed"),
+            }),
+        ),
+    ]);
+    let outcome = remount("Ubuntu", &disk, &part, true, &mut fake);
+    fake.done();
+    assert!(outcome.uncertain);
+    assert!(
+        outcome
+            .result
+            .unwrap_err()
+            .contains("not automatically remounted")
+    );
+    assert_eq!(fake.writes.len(), 2);
+}
+
+#[test]
+fn missing_or_foreign_remount_targets_never_create_directories_or_mutate_mounts() {
+    for source in [absent(), read("SOURCE", "/dev/foreign")] {
+        let (disk, part) = disk();
+        let mut fake = Fake::new(vec![kernel(), devices("ext4", false), source]);
+        let outcome = remount("Ubuntu", &disk, &part, true, &mut fake);
+        fake.done();
+        assert!(outcome.result.is_err() && !outcome.uncertain);
+        assert!(fake.writes.is_empty());
+    }
+}
+
+#[test]
+fn unmount_preserves_other_mounts_and_retains_late_confirmed_detachment_errors() {
+    for other in [false, true] {
+        let (disk, part) = disk();
+        let mut steps = vec![
+            kernel(),
+            devices("ext4", false),
+            read("SOURCE", "/dev/sdc1"),
+            write("umount", false),
+            devices("ext4", other),
+        ];
+        if !other {
+            steps.push(helper(false, true));
+        }
+        let mut fake = Fake::new(steps);
+        let outcome = unmount("Ubuntu", &disk, &part, &mut fake);
+        fake.done();
+        let message = outcome.result.unwrap();
+        assert_eq!(message.contains("remains attached"), other);
+        assert_eq!(outcome.errors.is_empty(), other);
+        assert!(!outcome.uncertain);
+    }
+}
+
+#[test]
+fn pre_mutation_cleanup_requires_verified_unused_owned_attachment_and_retains_failures() {
+    for failed_probe in [false, true] {
+        let (disk, part) = disk();
+        let mut steps = vec![
+            kernel(),
+            read("lsblk", r#"{"blockdevices":[]}"#),
+            helper(true, false),
+            devices("crypto_LUKS", false),
+        ];
+        if failed_probe {
+            steps.push(Step::Read("lsblk", Err(RunError::TimedOut)));
+        } else {
+            steps.extend([devices("crypto_LUKS", false), helper(false, false)]);
+        }
+        let mut fake = Fake::new(steps);
+        let outcome = mount("Ubuntu", &disk, &part, false, &mut fake);
+        fake.done();
+        let error = outcome.result.unwrap_err();
+        assert!(error.contains("unsupported"));
+        assert_eq!(
+            error.contains("cleanup couldn't be confirmed"),
+            failed_probe
+        );
+        assert_eq!(outcome.uncertain, failed_probe);
+        assert!(fake.writes.is_empty());
+    }
+}
+
+#[test]
+fn failed_attachment_and_invalid_distro_cannot_continue_to_linux_mutations() {
+    let (disk, part) = disk();
+    let mut fake = Fake::new(vec![
+        kernel(),
+        read("lsblk", r#"{"blockdevices":[]}"#),
+        Step::Helper(
+            true,
+            crate::winhelper::Completion::new(Err("attachment unconfirmed".into())),
+        ),
+    ]);
+    let outcome = mount("Ubuntu", &disk, &part, false, &mut fake);
+    fake.done();
+    assert!(
+        outcome.uncertain
+            && outcome
+                .result
+                .unwrap_err()
+                .contains("attachment unconfirmed")
+    );
+    let mut empty = Fake::new(vec![]);
+    let outcome = mount("../Ubuntu", &disk, &part, false, &mut empty);
+    assert!(outcome.result.unwrap_err().contains("invalid"));
+    empty.done();
+}
+
+#[test]
+fn known_not_started_first_mutation_can_release_only_our_verified_unused_attachment() {
+    let (disk, part) = disk();
+    let mut fake = Fake::new(vec![
+        kernel(),
+        read("lsblk", r#"{"blockdevices":[]}"#),
+        helper(true, false),
+        devices("ext4", false),
+        absent(),
+        not_started("mkdir"),
+        devices("ext4", false),
+        helper(false, false),
+    ]);
+    let outcome = mount("Ubuntu", &disk, &part, false, &mut fake);
+    fake.done();
+    assert!(outcome.result.is_err() && !outcome.uncertain);
+    assert!(
+        outcome
+            .notices
+            .iter()
+            .any(|message| message == "confirmed detach")
+    );
+}
+
+#[test]
+fn known_not_started_remount_recovers_only_an_unoccupied_target_and_verifies_the_old_mode() {
+    for occupied in [false, true] {
+        let (disk, part) = disk();
+        let mut steps = vec![
+            kernel(),
+            devices("ext4", false),
+            read("SOURCE", "/dev/sdc1"),
+            read("OPTIONS", "ro,noload"),
+            write("umount", false),
+            not_started("mount"),
+        ];
+        if occupied {
+            steps.push(read("SOURCE", "/dev/sdc1"));
+        } else {
+            steps.extend([
+                absent(),
+                write("mount", false),
+                read("OPTIONS", "ro,noload"),
+            ]);
+        }
+        let mut fake = Fake::new(steps);
+        let outcome = remount("Ubuntu", &disk, &part, true, &mut fake);
+        fake.done();
+        let error = outcome.result.unwrap_err();
+        assert_eq!(error.contains("original mode was restored"), !occupied);
+        assert_eq!(outcome.uncertain, occupied);
+        if !occupied {
+            assert!(fake.writes[2].iter().any(|arg| arg == "ro,noload"));
+        }
+    }
+}
+
+#[test]
+fn failed_access_verification_after_a_successful_mount_preserves_uncertain_state() {
+    for changing_mode in [false, true] {
+        let (disk, part) = disk();
+        let mut steps = vec![kernel(), devices("ext4", false)];
+        if changing_mode {
+            steps.extend([
+                read("SOURCE", "/dev/sdc1"),
+                read("OPTIONS", "ro,noload"),
+                write("umount", false),
+            ]);
+        } else {
+            steps.extend([devices("ext4", false), absent(), write("mkdir", false)]);
+        }
+        steps.extend([
+            write("mount", false),
+            Step::Read("OPTIONS", Err(RunError::TimedOut)),
+        ]);
+        let mut fake = Fake::new(steps);
+        let outcome = if changing_mode {
+            remount("Ubuntu", &disk, &part, true, &mut fake)
+        } else {
+            mount("Ubuntu", &disk, &part, true, &mut fake)
+        };
+        fake.done();
+        assert!(outcome.uncertain);
+        assert!(
+            outcome
+                .result
+                .unwrap_err()
+                .contains("Earlier Linux changes may have completed")
+        );
+    }
+}

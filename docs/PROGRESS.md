@@ -1839,6 +1839,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   remain next; primary Windows exit is not proof every Linux/service effect has stopped.
   Other workers and remaining Phase 3-5/final gates remain incomplete.
 
+- App-side WSL mount transactions now have an injected read/mutation/helper boundary.
+  Read probes use 30-second/16 MiB contained capture; accepted Linux writes drain bounded
+  retained output without a destructive deadline. Results preserve actual access mode,
+  output truncation, confirmed helper acknowledgments and separate helper-exit failures.
+  Failed/unconfirmed attachment never continues merely because a disk later appears.
+  Unknown mount/remount effects never trigger automatic detach or mode restoration.
+  Cleanup requires our confirmed attachment, no Linux write execution and a fresh unused
+  disk check. Remount inspection cannot create a directory; recovery is limited to a
+  definitely not-started new-mode command, an unoccupied target and verified restored mode.
+  Later read failures retain earlier possible effects instead of reporting a clean failure.
+  Storage notices retain persistence errors alongside success rather than overwriting them.
+  Ten new scripted cases/all **51 selected app cases pass**, with fmt, strict app all-target
+  Clippy, app build and whitespace (2755). Two development cases first exposed overbroad
+  uncertainty bookkeeping in the new implementation (2754), not additional legacy red evidence.
+  Evidence: `refactor-storage-tasks/wsl-effects-verification.json`.
+  All WSL/helper effects are injected; no host WSL, disk action, UAC, actual helper,
+  unrelated process or native UI replay. Feature-owned action lifetimes, persistent unknown
+  mount-state presentation/rechecking and shutdown/persistence guards remain the next item.
+  Delayed device identity, other workers and remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
