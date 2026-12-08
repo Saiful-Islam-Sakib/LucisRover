@@ -1,0 +1,188 @@
+use super::*;
+use std::{
+    io,
+    sync::{Barrier, mpsc},
+    thread,
+    time::Instant,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+fn owner() -> Mounts {
+    Mounts::new(&Wake::new(|_| {}))
+}
+
+fn finish(owner: &mut Mounts) -> Update {
+    let deadline = Instant::now() + TIMEOUT;
+    let mut result = Update::default();
+    loop {
+        let update = owner.poll();
+        result.failed |= update.failed;
+        result.notices.extend(update.notices);
+        if !owner.is_busy() {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "Cloud mount task did not exit");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+struct Release(Arc<Barrier>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.wait();
+    }
+}
+
+#[test]
+fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_connection() {
+    let barrier = Arc::new(Barrier::new(2));
+    let held = barrier.clone();
+    let (ready, waiting) = mpsc::channel();
+    let wake = Wake::new(move |_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-cloud-mount-"))
+        {
+            ready.send(()).unwrap();
+            held.wait();
+            panic!("injected late mount wake failure");
+        }
+    });
+    let mut owner = Mounts::new(&wake);
+    let service = Cloud::default();
+    owner
+        .connect_using(&service, "owned", None, |permit, _, updates, wake| {
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                updates.send(Status::On('Z')).unwrap();
+                Ok(())
+            })
+        })
+        .unwrap();
+    waiting.recv_timeout(TIMEOUT).unwrap();
+    let release = Release(barrier);
+    owner.begin_shutdown();
+    owner.keep_running();
+    assert!(owner.poll().notices.is_empty());
+    assert!(owner.is_busy());
+    assert_eq!(owner.status("owned"), Status::Disconnecting);
+    assert!(service.pause_configuration().is_err());
+    assert!(
+        owner
+            .connect_using(&service, "owned", None, |_, _, _, _| panic!(
+                "The retained mount was replaced"
+            ))
+            .is_err()
+    );
+    drop(release);
+    let update = finish(&mut owner);
+    assert!(update.failed);
+    assert!(update.notices[0].contains("injected late mount wake failure"));
+    assert_eq!(owner.status("owned"), Status::Off);
+    service.pause_configuration().unwrap();
+}
+
+fn wait_stop(control: &Control) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !control.take_stop() {
+        assert!(
+            Instant::now() < deadline,
+            "Owned stop request did not arrive"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
+    let mut owner = owner();
+    let service = Cloud::default();
+    let (ready, waiting) = mpsc::channel();
+    owner
+        .connect_using(&service, "owned", None, |permit, control, updates, wake| {
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                wait_stop(&control);
+                updates
+                    .send(Status::Error("injected stop is unconfirmed".into()))
+                    .unwrap();
+                ready.send(()).unwrap();
+                wait_stop(&control);
+                Ok(())
+            })
+        })
+        .unwrap();
+    owner.begin_shutdown();
+    waiting.recv_timeout(TIMEOUT).unwrap();
+    let update = owner.poll();
+    assert!(update.failed);
+    assert_eq!(
+        owner.status("owned"),
+        Status::Error("injected stop is unconfirmed".into())
+    );
+    assert!(owner.is_busy() && owner.retained("owned"));
+    assert!(service.pause_configuration().is_err());
+    owner.begin_shutdown();
+    assert!(
+        !owner.pending["owned"].control.0.load(Ordering::Acquire),
+        "Repeated close polling must not retry a failed stop"
+    );
+    owner.keep_running();
+    assert!(owner.is_busy());
+    owner.disconnect("owned").unwrap();
+    assert!(!finish(&mut owner).failed);
+    assert_eq!(owner.status("owned"), Status::Off);
+    service.pause_configuration().unwrap();
+}
+
+#[test]
+fn spawn_failure_releases_only_the_unstarted_admission_and_can_be_retried() {
+    let mut owner = owner();
+    let service = Cloud::default();
+    let error = owner
+        .connect_using(&service, "owned", None, |_, _, _, _| {
+            Err(TaskError::Spawn {
+                name: "cloud-mount".into(),
+                error: io::Error::other("injected spawn failure"),
+            })
+        })
+        .unwrap_err();
+    assert!(error.contains("injected spawn failure"));
+    assert!(!owner.is_busy());
+    service.pause_configuration().unwrap();
+    service.resume_connections().unwrap();
+    owner
+        .connect_using(&service, "owned", None, |permit, _, _, wake| {
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                Ok(())
+            })
+        })
+        .unwrap();
+    assert!(!finish(&mut owner).failed);
+    assert_eq!(owner.status("owned"), Status::Off);
+}
+
+#[test]
+fn missing_outcomes_report_unconfirmed_uploads_instead_of_successful_disconnect() {
+    let mut owner = owner();
+    let service = Cloud::default();
+    owner
+        .connect_using(&service, "owned", None, |permit, _, _, wake| {
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                panic!("injected mount worker failure");
+            })
+        })
+        .unwrap();
+    let update = finish(&mut owner);
+    assert!(update.failed);
+    let Status::Error(error) = owner.status("owned") else {
+        panic!("An unknown mount outcome was reported as disconnected");
+    };
+    assert!(error.contains("injected mount worker failure"));
+    assert!(error.contains("pending uploads are unconfirmed"));
+    assert!(error.contains("cached data was not removed"));
+}

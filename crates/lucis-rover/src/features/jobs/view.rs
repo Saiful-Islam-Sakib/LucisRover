@@ -295,6 +295,7 @@ impl App {
         let storage_persistence = self.storage.persistence_pending();
         let cloud_persistence = self.cloud.persistence_pending();
         let cloud_configuration = self.cloud.configuration_running();
+        let cloud_mounts = self.cloud.mounts_running();
         let network_reads = self.network.reads_running();
         let network_connection = self.network.connections_running();
         let plugin_columns = self.plugins.columns.is_busy();
@@ -316,6 +317,8 @@ impl App {
             else if plugin_action { "A plugin request is still running" }
             else if component_installation { "A component request is still running" }
             else if cloud_configuration { "A cloud configuration request is still running" }
+            else if cloud_mounts && closing { "Disconnecting cloud drives" }
+            else if cloud_mounts { "Cloud drives are still active" }
             else if properties { "Properties changes are still applying" }
             else if launches { "Applications are still opening" }
             else if shell { "Windows shell requests are still running" }
@@ -387,6 +390,9 @@ impl App {
             if cloud_configuration {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
+            if cloud_mounts {
+                ui.label("Closing disconnects cloud drives and waits for their owned processes to exit. Cached data is retained; process exit alone does not confirm uploads. Finish writes before closing.");
+            }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
             }
@@ -432,6 +438,7 @@ impl App {
                     else if plugin_action { "Finish plugin request and close" }
                     else if component_installation { "Finish component request and close" }
                     else if cloud_configuration { "Finish cloud request and close" }
+                    else if cloud_mounts { "Disconnect cloud drives and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

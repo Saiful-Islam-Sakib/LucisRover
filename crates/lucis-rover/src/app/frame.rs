@@ -201,7 +201,11 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(true);
-        self.cloud.svc.shutdown();
+        if self.cloud.mounts_running() {
+            eprintln!(
+                "App exit bypassed cloud process completion; upload completion is unconfirmed and cached data was not removed."
+            );
+        }
         if self.restart_on_exit
             && let Err(e) = crate::update::spawn_launcher()
         {

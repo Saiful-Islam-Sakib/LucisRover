@@ -1,0 +1,249 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::Duration,
+};
+
+use crate::services::tasks::{self, CancelToken, Task, TaskError, Wake};
+
+use super::{Cloud, Conn, Status, access::MountPermit};
+
+mod backend;
+
+const MAX_MOUNTS: usize = 26;
+
+#[derive(Clone, Default)]
+struct Control(Arc<AtomicBool>);
+
+impl Control {
+    fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn take_stop(&self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+type Completion = Result<(), String>;
+
+struct Pending {
+    task: Task<Completion>,
+    updates: Receiver<Status>,
+    control: Control,
+    stopping: bool,
+    _permit: MountPermit,
+}
+
+impl Pending {
+    fn drain(&mut self, id: &str, status: &mut HashMap<String, Status>, update: &mut Update) {
+        for next in self.updates.try_iter() {
+            if self.stopping && matches!(next, Status::On(_) | Status::Connecting) {
+                continue;
+            }
+            if let Status::Error(error) = &next {
+                update.failed = true;
+                update.notices.push(error.clone());
+            }
+            status.insert(id.to_owned(), next);
+        }
+    }
+}
+
+pub(crate) struct Mounts {
+    pending: HashMap<String, Pending>,
+    status: HashMap<String, Status>,
+    wake: Wake,
+    closing: bool,
+    shutting_down: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Update {
+    pub notices: Vec<String>,
+    pub failed: bool,
+}
+
+impl Mounts {
+    pub fn new(wake: &Wake) -> Self {
+        Self {
+            pending: HashMap::new(),
+            status: HashMap::new(),
+            wake: wake.clone(),
+            closing: false,
+            shutting_down: false,
+        }
+    }
+
+    pub fn status(&self, id: &str) -> Status {
+        self.status.get(id).cloned().unwrap_or(Status::Off)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub fn retained(&self, id: &str) -> bool {
+        self.pending.contains_key(id)
+    }
+
+    pub fn connect(
+        &mut self,
+        service: &Cloud,
+        conn: Conn,
+        startup: Option<Arc<AtomicBool>>,
+    ) -> Result<(), String> {
+        let id = conn.id.clone();
+        self.connect_using(
+            service,
+            &id,
+            startup,
+            move |permit, control, updates, wake| {
+                let cancel = CancelToken::default();
+                let worker_cancel = cancel.clone();
+                tasks::spawn("cloud-mount", wake, cancel, move || {
+                    backend::run(conn, permit, control, updates, worker_cancel)
+                })
+            },
+        )
+    }
+
+    fn connect_using(
+        &mut self,
+        service: &Cloud,
+        id: &str,
+        startup: Option<Arc<AtomicBool>>,
+        spawn: impl FnOnce(
+            MountPermit,
+            Control,
+            SyncSender<Status>,
+            &Wake,
+        ) -> Result<Task<Completion>, TaskError>,
+    ) -> Result<(), String> {
+        if self.closing {
+            return Err("Choose Keep running before connecting another cloud drive.".into());
+        }
+        if self.pending.contains_key(id) {
+            return Err("Wait for this cloud connection's actual exit before reconnecting.".into());
+        }
+        if self.pending.len() >= MAX_MOUNTS {
+            return Err("The cloud connection limit is reached. Disconnect a drive first.".into());
+        }
+        let permit = service.acquire_mount(id, startup)?;
+        let retained = permit.clone();
+        let control = Control::default();
+        let (sender, updates) = mpsc::sync_channel(8);
+        let task = match spawn(permit, control.clone(), sender, &self.wake) {
+            Ok(task) => task,
+            Err(error) => {
+                let error = error.to_string();
+                self.status
+                    .insert(id.to_owned(), Status::Error(error.clone()));
+                return Err(error);
+            }
+        };
+        self.pending.insert(
+            id.to_owned(),
+            Pending {
+                task,
+                updates,
+                control,
+                stopping: false,
+                _permit: retained,
+            },
+        );
+        self.status.insert(id.to_owned(), Status::Connecting);
+        Ok(())
+    }
+
+    pub fn disconnect(&mut self, id: &str) -> Result<(), String> {
+        let Some(pending) = self.pending.get_mut(id) else {
+            return Err("This connection has no retained cloud process or preparation.".into());
+        };
+        pending.control.stop();
+        pending.task.cancel();
+        pending.stopping = true;
+        self.status.insert(id.to_owned(), Status::Disconnecting);
+        Ok(())
+    }
+
+    pub fn block_new(&mut self) {
+        self.closing = true;
+    }
+
+    pub fn begin_shutdown(&mut self) {
+        if self.shutting_down {
+            return;
+        }
+        self.shutting_down = true;
+        self.block_new();
+        for (id, pending) in &mut self.pending {
+            pending.control.stop();
+            pending.task.cancel();
+            pending.stopping = true;
+            self.status.insert(id.clone(), Status::Disconnecting);
+        }
+    }
+
+    pub fn keep_running(&mut self) {
+        self.closing = false;
+        self.shutting_down = false;
+    }
+
+    pub fn poll(&mut self) -> Update {
+        let mut update = Update::default();
+        let mut finished = Vec::new();
+        for (id, pending) in &mut self.pending {
+            pending.drain(id, &mut self.status, &mut update);
+            let Some(outcome) = pending.task.try_outcome() else {
+                continue;
+            };
+            pending.drain(id, &mut self.status, &mut update);
+            match outcome.result {
+                Ok(Ok(())) => {
+                    self.status.insert(id.clone(), Status::Off);
+                }
+                Ok(Err(error)) => {
+                    self.status.insert(id.clone(), Status::Error(error.clone()));
+                    update.failed = true;
+                    update.notices.push(error);
+                }
+                Err(error) => {
+                    let error = format!(
+                        "{error}. Cloud completion and pending uploads are unconfirmed; cached data was not removed. Inspect it before changing this connection."
+                    );
+                    self.status.insert(id.clone(), Status::Error(error.clone()));
+                    update.failed = true;
+                    update.notices.push(error);
+                }
+            }
+            if let Some(error) = outcome.exit_error {
+                update.failed = true;
+                update.notices.push(error.to_string());
+            }
+            finished.push(id.clone());
+        }
+        for id in finished {
+            self.pending.remove(&id);
+        }
+        if self.is_busy() {
+            let changing = self
+                .status
+                .values()
+                .any(|status| matches!(status, Status::Connecting | Status::Disconnecting));
+            self.wake.request_after(if changing {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_secs(1)
+            });
+        }
+        update
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1137,6 +1137,7 @@ impl App {
                 || self.storage.persistence_pending()
                 || self.cloud.persistence_pending()
                 || self.cloud.configuration_running()
+                || self.cloud.mounts_running()
                 || self.network.connections_running()
                 || self.plugins.actions_running()
                 || self.components.installing();
@@ -1252,6 +1253,16 @@ impl App {
             || self.plugins.actions_running()
             || self.components.installing()
             || self.cloud.configuration_running();
+        if self.ops.quitting
+            && !self.ops.busy()
+            && !finishing
+            && !self.ops.persistence_pending()
+            && !self.storage.persistence_pending()
+            && !self.cloud.persistence_pending()
+        {
+            self.cloud.stop_mounts();
+        }
+        let finishing = finishing || self.cloud.mounts_running();
         if self.ops.quitting && (self.ops.busy() || finishing) {
             self.ops.confirm_quit = true;
             return;

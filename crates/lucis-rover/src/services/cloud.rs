@@ -8,33 +8,32 @@
 //! so they end with the app.
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    io::Read,
-    os::windows::process::CommandExt,
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, atomic::AtomicBool},
-    thread,
-    time::{Duration, Instant},
+    process::Command,
+    sync::atomic::AtomicBool,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::platform::dirs::AppDirs;
-use crate::platform::process::CREATE_NO_WINDOW;
-
+mod access;
 mod backend;
 mod command;
 mod config;
 mod discovery;
 mod metadata;
+mod mounts;
 mod protocol;
 
+pub use access::Cloud;
 pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
 pub(crate) use discovery::Discovery;
 pub use metadata::{Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load};
 pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
+pub(crate) use mounts::Mounts;
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -695,397 +694,9 @@ fn parse_token(out: &str) -> Option<String> {
 pub enum Status {
     Off,
     Connecting,
+    Disconnecting,
     On(char),
     Error(String),
-}
-
-struct Mount {
-    child: Child,
-    log: Arc<Mutex<String>>,
-}
-
-#[derive(Default)]
-struct Inner {
-    status: HashMap<String, Status>,
-    mounts: HashMap<String, Mount>,
-    job: Option<isize>,
-    startup: Option<Arc<AtomicBool>>,
-    connections: Arc<AtomicBool>,
-}
-
-impl Inner {
-    fn begin_connect(&mut self, id: &str, startup: Option<&AtomicBool>) -> Option<Arc<AtomicBool>> {
-        if self.connections.load(std::sync::atomic::Ordering::Acquire)
-            || startup.is_some_and(|cancelled| cancelled.load(std::sync::atomic::Ordering::Acquire))
-            || matches!(
-                self.status.get(id),
-                Some(Status::Connecting | Status::On(_))
-            )
-        {
-            return None;
-        }
-        self.status.insert(id.to_owned(), Status::Connecting);
-        Some(self.connections.clone())
-    }
-
-    fn pause_configuration(&mut self) -> Result<(), String> {
-        if !self.mounts.is_empty()
-            || self
-                .status
-                .values()
-                .any(|status| matches!(status, Status::Connecting | Status::On(_)))
-        {
-            return Err("Disconnect cloud drives before changing saved connections. Active uploads will not be stopped automatically.".into());
-        }
-        self.connections
-            .store(true, std::sync::atomic::Ordering::Release);
-        if let Some(startup) = &self.startup {
-            startup.store(true, std::sync::atomic::Ordering::Release);
-        }
-        Ok(())
-    }
-}
-
-type Repaint = Arc<dyn Fn() + Send + Sync>;
-
-/// Owns the mounts.
-#[derive(Clone)]
-pub struct Cloud {
-    inner: Arc<Mutex<Inner>>,
-    repaint: Repaint,
-}
-
-impl Default for Cloud {
-    fn default() -> Self {
-        Self::new(Arc::new(|| {}))
-    }
-}
-
-impl Cloud {
-    pub fn configuration_lease(
-        &self,
-    ) -> Result<lucis_rover_platform::credentials::StoreLock, String> {
-        let writer = lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(30))
-            .map_err(|error| format!("Couldn't serialize cloud configuration changes: {error}"))?;
-        let inner = self.inner.lock().map_err(|_| {
-            "Cloud drive ownership is unavailable after an earlier task failure. No configuration command was started.".to_owned()
-        })?;
-        if !inner.mounts.is_empty() {
-            return Err("A cloud drive completed an earlier connection request. Disconnect it before changing configuration; no configuration command was started.".into());
-        }
-        Ok(writer)
-    }
-
-    pub fn new(repaint: Repaint) -> Self {
-        Self {
-            inner: Default::default(),
-            repaint,
-        }
-    }
-
-    pub fn status(&self, id: &str) -> Status {
-        self.inner
-            .lock()
-            .unwrap()
-            .status
-            .get(id)
-            .cloned()
-            .unwrap_or(Status::Off)
-    }
-
-    pub fn begin_startup(&self) -> Result<Arc<AtomicBool>, String> {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        if let Some(previous) = self
-            .inner
-            .lock()
-            .map_err(|_| "Cloud startup ownership is unavailable after an earlier task failure.")?
-            .startup
-            .replace(cancelled.clone())
-        {
-            previous.store(true, std::sync::atomic::Ordering::Release);
-        }
-        Ok(cancelled)
-    }
-
-    pub fn cancel_startup(&self) {
-        if let Some(cancelled) = &self.inner.lock().unwrap().startup {
-            cancelled.store(true, std::sync::atomic::Ordering::Release);
-        }
-    }
-
-    pub fn pause_configuration(&self) -> Result<(), String> {
-        self.inner
-            .lock()
-            .map_err(|_| "Cloud drive ownership is unavailable after an earlier task failure.")?
-            .pause_configuration()
-    }
-
-    pub fn resume_connections(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        if inner.connections.load(std::sync::atomic::Ordering::Acquire) {
-            inner.connections = Arc::new(AtomicBool::new(false));
-        }
-    }
-
-    pub fn connect(&self, conn: Conn) {
-        self.connect_with(conn, None);
-    }
-
-    pub(crate) fn connect_with(&self, conn: Conn, cancelled: Option<&AtomicBool>) {
-        let epoch = {
-            let mut g = self.inner.lock().unwrap();
-            let Some(epoch) = g.begin_connect(&conn.id, cancelled) else {
-                return;
-            };
-            epoch
-        };
-        (self.repaint)();
-        let me = self.clone();
-        thread::spawn(move || {
-            let r = me.mount(&conn, &epoch);
-            if let Err(e) = r {
-                let mut inner = me.inner.lock().unwrap();
-                if Arc::ptr_eq(&inner.connections, &epoch)
-                    && !epoch.load(std::sync::atomic::Ordering::Acquire)
-                {
-                    inner.status.insert(conn.id.clone(), Status::Error(e));
-                    drop(inner);
-                    (me.repaint)();
-                } else {
-                    eprintln!("Retired cloud connection returned: {e}");
-                }
-            }
-        });
-    }
-
-    fn mount(&self, conn: &Conn, cancelled: &AtomicBool) -> Result<(), String> {
-        let _configuration =
-            lucis_rover_platform::credentials::StoreLock::acquire(Duration::from_secs(30))
-                .map_err(|error| format!("Couldn't serialize cloud mount preparation: {error}"))?;
-        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-            return Ok(());
-        }
-        let tools = Tools::detect();
-        if tools.rclone.is_none() {
-            return Err("rclone isn't installed.".into());
-        }
-        if !tools.winfsp {
-            return Err(
-                "WinFsp isn't installed; it's needed to show the connection as a drive.".into(),
-            );
-        }
-        let rc = Rc::open()?;
-        let letter = match conn.letter {
-            Some(l) => {
-                let l = l.to_ascii_uppercase();
-                if !crate::network::free_letters().contains(&l) {
-                    return Err(format!("Drive {l}: is already in use."));
-                }
-                l
-            }
-            None => *crate::network::free_letters()
-                .first()
-                .ok_or("No drive letter is free.")?,
-        };
-        let vol: String = conn
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || " -_.".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let cache = AppDirs::discover()
-            .data
-            .map(|d| d.join("cloud-cache"))
-            .unwrap_or_else(std::env::temp_dir);
-        let mut cmd = rc.cmd();
-        cmd.arg("mount")
-            .arg(conn.remote())
-            .arg(format!("{letter}:"))
-            .arg("--network-mode")
-            .arg("--volname")
-            .arg(format!(r"\\cloud\{}", vol.trim()))
-            .args(["--vfs-cache-mode", "full", "--dir-cache-time", "30s"])
-            .args(["--log-level", "NOTICE"])
-            .arg("--cache-dir")
-            .arg(cache);
-        if conn.read_only {
-            cmd.arg("--read-only");
-        }
-        if cancelled.load(std::sync::atomic::Ordering::Acquire) {
-            return Ok(());
-        }
-        cmd.creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Couldn't start rclone: {e}"))?;
-        self.add_to_job(&child);
-        let log = Arc::new(Mutex::new(String::new()));
-        if let Some(mut err) = child.stderr.take() {
-            let log = log.clone();
-            thread::spawn(move || {
-                let mut b = [0u8; 4096];
-                while let Ok(n) = err.read(&mut b) {
-                    if n == 0 {
-                        break;
-                    }
-                    let mut l = log.lock().unwrap();
-                    l.push_str(&String::from_utf8_lossy(&b[..n]));
-                    if l.len() > 16_384 {
-                        let cut = l.len() - 8_192;
-                        let cut = (cut..l.len()).find(|&i| l.is_char_boundary(i)).unwrap_or(0);
-                        l.drain(..cut);
-                    }
-                }
-            });
-        }
-        let root = PathBuf::from(format!("{letter}:\\"));
-        let started = Instant::now();
-        loop {
-            if let Ok(Some(_)) = child.try_wait() {
-                thread::sleep(Duration::from_millis(100));
-                return Err(clean_error(&log.lock().unwrap()));
-            }
-            if root.exists() {
-                break;
-            }
-            if started.elapsed() > Duration::from_secs(45) {
-                let stop_error = child.kill().err();
-                if let Err(error) = child.wait() {
-                    let mut inner = self.inner.lock().unwrap();
-                    inner.mounts.insert(conn.id.clone(), Mount { child, log });
-                    inner.status.insert(conn.id.clone(), Status::Error(
-                        format!("Mount startup timed out and process exit is unconfirmed: {error}. Disconnect it before changing configuration.")
-                    ));
-                    return Err(format!(
-                        "The drive did not appear; its process is retained because exit is unconfirmed: {error}"
-                    ));
-                }
-                return Err(match stop_error {
-                    Some(error) => format!(
-                        "The drive did not appear in time. The process has exited, but stopping it reported: {error}"
-                    ),
-                    None => "The drive didn't appear in time.".into(),
-                });
-            }
-            thread::sleep(Duration::from_millis(250));
-        }
-        {
-            let mut g = self.inner.lock().unwrap();
-            g.mounts.insert(conn.id.clone(), Mount { child, log });
-            g.status.insert(conn.id.clone(), Status::On(letter));
-        }
-        (self.repaint)();
-        self.watch(conn.id.clone());
-        Ok(())
-    }
-
-    /// Notices a mount that stops by itself (network gone, killed…).
-    fn watch(&self, id: String) {
-        let me = self.clone();
-        thread::spawn(move || {
-            loop {
-                thread::sleep(Duration::from_secs(1));
-                let mut g = me.inner.lock().unwrap();
-                let Some(m) = g.mounts.get_mut(&id) else {
-                    return;
-                };
-                if let Ok(Some(_)) = m.child.try_wait() {
-                    let msg = clean_error(&m.log.lock().unwrap());
-                    g.mounts.remove(&id);
-                    g.status
-                        .insert(id.clone(), Status::Error(format!("Disconnected: {msg}")));
-                    drop(g);
-                    (me.repaint)();
-                    return;
-                }
-            }
-        });
-    }
-
-    fn add_to_job(&self, child: &Child) {
-        use std::os::windows::io::AsRawHandle;
-        use windows::Win32::{
-            Foundation::HANDLE,
-            System::JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-                SetInformationJobObject,
-            },
-        };
-        let mut g = self.inner.lock().unwrap();
-        let job = match g.job {
-            Some(j) => HANDLE(j as *mut _),
-            None => unsafe {
-                let Ok(j) = CreateJobObjectW(None, None) else {
-                    return;
-                };
-                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let _ = SetInformationJobObject(
-                    j,
-                    JobObjectExtendedLimitInformation,
-                    &info as *const _ as *const _,
-                    std::mem::size_of_val(&info) as u32,
-                );
-                g.job = Some(j.0 as isize);
-                j
-            },
-        };
-        let h = HANDLE(child.as_raw_handle());
-        unsafe {
-            let _ = AssignProcessToJobObject(job, h);
-        }
-    }
-
-    pub fn disconnect(&self, id: &str) -> Result<(), String> {
-        let mut inner = self.inner.lock().unwrap();
-        let result = if let Some(mount) = inner.mounts.get_mut(id) {
-            let stop_error = mount.child.kill().err();
-            match mount.child.wait() {
-                Ok(_) => {
-                    inner.mounts.remove(id);
-                    inner.status.insert(id.to_owned(), Status::Off);
-                    stop_error.map_or(Ok(()), |error| {
-                        Err(format!(
-                            "The cloud process exited, but stopping it reported: {error}"
-                        ))
-                    })
-                }
-                Err(error) => {
-                    let error = format!(
-                        "Cloud process exit is unconfirmed: {error}. Its ownership and cache were retained; configuration changes remain blocked."
-                    );
-                    inner
-                        .status
-                        .insert(id.to_owned(), Status::Error(error.clone()));
-                    Err(error)
-                }
-            }
-        } else {
-            inner.status.insert(id.to_owned(), Status::Off);
-            Ok(())
-        };
-        drop(inner);
-        (self.repaint)();
-        result
-    }
-
-    pub fn shutdown(&self) {
-        let ids: Vec<String> = self.inner.lock().unwrap().mounts.keys().cloned().collect();
-        for id in ids {
-            if let Err(error) = self.disconnect(&id) {
-                eprintln!("Cloud shutdown: {error}");
-            }
-        }
-    }
 }
 
 impl Cloud {
@@ -1168,49 +779,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn configuration_pause_retires_hidden_connection_preparation_and_cannot_revive_old_requests() {
+    fn configuration_pause_waits_for_retained_preparation_and_cannot_revive_old_startup() {
         use std::sync::atomic::Ordering;
 
         let service = Cloud::default();
-        let startup = Arc::new(AtomicBool::new(false));
-        let old_request = {
-            let mut inner = service.inner.lock().unwrap();
-            inner.startup = Some(startup.clone());
-            let request = inner.begin_connect("owned", Some(&startup)).unwrap();
-            // Cancel has hidden the row, but preparation has not returned yet.
-            inner.status.insert("owned".into(), Status::Off);
-            request
-        };
+        let startup = service.begin_startup().unwrap();
+        let old_request = service
+            .acquire_mount("owned", Some(startup.clone()))
+            .unwrap();
+        assert!(service.pause_configuration().is_err());
+        assert!(!old_request.cancelled());
+        drop(old_request);
         service.pause_configuration().unwrap();
-        assert!(old_request.load(Ordering::Acquire));
         assert!(startup.load(Ordering::Acquire));
-        assert!(
-            service
-                .inner
-                .lock()
-                .unwrap()
-                .begin_connect("other", None)
-                .is_none()
-        );
-        service.resume_connections();
-        let mut inner = service.inner.lock().unwrap();
-        assert!(inner.begin_connect("owned", Some(&startup)).is_none());
-        let new_request = inner.begin_connect("owned", None).unwrap();
-        assert!(!Arc::ptr_eq(&old_request, &new_request));
-        assert!(old_request.load(Ordering::Acquire));
-        assert!(!new_request.load(Ordering::Acquire));
+        assert!(service.acquire_mount("other", None).is_err());
+        service.resume_connections().unwrap();
+        assert!(service.acquire_mount("owned", Some(startup)).is_err());
+        assert!(!service.acquire_mount("owned", None).unwrap().cancelled());
     }
 
     #[test]
     fn configuration_admission_does_not_cancel_connecting_or_connected_drives() {
-        use std::sync::atomic::Ordering;
-
-        for status in [Status::Connecting, Status::On('Z')] {
-            let mut inner = Inner::default();
-            inner.status.insert("owned".into(), status.clone());
-            assert!(inner.pause_configuration().is_err());
-            assert_eq!(inner.status.get("owned"), Some(&status));
-            assert!(!inner.connections.load(Ordering::Acquire));
+        for letter in [None, Some('Z')] {
+            let service = Cloud::default();
+            let request = service.acquire_mount("owned", None).unwrap();
+            if let Some(letter) = letter {
+                assert_eq!(request.reserve_letter(&[letter]).unwrap(), letter);
+            }
+            assert!(service.pause_configuration().is_err());
+            assert!(!request.cancelled());
         }
     }
 

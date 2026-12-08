@@ -6,12 +6,13 @@ use crate::services::wake::Wake;
 use crate::cloud::{self, Cloud, Conn, Kind, Status};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 pub(crate) struct CloudState {
     pub svc: Cloud,
     pub(super) discovery: cloud::Discovery,
+    pub(super) mounts: cloud::Mounts,
     pub conns: Vec<Conn>,
     pub(super) load_error: Option<String>,
     pub(super) metadata: Option<cloud::Metadata>,
@@ -33,14 +34,14 @@ impl CloudState {
     }
 
     pub(super) fn from_loaded(wake: &Wake, loaded: Result<cloud::Metadata, String>) -> Self {
-        let c = wake.clone();
         let (conns, metadata, load_error) = match loaded {
             Ok(metadata) => (metadata.connections().to_vec(), Some(metadata), None),
             Err(error) => (Vec::new(), None, Some(error)),
         };
         Self {
-            svc: Cloud::new(Arc::new(move || c.request())),
+            svc: Cloud::default(),
             discovery: cloud::Discovery::new(wake),
+            mounts: cloud::Mounts::new(wake),
             conns,
             load_error,
             metadata,
@@ -68,6 +69,27 @@ impl CloudState {
 
     pub(crate) fn tools_running(&self) -> bool {
         self.discovery.is_busy()
+    }
+
+    pub(crate) fn mounts_running(&self) -> bool {
+        self.mounts.is_busy()
+    }
+
+    pub(crate) fn stop_mounts(&mut self) {
+        self.mounts.begin_shutdown();
+    }
+
+    pub(super) fn status(&self, id: &str) -> Status {
+        self.mounts.status(id)
+    }
+
+    pub(super) fn connect(
+        &mut self,
+        conn: Conn,
+        startup: Option<Arc<AtomicBool>>,
+    ) -> Result<(), String> {
+        self.metadata_ready()?;
+        self.mounts.connect(&self.svc, conn, startup)
     }
 
     pub(super) fn get(&self, id: &str) -> Option<&Conn> {
@@ -384,7 +406,7 @@ mod tests {
                 .connections(),
             [connection]
         );
-        assert_eq!(state.svc.status("mp010203"), Status::Off);
+        assert_eq!(state.status("mp010203"), Status::Off);
     }
 
     #[test]
@@ -428,7 +450,7 @@ mod tests {
         assert!(!restarted.persistence_pending());
         assert!(restarted.metadata_ready().is_err());
         assert!(restarted.startup_connections().is_err());
-        assert_eq!(restarted.svc.status("mp010203"), Status::Off);
+        assert_eq!(restarted.status("mp010203"), Status::Off);
         assert_eq!(fs::read(fixture.path()).unwrap(), bytes);
     }
 

@@ -54,21 +54,27 @@ impl CloudState {
     pub(crate) fn block_configuration(&mut self) {
         self.configuration.closing = true;
         self.discovery.begin_shutdown();
+        self.mounts.block_new();
         self.recovery_dialog = None;
         self.configuration.reconciliation.cancel_read_only();
         self.configuration.recovery.cancel_read_only();
-        self.svc.cancel_startup();
+        if let Err(error) = self.svc.cancel_startup() {
+            self.configuration.error = Some(error);
+        }
     }
 
     pub(crate) fn resume_configuration(&mut self) {
         self.configuration.closing = false;
         self.discovery.keep_running();
+        self.mounts.keep_running();
         self.resume_cloud_connections_if_ready();
     }
 
-    pub(crate) fn resume_cloud_connections_if_ready(&self) {
-        if self.metadata_ready().is_ok() {
-            self.svc.resume_connections();
+    pub(crate) fn resume_cloud_connections_if_ready(&mut self) {
+        if self.metadata_ready().is_ok()
+            && let Err(error) = self.svc.resume_connections()
+        {
+            self.configuration.error = Some(error);
         }
     }
 

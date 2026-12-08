@@ -36,6 +36,7 @@ fn status_text(s: &Status) -> String {
     match s {
         Status::Off => "Not connected".into(),
         Status::Connecting => "Connecting…".into(),
+        Status::Disconnecting => "Disconnecting…".into(),
         Status::On(l) => format!("Connected as {l}:"),
         Status::Error(e) => e.clone(),
     }
@@ -60,6 +61,13 @@ impl App {
     /// Per frame: opens drives that just connected and refreshes the drive list when a cloud
     /// drive comes or goes.
     pub(crate) fn cloud_tick(&mut self) {
+        let mounts = self.cloud.mounts.poll();
+        if mounts.failed && (self.ops.quitting || self.ops.confirm_quit) {
+            self.cancel_quit();
+        }
+        for notice in mounts.notices {
+            self.notify(notice);
+        }
         let discovery = self.cloud.discovery.poll();
         for notice in discovery.notices {
             self.notify(notice);
@@ -69,7 +77,9 @@ impl App {
             && self.cloud.metadata_ready().is_ok()
         {
             for conn in conns {
-                self.cloud.svc.connect_with(conn, Some(&cancel));
+                if let Err(error) = self.cloud.connect(conn, Some(cancel.clone())) {
+                    self.notify(error);
+                }
             }
         }
         if let Some(update) = self.cloud.poll_configuration() {
@@ -94,7 +104,10 @@ impl App {
                             if self.cloud.tools().ready() {
                                 self.cloud.open_when_ready =
                                     Some((self.active, connection.id.clone()));
-                                self.cloud.svc.connect(connection);
+                                if let Err(error) = self.cloud.connect(connection, None) {
+                                    self.cloud.open_when_ready = None;
+                                    self.notify(error);
+                                }
                             } else {
                                 self.notify(format!(
                                     "Saved {}. Install WinFsp to show it as a drive.",
@@ -113,7 +126,7 @@ impl App {
         let mut changed = false;
         let mut failed = Vec::new();
         for c in &self.cloud.conns {
-            let s = self.cloud.svc.status(&c.id);
+            let s = self.cloud.status(&c.id);
             let before = self.cloud.seen.get(&c.id);
             if before != Some(&s) {
                 let was_on = matches!(before, Some(Status::On(_)));
@@ -130,13 +143,13 @@ impl App {
             self.load_places();
         }
         if let Some((side, id)) = self.cloud.open_when_ready.clone() {
-            match self.cloud.svc.status(&id) {
+            match self.cloud.status(&id) {
                 Status::On(l) => {
                     self.cloud.open_when_ready = None;
                     self.navigate(side, cloud::drive_root(l));
                 }
                 Status::Error(_) | Status::Off => self.cloud.open_when_ready = None,
-                Status::Connecting => {}
+                Status::Connecting | Status::Disconnecting => {}
             }
         }
         for (_, name, e) in failed {
@@ -282,10 +295,10 @@ impl App {
         }
         let cur_letter = current.and_then(|p| cloud::letter_of(p));
         for c in &self.cloud.conns {
-            let st = self.cloud.svc.status(&c.id);
+            let st = self.cloud.status(&c.id);
             let badge = match &st {
                 Status::On(l) => Some(format!("{l}:")),
-                Status::Connecting => Some("…".to_owned()),
+                Status::Connecting | Status::Disconnecting => Some("…".to_owned()),
                 _ => None,
             };
             let active = matches!(st, Status::On(l) if Some(l) == cur_letter);
@@ -301,7 +314,7 @@ impl App {
             );
             let dot = match &st {
                 Status::On(_) => Some(GREEN),
-                Status::Connecting => Some(t.warn),
+                Status::Connecting | Status::Disconnecting => Some(t.warn),
                 Status::Error(_) => Some(t.danger),
                 Status::Off => None,
             };
@@ -311,7 +324,7 @@ impl App {
                 ui.painter()
                     .circle_stroke(at, 3.5, Stroke::new(1.0, t.surface));
             }
-            if resp.clicked() {
+            if resp.clicked() && !matches!(st, Status::Disconnecting) {
                 action = Some(match st {
                     Status::On(_) => CloudAction::Open(c.id.clone()),
                     _ => CloudAction::Connect(c.id.clone()),
@@ -330,6 +343,14 @@ impl App {
                         }
                         Status::Connecting => {
                             if ui.button(theme::mi("Cancel")).clicked() {
+                                action = Some(CloudAction::Disconnect(c.id.clone()));
+                            }
+                        }
+                        Status::Disconnecting => {
+                            ui.add_enabled(false, egui::Button::new("Disconnecting…"));
+                        }
+                        Status::Error(_) if self.cloud.mounts.retained(&c.id) => {
+                            if ui.button(theme::mi("Retry disconnect")).clicked() {
                                 action = Some(CloudAction::Disconnect(c.id.clone()));
                             }
                         }
@@ -421,7 +442,7 @@ impl App {
                 }
             }
             CloudAction::Open(id) => {
-                if let Status::On(l) = self.cloud.svc.status(&id) {
+                if let Status::On(l) = self.cloud.status(&id) {
                     self.navigate(s, cloud::drive_root(l));
                 }
             }
@@ -439,7 +460,10 @@ impl App {
                     return;
                 }
                 self.cloud.open_when_ready = Some((s, id));
-                self.cloud.svc.connect(c);
+                if let Err(error) = self.cloud.connect(c, None) {
+                    self.cloud.open_when_ready = None;
+                    self.notify(error);
+                }
             }
             CloudAction::Disconnect(id) => {
                 if self
@@ -450,7 +474,7 @@ impl App {
                 {
                     self.cloud.open_when_ready = None;
                 }
-                if let Err(error) = self.cloud.svc.disconnect(&id) {
+                if let Err(error) = self.cloud.mounts.disconnect(&id) {
                     self.notify(error);
                 }
             }

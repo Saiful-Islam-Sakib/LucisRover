@@ -80,7 +80,8 @@ explicit source/version diagnostics. Cloud key preparation now preserves existin
 credentials on absence/read/randomness errors, with bounded native header inspection.
 Contained process completion now retains native exit handles and rejects incomplete Windows
 lifetime observations instead of trusting an empty job counter. The new running-process owner
-is a platform prerequisite, not yet a replacement for cloud mounts or their upload-flush policy.
+now backs cloud mounts, bounded log draining and actual-exit ownership; it does not establish
+an application-specific upload-flush guarantee.
 Cloud metadata reads now distinguish missing files from malformed, unavailable, oversized,
 future-version or ambiguous input. Persistent sidebar errors block changes/startup mounts until
 explicit read-only Retry; metadata receipts and conflict recovery are still separate work.
@@ -93,7 +94,10 @@ distinguish different accepted intents; unknown credentials/accounts are never i
 Cloud prerequisites now reuse the accepted component installer instead of a detached duplicate.
 Prerequisite discovery/startup now use one coalescing owned read, actual-exit projection and
 explicit retryable diagnostics instead of detached workers/shared tool-result locks.
-Cloud mount/service ownership and upload flushing, update/terminal and feature-model composition remain.
+Cloud preparation/mount/log/watch work now has one named owner per accepted drive, retained
+admission/letter reservations and nonblocking normal-close protection. Ordinary disconnect is
+still the previous termination policy, not upload-safe completion; that is the next separate
+cloud item. Update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2674,6 +2678,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Remaining connect/mount/log/watch work still uses the legacy service and is not claimed
   migrated. Contained-process adoption, authenticated upload-safe disconnect, other stores
   and the remaining Phase 3-5/final workspace/system gates are still unfinished.
+
+- Cloud mount worker/process ownership is complete. Named per-drive tasks and the platform
+  running-process owner replace detached preparation/log/watch threads and raw child/job
+  handles. Per-request bounded updates, coalesced stop controls and retained admission/letter
+  permits survive cancellation, close/Keep running and terminal output until actual thread
+  exit. Queued Connected updates cannot overwrite an accepted Disconnecting state. Stop/
+  monitoring failures retain ownership and explicit retry; known results survive late wake
+  failure. Configuration cannot proceed while either preparation or a process is retained.
+  Normal close waits for other accepted mutations and their persistence before requesting
+  idempotent mount shutdown, then waits for actual exit. Mounted drives do not block file
+  transfers. The quit dialog explicitly distinguishes process exit from upload completion.
+  Ten added/all **140 selected cloud/component/job tests pass**, plus **21 platform process
+  tests**, fmt, strict app/platform all-target Clippy, build and whitespace. Final app gate:
+  `cloud-mount-verified-gate`. Initial parsing/module-placement issues and in-progress close/
+  queue integration mistakes were corrected before this gate, not claimed as original-source
+  behavioral reds. Injected drivers cover failed stop, monitoring/readiness failure and timeout;
+  held/panicking wakes cover actual-exit admission and retained known completion.
+  Final native Add dialog exits zero (PID 9844), matches all 2,052,000 pixels at zero tolerances/
+  no masks and preserves metadata, fixture hashes and absent backend config. Binary SHA-256:
+  `BCA59077A4486CC1E42E4F1A8BDCB203679A5EDC0BDDF8205633C0470B4A53D0`.
+  Evidence: session `refactor-cloud-tasks/mount-runtime-verification.json`.
+  No installer/UAC/credentials/account/mount mutation or native pending-mount quit UI was
+  exercised; process tests use exclusive owned children and driver effects are injected.
+  Passive startup can list WSL. **Ordinary disconnect still uses process termination, not a
+  proven VFS flush.** Cache is retained and upload success is never inferred. Authenticated
+  upload-safe disconnect is the next separate item; native cloud paths, other workers/stores
+  and remaining Phase 3-5/final full workspace/system regression are still unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
