@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 pub const HELPER_PROTOCOL_VERSION: u32 = 4;
+pub const MAX_REQUEST_BYTES: usize = 8192;
+pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HelperRequest {

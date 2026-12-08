@@ -1792,6 +1792,35 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   intentionally did not acquire a destructive timeout. IPC and actual helper-process
   lifetime remain the next prerequisite; remaining Phase 3-5/final gates are incomplete.
 
+- Helper communication ownership/bounds are complete. One-use sessions adopt the safe
+  overlapped server, verify the client PID against the retained still-live original process,
+  require newline-complete frames, cap requests at 8 KiB/responses at 64 KiB, and close the
+  pipe before waiting for actual helper exit. This replaces the synchronous connection
+  thread/cancellation race and unbounded response allocation. Session cleanup retains this
+  lifetime even during unwinding. Native elevated launch now has a safe lossless checked
+  path/parameter boundary and balanced COM; no UAC was exercised.
+- Confirmed responses remain separate from late process-exit errors. Health keeps returned
+  counters alongside both helper and task exit errors, without corrupting the JSON payload.
+  Missing/invalid mutation acknowledgments explicitly warn about unconfirmed/partial effects.
+  Accepted mutation responses deliberately have no automatic timeout: long full formats
+  must not be killed as though they had no effects. Helper failures now exit nonzero.
+  Helper framing rejects EOF-only requests before dispatch and bounds outgoing responses,
+  retaining confirmed success/failure status if its descriptive payload is oversized.
+- Fast MFT reads now receive index cancellation, a ten-minute read deadline and one shared
+  conservative 512 MiB retained-record/name allocation budget across volumes; failure falls
+  back explicitly to ordinary indexing. This is not a process-RSS guarantee or forced
+  interruption of a native filesystem call.
+  Nine added cases and all **21 selected cases pass** (13 app, three helper, two index,
+  one platform, two storage), with formatting, strict five-package all-target Clippy,
+  app/helper builds and whitespace (2747). Owned fake child helpers cover verified peers,
+  actual exit, distinct exit-7 acknowledgments, truncated/excess/stalled replies and rejected
+  unexpected clients. Pure framing/budget cases and injected health cover the rest.
+  Evidence: `refactor-storage-tasks/helper-transport-verification.json`.
+  No actual helper service/UAC/hardware SMART/real WSL/disk mutation or native UI replay.
+  This completes the health request/transport family, not native SMART/device diagnostics
+  or target identity. Accepted storage-action ownership, mutating command output/WSL
+  lifetime policies, other workers and remaining Phase 3-5/final gates are incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

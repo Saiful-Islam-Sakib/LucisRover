@@ -61,6 +61,38 @@ fn held_wake(fail: bool) -> (Wake, mpsc::Receiver<()>, Release) {
 }
 
 #[test]
+fn confirmed_admin_counters_survive_helper_exit_errors_and_distinct_worker_exit_errors() {
+    let mut health = Health::default();
+    health
+        .open_using(1, "current".into(), &Wake::new(|_| {}), |_, _| {
+            Ok(report(35))
+        })
+        .unwrap();
+    assert!(finish(&mut health).notices.is_empty());
+    let (wake, returned, release) = held_wake(true);
+    health
+        .start_administrator_using(&wake, |_| crate::winhelper::Completion {
+            result: Ok(SmartReport {
+                read_errors_total: Some(19),
+                ..report(80)
+            }),
+            exit_error: Some("helper exited with code 7".into()),
+        })
+        .unwrap();
+    returned.recv_timeout(WAIT).unwrap();
+    drop(release);
+    let update = finish(&mut health);
+    assert!(update.administrator_failed);
+    let window = health.window.as_ref().unwrap();
+    assert!(window.admin_done);
+    assert_eq!(window.report.temperature_c, Some(35));
+    assert_eq!(window.report.read_errors_total, Some(19));
+    let error = window.error.as_ref().unwrap();
+    assert!(error.contains("helper exited with code 7"));
+    assert!(error.contains("late health wake failed"));
+}
+
+#[test]
 fn closing_reopening_and_refreshing_the_same_disk_cannot_accept_an_old_native_report() {
     let mut health = Health::default();
     let (wake, returned, release) = held_wake(false);

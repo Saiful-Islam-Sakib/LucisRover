@@ -14,7 +14,7 @@ struct AdministratorRead {
     generation: u64,
     disk: u32,
     title: String,
-    task: Task<Result<SmartReport, String>>,
+    task: Task<crate::winhelper::Completion<SmartReport>>,
 }
 
 #[derive(Default)]
@@ -106,13 +106,24 @@ impl Health {
     }
 
     pub(super) fn read_administrator(&mut self, wake: &Wake) -> Result<(), String> {
-        self.read_administrator_using(wake, administrator_report)
+        self.start_administrator_using(wake, administrator_report)
     }
 
+    #[cfg(test)]
     fn read_administrator_using(
         &mut self,
         wake: &Wake,
         work: impl FnOnce(u32) -> Result<SmartReport, String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.start_administrator_using(wake, move |disk| {
+            crate::winhelper::Completion::new(work(disk))
+        })
+    }
+
+    fn start_administrator_using(
+        &mut self,
+        wake: &Wake,
+        work: impl FnOnce(u32) -> crate::winhelper::Completion<SmartReport> + Send + 'static,
     ) -> Result<(), String> {
         if self.closing {
             return Err(
@@ -128,7 +139,9 @@ impl Health {
         let control = cancel.clone();
         let task = tasks::spawn("administrator-drive-health", wake, cancel, move || {
             if control.is_cancelled() {
-                Err("Administrator health read was cancelled before dispatch.".into())
+                crate::winhelper::Completion::new(Err(
+                    "Administrator health read was cancelled before dispatch.".into(),
+                ))
             } else {
                 work(disk)
             }
@@ -219,12 +232,14 @@ impl Health {
         let Some(read) = self.administrator.take() else {
             return;
         };
-        let result = outcome
+        let completion = outcome
             .result
-            .unwrap_or_else(|error| Err(error.to_string()));
+            .unwrap_or_else(|error| crate::winhelper::Completion::new(Err(error.to_string())));
+        let result = completion.result;
         let confirmed = result.is_ok();
-        let failed = !confirmed || outcome.exit_error.is_some();
+        let failed = !confirmed || completion.exit_error.is_some() || outcome.exit_error.is_some();
         let mut errors: Vec<_> = result.as_ref().err().cloned().into_iter().collect();
+        errors.extend(completion.exit_error);
         errors.extend(outcome.exit_error.map(|error| error.to_string()));
         let current = self
             .window
@@ -259,15 +274,19 @@ fn native_report(disk: u32, _: &CancelToken) -> Result<SmartReport, String> {
     Ok(crate::winstorage::drive_health(disk))
 }
 
-fn administrator_report(disk: u32) -> Result<SmartReport, String> {
-    crate::winhelper::perform(HelperRequest {
+fn administrator_report(disk: u32) -> crate::winhelper::Completion<SmartReport> {
+    let completion = crate::winhelper::perform_detailed(HelperRequest {
         version: HELPER_PROTOCOL_VERSION,
         action: HelperAction::ReadDriveHealth { disk_number: disk },
-    })
-    .and_then(|json| {
+    });
+    let result = completion.result.and_then(|json| {
         serde_json::from_str(&json)
             .map_err(|error| format!("The helper sent an unreadable health answer: {error}"))
-    })
+    });
+    crate::winhelper::Completion {
+        result,
+        exit_error: completion.exit_error,
+    }
 }
 
 #[cfg(test)]

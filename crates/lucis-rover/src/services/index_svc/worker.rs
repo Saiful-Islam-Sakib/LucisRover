@@ -243,7 +243,7 @@ fn fast_first_index(shared: &Shared, roots: &[PathBuf]) -> Result<bool, String> 
     if drives.is_empty() || shared.stopped() {
         return Ok(false);
     }
-    match crate::winhelper::index_volumes(&drives) {
+    match crate::winhelper::index_volumes(&drives, shared.cancel.flag()) {
         Ok(volumes) => {
             if shared.stopped() {
                 return Ok(false);

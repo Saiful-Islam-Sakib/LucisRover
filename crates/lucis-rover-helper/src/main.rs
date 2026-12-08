@@ -12,7 +12,8 @@ use std::{
 
 use lucis_rover_platform::process::{self, MAX_OUTPUT, RunError};
 use lucis_rover_storage::helper::{
-    HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest, HelperResponse,
+    HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest, HelperResponse, MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
 };
 use windows::{
     Win32::{
@@ -35,9 +36,13 @@ use windows::{
 
 mod diskadmin;
 
-fn main() {
-    if let Err(error) = serve() {
-        eprintln!("{error}");
+fn main() -> std::process::ExitCode {
+    match serve() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 
@@ -111,32 +116,49 @@ fn connect_pipe(pipe_name: &OsStr) -> Result<File, String> {
 }
 
 fn serve_request(file: &mut File) -> Result<(), String> {
-    const MAX_REQUEST_BYTES: u64 = 8192;
-    let mut reader = BufReader::new(&mut *file).take(MAX_REQUEST_BYTES + 1);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("Couldn't read the storage request: {e}"))?;
-    drop(reader);
-    let response = match line.len() as u64 {
-        len if len > MAX_REQUEST_BYTES => HelperResponse {
-            ok: false,
-            message: "The storage request is too large.".into(),
-        },
-        _ => match serde_json::from_str::<HelperRequest>(&line) {
-            Ok(request) => process_request(request),
-            Err(e) => HelperResponse {
-                ok: false,
-                message: format!("Invalid storage request: {e}"),
-            },
-        },
+    let response = match request_from_reader(&mut *file) {
+        Ok(request) => process_request(request),
+        Err(message) => HelperResponse { ok: false, message },
     };
-    serde_json::to_writer(&mut *file, &response)
+    let bytes = response_bytes(response)?;
+    file.write_all(&bytes)
         .map_err(|e| format!("Couldn't send the result to the app: {e}"))?;
-    file.write_all(b"\n")
-        .and_then(|_| file.flush())
+    file.flush()
         .map_err(|e| format!("Couldn't finish the response: {e}"))?;
     Ok(())
+}
+
+fn request_from_reader(reader: impl Read) -> Result<HelperRequest, String> {
+    let mut line = Vec::new();
+    BufReader::new(reader)
+        .take((MAX_REQUEST_BYTES + 1) as u64)
+        .read_until(b'\n', &mut line)
+        .map_err(|error| format!("Couldn't read the storage request: {error}"))?;
+    if line.len() > MAX_REQUEST_BYTES {
+        return Err("The storage request is too large.".into());
+    }
+    if !line.ends_with(b"\n") {
+        return Err("No complete storage request frame was received; nothing was started.".into());
+    }
+    serde_json::from_slice(&line).map_err(|error| format!("Invalid storage request: {error}"))
+}
+
+fn response_bytes(response: HelperResponse) -> Result<Vec<u8>, String> {
+    let mut bytes = serde_json::to_vec(&response)
+        .map_err(|error| format!("Couldn't encode the helper response: {error}"))?;
+    if bytes.len() >= MAX_RESPONSE_BYTES {
+        bytes = serde_json::to_vec(&HelperResponse {
+            ok: response.ok,
+            message: if response.ok {
+                "The storage action completed, but its response exceeded its byte limit. Refresh to inspect the result."
+            } else {
+                "The storage helper error exceeded its byte limit. The action may have partially completed; rescan before retrying."
+            }.into(),
+        })
+        .map_err(|error| format!("Couldn't encode the bounded helper error: {error}"))?;
+    }
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 fn process_request(request: HelperRequest) -> HelperResponse {
@@ -572,6 +594,38 @@ fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn only_a_complete_bounded_request_frame_can_be_dispatched() {
+        let request = HelperRequest {
+            version: HELPER_PROTOCOL_VERSION,
+            action: HelperAction::ReadDriveHealth { disk_number: 7 },
+        };
+        let mut bytes = serde_json::to_vec(&request).unwrap();
+        assert!(
+            request_from_reader(bytes.as_slice())
+                .unwrap_err()
+                .contains("complete")
+        );
+        bytes.push(b'\n');
+        assert_eq!(request_from_reader(bytes.as_slice()).unwrap(), request);
+        assert!(
+            request_from_reader(vec![b'x'; MAX_REQUEST_BYTES + 1].as_slice())
+                .unwrap_err()
+                .contains("too large")
+        );
+        for ok in [false, true] {
+            let bytes = response_bytes(HelperResponse {
+                ok,
+                message: "x".repeat(MAX_RESPONSE_BYTES),
+            })
+            .unwrap();
+            assert!(bytes.len() <= MAX_RESPONSE_BYTES && bytes.ends_with(b"\n"));
+            let response: HelperResponse = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(response.ok, ok);
+            assert!(response.message.contains("byte limit"));
+        }
+    }
 
     #[test]
     fn health_commands_use_private_job_capture_with_time_and_output_bounds() {

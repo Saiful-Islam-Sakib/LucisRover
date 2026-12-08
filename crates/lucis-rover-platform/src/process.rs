@@ -25,7 +25,10 @@ use windows::Win32::{
     },
 };
 
+mod owned;
 mod startup;
+
+pub use owned::OwnedProcess;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;

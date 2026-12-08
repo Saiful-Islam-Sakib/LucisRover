@@ -245,6 +245,14 @@ pub fn write_end(w: &mut impl Write, error: Option<&str>) -> io::Result<()> {
 
 /// Reads records written by [`write_record`] until the end marker.
 pub fn read_records(r: &mut impl Read) -> Result<Vec<MftRecord>, String> {
+    read_records_with_budget(r, &mut (512 * 1024 * 1024))
+}
+
+/// Shares a conservative retained-record/name allocation budget across volume streams.
+pub fn read_records_with_budget(
+    r: &mut impl Read,
+    budget: &mut usize,
+) -> Result<Vec<MftRecord>, String> {
     let io = |e: io::Error| format!("The index helper stopped unexpectedly: {e}");
     let mut out = Vec::new();
     let mut b8 = [0; 8];
@@ -267,7 +275,14 @@ pub fn read_records(r: &mut impl Read) -> Result<Vec<MftRecord>, String> {
         r.read_exact(&mut b4).map_err(io)?;
         let attrs = u32::from_le_bytes(b4);
         r.read_exact(&mut b2).map_err(io)?;
-        let mut units = vec![0u8; u16::from_le_bytes(b2) as usize * 2];
+        let length = u16::from_le_bytes(b2) as usize;
+        // Account for vector growth and worst-case UTF-8 string capacity before allocating.
+        let charge =
+            std::mem::size_of::<MftRecord>() * (if out.is_empty() { 6 } else { 2 }) + length * 6;
+        *budget = budget.checked_sub(charge).ok_or_else(|| {
+            "The index helper exceeded its record-memory budget; use ordinary indexing.".to_owned()
+        })?;
+        let mut units = vec![0u8; length * 2];
         r.read_exact(&mut units).map_err(io)?;
         let units: Vec<u16> = units
             .as_chunks::<2>()
@@ -287,6 +302,35 @@ pub fn read_records(r: &mut impl Read) -> Result<Vec<MftRecord>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_memory_budget_is_shared_across_completed_volumes() {
+        let record = MftRecord {
+            frn: 7,
+            parent: 5,
+            attrs: 0,
+            name: "x".repeat(60),
+        };
+        let mut wire = vec![];
+        write_record(&mut wire, &record).unwrap();
+        write_end(&mut wire, None).unwrap();
+        let mut budget = 800;
+        assert_eq!(
+            read_records_with_budget(&mut wire.as_slice(), &mut budget).unwrap(),
+            vec![record]
+        );
+        assert!(
+            read_records_with_budget(&mut wire.as_slice(), &mut budget)
+                .unwrap_err()
+                .contains("memory budget")
+        );
+        let mut truncated = &wire[..20];
+        assert!(
+            read_records_with_budget(&mut truncated, &mut 800)
+                .unwrap_err()
+                .contains("stopped unexpectedly")
+        );
+    }
 
     fn usn_v2(frn: u64, parent: u64, attrs: u32, name: &str) -> Vec<u8> {
         let units: Vec<u8> = name.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
