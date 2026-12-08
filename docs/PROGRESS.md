@@ -52,8 +52,8 @@ Content snippets now have bounded owned native-aware reads, immutable path/query
 and related listing/F5/operation freshness. Search-result refreshes retain query,
 selection and a completed listing revision. Name-index maintenance now retains its
 actual-live task through reconfiguration/shutdown, including scoped rebuilds and
-explicit task/lock/watch/cache diagnostics. Nested index-walk supervision and content
-writer ownership are the next worker items.
+explicit task/lock/watch/cache diagnostics. Nested folder readers are now supervised,
+bounded and joined through cancellation/failure. Content writer ownership is next.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1363,6 +1363,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   not be described as a successful exit-code assertion.
   Evidence: `refactor-index-workers/harness-exit-verification.json`. This strengthens
   the existing harness; full asserted native CI/performance/system coverage remains pending.
+
+- Nested name-index readers are supervised after two bounded owned-child red probes
+  reproduced indefinite waiting on a reader panic and startup failure after one reader
+  started (2606). Named scoped readers now have explicit spawn/panic/queue outcomes,
+  bounded result delivery, cancellation-aware collection and close-before-join guards.
+  Cancellation waits for executing reads, and late errors survive receiver closure.
+  Folder-level read failures retain readable siblings with bounded partial diagnostics;
+  the name service retains distinct cache/watch/scan notes instead of overwriting them.
+  Rebuild results are explicitly joined on normal/error/cancel paths. The index crate
+  reuses Core's hardened panic formatter through one workspace dependency edge; no
+  package versions changed. The benchmark consumes the same fallible build contract.
+  Three new regression cases plus their bounded child entry point and all **32 selected
+  cases** pass (16 app, ten Core, six index), with formatting, strict selected-package
+  all-target Clippy, app build and whitespace (2608).
+  Native `checked.png` matches raw-zero (2610); the independently exit-checked replay
+  exits zero and differs only in the 66 elapsed-digit pixels recorded above (2612/2614).
+  Selected data, isolated cache and persistent fixture hashes survive.
+  The retained owned 100k-file workload indexes 100,001 records in **158.9 ms**, with
+  cache save/load 29.2/56.4 ms (2617; `docs/PERF.md`). This is one local debug observation,
+  not a statistical improvement or CI threshold. Exclusive temporary test/cache roots
+  are cleaned; only the already-retained 100k corpus remains for final regression.
+  Evidence: `refactor-index-workers/walk-verification.json`. Native entry-name/metadata
+  limitations, content writers, other workers and all remaining Phase 3-5/final gates
+  remain incomplete; no real-drive traversal/admin action was exercised.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

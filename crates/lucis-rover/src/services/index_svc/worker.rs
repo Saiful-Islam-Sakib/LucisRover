@@ -105,76 +105,103 @@ fn maintain<'scope>(
     let mut build = None;
     let mut last_save = Instant::now();
     let mut saved_changes = shared.changes.load(Ordering::Relaxed);
-    while !shared.stopped() {
-        if build_at.is_some_and(|at| Instant::now() >= at) {
-            build_at = None;
-            build = Some(start_build(scope, shared, roots.to_vec())?);
-        }
-        if build.is_some() {
-            shared.wake.request_after(Duration::from_millis(500));
-        }
-        shared.nap(if build.is_some() {
-            Duration::from_millis(250)
-        } else {
-            Duration::from_secs(1)
-        });
-        if build.as_ref().is_some_and(|build| build.is_finished())
-            && let Some(build) = build.take()
-        {
-            let fresh = build.join().map_err(|payload| {
-                format!(
-                    "File-name index rebuild panicked: {}",
-                    tasks::panic_message(payload)
-                )
-            })?;
-            if shared.stopped() {
-                return Ok(());
+    let result = (|| {
+        while !shared.stopped() {
+            if build_at.is_some_and(|at| Instant::now() >= at) {
+                build_at = None;
+                build = Some(start_build(scope, shared, roots.to_vec())?);
             }
-            let fresh = fresh.ok_or("File-name indexing stopped unexpectedly.")?;
-            let replay = shared
-                .replay
-                .lock()
-                .map_err(|_| "The file-name index replay lock is poisoned.")?
-                .take()
-                .unwrap_or_default();
-            shared.swap(fresh)?;
-            shared
-                .dirty
-                .lock()
-                .map_err(|_| "The file-name index change lock is poisoned.")?
-                .extend(replay);
+            if build.is_some() {
+                shared.wake.request_after(Duration::from_millis(500));
+            }
+            shared.nap(if build.is_some() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(1)
+            });
+            if build.as_ref().is_some_and(|build| build.is_finished())
+                && let Some(build) = build.take()
+            {
+                let fresh = join_build(build)?;
+                if shared.stopped() {
+                    return Ok(());
+                }
+                let fresh = fresh.ok_or("File-name indexing stopped unexpectedly.")?;
+                let replay = shared
+                    .replay
+                    .lock()
+                    .map_err(|_| "The file-name index replay lock is poisoned.")?
+                    .take()
+                    .unwrap_or_default();
+                if let Some(note) = fresh.issues.note() {
+                    shared.set_note(note)?;
+                }
+                shared.swap(fresh.index)?;
+                shared
+                    .dirty
+                    .lock()
+                    .map_err(|_| "The file-name index change lock is poisoned.")?
+                    .extend(replay);
+                apply_dirty(shared)?;
+                shared
+                    .progress
+                    .store(shared.read()?.live(), Ordering::Relaxed);
+                shared.set_phase(Phase::Ready)?;
+                save(shared, cache)?;
+                last_save = Instant::now();
+                saved_changes = shared.changes.load(Ordering::Relaxed);
+            }
+            if build.is_none()
+                && build_at.is_none()
+                && shared.overflow.swap(false, Ordering::Relaxed)
+            {
+                shared.set_phase(Phase::Refreshing)?;
+                build = Some(start_build(scope, shared, roots.to_vec())?);
+            }
             apply_dirty(shared)?;
-            shared
-                .progress
-                .store(shared.read()?.live(), Ordering::Relaxed);
-            shared.set_phase(Phase::Ready)?;
-            save(shared, cache)?;
-            last_save = Instant::now();
-            saved_changes = shared.changes.load(Ordering::Relaxed);
+            let changes = shared.changes.load(Ordering::Relaxed);
+            if build.is_none() && changes != saved_changes && last_save.elapsed() >= SAVE_EVERY {
+                save(shared, cache)?;
+                last_save = Instant::now();
+                saved_changes = changes;
+            }
         }
-        if build.is_none() && build_at.is_none() && shared.overflow.swap(false, Ordering::Relaxed) {
-            shared.set_phase(Phase::Refreshing)?;
-            build = Some(start_build(scope, shared, roots.to_vec())?);
-        }
-        apply_dirty(shared)?;
-        let changes = shared.changes.load(Ordering::Relaxed);
-        if build.is_none() && changes != saved_changes && last_save.elapsed() >= SAVE_EVERY {
-            save(shared, cache)?;
-            last_save = Instant::now();
-            saved_changes = changes;
-        }
+        Ok::<_, String>(())
+    })();
+    if result.is_err() {
+        shared.cancel.cancel();
     }
-    if build.is_none() && shared.changes.load(Ordering::Relaxed) != saved_changes {
+    let building = build.is_some();
+    let joined = build.map_or(Ok(()), |build| join_build(build).map(|_| ()));
+    match (result, joined) {
+        (Err(error), Err(join_error)) if error != join_error => {
+            return Err(format!("{error}\n{join_error}"));
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+        (Ok(()), Ok(())) => {}
+    }
+    if !building && shared.changes.load(Ordering::Relaxed) != saved_changes {
         save(shared, cache)?;
     }
     Ok(())
+}
+
+fn join_build(
+    build: thread::ScopedJoinHandle<'_, lucis_rover_index::walk::BuildResult>,
+) -> lucis_rover_index::walk::BuildResult {
+    build.join().map_err(|payload| {
+        format!(
+            "File-name index rebuild panicked: {}",
+            tasks::panic_message(payload)
+        )
+    })?
 }
 
 fn start_build<'scope>(
     scope: &'scope Scope<'scope, '_>,
     shared: &Arc<Shared>,
     roots: Vec<PathBuf>,
-) -> Result<thread::ScopedJoinHandle<'scope, Option<Index>>, String> {
+) -> Result<thread::ScopedJoinHandle<'scope, lucis_rover_index::walk::BuildResult>, String> {
     *shared
         .replay
         .lock()
@@ -338,12 +365,15 @@ pub(super) fn apply_dirty(shared: &Shared) -> Result<(), String> {
                         .into_iter()
                         .map(|child| (child, PathBuf::from(index.path(child) + "\\")))
                         .collect();
-                    lucis_rover_index::walk::walk_into(
+                    let issues = lucis_rover_index::walk::walk_into(
                         &mut index,
                         starts,
                         &AtomicUsize::new(0),
                         shared.cancel.flag(),
-                    );
+                    )?;
+                    if let Some(note) = issues.and_then(|issues| issues.note()) {
+                        shared.set_note(note)?;
+                    }
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     if let Some(parent) = directory.parent() {

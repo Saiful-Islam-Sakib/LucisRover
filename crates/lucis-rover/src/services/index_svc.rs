@@ -3,7 +3,7 @@
 use super::tasks::{self, CancelToken, Task, Wake};
 use lucis_rover_index::store::Index;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
@@ -16,6 +16,7 @@ use std::{
 mod worker;
 
 const MAX_DIRTY: usize = 10_000;
+const MAX_NOTES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Phase {
@@ -32,7 +33,7 @@ pub(crate) struct Shared {
     pub changes: AtomicU64,
     pub progress: AtomicUsize,
     phase: Mutex<Phase>,
-    note: Mutex<Option<String>>,
+    note: Mutex<VecDeque<String>>,
     cancel: CancelToken,
     dirty: Mutex<HashSet<PathBuf>>,
     replay: Mutex<Option<HashSet<PathBuf>>>,
@@ -48,7 +49,7 @@ impl Shared {
             changes: AtomicU64::new(0),
             progress: AtomicUsize::new(0),
             phase: Mutex::new(Phase::Loading),
-            note: Mutex::new(None),
+            note: Mutex::new(VecDeque::new()),
             cancel: CancelToken::default(),
             dirty: Mutex::new(HashSet::new()),
             replay: Mutex::new(None),
@@ -88,7 +89,13 @@ impl Shared {
 
     pub fn note(&self) -> Option<String> {
         match self.note.lock() {
-            Ok(note) => note.clone(),
+            Ok(notes) => (!notes.is_empty()).then(|| {
+                notes
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }),
             Err(_) => Some("The file-name index diagnostic lock is poisoned.".into()),
         }
     }
@@ -103,13 +110,16 @@ impl Shared {
     }
 
     fn set_note(&self, message: String) -> Result<(), String> {
-        let mut note = self
+        let mut notes = self
             .note
             .lock()
             .map_err(|_| "The file-name index diagnostic lock is poisoned.")?;
-        if note.as_ref() != Some(&message) {
-            *note = Some(message);
-            drop(note);
+        if !notes.contains(&message) {
+            if notes.len() == MAX_NOTES {
+                notes.pop_front();
+            }
+            notes.push_back(message);
+            drop(notes);
             self.wake.request();
         }
         Ok(())

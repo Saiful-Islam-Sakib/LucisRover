@@ -2643,6 +2643,7 @@ name = "lucis-rover-index"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "lucis-rover-core",
  "regex",
  "windows 0.101.0",
 ]

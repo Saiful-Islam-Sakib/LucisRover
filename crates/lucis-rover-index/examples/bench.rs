@@ -25,7 +25,13 @@ fn main() {
         roots.into_iter().map(PathBuf::from).collect()
     };
     let t = Instant::now();
-    let ix = walk::build(&roots, &AtomicUsize::new(0), &AtomicBool::new(false)).unwrap();
+    let built = walk::build(&roots, &AtomicUsize::new(0), &AtomicBool::new(false))
+        .unwrap()
+        .expect("Benchmark traversal was cancelled");
+    if let Some(note) = built.issues.note() {
+        eprintln!("{note}");
+    }
+    let ix = built.index;
     println!("indexed {} items in {:.1?}", ix.live(), t.elapsed());
     let cache = std::env::temp_dir().join("mpix-bench.bin");
     let t = Instant::now();

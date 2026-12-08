@@ -4,14 +4,17 @@ use std::{
     collections::VecDeque,
     fs,
     os::windows::fs::MetadataExt,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+use lucis_rover_core::tasks::panic_message;
 
 use crate::store::{F_DIR, F_HIDDEN, F_REPARSE, F_SYSTEM, FsEntry, Index, UNKNOWN_SIZE};
 
@@ -103,40 +106,116 @@ struct Queue {
 }
 
 impl Queue {
-    fn push(&self, item: (u32, PathBuf)) {
-        self.items.lock().unwrap().0.push_back(item);
+    fn push(&self, item: (u32, PathBuf)) -> Result<(), String> {
+        let mut state = self
+            .items
+            .lock()
+            .map_err(|_| "The folder-reader queue is poisoned.")?;
+        if state.1 {
+            return Err("The folder-reader queue closed unexpectedly.".into());
+        }
+        state.0.push_back(item);
         self.ready.notify_one();
+        Ok(())
     }
 
-    fn pop(&self) -> Option<(u32, PathBuf)> {
-        let mut g = self.items.lock().unwrap();
+    fn pop(&self) -> Result<Option<(u32, PathBuf)>, String> {
+        let mut state = self
+            .items
+            .lock()
+            .map_err(|_| "The folder-reader queue is poisoned.")?;
         loop {
-            if let Some(item) = g.0.pop_front() {
-                return Some(item);
+            if state.1 {
+                return Ok(None);
             }
-            if g.1 {
-                return None;
+            if let Some(item) = state.0.pop_front() {
+                return Ok(Some(item));
             }
-            g = self.ready.wait(g).unwrap();
+            state = self
+                .ready
+                .wait(state)
+                .map_err(|_| "The folder-reader queue is poisoned.")?;
         }
     }
 
-    fn close(&self) {
-        self.items.lock().unwrap().1 = true;
+    fn close(&self) -> Result<(), String> {
+        let result = self
+            .items
+            .lock()
+            .map(|mut state| {
+                state.1 = true;
+                state.0.clear();
+            })
+            .map_err(|_| "The folder-reader queue is poisoned.".into());
         self.ready.notify_all();
+        result
     }
 }
 
+struct CloseQueue<'a>(&'a Queue);
+
+impl Drop for CloseQueue<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.close() {
+            eprintln!("{error}");
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Issues {
+    pub folders: usize,
+    pub first: Option<String>,
+}
+
+impl Issues {
+    fn record(&mut self, path: &Path, error: &std::io::Error) {
+        self.folders = self.folders.saturating_add(1);
+        if self.first.is_none() {
+            self.first = Some(format!("{}: {error}", path.display()));
+        }
+    }
+
+    pub fn note(&self) -> Option<String> {
+        self.first.as_ref().map(|error| {
+            format!(
+                "During file-name indexing, {} folders couldn't be read. First error: {error}",
+                self.folders
+            )
+        })
+    }
+}
+
+pub struct Built {
+    pub index: Index,
+    pub issues: Issues,
+}
+
+pub type BuildResult = Result<Option<Built>, String>;
+
+type ReadResult = Result<(u32, PathBuf, std::io::Result<Vec<FsEntry>>), String>;
+
 /// Reads every folder below `starts` (record id, path) into `index`. `progress` counts items.
-/// Returns false if cancelled.
+/// Returns `None` if cancelled; executing readers exit before this function returns.
 pub fn walk_into(
     index: &mut Index,
     starts: Vec<(u32, PathBuf)>,
     progress: &AtomicUsize,
     cancel: &AtomicBool,
-) -> bool {
+) -> Result<Option<Issues>, String> {
+    walk_with(index, starts, progress, cancel, &read_entries, |_| Ok(()))
+}
+
+fn walk_with(
+    index: &mut Index,
+    starts: Vec<(u32, PathBuf)>,
+    progress: &AtomicUsize,
+    cancel: &AtomicBool,
+    read: &(impl Fn(&Path) -> std::io::Result<Vec<FsEntry>> + Sync),
+    mut prepare_worker: impl FnMut(usize) -> std::io::Result<()>,
+) -> Result<Option<Issues>, String> {
     if starts.is_empty() {
-        return true;
+        return Ok((!cancel.load(Ordering::Relaxed)).then(Issues::default));
     }
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -148,53 +227,119 @@ pub fn walk_into(
     };
     let mut outstanding = starts.len();
     for s in starts {
-        queue.push(s);
+        queue.push(s)?;
     }
-    let (tx, rx) = mpsc::channel::<(u32, PathBuf, Vec<FsEntry>)>();
-    let mut finished = true;
     std::thread::scope(|scope| {
-        for _ in 0..threads {
-            let (queue, tx) = (&queue, tx.clone());
-            scope.spawn(move || {
-                background_priority();
-                while let Some((id, path)) = queue.pop() {
-                    let entries = if cancel.load(Ordering::Relaxed) {
-                        Vec::new()
-                    } else {
-                        read_entries(&path).unwrap_or_default()
-                    };
-                    if tx.send((id, path, entries)).is_err() {
-                        break;
+        // Both guards belong inside the scope so unwinding unblocks readers before joining.
+        let (tx, rx) = mpsc::sync_channel::<ReadResult>(threads * 2);
+        let _close = CloseQueue(&queue);
+        let mut readers = Vec::with_capacity(threads);
+        let result = (|| {
+            for number in 0..threads {
+                let (queue, tx) = (&queue, tx.clone());
+                let reader = prepare_worker(number)
+                    .and_then(|_| {
+                        std::thread::Builder::new()
+                            .name(format!("lucis-index-folder-{number}"))
+                            .spawn_scoped(scope, move || read_folders(queue, tx, cancel, read))
+                    })
+                    .map_err(|error| format!("Couldn't start folder reader {number}: {error}"))?;
+                readers.push(reader);
+            }
+            drop(tx);
+            let mut issues = Issues::default();
+            while outstanding > 0 {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let (id, path, entries) = match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(result) => result?,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        return Err("Folder readers exited before traversal completed.".into());
+                    }
+                };
+                outstanding -= 1;
+                let entries = match entries {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        issues.record(&path, &error);
+                        continue;
+                    }
+                };
+                progress.fetch_add(entries.len(), Ordering::Relaxed);
+                for entry in &entries {
+                    let child = index.add(id, entry);
+                    if entry.flags & F_DIR != 0 && entry.flags & F_REPARSE == 0 {
+                        outstanding += 1;
+                        queue.push((child, path.join(&entry.name)))?;
                     }
                 }
-            });
-        }
-        drop(tx);
-        while outstanding > 0 {
-            let Ok((id, path, entries)) = rx.recv() else {
-                break;
-            };
-            outstanding -= 1;
-            if cancel.load(Ordering::Relaxed) {
-                finished = false;
-                continue;
             }
-            progress.fetch_add(entries.len(), Ordering::Relaxed);
-            for e in &entries {
-                let child = index.add(id, e);
-                if e.flags & F_DIR != 0 && e.flags & F_REPARSE == 0 {
-                    outstanding += 1;
-                    queue.push((child, path.join(&e.name)));
+            Ok((!cancel.load(Ordering::Relaxed)).then_some(issues))
+        })();
+        let mut failures = Vec::new();
+        if let Err(error) = queue.close() {
+            failures.push(error);
+        }
+        drop(rx);
+        for reader in readers {
+            let result = reader
+                .join()
+                .map_err(|payload| format!("Folder reader panicked: {}", panic_message(payload)))
+                .and_then(|result| result);
+            if let Err(error) = result
+                && !failures.contains(&error)
+            {
+                failures.push(error);
+            }
+        }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                if !failures.contains(&error) {
+                    failures.insert(0, error);
                 }
+                None
+            }
+        };
+        if failures.is_empty() {
+            Ok(result)
+        } else {
+            Err(failures.join("\n"))
+        }
+    })
+}
+
+fn read_folders(
+    queue: &Queue,
+    tx: mpsc::SyncSender<ReadResult>,
+    cancel: &AtomicBool,
+    read: &(impl Fn(&Path) -> std::io::Result<Vec<FsEntry>> + Sync),
+) -> Result<(), String> {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        background_priority();
+        while !cancel.load(Ordering::Relaxed)
+            && let Some((id, path)) = queue.pop()?
+        {
+            let entries = read(&path);
+            if tx.send(Ok((id, path, entries))).is_err() {
+                break;
             }
         }
-        queue.close();
-    });
-    finished && !cancel.load(Ordering::Relaxed)
+        Ok(())
+    }))
+    .map_err(|payload| format!("Folder reader panicked: {}", panic_message(payload)))
+    .and_then(|result| result);
+    if let Err(error) = &result {
+        // The join result also retains this failure if cancellation closes the channel first.
+        let _ = tx.send(Err(error.clone()));
+    }
+    result
 }
 
 /// A fresh index of the given drive roots (e.g. `C:\`).
-pub fn build(roots: &[PathBuf], progress: &AtomicUsize, cancel: &AtomicBool) -> Option<Index> {
+pub fn build(roots: &[PathBuf], progress: &AtomicUsize, cancel: &AtomicBool) -> BuildResult {
     let mut index = Index::new();
     let starts = roots
         .iter()
@@ -203,67 +348,29 @@ pub fn build(roots: &[PathBuf], progress: &AtomicUsize, cancel: &AtomicBool) -> 
             (index.add_root(&name), r.clone())
         })
         .collect();
-    walk_into(&mut index, starts, progress, cancel).then_some(index)
+    Ok(walk_into(&mut index, starts, progress, cancel)?.map(|issues| Built { index, issues }))
 }
 
 /// Re-reads folder `dir` (and any new subfolders) into `index`.
-pub fn refresh_dir(index: &mut Index, dir: &Path) {
+pub fn refresh_dir(index: &mut Index, dir: &Path) -> Result<Option<Issues>, String> {
     let Some(id) = index.lookup(&dir.to_string_lossy()) else {
-        return;
+        return Err(format!(
+            "Folder is not in the file-name index: {}",
+            dir.display()
+        ));
     };
-    let Ok(entries) = read_entries(dir) else {
-        return;
-    };
+    let entries =
+        read_entries(dir).map_err(|error| format!("Couldn't read {}: {error}", dir.display()))?;
     let new_dirs = index.rescan_dir(id, &entries);
     let starts = new_dirs
         .into_iter()
         .map(|c| (c, PathBuf::from(index.path(c))))
         .collect();
-    walk_into(index, starts, &AtomicUsize::new(0), &AtomicBool::new(false));
+    walk_into(index, starts, &AtomicUsize::new(0), &AtomicBool::new(false))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::query::Query;
-    use crate::store::Visibility;
-
-    #[test]
-    fn builds_and_refreshes_a_real_folder() {
-        let root = std::env::temp_dir().join(format!("mpix-walk-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("a/b")).unwrap();
-        fs::write(root.join("a/b/deep.txt"), "x").unwrap();
-        fs::write(root.join("top.md"), "y").unwrap();
-
-        let mut index = Index::new();
-        let name = root.to_string_lossy().into_owned();
-        let r = index.add_root(&name);
-        assert!(walk_into(
-            &mut index,
-            vec![(r, root.clone())],
-            &AtomicUsize::new(0),
-            &AtomicBool::new(false)
-        ));
-        let q = Query::parse("deep").unwrap();
-        let hits = index
-            .search(&q, None, Visibility::default(), &AtomicBool::new(false))
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert!(index.path(hits[0]).ends_with(r"a\b\deep.txt"));
-
-        fs::create_dir(root.join("a/new")).unwrap();
-        fs::write(root.join("a/new/fresh.txt"), "z").unwrap();
-        refresh_dir(&mut index, &root.join("a"));
-        let q = Query::parse("fresh").unwrap();
-        let n = index
-            .search(&q, None, Visibility::default(), &AtomicBool::new(false))
-            .unwrap()
-            .len();
-        assert_eq!(n, 1);
-        fs::remove_dir_all(&root).unwrap();
-    }
-}
+mod tests;
 
 #[cfg(test)]
 #[test]

@@ -23,7 +23,7 @@ debug-build reference points, not performance guarantees or CI thresholds.
 | App private bytes 2.5 s after starting the 100k listing | 107 MiB |
 | Index walk of the 100k-file fixture (100,001 records including root) | 190.8 ms |
 | Index-cache write (5 MB) / read | 32.2 ms / 70.9 ms |
-| `ext:txt` query, 100,000 results | search 11.2 ms; sort 70.2 ms |
+| `ext:txt` query, 100,000 results | search 11.2 ms; query plus sort 70.2 ms |
 
 The 100k listing time is the app's own `Listed in …` status. It covers background enumeration
 and metadata collection, plus waiting for the UI consumer when the pipeline is bounded. It
@@ -64,3 +64,23 @@ The owned fixture is `target\refactor-listing-perf-9bc05773`; creation used crea
 and enumeration verified every entry is an ordinary zero-byte file. It remains available for
 final regression and should be removed afterwards, never by deleting the broad `target`
 directory. Screenshots/configurations are in session artifact `files\refactor-listing-tasks`.
+
+## Supervised index-reader check
+
+The Phase 3 nested-reader change reuses that retained, verified 100,000-empty-file corpus.
+One local debug run reports:
+
+| Workload | Result |
+|---|---:|
+| Folder index, including its root record | 100,001 records in 158.9 ms |
+| Index-cache write / read | 29.2 ms / 56.4 ms |
+| `ext:txt` query | 100,000 results in 14.4 ms |
+| Query plus name sort, cumulative | 94.9 ms |
+
+The example's `+sort` output is cumulative since query start, not isolated sort time.
+The earlier table now labels that value accordingly. The file count and zero-byte sizes
+were checked before this run. The separate temporary cache directory was created
+exclusively and removed afterwards; no fixed-drive discovery/default scan was used.
+The corpus remains for the final regression. This single warm-filesystem sample is not a
+paired statistical comparison, improvement claim, end-to-end UI measurement or CI threshold.
+Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
