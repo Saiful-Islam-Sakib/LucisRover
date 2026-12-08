@@ -46,6 +46,7 @@ const RECALL_ON_OPEN: u32 = 0x4_0000;
 const PINNED: u32 = 0x8_0000;
 const UNPINNED: u32 = 0x10_0000;
 const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+const MAX_ERRORS: usize = 12;
 
 /// Attribute flags worth showing, with a short explanation.
 pub const FLAGS: &[(u32, &str, &str)] = &[
@@ -102,13 +103,34 @@ pub struct Item {
     pub links: Option<u32>,
     pub file_id: Option<String>,
     /// What kind of reparse point it is, and where a link points.
-    pub reparse: Option<(String, Option<PathBuf>)>,
+    pub reparse: Option<Reparse>,
     /// Alternate data streams: name and size.
     pub streams: Vec<(String, u64)>,
     pub owner: Option<String>,
     pub holders: Vec<String>,
     /// Mode bits, owner and so on for files inside WSL (`\\wsl.localhost\…`).
     pub linux: Option<Result<crate::wsl::LinuxMeta, String>>,
+}
+
+#[derive(Clone)]
+pub struct Reparse {
+    pub kind: String,
+    pub target: Option<LinkTarget>,
+}
+
+#[derive(Clone)]
+pub struct LinkTarget {
+    pub path: PathBuf,
+    pub resolved: PathBuf,
+    pub state: TargetState,
+}
+
+#[derive(Clone)]
+pub enum TargetState {
+    Directory,
+    File,
+    Missing,
+    Unavailable(String),
 }
 
 /// Running totals for folders and multiple items.
@@ -119,6 +141,7 @@ pub struct Totals {
     pub size: u64,
     pub on_disk: u64,
     pub unreadable: u64,
+    pub errors: Vec<String>,
     pub done: bool,
 }
 
@@ -135,7 +158,14 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
         return state;
     }
     if let [one] = paths {
-        state.item = Some(item(one));
+        match item(one) {
+            Ok(item) => state.item = Some(item),
+            Err(error) => {
+                record_error(&mut state.totals, one, error);
+                state.totals.done = true;
+                return state;
+            }
+        }
         if stop.load(Ordering::Relaxed) {
             return state;
         }
@@ -166,11 +196,9 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
 }
 
 /// Everything about one item (not following links).
-pub fn item(path: &Path) -> Item {
+pub fn item(path: &Path) -> std::io::Result<Item> {
     let mut it = Item::default();
-    let Ok(md) = osfs::symlink_metadata(path) else {
-        return it;
-    };
+    let md = osfs::symlink_metadata(path)?;
     it.is_dir = md.is_dir() || lucis_rover_ops::platform::is_dir_link(&md);
     it.size = if md.is_dir() { 0 } else { md.len() };
     it.created = md.created().ok();
@@ -218,22 +246,49 @@ pub fn item(path: &Path) -> Item {
     }
     if let Some((distro, p)) = crate::wsl::linux_location(path) {
         it.linux = Some(crate::wsl::linux_meta(&distro, &p));
-        return it;
+        return Ok(it);
     }
     it.streams = streams(path);
     it.owner = owner(path);
     if !it.is_dir {
         it.holders = crate::winops::WinPlatform.lock_holders(path);
     }
-    it
+    Ok(it)
 }
 
-fn reparse(path: &Path) -> (String, Option<PathBuf>) {
+fn link_target(link: &Path, path: PathBuf) -> LinkTarget {
+    let resolved = if path.is_absolute() {
+        path.clone()
+    } else {
+        lucis_rover_core::path::normalize(&osfs::plain(
+            link.parent().unwrap_or(Path::new("")).join(&path),
+        ))
+    };
+    let state = match osfs::metadata(&resolved) {
+        Ok(metadata) if metadata.is_dir() => TargetState::Directory,
+        Ok(_) => TargetState::File,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => TargetState::Missing,
+        Err(error) => TargetState::Unavailable(error.to_string()),
+    };
+    LinkTarget {
+        path,
+        resolved,
+        state,
+    }
+}
+
+fn reparse(path: &Path) -> Reparse {
     let target = osfs::read_link(path).ok().map(osfs::plain);
-    match crate::winops::WinPlatform.link_kind(path) {
-        Some(LinkKind::Symbolic) => return ("Symbolic link".to_owned(), target),
-        Some(LinkKind::Junction) => return ("Junction".to_owned(), target),
-        _ => {}
+    let kind = match crate::winops::WinPlatform.link_kind(path) {
+        Some(LinkKind::Symbolic) => Some("Symbolic link"),
+        Some(LinkKind::Junction) => Some("Junction"),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        return Reparse {
+            kind: kind.to_owned(),
+            target: target.map(|target| link_target(path, target)),
+        };
     }
     let mut data = WIN32_FIND_DATAW::default();
     let w = wide(path);
@@ -257,7 +312,7 @@ fn reparse(path: &Path) -> (String, Option<PathBuf>) {
         0 => "Reparse point".to_owned(),
         t => format!("Reparse point (tag {t:#010X})"),
     };
-    (kind, None)
+    Reparse { kind, target: None }
 }
 
 /// Alternate data streams (not the file's main contents).
@@ -393,11 +448,14 @@ fn on_disk(path: &Path, size: u64, attrs: u32, cluster: u64) -> u64 {
 
 /// Adds `path` (and everything below it, not following links) to `t`.
 fn walk(path: &Path, t: &mut Totals, stop: &AtomicBool, tick: &mut dyn FnMut(&Totals)) {
-    let cluster = cluster(path);
-    let Ok(md) = osfs::symlink_metadata(path) else {
-        t.unreadable += 1;
-        return;
+    let md = match osfs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            record_error(t, path, error);
+            return;
+        }
     };
+    let cluster = cluster(path);
     if !md.is_dir() || md.file_type().is_symlink() {
         if md.is_dir() {
             t.folders += 1;
@@ -413,27 +471,66 @@ fn walk(path: &Path, t: &mut Totals, stop: &AtomicBool, tick: &mut dyn FnMut(&To
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let Ok(rd) = osfs::read_dir(&dir) else {
-            t.unreadable += 1;
-            continue;
-        };
-        for e in rd.flatten() {
-            let Ok(m) = e.metadata() else {
-                t.unreadable += 1;
+        let entries = match osfs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                record_error(t, &dir, error);
                 continue;
-            };
-            if m.is_dir() {
-                t.folders += 1;
-                if !m.file_type().is_symlink() {
-                    stack.push(e.path());
-                }
-            } else {
-                t.files += 1;
-                t.size += m.len();
-                t.on_disk += on_disk(&e.path(), m.len(), m.file_attributes(), cluster);
             }
-        }
+        };
+        count_entries(&dir, entries, t, &mut stack, stop, cluster);
         tick(t);
+    }
+}
+
+fn count_entries(
+    directory: &Path,
+    mut entries: impl Iterator<Item = std::io::Result<osfs::DirEntry>>,
+    totals: &mut Totals,
+    stack: &mut Vec<PathBuf>,
+    stop: &AtomicBool,
+    cluster: u64,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        let Some(entry) = entries.next() else {
+            break;
+        };
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                record_error(totals, directory, error);
+                continue;
+            }
+        };
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                record_error(totals, &entry.path(), error);
+                continue;
+            }
+        };
+        if metadata.is_dir() {
+            totals.folders += 1;
+            if !metadata.file_type().is_symlink() {
+                stack.push(entry.path());
+            }
+        } else {
+            totals.files += 1;
+            totals.size += metadata.len();
+            totals.on_disk += on_disk(
+                &entry.path(),
+                metadata.len(),
+                metadata.file_attributes(),
+                cluster,
+            );
+        }
+    }
+}
+
+fn record_error(totals: &mut Totals, path: &Path, error: std::io::Error) {
+    totals.unreadable += 1;
+    if totals.errors.len() < MAX_ERRORS {
+        totals.errors.push(format!("{}: {error}", path.display()));
     }
 }
 
@@ -457,12 +554,39 @@ pub fn unblock(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, sync::atomic::AtomicU64};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-native-props-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
+                eprintln!("Owned native Properties fixture cleanup failed: {error}");
+            }
+        }
+    }
 
     #[test]
     fn reads_links_streams_and_sizes() {
-        let dir = std::env::temp_dir().join(format!("mp-props-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let fixture = Fixture::new();
+        let dir = &fixture.0;
         let file = dir.join("a.txt");
         fs::write(&file, vec![b'x'; 10_000]).unwrap();
         fs::hard_link(&file, dir.join("b.txt")).unwrap();
@@ -470,7 +594,7 @@ mod tests {
         zone.push(":Zone.Identifier");
         fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
 
-        let it = item(&file);
+        let it = item(&file).unwrap();
         assert_eq!(it.size, 10_000);
         assert_eq!(it.links, Some(2));
         assert!(it.on_disk.is_some_and(|d| d >= 10_000));
@@ -480,13 +604,75 @@ mod tests {
         assert!(streams(&file).is_empty());
 
         set_attr(&file, READONLY, true).unwrap();
-        assert!(item(&file).attrs & READONLY != 0);
+        assert!(item(&file).unwrap().attrs & READONLY != 0);
         set_attr(&file, READONLY, false).unwrap();
 
         let mut t = Totals::default();
-        walk(&dir, &mut t, &AtomicBool::new(false), &mut |_| {});
+        walk(dir, &mut t, &AtomicBool::new(false), &mut |_| {});
         assert_eq!((t.files, t.folders, t.size), (2, 0, 20_000));
         assert!(t.on_disk >= 20_000);
-        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn entry_errors_are_bounded_without_losing_readable_siblings_or_advancing_after_cancel() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("file.txt"), b"owned").unwrap();
+        let folder = fixture.0.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let entries = std::iter::repeat_with(|| {
+            Err(std::io::Error::other("injected directory entry failure"))
+        })
+        .take(20)
+        .chain(osfs::read_dir(&fixture.0).unwrap());
+        let mut totals = Totals::default();
+        let mut pending = Vec::new();
+        count_entries(
+            &fixture.0,
+            entries,
+            &mut totals,
+            &mut pending,
+            &AtomicBool::new(false),
+            4096,
+        );
+        assert_eq!((totals.files, totals.folders, totals.size), (1, 1, 5));
+        assert_eq!(pending, [folder]);
+        assert_eq!(totals.unreadable, 20);
+        assert!(!totals.errors.is_empty() && totals.errors.len() < 20);
+        assert!(totals.errors[0].contains("injected directory entry failure"));
+        count_entries(
+            &fixture.0,
+            std::iter::from_fn(|| panic!("Cancelled Properties enumeration advanced its iterator")),
+            &mut totals,
+            &mut pending,
+            &AtomicBool::new(true),
+            4096,
+        );
+    }
+
+    #[test]
+    fn target_kind_and_missing_status_are_captured_not_requeried_by_presentation() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("target");
+        let parent = fixture.0.join("sub");
+        fs::create_dir(&parent).unwrap();
+        let link = parent.join("link");
+        fs::write(&path, b"owned").unwrap();
+        let original = link_target(&link, path.clone());
+        assert!(matches!(original.state, TargetState::File));
+        let relative = link_target(&link, PathBuf::from(r"..\target"));
+        assert_eq!(relative.path, PathBuf::from(r"..\target"));
+        assert_eq!(relative.resolved, path);
+        assert!(matches!(relative.state, TargetState::File));
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(original.state, TargetState::File));
+        assert!(matches!(
+            link_target(&link, path.clone()).state,
+            TargetState::Missing
+        ));
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            link_target(&link, path).state,
+            TargetState::Directory
+        ));
     }
 }

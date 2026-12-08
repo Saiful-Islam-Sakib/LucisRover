@@ -161,16 +161,9 @@ impl App {
                 Err(e) => w.message = Some(format!("Couldn't unblock it: {e}")),
                 Ok(()) => self.open_properties(paths),
             },
-            Act::OpenTarget(p) => {
-                let dir = if p.is_dir() {
-                    Some(p)
-                } else {
-                    p.parent().map(PathBuf::from)
-                };
-                if let Some(dir) = dir {
-                    let s = self.active;
-                    self.navigate(s, dir);
-                }
+            Act::OpenTarget(directory) => {
+                let side = self.active;
+                self.navigate(side, directory);
             }
             Act::Copy(text) => {
                 ctx.copy_text(text);
@@ -197,9 +190,19 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
     if let Some(m) = &w.message {
         ui.colored_label(t.danger, m);
     }
+    if let Some(error) = totals.errors.first() {
+        ui.colored_label(t.danger, format!("Couldn't read {error}"))
+            .on_hover_ui(|ui| {
+                ui.label("Sizes and counts may be incomplete.");
+                for error in totals.errors.iter().skip(1) {
+                    ui.label(error);
+                }
+            });
+    }
     let single = w.paths.len() == 1;
     let path = &w.paths[0];
-    let is_dir = item.as_ref().map_or(path.is_dir(), |i| i.is_dir);
+    let is_dir = item.as_ref().is_some_and(|item| item.is_dir);
+    let unavailable = single && item.is_none() && !w.reading;
     let counting = w.reading;
     let spinner = |ui: &mut egui::Ui| {
         if counting {
@@ -215,7 +218,14 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
                     RichText::new(path.file_name().unwrap_or_default().to_string_lossy()).strong(),
                 );
             });
-            let kind = if is_dir {
+            let kind = if item.is_none() {
+                if w.reading {
+                    "Loading..."
+                } else {
+                    "Unavailable"
+                }
+                .to_owned()
+            } else if is_dir {
                 "File folder".to_owned()
             } else {
                 path.extension()
@@ -250,11 +260,19 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
             _ => (totals.size, totals.on_disk),
         };
         row(ui, t, "Size", |ui| {
-            ui.label(size_text(size));
+            ui.label(if unavailable {
+                "Unavailable".to_owned()
+            } else {
+                size_text(size)
+            });
             spinner(ui);
         });
         row(ui, t, "Size on disk", |ui| {
-            ui.label(size_text(on_disk));
+            ui.label(if unavailable {
+                "Unavailable".to_owned()
+            } else {
+                size_text(on_disk)
+            });
             spinner(ui);
             if !counting && size > 0 && on_disk < size {
                 ui.label(
@@ -275,7 +293,7 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
                 row(ui, t, "Couldn't read", |ui| {
                     ui.label(
                         RichText::new(format!(
-                            "{} items (no permission or in use); totals leave them out",
+                            "{} items; totals leave them out",
                             totals.unreadable
                         ))
                         .color(t.muted),
@@ -332,18 +350,32 @@ fn body(ui: &mut egui::Ui, w: &mut PropsWindow, t: &Theme, act: &mut Option<Act>
     if i.reparse.is_some() || i.links.is_some_and(|n| n > 1) || i.file_id.is_some() {
         section(ui, t, "LINKS");
         grid(ui, "props-links", |ui| {
-            if let Some((kind, target)) = &i.reparse {
+            if let Some(reparse) = &i.reparse {
                 row(ui, t, "Kind", |ui| {
-                    ui.label(kind);
+                    ui.label(&reparse.kind);
                 });
-                if let Some(target) = target {
+                if let Some(target) = &reparse.target {
                     row(ui, t, "Points to", |ui| {
-                        ui.add(egui::Label::new(display_path(target)).wrap());
-                        if ui.small_button("Go there").clicked() {
-                            *act = Some(Act::OpenTarget(target.clone()));
+                        ui.add(egui::Label::new(display_path(&target.path)).wrap());
+                        let directory = match &target.state {
+                            props::TargetState::Directory => Some(target.resolved.clone()),
+                            _ => target.resolved.parent().map(PathBuf::from),
+                        };
+                        if ui
+                            .add_enabled(directory.is_some(), egui::Button::new("Go there").small())
+                            .clicked()
+                            && let Some(directory) = directory
+                        {
+                            *act = Some(Act::OpenTarget(directory));
                         }
-                        if !target.exists() {
-                            ui.colored_label(t.danger, "missing");
+                        match &target.state {
+                            props::TargetState::Missing => {
+                                ui.colored_label(t.danger, "missing");
+                            }
+                            props::TargetState::Unavailable(error) => {
+                                ui.colored_label(t.warn, "unavailable").on_hover_text(error);
+                            }
+                            props::TargetState::Directory | props::TargetState::File => {}
                         }
                     });
                 }

@@ -61,6 +61,8 @@ The advanced-search drawer also retains one owned read through Stop/close/reopen
 with actual-exit projection and hidden-view failure reporting instead of global replies.
 Properties fact/size discovery now uses a persistent latest-only read owner and bounded
 progress snapshots; closing its window no longer discards ownership of an executing read.
+Unavailable native metadata and partial enumeration now retain bounded diagnostics instead
+of looking like successful empty files. Link-target status/navigation is captured by the worker.
 Feature-model composition and other workers remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
@@ -1525,6 +1527,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   This completes reads only. Native fact-error suppression/render-time probes,
   unbounded WSL commands and metadata-edit task/shutdown ownership remain separate
   tracked items; Properties as a whole and other Phase 3-5/final gates are incomplete.
+
+- Properties native-fact integrity is fixed separately after the owned missing-file red
+  regression (2669). Missing metadata cannot become a successful zero-valued Item; genuine
+  empty files remain valid and mixed selections retain readable sizes. Directory/entry
+  errors have bounded path-specific diagnostics and cannot disappear through iterator
+  flattening. Link target kind/availability and relative-target resolution are captured
+  by the worker; Properties rendering/actions no longer probe filesystem metadata.
+  Three added cases cover missing/empty/partial inputs, bounded iterator failures with
+  readable siblings/cancellation, and actual file/folder/missing target snapshots.
+  The legacy native attribute/ADS/hard-link test now uses an exclusive create-only fixture.
+  All **nine selected Properties/native cases**, formatting, strict app all-target Clippy,
+  build and whitespace pass (2673); the initial native-entry type mismatch (2670) was a
+  compile failure, not red behavioral evidence. Owned test roots are cleaned (2677).
+  Native `facts.png` exits zero with unchanged two-file hashes and the Windows Properties
+  option (2674). Its only **448 changed pixels** are live Accessed text, 09:41 versus
+  10:04, inclusive bbox `[823,636,872,650]`, max RGB delta 195 (2675).
+  Every other pixel matches; no masks/recapture or raw-zero claim.
+  Evidence: `refactor-properties-tasks/facts-verification.json`.
+  WSL property command bounds, accepted edits/shutdown ownership and all other pending
+  Phase 3-5/final gates remain incomplete. No real WSL/symbolic creation or privilege change.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

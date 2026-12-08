@@ -86,6 +86,41 @@ fn actual_native_facts_and_folder_totals_reach_the_owned_snapshot() {
 }
 
 #[test]
+fn missing_native_metadata_does_not_become_a_successful_empty_file() {
+    let fixture = Fixture::new();
+    let missing = fixture.0.join("missing.txt");
+    let mut state = Properties::default();
+    state
+        .open(vec![missing.clone()], &Wake::new(|_| {}))
+        .unwrap();
+    assert!(finish(&mut state).is_empty());
+    let window = state.window.as_ref().unwrap();
+    assert!(
+        window.facts.item.is_none(),
+        "Missing metadata was replaced with a successful zero-valued file"
+    );
+    assert_eq!(window.facts.totals.unreadable, 1);
+    assert_eq!(window.facts.totals.errors.len(), 1);
+    assert!(window.facts.totals.errors[0].contains(&missing.display().to_string()));
+    fs::File::create_new(&missing).unwrap();
+    state.open(vec![missing], &Wake::new(|_| {})).unwrap();
+    assert!(finish(&mut state).is_empty());
+    let window = state.window.as_ref().unwrap();
+    assert_eq!(window.facts.item.as_ref().unwrap().size, 0);
+    assert_eq!(window.facts.totals.files, 1);
+    assert!(window.facts.totals.errors.is_empty() && window.facts.totals.done);
+
+    let unavailable = fixture.0.join("unavailable.txt");
+    state
+        .open(vec![fixture.file(), unavailable], &Wake::new(|_| {}))
+        .unwrap();
+    assert!(finish(&mut state).is_empty());
+    let totals = &state.window.as_ref().unwrap().facts.totals;
+    assert_eq!((totals.files, totals.size, totals.unreadable), (1, 17, 1));
+    assert!(totals.done && !totals.errors.is_empty());
+}
+
+#[test]
 fn refresh_close_and_reopen_keep_one_live_slot_and_reject_same_path_old_facts() {
     let fixture = Fixture::new();
     let (queued_tx, queued_rx) = mpsc::channel();
