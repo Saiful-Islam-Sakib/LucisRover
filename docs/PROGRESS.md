@@ -3872,6 +3872,50 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Windows Search row/path/metadata/resource handling and native extraction are next;
   other remaining Phase 3-5/full workspace/system/regression gates remain unfinished.
 
+### Windows Search typed rows and resource ownership (complete)
+- Five actual red cases reproduce received UTF-16 becoming a different display
+  alias, relative-path acceptance, failed attributes becoming ordinary visible
+  files, missing GetData diagnostics and omitted accessor release after a fetch
+  failure (`winsearch-rows-red`). The parsing seam retains the original behavior
+  before those tests; these are not compilation-only or inferred failures.
+- Fixed, consumer-owned WSTR/UI4/UI8 bindings replace provider-allocated VARIANT
+  payloads. Checked byte lengths, statuses, terminators, embedded NUL, absolute
+  paths and parent components preserve received native units or reject the row
+  explicitly; null sizes remain legitimate unknown metadata. Partially failed
+  native GetData calls cannot leave BSTR/VARIANT allocations for the consumer.
+- Owned data-source, accessor and row-batch guards attempt explicit cleanup on
+  early returns and unwind. Normal cleanup failures retain readable results and
+  bounded diagnostics; failed setup combines its original and cleanup errors.
+  Returned counts/pointers are checked before slicing, and foreign row pointers
+  are never dereferenced or guessed freeable. A broken provider's unconfirmed
+  cleanup is explicit, not a claim that arbitrary native failures can be repaired.
+- Fetch/data warnings, missing EOF, late failures and metadata errors are not
+  silent completion. Cancellation is checked between rows and retained at EOF;
+  actual fetched handles are released even when the remaining batch is skipped.
+  At most 2,000 native rows are consumed, 1,000 matches/12 diagnostics retained,
+  and each path buffer has 32,768 UTF-16 slots including its terminator. SQL TOP
+  and the row budget share one cap; reaching it stays truncated even with EOF.
+  Native SQL rejects NUL and more than 65,536 UTF-16 units before source creation.
+  These are transport/work bounds, not hard RSS or instant COM cancellation.
+- Thirteen new cases include actual owned COM interface calls and a fixture
+  provider that writes through the supplied binding offsets, not a replacement
+  application decoder. Readable siblings survive failed rows; malformed binding/
+  count/pointer and release cases, endless discarded rows, EOF/cancellation and
+  initialization cleanup are covered. Date filters read actual owned trailing-
+  dot/space files rather than their ordinary aliases, report a missing file,
+  preserve both byte streams and assert exact nonrecursive fixture cleanup.
+- All **53 selected cases pass / two live-index cases ignored**
+  (`winsearch-rows-verified-gate`). Its one test-only slice-size lint was corrected;
+  final **15 Windows Search cases pass / one live-index case ignored**, formatting,
+  strict app all-target Clippy, app build and whitespace pass
+  (`winsearch-rows-final-gate`). No dependencies, formats or package versions change.
+  Evidence: `refactor-native-search/winsearch-verification.json`; parent `738f352`.
+- No live SystemIndex/Everything query, user data/admin/disk action or new UI/
+  full-app/workspace equivalence is claimed. Native provider integration remains
+  opt-in with an explicitly owned indexed root. Query-root/provider identity,
+  native extraction, other tracked Phase 3-5 and full workspace/system/regression
+  gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
