@@ -2,6 +2,7 @@ use super::*;
 use lucis_rover_content::store::{Stamp, Store};
 use std::{
     fs,
+    io::Write,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{atomic::AtomicBool, mpsc},
@@ -101,6 +102,14 @@ fn until(mut ready: impl FnMut() -> bool) {
 }
 
 fn start_real(fixture: &mut Fixture, names: &Arc<index_svc::Shared>, excludes: &[String]) {
+    assert!(start_pass(fixture, names, excludes).ready());
+}
+
+fn start_pass(
+    fixture: &mut Fixture,
+    names: &Arc<index_svc::Shared>,
+    excludes: &[String],
+) -> Arc<Shared> {
     let cache = fixture.0.join("content");
     let notices = fixture.1.configure_using(
         true,
@@ -110,11 +119,193 @@ fn start_real(fixture: &mut Fixture, names: &Arc<index_svc::Shared>, excludes: &
         move |shared, rebuild| worker::run_at(&shared, &cache, rebuild),
     );
     assert!(notices.is_empty(), "{notices:?}");
+    let shared = fixture.1.shared().unwrap().clone();
     until(|| {
         let notices = poll(&mut fixture.1, names, excludes);
         assert!(notices.is_empty(), "{notices:?}");
-        fixture.1.shared().is_some_and(|shared| shared.ready())
+        !matches!(
+            shared.phase(),
+            Phase::Starting | Phase::Waiting | Phase::Indexing
+        )
     });
+    shared
+}
+
+fn indexed_paths(shared: &Shared, term: &str) -> Vec<String> {
+    let mut paths = shared
+        .searcher()
+        .unwrap()
+        .unwrap()
+        .search(&[term.into()], None, 100, &AtomicBool::new(false))
+        .unwrap();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn corrupt_sources_retain_readable_siblings_and_retry_without_replaying_successes() {
+    let mut fixture = Fixture::new();
+    let source = fixture.0.join("source");
+    let broken = source.join("broken.docx");
+    fs::write(&broken, b"not a zip").unwrap();
+    let names = fixture.shared().names.clone();
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert_eq!(
+        indexed_paths(&shared, "needle"),
+        [source.join("inside.txt").to_string_lossy().into_owned()]
+    );
+    assert!(!shared.ready() && !shared.stopped() && fixture.1.is_busy());
+    assert_eq!(shared.done.load(Ordering::Relaxed), 2);
+    assert!(format!("{:?}", shared.phase()).contains("broken.docx"));
+    let cache = Store::open(&fixture.0.join("content")).unwrap();
+    assert!(
+        !cache
+            .state
+            .contains_key(&broken.to_string_lossy().to_lowercase())
+    );
+    cache.close().unwrap();
+
+    let mut repaired = zip::ZipWriter::new(fs::File::create(&broken).unwrap());
+    repaired
+        .start_file(
+            "word/document.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    repaired
+        .write_all(b"<document><p><t>needle repaired</t></p></document>")
+        .unwrap();
+    repaired.finish().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !shared.ready() {
+        let notices = poll(&mut fixture.1, &names, &[]);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert!(
+            Instant::now() < deadline,
+            "A repaired source was never retried"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let mut expected = [
+        broken.to_string_lossy().into_owned(),
+        source.join("inside.txt").to_string_lossy().into_owned(),
+    ];
+    expected.sort();
+    assert_eq!(indexed_paths(&shared, "needle"), expected);
+    assert_eq!(shared.done.load(Ordering::Relaxed), 1);
+    assert_eq!(shared.queued.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn unknown_name_metadata_does_not_make_a_cached_source_permanently_unchanged() {
+    use lucis_rover_index::store::{FsEntry, Index, UNKNOWN_SIZE};
+
+    let mut fixture = Fixture::new();
+    let source = fixture.0.join("source");
+    let path = source.join("inside.txt");
+    let mut cache = Store::open(&fixture.0.join("content")).unwrap();
+    cache
+        .put(
+            &path.to_string_lossy(),
+            stamp_of(&fs::metadata(&path).unwrap()).unwrap(),
+            Some("needle inside"),
+        )
+        .unwrap();
+    cache.commit().unwrap();
+    cache.close().unwrap();
+    fs::write(&path, b"latest inside").unwrap();
+    let mut index = Index::new();
+    let root = index.add_root(&source.to_string_lossy());
+    index.add(
+        root,
+        &FsEntry {
+            name: "inside.txt".into(),
+            flags: 0,
+            size: UNKNOWN_SIZE,
+            mtime: 0,
+            ctime: 0,
+        },
+    );
+    let names = index_svc::Shared::fixture(index);
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert_eq!(
+        indexed_paths(&shared, "latest"),
+        [path.to_string_lossy().into_owned()]
+    );
+    assert!(indexed_paths(&shared, "needle").is_empty());
+}
+
+#[test]
+fn a_changed_name_snapshot_cannot_keep_old_content_coverage_ready() {
+    use crate::search::{Engines, SearchOptions, SearchRequest, run_best};
+
+    let fixture = Fixture::new();
+    let shared = Arc::new(fixture.shared());
+    let path = fixture.0.join("source").join("inside.txt");
+    let mut cache = Store::open(&fixture.0.join("content")).unwrap();
+    cache
+        .put(
+            &path.to_string_lossy(),
+            stamp_of(&fs::metadata(&path).unwrap()).unwrap(),
+            Some("needle inside"),
+        )
+        .unwrap();
+    cache.commit().unwrap();
+    shared.status().unwrap().searcher = Some(cache.reader());
+    shared.set_phase(Phase::Ready).unwrap();
+    assert!(shared.ready());
+    fs::write(&path, b"latest inside").unwrap();
+    shared.names.changes.fetch_add(1, Ordering::Relaxed);
+    let request = SearchRequest::new(SearchOptions {
+        root: path.parent().unwrap().to_path_buf(),
+        content_pattern: "latest".into(),
+        ..SearchOptions::default()
+    })
+    .unwrap();
+    let report = run_best(
+        request,
+        Engines {
+            content: Some(shared.clone()),
+            ..Engines::default()
+        },
+        &AtomicBool::new(false),
+    );
+    cache.close().unwrap();
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    assert_eq!(report.results[0].path, path);
+    assert!(!shared.ready() && !report.indexed);
+}
+
+#[test]
+fn uncacheable_modification_times_are_explicit_and_do_not_discard_readable_siblings() {
+    let mut fixture = Fixture::new();
+    let source = fixture.0.join("source");
+    let path = source.join("earlier.txt");
+    fs::write(&path, b"earlier needle").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(
+            fs::FileTimes::new().set_modified(
+                SystemTime::UNIX_EPOCH
+                    .checked_sub(Duration::from_secs(1))
+                    .unwrap(),
+            ),
+        )
+        .unwrap();
+    let names = fixture.shared().names.clone();
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert!(
+        !shared.ready(),
+        "An unavailable stamp became complete coverage"
+    );
+    assert!(!shared.stopped());
+    assert!(format!("{:?}", shared.phase()).contains("earlier.txt"));
+    assert_eq!(
+        indexed_paths(&shared, "needle"),
+        [source.join("inside.txt").to_string_lossy().into_owned()]
+    );
 }
 
 #[test]
@@ -492,18 +683,23 @@ fn poisoned_state_is_an_explicit_failure_not_a_recovered_snapshot() {
 
 #[test]
 fn failed_commit_cannot_be_overwritten_by_ready() {
-    for fail in [false, true] {
+    for (fail, changed) in [(false, false), (true, false), (false, true)] {
         let fixture = Fixture::new();
         let shared = fixture.shared();
         let cache = fixture.0.join("content");
         let mut store = Store::open(&cache).unwrap();
+        shared.status().unwrap().searcher = Some(store.reader());
         store
             .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
             .unwrap();
         if fail {
             fs::create_dir(cache.join("state.bin")).unwrap();
         }
-        let result = finish(&shared, &mut store);
+        let revision = shared.name_revision();
+        if changed {
+            shared.names.changes.fetch_add(1, Ordering::Relaxed);
+        }
+        let result = finish(&shared, &mut store, revision, None);
         if fail {
             assert!(result.is_err());
             assert!(
@@ -514,8 +710,9 @@ fn failed_commit_cannot_be_overwritten_by_ready() {
             assert_eq!(shared.changes.load(Ordering::Relaxed), 0);
         } else {
             result.unwrap();
-            assert!(shared.ready());
+            assert_eq!(shared.ready(), !changed);
             assert_eq!(shared.changes.load(Ordering::Relaxed), 1);
+            assert_eq!(indexed_paths(&shared, "needle"), ["owned.txt"]);
         }
         store.close().unwrap();
     }
@@ -536,7 +733,7 @@ fn queries_outside_the_real_name_index_are_walked_instead_of_missing_matches() {
     store
         .put(
             &inside.to_string_lossy(),
-            stamp_of(&fs::metadata(&inside).unwrap()),
+            stamp_of(&fs::metadata(&inside).unwrap()).unwrap(),
             Some("needle inside"),
         )
         .unwrap();

@@ -3643,6 +3643,39 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Per-file maintenance/retry/completeness, optional backend fallback, precise
   freshness and all other tracked R3/Phase 4-5/final gates remain incomplete.
 
+### Content-pass supervision (complete)
+- Per-file read/extraction/time failures now retain readable siblings, invalidate an
+  obsolete cached body and publish bounded `Partial` diagnostics instead of losing
+  the pass or recording an empty successful stamp. Only failed/changed/unknown-
+  metadata sources are retried; partial passes retry at the existing ten-second
+  maintenance interval. Store/commit failures still stop explicitly.
+- Readiness retains the consumed name-index revision, including through commit,
+  and rejects changed/loading/failed/diagnostic-bearing source snapshots. Name
+  revisions publish under the data write lock. Incomplete source snapshots cannot
+  prune cached paths as confirmed deletions. Content commits no longer schedule
+  redundant diffs against themselves.
+- Four actual owned reds reproduce discarded readable results, permanently stale
+  unknown metadata, a changed source answered as complete and a pre-1970 timestamp
+  silently stamped as complete (`content-pass-integrity-red`). Real repaired DOCX
+  bytes recover on timed retry without rereading the successful sibling. The commit
+  case also verifies a source changed during a pass cannot be acknowledged by its
+  later finish. That extra assertion needed its test reader initialized like the
+  production worker; its initial failure is not another product red.
+- All **45 selected app cases**, fmt, strict app all-target Clippy/build/whitespace
+  pass (`content-pass-integrity-gate`); the strengthened projection case and strict
+  gate pass `content-pass-projection-fixed-gate`. No new full-workspace claim.
+  Final native app 15836 exits zero with exact fixture hashes/legacy probe/caches
+  and selected right.rs/132 B/greeting retained. Exactly 78 RGB elapsed-digit
+  pixels differ (3 versus 4 ms), inclusive bbox `[1606,1096,1615,1107]`, max delta
+  139; alpha/all other pixels match, no masks/tolerances/raw-zero claim.
+  SHA: `E59F58D991ABA582F3B6810E75B16953071849B18C2552614DEA55087C8D08F7`.
+  Evidence: `refactor-content-workers/pass-integrity{.png,-verification.json}`;
+  parent collector checkpoint: `8ff193b`. Partial/error/quit UI is not native
+  coverage. Owned/injected effects only; passive startup can list WSL.
+  Restart consistency between Tantivy and metadata publication, query-scope/
+  optional-backend completeness, precise stamps and all other tracked R3/
+  Phase 4-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

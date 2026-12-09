@@ -79,6 +79,9 @@ pub(in crate::features::settings) fn search(
                 }
             }
             Phase::Ready => format!("{docs} documents indexed; changes are picked up live"),
+            Phase::Partial(error) => format!(
+                "{docs} documents indexed; unavailable files are retried every 10 seconds.\n{error}"
+            ),
             Phase::Failed(e) => format!("The content index failed: {e}"),
         };
         row(ui, t, "Content index", &status, |ui| {

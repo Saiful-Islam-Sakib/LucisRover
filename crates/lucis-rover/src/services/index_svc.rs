@@ -144,8 +144,11 @@ impl Shared {
     }
 
     fn swap(&self, fresh: Index) -> Result<(), String> {
-        *self.write()? = fresh;
-        self.epoch.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut index = self.write()?;
+            *index = fresh;
+            self.epoch.fetch_add(1, Ordering::Relaxed);
+        }
         self.wake.request();
         Ok(())
     }

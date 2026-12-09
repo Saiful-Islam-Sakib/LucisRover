@@ -357,6 +357,7 @@ pub(super) fn apply_dirty(shared: &Shared) -> Result<(), String> {
             ));
         }
         let mut index = shared.write()?;
+        shared.changes.fetch_add(1, Ordering::Relaxed);
         for (directory, id, entries) in reads {
             match entries {
                 Ok(entries) => {
@@ -394,7 +395,6 @@ pub(super) fn apply_dirty(shared: &Shared) -> Result<(), String> {
     shared
         .progress
         .store(shared.read()?.live(), Ordering::Relaxed);
-    shared.changes.fetch_add(1, Ordering::Relaxed);
     shared.wake.request();
     Ok(())
 }

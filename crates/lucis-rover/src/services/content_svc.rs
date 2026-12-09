@@ -54,13 +54,17 @@ pub(crate) enum Phase {
     Waiting,
     Indexing,
     Ready,
+    Partial(String),
     Failed(String),
 }
+
+type NameRevision = (u64, u64);
 
 struct Status {
     searcher: Option<Searcher>,
     phase: Phase,
     current: String,
+    completed: Option<NameRevision>,
 }
 
 pub(crate) struct Shared {
@@ -85,6 +89,7 @@ impl Shared {
                 searcher: None,
                 phase: Phase::Starting,
                 current: String::new(),
+                completed: None,
             }),
             docs: AtomicU64::new(0),
             done: AtomicUsize::new(0),
@@ -110,7 +115,17 @@ impl Shared {
 
     pub fn phase(&self) -> Phase {
         self.status()
-            .map(|status| status.phase.clone())
+            .map(|status| {
+                if status.phase == Phase::Ready
+                    && (status.completed != Some(self.name_revision())
+                        || self.names.phase() != index_svc::Phase::Ready
+                        || self.names.note().is_some())
+                {
+                    Phase::Waiting
+                } else {
+                    status.phase.clone()
+                }
+            })
             .unwrap_or_else(Phase::Failed)
     }
 
@@ -148,9 +163,20 @@ impl Shared {
     }
 
     fn set_phase(&self, phase: Phase) -> Result<(), String> {
-        self.status()?.phase = phase;
+        {
+            let mut status = self.status()?;
+            status.completed = (phase == Phase::Ready).then(|| self.name_revision());
+            status.phase = phase;
+        }
         self.wake.request();
         Ok(())
+    }
+
+    fn name_revision(&self) -> NameRevision {
+        (
+            self.names.epoch.load(Ordering::Relaxed),
+            self.names.changes.load(Ordering::Relaxed),
+        )
     }
 
     fn fail(&self, error: String) -> Result<(), String> {

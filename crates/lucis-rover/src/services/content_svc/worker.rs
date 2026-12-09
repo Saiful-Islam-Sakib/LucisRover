@@ -1,8 +1,11 @@
 use super::*;
-use crate::services::documents::{self, TextPolicy};
+use crate::services::documents::{self, ReadErrors, TextPolicy};
 use lucis_rover_content::store::{Stamp, Store};
 use lucis_rover_index::store::{F_DELETED, F_REPARSE, F_SYSTEM, UNKNOWN_SIZE};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    io,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 const COMMIT_EVERY: Duration = Duration::from_secs(15);
 const COMMIT_FILES: usize = 400;
@@ -60,77 +63,117 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
         shared.docs.store(0, Ordering::Relaxed);
         shared.changes.fetch_add(1, Ordering::Relaxed);
     }
-    let mut seen: Option<(u64, u64, u64)> = None;
+    let mut seen = None;
     let mut last_diff: Option<Instant> = None;
+    let mut retry = false;
     while !shared.stopped() {
         let names = &shared.names;
-        let ready = !matches!(names.phase(), index_svc::Phase::Loading);
-        let now = (
-            names.epoch.load(Ordering::Relaxed),
-            names.changes.load(Ordering::Relaxed),
-            shared.changes.load(Ordering::Relaxed),
-        );
-        let due = last_diff.is_none_or(|t| t.elapsed() >= DIFF_GAP);
-        if !ready || names.read()?.is_empty() || seen == Some(now) || !due {
+        if let index_svc::Phase::Failed(error) = names.phase() {
+            let mut errors = ReadErrors::default();
+            errors.record(Path::new("file-name index"), error);
+            if let Err(message) = errors.into_result() {
+                let phase = Phase::Partial(message);
+                if shared.phase() != phase {
+                    shared.set_phase(phase)?;
+                }
+            }
             shared.nap(Duration::from_millis(500));
             continue;
         }
-        seen = Some(now);
+        let ready = names.phase() == index_svc::Phase::Ready;
+        let now = shared.name_revision();
+        let due = last_diff.is_none_or(|t| t.elapsed() >= DIFF_GAP);
+        if !ready || names.read()?.is_empty() {
+            if shared.phase() != Phase::Waiting {
+                shared.set_phase(Phase::Waiting)?;
+            }
+            shared.nap(Duration::from_millis(500));
+            continue;
+        }
+        if (seen == Some(now) && !retry) || !due {
+            shared.nap(Duration::from_millis(500));
+            continue;
+        }
         last_diff = Some(Instant::now());
-        let (work, gone) = diff(shared, store, &shared.excludes)?;
+        let work = diff(shared, store, &shared.excludes)?;
+        seen = Some(work.revision);
         if shared.stopped() {
             break;
         }
-        for key in gone {
+        for key in work.gone {
             store.remove(&key).map_err(|error| {
                 format!("Couldn't remove {key} from the content index: {error}")
             })?;
         }
-        if work.is_empty() {
-            finish(shared, store)?;
-            continue;
+        let mut errors = ReadErrors::default();
+        if let Some(note) = names.note() {
+            errors.record(Path::new("file-name index"), note);
         }
-        shared.set_phase(Phase::Indexing)?;
+        if !work.files.is_empty() {
+            shared.set_phase(Phase::Indexing)?;
+        }
         shared.done.store(0, Ordering::Relaxed);
-        shared.queued.store(work.len(), Ordering::Relaxed);
+        shared.queued.store(work.files.len(), Ordering::Relaxed);
         let mut last_commit = Instant::now();
-        for (path, _) in work {
+        for (path, _) in work.files {
             if shared.stopped() {
                 break;
             }
             shared.status()?.current = path.clone();
             let p = Path::new(&path);
-            let document = match documents::read(p, TextPolicy::Document, shared.cancel.flag()) {
-                Ok(document) => document,
+            let document = documents::read(p, TextPolicy::Document, shared.cancel.flag()).and_then(
+                |document| {
+                    let stamp = stamp_of(&document.metadata)?;
+                    Ok((document, stamp))
+                },
+            );
+            match document {
+                Ok((document, stamp)) => {
+                    let text = document.contents.into_text();
+                    store.put(&path, stamp, text.as_deref()).map_err(|error| {
+                        format!("Couldn't update {path} in the content index: {error}")
+                    })?;
+                }
                 Err(_) if shared.stopped() => break,
                 Err(error) => {
-                    return Err(format!(
-                        "Couldn't read {path} for the content index: {error}"
-                    ));
+                    errors.record(p, error);
+                    let key = path.to_lowercase();
+                    if store.state.contains_key(&key) {
+                        store.remove(&key).map_err(|error| {
+                            format!("Couldn't invalidate {path} in the content index: {error}")
+                        })?;
+                    }
                 }
-            };
-            let stamp = stamp_of(&document.metadata);
-            let text = document.contents.into_text();
-            store
-                .put(&path, stamp, text.as_deref())
-                .map_err(|error| format!("Couldn't update {path} in the content index: {error}"))?;
+            }
             shared.done.fetch_add(1, Ordering::Relaxed);
             if store.pending() >= COMMIT_FILES || last_commit.elapsed() >= COMMIT_EVERY {
                 commit(shared, store)?;
                 last_commit = Instant::now();
             }
         }
-        finish(shared, store)?;
+        let error = errors.into_result().err();
+        retry = error.is_some();
+        finish(shared, store, work.revision, error.as_deref())?;
     }
     commit(shared, store)
 }
 
-pub(super) fn finish(shared: &Shared, store: &mut Store) -> Result<(), String> {
+pub(super) fn finish(
+    shared: &Shared,
+    store: &mut Store,
+    revision: NameRevision,
+    error: Option<&str>,
+) -> Result<(), String> {
     commit(shared, store)?;
-    shared.status()?.current.clear();
-    if !shared.stopped() {
-        shared.set_phase(Phase::Ready)?;
+    {
+        let mut status = shared.status()?;
+        status.current.clear();
+        if !shared.stopped() {
+            status.completed = Some(revision);
+            status.phase = error.map_or(Phase::Ready, |error| Phase::Partial(error.to_owned()));
+        }
     }
+    shared.wake.request();
     Ok(())
 }
 
@@ -149,22 +192,37 @@ fn commit(shared: &Shared, store: &mut Store) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn stamp_of(m: &std::fs::Metadata) -> Stamp {
-    let mtime = m
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32);
-    Stamp {
+pub(super) fn stamp_of(m: &std::fs::Metadata) -> io::Result<Stamp> {
+    let duration = m
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("The file modification time predates the cache time range: {error}"),
+            )
+        })?;
+    let mtime = u32::try_from(duration.as_secs()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The file modification time exceeds the cache time range",
+        )
+    })?;
+    Ok(Stamp {
         mtime,
         size: m.len(),
-    }
+    })
 }
 
-type Work = (Vec<(String, Stamp)>, Vec<String>);
+struct Work {
+    revision: NameRevision,
+    files: Vec<(String, Stamp)>,
+    gone: Vec<String>,
+}
 
 fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
     let ix = shared.names.read()?;
+    let revision = shared.name_revision();
     let mut live: HashSet<String> = HashSet::new();
     let mut work: Vec<(String, Stamp)> = Vec::new();
     let mut stack: Vec<(u32, String)> = ix
@@ -174,7 +232,11 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
         .collect();
     while let Some((dir, path)) = stack.pop() {
         if shared.stopped() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Work {
+                revision,
+                files: Vec::new(),
+                gone: Vec::new(),
+            });
         }
         for c in ix.children(dir) {
             let r = ix.rec(c);
@@ -209,7 +271,7 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
             };
             let changed = match store.state.get(&key) {
                 None => true,
-                Some(_) if r.mtime == 0 || r.size == UNKNOWN_SIZE => false,
+                Some(_) if r.mtime == 0 || r.size == UNKNOWN_SIZE => true,
                 Some(old) => *old != stamp,
             };
             if changed {
@@ -218,13 +280,21 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
             live.insert(key);
         }
     }
+    let gone = if shared.names.phase() == index_svc::Phase::Ready && shared.names.note().is_none() {
+        store
+            .state
+            .keys()
+            .filter(|k| !live.contains(*k))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     drop(ix);
-    let gone = store
-        .state
-        .keys()
-        .filter(|k| !live.contains(*k))
-        .cloned()
-        .collect();
     work.sort_by_key(|a| std::cmp::Reverse(a.1.mtime));
-    Ok((work, gone))
+    Ok(Work {
+        revision,
+        files: work,
+        gone,
+    })
 }
