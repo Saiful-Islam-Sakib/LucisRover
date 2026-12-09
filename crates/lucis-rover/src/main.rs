@@ -41,11 +41,14 @@ use eframe::egui;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
     update::before_start();
+    let mut arguments = std::env::args_os().skip(1);
+    let first = arguments.next();
     // Diagnostics for bug reports: `LucisRover --dump-storage out.json`.
-    if std::env::args().nth(1).as_deref() == Some("--dump-storage") {
-        let out = std::env::args()
-            .nth(2)
-            .unwrap_or_else(|| "storage.json".into());
+    if first.as_deref() == Some(std::ffi::OsStr::new("--dump-storage")) {
+        let out = arguments
+            .next()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("storage.json"));
         let json = match serde_json::to_string_pretty(&winstorage::snapshot()) {
             Ok(json) => json,
             Err(error) => {
@@ -53,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(error.into());
             }
         };
-        if let Err(error) = std::fs::write(out, json) {
+        if let Err(error) = std::fs::write(lucis_rover_core::path::os_path(&out), json) {
             win::show_error("Storage inventory failed", &error.to_string());
             return Err(error.into());
         }
@@ -61,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // `LucisRover "C:\"` arrives as `C:"` (the backslash escapes the quote); quotes can't be
     // part of a Windows path, so strip them.
-    let open = std::env::args_os().nth(1).map(|a| match a.to_str() {
+    let open = first.map(|a| match a.to_str() {
         Some(s) => {
             let mut s = s.trim_matches('"').to_owned();
             if s.len() == 2 && s.ends_with(':') {

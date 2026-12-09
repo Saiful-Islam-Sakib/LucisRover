@@ -39,3 +39,50 @@ impl Drop for Temp {
         }
     }
 }
+
+pub(crate) fn parse_parameters(parameters: &[u16]) -> Vec<std::ffi::OsString> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            UI::Shell::CommandLineToArgvW,
+        },
+        core::{PCWSTR, PWSTR},
+    };
+
+    struct Arguments(*mut PWSTR);
+    impl Drop for Arguments {
+        fn drop(&mut self) {
+            // SAFETY: CommandLineToArgvW returns one local allocation for the array and strings.
+            let remaining = unsafe { LocalFree(Some(HLOCAL(self.0.cast()))) };
+            if !remaining.0.is_null() {
+                let message = format!(
+                    "Couldn't free owned Windows argument memory: {}",
+                    std::io::Error::last_os_error()
+                );
+                if std::thread::panicking() {
+                    eprintln!("{message}");
+                } else {
+                    panic!("{message}");
+                }
+            }
+        }
+    }
+
+    assert_eq!(parameters.last(), Some(&0));
+    let mut line: Vec<u16> = "probe.exe ".encode_utf16().collect();
+    line.extend_from_slice(parameters);
+    let mut count = 0;
+    // SAFETY: The terminated input/count stay live; this call does not launch a process.
+    let parsed = unsafe { CommandLineToArgvW(PCWSTR(line.as_ptr()), &mut count) };
+    assert!(!parsed.is_null(), "{}", std::io::Error::last_os_error());
+    let parsed = Arguments(parsed);
+    assert!(count >= 1);
+    // SAFETY: The native count bounds the array and each terminated string shares its allocation.
+    unsafe {
+        std::slice::from_raw_parts(parsed.0, count as usize)[1..]
+            .iter()
+            .map(|value| OsString::from_wide(value.as_wide()))
+            .collect()
+    }
+}

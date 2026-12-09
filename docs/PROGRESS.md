@@ -4081,6 +4081,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   identity guarantee across delayed external effects. Other launch/menu paths,
   native lifetime/identity, Phase 3-5 and full workspace/system gates remain.
 
+### Native elevated launch arguments (complete)
+- Three actual parameter-preparation reds reproduced `C:\` becoming `C:`,
+  unpaired UTF-16 becoming a display alias, and accepted embedded NUL
+  (`native-elevation-paths-red-compiled`). No administrator process was started.
+- Shared checked Windows argument encoding now retains roots, trailing slashes,
+  empty arguments and native units, escaping only argument delimiters. Native
+  `CommandLineToArgvW` verifies the result. NUL and over-limit parameter lines
+  fail explicitly; the final Windows process limit also includes its executable.
+  Elevated executable names use the existing checked shell-path guard.
+- The receiving app now keeps native OS arguments even while checking its
+  diagnostic flag; the preceding UTF-8 argument lookup could panic before the
+  existing native-path branch. Diagnostic output also uses native path preparation.
+  Existing root/quoted-input compatibility and dispatch policy remain.
+- Five new cases/all **nineteen selected cases pass** (thirteen platform/six
+  app launch-owner), formatting, isolated strict platform/app all-target Clippy,
+  app build and whitespace (`native-elevation-paths-gate`,
+  `native-elevation-startup-gate`, `native-elevation-launch-owner-gate`).
+  An initial misplaced test utility was corrected before the compiled reds;
+  that compile failure is not behavioral evidence.
+- Native app 16920 exits zero, displays `native-only.txt`/21 B rather than the
+  different display alias, and persists the exact native UTF-16 folder.
+  Both owned files retain their bytes and exact nonrecursive cleanup passes.
+  Evidence: `refactor-platform/elevation-paths-verification.json` and
+  `elevation-startup.png`; parent `3e5c266`. Binary SHA:
+  `FBACC31D98EC12BE903706D6F4B1495F491BF1C68A1295BBFD6C5F8F4C8E718E`.
+  No UAC/elevation, association, terminal, Explorer reveal, diagnostic dump or
+  full-workspace claim. Passive startup can list WSL; its native error 64 is
+  explicitly visible. Shell COM/lifetime, remaining native paths/identity and
+  Phase 3-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

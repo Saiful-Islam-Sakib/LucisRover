@@ -138,11 +138,10 @@ pub fn is_elevated() -> bool {
 /// Starts the supplied executable as administrator, opened to `folder`. Shows the UAC
 /// prompt; returns `Ok(false)` if the user declines it. Blocking; call from a worker thread.
 pub fn relaunch_elevated(exe: &Path, folder: Option<&Path>) -> Result<bool, String> {
-    let exe_w = wide(exe.as_os_str());
-    let params = folder
-        .map(|f| format!("\"{}\"", f.display().to_string().trim_end_matches('\\')))
-        .unwrap_or_default();
-    let params_w = wide(std::ffi::OsStr::new(&params));
+    let exe_w = crate::shell_path::parsing_path(exe)
+        .map_err(|error| format!("Couldn't prepare administrator executable: {error}"))?;
+    let params_w = elevation_parameters(folder)
+        .map_err(|error| format!("Couldn't prepare administrator arguments: {error}"))?;
     // SAFETY: Executable/parameter strings remain live through native dispatch;
     // no borrowed window or output allocation is supplied.
     let code = unsafe {
@@ -164,6 +163,10 @@ pub fn relaunch_elevated(exe: &Path, folder: Option<&Path>) -> Result<bool, Stri
             "Windows couldn't start the app as administrator (code {c})."
         )),
     }
+}
+
+fn elevation_parameters(folder: Option<&Path>) -> std::io::Result<Vec<u16>> {
+    crate::wstr::command_line(folder.into_iter().map(Path::as_os_str))
 }
 
 /// Opens Windows Explorer with the item selected — an escape hatch for features we don't have yet.
@@ -311,3 +314,6 @@ pub fn is_known_extension(ext: &str) -> bool {
     }
     known
 }
+
+#[cfg(test)]
+mod tests;
