@@ -3977,6 +3977,20 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   existing support or adopt an object merely by reopening its pathname.
   Remaining platform/provider/identity, Phase 3-5 and final gates are unfinished.
 
+### WSL location captions (complete)
+- An actual regression against the existing This PC caption implementation returned
+  an empty string for `\\wsl.localhost\Ubuntu-24.04`: a UNC share root has no
+  `file_name`. The shared presentation helper now uses the existing WSL display
+  parser; This PC and the sidebar show the distribution name consistently.
+  Navigation still retains the original native `PathBuf`, not the display text.
+- The regression covers localhost/legacy/extended UNC roots and a trailing
+  separator. All **eleven selected cases pass** (four app/seven Core path),
+  with formatting, strict app all-target Clippy, app build and whitespace
+  (`wsl-places-caption-red`, `wsl-places-caption-gate`).
+- Parent: `40bd9f9`. No live WSL invocation, native UI/pixel-equivalence or full
+  workspace claim. Native discovery diagnostics remain the separate open Places
+  adapter work; other pending Phase 3-5/final gates are not declared complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

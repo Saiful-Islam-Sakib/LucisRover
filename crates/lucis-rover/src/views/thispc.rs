@@ -151,10 +151,7 @@ impl App {
                 path: p.clone(),
                 glyph: glyph::LINUX,
                 shell_icon: false,
-                title: p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                title: crate::ui::places::wsl_caption(p),
                 line: None,
                 used: None,
                 tip: lucis_rover_core::path::display_path(p),

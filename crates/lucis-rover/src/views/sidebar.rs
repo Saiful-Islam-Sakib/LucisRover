@@ -693,7 +693,7 @@ impl App {
                             for p in &places.wsl {
                                 let key = navtree::key(SEC_WSL, p);
                                 let exp = self.services.tree.folder_state(&key, p);
-                                let name = name_of(p);
+                                let name = crate::ui::places::wsl_caption(p);
                                 place_item(
                                     ui,
                                     Row::new(1, glyph::LINUX, &name, is_cur(p)).expand(key, exp),
