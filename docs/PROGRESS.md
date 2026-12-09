@@ -3676,6 +3676,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   optional-backend completeness, precise stamps and all other tracked R3/
   Phase 4-5/full workspace/system/regression gates remain unfinished.
 
+### Content commit/state restart identity (complete)
+- Each Tantivy commit now carries the BLAKE3 digest of its exact bounded state
+  bytes. Opening verifies that pair instead of treating valid-but-obsolete stamps
+  as complete. Missing acknowledgment also fails for a committed empty index;
+  genuinely new empty caches still initialize normally. Explicit Rebuild remains
+  the recovery path, preserving input on ordinary open failure.
+- The actual owned native sharing-denial red reproduces a durable clear followed
+  by failed metadata publication, then accepted one-file stamps/zero documents
+  (`content-commit-state-red`). The fixed case also covers a durable addition,
+  exact old-byte preservation, explicit rebuild/reopen and missing metadata.
+  Existing repeated-commit/merge/close/reopen cases pass with the digest.
+- Cache generation is now `content-v3`; legacy `content`/`content-v2` stay intact.
+  One existing workspace BLAKE3 dependency edge is added, without package-version
+  changes. This detects a mismatched commit/state pair; it is not authentication,
+  arbitrary namespace CAS, a whole-index transaction or a power-loss guarantee.
+- All **65 selected cases** (20 content/45 app), fmt, strict two-package all-target
+  Clippy, app build/whitespace pass (`content-commit-state-gate`).
+  Native 9188 exits zero, preserves exact fixture hashes/both old-cache probes,
+  publishes the version-3 state/digest and retains indexed right.rs/132 B/greeting.
+  All **2,052,000 RGBA pixels match** the pass checkpoint, with zero tolerances/
+  masks. No native failure/Rebuild/quit interaction claim. SHA:
+  `47965C7BD96CE034A4B884433ECCCBB8E3AD7F4E82BAA782ABCC574FF7B818A4`.
+  Evidence: `refactor-content-workers/commit-state{.png,-verification.json}`;
+  parent pass checkpoint: `3885981`. Owned/injected effects only; passive
+  startup can list WSL. Query-scope/backend completeness, precise invalidation
+  and all other tracked R3/Phase 4-5/full workspace/system gates remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

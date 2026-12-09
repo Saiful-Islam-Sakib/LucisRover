@@ -49,7 +49,7 @@ pub struct Store {
 const STATE: &str = "state.bin";
 const STATE_MAGIC: &[u8; 8] = b"MPCSTAT1";
 /// A new generation gets a separate cache directory, preserving older extraction results.
-pub const CACHE_VERSION: &str = "2";
+pub const CACHE_VERSION: &str = "3";
 const MAX_STATE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_KEY_BYTES: usize = 128 * 1024;
 
@@ -114,14 +114,16 @@ impl Store {
             .reload_policy(ReloadPolicy::Manual)
             .try_into()
             .map_err(io::Error::other)?;
+        let payload = index.load_metas().map_err(io::Error::other)?.payload;
         let state = if rebuild {
             HashMap::new()
         } else {
-            match read_state(&dir.join(STATE)) {
+            match read_state(&dir.join(STATE), payload.as_deref()) {
                 Ok(state) => state,
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound
-                        && reader.searcher().num_docs() == 0 =>
+                        && reader.searcher().num_docs() == 0
+                        && payload.is_none() =>
                 {
                     HashMap::new()
                 }
@@ -205,9 +207,13 @@ impl Store {
             return Ok(());
         }
         let state = encode_state(&self.state)?;
-        if let Some(w) = self.writer.as_mut() {
-            w.commit().map_err(io::Error::other)?;
-        }
+        let writer = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Content-cache changes have no writer"))?;
+        let mut commit = writer.prepare_commit().map_err(io::Error::other)?;
+        commit.set_payload(&state_payload(&state));
+        commit.commit().map_err(io::Error::other)?;
         self.reader.reload().map_err(io::Error::other)?;
         self.directory.atomic_write(Path::new(STATE), &state)?;
         self.pending = 0;
@@ -459,8 +465,17 @@ fn read_bounded_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn read_state(path: &Path) -> io::Result<HashMap<String, Stamp>> {
+fn state_payload(bytes: &[u8]) -> String {
+    format!("lucis-content-state-v1:{}", blake3::hash(bytes).to_hex())
+}
+
+fn read_state(path: &Path, payload: Option<&str>) -> io::Result<HashMap<String, Stamp>> {
     let bytes = read_bounded_file(path, MAX_STATE_BYTES)?;
+    if payload != Some(state_payload(&bytes).as_str()) {
+        return Err(invalid_state(
+            "The content-cache state doesn't match its committed documents; rebuild required",
+        ));
+    }
     decode_state(&bytes)
 }
 
@@ -645,6 +660,61 @@ mod tests {
             fs::read(probe).unwrap(),
             b"preserve alongside explicit rebuild"
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_failed_state_publication_cannot_reopen_as_complete_obsolete_stamps() {
+        for clear in [true, false] {
+            let fixture = Fixture::new();
+            let mut store = Store::open(&fixture.0).unwrap();
+            store
+                .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
+                .unwrap();
+            store.commit().unwrap();
+            let state_path = fixture.0.join(STATE);
+            let previous = fs::read(&state_path).unwrap();
+            let lease = native_fs::open_snapshot(&state_path).unwrap();
+            let result = if clear {
+                store.clear()
+            } else {
+                store
+                    .put("added.txt", Stamp { mtime: 2, size: 6 }, Some("needle"))
+                    .unwrap();
+                store.commit()
+            };
+            assert!(result.is_err());
+            assert_eq!(store.reader().docs(), if clear { 0 } else { 2 });
+            store.close().unwrap();
+            drop(lease);
+            assert_eq!(fs::read(&state_path).unwrap(), previous);
+            let reopened = Store::open(&fixture.0);
+            let error = match reopened {
+                Err(error) => error.to_string(),
+                Ok(store) => {
+                    let observed = (store.state.len(), store.reader().docs());
+                    store.close().unwrap();
+                    panic!(
+                        "A failed state publication accepted obsolete stamps/documents: {observed:?}"
+                    );
+                }
+            };
+            assert!(error.contains("committed"), "{error}");
+            assert_eq!(fs::read(&state_path).unwrap(), previous);
+            let rebuilt = Store::rebuild(&fixture.0).unwrap();
+            assert!(rebuilt.state.is_empty());
+            assert_eq!(rebuilt.reader().docs(), 0);
+            rebuilt.close().unwrap();
+            let reopened = Store::open(&fixture.0).unwrap();
+            assert!(reopened.state.is_empty());
+            assert_eq!(reopened.reader().docs(), 0);
+            reopened.close().unwrap();
+            fs::remove_file(&state_path).unwrap();
+            assert!(
+                Store::open(&fixture.0).is_err(),
+                "A committed empty index cannot accept missing acknowledgment metadata"
+            );
+        }
     }
 
     #[test]

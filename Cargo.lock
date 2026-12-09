@@ -2615,6 +2615,7 @@ dependencies = [
 name = "lucis-rover-content"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "lucis-rover-core",
  "lucis-rover-platform",
  "pdf-extract",
