@@ -108,6 +108,7 @@ pub struct Item {
     pub streams: Vec<(String, u64)>,
     pub owner: Option<String>,
     pub holders: Vec<String>,
+    pub holder_error: Option<String>,
     /// Mode bits, owner and so on for files inside WSL (`\\wsl.localhost\…`).
     pub linux: Option<Result<crate::wsl::LinuxMeta, String>>,
 }
@@ -159,7 +160,12 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
     }
     if let [one] = paths {
         match item(one, stop) {
-            Ok(item) => state.item = Some(item),
+            Ok(item) => {
+                if let Some(error) = &item.holder_error {
+                    record_diagnostic(&mut state.totals, one, error);
+                }
+                state.item = Some(item);
+            }
             Err(error) => {
                 record_error(&mut state.totals, one, error);
                 state.totals.done = true;
@@ -172,7 +178,10 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
         publish(&state);
     }
     let mut last = std::time::Instant::now();
-    let mut totals = Totals::default();
+    let mut totals = Totals {
+        errors: state.totals.errors.clone(),
+        ..Default::default()
+    };
     for path in paths {
         if stop.load(Ordering::Relaxed) {
             state.totals = totals;
@@ -251,7 +260,10 @@ pub fn item(path: &Path, stop: &AtomicBool) -> std::io::Result<Item> {
     it.streams = streams(path);
     it.owner = owner(path);
     if !it.is_dir {
-        it.holders = crate::winops::WinPlatform.lock_holders(path);
+        match crate::winops::WinPlatform.lock_holders(path) {
+            Ok(holders) => it.holders = holders,
+            Err(error) => it.holder_error = Some(format!("Lock-holder lookup failed: {error}")),
+        }
     }
     Ok(it)
 }
@@ -529,6 +541,10 @@ fn count_entries(
 
 fn record_error(totals: &mut Totals, path: &Path, error: std::io::Error) {
     totals.unreadable += 1;
+    record_diagnostic(totals, path, &error);
+}
+
+fn record_diagnostic(totals: &mut Totals, path: &Path, error: &impl std::fmt::Display) {
     if totals.errors.len() < MAX_ERRORS {
         totals.errors.push(format!("{}: {error}", path.display()));
     }
@@ -581,6 +597,32 @@ mod tests {
                 eprintln!("Owned native Properties fixture cleanup failed: {error}");
             }
         }
+    }
+
+    #[test]
+    fn unavailable_lock_lookup_keeps_native_metadata_and_its_diagnostic_through_totals() {
+        let fixture = Fixture::new();
+        let literal = fixture.0.join("native. ");
+        let alias = fixture.0.join("native");
+        osfs::write(&literal, b"original").unwrap();
+        fs::write(&alias, b"alias").unwrap();
+        let mut first = None;
+        let state = gather(
+            std::slice::from_ref(&literal),
+            &AtomicBool::new(false),
+            |state| {
+                first = Some(state.clone());
+            },
+        );
+        assert!(first.unwrap().item.unwrap().holder_error.is_some());
+        let item = state.item.as_ref().unwrap();
+        assert_eq!(item.size, 8);
+        assert!(item.holders.is_empty() && item.holder_error.is_some());
+        assert!(state.totals.done && state.totals.unreadable == 0);
+        assert_eq!((state.totals.files, state.totals.size), (1, 8));
+        assert!(state.totals.errors[0].contains("Lock-holder lookup failed"));
+        assert_eq!(osfs::read(&literal).unwrap(), b"original");
+        assert_eq!(fs::read(alias).unwrap(), b"alias");
     }
 
     #[test]

@@ -190,8 +190,8 @@ pub trait Platform {
     }
 
     /// Programs that have `path` open, e.g. "WINWORD.EXE (Microsoft Word, PID 4242)".
-    fn lock_holders(&self, _path: &Path) -> Vec<String> {
-        Vec::new()
+    fn lock_holders(&self, _path: &Path) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
     }
 
     /// Creates a link at `link` to `target`. Junctions need the Windows implementation.

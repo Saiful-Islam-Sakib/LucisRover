@@ -415,6 +415,21 @@ mod tests {
     }
 
     #[test]
+    fn native_metadata_reference_does_not_invent_a_lock_holder() {
+        let temp = Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let programs = holders(&target, &CancelToken::default()).unwrap();
+        assert!(
+            !programs
+                .iter()
+                .any(|program| program.ends_with(&format!("(PID {})", std::process::id()))),
+            "Our read-only metadata reference became a reported lock holder"
+        );
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    #[test]
     fn native_read_only_lookup_identifies_our_own_exclusive_file_handle() {
         let temp = Temp::new();
         let target = temp.0.join("file.txt");

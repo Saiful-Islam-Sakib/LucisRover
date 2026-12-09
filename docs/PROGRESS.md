@@ -2871,6 +2871,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Production callers still use their old adapter/worker at this checkpoint. Typed diagnostic
   adoption and named accepted-work/close retention are next; remaining phases/final gates remain.
 
+- Typed lock-holder diagnostics are complete. Operation adapters now return native lookup
+  errors instead of silently claiming an empty program list. Original operation errors,
+  confirmed partial recycle receipts and confirmed Restore cleanup warnings retain their
+  accounting/history. Properties keeps readable metadata/counts with a bounded lookup diagnostic;
+  failed lookup says Unavailable rather than No other program. Totals do not erase the warning
+  or falsely count the otherwise readable file as unreadable.
+  Three new cases and **53 selected cases pass** (45 app, three Ops, five platform), formatting,
+  strict selected-package all-target Clippy, app build and whitespace
+  (`lock-holder-diagnostics-gate`). The additional real private RM test refutes the suspected
+  self-lock from a retained metadata reference; no such bug was reproduced.
+  Native ordinary Properties explicitly exits zero (PID 5348), preserves right.rs/132 B,
+  the actual file identity, Windows Properties option and both fixture hashes. Strict
+  comparison with the manifest's `edits.png` has **582 changed pixels**: 576 in the live
+  Accessed date/time (2026-12-08 10:24 versus 2026-12-09 09:40), six native file-icon pixels.
+  Inclusive bbox `[426,365,872,650]`, max RGB delta 195; alpha and all other pixels match.
+  No masks/recapture/raw-zero claim. The initial guessed `final.png` did not exist; its failed
+  comparison was rejected and the manifest baseline was used with the same captured image.
+  SHA: `6BEB5D31905F954B8F91811BF6DDF1963959AF6F34426FCFAB1964967E90A880`.
+  Evidence: `refactor-program-close-tasks/diagnostics-verification.json`.
+  No RM shutdown/user-program/Bin/disk/UAC action was exercised; passive startup can list WSL.
+  The named confirmed-program-close owner and reviewed confirmation UI are next. Its legacy
+  shutdown worker is still present, and the remaining Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

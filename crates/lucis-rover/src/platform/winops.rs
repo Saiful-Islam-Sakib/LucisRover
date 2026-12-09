@@ -160,16 +160,11 @@ impl Platform for WinPlatform {
         })
     }
 
-    fn lock_holders(&self, path: &Path) -> Vec<String> {
-        if path.is_dir() {
-            return Vec::new();
-        }
-        with_rm_session(path, |_, list| {
-            list.iter()
-                .map(|i| format!("{} (PID {})", i.name, i.pid))
-                .collect()
-        })
-        .unwrap_or_default()
+    fn lock_holders(&self, path: &Path) -> Result<Vec<String>, String> {
+        lucis_rover_platform::fs::locks::holders(
+            path,
+            &lucis_rover_core::tasks::CancelToken::default(),
+        )
     }
 
     fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
@@ -1317,13 +1312,13 @@ mod tests {
             .spawn()
             .unwrap();
         let start = std::time::Instant::now();
-        while WinPlatform.lock_holders(&file).is_empty() {
+        while WinPlatform.lock_holders(&file).unwrap().is_empty() {
             assert!(start.elapsed() < Duration::from_secs(15), "never locked");
             std::thread::sleep(Duration::from_millis(100));
         }
         close_lock_holders(&file, true).unwrap();
         assert!(child.wait().is_ok());
-        assert!(WinPlatform.lock_holders(&file).is_empty());
+        assert!(WinPlatform.lock_holders(&file).unwrap().is_empty());
         fs::remove_file(&file).unwrap();
     }
 

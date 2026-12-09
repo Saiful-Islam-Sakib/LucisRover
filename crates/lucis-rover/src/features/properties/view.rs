@@ -414,7 +414,10 @@ fn body(
         });
         if !i.is_dir {
             row(ui, t, "Open in", |ui| {
-                if i.holders.is_empty() {
+                if let Some(error) = &i.holder_error {
+                    ui.label(RichText::new("Unavailable").color(t.muted))
+                        .on_hover_text(error);
+                } else if i.holders.is_empty() {
                     ui.label(RichText::new("No other program").color(t.muted));
                 } else {
                     ui.label(i.holders.join(", "));
