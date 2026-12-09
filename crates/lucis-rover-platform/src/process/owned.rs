@@ -1,14 +1,20 @@
 use std::{
     ffi::OsStr,
     io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     path::Path,
     process::Child,
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
-        System::Threading::{GetExitCodeProcess, GetProcessId, INFINITE, WaitForSingleObject},
+        Foundation::{
+            DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
+        },
+        System::Threading::{
+            GetCurrentProcess, GetExitCodeProcess, GetProcessId, INFINITE, TerminateProcess,
+            WaitForSingleObject,
+        },
         UI::{
             Shell::{
                 SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -24,6 +30,60 @@ pub struct OwnedProcess(OwnedHandle);
 impl OwnedProcess {
     pub fn from_child(child: Child) -> Self {
         Self(child.into())
+    }
+
+    /// Copies an original process handle, not a PID reopened after a possible reuse.
+    /// Keep its original owner alive throughout this call.
+    pub fn duplicate(original: RawHandle, expected_process: u32) -> io::Result<Self> {
+        if original.is_null() || expected_process == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A retained process handle and nonzero process ID are required.",
+            ));
+        }
+        let mut handle = HANDLE::default();
+        // SAFETY: opaque handles are validated by Windows; the output is writable.
+        // The caller retains the original owner and no handle is transferred or closed here.
+        unsafe {
+            let current = GetCurrentProcess();
+            DuplicateHandle(
+                current,
+                HANDLE(original),
+                current,
+                &mut handle,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+        }
+        .map_err(crate::error::io_error)?;
+        // SAFETY: successful DuplicateHandle returned a new handle with one owner.
+        let process = Self(unsafe { OwnedHandle::from_raw_handle(handle.0) });
+        if process.id()? != expected_process {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The original process handle has a different process ID.",
+            ));
+        }
+        Ok(process)
+    }
+
+    pub fn poll(&self) -> io::Result<Option<u32>> {
+        if self.is_running()? {
+            Ok(None)
+        } else {
+            self.wait().map(Some)
+        }
+    }
+
+    /// Requests termination of this actual process object; poll/wait still confirms exit.
+    pub fn terminate(&self) -> io::Result<()> {
+        if !self.is_running()? {
+            return Ok(());
+        }
+        // SAFETY: this retained process handle cannot be closed or replaced during the call.
+        unsafe { TerminateProcess(HANDLE(self.0.as_raw_handle()), 1) }
+            .map_err(crate::error::io_error)
     }
 
     pub fn elevated(executable: &Path, parameters: &OsStr) -> io::Result<Self> {
@@ -104,7 +164,9 @@ mod tests {
     use super::*;
     use std::{
         os::windows::process::CommandExt,
-        process::{Command, Stdio},
+        process::{Command, ExitStatus, Stdio},
+        thread,
+        time::{Duration, Instant},
     };
 
     #[test]
@@ -137,5 +199,96 @@ mod tests {
         assert_eq!(process.wait().unwrap(), 7);
         assert!(!process.is_running().unwrap());
         assert_eq!(process.wait().unwrap(), 7);
+    }
+
+    struct OwnedChild(Child);
+
+    impl OwnedChild {
+        fn wait(&mut self) -> ExitStatus {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(status) = self.0.try_wait().unwrap() {
+                    return status;
+                }
+                assert!(Instant::now() < deadline, "Owned CMD did not exit.");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    impl Drop for OwnedChild {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            match self.0.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => {}
+                Err(error) => eprintln!("Owned CMD cleanup poll failed: {error}"),
+            }
+            if let Err(error) = self.0.kill() {
+                eprintln!("Owned CMD cleanup termination failed: {error}");
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                match self.0.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Ok(None) => {
+                        eprintln!("Owned CMD cleanup did not observe actual exit.");
+                        return;
+                    }
+                    Err(error) => {
+                        eprintln!("Owned CMD cleanup wait failed: {error}");
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    fn owned_child(command: &str) -> OwnedChild {
+        OwnedChild(
+            Command::new("cmd.exe")
+                .args(["/d", "/c", command])
+                .creation_flags(crate::process::CREATE_NO_WINDOW)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn duplicated_original_handle_reports_signalled_exit_259_as_finished() {
+        let mut child = owned_child("exit /b 259");
+        let process = OwnedProcess::duplicate(child.0.as_raw_handle(), child.0.id()).unwrap();
+        assert_eq!(child.wait().code(), Some(259));
+        assert_eq!(process.poll().unwrap(), Some(259));
+        drop(child);
+        assert_eq!(process.poll().unwrap(), Some(259));
+    }
+
+    #[test]
+    fn mismatched_process_identity_fails_without_stopping_the_original() {
+        let mut child = owned_child("set /p owned_guard=");
+        let error = OwnedProcess::duplicate(child.0.as_raw_handle(), u32::MAX)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(child.0.try_wait().unwrap().is_none());
+        assert!(OwnedProcess::duplicate(std::ptr::null_mut(), child.0.id()).is_err());
+    }
+
+    #[test]
+    fn explicit_termination_requires_actual_original_process_exit() {
+        let mut child = owned_child("set /p owned_guard=");
+        let process = OwnedProcess::duplicate(child.0.as_raw_handle(), child.0.id()).unwrap();
+        assert_eq!(process.poll().unwrap(), None);
+        process.terminate().unwrap();
+        assert_eq!(child.wait().code(), Some(1));
+        assert_eq!(process.wait().unwrap(), 1);
+        assert_eq!(process.poll().unwrap(), Some(1));
     }
 }

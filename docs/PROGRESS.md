@@ -2796,6 +2796,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Terminal/program-close, App composition/dispatch, protected stores/update publication,
   remaining platform/providers/docs and full workspace/system regression are unfinished.
 
+- Original terminal-process identity is complete as a shared platform prerequisite.
+  The existing OwnedProcess now duplicates a still-retained original handle, verifies its
+  expected PID and polls the actual signalled object before reading its exit code.
+  Explicit termination requests do not masquerade as actual exit. Three new owned cases
+  cover exit 259, a mismatched PID preserving the original live process, and confirmed
+  termination; all **24 platform process cases**, fmt, strict platform/app all-target
+  Clippy and whitespace pass (`terminal-original-handle-final-gate`).
+  Inspection of resolved portable-pty 0.9.0 verified its Windows poll suppresses query
+  errors/treats 259 as live; clone-killer result handling is inverted and Child.kill hides it.
+  These are source-verified dependency limitations, not a claimed native ConPTY red probe.
+  New methods have not yet been adopted by the terminal. Tests run only their owned bounded
+  CMD processes, with no UAC/real terminal/user profile/account/installation/native app replay.
+  Evidence: session `refactor-terminal-tasks/process-handle-verification.json`.
+  No version/dependency changes. Terminal startup/reader/writer/close ownership is next,
+  retaining native call limitations rather than claiming arbitrary descendant containment;
+  program-close and other Phase 3-5/full workspace/system work remains unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
