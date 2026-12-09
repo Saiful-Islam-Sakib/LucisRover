@@ -310,3 +310,112 @@ fn failed_publication_retains_live_edits_and_retry_cannot_overwrite_external_cha
     assert_eq!(osfs::read(&fixture.path()).unwrap(), external);
     assert_eq!(owner.store.as_ref().unwrap().value(), &live);
 }
+
+#[test]
+fn saved_folder_array_publication_preserves_native_locations_and_existing_files() {
+    use crate::features::search_folders::state::SearchFolder;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    let fixture = Fixture::new();
+    let native = fixture
+        .0
+        .join(OsString::from_wide(&[110, 97, 109, 101, 0xd800]));
+    osfs::write(&native, b"owned native search location").unwrap();
+    let original = vec![SearchFolder {
+        name: "Owned search".into(),
+        folder: native.clone(),
+        query: "ext:rs".into(),
+    }];
+    osfs::write(
+        &fixture.path(),
+        serde_json::to_vec_pretty(&original).unwrap(),
+    )
+    .unwrap();
+    let (mut owner, mut live) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        4096,
+        Vec::<SearchFolder>::new(),
+        Ok,
+    );
+    assert!(owner.error().is_none() && !owner.pending());
+    assert_eq!(live, original);
+    live[0].query = "ext:txt".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(!owner.pending());
+    let bytes = osfs::read(&fixture.path()).unwrap();
+    let restored: Vec<SearchFolder> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(restored, live);
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .unwrap()
+            .is_array()
+    );
+    assert_eq!(
+        osfs::read(&native).unwrap(),
+        b"owned native search location"
+    );
+
+    let external = b"corrupt saved folder input";
+    osfs::write(&fixture.path(), external).unwrap();
+    live[0].name = "Retained current edit".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_some() && owner.pending());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), external);
+}
+
+#[test]
+fn advanced_saved_search_arrays_keep_flattened_filters_and_block_unsupported_input() {
+    use crate::features::search::state::SavedSearch;
+
+    let fixture = Fixture::new();
+    let original = br#"[{"label":"Owned Rust","root":"C:\\owned\\search","name_pattern":"*.rs","regex":true,"date":"Week","size":"Tiny"}]"#;
+    osfs::write(&fixture.path(), original).unwrap();
+    let (mut owner, mut live) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        8192,
+        Vec::<SavedSearch>::new(),
+        Ok,
+    );
+    assert!(owner.error().is_none() && !owner.pending());
+    let second = serde_json::from_slice(
+        br#"{"label":"Owned text","root":"C:\\owned\\other","content_pattern":"needle","match_case":true}"#,
+    )
+    .unwrap();
+    live.push(second);
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(!owner.pending());
+    let bytes = osfs::read(&fixture.path()).unwrap();
+    let restored: Vec<SavedSearch> = serde_json::from_slice(&bytes).unwrap();
+    assert!(restored == live);
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(json.is_array());
+    assert_eq!(json[0]["date"], "Week");
+    assert_eq!(json[0]["name_pattern"], "*.rs");
+    assert_eq!(json[1]["content_pattern"], "needle");
+    assert!(json[0].get("form").is_none());
+    drop(owner);
+
+    let unsupported = br#"{"version":2,"searches":[]}"#;
+    osfs::write(&fixture.path(), unsupported).unwrap();
+    let (mut owner, fallback) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        8192,
+        Vec::<SavedSearch>::new(),
+        Ok,
+    );
+    assert!(fallback.is_empty() && owner.error().is_some());
+    owner.capture(&live);
+    owner.retry();
+    owner.save(&wake());
+    assert!(owner.pending() && !owner.busy());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), unsupported);
+}

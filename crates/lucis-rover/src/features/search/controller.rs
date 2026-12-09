@@ -12,25 +12,9 @@ use egui::Ui;
 use std::path::PathBuf;
 
 impl App {
-    pub(crate) fn restore_saved_searches(&mut self) -> Result<(), String> {
-        let Some(contents) = crate::session::Session::read_config("saved-searches.json") else {
-            return Ok(());
-        };
-        self.features.search.saved = serde_json::from_str(&contents)
-            .map_err(|error| format!("Couldn't read saved searches: {error}"))?;
-        Ok(())
-    }
-
     fn write_saved_searches(&mut self) {
-        match serde_json::to_string_pretty(&self.features.search.saved)
-            .map_err(|error| format!("Couldn't serialize saved searches: {error}"))
-            .and_then(|json| {
-                crate::session::Session::write_config("saved-searches.json", &json)
-                    .map_err(|error| format!("Couldn't save searches: {error}"))
-            }) {
-            Ok(()) => self.features.search.error = None,
-            Err(error) => self.features.search.error = Some(error),
-        }
+        self.features.search.error = None;
+        self.save_search_configuration();
     }
 
     fn save_current_search(&mut self) {

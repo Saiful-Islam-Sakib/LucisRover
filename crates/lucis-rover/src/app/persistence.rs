@@ -68,6 +68,16 @@ impl App {
             .workspaces
             .capture(&self.features.workspaces);
         self.persistence.session.capture(&self.session());
+        self.save_search_configuration();
+    }
+
+    pub(crate) fn save_search_configuration(&mut self) {
+        self.persistence
+            .search_folders
+            .capture(&self.features.search_folders.list);
+        self.persistence
+            .saved_searches
+            .capture(&self.features.search.saved);
         self.persistence.requested = true;
         self.persistence.drive(&crate::ui::repaint::wake(&self.ctx));
     }
@@ -104,6 +114,14 @@ impl App {
                 .persistence
                 .workspaces
                 .prepare_recovery(&self.features.workspaces, &wake),
+            ConfigId::SearchFolders => self
+                .persistence
+                .search_folders
+                .prepare_recovery(&self.features.search_folders.list, &wake),
+            ConfigId::SavedSearches => self
+                .persistence
+                .saved_searches
+                .prepare_recovery(&self.features.search.saved, &wake),
             ConfigId::Session => self
                 .persistence
                 .session
@@ -133,6 +151,14 @@ impl App {
                 .persistence
                 .workspaces
                 .preserve_current(&self.features.workspaces, &wake),
+            ConfigId::SearchFolders => self
+                .persistence
+                .search_folders
+                .preserve_current(&self.features.search_folders.list, &wake),
+            ConfigId::SavedSearches => self
+                .persistence
+                .saved_searches
+                .preserve_current(&self.features.search.saved, &wake),
             ConfigId::Session => self
                 .persistence
                 .session

@@ -83,7 +83,7 @@ pub(crate) struct SearchState {
     request: Option<Running>,
     pub(super) report: Option<SearchReport>,
     pub(super) error: Option<String>,
-    pub(super) saved: Vec<SavedSearch>,
+    pub(crate) saved: Vec<SavedSearch>,
     pub(super) selected: Option<usize>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
@@ -187,8 +187,8 @@ impl SearchState {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-pub(super) struct SavedSearch {
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub(crate) struct SavedSearch {
     pub(super) label: String,
     #[serde(flatten)]
     pub(super) form: Form,

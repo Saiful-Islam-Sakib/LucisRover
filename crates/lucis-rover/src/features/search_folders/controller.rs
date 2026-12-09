@@ -100,9 +100,7 @@ impl App {
             SfAction::Remove(i) => {
                 if i < self.features.search_folders.list.len() {
                     let gone = self.features.search_folders.list.remove(i);
-                    if let Err(e) = self.features.search_folders.save() {
-                        self.notify(e);
-                    }
+                    self.save_search_configuration();
                     self.relabel_tabs(&gone.name, None);
                 }
             }
@@ -158,9 +156,7 @@ impl App {
                     }
                 };
                 self.features.search_folders.dialog = None;
-                if let Err(e) = self.features.search_folders.save() {
-                    self.notify(e);
-                }
+                self.save_search_configuration();
                 match old {
                     Some(old) => {
                         self.relabel_tabs(&old.name, Some(&name));

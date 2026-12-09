@@ -3,8 +3,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub(super) const FILE: &str = "search-folders.json";
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SearchFolder {
     pub name: String,
@@ -30,19 +28,6 @@ pub(crate) struct SearchFolders {
 }
 
 impl SearchFolders {
-    pub(crate) fn load() -> Self {
-        let list = crate::session::Session::read_config(FILE)
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        Self { list, dialog: None }
-    }
-
-    pub(super) fn save(&self) -> Result<(), String> {
-        let json = serde_json::to_string_pretty(&self.list).map_err(|e| e.to_string())?;
-        crate::session::Session::write_config(FILE, &json)
-            .map_err(|e| format!("Couldn't save the search: {e}"))
-    }
-
     /// The saved name of `query` in `folder`, if it's one of ours.
     pub(crate) fn name_of(&self, folder: &Path, query: &str) -> Option<String> {
         self.list

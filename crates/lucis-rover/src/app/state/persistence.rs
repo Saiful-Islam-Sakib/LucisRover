@@ -1,8 +1,13 @@
 //! Typed configuration owners and serialized publication scheduling for the window.
 
 use crate::{
-    bookmarks::Bookmarks, services::stores::config::Configuration, session::Session,
-    settings::Settings, tags::Tags, workspaces::Workspaces,
+    bookmarks::Bookmarks,
+    features::{search::state::SavedSearch, search_folders::state::SearchFolder},
+    services::stores::config::Configuration,
+    session::Session,
+    settings::Settings,
+    tags::Tags,
+    workspaces::Workspaces,
 };
 use lucis_rover_core::tasks::Wake;
 use std::{path::PathBuf, time::Instant};
@@ -116,5 +121,7 @@ configuration_owners! {
     bookmarks: Bookmarks => Bookmarks,
     tags: Tags => Tags,
     workspaces: Workspaces => Workspaces,
+    search_folders: Vec<SearchFolder> => SearchFolders,
+    saved_searches: Vec<SavedSearch> => SavedSearches,
     session: Session => Session,
 }

@@ -90,7 +90,24 @@ impl App {
             crate::workspaces::Workspaces::default(),
             crate::workspaces::Workspaces::normalized,
         );
-        let search_folders = crate::searchfolders::SearchFolders::load();
+        let (search_folders_store, list) = Configuration::load(
+            config_root.as_deref(),
+            "search-folders.json",
+            8 * 1024 * 1024,
+            Vec::new(),
+            Ok,
+        );
+        let search_folders = crate::searchfolders::SearchFolders {
+            list,
+            ..Default::default()
+        };
+        let (saved_searches_store, saved_searches) = Configuration::load(
+            config_root.as_deref(),
+            "saved-searches.json",
+            8 * 1024 * 1024,
+            Vec::new(),
+            Ok,
+        );
         let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
         let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
         let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
@@ -177,6 +194,8 @@ impl App {
                 tags: tags_store,
                 workspaces: workspaces_store,
                 settings: settings_store,
+                search_folders: search_folders_store,
+                saved_searches: saved_searches_store,
                 session: session_store,
                 last_save,
                 requested: false,
@@ -185,11 +204,10 @@ impl App {
             snapshot,
             ctx,
         };
-        startup_notices.extend(
-            [app.restore_linux_mounts(), app.restore_saved_searches()]
-                .into_iter()
-                .filter_map(Result::err),
-        );
+        app.features.search.saved = saved_searches;
+        if let Err(error) = app.restore_linux_mounts() {
+            startup_notices.push(error);
+        }
         if !app.preferences.settings.long_paths_offered
             && let Err(error) = app.services.components.refresh_long_paths()
         {

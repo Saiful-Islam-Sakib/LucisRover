@@ -3315,6 +3315,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   still need adoption. Remaining R3/Phase 4-5 and full workspace/system regression
   are unfinished; this is not the final phase boundary.
 
+### Protected saved search configurations (complete)
+- Both `search-folders.json` and the advanced drawer's `saved-searches.json` now use
+  the shared configuration owner and recovery/close registry. Removed silent folder
+  loads, suppressed read failures and legacy synchronous/fixed-temp saves.
+  Submission/removal captures the new lists immediately; publication/review/recovery
+  retains actual-exit ownership and live changes.
+- Existing top-level arrays, flattened advanced filters, search naming/relabeling,
+  restore lookup and native folder serialization remain. No version envelope was
+  introduced into these legacy array formats; unsupported envelopes fail explicitly.
+  Advanced-search editable root-string identity remains separate R4 work.
+- Two focused native-array/filter/publication/conflict cases and all **41 selected
+  cases**, formatting, strict app all-target Clippy, build and whitespace pass
+  (`saved-search-stores-gate`). No original-source behavioral-red run is claimed.
+  The previous full app gate remains 665 runnable/seven ignored.
+- Four final native applications exit zero: 3784 submits a named virtual search and
+  verifies its exact list entry/session query; 14052 submits an advanced saved search
+  and verifies the exact flattened form/root/query; 11644/17988 perform actual explicit
+  Review/Preserve for each corrupt format. Both recoveries preserve the exact corrupt
+  input hash and all three snapshots before publishing the chosen empty array.
+  All fixture hashes/topology remain unchanged. No pixel-equivalence claim is made for
+  these action/recovery scenes.
+  SHA: `C8A6C7466B886235E7E8D84217AA78704F8FE2145A161D8B6E0599B3C6F7A1C7`.
+  Evidence: `refactor-saved-search-stores/{folders,advanced}-final.{json,png}` and
+  `refactor-configuration-owners/recovery-resolved-{sf,as}.{json,png}`.
+  Parent configuration checkpoint is `295525c`. Only owned fixtures/configurations
+  are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
+  Linux permission/mount/disk action is selected; passive startup can list WSL.
+  Journal/queue, Linux records, update/launcher metadata, the other tracked R3/Phase 4-5
+  seams and full workspace/system regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

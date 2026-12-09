@@ -147,7 +147,7 @@ impl App {
             if persistence {
                 ui.label("Closing waits until application data is saved. Fix the storage problem and retry, or keep the app running.");
                 if configuration_persistence {
-                    ui.label("Settings, navigation, bookmarks, tags and workspaces must be saved. Configuration recovery retains original files and live changes.");
+                    ui.label("Settings, navigation, bookmarks, tags, workspaces and saved searches must be saved. Configuration recovery retains original files and live changes.");
                     for issue in self.persistence.issues() {
                         if let Some(error) = issue.error {
                             ui.label(format!("{}: {error}", issue.name));
