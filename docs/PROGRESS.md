@@ -4323,6 +4323,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   physical-object guarantee is claimed. Parent: `6a316af`. Remaining platform/
   provider/identity/store, Phase 5 and final system/regression gates remain open.
 
+### Native media platform extraction (complete)
+- PDF WinRT/Direct2D rendering and Windows property-store reads now live in
+  `lucis-rover-platform::media`. The app facade forbids unsafe code and retains
+  exact extension selection/thumbnail adaptation. Software WARP rendering,
+  scoped MTA use, output types, labels and optional-handler behavior are unchanged.
+- Source comparisons against `9bbf243` preserve all native media bodies after
+  declared imports/public visibility/safety comments and Rustfmt; all three retained
+  app policy/thumbnail functions are identical. Existing PDF/WAV tests moved with
+  the implementation and now use exclusive asserted-cleanup platform fixtures.
+  The existing workspace image dependency and Windows media binding features are
+  declared by platform; no versions or resolved packages change.
+- All **19 selected cases pass** (five platform/fourteen app), formatting, isolated
+  strict platform/app all-target Clippy/build/whitespace pass
+  (`native-media-extraction-gate`). Actual owned PDF rendering returns one
+  400 x 600 opaque-white page; the owned WAV retains its one-second Duration.
+  Evidence: `refactor-platform/media-extraction-verification.json`.
+  No new native UI/pixel-comparison/full-workspace, handler-wide or arbitrary
+  extension guarantee. Remaining native adapters, clipboard integrity, provider/
+  object/store work, Phase 5 and final workspace/system/regression are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

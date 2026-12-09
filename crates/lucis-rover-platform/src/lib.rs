@@ -19,6 +19,8 @@ pub mod fs;
 #[cfg(windows)]
 pub mod identity;
 #[cfg(windows)]
+pub mod media;
+#[cfg(windows)]
 pub mod network;
 #[cfg(windows)]
 pub mod pipe;

@@ -2683,6 +2683,7 @@ dependencies = [
 name = "lucis-rover-platform"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lucis-rover-core",
  "serde",
  "windows 0.101.0",
