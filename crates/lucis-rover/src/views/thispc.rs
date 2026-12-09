@@ -280,6 +280,7 @@ impl App {
                 verb: "properties",
             }),
             Some(Act::ShellMenu(p)) => self.send_shell(Request::Menu {
+                origin: self.location(s),
                 target: if lucis_rover_core::path::is_this_pc(&p) {
                     Target::Background(p)
                 } else {

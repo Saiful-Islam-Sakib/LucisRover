@@ -107,6 +107,7 @@ pub enum Target {
 pub enum Request {
     Menu {
         target: Target,
+        origin: Option<PathBuf>,
         extended: bool,
         /// Client-area pixels of the main window; `None` opens at the mouse pointer.
         at: Option<(i32, i32)>,
@@ -120,8 +121,13 @@ pub enum Request {
 }
 
 /// What the shell menu asked the app to do instead of running a shell verb.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
-    Run(Cmd),
+    Run {
+        command: Cmd,
+        target: Target,
+        origin: Option<PathBuf>,
+    },
     OpenFolder(PathBuf),
 }
 
@@ -522,13 +528,14 @@ impl Drop for Menu {
 
 unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
     unsafe {
-        let (target, extended, verb, at) = match request {
+        let (target, origin, extended, verb, at) = match request {
             Request::Menu {
                 target,
+                origin,
                 extended,
                 at,
-            } => (target, extended, None, at),
-            Request::Verb { target, verb } => (target, false, Some(verb), None),
+            } => (target, origin, extended, None, at),
+            Request::Verb { target, verb } => (target, None, false, Some(verb), None),
             #[cfg(test)]
             Request::Probe(work) => return work(),
         };
@@ -576,7 +583,7 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
         }
         let offset = id - FIRST_ID;
         let verb = command_verb(&menu, offset);
-        if let Some(r) = intercept(verb.as_deref(), &target) {
+        if let Some(r) = intercept(verb.as_deref(), &target, origin.as_deref()) {
             refocus_main();
             reply(r);
             return Ok(());
@@ -655,7 +662,11 @@ unsafe fn command_verb(menu: &IContextMenu, offset: u32) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-fn intercept(verb: Option<&str>, target: &Target) -> Option<Reply> {
+fn intercept(
+    verb: Option<&str>,
+    target: &Target,
+    origin: Option<&std::path::Path>,
+) -> Option<Reply> {
     let verb = verb?.to_ascii_lowercase();
     let cmd = match verb.as_str() {
         "cut" => Cmd::CutItems,
@@ -673,7 +684,11 @@ fn intercept(verb: Option<&str>, target: &Target) -> Option<Reply> {
         },
         _ => return None,
     };
-    Some(Reply::Run(cmd))
+    Some(Reply::Run {
+        command: cmd,
+        target: target.clone(),
+        origin: origin.map(std::path::Path::to_path_buf),
+    })
 }
 
 enum Invoke {
@@ -729,6 +744,45 @@ unsafe fn invoke(
 mod tests {
     use super::*;
     use std::{process::Command, sync::mpsc, time::Duration};
+
+    #[test]
+    fn intercepted_commands_retain_the_original_native_target_and_folder() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let origin = PathBuf::from(r"C:\owned");
+        let native = origin.join(OsString::from_wide(&[0xd800, b'x' as u16]));
+        let mut target = Target::Items(vec![native.clone()]);
+        let replies: Vec<_> = [
+            ("cut", Cmd::CutItems),
+            ("copy", Cmd::CopyItems),
+            ("paste", Cmd::Paste),
+            ("delete", Cmd::Trash),
+            ("rename", Cmd::Rename),
+            ("newfolder", Cmd::NewFolder),
+            ("refresh", Cmd::Refresh),
+        ]
+        .into_iter()
+        .map(|(verb, command)| {
+            (
+                intercept(Some(verb), &target, Some(&origin)).unwrap(),
+                command,
+            )
+        })
+        .collect();
+        if let Target::Items(paths) = &mut target {
+            paths.clear();
+        }
+        for (reply, command) in replies {
+            assert_eq!(
+                reply,
+                Reply::Run {
+                    command,
+                    target: Target::Items(vec![native.clone()]),
+                    origin: Some(origin.clone()),
+                }
+            );
+        }
+    }
 
     #[test]
     fn native_window_callback_contains_panics_in_an_owned_child() {

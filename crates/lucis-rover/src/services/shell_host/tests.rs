@@ -132,7 +132,14 @@ fn original_and_late_errors_preserve_replies_and_separate_unknown_from_unstarted
             panic!("Missing first request");
         };
         assert!(out.send(Event::Started(first)).is_ok());
-        assert!(out.send(Event::Reply(Reply::Run(Cmd::Refresh))).is_ok());
+        assert!(
+            out.send(Event::Reply(Reply::Run {
+                command: Cmd::Refresh,
+                target: Target::Background(PathBuf::from(r"C:\owned\one")),
+                origin: Some(PathBuf::from(r"C:\owned\one")),
+            }))
+            .is_ok()
+        );
         assert!(out.send(Event::Returned(first, Ok(()))).is_ok());
         let Work::Request(second, _) = rx.recv_timeout(TIMEOUT).unwrap() else {
             panic!("Missing second request");
@@ -155,7 +162,10 @@ fn original_and_late_errors_preserve_replies_and_separate_unknown_from_unstarted
     assert!(!errors.contains(r"properties for C:\owned\one stopped"));
     assert!(matches!(
         update.replies.as_slice(),
-        [Reply::Run(Cmd::Refresh)]
+        [Reply::Run {
+            command: Cmd::Refresh,
+            ..
+        }]
     ));
     let next = host.poll();
     assert!(next.notices.is_empty() && next.replies.is_empty() && !host.is_busy());

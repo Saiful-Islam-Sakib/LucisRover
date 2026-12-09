@@ -464,6 +464,7 @@ impl App {
             } else {
                 Request::Menu {
                     target,
+                    origin: self.location(s),
                     extended: self.ctx.input(|i| i.modifiers.shift)
                         && !self.presentation.by_keyboard,
                     at: self

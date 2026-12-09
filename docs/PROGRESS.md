@@ -4156,6 +4156,23 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `7d05641`. Menu paths/targets, shell lifetime and remaining Phase 3-5/final
   workspace/system/regression gates remain unfinished.
 
+### Original intercepted menu targets (complete)
+- The seven generic intercepted shell commands now retain native target paths and
+  their original navigation folder. App dispatch checks both before using existing
+  commands/admission/Undo; a changed folder/selection is explicitly rejected instead
+  of acting on unrelated data. Card targets not represented by the active file-list
+  selection direct the user to reopen the menu in that list. Explicit folder Open
+  already carries its own path.
+- Three added cases and **fourteen selected cases pass / one real-clipboard case
+  ignored**, with formatting, strict app all-target Clippy, build and whitespace
+  (`shell-original-target-gate`). Immutable replies, destination/selection changes
+  and distinct native/display aliases are covered. No original-source behavioral-red,
+  actual menu/clipboard/mutation/association/Properties/UAC, physical-object lease,
+  native UI or full-workspace claim.
+  Evidence: `refactor-platform/shell-original-target-verification.json`; parent
+  `e008055`. Native menu input/resources, COM/dialog lifetime and other Phase 3-5/
+  final workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
