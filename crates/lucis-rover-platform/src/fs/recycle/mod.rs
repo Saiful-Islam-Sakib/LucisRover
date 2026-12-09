@@ -6,6 +6,8 @@ use std::{io, path::PathBuf};
 
 #[cfg(windows)]
 pub mod record;
+#[cfg(windows)]
+pub mod shell;
 
 /// Identifies one item in the Recycle Bin so exactly that item can be restored later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

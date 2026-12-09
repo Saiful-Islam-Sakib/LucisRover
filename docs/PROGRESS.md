@@ -4453,6 +4453,28 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   new UI/full-workspace/final-system claim. Native recycle/storage adapters
   and other tracked Phase 3-5/final workspace/system work remain unfinished.
 
+### Native recycle callback platform boundary (complete)
+- Correlated `IFileOperation` transport, callback state and receipt verification
+  now live in `platform::fs::recycle::shell`. The unsafe-free app facade injects
+  its existing direct-path adapter; platform has no Ops/app dependency.
+  All native production source matches `03ef1a4` after the declared public
+  signatures/direct callback, preserving flags, COM policy and partial/uncertain
+  receipts. The existing windows-core dependency moves from test-only to normal
+  Windows use for the production COM implementation macro; no versions change.
+- All fifteen moved native regressions/helpers match after shared imports,
+  exclusive platform fixtures and splitting the single app scan-accounting
+  assertion into its existing headless uncertainty test. The native case still
+  verifies both requested and expanded aliases for mutated/unmutated failures.
+  No production test API or reverse app dependency was introduced.
+- All **59 selected cases pass / three ignored** (fifteen platform/35 app/nine
+  Ops), formatting, isolated strict platform and Ops/app all-target Clippy,
+  app build and whitespace pass (`native-recycle-boundary-gate`).
+  Evidence: `refactor-platform/recycle-boundary-verification.json`.
+  Tests use our sink, real owned shell-item objects and fake-Bin files only;
+  no real `PerformOperations`, shared clipboard, user-program termination,
+  native UI/full-workspace/final-system claim. Storage and remaining native
+  boundaries, other Phase 3-5 items and final regression remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -10,6 +10,7 @@ use lucis_rover_ops::{
 };
 use lucis_rover_platform::fs::FileReference;
 pub(super) use lucis_rover_platform::fs::recycle::record::{info_file_bytes, read_info_file};
+#[cfg(test)]
 pub(super) use lucis_rover_platform::fs::volume::long_path;
 pub use lucis_rover_platform::fs::volume::volume_root;
 use std::{
@@ -19,10 +20,6 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-
-pub(super) fn io_error(e: windows::core::Error) -> io::Error {
-    lucis_rover_platform::error::io_error(e)
-}
 
 pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
     lucis_rover_platform::fs::move_no_replace(source, destination)

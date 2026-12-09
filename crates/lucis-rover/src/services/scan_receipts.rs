@@ -140,6 +140,14 @@ mod tests {
             recycled.update_for(&[root], Some(7), Some(7)),
             ScanUpdate::Rescan
         );
+        let requested = PathBuf::from(r"C:\SHORT~1\source.txt");
+        let native = PathBuf::from(r"C:\expanded-directory\source.txt");
+        assert_eq!(
+            Recycled::default()
+                .with_uncertain([requested, native.clone()])
+                .update_for(&[native.parent().unwrap().to_path_buf()], Some(7), Some(7)),
+            ScanUpdate::Rescan
+        );
     }
 
     #[test]
