@@ -15,7 +15,10 @@ const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 /// Results get a matching line up to this many.
 const SNIPPETS: usize = 100;
 use crate::content_svc::SNIPPET_WIDTH;
-use crate::services::documents::{self, Extracted, TextPolicy};
+use crate::services::{
+    content_candidates,
+    documents::{self, Extracted, TextPolicy},
+};
 use lucis_rover_content::extract;
 const MAX_REPORTED_ERRORS: usize = 12;
 
@@ -141,7 +144,7 @@ pub(crate) struct SearchResult {
     pub snippet: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct SearchReport {
     pub results: Vec<SearchResult>,
     pub error_count: usize,
@@ -150,7 +153,7 @@ pub(crate) struct SearchReport {
     pub skipped_binary: usize,
     pub truncated: bool,
     pub cancelled: bool,
-    /// Results came from the Windows Search index rather than a folder walk.
+    /// Results came from a native name index rather than a folder walk.
     pub indexed: bool,
     /// Why the index wasn't used, when it was wanted.
     pub note: Option<String>,
@@ -238,9 +241,7 @@ impl SearchRequest {
     }
 }
 
-/// Uses the Windows Search index when allowed and the folder is indexed (regex content search
-/// always walks, since the index can't evaluate it); otherwise searches recursively.
-/// The indexes a search may use.
+/// Optional accelerators; content queries use hints but verify files directly.
 #[derive(Clone, Default)]
 pub(crate) struct Engines {
     pub windows_search: bool,
@@ -254,19 +255,32 @@ pub(crate) fn run_best(
     engines: Engines,
     cancel: &AtomicBool,
 ) -> SearchReport {
-    match from_content_indexes(&request, &engines, cancel) {
-        Ok(Some(report)) => return report,
-        Err(error) => {
-            let mut report = run(request, cancel);
-            report.note = Some(format!("{error}; searched the folder directly."));
-            return report;
-        }
-        Ok(None) => {}
+    if !request.content_pattern.is_empty() {
+        let (preferred, notes) = preferred_content_folders(&request, &engines, cancel);
+        let mut report = run_with_priorities(request, cancel, &preferred);
+        report.note = notes
+            .message()
+            .map(|note| format!("{note}\nSearched the requested folder directly."));
+        return report;
     }
-    let use_index = engines.windows_search;
-    if !use_index || !request.index_ok {
+    if !engines.windows_search || !request.index_ok {
         return run(request, cancel);
     }
+    match windows_index(&request, &engines, cancel) {
+        Ok(report) => report,
+        Err(note) => {
+            let mut report = run(request, cancel);
+            report.note = Some(format!("{note}; searched the folder directly."));
+            report
+        }
+    }
+}
+
+fn windows_index(
+    request: &SearchRequest,
+    engines: &Engines,
+    cancel: &AtomicBool,
+) -> Result<SearchReport, String> {
     let coverage = engines
         .scopes
         .as_ref()
@@ -275,137 +289,114 @@ pub(crate) fn run_best(
     let note = match coverage {
         Ok(crate::winsearch::Coverage::Indexed) => None,
         Ok(crate::winsearch::Coverage::Stopped) => {
-            Some("Windows Search service isn't running; searched the folder directly.".into())
+            Some("Windows Search service isn't running".into())
         }
-        Ok(crate::winsearch::Coverage::NotIndexed) => {
-            Some("Folder isn't indexed; searched it directly.".into())
-        }
+        Ok(crate::winsearch::Coverage::NotIndexed) => Some("Folder isn't indexed".into()),
         Ok(crate::winsearch::Coverage::Cancelled) => {
-            Some("Windows Search scope check was cancelled; searched the folder directly.".into())
+            Some("Windows Search scope check was cancelled".into())
         }
-        Err(error) => Some(format!("{error}; searched the folder directly.")),
+        Err(error) => Some(error.to_string()),
     };
     if let Some(note) = note {
-        let mut report = run(request, cancel);
-        report.note = Some(note);
-        return report;
+        return Err(note);
     }
-    match crate::winsearch::run(&request, cancel) {
-        Ok(report) => report,
-        Err(error) => {
-            let mut report = run(request, cancel);
-            report.note = Some(format!("{error}; searched the folder directly."));
-            report
-        }
-    }
+    crate::winsearch::run(request, cancel)
 }
 
-/// A contents search answered by our content index and/or Everything, when they cover the
-/// folder (plain text only: regex, match case and whole words need the walk).
-fn from_content_indexes(
+/// Hints change traversal order, not membership, matching, or proof of completeness.
+fn preferred_content_folders(
     request: &SearchRequest,
     engines: &Engines,
     cancel: &AtomicBool,
-) -> Result<Option<SearchReport>, String> {
-    if request.content_pattern.is_empty() || request.content_regex.is_some() {
-        return Ok(None);
+) -> (std::collections::HashSet<PathBuf>, documents::ReadErrors) {
+    let mut preferred = PreferredFolders::default();
+    if cancel.load(Ordering::Acquire) || request.content_regex.is_some() {
+        return (preferred.paths, documents::ReadErrors::default());
     }
     let terms = crate::content_svc::field_terms(&request.content_pattern);
     if terms.is_empty() {
-        return Ok(None);
+        return (preferred.paths, documents::ReadErrors::default());
     }
-    let mut report = SearchReport {
-        results: Vec::new(),
-        error_count: 0,
-        errors: Vec::new(),
-        skipped_large: 0,
-        skipped_binary: 0,
-        truncated: false,
-        cancelled: false,
-        indexed: true,
-        note: None,
+    let source = content_candidates::Request {
+        root: &request.root,
+        terms: &terms,
+        cancel,
     };
-    let mut seen = std::collections::HashSet::new();
-    let mut keep = |e: Entry, report: &mut SearchReport| {
-        if (!request.include_hidden && (e.hidden || e.system))
-            || e.is_dir
-            || (!request.name_pattern.is_empty()
-                && !filter::matches(&e.sort_name, &request.name_pattern))
-            || !request.accepts(e.is_dir, &e.extension, e.size, e.modified)
-            || !seen.insert(e.path.to_string_lossy().to_lowercase())
-        {
-            return;
-        }
-        if report.results.len() == MAX_RESULTS {
-            report.truncated = true;
-            return;
-        }
-        report.results.push(SearchResult {
-            path: e.path,
-            is_dir: false,
-            size: e.size,
-            snippet: None,
-        });
-    };
-    let mut used = Vec::new();
-    if let Some(ix) = &engines.content
-        && ix.covers(&request.root)?
-        && ix.ready()
-        && let Some(searcher) = ix.searcher()?
+    let mut notes = source.run(
+        engines.content.as_deref(),
+        engines.everything,
+        |entries, notes| preferred.collect(request, entries, notes, cancel),
+    );
+    if engines.windows_search
+        && request.index_ok
+        && !preferred.full
+        && !cancel.load(Ordering::Acquire)
     {
-        let scope = crate::index_svc::index_path(&request.root);
-        let index_terms = crate::content_svc::index_terms(&terms);
-        for p in searcher.search(&index_terms, Some(&scope), 20_000, cancel)? {
-            if let Ok(e) = Entry::from_path(Path::new(&p)) {
-                keep(e, &mut report);
+        match windows_index(request, engines, cancel) {
+            Ok(report) => {
+                if report.error_count != 0 {
+                    notes.record(
+                        &request.root,
+                        format!(
+                            "Windows Search couldn't read {} indexed rows",
+                            report.error_count
+                        ),
+                    );
+                }
+                let entries = report
+                    .results
+                    .into_iter()
+                    .filter_map(|result| source.current(&result.path, &mut notes))
+                    .collect();
+                preferred.collect(request, entries, &mut notes, cancel);
             }
-        }
-        used.push("the content index");
-    }
-    if engines.everything && crate::everything::info().is_some_and(|i| i.db_loaded) {
-        let mut q = crate::everything::scope(&request.root);
-        for t in &terms {
-            if t.contains(char::is_whitespace) {
-                q.push_str(&format!(" content:\"{t}\""));
-            } else {
-                q.push_str(&format!(" content:{t}"));
-            }
-        }
-        if let Ok(r) = crate::everything::query(&q, 0, 20_000) {
-            report.truncated |= r.total > r.hits.len();
-            for h in r.hits {
-                keep(h.entry(), &mut report);
-            }
-            used.push("Everything");
+            Err(error) => notes.record(&request.root, error),
         }
     }
-    if used.is_empty() {
-        return Ok(None);
-    }
-    if cancel.load(Ordering::Relaxed) {
-        report.cancelled = true;
-    }
-    report.note = Some(format!("Answered by {}.", used.join(" and ")));
-    for index in 0..report.results.len().min(SNIPPETS) {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let path = report.results[index].path.clone();
-        match documents::read(&path, TextPolicy::Document, cancel) {
-            Ok(document) => {
-                report.results[index].snippet = document
-                    .contents
-                    .into_text()
-                    .and_then(|text| extract::snippet(&text, &terms, SNIPPET_WIDTH));
+    (preferred.paths, notes)
+}
+
+#[derive(Default)]
+struct PreferredFolders {
+    paths: std::collections::HashSet<PathBuf>,
+    bytes: usize,
+    full: bool,
+}
+
+impl PreferredFolders {
+    fn collect(
+        &mut self,
+        request: &SearchRequest,
+        entries: Vec<Entry>,
+        notes: &mut documents::ReadErrors,
+        cancel: &AtomicBool,
+    ) -> bool {
+        for entry in entries {
+            if cancel.load(Ordering::Acquire) {
+                return false;
             }
-            Err(_) if cancel.load(Ordering::Relaxed) => {
-                report.cancelled = true;
-                break;
+            if !accepts_entry(request, &entry) || !entry.path.starts_with(&request.root) {
+                continue;
             }
-            Err(error) => record_error(&mut report, &path, error),
+            for folder in entry.path.ancestors().skip(1) {
+                if folder == request.root || self.paths.contains(folder) {
+                    break;
+                }
+                let bytes = folder.as_os_str().as_encoded_bytes().len();
+                if self.paths.len() == 4_096 || bytes > (8 * 1024 * 1024) - self.bytes {
+                    self.full = true;
+                    notes.record(
+                        &request.root,
+                        "Folder-hint budget reached; the direct scan still checks the full scope",
+                    );
+                    return false;
+                }
+                self.bytes += bytes;
+                self.paths.insert(folder.to_owned());
+            }
         }
+        true
     }
-    Ok(Some(report))
 }
 
 /// The line around byte `at` of `text`, trimmed to a snippet's width.
@@ -427,20 +418,19 @@ fn line_at(text: &str, at: usize) -> String {
 }
 
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
-    let mut report = SearchReport {
-        results: Vec::new(),
-        error_count: 0,
-        errors: Vec::new(),
-        skipped_large: 0,
-        skipped_binary: 0,
-        truncated: false,
-        cancelled: false,
-        indexed: false,
-        note: None,
-    };
+    run_with_priorities(request, cancel, &std::collections::HashSet::new())
+}
+
+fn run_with_priorities(
+    request: SearchRequest,
+    cancel: &AtomicBool,
+    preferred: &std::collections::HashSet<PathBuf>,
+) -> SearchReport {
+    let mut report = SearchReport::default();
     let content_lower = request.content_pattern.to_lowercase();
     let mut pending = vec![request.root.clone()];
-    while let Some(directory) = pending.pop() {
+    let mut priority = Vec::new();
+    while let Some(directory) = priority.pop().or_else(|| pending.pop()) {
         if cancel.load(Ordering::Relaxed) {
             report.cancelled = true;
             break;
@@ -471,88 +461,112 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
                     continue;
                 }
             };
-            if !request.include_hidden && (item.hidden || item.system) {
-                continue;
-            }
-            if item.is_dir && !item.is_link {
-                pending.push(item.path.clone());
-            }
-            if !request.name_pattern.is_empty()
-                && !filter::matches(&item.sort_name, &request.name_pattern)
+            if item.is_dir
+                && !item.is_link
+                && (request.include_hidden || !(item.hidden || item.system))
             {
-                continue;
-            }
-            if !request.accepts(item.is_dir, &item.extension, item.size, item.modified) {
-                continue;
-            }
-            let mut snippet = None;
-            let mut size = item.size;
-            if !request.content_pattern.is_empty() {
-                if item.is_dir || item.is_link {
-                    continue;
-                }
-                let document = match documents::read(
-                    &item.path,
-                    TextPolicy::Full(MAX_CONTENT_BYTES),
-                    cancel,
-                ) {
-                    Ok(document) => document,
-                    Err(_) if cancel.load(Ordering::Relaxed) => {
-                        report.cancelled = true;
-                        break;
-                    }
-                    Err(error) => {
-                        record_error(&mut report, &item.path, error);
-                        continue;
-                    }
-                };
-                size = Some(document.metadata.len());
-                let text = match document.contents {
-                    Extracted::Text(text) => text,
-                    Extracted::TooLarge => {
-                        report.skipped_large += 1;
-                        continue;
-                    }
-                    Extracted::Binary => {
-                        report.skipped_binary += 1;
-                        continue;
-                    }
-                };
-                let at = request.content_regex.as_ref().map_or_else(
-                    || text.to_lowercase().find(&content_lower),
-                    |r| r.find(&text).map(|m| m.start()),
-                );
-                let Some(at) = at else {
-                    continue;
-                };
-                if report.results.len() < SNIPPETS {
-                    snippet = if request.content_regex.is_none() {
-                        extract::snippet(
-                            &text,
-                            std::slice::from_ref(&request.content_pattern),
-                            SNIPPET_WIDTH,
-                        )
-                    } else {
-                        Some(line_at(&text, at))
-                    };
+                if preferred.contains(&item.path) {
+                    priority.push(item.path.clone());
+                } else {
+                    pending.push(item.path.clone());
                 }
             }
+            let Some(result) = inspect_entry(item, &request, &content_lower, cancel, &mut report)
+            else {
+                continue;
+            };
             if report.results.len() == MAX_RESULTS {
                 report.truncated = true;
                 break;
             }
-            report.results.push(SearchResult {
-                path: item.path,
-                is_dir: item.is_dir,
-                size,
-                snippet,
-            });
+            report.results.push(result);
         }
         if report.truncated || report.cancelled {
             break;
         }
     }
     report
+}
+
+fn accepts_entry(request: &SearchRequest, entry: &Entry) -> bool {
+    (request.include_hidden || !(entry.hidden || entry.system))
+        && (request.name_pattern.is_empty()
+            || filter::matches(&entry.sort_name, &request.name_pattern))
+        && request.accepts(entry.is_dir, &entry.extension, entry.size, entry.modified)
+}
+
+fn inspect_entry(
+    item: Entry,
+    request: &SearchRequest,
+    content_lower: &str,
+    cancel: &AtomicBool,
+    report: &mut SearchReport,
+) -> Option<SearchResult> {
+    if !accepts_entry(request, &item) {
+        return None;
+    }
+    let mut snippet = None;
+    let mut size = item.size;
+    if !request.content_pattern.is_empty() {
+        if item.is_dir || item.is_link {
+            return None;
+        }
+        let document =
+            match documents::read(&item.path, TextPolicy::Full(MAX_CONTENT_BYTES), cancel) {
+                Ok(document) => document,
+                Err(_) if cancel.load(Ordering::Relaxed) => {
+                    report.cancelled = true;
+                    return None;
+                }
+                Err(error) => {
+                    record_error(report, &item.path, error);
+                    return None;
+                }
+            };
+        size = Some(document.metadata.len());
+        let modified = match document.metadata.modified() {
+            Ok(modified) => Some(modified),
+            Err(error) => {
+                record_error(report, &item.path, error);
+                None
+            }
+        };
+        if !request.accepts(false, &item.extension, size, modified) {
+            return None;
+        }
+        let text = match document.contents {
+            Extracted::Text(text) => text,
+            Extracted::TooLarge => {
+                report.skipped_large += 1;
+                return None;
+            }
+            Extracted::Binary => {
+                report.skipped_binary += 1;
+                return None;
+            }
+        };
+        let at = request.content_regex.as_ref().map_or_else(
+            || text.to_lowercase().find(content_lower),
+            |regex| regex.find(&text).map(|matched| matched.start()),
+        )?;
+        if report.results.len() < SNIPPETS {
+            snippet = if request.content_regex.is_none() {
+                extract::snippet(
+                    &text,
+                    std::slice::from_ref(&request.content_pattern),
+                    SNIPPET_WIDTH,
+                )
+            } else {
+                Some(line_at(&text, at))
+            };
+        }
+    }
+    Some(SearchResult {
+        path: item.path,
+        is_dir: item.is_dir,
+        size,
+        snippet,
+    })
 }
 
 fn record_error(report: &mut SearchReport, path: &Path, error: std::io::Error) {

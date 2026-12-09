@@ -23,7 +23,9 @@ pub(crate) struct Status {
 
 impl Default for Status {
     fn default() -> Self {
-        Self::with_read(Arc::new(crate::everything::read_status))
+        Self::with_read(Arc::new(|cancel| {
+            crate::everything::read_status(cancel.flag())
+        }))
     }
 }
 

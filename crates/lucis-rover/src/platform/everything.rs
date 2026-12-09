@@ -7,10 +7,11 @@ use std::{
     cell::RefCell,
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use lucis_rover_core::{entry::Entry, tasks::CancelToken};
+use lucis_rover_core::entry::Entry;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -79,19 +80,6 @@ fn ask(hwnd: HWND, what: usize) -> Option<usize> {
     (ok.0 != 0).then_some(out)
 }
 
-/// Everything's version and whether its database is ready, if it's running.
-pub(crate) fn info() -> Option<Info> {
-    let hwnd = window()?;
-    let v = [GET_MAJOR_VERSION, GET_MINOR_VERSION, GET_REVISION].map(|q| ask(hwnd, q));
-    let [Some(a), Some(b), Some(c)] = v else {
-        return None;
-    };
-    Some(Info {
-        version: format!("{a}.{b}.{c}"),
-        db_loaded: ask(hwnd, IS_DB_LOADED).is_some_and(|r| r != 0),
-    })
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReadStatus {
     Ready(Option<Info>),
@@ -99,8 +87,8 @@ pub(crate) enum ReadStatus {
 }
 
 /// Read-only status IPC; call only from an owned worker.
-pub(crate) fn read_status(cancel: &CancelToken) -> Result<ReadStatus, String> {
-    if cancel.is_cancelled() {
+pub(crate) fn read_status(cancel: &AtomicBool) -> Result<ReadStatus, String> {
+    if cancel.load(Ordering::Acquire) {
         return Ok(ReadStatus::Cancelled);
     }
     let Some(hwnd) = window() else {
@@ -110,7 +98,7 @@ pub(crate) fn read_status(cancel: &CancelToken) -> Result<ReadStatus, String> {
 }
 
 fn inspect_status(
-    cancel: &CancelToken,
+    cancel: &AtomicBool,
     mut read: impl FnMut(usize) -> Option<usize>,
 ) -> Result<ReadStatus, String> {
     let queries = [
@@ -121,13 +109,13 @@ fn inspect_status(
     ];
     let mut values = [0; 4];
     for (index, (query, label)) in queries.into_iter().enumerate() {
-        if cancel.is_cancelled() {
+        if cancel.load(Ordering::Acquire) {
             return Ok(ReadStatus::Cancelled);
         }
         values[index] = read(query).ok_or_else(|| {
             format!("Everything didn't answer its {label} request (timed out or unavailable)")
         })?;
-        if cancel.is_cancelled() {
+        if cancel.load(Ordering::Acquire) {
             return Ok(ReadStatus::Cancelled);
         }
     }
@@ -141,14 +129,25 @@ fn inspect_status(
 #[cfg(test)]
 mod status_tests {
     use super::*;
+    use lucis_rover_core::tasks::CancelToken;
+
+    #[test]
+    fn cancelled_requests_stop_before_status_or_query_dispatch() {
+        let cancel = AtomicBool::new(true);
+        assert_eq!(read_status(&cancel).unwrap(), ReadStatus::Cancelled);
+        assert!(matches!(
+            query("owned cancelled query", 0, 1, &cancel),
+            Ok(QueryStatus::Cancelled)
+        ));
+    }
 
     #[test]
     fn missing_database_reply_is_not_reported_as_loading() {
-        let result = inspect_status(&CancelToken::default(), |query| {
+        let result = inspect_status(&AtomicBool::new(false), |query| {
             (query != IS_DB_LOADED).then_some(1)
         });
         assert!(result.unwrap_err().contains("database status"));
-        let result = inspect_status(&CancelToken::default(), |query| {
+        let result = inspect_status(&AtomicBool::new(false), |query| {
             Some(usize::from(query != IS_DB_LOADED))
         });
         let ReadStatus::Ready(Some(info)) = result.unwrap() else {
@@ -161,7 +160,7 @@ mod status_tests {
     fn cancellation_between_replies_stops_more_ipc_but_keeps_known_failures() {
         let cancel = CancelToken::default();
         let mut calls = 0;
-        let result = inspect_status(&cancel, |_| {
+        let result = inspect_status(cancel.flag(), |_| {
             calls += 1;
             cancel.cancel();
             Some(1)
@@ -169,7 +168,7 @@ mod status_tests {
         assert_eq!(result.unwrap(), ReadStatus::Cancelled);
         assert_eq!(calls, 1);
         let cancel = CancelToken::default();
-        let result = inspect_status(&cancel, |_| {
+        let result = inspect_status(cancel.flag(), |_| {
             cancel.cancel();
             None
         });
@@ -229,6 +228,12 @@ pub(crate) struct Results {
     pub hits: Vec<Hit>,
 }
 
+#[derive(Debug)]
+pub(crate) enum QueryStatus {
+    Ready(Results),
+    Cancelled,
+}
+
 thread_local! {
     static REPLY: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
 }
@@ -248,7 +253,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// Runs `search` (Everything syntax) and returns up to `max` results sorted by name. Blocks
 /// until Everything answers; call from a worker thread.
-pub(crate) fn query(search: &str, flags: u32, max: u32) -> Result<Results, String> {
+pub(crate) fn query(
+    search: &str,
+    flags: u32,
+    max: u32,
+    cancel: &AtomicBool,
+) -> Result<QueryStatus, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(QueryStatus::Cancelled);
+    }
     let target = window().ok_or("Everything isn't running")?;
     unsafe {
         let class = WNDCLASSW {
@@ -273,7 +286,7 @@ pub(crate) fn query(search: &str, flags: u32, max: u32) -> Result<Results, Strin
             None,
         )
         .map_err(|e| e.to_string())?;
-        let result = run_query(target, reply, search, flags, max);
+        let result = run_query(target, reply, search, flags, max, cancel);
         let _ = DestroyWindow(reply);
         result
     }
@@ -285,7 +298,11 @@ unsafe fn run_query(
     search: &str,
     flags: u32,
     max: u32,
-) -> Result<Results, String> {
+    cancel: &AtomicBool,
+) -> Result<QueryStatus, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(QueryStatus::Cancelled);
+    }
     REPLY.with(|r| *r.borrow_mut() = None);
     let request = REQ_NAME | REQ_PATH | REQ_SIZE | REQ_DATE_MODIFIED | REQ_ATTRIBUTES;
     let mut buf: Vec<u8> = Vec::new();
@@ -326,7 +343,10 @@ unsafe fn run_query(
     let start = Instant::now();
     loop {
         if let Some(data) = REPLY.with(|r| r.borrow_mut().take()) {
-            return parse(&data, request);
+            return parse(&data, request).map(QueryStatus::Ready);
+        }
+        if cancel.load(Ordering::Acquire) {
+            return Ok(QueryStatus::Cancelled);
         }
         if start.elapsed() > TIMEOUT {
             return Err("Everything didn't answer in time".into());
@@ -495,9 +515,12 @@ mod tests {
     #[test]
     #[ignore]
     fn live_everything() {
-        println!("{:?}", info());
+        let cancel = AtomicBool::new(false);
+        println!("{:?}", read_status(&cancel));
         let q = std::env::var("EVQ").unwrap_or("ext:toml lucis".into());
-        let r = query(&q, 0, 5).unwrap();
+        let QueryStatus::Ready(r) = query(&q, 0, 5, &cancel).unwrap() else {
+            panic!("Live query was cancelled");
+        };
         println!("total {} {:#?}", r.total, r.hits);
         assert!(!r.hits.is_empty());
     }

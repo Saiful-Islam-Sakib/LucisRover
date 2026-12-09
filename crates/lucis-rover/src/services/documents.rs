@@ -91,9 +91,9 @@ impl ReadErrors {
         }
     }
 
-    pub fn into_result(self) -> Result<(), String> {
+    pub fn message(&self) -> Option<String> {
         if self.count == 0 {
-            return Ok(());
+            return None;
         }
         let omitted = self.count - self.examples.len();
         let more = if omitted == 0 {
@@ -101,11 +101,15 @@ impl ReadErrors {
         } else {
             format!("\n{omitted} more source errors.")
         };
-        Err(format!(
+        Some(format!(
             "{} content-source error(s):\n{}{more}",
             self.count,
             self.examples.join("\n")
         ))
+    }
+
+    pub fn into_result(self) -> Result<(), String> {
+        self.message().map_or(Ok(()), Err)
     }
 }
 

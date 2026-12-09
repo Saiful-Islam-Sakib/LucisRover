@@ -1,6 +1,9 @@
 //! Feature state and non-rendering logic.
 
-use crate::services::documents::{self, TextPolicy};
+use crate::services::{
+    content_candidates::{self, Warmup},
+    documents::{self, TextPolicy},
+};
 use lucis_rover_core::{
     entry::Entry,
     pane::Pane,
@@ -81,6 +84,7 @@ pub(crate) struct BoxSearch {
     pub text: String,
     pub(super) edited: Option<Instant>,
     pub(super) sent: Option<Key>,
+    shown: Option<Key>,
     request: Option<Request>,
     listing_generation: u64,
     pub busy: bool,
@@ -99,6 +103,7 @@ pub(crate) struct Status {
     pub elapsed: Duration,
     pub indexed: bool,
     pub error: Option<String>,
+    pub note: Option<String>,
 }
 
 pub(crate) struct Found {
@@ -106,6 +111,7 @@ pub(crate) struct Found {
     pub total: usize,
     pub elapsed: Duration,
     pub indexed: bool,
+    pub note: Option<String>,
     /// More results may follow (a walking search still running).
     pub partial: bool,
 }
@@ -147,10 +153,22 @@ impl BoxSearch {
         self.listing_generation
     }
 
+    pub(super) fn defer_version_change(&self, key: &Key) -> bool {
+        self.busy
+            && self.sent.as_ref().is_some_and(|sent| {
+                sent.text == key.text
+                    && sent.folder == key.folder
+                    && sent.hidden == key.hidden
+                    && sent.protected == key.protected
+                    && sent.tags == key.tags
+            })
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.stop();
         self.sent = None;
+        self.shown = None;
         self.status = None;
         self.content_terms.clear();
         self.label = None;
@@ -206,6 +224,21 @@ impl BoxSearch {
         }
     }
 
+    pub(super) fn start_content(&mut self, job: ContentJob, wake: &Wake) {
+        let stream = self
+            .shown
+            .as_ref()
+            .zip(self.sent.as_ref())
+            .is_none_or(|(shown, sent)| shown.text != sent.text || shown.folder != sent.folder);
+        self.start_fallible("content-search", wake, move |cancel, report| {
+            job.run(cancel, |found| {
+                if stream || !found.partial {
+                    report(found);
+                }
+            })
+        });
+    }
+
     pub(super) fn poll(&mut self) -> Option<Found> {
         let request = self.request.as_mut()?;
         let outcome = request.task.try_take();
@@ -218,12 +251,14 @@ impl BoxSearch {
             latest = Some(found);
         }
         if let Some(found) = &latest {
+            self.shown = self.sent.clone();
             self.status = Some(Status {
                 count: found.entries.len(),
                 total: found.total,
                 elapsed: found.elapsed,
                 indexed: found.indexed,
                 error: None,
+                note: found.note.clone(),
             });
         }
         if let Some(outcome) = outcome {
@@ -255,6 +290,7 @@ impl BoxSearch {
             elapsed: Duration::ZERO,
             indexed: false,
             error: None,
+            note: None,
         });
         status.error = Some(error);
     }
@@ -292,6 +328,7 @@ pub(super) fn tagged(
         total,
         elapsed: start.elapsed(),
         indexed: false,
+        note: None,
         partial: false,
     }
 }
@@ -348,6 +385,7 @@ pub(super) fn walk(
                 total,
                 elapsed: start.elapsed(),
                 indexed: false,
+                note: None,
                 partial: true,
             });
         }
@@ -357,12 +395,13 @@ pub(super) fn walk(
         total,
         elapsed: start.elapsed(),
         indexed: false,
+        note: None,
         partial: false,
     });
 }
 
 /// A `content:` search of the search box: our content index and Everything (when running)
-/// together, or a walk that reads the files when neither covers the folder.
+/// together for verified early candidates, followed by an authoritative folder walk.
 pub(super) struct ContentJob {
     pub(super) folder: PathBuf,
     pub(super) terms: Vec<String>,
@@ -382,6 +421,7 @@ impl ContentJob {
         };
         shown
             && !e.is_dir
+            && lucis_rover_content::extract::wanted(&e.name.to_string_lossy(), e.size.unwrap_or(0))
             && self
                 .query
                 .as_ref()
@@ -397,87 +437,76 @@ impl ContentJob {
             return Ok(());
         }
         let start = Instant::now();
+        let candidates = content_candidates::Request {
+            root: &self.folder,
+            terms: &self.terms,
+            cancel,
+        };
+        let mut warmup = Warmup::default();
+        let mut warm_seen = std::collections::HashSet::new();
+        let mut found: Vec<Entry> = Vec::new();
+        let warnings = candidates.run(self.index.as_deref(), self.everything, |entries, notes| {
+            for entry in entries {
+                if cancel.load(Ordering::Acquire) {
+                    return false;
+                }
+                if !self.keep(&entry) || !warmup.admit(&entry) {
+                    continue;
+                }
+                let Some(mut entry) = candidates.current(&entry.path, notes) else {
+                    continue;
+                };
+                if !self.keep(&entry) || !warm_seen.insert(entry.path.clone()) {
+                    continue;
+                }
+                let document = match documents::read(&entry.path, TextPolicy::Document, cancel) {
+                    Ok(document) => document,
+                    Err(_) if cancel.load(Ordering::Acquire) => return false,
+                    Err(error) => {
+                        notes.record(&entry.path, error);
+                        continue;
+                    }
+                };
+                entry.size = Some(document.metadata.len());
+                if self.keep(&entry)
+                    && document
+                        .contents
+                        .into_text()
+                        .is_some_and(|text| crate::content_svc::text_matches(&text, &self.terms))
+                {
+                    found.push(entry);
+                }
+            }
+            report(Found {
+                total: found.len(),
+                entries: found.clone(),
+                elapsed: start.elapsed(),
+                indexed: true,
+                note: notes.message(),
+                partial: true,
+            });
+            true
+        });
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        // Token/prefix caches cannot prove literal recall. Do not retain stale warmup rows.
+        found.clear();
+        drop(warm_seen);
+        let note = warnings
+            .message()
+            .map(|note| format!("{note}\nSearched the requested folder directly."));
         let mut errors = documents::ReadErrors::default();
         let mut seen = std::collections::HashSet::new();
-        let mut found: Vec<Entry> = Vec::new();
         let mut total = 0;
-        let mut add = |e: Entry, found: &mut Vec<Entry>, total: &mut usize| {
-            if seen.insert(e.path.to_string_lossy().to_lowercase()) {
+        let mut add = |entry: Entry, found: &mut Vec<Entry>, total: &mut usize| {
+            if seen.insert(entry.path.clone()) {
                 *total += 1;
                 if found.len() < MAX_RESULTS {
-                    found.push(e);
+                    found.push(entry);
                 }
             }
         };
-        let everything = self.everything
-            && crate::everything::info().is_some_and(|i| i.db_loaded)
-            && self.folder.is_absolute();
-        // Our index first: it's the quick one, and it reads Office and PDF files.
-        let mut covered = false;
-        if let Some(ix) = &self.index
-            && ix.covers(&self.folder)?
-        {
-            if let Some(searcher) = ix.searcher()? {
-                let terms = crate::content_svc::index_terms(&self.terms);
-                let scope = crate::index_svc::index_path(&self.folder);
-                for p in searcher.search(&terms, Some(&scope), MAX_RESULTS, cancel)? {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Ok(());
-                    }
-                    if let Ok(e) = Entry::from_path(Path::new(&p))
-                        && self.keep(&e)
-                    {
-                        add(e, &mut found, &mut total);
-                    }
-                }
-                covered = ix.ready();
-            }
-            if covered || everything {
-                report(Found {
-                    entries: found.clone(),
-                    total,
-                    elapsed: start.elapsed(),
-                    indexed: true,
-                    partial: everything,
-                });
-            }
-        }
-        if everything {
-            let mut q = crate::everything::scope(&self.folder);
-            for t in &self.terms {
-                if t.contains(char::is_whitespace) {
-                    q.push_str(&format!(" content:\"{t}\""));
-                } else {
-                    q.push_str(&format!(" content:{t}"));
-                }
-            }
-            if let Ok(r) = crate::everything::query(&q, 0, MAX_RESULTS as u32) {
-                for h in r.hits {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Ok(());
-                    }
-                    let e = h.entry();
-                    if self.keep(&e) {
-                        add(e, &mut found, &mut total);
-                    }
-                }
-                covered = true;
-            }
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-        }
-        if covered {
-            report(Found {
-                entries: found,
-                total,
-                elapsed: start.elapsed(),
-                indexed: true,
-                partial: false,
-            });
-            return Ok(());
-        }
-        // Neither index covers the folder: read the files.
         let mut last = Instant::now();
         let mut queue = std::collections::VecDeque::from([self.folder.clone()]);
         while let Some(dir) = queue.pop_front() {
@@ -502,7 +531,7 @@ impl ContentJob {
                         continue;
                     }
                 };
-                let e = match Entry::from_dir_entry(&de) {
+                let mut e = match Entry::from_dir_entry(&de) {
                     Ok(entry) => entry,
                     Err(error) => {
                         errors.record(&de.path(), error);
@@ -520,11 +549,7 @@ impl ContentJob {
                     }
                     continue;
                 }
-                if !lucis_rover_content::extract::wanted(
-                    &e.name.to_string_lossy(),
-                    e.size.unwrap_or(0),
-                ) || !self.keep(&e)
-                {
+                if !self.keep(&e) {
                     continue;
                 }
                 let document = match documents::read(&e.path, TextPolicy::Document, cancel) {
@@ -535,10 +560,12 @@ impl ContentJob {
                         continue;
                     }
                 };
-                if document
-                    .contents
-                    .into_text()
-                    .is_some_and(|text| crate::content_svc::text_matches(&text, &self.terms))
+                e.size = Some(document.metadata.len());
+                if self.keep(&e)
+                    && document
+                        .contents
+                        .into_text()
+                        .is_some_and(|text| crate::content_svc::text_matches(&text, &self.terms))
                 {
                     add(e, &mut found, &mut total);
                 }
@@ -549,6 +576,7 @@ impl ContentJob {
                         total,
                         elapsed: start.elapsed(),
                         indexed: false,
+                        note: note.clone(),
                         partial: true,
                     });
                 }
@@ -559,6 +587,7 @@ impl ContentJob {
             total,
             elapsed: start.elapsed(),
             indexed: false,
+            note,
             partial: false,
         });
         errors.into_result()

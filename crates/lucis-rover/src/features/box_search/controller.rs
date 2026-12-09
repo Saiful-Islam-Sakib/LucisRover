@@ -85,6 +85,9 @@ impl App {
                 self.ctx.request_repaint_after(DEBOUNCE);
                 continue;
             }
+            if b.defer_version_change(&key) {
+                continue;
+            }
             // Index changes only matter to results that came from the index.
             if !typed
                 && b.sent.as_ref().is_some_and(|k| {
@@ -117,6 +120,7 @@ impl App {
                                 elapsed: Duration::ZERO,
                                 indexed: false,
                                 error: Some(e),
+                                note: None,
                             });
                             continue;
                         }
@@ -146,6 +150,7 @@ impl App {
                                 elapsed: Duration::ZERO,
                                 indexed: false,
                                 error: Some(e),
+                                note: None,
                             });
                             continue;
                         }
@@ -159,9 +164,7 @@ impl App {
                     everything: self.preferences.settings.everything_ipc,
                     index: self.services.content.shared().cloned(),
                 };
-                b.start_fallible("content-search", &wake, move |cancel, report| {
-                    job.run(cancel, report)
-                });
+                b.start_content(job, &wake);
                 continue;
             }
             let query = match Query::parse(&key.text) {
@@ -174,6 +177,7 @@ impl App {
                         elapsed: Duration::ZERO,
                         indexed: false,
                         error: Some(e),
+                        note: None,
                     });
                     continue;
                 }
@@ -209,6 +213,7 @@ impl App {
                             total,
                             elapsed: start.elapsed(),
                             indexed: true,
+                            note: None,
                             partial: false,
                         });
                         return Ok(());

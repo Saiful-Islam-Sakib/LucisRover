@@ -83,6 +83,24 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    #[cfg(test)]
+    pub(crate) fn fixture(
+        names: lucis_rover_index::store::Index,
+        searcher: Searcher,
+        phase: Phase,
+    ) -> Arc<Self> {
+        let shared = Arc::new(Self::new(
+            &Wanted {
+                names: index_svc::Shared::fixture(names),
+                excludes: Vec::new(),
+            },
+            &Wake::new(|_| {}),
+        ));
+        shared.status().unwrap().searcher = Some(searcher);
+        shared.set_phase(phase).unwrap();
+        shared
+    }
+
     fn new(wanted: &Wanted, wake: &Wake) -> Self {
         Self {
             status: Mutex::new(Status {
@@ -133,7 +151,8 @@ impl Shared {
         Ok(self.status()?.current.clone())
     }
 
-    /// Whether search results can come from the index alone.
+    /// Whether maintenance acknowledged the current name-index snapshot.
+    #[cfg(test)]
     pub fn ready(&self) -> bool {
         !self.stopped() && self.phase() == Phase::Ready
     }

@@ -741,7 +741,11 @@ fn queries_outside_the_real_name_index_are_walked_instead_of_missing_matches() {
     shared.status().unwrap().searcher = Some(store.reader());
     shared.set_phase(Phase::Ready).unwrap();
     for (root, path, indexed) in [
-        (inside.parent().unwrap().to_path_buf(), inside.clone(), true),
+        (
+            inside.parent().unwrap().to_path_buf(),
+            inside.clone(),
+            false,
+        ),
         (outside, expected.clone(), false),
     ] {
         let request = SearchRequest::new(SearchOptions {
@@ -765,6 +769,127 @@ fn queries_outside_the_real_name_index_are_walked_instead_of_missing_matches() {
     assert!(!shared.covers(&inside).unwrap());
     assert!(!shared.covers(&fixture.0).unwrap());
     assert_eq!(fs::read(expected).unwrap(), b"needle outside");
+}
+
+#[test]
+fn unknown_extensions_cannot_make_an_indexed_text_search_omit_readable_sources() {
+    let mut fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("source").join("mystery.odd"),
+        b"needle in an unindexed extension",
+    )
+    .unwrap();
+    assert_indexed_matches_walk(&mut fixture, "needle", &[], 2);
+}
+
+#[test]
+fn excluded_descendants_are_not_claimed_as_complete_indexed_text_coverage() {
+    let mut fixture = Fixture::new();
+    let skipped = fixture.0.join("source").join("skip");
+    fs::create_dir(&skipped).unwrap();
+    fs::write(skipped.join("notes.txt"), b"needle in an excluded folder").unwrap();
+    assert_indexed_matches_walk(&mut fixture, "needle", &["skip".into()], 2);
+}
+
+#[test]
+fn indexed_prefixes_cannot_hide_a_literal_match_in_bounded_full_plain_text() {
+    let mut fixture = Fixture::new();
+    let text = format!(
+        "{}needle after the prefix",
+        "a ".repeat(extract::MAX_CHARS / 2)
+    );
+    fs::write(fixture.0.join("source").join("long.txt"), text).unwrap();
+    assert_indexed_matches_walk(&mut fixture, "needle", &[], 2);
+}
+
+#[test]
+fn an_indexed_word_prefix_does_not_replace_literal_substring_matching() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.0.join("source").join("notes.txt"), b"befriended").unwrap();
+    assert_indexed_matches_walk(&mut fixture, "friend", &[], 1);
+}
+
+#[test]
+fn indexed_independent_words_do_not_replace_a_literal_phrase() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.0.join("source").join("notes.txt"), b"two one").unwrap();
+    assert_indexed_matches_walk(&mut fixture, "one two", &[], 0);
+}
+
+#[test]
+fn full_index_candidate_batches_do_not_replace_actual_result_limits() {
+    use crate::search::{Engines, SearchOptions, SearchRequest, run_best};
+
+    let mut fixture = Fixture::new();
+    let source = fixture.0.join("source");
+    for id in 0..1_000 {
+        fs::write(source.join(format!("part-{id:04}.txt")), b"needle").unwrap();
+    }
+    let names = fixture.shared().names.clone();
+    start_real(&mut fixture, &names, &[]);
+    let report = run_best(
+        SearchRequest::new(SearchOptions {
+            root: source,
+            content_pattern: "needle".into(),
+            ..SearchOptions::default()
+        })
+        .unwrap(),
+        Engines {
+            content: fixture.1.shared().cloned(),
+            ..Engines::default()
+        },
+        &AtomicBool::new(false),
+    );
+    assert!(
+        !report.indexed && report.truncated && !report.cancelled,
+        "{report:?}"
+    );
+    assert_eq!(report.error_count, 0, "{report:?}");
+    assert_eq!(report.results.len(), 1_000);
+    for result in report.results {
+        assert!(fs::read_to_string(result.path).unwrap().contains("needle"));
+    }
+}
+
+fn assert_indexed_matches_walk(
+    fixture: &mut Fixture,
+    pattern: &str,
+    excludes: &[String],
+    expected: usize,
+) {
+    use crate::search::{Engines, SearchOptions, SearchRequest, run, run_best};
+
+    let names = fixture.shared().names.clone();
+    start_real(fixture, &names, excludes);
+    let request = SearchRequest::new(SearchOptions {
+        root: fixture.0.join("source"),
+        content_pattern: pattern.into(),
+        ..SearchOptions::default()
+    })
+    .unwrap();
+    let direct = run(request.clone(), &AtomicBool::new(false));
+    assert_eq!(direct.results.len(), expected, "{direct:?}");
+    assert_eq!(direct.error_count, 0, "{direct:?}");
+    let indexed = run_best(
+        request,
+        Engines {
+            content: fixture.1.shared().cloned(),
+            ..Engines::default()
+        },
+        &AtomicBool::new(false),
+    );
+    let paths = |report: &crate::search::SearchReport| {
+        report
+            .results
+            .iter()
+            .map(|result| result.path.clone())
+            .collect::<HashSet<_>>()
+    };
+    assert_eq!(
+        paths(&indexed),
+        paths(&direct),
+        "Indexed literal results changed the requested scope or matching semantics: {indexed:?}"
+    );
 }
 
 #[test]

@@ -3703,6 +3703,50 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   startup can list WSL. Query-scope/backend completeness, precise invalidation
   and all other tracked R3/Phase 4-5/full workspace/system gates remain open.
 
+### Literal content coverage and optional-source diagnostics (complete)
+- Token/prefix caches and optional native sources now supply bounded candidates,
+  not proof of complete literal matches. Advanced search always applies its actual
+  substring/phrase/regex/case/word and opened-file filters while walking the scope;
+  hints prioritize folders within bounded path/count budgets. Toolbar candidates
+  are freshly verified, shown only as partial, then replaced by the direct scan.
+  Stale cached rows cannot survive a union into final results.
+- Shared candidate orchestration distinguishes missing/loading/failed/cancelled
+  Everything status/query outcomes. Source and candidate errors remain bounded,
+  visible warnings alongside the direct fallback; actual document errors retain
+  readable results without claiming successful completion. No live Everything
+  index is needed by these regressions.
+- Eight actual behavioral reds reproduce advanced unknown-extension, excluded-
+  descendant, text-tail and mid-token misses plus a false phrase match, and toolbar
+  failed-index abort/stale-hit/stale-union failures (`content-query-coverage-red`,
+  `content-toolbar-coverage-red-fixed-fixture`). Added actual-source cases cover
+  1,001 matches beyond a full hint batch, selection retention through held-worker
+  refresh, candidate scope/junction guards and backend outcome/cancellation/budgets.
+  Index-version churn coalesces behind an active read; explicit query/visibility
+  changes remain replaceable.
+- All **103 selected cases** (20 content/83 app) passed
+  `content-query-coverage-gate`; its strict gate initially found two test-only/
+  unused-helper lint issues. Both are fixed; the final affected **26 cases**, fmt,
+  strict two-package all-target Clippy, app build and whitespace pass
+  `content-query-coverage-final-gate`. Earlier fixture privacy/module placement and
+  fallback-note wording mistakes were corrected, not extra product-red evidence.
+- Native 10860 explicitly exits zero, preserves exact fixture hashes/both old-cache
+  probes and the 157-byte committed state/acknowledgment, and retains selected
+  right.rs/132 B/greeting. Exactly **1,640 RGB pixels** differ from `commit-state.png`,
+  solely in the intentionally corrected source/elapsed footer, now "by scanning":
+  bbox `[1539,1095,1753,1112)`, max delta 142. Alpha/every other pixel match; no
+  masks/tolerances/raw-zero/error-or-quit-interaction claim. SHA:
+  `1042AF5C86D7C6678639DE91D7133B3464B403F78F5125BD9249F9BB5C87635B`.
+  Evidence: `refactor-content-workers/query-coverage-final.png` and
+  `query-coverage-verification.json`; parent: `39324d4`.
+- Correct literal recall can require a full scoped scan, intentionally trading
+  indexed-only completion speed for accuracy. Toolbar previews stay accelerated;
+  advanced hints only reorder traversal. Native path aliases are not a proven
+  cross-source identity, so a full hint batch never authorizes early final results.
+  Precise/scoped stamp invalidation and nested/unrelated live-refresh scoping are
+  tracked separately; native protocol/row/resource auditing remains R4. Remaining
+  R3/Phase 4-5/full workspace/system/regression gates are not complete. Owned/injected
+  effects only; no user/admin/disk changes, while passive startup can list WSL.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

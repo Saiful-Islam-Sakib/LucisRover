@@ -55,6 +55,7 @@ fn snapshot(entry: Entry, partial: bool) -> Found {
         total: 1,
         elapsed: Duration::ZERO,
         indexed: false,
+        note: None,
         partial,
     }
 }
@@ -338,6 +339,181 @@ fn missing_final_snapshot_and_worker_panics_are_explicit() {
 fn groups_thousands() {
     assert_eq!(thousands(999), "999");
     assert_eq!(thousands(1_234_567), "1,234,567");
+}
+
+fn indexed_job(
+    phase: crate::content_svc::Phase,
+) -> (Fixture, lucis_rover_content::store::Store, ContentJob) {
+    use lucis_rover_content::store::{Stamp, Store};
+
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("source");
+    fs::create_dir(&folder).unwrap();
+    let entry = fixture.file(r"source\result.txt");
+    let names = lucis_rover_index::walk::build(
+        std::slice::from_ref(&folder),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap()
+    .index;
+    let mut store = Store::open(&fixture.0.join("cache")).unwrap();
+    store
+        .put(
+            &entry.path.to_string_lossy(),
+            Stamp {
+                size: entry.size.unwrap(),
+                mtime: 0,
+            },
+            Some("needle in cached text"),
+        )
+        .unwrap();
+    store.commit().unwrap();
+    let index = crate::content_svc::Shared::fixture(names, store.reader(), phase);
+    let job = ContentJob {
+        folder,
+        terms: vec!["needle".into()],
+        query: None,
+        vis: Visibility {
+            hidden: false,
+            protected: false,
+        },
+        everything: false,
+        index: Some(index),
+    };
+    (fixture, store, job)
+}
+
+#[test]
+fn an_unavailable_content_index_still_reads_the_requested_files() {
+    let (_fixture, store, job) = indexed_job(crate::content_svc::Phase::Failed(
+        "owned content-index read failure".into(),
+    ));
+    let path = job.folder.join("result.txt");
+    fs::write(&path, b"needle in readable source").unwrap();
+    let mut last = None;
+    let result = job.run(&AtomicBool::new(false), |found| last = Some(found));
+    assert!(result.is_ok(), "{result:?}");
+    let found = last.unwrap();
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, path);
+    assert!(!found.partial && !found.indexed);
+    assert!(
+        found
+            .note
+            .unwrap()
+            .contains("owned content-index read failure")
+    );
+    store.close().unwrap();
+}
+
+#[test]
+fn ready_cached_content_hits_are_verified_before_becoming_visible() {
+    let (_fixture, store, job) = indexed_job(crate::content_svc::Phase::Ready);
+    let mut snapshots = Vec::new();
+    job.run(&AtomicBool::new(false), |found| snapshots.push(found))
+        .unwrap();
+    assert!(!snapshots.last().unwrap().partial);
+    assert!(
+        snapshots.iter().all(|found| found.entries.is_empty()),
+        "A cached body that no longer matches must not become a visible result"
+    );
+    store.close().unwrap();
+}
+
+#[test]
+fn partial_cached_hits_do_not_survive_the_final_folder_walk_union() {
+    let (_fixture, store, job) = indexed_job(crate::content_svc::Phase::Indexing);
+    let path = job.folder.join("fresh.txt");
+    fs::write(&path, b"needle in fresh source").unwrap();
+    let mut last = None;
+    job.run(&AtomicBool::new(false), |found| last = Some(found))
+        .unwrap();
+    let found = last.unwrap();
+    assert!(!found.partial && !found.indexed);
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, path);
+    store.close().unwrap();
+}
+
+#[test]
+fn refreshing_content_keeps_selection_until_authoritative_results_replace_candidates() {
+    let (_fixture, store, job) = indexed_job(crate::content_svc::Phase::Ready);
+    fs::write(job.folder.join("result.txt"), b"needle in the indexed file").unwrap();
+    let selected = job.folder.join("fresh.txt");
+    fs::write(&selected, b"needle outside the cached snapshot").unwrap();
+    let key = Key {
+        text: "content:needle".into(),
+        folder: job.folder.clone(),
+        hidden: false,
+        protected: false,
+        epoch: 0,
+        changes: 0,
+        tags: 0,
+        content: 0,
+    };
+    let mut search = BoxSearch {
+        text: key.text.clone(),
+        sent: Some(key.clone()),
+        ..BoxSearch::default()
+    };
+    let first = ContentJob {
+        folder: job.folder.clone(),
+        terms: job.terms.clone(),
+        query: None,
+        vis: job.vis,
+        everything: false,
+        index: job.index.clone(),
+    };
+    search.start_content(first, &Wake::new(|_| {}));
+    let found = finish(&mut search).unwrap();
+    let mut pane = Pane::new(|| {});
+    pane.show_results(found.entries, found.elapsed);
+    let row = (0..pane.len())
+        .find(|&row| pane.entry(row).path == selected)
+        .unwrap();
+    pane.click(row, false, false);
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let first = AtomicBool::new(true);
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner && first.swap(false, Ordering::AcqRel) {
+            entered_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    search.refresh(&mut pane);
+    search.sent = Some(key);
+    search.start_content(job, &wake);
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let found = search.poll().unwrap();
+    let partial = found.partial;
+    let mut latest = search.sent.clone().unwrap();
+    latest.changes += 1;
+    latest.content += 1;
+    let deferred = search.defer_version_change(&latest);
+    let mut edited = latest.clone();
+    edited.text.push_str(" edited");
+    let defers_edit = search.defer_version_change(&edited);
+    pane.show_results(found.entries, found.elapsed);
+    let current = pane
+        .selected_entries()
+        .map(|entry| entry.path.clone())
+        .collect::<Vec<_>>();
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert!(
+        !partial,
+        "An incomplete refresh must not displace the current selection"
+    );
+    assert_eq!(current, [selected]);
+    assert!(deferred && !defers_edit);
+    assert!(!search.defer_version_change(&latest));
+    store.close().unwrap();
 }
 
 #[test]

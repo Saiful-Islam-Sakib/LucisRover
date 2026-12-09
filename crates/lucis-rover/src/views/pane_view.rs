@@ -503,6 +503,15 @@ impl App {
                 ui.add(egui::Spinner::new().size(12.0).color(t.muted));
                 ui.label(text("Searching…".to_owned()));
             }
+            if let Some(note) = st.and_then(|status| status.note.as_deref()) {
+                dot(ui);
+                ui.label(
+                    RichText::new("Search source warning")
+                        .size(t.small())
+                        .color(t.warn),
+                )
+                .on_hover_text(note);
+            }
             let mut save = false;
             if search.label.is_none()
                 && st.is_some_and(|s| s.error.is_none())
