@@ -2615,6 +2615,7 @@ dependencies = [
 name = "lucis-rover-content"
 version = "0.1.0"
 dependencies = [
+ "lucis-rover-core",
  "pdf-extract",
  "quick-xml 0.42.0",
  "tantivy",

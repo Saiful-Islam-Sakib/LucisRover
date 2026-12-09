@@ -1,6 +1,6 @@
 //! Plain text out of documents: text and source files (any common encoding), Office Open XML
 //! (docx/xlsx/pptx), OpenDocument (odt/ods/odp), PDF, RTF and HTML. Every reader is bounded in
-//! the bytes it reads and the text it returns, and a PDF that makes the parser panic is skipped.
+//! the bytes it reads and the text it returns; corrupt documents report explicit errors.
 
 use std::{
     fs::File,
@@ -18,6 +18,7 @@ pub const MAX_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_DOC_BYTES: u64 = 64 * 1024 * 1024;
 /// Uncompressed size cap for a single XML part inside an Office/OpenDocument zip.
 const MAX_PART_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PARTS: usize = 1_024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -228,7 +229,7 @@ pub fn extract_reader(kind: Kind, reader: impl Read) -> io::Result<Option<String
             is_part(n, "ppt/slides/slide") || is_part(n, "ppt/notesSlides/notesSlide")
         })?,
         Kind::OpenDoc => opendoc(&bytes)?,
-        Kind::Pdf => pdf_text(&bytes),
+        Kind::Pdf => pdf_text(&bytes)?,
     };
     Ok(text.map(|mut t| {
         if t.len() > MAX_CHARS {
@@ -303,25 +304,49 @@ fn cp1252(c: u8) -> char {
 /// A zip member's name and bytes.
 type Part = (String, Vec<u8>);
 
-fn zip_parts(bytes: &[u8], want: impl Fn(&str) -> bool) -> io::Result<Option<Vec<Part>>> {
-    let Ok(mut zip) = zip::ZipArchive::new(io::Cursor::new(bytes)) else {
-        return Ok(None);
-    };
+fn zip_parts(bytes: &[u8], want: impl Fn(&str) -> bool) -> io::Result<Vec<Part>> {
+    let mut zip = zip::ZipArchive::new(io::Cursor::new(bytes))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let mut names: Vec<String> = zip
         .file_names()
         .filter(|n| want(n))
+        .take(MAX_PARTS + 1)
         .map(str::to_owned)
         .collect();
+    if names.len() > MAX_PARTS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The document exceeds the 1,024 XML-part extraction limit.",
+        ));
+    }
     // slide2 before slide10.
     names.sort_by_key(|a| natural_key(a));
     let mut parts = Vec::new();
+    let mut remaining = MAX_DOC_BYTES;
     for name in names {
-        let Ok(f) = zip.by_name(&name) else { continue };
+        let file = zip
+            .by_name(&name)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let limit = MAX_PART_BYTES.min(remaining);
+        if file.size() > limit {
+            return Err(xml_size_error());
+        }
         let mut data = Vec::new();
-        f.take(MAX_PART_BYTES).read_to_end(&mut data)?;
+        file.take(limit + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > limit {
+            return Err(xml_size_error());
+        }
+        remaining -= data.len() as u64;
         parts.push((name, data));
     }
-    Ok(Some(parts))
+    Ok(parts)
+}
+
+fn xml_size_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "The document exceeds the 64 MiB total decompressed XML extraction limit.",
+    )
 }
 
 fn natural_key(s: &str) -> (String, u64) {
@@ -333,12 +358,10 @@ fn natural_key(s: &str) -> (String, u64) {
 
 /// Office Open XML: the text of `<…:t>` runs, one line per paragraph/row.
 fn ooxml(bytes: &[u8], want: impl Fn(&str) -> bool) -> io::Result<Option<String>> {
-    let Some(parts) = zip_parts(bytes, want)? else {
-        return Ok(None);
-    };
+    let parts = zip_parts(bytes, want)?;
     let mut out = String::new();
     for (_, data) in parts {
-        xml_text(&data, true, &mut out);
+        xml_text(&data, true, &mut out)?;
         out.push('\n');
     }
     Ok(Some(out))
@@ -346,50 +369,70 @@ fn ooxml(bytes: &[u8], want: impl Fn(&str) -> bool) -> io::Result<Option<String>
 
 /// OpenDocument: all character data in `content.xml`, one line per paragraph/heading.
 fn opendoc(bytes: &[u8]) -> io::Result<Option<String>> {
-    let Some(parts) = zip_parts(bytes, |n| n == "content.xml")? else {
-        return Ok(None);
-    };
+    let parts = zip_parts(bytes, |n| n == "content.xml")?;
     let mut out = String::new();
     for (_, data) in parts {
-        xml_text(&data, false, &mut out);
+        xml_text(&data, false, &mut out)?;
     }
     Ok(Some(out))
 }
 
 /// Appends the text of an XML document. With `only_t`, only text inside elements named `t`
 /// counts (Office Open XML runs); otherwise all text does. Paragraph-like elements end a line.
-fn xml_text(data: &[u8], only_t: bool, out: &mut String) {
+fn xml_text(data: &[u8], only_t: bool, out: &mut String) -> io::Result<()> {
     let mut r = Reader::from_reader(data);
     let mut buf = Vec::new();
     let mut in_t = 0usize;
+    let mut depth = 0usize;
+    let mut root_seen = false;
     loop {
         match r.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
+                root_seen = true;
+                depth += 1;
                 if e.local_name().as_ref() == "t" {
                     in_t += 1;
                 }
             }
-            Ok(Event::End(e)) => match e.local_name().as_ref() {
-                "t" => in_t = in_t.saturating_sub(1),
-                "p" | "h" | "row" | "si" | "tr" => out.push('\n'),
-                "c" | "tc" | "table-cell" => out.push('\t'),
-                _ => {}
-            },
-            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                "tab" => out.push('\t'),
-                "br" | "line-break" | "cr" => out.push('\n'),
-                "s" => out.push(' '),
-                _ => {}
-            },
+            Ok(Event::End(e)) => {
+                depth = depth.checked_sub(1).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Unmatched document XML end tag.",
+                    )
+                })?;
+                match e.local_name().as_ref() {
+                    "t" => in_t = in_t.saturating_sub(1),
+                    "p" | "h" | "row" | "si" | "tr" => out.push('\n'),
+                    "c" | "tc" | "table-cell" => out.push('\t'),
+                    _ => {}
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                root_seen = true;
+                match e.local_name().as_ref() {
+                    "tab" => out.push('\t'),
+                    "br" | "line-break" | "cr" => out.push('\n'),
+                    "s" => out.push(' '),
+                    _ => {}
+                }
+            }
             Ok(Event::Text(e)) if !only_t || in_t > 0 => out.push_str(&e.xml10_content()),
             Ok(Event::CData(e)) if !only_t || in_t > 0 => {
                 out.push_str(&e.xml10_content());
             }
             Ok(Event::GeneralRef(e)) if !only_t || in_t > 0 => {
                 if e.is_char_ref() {
-                    if let Ok(Some(c)) = e.resolve_char_ref() {
-                        out.push(c);
-                    }
+                    let c = e
+                        .resolve_char_ref()
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Invalid document XML character reference.",
+                            )
+                        })?;
+                    out.push(c);
                 } else {
                     out.push_str(match e.xml10_content().as_ref() {
                         "amp" => "&",
@@ -397,11 +440,25 @@ fn xml_text(data: &[u8], only_t: bool, out: &mut String) {
                         "gt" => ">",
                         "quot" => "\"",
                         "apos" => "'",
-                        _ => "",
+                        _ => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "Unsupported document XML entity.",
+                            ));
+                        }
                     });
                 }
             }
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => {
+                if depth != 0 || !root_seen {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "The document XML is empty or unfinished.",
+                    ));
+                }
+                break;
+            }
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidData, error)),
             _ => {}
         }
         if out.len() > MAX_CHARS {
@@ -409,17 +466,18 @@ fn xml_text(data: &[u8], only_t: bool, out: &mut String) {
         }
         buf.clear();
     }
+    Ok(())
 }
 
-fn pdf_text(bytes: &[u8]) -> Option<String> {
-    // The parser can panic on damaged files; one bad PDF mustn't stop indexing.
-    let prev = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let r = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes));
-    std::panic::set_hook(prev);
-    match r {
-        Ok(Ok(t)) => Some(t),
-        _ => None,
+fn pdf_text(bytes: &[u8]) -> io::Result<Option<String>> {
+    match std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes)) {
+        Ok(result) => result
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Err(payload) => Err(io::Error::other(format!(
+            "PDF text extraction panicked: {}",
+            lucis_rover_core::tasks::panic_message(payload)
+        ))),
     }
 }
 
@@ -705,6 +763,46 @@ mod tests {
         )]);
         let t = opendoc(&odt).unwrap().unwrap();
         assert!(t.contains("Title\nBody text é"), "{t:?}");
+    }
+
+    #[test]
+    fn corrupt_documents_are_errors_not_successful_empty_extraction() {
+        let broken_xml = zip_of(&[(
+            "word/document.xml",
+            "<w:document><w:p><w:t>partial text</w:p>",
+        )]);
+        let unfinished_xml = zip_of(&[("content.xml", "<office:body>partial text")]);
+        for (kind, bytes) in [
+            (Kind::Docx, b"not a zip archive".as_slice()),
+            (Kind::Docx, broken_xml.as_slice()),
+            (Kind::OpenDoc, unfinished_xml.as_slice()),
+            (Kind::Pdf, b"%PDF-1.7\nnot a real PDF".as_slice()),
+        ] {
+            assert!(
+                extract_reader(kind, bytes).is_err(),
+                "Corrupt {kind:?} must not be cached as successfully empty text"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_document_xml_is_rejected_before_partial_text_can_escape() {
+        for count in [1, 2] {
+            let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+            for part in 0..count {
+                zip.start_file(
+                    format!("word/header{part}.xml"),
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"<w:document><w:t>readable prefix</w:t>")
+                    .unwrap();
+                io::copy(&mut io::repeat(b' ').take(MAX_PART_BYTES / count), &mut zip).unwrap();
+                zip.write_all(b"</w:document>").unwrap();
+            }
+            let bytes = zip.finish().unwrap().into_inner();
+            assert!(extract_reader(Kind::Docx, bytes.as_slice()).is_err());
+        }
     }
 
     #[test]

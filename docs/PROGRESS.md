@@ -59,6 +59,8 @@ bounded and joined through cancellation/failure. Content coverage now checks act
 indexed folders, and failed content-store mutations/commits cannot become Ready.
 Content maintenance now retains one actual-live writer through replacement, rebuild
 and shutdown; its immutable settings and headless status use the shared task runtime.
+Document extraction now reports corrupt ZIP/XML/PDF input and bounds total decompressed
+Office XML; remaining source/index error propagation is still in progress.
 The advanced-search drawer also retains one owned read through Stop/close/reopen,
 with actual-exit projection and hidden-view failure reporting instead of global replies.
 Properties fact/size discovery now uses a persistent latest-only read owner and bounded
@@ -3523,6 +3525,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   backup/restore and installer-file publication ownership remain R4 work.
   No arbitrary-writer CAS/power-loss guarantee; other tracked R3/Phase 4-5 and full
   workspace/system/regression gates remain unfinished.
+
+### Document decoding integrity (complete)
+- Corrupt ZIP members, malformed/unfinished document XML and PDF parse failures now
+  return explicit errors rather than successful empty/partial extraction. Selected
+  Office XML is limited to 1,024 parts and 64 MiB total decompressed bytes, with both
+  advertised-size and actual bounded-read checks. Existing input/text-prefix limits
+  remain; extraction is not full-document validation beyond the retained text prefix.
+- PDF panic containment no longer replaces the process-global panic hook, avoiding
+  cross-thread hook interference. Panic diagnostics reuse Core's safe payload formatter;
+  this adds only one local dependency edge, with no package-version changes.
+- Two new regressions first reproduced corrupt DOCX empty success and partial text
+  from oversized XML (`document-decode-red`). The fixed tests also cover unfinished/
+  mismatched XML, invalid PDF and aggregate oversized multi-part XML. The aggregate
+  extension was added after the fix, not separately reproduced against old code.
+  All **41 selected cases** pass (12 content/29 app), with formatting, strict
+  content/app all-target Clippy, app build and whitespace (`document-decode-gate`).
+- Native isolated indexed-search app 4136 explicitly exits zero, displays selected
+  right.rs/132 B and the matching greeting snippet, writes both isolated index caches
+  and preserves both exact fixture hashes. No pixel-equivalence or native corrupt-
+  document diagnostic claim. SHA:
+  `FD2A4C5D8D29B5985D1E060C2C243B5AD3EFBBD97E59A0AA7A5C7D3A2110F37F`.
+  Evidence: `refactor-content-workers/document-decode{.png,-verification.json}`.
+  Parent launcher checkpoint: `8e37cca`. Only owned fixtures/injected effects;
+  no account/credential/Bin/unrelated program/install/registry/UAC/permission/
+  mount/disk mutation; passive startup can list WSL.
+  Shared native bounded source reads, failed-extraction index stamps/completeness,
+  optional backend diagnostics, other tracked R3/Phase 4-5 and full workspace/
+  system/regression gates remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
