@@ -17,7 +17,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_MORE_DATA, GlobalFree, HANDLE, HGLOBAL, POINT},
+        Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT},
         Storage::FileSystem::{
             GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW,
             GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
@@ -29,15 +29,10 @@ use windows::{
             },
             Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE},
-            RestartManager::{
-                CCH_RM_SESSION_KEY, RM_APP_TYPE, RM_PROCESS_INFO, RmCritical, RmEndSession,
-                RmExplorer, RmForceShutdown, RmGetList, RmRegisterResources, RmShutdown,
-                RmStartSession,
-            },
         },
         UI::Shell::{DROPFILES, DragQueryFileW, HDROP},
     },
-    core::{PCWSTR, PWSTR, w},
+    core::{PCWSTR, w},
 };
 
 const DRIVE_FIXED: u32 = 3;
@@ -177,108 +172,6 @@ impl Platform for WinPlatform {
     }
 }
 
-/// A program the Restart Manager says has a file open.
-struct Holder {
-    name: String,
-    pid: u32,
-    kind: RM_APP_TYPE,
-}
-
-/// Opens a Restart Manager session for `path`, lists who has it open and runs `f`.
-fn with_rm_session<T>(path: &Path, f: impl FnOnce(u32, &[Holder]) -> T) -> Option<T> {
-    let mut session = 0u32;
-    let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
-    if unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) }.0 != 0 {
-        return None;
-    }
-    let p = wide_path(path);
-    let files = [PCWSTR(p.as_ptr())];
-    let mut out = None;
-    if unsafe { RmRegisterResources(session, Some(&files), None, None) }.0 == 0 {
-        let mut infos = vec![RM_PROCESS_INFO::default(); 8];
-        loop {
-            let (mut needed, mut count, mut reasons) = (0u32, infos.len() as u32, 0u32);
-            let r = unsafe {
-                RmGetList(
-                    session,
-                    &mut needed,
-                    &mut count,
-                    Some(infos.as_mut_ptr()),
-                    &mut reasons,
-                )
-            };
-            if r == ERROR_MORE_DATA {
-                infos.resize(needed as usize + 4, RM_PROCESS_INFO::default());
-                continue;
-            }
-            if r.0 == 0 {
-                let list: Vec<Holder> = infos[..count as usize]
-                    .iter()
-                    .map(|i| Holder {
-                        name: from_wide(&i.strAppName),
-                        pid: i.Process.dwProcessId,
-                        kind: i.ApplicationType,
-                    })
-                    .collect();
-                out = Some(f(session, &list));
-            }
-            break;
-        }
-    }
-    unsafe {
-        let _ = RmEndSession(session);
-    }
-    out
-}
-
-/// Asks the programs that have `path` open to close (like Windows Update does), or ends them
-/// when `force`. Refuses for Explorer, system-critical processes and this app itself.
-pub fn close_lock_holders(path: &Path, force: bool) -> Result<(), String> {
-    with_rm_session(path, |session, list| {
-        if list.is_empty() {
-            return Ok(());
-        }
-        let me = std::process::id();
-        if let Some(h) = list.iter().find(|h| h.pid == me) {
-            return Err(format!(
-                "{} (this app) has it open; close its preview or viewer first.",
-                h.name
-            ));
-        }
-        if let Some(h) = list.iter().find(|h| h.kind == RmCritical) {
-            return Err(format!(
-                "{} is part of Windows and can't be closed.",
-                h.name
-            ));
-        }
-        if let Some(h) = list.iter().find(|h| h.kind == RmExplorer) {
-            return Err(format!(
-                "{} has it open. Close the Explorer window or its preview pane.",
-                h.name
-            ));
-        }
-        let flags = if force { RmForceShutdown.0 as u32 } else { 0 };
-        let r = unsafe { RmShutdown(session, flags, None) };
-        match r.0 {
-            0 => Ok(()),
-            // ERROR_FAIL_NOACTION_REBOOT / ERROR_FAIL_SHUTDOWN: something refused to close.
-            350 | 351 => Err(if force {
-                "Some programs couldn't be ended (a service may need administrator rights)."
-                    .to_owned()
-            } else {
-                "Some programs didn't close (they may be asking to save). Save your work there, \
-                 or choose End programs."
-                    .to_owned()
-            }),
-            1223 => Err("Cancelled.".to_owned()),
-            c => Err(format!(
-                "Windows couldn't close them: {}",
-                io::Error::from_raw_os_error(c as i32)
-            )),
-        }
-    })
-    .unwrap_or_else(|| Err("Windows couldn't tell which programs have it open.".to_owned()))
-}
 /// Expands 8.3 short names. The path's parent must exist; the name itself may not.
 pub(super) fn long_path(path: &Path) -> PathBuf {
     let try_long = |p: &Path| -> Option<PathBuf> {
@@ -1316,7 +1209,10 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(15), "never locked");
             std::thread::sleep(Duration::from_millis(100));
         }
-        close_lock_holders(&file, true).unwrap();
+        let review =
+            lucis_rover_platform::fs::locks::review(&file, &CancelToken::default()).unwrap();
+        let report = review.close(true).unwrap();
+        assert!(report.error.is_none(), "{:?}", report.error);
         assert!(child.wait().is_ok());
         assert!(WinPlatform.lock_holders(&file).unwrap().is_empty());
         fs::remove_file(&file).unwrap();

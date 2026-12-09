@@ -121,6 +121,63 @@ fn held_wake() -> (Wake, mpsc::Receiver<()>, Release) {
 }
 
 #[test]
+fn program_completion_retries_only_its_original_live_question_outside_shutdown() {
+    let mut ops = Ops::default();
+    let mut job = Job::new(41, What::Trash(Vec::new()), Phase::Running);
+    let path = PathBuf::from(r"C:\owned\original.txt");
+    let (reply, answered) = mpsc::channel();
+    job.error = Some((
+        StepError {
+            action: "move",
+            kind: lucis_rover_core::error::FsErrorKind::InUse,
+            path: path.clone(),
+            reason: "owned lock".into(),
+            holders: vec![],
+            detail: String::new(),
+        },
+        reply,
+    ));
+    ops.jobs.push(job);
+    let request = crate::services::lock_holders::Request { job: 41, path };
+    assert!(!ops.retry_after_programs(&request, true).unwrap());
+    ops.confirm_quit = true;
+    assert!(!ops.retry_after_programs(&request, false).unwrap());
+    ops.confirm_quit = false;
+    let mut other = request.clone();
+    other.job += 1;
+    assert!(!ops.retry_after_programs(&other, false).unwrap());
+    other = request.clone();
+    other.path = PathBuf::from(r"C:\owned\replacement.txt");
+    assert!(!ops.retry_after_programs(&other, false).unwrap());
+    assert!(answered.try_recv().is_err());
+    assert!(ops.jobs[0].error.is_some());
+    assert!(ops.retry_after_programs(&request, false).unwrap());
+    assert_eq!(answered.recv_timeout(WAIT).unwrap(), ErrorChoice::Retry);
+    assert!(ops.jobs[0].error.is_none());
+    assert!(!ops.retry_after_programs(&request, false).unwrap());
+
+    let (reply, answered) = mpsc::channel();
+    ops.jobs[0].error = Some((
+        StepError {
+            action: "move",
+            kind: lucis_rover_core::error::FsErrorKind::InUse,
+            path: request.path.clone(),
+            reason: "owned lock".into(),
+            holders: vec![],
+            detail: String::new(),
+        },
+        reply,
+    ));
+    ops.jobs[0].control.cancel();
+    assert!(!ops.retry_after_programs(&request, false).unwrap());
+    assert!(answered.try_recv().is_err());
+    ops.jobs[0].control = Arc::new(Control::default());
+    drop(answered);
+    assert!(ops.retry_after_programs(&request, false).is_err());
+    assert!(ops.jobs[0].error.is_some());
+}
+
+#[test]
 fn dismissal_and_repeated_close_keep_ownership_through_actual_worker_exit() {
     let temp = Temp::new();
     let (wake, published, release) = held_wake();

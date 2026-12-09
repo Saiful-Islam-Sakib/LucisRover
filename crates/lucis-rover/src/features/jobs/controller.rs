@@ -29,6 +29,73 @@ use super::{
 };
 
 impl App {
+    pub(crate) fn poll_program_requests(&mut self) -> Vec<String> {
+        let mut update = self.ops.programs.poll();
+        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+            self.cancel_quit();
+        }
+        if let Some(request) = update.completed {
+            let close_requested = self.ctx.input(|input| input.viewport().close_requested());
+            match self.ops.retry_after_programs(&request, close_requested) {
+                Ok(true) => {
+                    if let Err(error) = self.ops.programs.dismiss() {
+                        update.notices.push(error);
+                    }
+                }
+                Ok(false) => update.notices.push(
+                    "The reviewed program request completed. The original operation was not retried while closing or after its question changed.".into()
+                ),
+                Err(error) => update.notices.push(error),
+            }
+        }
+        update.notices
+    }
+
+    pub(super) fn review_programs(&mut self, request: crate::services::lock_holders::Request) {
+        if let Err(error) = self
+            .ops
+            .programs
+            .review(request, &crate::ui::repaint::wake(&self.ctx))
+        {
+            self.notify(error);
+        }
+    }
+
+    pub(super) fn confirm_programs(&mut self, force: bool) {
+        let guard = self
+            .cloud
+            .ensure_programs_can_close(self.ops.programs.process_ids())
+            .and_then(|()| {
+                if self.props.is_editing()
+                    || self.storage.actions_running()
+                    || self.network.connections_running()
+                    || self.plugins.actions_running()
+                    || self.components.installing()
+                    || self.cloud.configuration_running()
+                    || self.file_diff_saving()
+                    || self.drive_health.administrator_running()
+                    || self.updater.is_busy()
+                {
+                    Err("Wait for other accepted changes before closing Windows programs.".into())
+                } else {
+                    Ok(())
+                }
+            });
+        if let Err(error) = guard {
+            self.ops.programs.reject(error.clone());
+            self.notify(error);
+            return;
+        }
+        if let Err(error) = self
+            .ops
+            .programs
+            .confirm(force, &crate::ui::repaint::wake(&self.ctx))
+        {
+            self.ops.programs.reject(error.clone());
+            self.notify(error);
+        }
+    }
+
     // ---- starting jobs ------------------------------------------------------------
 
     fn save_transfer_queue(&mut self) -> bool {
@@ -1112,6 +1179,7 @@ impl App {
     /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
+            self.ops.programs.block_new();
             self.archive.block_openings();
             self.props.block_edits();
             self.external_launches.block_new();
@@ -1167,6 +1235,7 @@ impl App {
 
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
+        self.ops.programs.block_new();
         self.archive.block_openings();
         self.props.block_edits();
         self.external_launches.block_new();
@@ -1203,6 +1272,7 @@ impl App {
             ));
             return;
         }
+        self.ops.programs.shutdown();
         self.stop_terminal();
         self.archive.cancel_openings();
         self.storage.close_inventory();
@@ -1218,6 +1288,7 @@ impl App {
 
     pub(crate) fn cancel_quit(&mut self) {
         self.ops.cancel_closing();
+        self.ops.programs.keep_running();
         self.archive.keep_running();
         self.props.keep_running();
         self.external_launches.keep_running();

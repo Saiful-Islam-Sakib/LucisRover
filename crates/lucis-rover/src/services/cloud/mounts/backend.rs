@@ -145,6 +145,7 @@ fn prepare(
     }
     let process = RunningProcess::start(&mut command, 16_384)
         .map_err(|error| format!("Couldn't start the contained cloud process: {error}"))?;
+    control.process_started(process.id());
     Ok(Some(Native {
         process,
         letter,

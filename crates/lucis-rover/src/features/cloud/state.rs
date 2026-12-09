@@ -75,6 +75,10 @@ impl CloudState {
         self.mounts.is_busy()
     }
 
+    pub(crate) fn ensure_programs_can_close(&self, pids: &[u32]) -> Result<(), String> {
+        self.mounts.ensure_programs_can_close(pids)
+    }
+
     pub(crate) fn stop_mounts(&mut self) {
         self.mounts.begin_shutdown();
     }

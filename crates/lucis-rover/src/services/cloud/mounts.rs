@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     time::Duration,
@@ -18,7 +18,7 @@ mod control;
 const MAX_MOUNTS: usize = 26;
 
 #[derive(Clone, Default)]
-struct Control(Arc<AtomicBool>);
+struct Control(Arc<AtomicBool>, Arc<AtomicU32>);
 
 impl Control {
     fn stop(&self) {
@@ -27,6 +27,14 @@ impl Control {
 
     fn take_stop(&self) -> bool {
         self.0.swap(false, Ordering::AcqRel)
+    }
+
+    fn process_started(&self, id: u32) {
+        self.1.store(id, Ordering::Release);
+    }
+
+    fn process_id(&self) -> u32 {
+        self.1.load(Ordering::Acquire)
     }
 }
 
@@ -90,6 +98,22 @@ impl Mounts {
 
     pub fn retained(&self, id: &str) -> bool {
         self.pending.contains_key(id)
+    }
+
+    pub fn ensure_programs_can_close(&self, pids: &[u32]) -> Result<(), String> {
+        if pids.is_empty() {
+            return Ok(());
+        }
+        for pending in self.pending.values() {
+            let pid = pending.control.process_id();
+            if pid == 0 {
+                return Err("Cloud preparation has not reported its original process yet. Wait before closing Windows programs.".into());
+            }
+            if pids.contains(&pid) {
+                return Err("This is an owned cloud backend. Use its Disconnect control; Windows program-close must not bypass safe disconnect or force termination.".into());
+            }
+        }
+        Ok(())
     }
 
     pub fn connect(

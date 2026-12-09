@@ -6,4 +6,4 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use state::{Closing, Ops, Phase, Rename, TOAST_TIME, What, items};
+pub(crate) use state::{Ops, Phase, Rename, TOAST_TIME, What, items};

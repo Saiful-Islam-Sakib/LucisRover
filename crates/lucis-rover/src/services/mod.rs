@@ -15,6 +15,7 @@ pub(crate) mod highlight;
 pub(crate) mod icon_loader;
 pub(crate) mod index_svc;
 pub(crate) mod listing_changes;
+pub(crate) mod lock_holders;
 pub(crate) mod operation_changes;
 pub(crate) mod path_completion;
 pub(crate) mod places;

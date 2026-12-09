@@ -605,8 +605,7 @@ pub(crate) struct Ops {
     /// Close was requested while jobs were running.
     pub confirm_quit: bool,
     pub quitting: bool,
-    /// Closing the programs that lock the file in a job's error.
-    pub closing: Option<Closing>,
+    pub programs: crate::services::lock_holders::Programs,
     /// Transfers left unfinished last time, waiting for Resume or Discard.
     pub saved: Vec<SavedTransfer>,
     /// Queue on hold: queued transfers wait until it's released.
@@ -616,13 +615,6 @@ pub(crate) struct Ops {
     pub(super) journal_error: Option<String>,
     pub(super) queue_error: Option<String>,
     frozen_queue: Option<Vec<SavedTransfer>>,
-}
-
-/// The "Close programs" step of an error dialog.
-pub(crate) struct Closing {
-    pub job: u64,
-    pub busy: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
-    pub error: Option<String>,
 }
 
 impl Ops {
@@ -642,7 +634,11 @@ impl Ops {
 
     /// The transfer panel has something to show.
     pub fn panel_visible(&self) -> bool {
-        !self.saved.is_empty() || self.active().next().is_some()
+        !self.saved.is_empty()
+            || self.active().next().is_some()
+            || self.programs.is_busy()
+            || self.programs.error().is_some()
+            || self.programs.report().is_some()
     }
 
     pub fn queued(&self) -> usize {
@@ -754,6 +750,10 @@ impl Ops {
     }
 
     pub fn busy(&self) -> bool {
+        self.jobs_running() || self.programs.is_busy()
+    }
+
+    pub(super) fn jobs_running(&self) -> bool {
         self.jobs
             .iter()
             .any(|j| j.worker.is_some() || matches!(j.phase, Phase::Running | Phase::Planning))
@@ -770,6 +770,10 @@ impl Ops {
             )
         } else if self.history_busy() {
             Some("Wait for Undo or Redo to finish before starting another file operation.")
+        } else if self.programs.is_closing() {
+            Some(
+                "Wait for the accepted Windows program-close request before starting another operation.",
+            )
         } else {
             None
         }
@@ -810,10 +814,38 @@ impl Ops {
         self.confirm.is_some()
             || self.confirm_quit
             || self.quitting
+            || self.programs.visible()
             || self
                 .jobs
                 .iter()
                 .any(|j| j.phase == Phase::Review || j.has_question())
+    }
+
+    pub(super) fn retry_after_programs(
+        &mut self,
+        request: &crate::services::lock_holders::Request,
+        close_requested: bool,
+    ) -> Result<bool, String> {
+        if close_requested || self.quitting || self.confirm_quit {
+            return Ok(false);
+        }
+        let Some(job) = self.jobs.iter_mut().find(|job| job.id == request.job) else {
+            return Ok(false);
+        };
+        if job.control.is_cancelled() {
+            return Ok(false);
+        }
+        let Some((error, reply)) = &job.error else {
+            return Ok(false);
+        };
+        if error.path != request.path {
+            return Ok(false);
+        }
+        reply.send(ErrorChoice::Retry).map_err(|_| {
+            "Programs finished closing, but the original operation is no longer waiting; it was not retried.".to_owned()
+        })?;
+        job.error = None;
+        Ok(true)
     }
 }
 

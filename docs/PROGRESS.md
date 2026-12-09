@@ -2913,6 +2913,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   real Bin/disk/UAC/account action; passive startup can list WSL.
   Program-close ownership and the remaining Phase 3-5/full workspace/system gates follow.
 
+- Confirmed program-close ownership is complete. Separate named review and accepted-close
+  tasks retain the immutable original question, actual reviewed file/program identities and
+  bounded labels/status. Review cancellation is typed; accepted closures survive dialog close,
+  normal app shutdown and Keep running through actual worker exit. Partial counts and domain/
+  late errors remain visible; missing acknowledgments are uncertain and never replayed.
+  Success retries only the exact original live job/question/path, outside shutdown. Changed,
+  cancelled, missing or disconnected questions cannot receive a stale retry.
+  Shared mutation/quit admission and global polling replace the detached shutdown worker.
+  Generic graceful **and force** requests reject retained primary cloud backend PIDs; unknown
+  startup ownership conservatively blocks nonempty requests, preserving the no-Force cloud
+  decision. This does not claim arbitrary broker/service/descendant identity protection.
+  Nine added cases and **57 selected cases pass / one supervised terminal child entrypoint
+  ignored** (51 app, six platform), formatting, strict app/platform all-target Clippy, build
+  and whitespace (`program-close-owner-verified-gate`). The existing native termination test
+  remains ignored and was not run.
+  Native review explicitly exits zero (PID 17228), preserves the owned 46-byte source/hash,
+  performs no rename/closure and retains its locker until natural zero exit. The real UI
+  correctly rejects this app's reported self-holder and disables closing; no native successful
+  close action is claimed. The origin of that self-holder is still unverified and tracked
+  separately; the earlier simple metadata-reference case does not establish this case's cause.
+  Final cloud Add regression exits zero (PID 8912), preserves metadata/fixture hashes and
+  creates no backend config. Strict comparison with `prerequisites-terminal-verified.png`
+  has **two changed pixels**, at `[427,366]` and `[427,420]`, each green +1 in native file
+  icons. Alpha/every other pixel match; no masks, recapture or raw-zero claim.
+  SHA: `4CBD7FBD645582FC48DC89FFEC358ECC9268BF2330371C5210898AF8CD9D5F00`.
+  Evidence: `refactor-program-close-tasks/owned-program-close-verification.json`.
+  No RM shutdown/user-program/Bin/disk/UAC/account action; passive startup can list WSL.
+  Snapshot prerequisite is committed as `bb9013d`. Windows Search/Everything still have
+  separately tracked production raw workers, so R3 task-family completion and all remaining
+  Phase 3-5/full workspace/system/regression gates are not complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

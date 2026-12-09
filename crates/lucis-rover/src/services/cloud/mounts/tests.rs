@@ -53,9 +53,10 @@ fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_co
     let mut owner = Mounts::new(&wake);
     let service = Cloud::default();
     owner
-        .connect_using(&service, "owned", None, |permit, _, updates, wake| {
+        .connect_using(&service, "owned", None, |permit, control, updates, wake| {
             tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
                 let _permit = permit;
+                control.process_started(77);
                 updates.send(Status::On('Z')).unwrap();
                 Ok(())
             })
@@ -67,6 +68,7 @@ fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_co
     owner.keep_running();
     assert!(owner.poll().notices.is_empty());
     assert!(owner.is_busy());
+    assert!(owner.ensure_programs_can_close(&[77]).is_err());
     assert_eq!(owner.status("owned"), Status::Disconnecting);
     assert!(service.pause_configuration().is_err());
     assert!(
@@ -81,6 +83,7 @@ fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_co
     assert!(update.failed);
     assert!(update.notices[0].contains("injected late mount wake failure"));
     assert_eq!(owner.status("owned"), Status::Off);
+    owner.ensure_programs_can_close(&[77]).unwrap();
     service.pause_configuration().unwrap();
 }
 
@@ -185,4 +188,42 @@ fn missing_outcomes_report_unconfirmed_uploads_instead_of_successful_disconnect(
     assert!(error.contains("injected mount worker failure"));
     assert!(error.contains("pending uploads are unconfirmed"));
     assert!(error.contains("cached data was not removed"));
+}
+
+#[test]
+fn program_closing_protects_original_cloud_processes_through_actual_task_exit() {
+    struct Signal(mpsc::SyncSender<()>);
+
+    impl Drop for Signal {
+        fn drop(&mut self) {
+            let _ = self.0.try_send(());
+        }
+    }
+
+    let mut owner = owner();
+    let service = Cloud::default();
+    let (release, released) = mpsc::sync_channel(1);
+    let mut retained = None;
+    owner
+        .connect_using(&service, "owned", None, |permit, control, _, wake| {
+            retained = Some(control);
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                released.recv_timeout(TIMEOUT).unwrap();
+                Ok(())
+            })
+        })
+        .unwrap();
+    let release = Signal(release);
+    let control = retained.unwrap();
+    assert!(owner.ensure_programs_can_close(&[77]).is_err());
+    control.process_started(77);
+    assert!(owner.ensure_programs_can_close(&[77]).is_err());
+    owner.ensure_programs_can_close(&[78]).unwrap();
+    owner.begin_shutdown();
+    owner.keep_running();
+    assert!(owner.ensure_programs_can_close(&[77]).is_err());
+    drop(release);
+    assert!(!finish(&mut owner).failed);
+    owner.ensure_programs_can_close(&[77]).unwrap();
 }

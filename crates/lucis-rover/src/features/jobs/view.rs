@@ -42,6 +42,30 @@ impl App {
         let mut force = None;
         let mut reorder = None;
         self.saved_transfers(ui);
+        if self.ops.programs.is_busy()
+            || self.ops.programs.error().is_some()
+            || self.ops.programs.report().is_some()
+        {
+            ui.horizontal(|ui| {
+                ui.label(if self.ops.programs.is_closing() {
+                    "Windows program-close request is still running"
+                } else if self.ops.programs.is_reading() {
+                    "Windows program review is still running"
+                } else {
+                    "Windows program request has a retained outcome"
+                });
+                if ui
+                    .add_enabled(
+                        !self.ops.programs.is_reading(),
+                        Button::new("Show request").small(),
+                    )
+                    .clicked()
+                    && let Err(error) = self.ops.programs.reopen()
+                {
+                    self.notify(error);
+                }
+            });
+        }
         let queued = self.ops.queued();
         if queued > 0 || self.ops.held {
             ui.horizontal(|ui| {
@@ -263,6 +287,8 @@ impl App {
     pub(crate) fn ops_dialogs(&mut self, ctx: &egui::Context) {
         if self.ops.confirm_quit {
             self.quit_dialog(ctx);
+        } else if self.ops.programs.visible() {
+            self.programs_dialog(ctx);
         } else if self.ops.confirm.is_some() {
             self.delete_dialog(ctx);
         } else if let Some(i) = self.ops.jobs.iter().position(|j| j.error.is_some()) {
@@ -283,7 +309,8 @@ impl App {
         }
         let saving = self.file_diff_saving();
         let unsaved = self.file_diff_dirty();
-        let transfers = self.ops.busy();
+        let transfers = self.ops.jobs_running();
+        let programs = self.ops.programs.is_busy();
         let archive = self.archive.opening();
         let properties = self.props.is_editing();
         let launches = self.external_launches.is_busy();
@@ -314,6 +341,7 @@ impl App {
             ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
             } else if persistence { "Application operation data hasn't been saved" }
+            else if programs { "A Windows program request is still running" }
             else if storage { "A storage request is still running" }
             else if network_connection { "A network connection request is still running" }
             else if plugin_action { "A plugin request is still running" }
@@ -343,6 +371,9 @@ impl App {
                     "Closing stops transfers. Files already copied stay where they are, and the \
                      unfinished transfers are listed next time so you can resume them."
                 });
+            }
+            if programs {
+                ui.label("Closing cancels an unconfirmed review, but an accepted program-close request must finish and retain its outcome. Keep running does not abandon or repeat accepted work.");
             }
             if saving {
                 ui.label("Started saves must finish before closing. If a save fails, the comparison stays open with its unsaved changes.");
@@ -444,6 +475,7 @@ impl App {
                     if closing && !persistence { "Waiting for operations..." }
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
+                    else if programs { "Finish program request and close" }
                     else if storage { "Finish storage request and close" }
                     else if network_connection { "Finish network request and close" }
                     else if plugin_action { "Finish plugin request and close" }
@@ -735,85 +767,123 @@ impl App {
         }
     }
 
+    fn programs_dialog(&mut self, ctx: &egui::Context) {
+        enum Choice {
+            Review,
+            Close(bool),
+            Back,
+        }
+        let request = self.ops.programs.request().cloned();
+        let guard = self
+            .cloud
+            .ensure_programs_can_close(self.ops.programs.process_ids())
+            .err();
+        let mut choice = None;
+        let modal = Modal::new(Id::unique("program-close")).show(ctx, |ui| {
+            let programs = &self.ops.programs;
+            ui.set_max_width(520.0);
+            ui.heading(if programs.is_reading() {
+                "Reviewing current programs"
+            } else if programs.is_closing() {
+                "Waiting for reviewed programs to exit"
+            } else if programs.report().is_some() {
+                "Program-close outcome"
+            } else {
+                "Close reviewed programs?"
+            });
+            if let Some(request) = &request {
+                ui.add(egui::Label::new(display_path(&request.path)).truncate())
+                    .on_hover_text(display_path(&request.path));
+            }
+            ui.label("Close programs asks the reviewed applications to close. End programs can lose unsaved work. Closing a console program may also affect other programs sharing its console.");
+            if programs.is_busy() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(if programs.is_closing() {
+                        "Accepted work cannot be cancelled or replaced; waiting for actual exit."
+                    } else {
+                        "Inspecting the original file and process identities."
+                    });
+                });
+            }
+            if !programs.labels().is_empty() {
+                let height = ui.text_style_height(&egui::TextStyle::Body);
+                egui::ScrollArea::vertical().id_salt("reviewed-programs")
+                    .max_height(180.0)
+                    .show_rows(ui, height, programs.labels().len(), |ui, rows| {
+                        for row in rows {
+                            ui.add(egui::Label::new(&programs.labels()[row]).truncate())
+                                .on_hover_text(&programs.labels()[row]);
+                        }
+                    });
+            } else if programs.can_confirm() {
+                ui.label("No other eligible programs currently hold this file. Check again before retrying the original operation.");
+            }
+            if let Some(report) = programs.report() {
+                ui.label(format!("{} reviewed programs confirmed exited during this request.", report.stopped));
+            }
+            if let Some(error) = programs.error() {
+                egui::ScrollArea::vertical().id_salt("program-close-error")
+                    .max_height(160.0).show(ui, |ui| {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    });
+            }
+            if let Some(error) = &guard {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let enabled = programs.can_confirm() && guard.is_none();
+                if ui.add_enabled(enabled, Button::new(if programs.labels().is_empty() {
+                    "Check and retry"
+                } else {
+                    "Close programs"
+                })).clicked() {
+                    choice = Some(Choice::Close(false));
+                }
+                if ui.add_enabled(enabled && !programs.labels().is_empty(), Button::new(
+                    RichText::new("End programs").color(ui.visuals().error_fg_color)
+                )).on_hover_text("Stops reviewed programs without asking them to save").clicked() {
+                    choice = Some(Choice::Close(true));
+                }
+                if ui.add_enabled(!programs.is_busy(), Button::new("Review again")).clicked() {
+                    choice = Some(Choice::Review);
+                }
+                if ui.add_enabled(!programs.is_closing(), Button::new("Back")).clicked() {
+                    choice = Some(Choice::Back);
+                }
+            });
+        });
+        if modal.should_close() && !self.ops.programs.is_closing() {
+            choice = Some(Choice::Back);
+        }
+        match choice {
+            Some(Choice::Review) => {
+                if let Some(request) = request {
+                    self.review_programs(request);
+                } else {
+                    self.notify("The original program request is unavailable.");
+                }
+            }
+            Some(Choice::Close(force)) => self.confirm_programs(force),
+            Some(Choice::Back) => {
+                if let Err(error) = self.ops.programs.dismiss() {
+                    self.notify(error);
+                }
+            }
+            None => {}
+        }
+    }
+
     fn error_dialog(&mut self, ctx: &egui::Context, i: usize) {
         let job = &mut self.ops.jobs[i];
         let Some((e, _)) = &job.error else { return };
         let mut choice = None;
-        let closing = &mut self.ops.closing;
-        if closing.as_ref().is_some_and(|c| c.job != job.id) {
-            *closing = None;
-        }
+        let mut review = None;
         Modal::new(Id::unique(("error", job.id))).show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.heading("Something went wrong");
             ui.label(e.message());
-            if let Some(c) = closing.as_mut() {
-                if let Some(rx) = &c.busy {
-                    match rx.try_recv() {
-                        Ok(Ok(())) => {
-                            choice = Some(ErrorChoice::Retry);
-                            c.busy = None;
-                        }
-                        Ok(Err(msg)) => {
-                            c.error = Some(msg);
-                            c.busy = None;
-                        }
-                        Err(_) => {
-                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-                if c.busy.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Closing…");
-                    });
-                } else {
-                    ui.label(format!(
-                        "Close {}? Close programs asks them to close, as Windows Update does. \
-                         End programs stops them at once and loses anything unsaved.",
-                        e.holders.join(", ")
-                    ));
-                    if let Some(err) = &c.error {
-                        ui.colored_label(ui.visuals().error_fg_color, err);
-                    }
-                    ui.add_space(6.0);
-                    let mut start = None;
-                    ui.horizontal(|ui| {
-                        if ui.button("Close programs").clicked() {
-                            start = Some(false);
-                        }
-                        if ui
-                            .button(
-                                RichText::new("End programs").color(ui.visuals().error_fg_color),
-                            )
-                            .on_hover_text("Stops them immediately, without asking them to save")
-                            .clicked()
-                        {
-                            start = Some(true);
-                        }
-                        if ui.button("Back").clicked() {
-                            start = None;
-                            c.error = Some(String::new());
-                        }
-                    });
-                    if c.error.as_deref() == Some("") {
-                        *closing = None;
-                    } else if let Some(force) = start {
-                        let (tx, rx) = std::sync::mpsc::channel();
-                        let path = e.path.clone();
-                        let repaint = ctx.clone();
-                        std::thread::spawn(move || {
-                            let _ = tx.send(crate::winops::close_lock_holders(&path, force));
-                            repaint.request_repaint();
-                        });
-                        c.error = None;
-                        c.busy = Some(rx);
-                    }
-                }
-                return;
-            }
             if !e.holders.is_empty() {
                 ui.label("Close it there, then choose Try again.");
             }
@@ -831,10 +901,9 @@ impl App {
                         .on_hover_text("Close the programs that have it open, then try again")
                         .clicked()
                 {
-                    *closing = Some(crate::jobs::Closing {
+                    review = Some(crate::services::lock_holders::Request {
                         job: job.id,
-                        busy: None,
-                        error: None,
+                        path: e.path.clone(),
                     });
                 }
                 if ui.button("Skip").clicked() {
@@ -853,13 +922,15 @@ impl App {
             });
         });
         if let Some(c) = choice {
-            self.ops.closing = None;
             if c == ErrorChoice::Cancel {
                 job.control.cancel();
             }
             if let Some((_, reply)) = job.error.take() {
                 let _ = reply.send(c);
             }
+        }
+        if let Some(request) = review {
+            self.review_programs(request);
         }
     }
 

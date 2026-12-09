@@ -22,6 +22,35 @@ use super::FileReference;
 
 const MAX_HOLDERS: usize = 4096;
 
+#[derive(Debug)]
+pub enum LookupError {
+    Cancelled,
+    Failed(String),
+}
+
+impl std::fmt::Display for LookupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => formatter.write_str("Program review was cancelled."),
+            Self::Failed(error) => formatter.write_str(error),
+        }
+    }
+}
+
+impl std::error::Error for LookupError {}
+
+impl From<String> for LookupError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<&str> for LookupError {
+    fn from(error: &str) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
 struct Session {
     id: u32,
     ended: bool,
@@ -70,12 +99,17 @@ fn checked(status: WIN32_ERROR) -> Result<(), String> {
     }
 }
 
-fn finished<T>(result: Result<T, String>, cleanup: Result<(), String>) -> Result<T, String> {
+fn finished<T, E>(result: Result<T, E>, cleanup: Result<(), String>) -> Result<T, E>
+where
+    E: From<String> + std::fmt::Display,
+{
     match (result, cleanup) {
         (Ok(result), Ok(())) => Ok(result),
         (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) => Err(format!("Restart Manager cleanup failed: {error}")),
-        (Err(error), Err(cleanup)) => Err(format!("{error}; Restart Manager cleanup: {cleanup}")),
+        (Ok(_), Err(error)) => Err(format!("Restart Manager cleanup failed: {error}").into()),
+        (Err(error), Err(cleanup)) => {
+            Err(format!("{error}; Restart Manager cleanup: {cleanup}").into())
+        }
     }
 }
 
@@ -119,11 +153,11 @@ fn label(info: &RM_PROCESS_INFO) -> String {
     )
 }
 
-fn list(session: &Session, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, String> {
+fn list(session: &Session, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, LookupError> {
     let mut infos = vec![RM_PROCESS_INFO::default(); 8];
     for _ in 0..8 {
         if cancel.is_cancelled() {
-            return Err("Program review was cancelled.".into());
+            return Err(LookupError::Cancelled);
         }
         let (mut needed, mut count, mut reasons) = (0, infos.len() as u32, 0);
         // SAFETY: the initialized array and all scalar outputs have live writable storage.
@@ -159,12 +193,16 @@ fn list(session: &Session, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>,
     Err("The lock-holder list kept changing; review it again before closing programs.".into())
 }
 
-fn inspect(target: &Path, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, String> {
+fn inspect(target: &Path, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, LookupError> {
+    if cancel.is_cancelled() {
+        return Err(LookupError::Cancelled);
+    }
     let wide = resource_path(target)?;
     let session = Session::new()?;
     let files = [PCWSTR(wide.as_ptr())];
     // SAFETY: the single checked terminated path is retained until registration returns.
     let result = checked(unsafe { RmRegisterResources(session.id(), Some(&files), None, None) })
+        .map_err(LookupError::Failed)
         .and_then(|()| list(&session, cancel));
     finished(result, session.finish())
 }
@@ -174,7 +212,7 @@ pub fn holders(target: &Path, cancel: &CancelToken) -> Result<Vec<String>, Strin
     if file.metadata().map_err(|error| error.to_string())?.is_dir() {
         return Ok(Vec::new());
     }
-    let infos = inspect(target, cancel)?;
+    let infos = inspect(target, cancel).map_err(|error| error.to_string())?;
     if !file
         .matches_path(target)
         .map_err(|error| error.to_string())?
@@ -216,7 +254,10 @@ pub struct CloseReport {
     pub error: Option<String>,
 }
 
-pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, String> {
+pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, LookupError> {
+    if cancel.is_cancelled() {
+        return Err(LookupError::Cancelled);
+    }
     resource_path(target)?;
     let file = FileReference::open(target).map_err(|error| error.to_string())?;
     if !file
@@ -230,7 +271,7 @@ pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, String> {
     let mut seen = HashSet::new();
     for info in inspect(target, cancel)? {
         if cancel.is_cancelled() {
-            return Err("Program review was cancelled.".into());
+            return Err(LookupError::Cancelled);
         }
         admissible(&info)?;
         let identity = unique(&info.Process);
@@ -254,6 +295,13 @@ pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, String> {
 }
 
 impl Review {
+    pub fn process_ids(&self) -> Vec<u32> {
+        self.programs
+            .iter()
+            .map(|(info, _)| info.Process.dwProcessId)
+            .collect()
+    }
+
     pub fn labels(&self) -> Vec<String> {
         self.programs.iter().map(|(info, _)| label(info)).collect()
     }
@@ -261,7 +309,7 @@ impl Review {
     pub fn close(&self, force: bool) -> Result<CloseReport, String> {
         self.close_using(
             force,
-            |target| inspect(target, &CancelToken::default()),
+            |target| inspect(target, &CancelToken::default()).map_err(|error| error.to_string()),
             |programs, force| {
                 let session = Session::new()?;
                 // Register immutable process identities, not a path whose new holders could
@@ -412,6 +460,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cancelled_review_never_inspects_an_unstarted_target() {
+        let cancel = CancelToken::default();
+        cancel.cancel();
+        assert!(matches!(
+            review(Path::new(r"unstarted\invalid-target"), &cancel),
+            Err(LookupError::Cancelled)
+        ));
     }
 
     #[test]
