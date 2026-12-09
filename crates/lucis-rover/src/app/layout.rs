@@ -14,7 +14,7 @@ impl App {
     pub(super) fn split_layout(&mut self, ui: &mut Ui) {
         const GAP: f32 = 6.0;
         let mut full = ui.available_rect_before_wrap();
-        if self.compare.as_ref().is_some_and(|c| c.inplace) {
+        if self.features.compare.as_ref().is_some_and(|c| c.inplace) {
             let bar = Rect::from_min_size(full.min, egui::vec2(full.width(), 38.0));
             self.compare_bar(ui, bar);
             full.min.y = bar.bottom();
@@ -86,12 +86,12 @@ impl App {
                 bottom: 10,
             }))
             .show(ui, |ui| self.sidebar(ui));
-        if self.ops.panel_visible() {
+        if self.features.ops.panel_visible() {
             Panel::bottom("transfers")
                 .frame(Frame::new().fill(t.chrome_bg).inner_margin(10))
                 .show(ui, |ui| self.transfers_panel(ui));
         }
-        if self.term_open {
+        if self.features.term_open {
             Panel::bottom("terminal")
                 .resizable(true)
                 .default_size(TERM_H)
@@ -106,7 +106,7 @@ impl App {
                     self.terminal_panel(ui);
                 });
         }
-        if self.search.open {
+        if self.features.search.open {
             Panel::right("search-drawer")
                 .resizable(true)
                 .default_size(crate::search_ui::DRAWER_W)
@@ -176,7 +176,7 @@ impl App {
                 bottom: 2,
             }))
             .show(ui, |ui| self.nav_row(ui));
-        if self.ops.panel_visible() {
+        if self.features.ops.panel_visible() {
             Panel::bottom("transfers")
                 .frame(Frame::new().inner_margin(egui::Margin {
                     left: gap,
@@ -193,7 +193,7 @@ impl App {
                     ui.allocate_space(egui::vec2(r.width(), used));
                 });
         }
-        if self.term_open {
+        if self.features.term_open {
             Panel::bottom("terminal")
                 .resizable(true)
                 .default_size(TERM_H)
@@ -212,7 +212,7 @@ impl App {
                     self.terminal_panel(ui);
                 });
         }
-        if self.search.open {
+        if self.features.search.open {
             Panel::right("search-drawer")
                 .resizable(true)
                 .default_size(crate::search_ui::DRAWER_W + 10.0)

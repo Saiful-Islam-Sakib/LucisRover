@@ -35,7 +35,7 @@ impl App {
         let plugin_keys = if typing {
             Vec::new()
         } else {
-            crate::plugins_ui::shortcuts(&self.plugins.active)
+            crate::plugins_ui::shortcuts(&self.features.plugins.active)
         };
         let mut plugin_fired = Vec::new();
         let keymap = crate::keymap::get(ctx);
@@ -80,16 +80,16 @@ impl App {
         for r in plugin_fired {
             self.run_plugin(&r, lucis_rover_plugins::Place::Palette);
         }
-        self.by_keyboard = true;
+        self.presentation.by_keyboard = true;
         for cmd in fired {
             self.run(cmd);
         }
-        self.by_keyboard = false;
+        self.presentation.by_keyboard = false;
         if let Some(n) = workspace_key {
             self.open_workspace_by_number(n);
         }
         if let Some(n) = bookmark_key {
-            match self.bookmarks.by_shortcut(n) {
+            match self.features.bookmarks.by_shortcut(n) {
                 Some(b) => {
                     let p = b.path.clone();
                     self.open_bookmark(p);

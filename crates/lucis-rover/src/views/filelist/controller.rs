@@ -41,10 +41,10 @@ impl App {
             None => {}
         }
         if !out.non_ascii.is_empty() {
-            self.fonts.ensure(&self.ctx, &out.non_ascii);
+            self.presentation.fonts.ensure(&self.ctx, &out.non_ascii);
         }
         if let Some(c) = out.columns {
-            self.settings.columns = c;
+            self.preferences.settings.columns = c;
         }
         if let Some(p) = out.tip {
             self.request_folder_tip(&p);
@@ -102,7 +102,7 @@ impl App {
             self.run_plugin(&r, place);
         }
         if let Some(key) = out.plugin_column {
-            let hidden = &mut self.settings.plugin_columns_hidden;
+            let hidden = &mut self.preferences.settings.plugin_columns_hidden;
             match hidden.iter().position(|k| *k == key) {
                 Some(i) => {
                     hidden.remove(i);

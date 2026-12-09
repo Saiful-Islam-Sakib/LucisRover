@@ -17,13 +17,19 @@ impl App {
     }
 
     fn request_plugin_scan(&mut self, notify: bool) {
-        if let Err(error) = self.plugins.scan(plugins_dir(), notify, &wake(&self.ctx)) {
+        if let Err(error) = self
+            .features
+            .plugins
+            .scan(plugins_dir(), notify, &wake(&self.ctx))
+        {
             self.notify(error);
         }
     }
 
     pub(crate) fn plugins_sync(&mut self) {
-        self.plugins.sync(&self.settings.plugins_enabled);
+        self.features
+            .plugins
+            .sync(&self.preferences.settings.plugins_enabled);
     }
 
     pub(crate) fn plugin_page_action(&mut self, action: PageAction) {
@@ -50,6 +56,7 @@ impl App {
             Kind::Samples => "Installing sample plugins...",
         };
         match self
+            .features
             .plugins
             .start_management(Request { kind, root }, &wake(&self.ctx))
         {
@@ -59,21 +66,21 @@ impl App {
     }
 
     pub(super) fn plugin_action_allowed(&self) -> Result<(), String> {
-        if let Some(reason) = self.ops.mutation_block_reason() {
+        if let Some(reason) = self.features.ops.mutation_block_reason() {
             return Err(reason.into());
         }
-        if self.ops.busy()
-            || self.props.is_editing()
+        if self.features.ops.busy()
+            || self.features.props.is_editing()
             || self.file_diff_saving()
-            || self.storage.changing_storage()
-            || self.network.connections_running()
-            || self.archive.opening()
-            || self.components.installing()
-            || self.cloud.configuration_running()
+            || self.features.storage.changing_storage()
+            || self.features.network.connections_running()
+            || self.features.archive.opening()
+            || self.services.components.installing()
+            || self.features.cloud.configuration_running()
         {
             return Err("Wait for file operations, Properties changes, saves, storage/network/cloud requests, archive opens and component installations before starting a plugin action.".into());
         }
-        self.plugins.action_admission()
+        self.features.plugins.action_admission()
     }
 
     pub(super) fn start_plugin(
@@ -94,7 +101,7 @@ impl App {
             items,
             dir,
         };
-        match self.plugins.start_action(intent, &wake(&self.ctx)) {
+        match self.features.plugins.start_action(intent, &wake(&self.ctx)) {
             Ok(()) => self.notify(format!("Running {title}\u{2026}")),
             Err(error) => self.notify(error),
         }
@@ -102,13 +109,13 @@ impl App {
 
     pub(crate) fn poll_plugin_work(&mut self) -> Vec<String> {
         let mut notices = self.poll_plugin_actions();
-        if let Some(mut update) = self.plugins.poll_management() {
+        if let Some(mut update) = self.features.plugins.poll_management() {
             for id in update.report.installed {
-                if !self.settings.plugins_enabled.contains(&id) {
-                    self.settings.plugins_enabled.push(id);
+                if !self.preferences.settings.plugins_enabled.contains(&id) {
+                    self.preferences.settings.plugins_enabled.push(id);
                 }
             }
-            if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+            if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
                 self.cancel_quit();
                 update.notices.push(
                     "Closing paused because a plugin installation/folder request failed. Inspect its outcome before retrying or closing.".into()
@@ -119,12 +126,13 @@ impl App {
             self.folder_sizes_changed(&changes);
             self.refresh_changed_panes(&changes, &[]);
             if let Some((side, folder)) = update.folder
-                && !self.plugins.requests_blocked()
+                && !self.features.plugins.requests_blocked()
             {
-                self.settings_open = false;
+                self.presentation.settings_open = false;
                 self.open_tab(side, folder, true);
             }
             if let Err(error) = self
+                .features
                 .plugins
                 .refresh_after_management(update.root, &wake(&self.ctx))
             {
@@ -132,7 +140,7 @@ impl App {
             }
             notices.extend(update.notices);
         }
-        let update = self.plugins.poll_discovery();
+        let update = self.features.plugins.poll_discovery();
         if update.changed {
             self.plugins_sync();
         }
@@ -141,10 +149,10 @@ impl App {
     }
 
     fn poll_plugin_actions(&mut self) -> Vec<String> {
-        let Some(mut update) = self.plugins.poll_actions() else {
+        let Some(mut update) = self.features.plugins.poll_actions() else {
             return Vec::new();
         };
-        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+        if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
             update.notices.push(
                 "Closing paused because a plugin action failed. Inspect its outcome before retrying or closing.".into()

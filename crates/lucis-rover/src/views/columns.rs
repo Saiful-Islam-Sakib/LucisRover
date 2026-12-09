@@ -46,11 +46,11 @@ fn geometry(width: f32, count: usize, parents: usize) -> (usize, f32) {
 
 impl App {
     fn wanted_listing(&mut self, path: &Path) -> Status {
-        self.column_cache.request(
+        self.services.column_cache.request(
             path,
             Options {
-                hidden: self.settings.show_hidden,
-                protected: self.settings.show_protected,
+                hidden: self.preferences.settings.show_hidden,
+                protected: self.preferences.settings.show_protected,
             },
             &crate::ui::repaint::wake(&self.ctx),
         )
@@ -64,7 +64,7 @@ impl App {
             return;
         };
         let parents = chain(&current);
-        let count = self.settings.column_count as usize;
+        let count = self.preferences.settings.column_count as usize;
         let (shown, col_w) = geometry(full.width(), count, parents.len());
         let visible = &parents[parents.len() - shown..];
 
@@ -171,7 +171,7 @@ impl App {
         list: &[Entry],
         t: &Theme,
     ) -> Option<ColAction> {
-        let (icons, settings) = (&self.icons, &self.settings);
+        let (icons, settings) = (&self.services.icons, &self.preferences.settings);
         let mut action = None;
         let row = (t.row - 4.0).max(28.0);
         let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 4.0))));
@@ -272,7 +272,7 @@ impl App {
             Pos2::new(inner.center().x, inner.top() + 24.0 + icon / 2.0),
             Vec2::splat(icon),
         );
-        paint_icon(ui, icon_rect, e, t, &self.icons);
+        paint_icon(ui, icon_rect, e, t, &self.services.icons);
         let mut y = icon_rect.bottom() + 18.0;
         let name = theme::galley(
             ui,

@@ -37,17 +37,21 @@ impl App {
                 }
             }
         }
-        let (epoch, changes) = self.index.shared().map_or((0, 0), |s| {
+        let (epoch, changes) = self.services.index.shared().map_or((0, 0), |s| {
             (
                 s.epoch.load(Ordering::Relaxed),
                 s.changes.load(Ordering::Relaxed),
             )
         });
         let content_changes = self
+            .services
             .content
             .shared()
             .map_or(0, |c| c.changes.load(Ordering::Relaxed));
-        let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
+        let (hidden, protected) = (
+            self.preferences.settings.show_hidden,
+            self.preferences.settings.show_protected,
+        );
         for s in 0..2 {
             let tab = self.navigation.sides[s].tabs.active_mut();
             let folder = tab.pane.current().map(Path::to_path_buf);
@@ -67,7 +71,7 @@ impl App {
                 protected,
                 epoch,
                 changes,
-                tags: self.tags.rev,
+                tags: self.features.tags.rev,
                 content: content_changes,
             };
             if b.sent.as_ref() == Some(&key) {
@@ -118,7 +122,7 @@ impl App {
                         }
                     }
                 };
-                let paths = self.tags.matching(&tag_terms);
+                let paths = self.features.tags.matching(&tag_terms);
                 let vis = Visibility { hidden, protected };
                 b.start("tag-search", &wake, move |cancel, report| {
                     let start = Instant::now();
@@ -152,8 +156,8 @@ impl App {
                     terms: content_terms,
                     query,
                     vis: Visibility { hidden, protected },
-                    everything: self.settings.everything_ipc,
-                    index: self.content.shared().cloned(),
+                    everything: self.preferences.settings.everything_ipc,
+                    index: self.services.content.shared().cloned(),
                 };
                 b.start_fallible("content-search", &wake, move |cancel, report| {
                     job.run(cancel, report)
@@ -174,7 +178,7 @@ impl App {
                     continue;
                 }
             };
-            let shared = self.index.shared().cloned();
+            let shared = self.services.index.shared().cloned();
             let vis = Visibility { hidden, protected };
             b.start_fallible("box-search", &wake, move |cancel, report| {
                 if cancel.load(Ordering::Relaxed) {

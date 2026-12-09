@@ -22,7 +22,7 @@ pub(super) const THEME_POLL: Duration = Duration::from_secs(2);
 
 impl App {
     pub(crate) fn view_options(&self) -> ViewOptions {
-        let s = &self.settings;
+        let s = &self.preferences.settings;
         ViewOptions {
             show_hidden: s.show_hidden,
             show_protected: s.show_protected,
@@ -36,27 +36,36 @@ impl App {
     /// Applies changed settings: theme, number formats and every pane's listing options. The
     /// system theme is re-read every couple of seconds so switching Windows' mode follows along.
     pub(crate) fn apply_settings(&mut self, ctx: &egui::Context) {
-        let changed = self.applied.as_ref() != Some(&self.settings);
-        if self.applied.as_ref().map(|a| &a.shortcuts) != Some(&self.settings.shortcuts) {
-            crate::keymap::install(ctx, crate::keymap::Keymap::new(&self.settings.shortcuts));
+        let changed = self.preferences.applied.as_ref() != Some(&self.preferences.settings);
+        if self.preferences.applied.as_ref().map(|a| &a.shortcuts)
+            != Some(&self.preferences.settings.shortcuts)
+        {
+            crate::keymap::install(
+                ctx,
+                crate::keymap::Keymap::new(&self.preferences.settings.shortcuts),
+            );
         }
-        let s = &self.settings;
+        let s = &self.preferences.settings;
         let poll = (s.theme == ThemeChoice::System
             || s.accent == crate::settings::AccentSource::Windows)
-            && self.theme_poll.elapsed() >= THEME_POLL;
+            && self.preferences.theme_poll.elapsed() >= THEME_POLL;
         if changed || poll {
-            self.theme_poll = Instant::now();
+            self.preferences.theme_poll = Instant::now();
             let dark = Theme::is_dark(s.theme);
             crate::shellmenu::set_dark(dark);
             let want = (s.backdrop, dark);
-            if self.backdrop.is_none_or(|(b, d, _)| (b, d) != want) {
+            if self
+                .preferences
+                .backdrop
+                .is_none_or(|(b, d, _)| (b, d) != want)
+            {
                 let hwnd = crate::keyhook::main_window();
                 let active = crate::chrome::apply_backdrop(hwnd, s.backdrop, dark);
                 if !hwnd.0.is_null() {
-                    self.backdrop = Some((s.backdrop, dark, active));
+                    self.preferences.backdrop = Some((s.backdrop, dark, active));
                 }
             }
-            let active = self.backdrop.is_some_and(|(_, _, a)| a);
+            let active = self.preferences.backdrop.is_some_and(|(_, _, a)| a);
             let theme = Theme::resolve(s, active);
             if changed || theme != Theme::get(ctx) {
                 theme.install(ctx);
@@ -65,26 +74,27 @@ impl App {
         if !changed {
             return;
         }
-        let s = &self.settings;
-        self.fonts.set_choice(ctx, s.font, s.icon_set);
+        let s = &self.preferences.settings;
+        self.presentation.fonts.set_choice(ctx, s.font, s.icon_set);
         let zoom = s.ui_scale as f32 / 100.0;
         if self
+            .preferences
             .applied
             .as_ref()
             .is_none_or(|a| a.ui_scale != s.ui_scale)
         {
             ctx.set_zoom_factor(zoom);
         }
-        let listing_changed = self.applied.as_ref().is_none_or(|a| {
-            a.show_hidden != self.settings.show_hidden
-                || a.show_protected != self.settings.show_protected
+        let listing_changed = self.preferences.applied.as_ref().is_none_or(|a| {
+            a.show_hidden != self.preferences.settings.show_hidden
+                || a.show_protected != self.preferences.settings.show_protected
         });
         if listing_changed {
-            self.tree.invalidate();
-            self.column_cache.invalidate();
+            self.services.tree.invalidate();
+            self.services.column_cache.invalidate();
         }
-        format::set_size_units(self.settings.size_units);
-        format::set_date_style(self.settings.date_style);
+        format::set_size_units(self.preferences.settings.size_units);
+        format::set_date_style(self.preferences.settings.date_style);
         let options = self.view_options();
         for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
@@ -92,17 +102,17 @@ impl App {
             }
         }
         self.plugins_sync();
-        self.applied = Some(self.settings.clone());
+        self.preferences.applied = Some(self.preferences.settings.clone());
     }
 
     /// Whether a Windows backdrop material is currently showing.
     pub(crate) fn backdrop_active(&self) -> bool {
-        self.backdrop.is_some_and(|(_, _, a)| a)
+        self.preferences.backdrop.is_some_and(|(_, _, a)| a)
     }
 
     /// Records the active tab's sort, grouping and view for its folder.
     pub(crate) fn remember_view(&mut self, s: usize) {
-        if !self.settings.remember_views {
+        if !self.preferences.settings.remember_views {
             return;
         }
         let tab = self.navigation.sides[s].tabs.active();
@@ -133,9 +143,9 @@ impl App {
     }
 
     pub(crate) fn set_show_hidden(&mut self, show: bool) {
-        self.settings.show_hidden = show;
-        self.tree.invalidate();
-        self.column_cache.invalidate();
+        self.preferences.settings.show_hidden = show;
+        self.services.tree.invalidate();
+        self.services.column_cache.invalidate();
         let ctx = self.ctx.clone();
         self.apply_settings(&ctx);
     }

@@ -30,7 +30,7 @@ impl DetailsState {
 impl App {
     pub(crate) fn begin_details_frame(&mut self) {
         let mut notices = Vec::new();
-        for details in &mut self.details {
+        for details in &mut self.services.details {
             details.seen = false;
             notices.extend(details.model.poll());
         }
@@ -40,7 +40,7 @@ impl App {
     }
 
     pub(crate) fn end_details_frame(&mut self) {
-        for details in &mut self.details {
+        for details in &mut self.services.details {
             if !details.seen {
                 details.model.suspend();
             }
@@ -48,11 +48,11 @@ impl App {
     }
 
     fn request_details(&mut self, side: usize, path: Option<PathBuf>) {
-        let details = &mut self.details[side];
+        let details = &mut self.services.details[side];
         details.seen = true;
         if details
             .model
-            .request(path, self.plugins.active.clone(), &wake(&self.ctx))
+            .request(path, self.features.plugins.active.clone(), &wake(&self.ctx))
         {
             details.texture = None;
         }
@@ -77,7 +77,7 @@ impl App {
             })
         };
         self.request_details(s, target.clone());
-        let details = &mut self.details[s];
+        let details = &mut self.services.details[s];
         let is_dir = details
             .model
             .data()

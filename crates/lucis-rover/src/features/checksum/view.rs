@@ -41,7 +41,12 @@ impl App {
         }
         let mut on = [false; 6];
         for a in Algo::ALL {
-            on[a.index()] = self.settings.checksum_algos.iter().any(|n| n == a.name());
+            on[a.index()] = self
+                .preferences
+                .settings
+                .checksum_algos
+                .iter()
+                .any(|n| n == a.name());
         }
         if !on.contains(&true) {
             on[Algo::Sha256.index()] = true;
@@ -55,7 +60,7 @@ impl App {
                         .into_iter()
                         .map(|(p, a, h)| Row::new(p, Some((a, h))))
                         .collect();
-                    self.checksums = Some(Checksums::new(
+                    self.features.checksums = Some(Checksums::new(
                         rows,
                         [false; 6],
                         Some(list.clone()),
@@ -71,12 +76,12 @@ impl App {
             }
         }
         let rows = paths.into_iter().map(|p| Row::new(p, None)).collect();
-        self.checksums = Some(Checksums::new(rows, on, None, &wake(&self.ctx)));
+        self.features.checksums = Some(Checksums::new(rows, on, None, &wake(&self.ctx)));
     }
 
     pub(crate) fn checksums_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(c) = &mut self.checksums else {
+        let Some(c) = &mut self.features.checksums else {
             return;
         };
         c.poll();
@@ -103,7 +108,7 @@ impl App {
             Act::Toggle(a) => {
                 c.on[a.index()] = !c.on[a.index()];
                 if c.list.is_none() {
-                    self.settings.checksum_algos =
+                    self.preferences.settings.checksum_algos =
                         c.algos().iter().map(|a| a.name().to_owned()).collect();
                 }
                 c.start(&wake(ctx));
@@ -114,7 +119,7 @@ impl App {
                 ctx.copy_text(c.all_text());
                 c.status = Some("Copied".to_owned());
             }
-            Act::Close => self.checksums = None,
+            Act::Close => self.features.checksums = None,
         }
     }
 }

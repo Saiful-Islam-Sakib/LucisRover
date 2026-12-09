@@ -62,7 +62,7 @@ impl App {
             painter.hline(full.x_range(), full.top() + 1.0, Stroke::new(2.0, t.accent));
         }
 
-        let details = self.settings.details_pane && main.width() > DETAILS_W + 300.0;
+        let details = self.preferences.settings.details_pane && main.width() > DETAILS_W + 300.0;
         if details {
             let pane_rect =
                 Rect::from_x_y_ranges(main.right() - DETAILS_W..=main.right(), main.y_range());
@@ -130,7 +130,7 @@ impl App {
         let group = self.pane(s).group_by();
         let view = self.navigation.sides[s].tabs.active().view;
         let plugin_buttons = crate::plugins_ui::menu_items(
-            &self.plugins.active,
+            &self.features.plugins.active,
             lucis_rover_plugins::Place::Toolbar,
             None,
         );
@@ -251,7 +251,7 @@ impl App {
                         action = Some(StripAction::Cmd(Cmd::OpenSettings));
                     }
                 });
-                let details_on = self.settings.details_pane;
+                let details_on = self.preferences.settings.details_pane;
                 if theme::command_button(
                     ui,
                     Some(glyph::PANE),
@@ -281,7 +281,7 @@ impl App {
                         ui.set_min_width(220.0);
                         view_menu(ui, view, &mut view_out);
                         ui.separator();
-                        let st = &self.settings;
+                        let st = &self.preferences.settings;
                         for (label, on, cmd) in [
                             ("Hidden items", st.show_hidden, Some(Cmd::ToggleHidden)),
                             ("File name extensions", !st.hide_extensions, None),
@@ -306,9 +306,13 @@ impl App {
                     match (label, cmd) {
                         (_, Some(c)) => action = Some(StripAction::Cmd(c)),
                         ("File name extensions", None) => {
-                            self.settings.hide_extensions = !self.settings.hide_extensions
+                            self.preferences.settings.hide_extensions =
+                                !self.preferences.settings.hide_extensions
                         }
-                        _ => self.settings.checkboxes = !self.settings.checkboxes,
+                        _ => {
+                            self.preferences.settings.checkboxes =
+                                !self.preferences.settings.checkboxes
+                        }
                     }
                 }
                 let sb =
@@ -443,7 +447,7 @@ impl App {
             }));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if show_notice
-                    && let Some((note, at)) = &self.notice
+                    && let Some((note, at)) = &self.presentation.notice
                     && at.elapsed() < NOTICE_TIME
                 {
                     ui.label(RichText::new(note).size(t.small()).color(t.warn))
@@ -452,11 +456,12 @@ impl App {
                 }
             });
             if self
+                .presentation
                 .notice
                 .as_ref()
                 .is_some_and(|(_, at)| at.elapsed() >= NOTICE_TIME)
             {
-                self.notice = None;
+                self.presentation.notice = None;
             }
             return;
         }
@@ -507,7 +512,10 @@ impl App {
             }
             if !search.content_terms.is_empty()
                 && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
-                && let Some(snippet) = self.snippets.request(&e.path, &search.content_terms)
+                && let Some(snippet) = self
+                    .services
+                    .snippets
+                    .request(&e.path, &search.content_terms)
             {
                 match snippet {
                     Snippet::Line(line) => {
@@ -573,8 +581,8 @@ impl App {
                 .color(t.text),
             );
         }
-        if self.settings.git_status
-            && let Some(g) = pane.current().and_then(|p| self.git.view(p))
+        if self.preferences.settings.git_status
+            && let Some(g) = pane.current().and_then(|p| self.services.git.view(p))
         {
             let r = g.repo;
             dot(ui);
@@ -593,8 +601,8 @@ impl App {
             ui.label(text(s)).on_hover_text(
                 "M modified · A added · R renamed · U untracked · ! conflict · dimmed = ignored",
             );
-        } else if self.settings.git_status
-            && let Some(error) = pane.current().and_then(|p| self.git.error(p))
+        } else if self.preferences.settings.git_status
+            && let Some(error) = pane.current().and_then(|p| self.services.git.error(p))
         {
             dot(ui);
             ui.label(text("Git unavailable".to_owned()))
@@ -622,7 +630,7 @@ impl App {
                 let ms = elapsed.as_millis();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if show_notice
-                        && let Some((note, at)) = &self.notice
+                        && let Some((note, at)) = &self.presentation.notice
                         && at.elapsed() < NOTICE_TIME
                     {
                         ui.label(RichText::new(note).size(t.small()).color(t.warn))
@@ -640,11 +648,12 @@ impl App {
             _ => {}
         }
         if self
+            .presentation
             .notice
             .as_ref()
             .is_some_and(|(_, at)| at.elapsed() >= NOTICE_TIME)
         {
-            self.notice = None;
+            self.presentation.notice = None;
         }
     }
 
@@ -800,7 +809,7 @@ impl App {
                 if let Some(p) = first {
                     let at = self.navigation.sides[s]
                         .cursor_rect
-                        .unwrap_or(self.star_rect);
+                        .unwrap_or(self.presentation.star_rect);
                     self.edit_bookmark(p, at);
                 }
             }

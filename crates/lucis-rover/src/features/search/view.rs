@@ -40,32 +40,33 @@ impl App {
         let Some(contents) = crate::session::Session::read_config("saved-searches.json") else {
             return Ok(());
         };
-        self.search.saved = serde_json::from_str(&contents)
+        self.features.search.saved = serde_json::from_str(&contents)
             .map_err(|error| format!("Couldn't read saved searches: {error}"))?;
         Ok(())
     }
 
     fn write_saved_searches(&mut self) {
-        match serde_json::to_string_pretty(&self.search.saved)
+        match serde_json::to_string_pretty(&self.features.search.saved)
             .map_err(|error| format!("Couldn't serialize saved searches: {error}"))
             .and_then(|json| {
                 crate::session::Session::write_config("saved-searches.json", &json)
                     .map_err(|error| format!("Couldn't save searches: {error}"))
             }) {
-            Ok(()) => self.search.error = None,
-            Err(error) => self.search.error = Some(error),
+            Ok(()) => self.features.search.error = None,
+            Err(error) => self.features.search.error = Some(error),
         }
     }
 
     fn save_current_search(&mut self) {
-        let f = &self.search.form;
+        let f = &self.features.search.form;
         let query = [f.name_pattern.trim(), f.content_pattern.trim()]
             .into_iter()
             .find(|s| !s.is_empty())
             .map(str::to_owned)
             .or_else(|| (f.kind != FileKind::Any).then(|| f.kind.label().to_owned()));
         let Some(query) = query else {
-            self.search.error = Some("Enter something to search for before saving.".into());
+            self.features.search.error =
+                Some("Enter something to search for before saving.".into());
             return;
         };
         let root_name = PathBuf::from(f.root.trim())
@@ -76,16 +77,19 @@ impl App {
             label: format!("{query} · {root_name}"),
             form: f.clone(),
         };
-        self.search.saved.retain(|entry| entry.form != saved.form);
-        self.search.saved.push(saved);
-        if self.search.saved.len() > 50 {
-            self.search.saved.remove(0);
+        self.features
+            .search
+            .saved
+            .retain(|entry| entry.form != saved.form);
+        self.features.search.saved.push(saved);
+        if self.features.search.saved.len() > 50 {
+            self.features.search.saved.remove(0);
         }
         self.write_saved_searches();
     }
 
     pub(crate) fn open_search(&mut self) {
-        self.search.toggle(self.default_search_root());
+        self.features.search.toggle(self.default_search_root());
     }
 
     fn default_search_root(&self) -> String {
@@ -108,7 +112,7 @@ impl App {
         header(ui, &t, &mut actions);
         ui.add_space(10.0);
 
-        let has_results = self.search.report.is_some() || self.search.running();
+        let has_results = self.features.search.report.is_some() || self.features.search.running();
         let form_h = if has_results {
             (ui.available_height() * 0.62).max(220.0)
         } else {
@@ -125,7 +129,7 @@ impl App {
             });
         ui.add_space(8.0);
         self.footer(ui, &t, &mut actions);
-        if let Some(error) = &self.search.error {
+        if let Some(error) = &self.features.search.error {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
@@ -152,25 +156,25 @@ impl App {
     fn search_action(&mut self, action: Action) {
         match action {
             Action::Start => self.start_search(),
-            Action::Cancel => self.search.stop(),
-            Action::Close => self.search.close(),
+            Action::Cancel => self.features.search.stop(),
+            Action::Close => self.features.search.close(),
             Action::Reset => {
-                let root = std::mem::take(&mut self.search.form.root);
-                self.search.form = Form {
+                let root = std::mem::take(&mut self.features.search.form.root);
+                self.features.search.form = Form {
                     root,
                     ..Form::default()
                 };
-                self.search.error = None;
+                self.features.search.error = None;
             }
             Action::Save => self.save_current_search(),
             Action::Load(form) => {
-                self.search.form = form;
-                self.search.error = None;
+                self.features.search.form = form;
+                self.features.search.error = None;
                 self.start_search();
             }
             Action::Forget(i) => {
-                if i < self.search.saved.len() {
-                    self.search.saved.remove(i);
+                if i < self.features.search.saved.len() {
+                    self.features.search.saved.remove(i);
                     self.write_saved_searches();
                 }
             }
@@ -193,10 +197,10 @@ impl App {
     }
 
     fn form_ui(&mut self, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-        let enabled = !self.search.running();
+        let enabled = !self.features.search.running();
         let current = self.default_search_root();
-        let f = &mut self.search.form;
-        let collapsed = &mut self.search.filters_collapsed;
+        let f = &mut self.features.search.form;
+        let collapsed = &mut self.features.search.filters_collapsed;
         let pad = 18.0;
         let mut submit = false;
         let inner = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
@@ -242,7 +246,7 @@ impl App {
                     w,
                 );
                 submit |= entered(ui, &name);
-                if std::mem::take(&mut self.search.focus) {
+                if std::mem::take(&mut self.features.search.focus) {
                     name.request_focus();
                 }
 
@@ -341,7 +345,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(18.0);
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_enabled_ui(!self.search.running(), |ui| {
+            ui.add_enabled_ui(!self.features.search.running(), |ui| {
                 let saved = ghost_button(ui, t, Some(glyph::STAR), "Saved", true)
                     .on_hover_text("Saved searches");
                 egui::Popup::menu(&saved).show(|ui| {
@@ -349,10 +353,10 @@ impl App {
                     if ui.button(theme::mi("Save this search")).clicked() {
                         actions.push(Action::Save);
                     }
-                    if !self.search.saved.is_empty() {
+                    if !self.features.search.saved.is_empty() {
                         ui.separator();
                     }
-                    for (i, s) in self.search.saved.iter().enumerate().rev() {
+                    for (i, s) in self.features.search.saved.iter().enumerate().rev() {
                         let r = ui.button(&s.label);
                         if r.clicked() {
                             actions.push(Action::Load(s.form.clone()));
@@ -373,7 +377,7 @@ impl App {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(18.0);
-                if self.search.running() {
+                if self.features.search.running() {
                     if primary_button(ui, t, glyph::CLOSE, "Stop").clicked() {
                         actions.push(Action::Cancel);
                     }
@@ -397,10 +401,10 @@ impl App {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            if self.search.running() {
+            if self.features.search.running() {
                 ui.add(egui::Spinner::new().size(14.0).color(t.accent));
                 ui.label(
-                    RichText::new(if self.search.stopping() {
+                    RichText::new(if self.features.search.stopping() {
                         "Stopping…"
                     } else {
                         "Searching…"
@@ -409,7 +413,7 @@ impl App {
                 );
                 return;
             }
-            let Some(report) = &self.search.report else {
+            let Some(report) = &self.features.search.report else {
                 return;
             };
             let n = report.results.len();
@@ -483,7 +487,7 @@ impl App {
             }
         });
         ui.add_space(4.0);
-        let Some(report) = &self.search.report else {
+        let Some(report) = &self.features.search.report else {
             return;
         };
         if report.results.is_empty() {
@@ -505,7 +509,7 @@ impl App {
             });
             return;
         }
-        let mut selected = self.search.selected;
+        let mut selected = self.features.search.selected;
         egui::ScrollArea::vertical()
             .id_salt("search-results")
             .auto_shrink([false, false])
@@ -534,7 +538,7 @@ impl App {
                     });
                 }
             });
-        self.search.selected = selected;
+        self.features.search.selected = selected;
         if !ui.memory(|m| m.focused().is_some())
             && let Some(i) = selected
             && ui.input(|i| i.key_pressed(Key::Enter))
@@ -545,28 +549,29 @@ impl App {
     }
 
     fn start_search(&mut self) {
-        self.search.filters_collapsed = true;
-        if self.search.running() {
+        self.features.search.filters_collapsed = true;
+        if self.features.search.running() {
             return;
         }
-        let request = match options(&self.search.form).and_then(SearchRequest::new) {
+        let request = match options(&self.features.search.form).and_then(SearchRequest::new) {
             Ok(request) => request,
             Err(error) => {
-                self.search.error = Some(error);
+                self.features.search.error = Some(error);
                 return;
             }
         };
         let engines = crate::search::Engines {
-            windows_search: self.settings.windows_search,
-            everything: self.settings.everything_ipc,
-            content: self.content.shared().cloned(),
+            windows_search: self.preferences.settings.windows_search,
+            everything: self.preferences.settings.everything_ipc,
+            content: self.services.content.shared().cloned(),
             ..crate::search::Engines::default()
         };
         if let Err(error) =
-            self.search
+            self.features
+                .search
                 .start(request, engines, &crate::ui::repaint::wake(&self.ctx))
         {
-            self.search.error = Some(error);
+            self.features.search.error = Some(error);
         }
     }
 }

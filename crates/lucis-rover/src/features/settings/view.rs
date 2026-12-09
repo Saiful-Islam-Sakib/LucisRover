@@ -38,9 +38,9 @@ use super::pages::updates::*;
 
 impl App {
     pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
-        if !self.settings_open {
-            self.shortcut_edit = ShortcutEdit::default();
-            self.components.request_everything_status(false);
+        if !self.presentation.settings_open {
+            self.presentation.shortcut_edit = ShortcutEdit::default();
+            self.services.components.request_everything_status(false);
             return;
         }
         let t = Theme::get(ctx);
@@ -50,17 +50,17 @@ impl App {
         let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
         let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
         let mut open = true;
-        let plugin_keys = plugin_shortcuts(&self.plugins.active);
+        let plugin_keys = plugin_shortcuts(&self.features.plugins.active);
         // While a shortcut is being recorded, every key goes to it (Esc cancels).
         capture_shortcut(
             ctx,
-            &mut self.settings,
-            &mut self.shortcut_edit,
+            &mut self.preferences.settings,
+            &mut self.presentation.shortcut_edit,
             &plugin_keys,
         );
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let had_query = !query.is_empty();
-        let before = self.settings.clone();
+        let before = self.preferences.settings.clone();
         let mut plugin_action = None;
         let mut update_action = None;
         let mut component_action = None;
@@ -174,8 +174,8 @@ impl App {
                         .on_hover_text("Reset every setting on all pages")
                         .clicked()
                     {
-                        let columns = self.settings.columns;
-                        self.settings = Settings {
+                        let columns = self.preferences.settings.columns;
+                        self.preferences.settings = Settings {
                             columns,
                             ..Settings::default()
                         };
@@ -207,7 +207,7 @@ impl App {
                     .auto_shrink([false, false])
                     .show(&mut c, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
-                        let content = self.content.shared().cloned();
+                        let content = self.services.content.shared().cloned();
                         let pages: Vec<Page> = if searching {
                             Page::ALL.to_vec()
                         } else {
@@ -216,41 +216,45 @@ impl App {
                         filter_begin(if searching { &query } else { "" });
                         for p in pages {
                             filter_page(p.label());
-                            let s = &mut self.settings;
+                            let s = &mut self.preferences.settings;
                             match p {
                                 Page::Appearance => appearance(ui, s, &t, backdrop_active),
                                 Page::Files => files(ui, s, &t),
                                 Page::Views => views(ui, s, &t),
                                 Page::Behavior => behavior(ui, s, &t),
-                                Page::Keyboard => keyboard(ui, s, &t, &mut self.shortcut_edit),
+                                Page::Keyboard => {
+                                    keyboard(ui, s, &t, &mut self.presentation.shortcut_edit)
+                                }
                                 Page::Search => {
                                     let outcome = search(
                                         ui,
                                         s,
                                         &t,
                                         content.as_deref(),
-                                        &self.components.everything_status,
+                                        &self.services.components.everything_status,
                                     );
                                     check_everything |= outcome.check_everything;
                                     if outcome.rebuild {
-                                        self.content.rebuild();
+                                        self.services.content.rebuild();
                                     }
                                 }
                                 Page::Startup => startup(ui, s, &t),
                                 Page::Plugins => {
-                                    if let Some(a) = plugins_page(ui, s, &t, &self.plugins) {
+                                    if let Some(a) = plugins_page(ui, s, &t, &self.features.plugins)
+                                    {
                                         plugin_action = Some(a);
                                     }
                                 }
                                 Page::Components => {
                                     if let Some(action) =
-                                        components_page(ui, &t, &self.components.state)
+                                        components_page(ui, &t, &self.services.components.state)
                                     {
                                         component_action = Some(action);
                                     }
                                 }
                                 Page::Updates => {
-                                    if let Some(a) = updates_page(ui, s, &t, &self.updater) {
+                                    if let Some(a) = updates_page(ui, s, &t, &self.services.updater)
+                                    {
                                         update_action = Some(a);
                                     }
                                 }
@@ -271,7 +275,7 @@ impl App {
                     .on_hover_text("Close (Esc)")
                     .clicked()
                 {
-                    self.settings_open = false;
+                    self.presentation.settings_open = false;
                 }
                 win = resize_grips(ui, full, win, &t);
             });
@@ -283,7 +287,7 @@ impl App {
         if esc && had_query {
             ctx.data_mut(|d| d.insert_temp(query_id, String::new()));
         } else if !open || esc {
-            self.settings_open = false;
+            self.presentation.settings_open = false;
             ctx.data_mut(|d| d.remove_temp::<String>(query_id));
         }
         if let Some(a) = plugin_action {
@@ -295,16 +299,18 @@ impl App {
         if let Some(action) = component_action {
             self.component_action(action);
         }
-        self.components.request_everything_status(
-            check_everything && self.settings_open && self.settings.everything_ipc,
+        self.services.components.request_everything_status(
+            check_everything
+                && self.presentation.settings_open
+                && self.preferences.settings.everything_ipc,
         );
-        if self.settings != before {
+        if self.preferences.settings != before {
             self.apply_settings(ctx);
             // A new default view applies to tabs that don't have a remembered view yet.
-            if self.settings.default_view != before.default_view {
+            if self.preferences.settings.default_view != before.default_view {
                 for side in &mut self.navigation.sides {
                     for tab in side.tabs.iter_mut() {
-                        tab.view = self.settings.default_view;
+                        tab.view = self.preferences.settings.default_view;
                     }
                 }
             }

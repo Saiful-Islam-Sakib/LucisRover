@@ -109,17 +109,17 @@ impl App {
     }
 
     pub(crate) fn disk_usage_for(&mut self, root: PathBuf) {
-        self.disk_usage = Some(DiskUsage::new(
+        self.features.disk_usage = Some(DiskUsage::new(
             root,
-            self.settings.disk_usage_sunburst,
-            self.settings.disk_usage_color,
+            self.preferences.settings.disk_usage_sunburst,
+            self.preferences.settings.disk_usage_color,
             &self.ctx,
         ));
     }
 
     pub(crate) fn disk_usage_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.disk_usage else {
+        let Some(d) = &mut self.features.disk_usage else {
             return;
         };
         d.state.poll();
@@ -137,13 +137,13 @@ impl App {
             .collapsible(false)
             .show(ctx, |ui| body(ui, d, &t, &mut act));
         if !open {
-            self.disk_usage = None;
+            self.features.disk_usage = None;
             return;
         }
         let Some(act) = act else {
             return;
         };
-        let Some(d) = &mut self.disk_usage else {
+        let Some(d) = &mut self.features.disk_usage else {
             return;
         };
         match act {
@@ -155,11 +155,11 @@ impl App {
             Act::Chart(sunburst) => {
                 d.sunburst = sunburst;
                 d.state.menu = None;
-                self.settings.disk_usage_sunburst = sunburst;
+                self.preferences.settings.disk_usage_sunburst = sunburst;
             }
             Act::ColorBy(c) => {
                 d.color_by = c;
-                self.settings.disk_usage_color = c;
+                self.preferences.settings.disk_usage_color = c;
             }
             Act::Open(path) => self.open_files(vec![path]),
             Act::Reveal(path) => {

@@ -275,65 +275,66 @@ enum HeaderAction {
 
 impl App {
     pub(crate) fn terminal_busy(&self) -> bool {
-        self.term
+        self.features
+            .term
             .as_ref()
             .is_some_and(|term| term.session.is_busy())
     }
 
     pub(crate) fn block_terminal(&mut self) {
-        if let Some(term) = &mut self.term {
+        if let Some(term) = &mut self.features.term {
             term.session.begin_shutdown();
         }
     }
 
     pub(crate) fn stop_terminal(&mut self) {
-        self.term_restart = false;
-        if let Some(term) = &mut self.term {
+        self.features.term_restart = false;
+        if let Some(term) = &mut self.features.term {
             term.session.request_close();
         }
     }
 
     pub(crate) fn resume_terminal(&mut self) {
-        if let Some(term) = &mut self.term {
+        if let Some(term) = &mut self.features.term {
             term.session.keep_running();
         }
     }
 
     pub(crate) fn poll_terminal(&mut self) -> Vec<String> {
-        let Some(term) = &mut self.term else {
+        let Some(term) = &mut self.features.term else {
             return Vec::new();
         };
         let update = term.session.poll();
         let stopping = term.session.stopping();
         let remove = term.session.removable();
         if update.failed {
-            if self.ops.quitting || self.ops.confirm_quit {
+            if self.features.ops.quitting || self.features.ops.confirm_quit {
                 self.cancel_quit();
             }
             if stopping {
-                self.term_restart = false;
-                self.term_open = true;
+                self.features.term_restart = false;
+                self.features.term_open = true;
             }
         } else if remove {
-            self.term = None;
-            if self.term_restart && !self.ops.quitting {
-                self.term_restart = false;
-                self.term_open = true;
-                self.term_focus_request = true;
+            self.features.term = None;
+            if self.features.term_restart && !self.features.ops.quitting {
+                self.features.term_restart = false;
+                self.features.term_open = true;
+                self.features.term_focus_request = true;
             }
         }
         update.notices
     }
 
     pub(crate) fn toggle_terminal(&mut self) {
-        if self.ops.quitting || self.ops.confirm_quit {
+        if self.features.ops.quitting || self.features.ops.confirm_quit {
             self.notify("Choose Keep running before opening the terminal.");
             return;
         }
-        self.term_open = !self.term_open;
-        self.term_focus_request = self.term_open;
-        if !self.term_open {
-            self.term_focused = false;
+        self.features.term_open = !self.features.term_open;
+        self.features.term_focus_request = self.features.term_open;
+        if !self.features.term_open {
+            self.features.term_focused = false;
         }
     }
 
@@ -355,7 +356,7 @@ impl App {
         );
 
         // Header: title and buttons.
-        let title = match &self.term {
+        let title = match &self.features.term {
             Some(term) => {
                 let t = term.title();
                 if t.is_empty() {
@@ -411,31 +412,33 @@ impl App {
             bx -= 28.0;
         }
         match action {
-            Some(HeaderAction::Restart) if self.ops.quitting || self.ops.confirm_quit => {
+            Some(HeaderAction::Restart)
+                if self.features.ops.quitting || self.features.ops.confirm_quit =>
+            {
                 self.notify("Choose Keep running before restarting the terminal.");
                 return;
             }
             Some(HeaderAction::Restart) => {
-                if let Some(term) = &mut self.term {
-                    self.term_restart = true;
+                if let Some(term) = &mut self.features.term {
+                    self.features.term_restart = true;
                     term.session.request_close();
                 } else {
-                    self.term_restart = false;
-                    self.term_focus_request = true;
+                    self.features.term_restart = false;
+                    self.features.term_focus_request = true;
                 }
             }
             Some(HeaderAction::Hide) => {
-                self.term_open = false;
-                self.term_focused = false;
+                self.features.term_open = false;
+                self.features.term_focused = false;
                 return;
             }
             Some(HeaderAction::Close) => {
-                self.term_restart = false;
-                if let Some(term) = &mut self.term {
+                self.features.term_restart = false;
+                if let Some(term) = &mut self.features.term {
                     term.session.request_close();
                 }
-                self.term_open = false;
-                self.term_focused = false;
+                self.features.term_open = false;
+                self.features.term_focused = false;
                 return;
             }
             None => {}
@@ -451,9 +454,9 @@ impl App {
         let rows = ((body.height() / ch).floor() as u16).max(2);
 
         let want = self.term_folder();
-        if self.term.is_none() {
-            if self.ops.quitting
-                || self.ops.confirm_quit
+        if self.features.term.is_none() {
+            if self.features.ops.quitting
+                || self.features.ops.confirm_quit
                 || ui.ctx().input(|input| input.viewport().close_requested())
             {
                 theme::paint_text(
@@ -471,7 +474,7 @@ impl App {
                 .or_else(dirs::home_dir)
                 .unwrap_or_else(|| PathBuf::from("C:\\"));
             match Term::spawn(&cwd, rows, cols, ui.ctx()) {
-                Ok(term) => self.term = Some(term),
+                Ok(term) => self.features.term = Some(term),
                 Err(e) => {
                     theme::paint_text(
                         ui,
@@ -485,11 +488,11 @@ impl App {
                 }
             }
         }
-        let Some(term) = &mut self.term else {
+        let Some(term) = &mut self.features.term else {
             return;
         };
         term.resize(rows, cols);
-        if self.settings.terminal_follow
+        if self.preferences.settings.terminal_follow
             && let Some(w) = &want
         {
             term.follow(w);
@@ -498,8 +501,8 @@ impl App {
         // Input.
         let id = ui.scope_id().with("terminal-body");
         let resp = ui.interact(body, id, Sense::click_and_drag());
-        if self.term_focus_request {
-            self.term_focus_request = false;
+        if self.features.term_focus_request {
+            self.features.term_focus_request = false;
             resp.request_focus();
         }
         let cell_at = |p: Pos2| -> (u16, u16) {
@@ -542,7 +545,7 @@ impl App {
             }
         }
         let focused = resp.has_focus();
-        self.term_focused = focused;
+        self.features.term_focused = focused;
         if focused && terminal_input {
             ui.memory_mut(|mem| {
                 mem.set_focus_lock_filter(
@@ -601,7 +604,7 @@ impl App {
                         ..
                     } => {
                         if term.exited() && key == Key::Enter {
-                            self.term_restart = true;
+                            self.features.term_restart = true;
                         } else if let Some(b) = key_bytes(key, modifiers, app_cursor) {
                             term.send(&b);
                             typed = true;
@@ -615,8 +618,8 @@ impl App {
                 term.scroll_to_bottom();
             }
             if hide {
-                self.term_open = false;
-                self.term_focused = false;
+                self.features.term_open = false;
+                self.features.term_focused = false;
                 return;
             }
         }
@@ -742,7 +745,7 @@ impl App {
             ui.interact(r, id.with("terminal-status"), Sense::hover())
                 .on_hover_text(status);
         }
-        if self.term_restart {
+        if self.features.term_restart {
             if !term.session.stopping() {
                 term.session.request_close();
             }

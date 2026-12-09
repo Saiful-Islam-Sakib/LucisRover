@@ -48,13 +48,14 @@ fn status_text(s: &Status) -> String {
 impl App {
     /// Detects rclone/WinFsp and reconnects "connect at startup" drives.
     pub(crate) fn cloud_start(&mut self) {
-        let result = match self.cloud.startup_connections() {
+        let result = match self.features.cloud.startup_connections() {
             Ok(conns) => self
+                .features
                 .cloud
                 .svc
                 .begin_startup()
-                .and_then(|cancel| self.cloud.discovery.startup(conns, cancel)),
-            Err(_) => self.cloud.refresh_tools(),
+                .and_then(|cancel| self.features.cloud.discovery.startup(conns, cancel)),
+            Err(_) => self.features.cloud.refresh_tools(),
         };
         if let Err(error) = result {
             self.notify(error);
@@ -64,36 +65,36 @@ impl App {
     /// Per frame: opens drives that just connected and refreshes the drive list when a cloud
     /// drive comes or goes.
     pub(crate) fn cloud_tick(&mut self) {
-        let mounts = self.cloud.mounts.poll();
-        if mounts.failed && (self.ops.quitting || self.ops.confirm_quit) {
+        let mounts = self.features.cloud.mounts.poll();
+        if mounts.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
         }
         for notice in mounts.notices {
             self.notify(notice);
         }
-        let discovery = self.cloud.discovery.poll();
+        let discovery = self.features.cloud.discovery.poll();
         for notice in discovery.notices {
             self.notify(notice);
         }
         if let Some((conns, cancel)) = discovery.startup
-            && !self.ops.quitting
-            && self.cloud.metadata_ready().is_ok()
+            && !self.features.ops.quitting
+            && self.features.cloud.metadata_ready().is_ok()
         {
             for conn in conns {
-                if let Err(error) = self.cloud.connect(conn, Some(cancel.clone())) {
+                if let Err(error) = self.features.cloud.connect(conn, Some(cancel.clone())) {
                     self.notify(error);
                 }
             }
         }
-        if let Some(update) = self.cloud.poll_configuration() {
+        if let Some(update) = self.features.cloud.poll_configuration() {
             if let Some(notice) = update.notice {
                 self.notify(notice);
             }
             if let Some(error) = update.error {
-                if update.pause_close && self.ops.quitting {
+                if update.pause_close && self.features.ops.quitting {
                     self.cancel_quit();
                 }
-                if let Some(dialog) = &mut self.cloud.dialog {
+                if let Some(dialog) = &mut self.features.cloud.dialog {
                     dialog.error = Some(error.clone());
                     dialog.error_shown = false;
                 }
@@ -102,13 +103,15 @@ impl App {
             if let Some(change) = update.completed {
                 match change {
                     Change::Save { connection, .. } => {
-                        self.cloud.dialog = None;
-                        if !self.ops.quitting && self.cloud.configuration_admission().is_ok() {
-                            if self.cloud.tools().ready() {
-                                self.cloud.open_when_ready =
+                        self.features.cloud.dialog = None;
+                        if !self.features.ops.quitting
+                            && self.features.cloud.configuration_admission().is_ok()
+                        {
+                            if self.features.cloud.tools().ready() {
+                                self.features.cloud.open_when_ready =
                                     Some((self.navigation.active, connection.id.clone()));
-                                if let Err(error) = self.cloud.connect(connection, None) {
-                                    self.cloud.open_when_ready = None;
+                                if let Err(error) = self.features.cloud.connect(connection, None) {
+                                    self.features.cloud.open_when_ready = None;
                                     self.notify(error);
                                 }
                             } else {
@@ -120,17 +123,17 @@ impl App {
                         }
                     }
                     Change::Remove { connection } => {
-                        self.cloud.seen.remove(&connection.id);
-                        self.cloud.open_when_ready = None;
+                        self.features.cloud.seen.remove(&connection.id);
+                        self.features.cloud.open_when_ready = None;
                     }
                 }
             }
         }
         let mut changed = false;
         let mut failed = Vec::new();
-        for c in &self.cloud.conns {
-            let s = self.cloud.status(&c.id);
-            let before = self.cloud.seen.get(&c.id);
+        for c in &self.features.cloud.conns {
+            let s = self.features.cloud.status(&c.id);
+            let before = self.features.cloud.seen.get(&c.id);
             if before != Some(&s) {
                 let was_on = matches!(before, Some(Status::On(_)));
                 if was_on != matches!(s, Status::On(_)) {
@@ -139,19 +142,19 @@ impl App {
                 if let Status::Error(e) = &s {
                     failed.push((c.id.clone(), c.name.clone(), e.clone()));
                 }
-                self.cloud.seen.insert(c.id.clone(), s);
+                self.features.cloud.seen.insert(c.id.clone(), s);
             }
         }
         if changed {
             self.load_places();
         }
-        if let Some((side, id)) = self.cloud.open_when_ready.clone() {
-            match self.cloud.status(&id) {
+        if let Some((side, id)) = self.features.cloud.open_when_ready.clone() {
+            match self.features.cloud.status(&id) {
                 Status::On(l) => {
-                    self.cloud.open_when_ready = None;
+                    self.features.cloud.open_when_ready = None;
                     self.navigate(side, cloud::drive_root(l));
                 }
-                Status::Error(_) | Status::Off => self.cloud.open_when_ready = None,
+                Status::Error(_) | Status::Off => self.features.cloud.open_when_ready = None,
                 Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {}
             }
         }
@@ -168,20 +171,21 @@ impl App {
     ) -> Option<CloudAction> {
         let t = Theme::get(ui.ctx());
         let mut action = None;
-        if let Some(error) = &self.cloud.load_error {
+        if let Some(error) = &self.features.cloud.load_error {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             if ui.button("Retry cloud connections").clicked() {
                 action = Some(CloudAction::Reload);
             }
             return action;
         }
-        if let Some(error) = self.cloud.discovery.error() {
+        if let Some(error) = self.features.cloud.discovery.error() {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             if ui.button("Recheck cloud prerequisites").clicked() {
                 action = Some(CloudAction::RecheckTools);
             }
         }
         if let Some(warning) = self
+            .features
             .cloud
             .metadata
             .as_ref()
@@ -189,17 +193,17 @@ impl App {
         {
             ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).wrap());
         }
-        if let Some(progress) = self.cloud.configuration_progress() {
+        if let Some(progress) = self.features.cloud.configuration_progress() {
             ui.horizontal_wrapped(|ui| {
                 ui.spinner();
                 ui.label(progress);
             });
         }
-        if let Some(error) = self.cloud.configuration_error() {
+        if let Some(error) = self.features.cloud.configuration_error() {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
         }
-        if let Some(record) = self.cloud.pending_change()
-            && !self.cloud.configuration_running()
+        if let Some(record) = self.features.cloud.pending_change()
+            && !self.features.cloud.configuration_running()
         {
             ui.add(egui::Label::new(RichText::new(
                 "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
@@ -210,7 +214,7 @@ impl App {
                 action = Some(CloudAction::Recheck);
             }
             if matches!(record.receipt, Some(cloud::Receipt::Saved | cloud::Receipt::Deleted | cloud::Receipt::Unchanged))
-                && self.cloud.recovery_path().is_none()
+                && self.features.cloud.recovery_path().is_none()
                 && ui.button("Apply known receipt offline").on_hover_text(
                     "Recheck the known outcome, apply metadata only, and disable automatic connections. Backend writes are never replayed."
                 ).clicked()
@@ -227,10 +231,10 @@ impl App {
                 .wrap(),
             );
         }
-        if let Some(message) = self.cloud.reconciliation_message() {
+        if let Some(message) = self.features.cloud.reconciliation_message() {
             ui.add(egui::Label::new(RichText::new(message).color(t.muted)).wrap());
         }
-        if let Some(error) = &self.cloud.persistence_error {
+        if let Some(error) = &self.features.cloud.persistence_error {
             ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             if ui.button("Retry saving cloud connections").clicked() {
                 action = Some(CloudAction::RetrySave);
@@ -241,7 +245,7 @@ impl App {
                 action = Some(CloudAction::RecoverSave);
             }
         }
-        if let Some(path) = self.cloud.recovery_path() {
+        if let Some(path) = self.features.cloud.recovery_path() {
             ui.add(egui::Label::new(RichText::new(
                 "Cloud recovery is pending. Automatic connections and configuration changes are paused."
             ).color(t.warn)).wrap());
@@ -253,17 +257,17 @@ impl App {
                 action = Some(CloudAction::ShowRecovery);
             }
         }
-        if (self.cloud.recovery_path().is_some()
-            || self.cloud.pending_change().is_some()
-            || self.cloud.persistence_pending())
-            && !self.cloud.configuration_running()
+        if (self.features.cloud.recovery_path().is_some()
+            || self.features.cloud.pending_change().is_some()
+            || self.features.cloud.persistence_pending())
+            && !self.features.cloud.configuration_running()
             && ui.button("Review retained snapshots").on_hover_text(
                 "Choose a version with immutable archives of all inputs, or explicitly remove unresolved shortcuts without changing the backend."
             ).clicked()
         {
             action = Some(CloudAction::ReviewRecovery);
         }
-        if let Some(files) = self.cloud.snapshot_archives() {
+        if let Some(files) = self.features.cloud.snapshot_archives() {
             let primary = files.primary.as_ref().map_or_else(
                 || "previously missing".into(),
                 |path| path.display().to_string(),
@@ -275,7 +279,7 @@ impl App {
                 action = Some(CloudAction::ShowRecovery);
             }
         }
-        if self.cloud.conns.is_empty() {
+        if self.features.cloud.conns.is_empty() {
             let (resp, _) = crate::navtree::tree_row(
                 ui,
                 0,
@@ -297,8 +301,8 @@ impl App {
             return action;
         }
         let cur_letter = current.and_then(|p| cloud::letter_of(p));
-        for c in &self.cloud.conns {
-            let st = self.cloud.status(&c.id);
+        for c in &self.features.cloud.conns {
+            let st = self.features.cloud.status(&c.id);
             let badge = match &st {
                 Status::On(l) => Some(format!("{l}:")),
                 Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {
@@ -359,7 +363,7 @@ impl App {
                         Status::Draining { .. } => {
                             ui.add_enabled(false, egui::Button::new("Waiting for cached uploads…"));
                         }
-                        Status::Error(_) if self.cloud.mounts.retained(&c.id) => {
+                        Status::Error(_) if self.features.cloud.mounts.retained(&c.id) => {
                             if ui.button(theme::mi("Retry disconnect")).clicked() {
                                 action = Some(CloudAction::Disconnect(c.id.clone()));
                             }
@@ -398,7 +402,7 @@ impl App {
                 | CloudAction::ReviewRecovery
                 | CloudAction::Open(_)
                 | CloudAction::Disconnect(_)
-        ) && let Err(error) = self.cloud.metadata_ready()
+        ) && let Err(error) = self.features.cloud.metadata_ready()
         {
             self.notify(error);
             return;
@@ -406,19 +410,19 @@ impl App {
         let s = self.navigation.active;
         match a {
             CloudAction::RecheckTools => {
-                if let Err(error) = self.cloud.refresh_tools() {
+                if let Err(error) = self.features.cloud.refresh_tools() {
                     self.notify(error);
                 }
             }
-            CloudAction::Reload => match self.cloud.reload() {
+            CloudAction::Reload => match self.features.cloud.reload() {
                 Ok(()) => self.notify("Cloud connections reloaded. Connect a drive when ready."),
                 Err(error) => self.notify(error),
             },
-            CloudAction::RetrySave => match self.cloud.retry_persistence() {
+            CloudAction::RetrySave => match self.features.cloud.retry_persistence() {
                 Ok(()) => self.notify("Cloud connections saved. Connect a drive when ready."),
                 Err(error) => self.notify(error),
             },
-            CloudAction::RecoverSave => match self.cloud.recover_persistence() {
+            CloudAction::RecoverSave => match self.features.cloud.recover_persistence() {
                 Ok(path) => self.notify(format!(
                     "Pending cloud settings preserved at {}. Both snapshots were kept; cloud auto-connect is paused.",
                     path.display()
@@ -426,8 +430,8 @@ impl App {
                 Err(error) => self.notify(error),
             },
             CloudAction::ShowRecovery => {
-                if let Some(parent) = self.cloud.recovery_path()
-                    .or_else(|| self.cloud.snapshot_archives().map(|files| files.live.as_path()))
+                if let Some(parent) = self.features.cloud.recovery_path()
+                    .or_else(|| self.features.cloud.snapshot_archives().map(|files| files.live.as_path()))
                     .and_then(std::path::Path::parent)
                 {
                     self.navigate(s, parent.to_owned());
@@ -435,16 +439,16 @@ impl App {
             }
             CloudAction::Recheck | CloudAction::ResolveKnown => {
                 let apply = matches!(a, CloudAction::ResolveKnown);
-                if self.components.installing() {
+                if self.services.components.installing() {
                     self.notify("Wait for component installation before checking cloud configuration.");
-                } else if let Err(error) = self.cloud.reconcile_known(
+                } else if let Err(error) = self.features.cloud.reconcile_known(
                     apply, &crate::ui::repaint::wake(&self.ctx)
                 ) {
                     self.notify(error);
                 }
             }
             CloudAction::ReviewRecovery => {
-                match self.cloud_change_admission().and_then(|()| self.cloud.review_recovery(
+                match self.cloud_change_admission().and_then(|()| self.features.cloud.review_recovery(
                     &crate::ui::repaint::wake(&self.ctx)
                 )) {
                     Ok(()) => {}
@@ -452,57 +456,57 @@ impl App {
                 }
             }
             CloudAction::Open(id) => {
-                if let Status::On(l) = self.cloud.status(&id) {
+                if let Status::On(l) = self.features.cloud.status(&id) {
                     self.navigate(s, cloud::drive_root(l));
                 }
             }
             CloudAction::Connect(id) => {
-                if self.components.installing() {
+                if self.services.components.installing() {
                     self.notify("Wait for component installation before connecting cloud drives.");
                     return;
                 }
-                let Some(c) = self.cloud.get(&id).cloned() else {
+                let Some(c) = self.features.cloud.get(&id).cloned() else {
                     return;
                 };
-                if !self.cloud.tools().ready() {
+                if !self.features.cloud.tools().ready() {
                     // The dialog shows what's missing and offers to install it.
                     self.open_cloud_dialog(Some(&id));
                     return;
                 }
-                self.cloud.open_when_ready = Some((s, id));
-                if let Err(error) = self.cloud.connect(c, None) {
-                    self.cloud.open_when_ready = None;
+                self.features.cloud.open_when_ready = Some((s, id));
+                if let Err(error) = self.features.cloud.connect(c, None) {
+                    self.features.cloud.open_when_ready = None;
                     self.notify(error);
                 }
             }
             CloudAction::Disconnect(id) => {
                 if self
-                    .cloud
+                    .features.cloud
                     .open_when_ready
                     .as_ref()
                     .is_some_and(|(_, w)| *w == id)
                 {
-                    self.cloud.open_when_ready = None;
+                    self.features.cloud.open_when_ready = None;
                 }
-                if let Err(error) = self.cloud.mounts.disconnect(&id) {
+                if let Err(error) = self.features.cloud.mounts.disconnect(&id) {
                     self.notify(error);
                 }
             }
             CloudAction::Edit(id) => self.open_cloud_dialog(Some(&id)),
-            CloudAction::Remove(id) => self.cloud.remove = Some(id),
+            CloudAction::Remove(id) => self.features.cloud.remove = Some(id),
             CloudAction::Add => self.open_cloud_dialog(None),
         }
     }
 
     pub(crate) fn open_cloud_dialog(&mut self, edit: Option<&str>) {
-        if let Err(error) = self.cloud.metadata_ready() {
+        if let Err(error) = self.features.cloud.metadata_ready() {
             self.notify(error);
             return;
         }
-        if let Err(error) = self.cloud.refresh_tools() {
+        if let Err(error) = self.features.cloud.refresh_tools() {
             self.notify(error);
         }
-        let conn = edit.and_then(|id| self.cloud.get(id)).cloned();
+        let conn = edit.and_then(|id| self.features.cloud.get(id)).cloned();
         let mut letters = crate::network::free_letters();
         if let Some(l) = conn.as_ref().and_then(|c| c.letter)
             && !letters.contains(&l)
@@ -544,25 +548,26 @@ impl App {
                 focus: 0,
             },
         };
-        self.cloud.dialog = Some(d);
+        self.features.cloud.dialog = Some(d);
     }
 
     pub(crate) fn cloud_dialogs(&mut self, ctx: &egui::Context) {
-        if self.cloud.recovery_dialog.is_some() {
+        if self.features.cloud.recovery_dialog.is_some() {
             self.cloud_recovery_dialog(ctx);
-        } else if self.cloud.remove.is_some() {
+        } else if self.features.cloud.remove.is_some() {
             self.cloud_remove_dialog(ctx);
-        } else if self.cloud.dialog.is_some() {
+        } else if self.features.cloud.dialog.is_some() {
             self.cloud_dialog(ctx);
         }
     }
 
     fn cloud_remove_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(id) = self.cloud.remove.clone() else {
+        let Some(id) = self.features.cloud.remove.clone() else {
             return;
         };
         let name = self
+            .features
             .cloud
             .get(&id)
             .map(|c| c.name.clone())
@@ -590,14 +595,14 @@ impl App {
             });
         });
         if yes {
-            match self.cloud.get(&id).cloned() {
+            match self.features.cloud.get(&id).cloned() {
                 Some(connection) => {
                     match self.cloud_begin_change(
                         Change::Remove { connection },
                         BTreeMap::new(),
                         false,
                     ) {
-                        Ok(()) => self.cloud.remove = None,
+                        Ok(()) => self.features.cloud.remove = None,
                         Err(error) => self.notify(error),
                     }
                 }
@@ -605,22 +610,32 @@ impl App {
                     .notify("That cloud connection is no longer available; nothing was removed."),
             }
         } else if no || r.should_close() {
-            self.cloud.remove = None;
+            self.features.cloud.remove = None;
         }
     }
 
     fn cloud_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let tools = self.cloud.tools().clone();
-        let installing = self.components.installing();
+        let tools = self.features.cloud.tools().clone();
+        let installing = self.services.components.installing();
         let install_progress = installing
-            .then(|| self.components.state.busy.clone())
+            .then(|| self.services.components.state.busy.clone())
             .flatten();
-        let install_result = self.components.state.installation_result.clone();
-        let taken: Vec<String> = self.cloud.conns.iter().map(|c| c.name.clone()).collect();
-        let busy = self.cloud.configuration_running();
-        let progress = self.cloud.configuration_progress().map(str::to_owned);
-        let Some(d) = &mut self.cloud.dialog else {
+        let install_result = self.services.components.state.installation_result.clone();
+        let taken: Vec<String> = self
+            .features
+            .cloud
+            .conns
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        let busy = self.features.cloud.configuration_running();
+        let progress = self
+            .features
+            .cloud
+            .configuration_progress()
+            .map(str::to_owned);
+        let Some(d) = &mut self.features.cloud.dialog else {
             return;
         };
         let (mut save, mut close, mut install, mut cancel_steps) = (false, false, false, false);
@@ -644,7 +659,7 @@ impl App {
                     &t,
                     &tools,
                     install_progress.as_deref(),
-                    !self.components.state.requests_blocked && !busy && !installing,
+                    !self.services.components.state.requests_blocked && !busy && !installing,
                 );
             }
             if let Some(result) = &install_result {
@@ -654,7 +669,7 @@ impl App {
                 };
                 ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
             }
-            if let Some(error) = self.cloud.discovery.error() {
+            if let Some(error) = self.features.cloud.discovery.error() {
                 ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
             }
             if d.picking && let Some(error) = &d.error {
@@ -753,24 +768,28 @@ impl App {
             });
         });
         if cancel_steps {
-            self.cloud.cancel_configuration();
+            self.features.cloud.cancel_configuration();
         }
         if install && !installing {
-            let result = self.cloud.configuration_admission().and_then(|()| {
-                self.try_component_action(crate::tools::Action::InstallMissing(
-                    &crate::tools::Comp::CLOUD,
-                ))
-            });
-            if let Some(dialog) = &mut self.cloud.dialog {
+            let result = self
+                .features
+                .cloud
+                .configuration_admission()
+                .and_then(|()| {
+                    self.try_component_action(crate::tools::Action::InstallMissing(
+                        &crate::tools::Comp::CLOUD,
+                    ))
+                });
+            if let Some(dialog) = &mut self.features.cloud.dialog {
                 dialog.error = result.err();
                 dialog.error_shown = false;
             }
         }
-        let Some(d) = &mut self.cloud.dialog else {
+        let Some(d) = &mut self.features.cloud.dialog else {
             return;
         };
         if (close || r.should_close()) && !busy {
-            self.cloud.dialog = None;
+            self.features.cloud.dialog = None;
             return;
         }
         if save
@@ -785,13 +804,13 @@ impl App {
     }
 
     fn cloud_submit(&mut self) {
-        if let Err(error) = self.cloud.metadata_ready() {
+        if let Err(error) = self.features.cloud.metadata_ready() {
             self.notify(error);
             return;
         }
-        let tools = self.cloud.tools().clone();
-        let ids: Vec<Conn> = self.cloud.conns.clone();
-        let Some(d) = &mut self.cloud.dialog else {
+        let tools = self.features.cloud.tools().clone();
+        let ids: Vec<Conn> = self.features.cloud.conns.clone();
+        let Some(d) = &mut self.features.cloud.dialog else {
             return;
         };
         let editing = d.edit.is_some();
@@ -850,7 +869,7 @@ impl App {
         };
         let sign_in = d.sign_in;
         d.error = None;
-        let previous = self.cloud.get(&conn.id).cloned();
+        let previous = self.features.cloud.get(&conn.id).cloned();
         if let Err(error) = self.cloud_begin_change(
             Change::Save {
                 previous,
@@ -858,7 +877,7 @@ impl App {
             },
             secrets,
             sign_in,
-        ) && let Some(dialog) = &mut self.cloud.dialog
+        ) && let Some(dialog) = &mut self.features.cloud.dialog
         {
             dialog.error = Some(error);
             dialog.error_shown = false;
@@ -872,7 +891,7 @@ impl App {
         sign_in: bool,
     ) -> Result<(), String> {
         self.cloud_change_admission()?;
-        self.cloud.start_configuration(
+        self.features.cloud.start_configuration(
             change,
             secrets,
             sign_in,
@@ -881,20 +900,20 @@ impl App {
     }
 
     fn cloud_change_admission(&self) -> Result<(), String> {
-        if let Some(reason) = self.ops.mutation_block_reason() {
+        if let Some(reason) = self.features.ops.mutation_block_reason() {
             return Err(reason.into());
         }
-        if self.ops.busy()
-            || self.props.is_editing()
+        if self.features.ops.busy()
+            || self.features.props.is_editing()
             || self.file_diff_saving()
-            || self.storage.changing_storage()
-            || self.network.connections_running()
-            || self.archive.opening()
-            || self.plugins.actions_running()
+            || self.features.storage.changing_storage()
+            || self.features.network.connections_running()
+            || self.features.archive.opening()
+            || self.features.plugins.actions_running()
         {
             return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and plugin actions before changing cloud configuration.".into());
         }
-        if self.components.installing() {
+        if self.services.components.installing() {
             return Err(
                 "Wait for component installation before changing cloud configuration.".into(),
             );

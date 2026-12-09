@@ -18,13 +18,13 @@ enum Action {
 
 impl App {
     pub(crate) fn open_archive(&mut self, path: PathBuf) {
-        if let Err(error) = self.archive.request(path, &wake(&self.ctx)) {
+        if let Err(error) = self.features.archive.request(path, &wake(&self.ctx)) {
             self.notify(error);
         }
     }
 
     pub(crate) fn poll_archive_workers(&mut self) {
-        let notices = self.archive.poll();
+        let notices = self.features.archive.poll();
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }
@@ -32,28 +32,29 @@ impl App {
 
     /// Extracts one file to a temp folder and opens it with its default app.
     fn open_archive_file(&mut self, name: String) {
-        if self.network.connections_running()
-            || self.plugins.actions_running()
-            || self.components.installing()
-            || self.cloud.configuration_running()
+        if self.features.network.connections_running()
+            || self.features.plugins.actions_running()
+            || self.services.components.installing()
+            || self.features.cloud.configuration_running()
         {
             self.notify(
                 "Wait for network/cloud requests, plugin actions and component installations to finish before opening an archive file.",
             );
             return;
         }
-        if let Err(error) = self.archive.open_file(name, &wake(&self.ctx)) {
+        if let Err(error) = self.features.archive.open_file(name, &wake(&self.ctx)) {
             self.notify(error);
         }
     }
 
     pub(crate) fn archive_window(&mut self, ctx: &egui::Context) {
-        if !self.archive.open {
+        if !self.features.archive.open {
             return;
         }
         let mut open = true;
         let mut action = None;
         let kind = self
+            .features
             .archive
             .path
             .as_deref()
@@ -65,28 +66,34 @@ impl App {
             .default_size([760.0, 620.0])
             .resizable(true)
             .show(ctx, |ui| {
-                if let Some(path) = &self.archive.path {
+                if let Some(path) = &self.features.archive.path {
                     ui.label(RichText::new(path.display().to_string()).strong());
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!self.archive.prefix.is_empty(), egui::Button::new("Up"))
+                        .add_enabled(
+                            !self.features.archive.prefix.is_empty(),
+                            egui::Button::new("Up"),
+                        )
                         .clicked()
                     {
                         action = Some(Action::Up);
                     }
-                    ui.label(if self.archive.prefix.is_empty() {
+                    ui.label(if self.features.archive.prefix.is_empty() {
                         "/".to_owned()
                     } else {
-                        format!("/{}", self.archive.prefix)
+                        format!("/{}", self.features.archive.prefix)
                     });
-                    if self.archive.loading() {
+                    if self.features.archive.loading() {
                         ui.spinner();
                         ui.label("Reading archive…");
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .add_enabled(!self.archive.loading(), egui::Button::new("Extract all"))
+                            .add_enabled(
+                                !self.features.archive.loading(),
+                                egui::Button::new("Extract all"),
+                            )
                             .on_hover_text("Extract into a new folder next to the archive")
                             .clicked()
                         {
@@ -94,12 +101,13 @@ impl App {
                         }
                     });
                 });
-                if let Some(error) = &self.archive.error {
+                if let Some(error) = &self.features.archive.error {
                     ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
                 }
-                if let (Some(listing), Some(catalog)) =
-                    (&self.archive.listing, &self.archive.catalog)
-                {
+                if let (Some(listing), Some(catalog)) = (
+                    &self.features.archive.listing,
+                    &self.features.archive.catalog,
+                ) {
                     let mut notes = Vec::new();
                     if catalog.skipped > 0 {
                         notes.push(format!(
@@ -121,7 +129,7 @@ impl App {
                     ui.label(summary);
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         for entry in &listing.entries {
-                            archive_row(ui, entry, &self.archive.prefix, &mut action);
+                            archive_row(ui, entry, &self.features.archive.prefix, &mut action);
                         }
                     });
                 }
@@ -135,18 +143,18 @@ impl App {
                 );
             });
         if !open {
-            self.archive.close();
+            self.features.archive.close();
         }
         match action {
             Some(Action::Enter(name)) => {
-                self.archive.enter(&name);
+                self.features.archive.enter(&name);
             }
             Some(Action::Up) => {
-                self.archive.up();
+                self.features.archive.up();
             }
             Some(Action::Open(name)) => self.open_archive_file(name),
             Some(Action::ExtractAll) => {
-                if let Some(archive) = self.archive.path.clone() {
+                if let Some(archive) = self.features.archive.path.clone() {
                     self.spawn_zip(crate::jobs::What::Extract {
                         archive,
                         dest: None,

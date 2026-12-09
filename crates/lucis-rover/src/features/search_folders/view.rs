@@ -32,14 +32,15 @@ impl App {
             return;
         }
         let existing = self
+            .features
             .search_folders
             .list
             .iter()
             .position(|f| f.folder == folder && f.query == query);
         let name = existing
-            .map(|i| self.search_folders.list[i].name.clone())
+            .map(|i| self.features.search_folders.list[i].name.clone())
             .unwrap_or_else(|| default_name(&query));
-        self.search_folders.dialog = Some(Dialog {
+        self.features.search_folders.dialog = Some(Dialog {
             editing: existing,
             name,
             folder,
@@ -51,7 +52,7 @@ impl App {
 
     /// Shows saved search `i` in the active tab, or a new one.
     pub(crate) fn open_search_folder(&mut self, i: usize, new_tab: bool) {
-        let Some(f) = self.search_folders.list.get(i).cloned() else {
+        let Some(f) = self.features.search_folders.list.get(i).cloned() else {
             return;
         };
         if !f.folder.is_dir() {
@@ -83,7 +84,7 @@ impl App {
             .search;
         let current = active.label.as_deref();
         let mut action = None;
-        for (i, f) in self.search_folders.list.iter().enumerate() {
+        for (i, f) in self.features.search_folders.list.iter().enumerate() {
             let selected = current == Some(f.name.as_str());
             let (resp, _) = navtree::tree_row(
                 ui,
@@ -133,8 +134,8 @@ impl App {
             SfAction::Open(i) => self.open_search_folder(i, false),
             SfAction::NewTab(i) => self.open_search_folder(i, true),
             SfAction::Edit(i) => {
-                if let Some(f) = self.search_folders.list.get(i) {
-                    self.search_folders.dialog = Some(Dialog {
+                if let Some(f) = self.features.search_folders.list.get(i) {
+                    self.features.search_folders.dialog = Some(Dialog {
                         editing: Some(i),
                         name: f.name.clone(),
                         folder: f.folder.clone(),
@@ -145,9 +146,9 @@ impl App {
                 }
             }
             SfAction::Remove(i) => {
-                if i < self.search_folders.list.len() {
-                    let gone = self.search_folders.list.remove(i);
-                    if let Err(e) = self.search_folders.save() {
+                if i < self.features.search_folders.list.len() {
+                    let gone = self.features.search_folders.list.remove(i);
+                    if let Err(e) = self.features.search_folders.save() {
                         self.notify(e);
                     }
                     self.relabel_tabs(&gone.name, None);
@@ -169,7 +170,7 @@ impl App {
 
     pub(crate) fn search_folder_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.search_folders.dialog else {
+        let Some(d) = &mut self.features.search_folders.dialog else {
             return;
         };
         let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
@@ -224,6 +225,7 @@ impl App {
             let name = d.name.trim().to_owned();
             let query = d.query.trim().to_owned();
             let clash = self
+                .features
                 .search_folders
                 .list
                 .iter()
@@ -243,16 +245,16 @@ impl App {
                     query: query.clone(),
                 };
                 let old = match d.editing {
-                    Some(i) if i < self.search_folders.list.len() => {
-                        Some(std::mem::replace(&mut self.search_folders.list[i], entry))
-                    }
+                    Some(i) if i < self.features.search_folders.list.len() => Some(
+                        std::mem::replace(&mut self.features.search_folders.list[i], entry),
+                    ),
                     _ => {
-                        self.search_folders.list.push(entry);
+                        self.features.search_folders.list.push(entry);
                         None
                     }
                 };
-                self.search_folders.dialog = None;
-                if let Err(e) = self.search_folders.save() {
+                self.features.search_folders.dialog = None;
+                if let Err(e) = self.features.search_folders.save() {
                     self.notify(e);
                 }
                 match old {
@@ -283,7 +285,7 @@ impl App {
             }
         }
         if close {
-            self.search_folders.dialog = None;
+            self.features.search_folders.dialog = None;
         }
     }
 }

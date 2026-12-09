@@ -24,13 +24,13 @@ impl App {
             );
             return;
         };
-        self.pack = Some(PackDialog {
+        self.features.pack = Some(PackDialog {
             sources,
             dir,
             name,
             pack: Pack {
-                format: self.settings.pack_format,
-                level: self.settings.pack_level,
+                format: self.preferences.settings.pack_format,
+                level: self.preferences.settings.pack_level,
                 password: String::new(),
             },
             show_password: false,
@@ -41,7 +41,9 @@ impl App {
 
     pub(crate) fn pack_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.pack else { return };
+        let Some(d) = &mut self.features.pack else {
+            return;
+        };
         let mut go = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut close = false;
         let r = Modal::new(Id::unique("pack-dialog")).show(ctx, |ui| {
@@ -127,9 +129,11 @@ impl App {
             let destination = d.destination();
             d.error = destination.as_ref().err().cloned();
             if let Ok(dest) = destination {
-                let Some(d) = self.pack.take() else { return };
-                self.settings.pack_format = d.pack.format;
-                self.settings.pack_level = d.pack.level;
+                let Some(d) = self.features.pack.take() else {
+                    return;
+                };
+                self.preferences.settings.pack_format = d.pack.format;
+                self.preferences.settings.pack_level = d.pack.level;
                 self.spawn_zip(What::Compress {
                     sources: d.sources,
                     dest,
@@ -139,7 +143,7 @@ impl App {
             }
         }
         if close {
-            self.pack = None;
+            self.features.pack = None;
         }
     }
 }

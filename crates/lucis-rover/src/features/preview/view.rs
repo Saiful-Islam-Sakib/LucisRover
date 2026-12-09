@@ -36,13 +36,16 @@ impl App {
             self.notify("Select a file or folder to preview.");
             return;
         };
-        self.preview
-            .request(path, self.plugins.active.clone(), &self.ctx);
+        self.features
+            .preview
+            .request(path, self.features.plugins.active.clone(), &self.ctx);
     }
 
     pub(crate) fn preview_window(&mut self, ctx: &egui::Context) {
-        self.preview.poll(ctx, &self.plugins.active);
-        if !self.preview.state.open {
+        self.features
+            .preview
+            .poll(ctx, &self.features.plugins.active);
+        if !self.features.preview.state.open {
             return;
         }
         let mut open = true;
@@ -52,14 +55,14 @@ impl App {
             .default_size([760.0, 620.0])
             .resizable(true)
             .show(ctx, |ui| {
-                if self.preview.state.loading {
+                if self.features.preview.state.loading {
                     ui.spinner();
                     ui.label("Loading preview…");
                 }
-                if let Some(error) = &self.preview.state.error {
+                if let Some(error) = &self.features.preview.state.error {
                     ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
                 }
-                if let Some(data) = &mut self.preview.state.data {
+                if let Some(data) = &mut self.features.preview.state.data {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(data.path.display().to_string()).strong());
                         if let Some(size) = data.size {
@@ -106,14 +109,14 @@ impl App {
                             });
                         }
                         PreviewContent::Code(..) => {
-                            if let Some(galley) = &self.preview.code {
+                            if let Some(galley) = &self.features.preview.code {
                                 egui::ScrollArea::both().show(ui, |ui| {
                                     ui.add(egui::Label::new(galley.clone()).selectable(true));
                                 });
                             }
                         }
                         PreviewContent::Image(_) | PreviewContent::Thumbnail(_) => {
-                            if let Some(texture) = &self.preview.texture {
+                            if let Some(texture) = &self.features.preview.texture {
                                 let available = ui.available_size();
                                 let image_size = texture.resolution_vec2();
                                 let scale = (available.x / image_size.x)
@@ -175,7 +178,7 @@ impl App {
                 }
             });
         if !open {
-            self.preview.close();
+            self.features.preview.close();
         }
         for action in actions {
             match action {

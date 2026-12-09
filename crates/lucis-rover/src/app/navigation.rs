@@ -68,7 +68,7 @@ impl App {
 
     /// Opens a folder from the file list, honoring the "Open each folder in…" setting.
     pub(crate) fn open_folder(&mut self, side: usize, path: PathBuf) {
-        match self.settings.open_folders {
+        match self.preferences.settings.open_folders {
             OpenFolders::SameTab => self.navigate(side, path),
             OpenFolders::NewTab => self.open_tab(side, path, true),
             OpenFolders::NewWindow => {
@@ -105,7 +105,7 @@ impl App {
     }
 
     pub(crate) fn is_bookmarked(&self, path: Option<&Path>) -> bool {
-        self.bookmarks.contains(path)
+        self.features.bookmarks.contains(path)
     }
 
     /// Opens a bookmark: folders in the active pane, files with their default app.

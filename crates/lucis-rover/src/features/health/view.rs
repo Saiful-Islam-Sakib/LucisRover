@@ -20,7 +20,7 @@ fn level_color(level: Level, normal: Color32) -> Color32 {
 
 impl App {
     pub(crate) fn drive_health_window(&mut self, ctx: &egui::Context) {
-        let Some(v) = &self.drive_health.window else {
+        let Some(v) = &self.features.drive_health.window else {
             return;
         };
         let mut open = true;
@@ -83,7 +83,7 @@ impl App {
                     } else if !v.admin_done
                         && ui
                             .add_enabled(
-                                !self.drive_health.administrator_running(),
+                                !self.features.drive_health.administrator_running(),
                                 egui::Button::new("Read more (administrator)…"),
                             )
                             .on_hover_text(
@@ -103,9 +103,13 @@ impl App {
                 });
             });
         if !open {
-            self.drive_health.close_window();
+            self.features.drive_health.close_window();
         } else if refresh {
-            if let Err(error) = self.drive_health.refresh(&crate::ui::repaint::wake(ctx)) {
+            if let Err(error) = self
+                .features
+                .drive_health
+                .refresh(&crate::ui::repaint::wake(ctx))
+            {
                 self.notify(error);
             }
         } else if read_more {

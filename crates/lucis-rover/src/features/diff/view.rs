@@ -73,7 +73,12 @@ impl App {
                     .flatten()
                     .and_then(|d| a.file_name().map(|n| d.join(n)))
                     .filter(|p| p.is_file() && p != a);
-                if let Some(p) = self.diff_pick.take().filter(|p| p != a && p.is_file()) {
+                if let Some(p) = self
+                    .presentation
+                    .diff_pick
+                    .take()
+                    .filter(|p| p != a && p.is_file())
+                {
                     Some((p, a.clone()))
                 } else if let Some(twin) = twin {
                     Some(ordered(a.clone(), twin))
@@ -82,15 +87,15 @@ impl App {
                         "Picked \"{}\". Now right-click the second file and choose Compare with.",
                         name(a)
                     ));
-                    self.diff_pick = Some(a.clone());
+                    self.presentation.diff_pick = Some(a.clone());
                     return;
                 }
             }
             _ => None,
         };
         let (a, b) = pair.unzip();
-        self.diff_pick = None;
-        self.file_diff = Some(FileDiff::new(
+        self.presentation.diff_pick = None;
+        self.features.file_diff = Some(FileDiff::new(
             a,
             b,
             &wake(&self.ctx),
@@ -110,19 +115,19 @@ impl App {
             Theme::get(&self.ctx).dark,
         );
         d.back_to_compare = from_compare;
-        self.file_diff = Some(d);
+        self.features.file_diff = Some(d);
     }
 
     pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let quit_modal = self.ops.confirm_quit;
-        let mutations_busy = self.props.is_editing()
-            || self.storage.changing_storage()
-            || self.network.connections_running()
-            || self.plugins.actions_running()
-            || self.components.installing()
-            || self.cloud.configuration_running();
-        let Some(d) = &mut self.file_diff else {
+        let quit_modal = self.features.ops.confirm_quit;
+        let mutations_busy = self.features.props.is_editing()
+            || self.features.storage.changing_storage()
+            || self.features.network.connections_running()
+            || self.features.plugins.actions_running()
+            || self.services.components.installing()
+            || self.features.cloud.configuration_running();
+        let Some(d) = &mut self.features.file_diff else {
             return;
         };
         d.poll();
@@ -292,22 +297,28 @@ impl App {
     }
 
     pub(crate) fn file_diff_saving(&self) -> bool {
-        self.file_diff.as_ref().is_some_and(FileDiff::saving)
+        self.features
+            .file_diff
+            .as_ref()
+            .is_some_and(FileDiff::saving)
     }
 
     pub(crate) fn file_diff_dirty(&self) -> bool {
-        self.file_diff.as_ref().is_some_and(FileDiff::dirty)
+        self.features
+            .file_diff
+            .as_ref()
+            .is_some_and(FileDiff::dirty)
     }
 
     pub(crate) fn close_file_diff(&mut self) {
         if self.file_diff_saving() {
             return;
         }
-        let Some(d) = self.file_diff.take() else {
+        let Some(d) = self.features.file_diff.take() else {
             return;
         };
         if d.back_to_compare
-            && let Some(c) = &mut self.compare
+            && let Some(c) = &mut self.features.compare
         {
             c.reopen(&wake(&self.ctx), d.saved);
         }

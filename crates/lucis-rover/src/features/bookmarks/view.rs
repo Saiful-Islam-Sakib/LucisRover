@@ -40,14 +40,14 @@ impl App {
     /// Bookmarks `path` (if it isn't yet) and opens the editor under `anchor`. Pressing the
     /// star again while the editor is open just closes it.
     pub(crate) fn edit_bookmark(&mut self, path: PathBuf, anchor: Rect) {
-        if let Some(p) = self.bm_popup.take() {
+        if let Some(p) = self.presentation.bm_popup.take() {
             let same = p.state.path == path;
             self.commit_bookmark(p);
             if same {
                 return;
             }
         }
-        let state = BookmarkDraft::new(path, &mut self.bookmarks);
+        let state = BookmarkDraft::new(path, &mut self.features.bookmarks);
         let anchor = if anchor.is_finite() && anchor.is_positive() {
             anchor
         } else {
@@ -57,7 +57,7 @@ impl App {
                 Vec2::ZERO,
             )
         };
-        self.bm_popup = Some(BmPopup {
+        self.presentation.bm_popup = Some(BmPopup {
             state,
             anchor,
             opened: self.ctx.cumulative_pass_nr(),
@@ -66,22 +66,23 @@ impl App {
     }
 
     fn commit_bookmark(&mut self, p: BmPopup) {
-        p.state.commit(&mut self.bookmarks);
+        p.state.commit(&mut self.features.bookmarks);
     }
 
     pub(crate) fn bookmark_popup(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.bm_popup.take() else {
+        let Some(mut p) = self.presentation.bm_popup.take() else {
             return;
         };
-        if self.bookmarks.find(&p.state.path).is_none() {
+        if self.features.bookmarks.find(&p.state.path).is_none() {
             return;
         }
         let t = Theme::get(ctx);
-        let folders = self.bookmarks.folders();
-        let index = self.bookmarks.find(&p.state.path).unwrap_or(0);
+        let folders = self.features.bookmarks.folders();
+        let index = self.features.bookmarks.find(&p.state.path).unwrap_or(0);
         let owners: Vec<Option<String>> = (1..=9u8)
             .map(|n| {
-                self.bookmarks
+                self.features
+                    .bookmarks
                     .shortcut_owner(n, index)
                     .map(|b| b.name.clone())
             })
@@ -123,10 +124,10 @@ impl App {
             close = Some(Close::Keep);
         }
         match close {
-            None => self.bm_popup = Some(p),
+            None => self.presentation.bm_popup = Some(p),
             Some(Close::Keep) => self.commit_bookmark(p),
             Some(Close::Remove) => {
-                p.state.remove(&mut self.bookmarks);
+                p.state.remove(&mut self.features.bookmarks);
                 self.notify(format!("Removed bookmark \"{}\"", p.state.draft.name));
             }
         }

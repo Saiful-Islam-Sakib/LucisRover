@@ -32,13 +32,13 @@ impl App {
             self.notify("Select something to add to the basket.");
             return;
         }
-        let added = merge(&mut self.basket, paths);
+        let added = merge(&mut self.features.basket, paths);
         self.notify(match added {
             0 => "Already in the basket.".to_owned(),
             n => format!(
                 "Added {} to the basket ({} in total).",
                 items(n),
-                self.basket.len()
+                self.features.basket.len()
             ),
         });
     }
@@ -52,18 +52,22 @@ impl App {
     /// basket; copied ones stay so they can be copied again elsewhere.
     pub(crate) fn basket_here(&mut self, s: usize, kind: Kind) {
         let Some(dest) = self.current(s) else { return };
-        if self.basket.is_empty() {
+        if self.features.basket.is_empty() {
             self.notify("The basket is empty. Right-click files and choose Add to basket.");
             return;
         }
-        let (present, gone): (Vec<PathBuf>, Vec<PathBuf>) =
-            self.basket.iter().cloned().partition(|p| p.exists());
+        let (present, gone): (Vec<PathBuf>, Vec<PathBuf>) = self
+            .features
+            .basket
+            .iter()
+            .cloned()
+            .partition(|p| p.exists());
         let sources: Vec<PathBuf> = present
             .into_iter()
             .filter(|p| p.parent() != Some(dest.as_path()))
             .collect();
         if !gone.is_empty() {
-            self.basket.retain(|p| !gone.contains(p));
+            self.features.basket.retain(|p| !gone.contains(p));
             self.notify(format!(
                 "{} no longer exist and left the basket.",
                 items(gone.len())
@@ -74,7 +78,7 @@ impl App {
             return;
         }
         if kind == Kind::Move {
-            self.basket.retain(|p| !sources.contains(p));
+            self.features.basket.retain(|p| !sources.contains(p));
         }
         self.start_transfer(Some(kind), sources, dest, false);
     }
@@ -84,15 +88,15 @@ impl App {
         let t = Theme::get(ui.ctx());
         let dragging = self.navigation.drag.is_some();
         let external = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        if self.basket.is_empty() && !dragging && !external {
-            self.basket_rect = None;
+        if self.features.basket.is_empty() && !dragging && !external {
+            self.presentation.basket_rect = None;
             return None;
         }
         let top = ui.cursor().top();
         let mut action = None;
-        let heading = format!("BASKET · {}", self.basket.len());
+        let heading = format!("BASKET · {}", self.features.basket.len());
         if theme::side_heading(ui, &heading) {
-            for (i, p) in self.basket.iter().enumerate() {
+            for (i, p) in self.features.basket.iter().enumerate() {
                 let is_dir = p.is_dir();
                 let missing = !is_dir && !p.exists();
                 let g = if is_dir {
@@ -131,7 +135,7 @@ impl App {
                     }
                 });
             }
-            if self.basket.is_empty() {
+            if self.features.basket.is_empty() {
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
                     ui.label(
@@ -172,7 +176,7 @@ impl App {
             }
         }
         let rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
-        self.basket_rect = Some(rect);
+        self.presentation.basket_rect = Some(rect);
         if dragging || external {
             let mut hover = None;
             crate::dragdrop::target(ui, rect, Path::new(DROP_TARGET), &mut hover);
@@ -195,11 +199,11 @@ impl App {
                 }
             }
             BasketAction::Remove(i) => {
-                if i < self.basket.len() {
-                    self.basket.remove(i);
+                if i < self.features.basket.len() {
+                    self.features.basket.remove(i);
                 }
             }
-            BasketAction::Clear => self.basket.clear(),
+            BasketAction::Clear => self.features.basket.clear(),
             BasketAction::Transfer(kind) => self.basket_here(s, kind),
             BasketAction::Drag(p) => {
                 egui::DragAndDrop::set_payload(&self.ctx, crate::dragdrop::Payload);
@@ -216,7 +220,7 @@ impl App {
 
     /// Files dropped from another app onto the basket.
     pub(crate) fn dropped_on_basket(&mut self, pos: Option<egui::Pos2>, files: &[PathBuf]) -> bool {
-        if pos.is_some_and(|p| self.basket_rect.is_some_and(|r| r.contains(p))) {
+        if pos.is_some_and(|p| self.presentation.basket_rect.is_some_and(|r| r.contains(p))) {
             self.add_to_basket(files.to_vec());
             return true;
         }

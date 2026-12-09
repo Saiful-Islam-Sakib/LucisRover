@@ -48,9 +48,9 @@ fn size_text(n: u64) -> String {
 impl App {
     pub(crate) fn props_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let editing = self.props.is_editing();
-        let can_edit = self.props.accepts_edits();
-        let Some(w) = &mut self.props.window else {
+        let editing = self.features.props.is_editing();
+        let can_edit = self.features.props.accepts_edits();
+        let Some(w) = &mut self.features.props.window else {
             return;
         };
         let mut act = None;
@@ -114,7 +114,7 @@ impl App {
         let Some(act) = act else { return };
         let paths = w.paths.clone();
         match act {
-            Act::Close => self.props.close(),
+            Act::Close => self.features.props.close(),
             Act::Refresh => self.open_properties(paths),
             Act::Windows => {
                 use crate::shellmenu::{Request, Target};

@@ -27,7 +27,7 @@ impl App {
             watch: FolderWatch::new(),
             pending,
             seen: None,
-            view: self.settings.default_view,
+            view: self.preferences.settings.default_view,
             view_for: None,
             search: Default::default(),
         }
@@ -37,8 +37,8 @@ impl App {
     pub(super) fn update_tabs(&mut self) {
         let ctx = self.ctx.clone();
         let visible = self.visible_sides();
-        let remember = self.settings.remember_views;
-        let default_view = self.settings.default_view;
+        let remember = self.preferences.settings.remember_views;
+        let default_view = self.preferences.settings.default_view;
         for (si, side) in self.navigation.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {
@@ -91,7 +91,7 @@ impl App {
                         && let Some(p) = &cur
                     {
                         session::push_recent(&mut self.navigation.recent, p);
-                        if self.settings.frequent_folders {
+                        if self.preferences.settings.frequent_folders {
                             session::record_visit(
                                 &mut self.navigation.visits,
                                 p,

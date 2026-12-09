@@ -15,23 +15,23 @@ enum CloseStage {
 
 impl App {
     fn block_accepted_work(&mut self, stage: CloseStage) {
-        self.ops.programs.block_new();
-        self.archive.block_openings();
-        self.props.block_edits();
-        self.external_launches.block_new();
-        self.shell.block_new();
-        self.drive_health.block_new();
-        self.storage.block_actions();
+        self.features.ops.programs.block_new();
+        self.features.archive.block_openings();
+        self.features.props.block_edits();
+        self.services.external_launches.block_new();
+        self.services.shell.block_new();
+        self.features.drive_health.block_new();
+        self.features.storage.block_actions();
         if matches!(stage, CloseStage::Request) {
-            self.network.close_reads();
+            self.features.network.close_reads();
         }
-        self.network.block_connections();
-        self.plugins.columns.close();
-        self.plugins.block_actions();
-        self.components.begin_shutdown();
-        self.updater.begin_shutdown();
+        self.features.network.block_connections();
+        self.features.plugins.columns.close();
+        self.features.plugins.block_actions();
+        self.services.components.begin_shutdown();
+        self.services.updater.begin_shutdown();
         self.block_terminal();
-        self.cloud.block_configuration();
+        self.features.cloud.block_configuration();
     }
 
     /// Keep every close request gated until mutations finish and their results are applied.
@@ -42,7 +42,11 @@ impl App {
                 self.notify(error);
             }
             let work = self.work_status();
-            if self.ops.gate_close(work.close_work(), work.unsaved) {
+            if self
+                .features
+                .ops
+                .gate_close(work.close_work(), work.unsaved)
+            {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             } else if work.readers_running() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -55,35 +59,35 @@ impl App {
     pub(crate) fn quit_cancelling_jobs(&mut self) {
         self.block_accepted_work(CloseStage::Finish);
         if let Err(error) = self.save_linux_mounts() {
-            self.ops.confirm_quit = true;
+            self.features.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because Linux mount state couldn't be saved: {error}"
             ));
             return;
         }
-        if !self.cloud.snapshot_recovery_applying()
-            && let Err(error) = self.cloud.retry_persistence()
+        if !self.features.cloud.snapshot_recovery_applying()
+            && let Err(error) = self.features.cloud.retry_persistence()
         {
-            self.ops.confirm_quit = true;
+            self.features.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because cloud connections couldn't be saved: {error}"
             ));
             return;
         }
-        if let Err(error) = self.ops.begin_quit() {
-            self.ops.confirm_quit = true;
+        if let Err(error) = self.features.ops.begin_quit() {
+            self.features.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because operation data couldn't be saved: {error}"
             ));
             return;
         }
-        self.ops.programs.shutdown();
+        self.features.ops.programs.shutdown();
         self.stop_terminal();
-        self.archive.cancel_openings();
-        self.storage.close_inventory();
-        self.drive_health.cancel_reads();
-        self.network.close_reads();
-        if let Err(error) = self.shell.shutdown() {
+        self.features.archive.cancel_openings();
+        self.features.storage.close_inventory();
+        self.features.drive_health.cancel_reads();
+        self.features.network.close_reads();
+        if let Err(error) = self.services.shell.shutdown() {
             self.cancel_quit();
             self.notify(format!("Closing paused: {error}"));
             return;
@@ -92,32 +96,34 @@ impl App {
     }
 
     pub(crate) fn cancel_quit(&mut self) {
-        self.ops.cancel_closing();
-        self.ops.programs.keep_running();
-        self.archive.keep_running();
-        self.props.keep_running();
-        self.external_launches.keep_running();
-        self.network.resume_connections();
-        self.plugins.columns.keep_running();
-        self.plugins.resume_actions();
-        self.components.keep_running();
-        self.updater.keep_running();
+        self.features.ops.cancel_closing();
+        self.features.ops.programs.keep_running();
+        self.features.archive.keep_running();
+        self.features.props.keep_running();
+        self.services.external_launches.keep_running();
+        self.features.network.resume_connections();
+        self.features.plugins.columns.keep_running();
+        self.features.plugins.resume_actions();
+        self.services.components.keep_running();
+        self.services.updater.keep_running();
         self.resume_terminal();
-        self.cloud.resume_configuration();
+        self.features.cloud.resume_configuration();
         if let Err(error) = self
+            .features
             .plugins
             .resume_discovery(&crate::ui::repaint::wake(&self.ctx))
         {
             self.notify(error);
         }
         self.resume_network_reads();
-        self.shell.keep_running();
-        self.storage.resume_actions();
-        if self.storage.resume_inventory() {
+        self.services.shell.keep_running();
+        self.features.storage.resume_actions();
+        if self.features.storage.resume_inventory() {
             self.load_storage();
         }
-        if self.drive_health.resume_reads()
+        if self.features.drive_health.resume_reads()
             && let Err(error) = self
+                .features
                 .drive_health
                 .reload_native(&crate::ui::repaint::wake(&self.ctx))
         {
@@ -128,27 +134,31 @@ impl App {
 
     pub(crate) fn finish_quit(&mut self) {
         let work = self.work_status();
-        if self.ops.quitting && work.can_stop_mounts() {
-            self.cloud.stop_mounts();
+        if self.features.ops.quitting && work.can_stop_mounts() {
+            self.features.cloud.stop_mounts();
         }
         // Stopping can settle a mount immediately; use its post-stop state.
-        let finishing = work.accepted_running() || self.cloud.mounts_running();
-        if self.ops.quitting && (work.operations || finishing) {
-            self.ops.confirm_quit = true;
+        let finishing = work.accepted_running() || self.features.cloud.mounts_running();
+        if self.features.ops.quitting && (work.operations || finishing) {
+            self.features.ops.confirm_quit = true;
             return;
         }
-        if self.ops.quitting && !work.operations && !finishing && work.persistence_pending() {
-            self.ops.confirm_quit = true;
+        if self.features.ops.quitting
+            && !work.operations
+            && !finishing
+            && work.persistence_pending()
+        {
+            self.features.ops.confirm_quit = true;
             return;
         }
-        if !self.ops.quit_ready(finishing) {
+        if !self.features.ops.quit_ready(finishing) {
             return;
         }
-        self.index.shutdown();
-        self.content.shutdown();
+        self.services.index.shutdown();
+        self.services.content.shutdown();
         let work = self.work_status();
         if work.readers_running() {
-            self.ops.confirm_quit |= work.visible_readers();
+            self.features.ops.confirm_quit |= work.visible_readers();
             self.ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }

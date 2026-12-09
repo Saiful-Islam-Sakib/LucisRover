@@ -42,7 +42,7 @@ impl App {
             .iter()
             .filter_map(|i| i.path.parent().map(Path::to_path_buf))
             .collect();
-        self.batch = Some(BatchRename {
+        self.features.batch = Some(BatchRename {
             side: s,
             items,
             rules: Rules::default(),
@@ -56,7 +56,7 @@ impl App {
 
     pub(crate) fn batch_rename_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(b) = &mut self.batch else {
+        let Some(b) = &mut self.features.batch else {
             return;
         };
         // Before the text fields see it: Enter in a single-line field would just unfocus it.
@@ -111,7 +111,7 @@ impl App {
             });
         });
         if close || r.should_close() {
-            self.batch = None;
+            self.features.batch = None;
             return;
         }
         if apply {
@@ -120,11 +120,11 @@ impl App {
     }
 
     fn apply_batch_rename(&mut self) {
-        let Some(mut b) = self.batch.take() else {
+        let Some(mut b) = self.features.batch.take() else {
             return;
         };
         let Ok(previews) = b.preview().clone() else {
-            self.batch = Some(b);
+            self.features.batch = Some(b);
             return;
         };
         let salt = std::time::SystemTime::now()
@@ -132,7 +132,7 @@ impl App {
             .map_or(0, |d| d.as_nanos() as u64);
         let steps = batch::steps(&previews, salt);
         if steps.is_empty() {
-            self.batch = Some(b);
+            self.features.batch = Some(b);
             return;
         }
         let count = previews

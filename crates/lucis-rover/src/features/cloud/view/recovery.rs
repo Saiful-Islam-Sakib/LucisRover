@@ -3,7 +3,7 @@ use crate::cloud::SnapshotChoice;
 
 impl App {
     pub(super) fn cloud_recovery_dialog(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = &mut self.cloud.recovery_dialog else {
+        let Some(dialog) = &mut self.features.cloud.recovery_dialog else {
             return;
         };
         let theme = Theme::get(ctx);
@@ -98,14 +98,15 @@ impl App {
         });
         if apply {
             match self.cloud_change_admission().and_then(|()| {
-                self.cloud
+                self.features
+                    .cloud
                     .resolve_recovery(&crate::ui::repaint::wake(&self.ctx))
             }) {
                 Ok(()) => {}
                 Err(error) => self.notify(error),
             }
         } else if cancel || result.should_close() {
-            self.cloud.recovery_dialog = None;
+            self.features.cloud.recovery_dialog = None;
         }
     }
 }

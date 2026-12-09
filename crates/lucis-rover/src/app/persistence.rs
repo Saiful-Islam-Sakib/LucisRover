@@ -49,71 +49,71 @@ impl App {
             favorites: Vec::new(),
             recent: self.navigation.recent.clone(),
             visits: self.navigation.visits.clone(),
-            show_hidden: self.settings.show_hidden,
+            show_hidden: self.preferences.settings.show_hidden,
             folder_views: self.navigation.folder_views.clone(),
-            network_places: self.network_places.clone(),
-            basket: self.basket.clone(),
+            network_places: self.features.network_places.clone(),
+            basket: self.features.basket.clone(),
         }
     }
 
     pub(super) fn save_session(&mut self, force: bool) {
-        if !force && self.last_save.elapsed() < SAVE_INTERVAL {
+        if !force && self.persistence.last_save.elapsed() < SAVE_INTERVAL {
             return;
         }
-        self.last_save = Instant::now();
-        let settings = self.settings.to_json();
-        if settings != self.saved_settings {
+        self.persistence.last_save = Instant::now();
+        let settings = self.preferences.settings.to_json();
+        if settings != self.persistence.saved_settings {
             match Settings::save_json(&settings) {
-                Ok(()) => self.saved_settings = settings,
-                Err(e) if !self.save_error_shown => {
-                    self.save_error_shown = true;
+                Ok(()) => self.persistence.saved_settings = settings,
+                Err(e) if !self.persistence.save_error_shown => {
+                    self.persistence.save_error_shown = true;
                     self.notify(format!("Couldn't save settings: {e}"));
                 }
                 Err(_) => {}
             }
         }
-        let bm = self.bookmarks.to_json();
-        if bm != self.saved_bookmarks {
+        let bm = self.features.bookmarks.to_json();
+        if bm != self.persistence.saved_bookmarks {
             match crate::bookmarks::Bookmarks::save_json(&bm) {
-                Ok(()) => self.saved_bookmarks = bm,
-                Err(e) if !self.save_error_shown => {
-                    self.save_error_shown = true;
+                Ok(()) => self.persistence.saved_bookmarks = bm,
+                Err(e) if !self.persistence.save_error_shown => {
+                    self.persistence.save_error_shown = true;
                     self.notify(format!("Couldn't save bookmarks: {e}"));
                 }
                 Err(_) => {}
             }
         }
-        let tags = self.tags.to_json();
-        if tags != self.saved_tags {
+        let tags = self.features.tags.to_json();
+        if tags != self.persistence.saved_tags {
             match crate::tags::Tags::save_json(&tags) {
-                Ok(()) => self.saved_tags = tags,
-                Err(e) if !self.save_error_shown => {
-                    self.save_error_shown = true;
+                Ok(()) => self.persistence.saved_tags = tags,
+                Err(e) if !self.persistence.save_error_shown => {
+                    self.persistence.save_error_shown = true;
                     self.notify(format!("Couldn't save tags: {e}"));
                 }
                 Err(_) => {}
             }
         }
         self.autosave_workspace();
-        let ws = self.workspaces.to_json();
-        if ws != self.saved_workspaces {
+        let ws = self.features.workspaces.to_json();
+        if ws != self.persistence.saved_workspaces {
             match crate::workspaces::Workspaces::save_json(&ws) {
-                Ok(()) => self.saved_workspaces = ws,
-                Err(e) if !self.save_error_shown => {
-                    self.save_error_shown = true;
+                Ok(()) => self.persistence.saved_workspaces = ws,
+                Err(e) if !self.persistence.save_error_shown => {
+                    self.persistence.save_error_shown = true;
                     self.notify(format!("Couldn't save workspaces: {e}"));
                 }
                 Err(_) => {}
             }
         }
         let json = self.session().to_json();
-        if json == self.saved_json {
+        if json == self.persistence.saved_json {
             return;
         }
         match Session::save_json(&json) {
-            Ok(()) => self.saved_json = json,
-            Err(e) if !self.save_error_shown => {
-                self.save_error_shown = true;
+            Ok(()) => self.persistence.saved_json = json,
+            Err(e) if !self.persistence.save_error_shown => {
+                self.persistence.save_error_shown = true;
                 self.notify(format!("Couldn't save tabs: {e}"));
             }
             Err(_) => {}

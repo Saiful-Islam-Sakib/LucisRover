@@ -270,18 +270,18 @@ pub(crate) fn label_indent(depth: usize) -> f32 {
 impl App {
     /// Expands or collapses a row; expanding a folder (re)loads its subfolders.
     pub(crate) fn toggle_tree(&mut self, key: String, path: Option<PathBuf>) {
-        let open = !self.tree.is_open(&key);
-        self.tree.set_open(&key, open);
+        let open = !self.services.tree.is_open(&key);
+        self.services.tree.set_open(&key, open);
         if open && let Some(p) = path {
             self.load_tree_children(p);
         }
     }
 
     pub(crate) fn load_tree_children(&mut self, path: PathBuf) {
-        if let Err(error) = self.tree.children.request(
+        if let Err(error) = self.services.tree.children.request(
             path,
-            self.settings.show_hidden,
-            self.settings.show_protected,
+            self.preferences.settings.show_hidden,
+            self.preferences.settings.show_protected,
             &wake(&self.ctx),
         ) {
             self.notify(error);
@@ -289,7 +289,7 @@ impl App {
     }
 
     pub(crate) fn poll_tree_children(&mut self) {
-        let errors = self.tree.children.poll();
+        let errors = self.services.tree.children.poll();
         if !errors.is_empty() {
             self.notify(errors.join("\n"));
         }

@@ -3049,6 +3049,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Service/feature/preferences grouping, narrow environments/shared admission, remaining
   stores/copy/links/read integrity and Phase 4-5/final workspace/system gates remain unfinished.
 
+- App now composes persistent Services, Features, Preferences, Presentation and Persistence
+  alongside Navigation: **nine root fields instead of 73**. Feature and service owners keep
+  their window lifetime; hiding a view does not dispose of accepted work. Existing App
+  accessors/controllers and app-boundary private visibility remain.
+  All 73 initializer values and 69 grouped field types are preserved. Seventeen explicit
+  prebindings retain constructor/effect/clock order; relative declarations within groups
+  are preserved, with accepted feature owners preceding shared services in grouped teardown.
+  Normal close already waits for actual work exit; this is not a universal emergency/native
+  lifetime guarantee. All 62 non-composition caller/registry files exactly match the scoped
+  field transformation plus Rustfmt.
+  **647 runnable app cases pass / seven ignored**, with formatting, strict app all-target
+  Clippy, app build and whitespace (`app-resource-composition-gate`).
+  Five native processes explicitly exit zero (navigation PIDs 10680/17480/15136/16416;
+  Settings PID 10928), preserve both fixture hashes and assert actual persisted dual-pane,
+  Close/Reopen, cycling and owned Go-to-folder actions. The first three navigation scenes
+  and Everything Settings are **raw-zero over 2,052,000 RGBA pixels each**. Go to folder
+  changes only 72 elapsed-digit pixels, 2 versus 3 ms, bbox `[1733,1111,1742,1123]`;
+  alpha/every other pixel match, with no masks/tolerances or Go-to raw-zero claim.
+  SHA: `F0A0B67EAD604A5D6CC359318D1C5EB28D19164D3919616D6296F5875E841377`.
+  Evidence: `refactor-app-composition/resource-verification.json`; parent: `b794cbd`.
+  No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation or Install/update
+  click; passive startup can list WSL. Resource grouping is complete, not all App decomposition:
+  narrow feature environments/shared mutation admission, remaining R3 store/copy/link/read
+  work, Phase 4-5 and final workspace/system regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

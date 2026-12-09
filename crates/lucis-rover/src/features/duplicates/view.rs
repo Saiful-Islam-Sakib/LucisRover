@@ -55,12 +55,12 @@ impl App {
             freed: 0,
         };
         d.start(&wake(&self.ctx));
-        self.dups = Some(d);
+        self.features.dups = Some(d);
     }
 
     pub(crate) fn dups_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.dups else {
+        let Some(d) = &mut self.features.dups else {
             return;
         };
         d.poll();
@@ -97,7 +97,7 @@ impl App {
             footer(ui, d, &t, &mut close, &mut trash);
         });
         if close || r.should_close() {
-            self.dups = None;
+            self.features.dups = None;
             return;
         }
         if let Some(paths) = trash
@@ -116,7 +116,7 @@ impl App {
             self.navigation.sides[s].address = None;
             self.pane_mut(s)
                 .navigate_selecting(dir.to_path_buf(), path.clone());
-            self.dups = None;
+            self.features.dups = None;
         }
     }
 }

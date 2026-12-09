@@ -42,34 +42,34 @@ impl App {
         let mut force = None;
         let mut reorder = None;
         self.saved_transfers(ui);
-        if self.ops.programs.is_busy()
-            || self.ops.programs.error().is_some()
-            || self.ops.programs.report().is_some()
+        if self.features.ops.programs.is_busy()
+            || self.features.ops.programs.error().is_some()
+            || self.features.ops.programs.report().is_some()
         {
             ui.horizontal(|ui| {
-                ui.label(if self.ops.programs.is_closing() {
+                ui.label(if self.features.ops.programs.is_closing() {
                     "Windows program-close request is still running"
-                } else if self.ops.programs.is_reading() {
+                } else if self.features.ops.programs.is_reading() {
                     "Windows program review is still running"
                 } else {
                     "Windows program request has a retained outcome"
                 });
                 if ui
                     .add_enabled(
-                        !self.ops.programs.is_reading(),
+                        !self.features.ops.programs.is_reading(),
                         Button::new("Show request").small(),
                     )
                     .clicked()
-                    && let Err(error) = self.ops.programs.reopen()
+                    && let Err(error) = self.features.ops.programs.reopen()
                 {
                     self.notify(error);
                 }
             });
         }
-        let queued = self.ops.queued();
-        if queued > 0 || self.ops.held {
+        let queued = self.features.ops.queued();
+        if queued > 0 || self.features.ops.held {
             ui.horizontal(|ui| {
-                let held = self.ops.held;
+                let held = self.features.ops.held;
                 let text = match (queued, held) {
                     (0, _) => "Queue on hold".to_owned(),
                     (n, true) => format!(
@@ -95,7 +95,7 @@ impl App {
             });
         }
         let mut position = 0;
-        for job in self.ops.active() {
+        for job in self.features.ops.active() {
             let nth = if job.phase == Phase::Queued {
                 position += 1;
                 position
@@ -152,7 +152,7 @@ impl App {
                     });
                 }
                 Phase::Queued => {
-                    let text = if self.ops.held && !job.forced() {
+                    let text = if self.features.ops.held && !job.forced() {
                         format!("#{nth} in the queue — on hold")
                     } else {
                         format!("#{nth} in the queue — waiting for the transfer using this drive")
@@ -203,7 +203,7 @@ impl App {
         }
         ui.add_space(4.0);
         if let Some(id) = cancel
-            && let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id)
+            && let Some(job) = self.features.ops.jobs.iter_mut().find(|j| j.id == id)
         {
             job.cancel();
             if job.phase == Phase::Queued {
@@ -216,7 +216,7 @@ impl App {
         if let Some((id, up)) = reorder {
             self.move_queued(id, up);
         }
-        if self.ops.busy() {
+        if self.features.ops.busy() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
@@ -224,12 +224,12 @@ impl App {
 
     /// Transfers left unfinished when the app last closed.
     fn saved_transfers(&mut self, ui: &mut Ui) {
-        if self.ops.saved.is_empty() {
+        if self.features.ops.saved.is_empty() {
             return;
         }
         let mut resume = false;
         let mut discard = None;
-        let n = self.ops.saved.len() as u64;
+        let n = self.features.ops.saved.len() as u64;
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!(
@@ -247,7 +247,7 @@ impl App {
                     discard = Some(None);
                 }
                 if ui
-                    .add_enabled(!self.ops.busy(), Button::new("Resume").small())
+                    .add_enabled(!self.features.ops.busy(), Button::new("Resume").small())
                     .on_hover_text("Plan them again and start; files already copied are skipped")
                     .clicked()
                 {
@@ -255,7 +255,7 @@ impl App {
                 }
             });
         });
-        for (i, t) in self.ops.saved.iter().enumerate() {
+        for (i, t) in self.features.ops.saved.iter().enumerate() {
             ui.horizontal(|ui| {
                 let mut text = t.title();
                 if t.interrupted {
@@ -285,23 +285,43 @@ impl App {
     // ---- dialogs --------------------------------------------------------------------
 
     pub(crate) fn ops_dialogs(&mut self, ctx: &egui::Context) {
-        if self.ops.confirm_quit {
+        if self.features.ops.confirm_quit {
             self.quit_dialog(ctx);
-        } else if self.ops.programs.visible() {
+        } else if self.features.ops.programs.visible() {
             self.programs_dialog(ctx);
-        } else if self.ops.confirm.is_some() {
+        } else if self.features.ops.confirm.is_some() {
             self.delete_dialog(ctx);
-        } else if let Some(i) = self.ops.jobs.iter().position(|j| j.error.is_some()) {
+        } else if let Some(i) = self
+            .features
+            .ops
+            .jobs
+            .iter()
+            .position(|j| j.error.is_some())
+        {
             self.error_dialog(ctx, i);
-        } else if let Some(i) = self.ops.jobs.iter().position(|j| j.conflict.is_some()) {
+        } else if let Some(i) = self
+            .features
+            .ops
+            .jobs
+            .iter()
+            .position(|j| j.conflict.is_some())
+        {
             self.conflict_dialog(ctx, i);
-        } else if let Some(i) = self.ops.jobs.iter().position(|j| j.phase == Phase::Review) {
+        } else if let Some(i) = self
+            .features
+            .ops
+            .jobs
+            .iter()
+            .position(|j| j.phase == Phase::Review)
+        {
             self.review_dialog(ctx, i);
         }
     }
 
     fn delete_dialog(&mut self, ctx: &egui::Context) {
-        let Some(c) = &self.ops.confirm else { return };
+        let Some(c) = &self.features.ops.confirm else {
+            return;
+        };
         let mut choice = None;
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
         let r = Modal::new(Id::unique("delete-dialog")).show(ctx, |ui| {
@@ -341,14 +361,14 @@ impl App {
         });
         match choice {
             Some(true) => self.delete_confirmed(),
-            Some(false) => self.ops.confirm = None,
-            None if r.should_close() => self.ops.confirm = None,
+            Some(false) => self.features.ops.confirm = None,
+            None if r.should_close() => self.features.ops.confirm = None,
             None => {}
         }
     }
 
     fn review_dialog(&mut self, ctx: &egui::Context, i: usize) {
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         let Some(plan) = &job.plan else { return };
         let id = job.id;
         let title = job.title();
@@ -463,7 +483,7 @@ impl App {
     }
 
     fn conflict_dialog(&mut self, ctx: &egui::Context, i: usize) {
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         let Some((c, _)) = &job.conflict else { return };
         let mut choice = None;
         let mut cancel = false;
@@ -558,14 +578,15 @@ impl App {
             Close(bool),
             Back,
         }
-        let request = self.ops.programs.request().cloned();
+        let request = self.features.ops.programs.request().cloned();
         let guard = self
+            .features
             .cloud
-            .ensure_programs_can_close(self.ops.programs.process_ids())
+            .ensure_programs_can_close(self.features.ops.programs.process_ids())
             .err();
         let mut choice = None;
         let modal = Modal::new(Id::unique("program-close")).show(ctx, |ui| {
-            let programs = &self.ops.programs;
+            let programs = &self.features.ops.programs;
             ui.set_max_width(520.0);
             ui.heading(if programs.is_reading() {
                 "Reviewing current programs"
@@ -639,7 +660,7 @@ impl App {
                 }
             });
         });
-        if modal.should_close() && !self.ops.programs.is_closing() {
+        if modal.should_close() && !self.features.ops.programs.is_closing() {
             choice = Some(Choice::Back);
         }
         match choice {
@@ -652,7 +673,7 @@ impl App {
             }
             Some(Choice::Close(force)) => self.confirm_programs(force),
             Some(Choice::Back) => {
-                if let Err(error) = self.ops.programs.dismiss() {
+                if let Err(error) = self.features.ops.programs.dismiss() {
                     self.notify(error);
                 }
             }
@@ -661,7 +682,7 @@ impl App {
     }
 
     fn error_dialog(&mut self, ctx: &egui::Context, i: usize) {
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         let Some((e, _)) = &job.error else { return };
         let mut choice = None;
         let mut review = None;
@@ -722,9 +743,11 @@ impl App {
     // ---- toast and overlay ----------------------------------------------------------
 
     pub(crate) fn toast(&mut self, ctx: &egui::Context) {
-        let Some(t) = &self.ops.toast else { return };
+        let Some(t) = &self.features.ops.toast else {
+            return;
+        };
         if !t.sticky && t.at.elapsed() >= TOAST_TIME {
-            self.ops.toast = None;
+            self.features.ops.toast = None;
             return;
         }
         let mut undo = None;
@@ -739,12 +762,12 @@ impl App {
                         if let Some(id) = t.undo
                             && ui
                                 .add_enabled(
-                                    self.ops.history_block_reason().is_none(),
+                                    self.features.ops.history_block_reason().is_none(),
                                     Button::new("Undo"),
                                 )
                                 .on_hover_text("Ctrl+Z")
                                 .on_disabled_hover_text(
-                                    self.ops.history_block_reason().unwrap_or_default(),
+                                    self.features.ops.history_block_reason().unwrap_or_default(),
                                 )
                                 .clicked()
                         {
@@ -768,7 +791,7 @@ impl App {
         if let Some(id) = undo {
             self.undo_entry(id);
         } else if close {
-            self.ops.toast = None;
+            self.features.ops.toast = None;
         }
     }
 }

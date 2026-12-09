@@ -36,7 +36,7 @@ impl App {
         let app_update = work.app_update;
         let terminal = work.terminal;
         let persistence = work.persistence_pending();
-        let closing = self.ops.quitting;
+        let closing = self.features.ops.quitting;
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(420.0);
@@ -145,21 +145,21 @@ impl App {
             }
             if persistence {
                 ui.label("Closing waits until application operation data is saved. Fix the storage problem and retry, or keep the app running.");
-                if let Some(error) = self.ops.journal_error() {
+                if let Some(error) = self.features.ops.journal_error() {
                     ui.label(format!("Undo history: {error}"));
                 }
-                if let Some(error) = self.ops.queue_error() {
+                if let Some(error) = self.features.ops.queue_error() {
                     ui.label(format!("Unfinished transfers: {error}"));
                 }
                 if storage_persistence {
                     ui.label("Linux mount state must also be saved before closing.");
-                    if let Some(error) = self.storage.persistence_error() {
+                    if let Some(error) = self.features.storage.persistence_error() {
                         ui.label(error);
                     }
                 }
                 if cloud_persistence {
                     ui.label("Cloud connection metadata must also be saved before closing. Retrying this save does not replay a configuration or mount action.");
-                    if let Some(error) = self.cloud.persistence_error() {
+                    if let Some(error) = self.features.cloud.persistence_error() {
                         ui.label(error);
                     }
                 }
@@ -201,7 +201,7 @@ impl App {
         });
         match choice {
             Some(Choice::Save) => {
-                if let Some(comparison) = &mut self.file_diff {
+                if let Some(comparison) = &mut self.features.file_diff {
                     comparison.save_all(&crate::ui::repaint::wake(ctx));
                 }
                 self.quit_cancelling_jobs();

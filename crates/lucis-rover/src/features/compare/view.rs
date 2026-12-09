@@ -69,7 +69,7 @@ impl App {
 
     /// "Compare folders…": opens the compare window, prefilled from the panes.
     pub(crate) fn open_compare(&mut self) {
-        if let Some(c) = &mut self.compare {
+        if let Some(c) = &mut self.features.compare {
             c.window = true;
             return;
         }
@@ -79,17 +79,17 @@ impl App {
         if !c.left.is_empty() && !c.right.is_empty() {
             c.start(&wake(&self.ctx));
         }
-        self.compare = Some(c);
+        self.features.compare = Some(c);
     }
 
     /// "Compare split panes": marks differences between the two panes (toggles).
     pub(crate) fn toggle_compare_panes(&mut self) {
-        if let Some(c) = &mut self.compare
+        if let Some(c) = &mut self.features.compare
             && c.inplace
         {
             c.inplace = false;
             if !c.window {
-                self.compare = None;
+                self.features.compare = None;
             }
             return;
         }
@@ -99,6 +99,7 @@ impl App {
         }
         let (l, r) = self.compare_roots();
         let c = self
+            .features
             .compare
             .get_or_insert_with(|| Compare::new(l.clone(), r.clone()));
         c.inplace = true;
@@ -109,10 +110,12 @@ impl App {
 
     /// Per-frame upkeep: results, following the panes, rescanning after a sync.
     pub(crate) fn compare_tick(&mut self) {
-        let busy = self.ops.active().next().is_some();
+        let busy = self.features.ops.active().next().is_some();
         let split = self.navigation.split;
         let (l, r) = self.compare_roots();
-        let Some(c) = &mut self.compare else { return };
+        let Some(c) = &mut self.features.compare else {
+            return;
+        };
         c.poll();
         if c.scan.is_some() {
             self.ctx.request_repaint_after(Duration::from_millis(150));
@@ -120,7 +123,7 @@ impl App {
         if c.inplace && !split {
             c.inplace = false;
             if !c.window {
-                self.compare = None;
+                self.features.compare = None;
                 return;
             }
         }
@@ -159,7 +162,9 @@ impl App {
     /// The bar above split panes while they're being compared.
     pub(crate) fn compare_bar(&mut self, ui: &mut Ui, rect: Rect) {
         let t = Theme::get(ui.ctx());
-        let Some(c) = &mut self.compare else { return };
+        let Some(c) = &mut self.features.compare else {
+            return;
+        };
         ui.painter().rect_filled(
             rect.shrink2(Vec2::new(6.0, 3.0)),
             t.round(6.0, 30.0),
@@ -223,14 +228,16 @@ impl App {
         });
         if close {
             self.toggle_compare_panes();
-        } else if open && let Some(c) = &mut self.compare {
+        } else if open && let Some(c) = &mut self.features.compare {
             c.window = true;
         }
     }
 
     pub(crate) fn compare_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(c) = &mut self.compare else { return };
+        let Some(c) = &mut self.features.compare else {
+            return;
+        };
         if !c.window {
             return;
         }
@@ -297,7 +304,7 @@ impl App {
         if close || (r.should_close() && c.preview.is_none()) {
             c.window = false;
             if !c.inplace {
-                self.compare = None;
+                self.features.compare = None;
             }
             return;
         }

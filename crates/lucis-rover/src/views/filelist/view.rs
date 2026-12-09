@@ -26,14 +26,14 @@ impl App {
         let one_line = columns || view == ViewMode::SmallIcons;
         let pad = if columns { 6.0 } else { PAD_X };
         let area = Rect::from_x_y_ranges(full.left() + pad..=full.right() - pad, full.y_range());
-        let settings = &self.settings;
-        let icons = &self.icons;
-        let plugins = self.plugins.active.clone();
-        let plugin_cache = &mut self.plugins.columns;
-        let tags = &self.tags;
-        let diff_pick = self.diff_pick.as_deref();
-        let basket_n = self.basket.len();
-        let folder_sizes = &self.folder_sizes;
+        let settings = &self.preferences.settings;
+        let icons = &self.services.icons;
+        let plugins = self.features.plugins.active.clone();
+        let plugin_cache = &mut self.features.plugins.columns;
+        let tags = &self.features.tags;
+        let diff_pick = self.presentation.diff_pick.as_deref();
+        let basket_n = self.features.basket.len();
+        let folder_sizes = &self.services.folder_sizes;
 
         let dragging = self
             .navigation
@@ -62,11 +62,11 @@ impl App {
             .map(std::path::Path::to_path_buf);
         let base = base.as_deref();
         let git = if settings.git_status {
-            base.and_then(|b| self.git.view(b))
+            base.and_then(|b| self.services.git.view(b))
         } else {
             None
         };
-        let cmp = self.compare.as_ref().and_then(|c| c.view(s, base));
+        let cmp = self.features.compare.as_ref().and_then(|c| c.view(s, base));
         let show_date = area.width() >= HIDE_DATE_BELOW;
         let meta_w = |c: &[f32; 3]| {
             (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
@@ -195,8 +195,8 @@ impl App {
             git,
             cmp,
             content_terms: &content_terms,
-            snippets: &mut self.snippets,
-            tips: &self.tips,
+            snippets: &mut self.services.snippets,
+            tips: &self.services.tips,
             any_selected,
             cursor,
             results,

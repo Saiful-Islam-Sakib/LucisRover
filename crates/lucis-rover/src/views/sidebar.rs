@@ -188,7 +188,7 @@ impl App {
         current: Option<&PathBuf>,
         action: &mut Option<PlaceAction>,
     ) {
-        for sub in self.bookmarks.subfolders(folder) {
+        for sub in self.features.bookmarks.subfolders(folder) {
             let id = ui.make_persistent_id(("bm-group", &sub));
             let open = ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(true);
             let label = sub.rsplit('/').next().unwrap_or(&sub).to_owned();
@@ -218,10 +218,10 @@ impl App {
                 self.bookmark_group(ui, &sub, depth + 1, current, action);
             }
         }
-        let items = self.bookmarks.in_folder(folder);
+        let items = self.features.bookmarks.in_folder(folder);
         let n = items.len();
         for (k, i) in items.into_iter().enumerate() {
-            let b = &self.bookmarks.items[i];
+            let b = &self.features.bookmarks.items[i];
             let p = &b.path;
             let is_dir = !p.is_file();
             let badge = b.shortcut.map(|n| n.to_string());
@@ -238,7 +238,7 @@ impl App {
             .badge(badge.as_deref());
             if is_dir {
                 let key = navtree::key(SEC_FAV, p);
-                let exp = self.tree.folder_state(&key, p);
+                let exp = self.services.tree.folder_state(&key, p);
                 row = row.expand(key, exp).folder();
             }
             let expanded = row.expand == Expand::Open;
@@ -292,13 +292,13 @@ impl App {
     }
 
     pub(crate) fn load_places(&mut self) {
-        if let Err(error) = self.places.refresh(&wake(&self.ctx)) {
+        if let Err(error) = self.services.places.refresh(&wake(&self.ctx)) {
             self.notify(error);
         }
     }
 
     pub(crate) fn poll_places(&mut self) {
-        let errors = self.places.poll();
+        let errors = self.services.places.poll();
         if !errors.is_empty() {
             self.notify(errors.join("\n"));
         }
@@ -307,7 +307,7 @@ impl App {
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
         let current = self.location(self.navigation.active);
-        self.tree.reveal(current.as_deref());
+        self.services.tree.reveal(current.as_deref());
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
         let full = ui.max_rect();
@@ -328,15 +328,15 @@ impl App {
                 if let Some(a) = self.basket_section(ui) {
                     action = Some(PlaceAction::Basket(a));
                 }
-                if self.settings.side_workspaces
-                    && !self.workspaces.list.is_empty()
+                if self.preferences.settings.side_workspaces
+                    && !self.features.workspaces.list.is_empty()
                     && theme::side_heading(ui, "WORKSPACES")
                     && let Some(a) = self.workspaces_section(ui)
                 {
                     action = Some(PlaceAction::Workspace(a));
                 }
-                if self.settings.side_bookmarks && theme::side_heading(ui, "BOOKMARKS") {
-                    if self.bookmarks.items.is_empty() {
+                if self.preferences.settings.side_bookmarks && theme::side_heading(ui, "BOOKMARKS") {
+                    if self.features.bookmarks.items.is_empty() {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
                             ui.add_space(12.0);
@@ -354,19 +354,19 @@ impl App {
                     }
                     self.bookmark_group(ui, "", 0, current.as_ref(), &mut action);
                 }
-                if !self.search_folders.list.is_empty()
+                if !self.features.search_folders.list.is_empty()
                     && theme::side_heading(ui, "SEARCHES")
                     && let Some(a) = self.search_folders_section(ui)
                 {
                     action = Some(PlaceAction::SearchFolder(a));
                 }
-                if let Some(error) = self.places.error()
+                if let Some(error) = self.services.places.error()
                     && crate::ui::places::error(ui, error)
                 {
                     action = Some(PlaceAction::RetryPlaces);
                 }
-                let Some(places) = self.places.snapshot() else {
-                    if self.places.error().is_some() {
+                let Some(places) = self.services.places.snapshot() else {
+                    if self.services.places.error().is_some() {
                         return;
                     }
                     ui.add_space(12.0);
@@ -381,11 +381,11 @@ impl App {
                     });
                     return;
                 };
-                if self.settings.side_quick && theme::side_heading(ui, "QUICK ACCESS") {
+                if self.preferences.settings.side_quick && theme::side_heading(ui, "QUICK ACCESS") {
                     for (kind, p) in &places.quick {
                         let (label, g) = known_folder(*kind);
                         let key = navtree::key(SEC_QUICK, p);
-                        let exp = self.tree.folder_state(&key, p);
+                        let exp = self.services.tree.folder_state(&key, p);
                         place_item(
                             ui,
                             Row::new(0, g, label, is_cur(p)).expand(key, exp),
@@ -411,11 +411,11 @@ impl App {
                     }
                 }
 
-                let frequent: Vec<PathBuf> = if self.settings.frequent_folders {
+                let frequent: Vec<PathBuf> = if self.preferences.settings.frequent_folders {
                     crate::session::frequent(&self.navigation.visits, crate::session::now_secs())
                         .into_iter()
                         .filter(|p| {
-                            !self.bookmarks.contains(Some(p))
+                            !self.features.bookmarks.contains(Some(p))
                                 && !places.quick.iter().any(|(_, q)| q == p)
                         })
                         .take(FREQUENT_SHOWN)
@@ -448,7 +448,7 @@ impl App {
                     }
                 }
 
-                if self.settings.side_recent
+                if self.preferences.settings.side_recent
                     && !self.navigation.recent.is_empty()
                     && theme::side_heading(ui, "RECENT")
                 {
@@ -472,14 +472,14 @@ impl App {
                     }
                 }
 
-                if self.settings.side_tags
+                if self.preferences.settings.side_tags
                     && theme::side_heading(ui, "TAGS")
                     && let Some(a) = self.tags_section(ui)
                 {
                     action = Some(PlaceAction::Tag(a));
                 }
 
-                if self.settings.side_cloud
+                if self.preferences.settings.side_cloud
                     && theme::side_heading(ui, "CLOUD")
                     && let Some(a) = self.cloud_section(ui, current.as_ref())
                 {
@@ -490,7 +490,7 @@ impl App {
                     // This PC › drives › folders
                     let pc = lucis_rover_core::path::this_pc();
                     let pc_key = navtree::key(SEC_PC, &pc);
-                    let pc_exp = if self.tree.is_open(&pc_key) {
+                    let pc_exp = if self.services.tree.is_open(&pc_key) {
                         Expand::Open
                     } else {
                         Expand::Closed
@@ -532,7 +532,7 @@ impl App {
                                     format_size(total)
                                 ));
                             }
-                            let title = if self.settings.drive_letter_first {
+                            let title = if self.preferences.settings.drive_letter_first {
                                 d.title_letter_first()
                             } else {
                                 d.title()
@@ -543,7 +543,7 @@ impl App {
                                 space.map(|(free, _)| format!("{} free", format_size(free)))
                             };
                             let key = navtree::key(SEC_PC, &d.root);
-                            let exp = self.tree.folder_state(&key, &d.root);
+                            let exp = self.services.tree.folder_state(&key, &d.root);
                             place_item(
                                 ui,
                                 Row::new(1, drive_glyph(d.kind), &title, is_cur(&d.root))
@@ -591,7 +591,7 @@ impl App {
                     // Network › computers + saved locations
                     let net = lucis_rover_core::path::network();
                     let net_key = navtree::key(SEC_NET, &net);
-                    let net_exp = if self.tree.is_open(&net_key) {
+                    let net_exp = if self.services.tree.is_open(&net_key) {
                         Expand::Open
                     } else {
                         Expand::Closed
@@ -616,7 +616,7 @@ impl App {
                     )
                     .on_hover_text("Computers on your network, mapped drives and saved locations");
                     if net_exp == Expand::Open {
-                        for c in self.network.computers.iter().flatten() {
+                        for c in self.features.network.computers.iter().flatten() {
                             place_item(
                                 ui,
                                 Row::new(1, glyph::SERVER, &c.name, is_cur(&c.path)),
@@ -625,14 +625,14 @@ impl App {
                                 |_, _| {},
                             );
                         }
-                        for (i, place) in self.network_places.iter().enumerate() {
+                        for (i, place) in self.features.network_places.iter().enumerate() {
                             let Some(p) = crate::network_ui::place_path(place) else {
                                 continue;
                             };
                             let browsable = !lucis_rover_core::path::is_ftp(&p);
                             let key = navtree::key(SEC_NET, &p);
                             let exp = if browsable {
-                                self.tree.folder_state(&key, &p)
+                                self.services.tree.folder_state(&key, &p)
                             } else {
                                 Expand::Leaf
                             };
@@ -671,10 +671,10 @@ impl App {
                     }
 
                     // Linux (WSL) › distros › folders
-                    if self.settings.side_linux && !places.wsl.is_empty() {
+                    if self.preferences.settings.side_linux && !places.wsl.is_empty() {
                         let wsl = PathBuf::from(r"\\wsl.localhost");
                         let wsl_key = navtree::key(SEC_WSL, &wsl);
-                        let open = self.tree.is_open(&wsl_key);
+                        let open = self.services.tree.is_open(&wsl_key);
                         let (resp, toggled) = navtree::tree_row(
                             ui,
                             0,
@@ -692,7 +692,7 @@ impl App {
                         if open {
                             for p in &places.wsl {
                                 let key = navtree::key(SEC_WSL, p);
-                                let exp = self.tree.folder_state(&key, p);
+                                let exp = self.services.tree.folder_state(&key, p);
                                 let name = name_of(p);
                                 place_item(
                                     ui,
@@ -736,7 +736,7 @@ impl App {
             &mut fui,
             glyph::SETTINGS,
             "Settings",
-            self.settings_open,
+            self.presentation.settings_open,
             None,
         )
         .on_hover_text("Settings (Ctrl+,)")
@@ -745,7 +745,7 @@ impl App {
             action = Some(PlaceAction::Settings);
         }
         ui.allocate_rect(full, egui::Sense::hover());
-        for p in self.tree.take_wanted() {
+        for p in self.services.tree.take_wanted() {
             self.load_tree_children(p);
         }
 
@@ -766,17 +766,17 @@ impl App {
             Some(PlaceAction::Eject(letter)) => self.eject_drive(letter),
             Some(PlaceAction::Storage) => self.open_storage(),
             Some(PlaceAction::Pin(p)) => {
-                self.bookmarks.add(p);
+                self.features.bookmarks.add(p);
             }
             Some(PlaceAction::Unpin(i)) => {
-                self.bookmarks.remove(i);
+                self.features.bookmarks.remove(i);
             }
-            Some(PlaceAction::MoveFavorite(i, d)) => self.bookmarks.shift(i, d),
+            Some(PlaceAction::MoveFavorite(i, d)) => self.features.bookmarks.shift(i, d),
             Some(PlaceAction::EditBookmark(p, at)) => self.edit_bookmark(p, at),
-            Some(PlaceAction::Ungroup(f)) => self.bookmarks.rename_folder(&f, ""),
+            Some(PlaceAction::Ungroup(f)) => self.features.bookmarks.rename_folder(&f, ""),
             Some(PlaceAction::RenameGroup(from)) => {
                 let text = from.rsplit('/').next().unwrap_or(&from).to_owned();
-                self.group_rename = Some(GroupRename {
+                self.presentation.group_rename = Some(GroupRename {
                     from,
                     text,
                     error: None,
@@ -788,7 +788,7 @@ impl App {
             Some(PlaceAction::Forget(p)) => self.navigation.visits.retain(|v| v.path != p),
             Some(PlaceAction::ClearFrequent) => self.navigation.visits.clear(),
             Some(PlaceAction::Rescan) => {
-                self.places.clear();
+                self.services.places.clear();
                 self.load_places();
             }
             Some(PlaceAction::RetryPlaces) => self.load_places(),
@@ -800,8 +800,8 @@ impl App {
                 let folder = !lucis_rover_core::path::is_page(&p)
                     && p != std::path::Path::new(r"\\wsl.localhost");
                 if lucis_rover_core::path::is_network(&p)
-                    && self.network.computers.is_none()
-                    && !self.tree.is_open(&key)
+                    && self.features.network.computers.is_none()
+                    && !self.services.tree.is_open(&key)
                 {
                     self.scan_network();
                 }
@@ -823,7 +823,7 @@ impl App {
         current: Option<&PathBuf>,
         action: &mut Option<PlaceAction>,
     ) {
-        if let Some(error) = self.tree.error(parent) {
+        if let Some(error) = self.services.tree.error(parent) {
             let t = Theme::get(ui.ctx());
             ui.horizontal(|ui| {
                 ui.add_space(navtree::label_indent(depth));
@@ -838,13 +838,13 @@ impl App {
                     )
                     .on_hover_text(error);
                     if ui.small_button("Retry").clicked() {
-                        self.tree.request(parent);
+                        self.services.tree.request(parent);
                     }
                 });
             });
         }
-        let Some(children) = self.tree.children(parent) else {
-            if self.tree.loading(parent) {
+        let Some(children) = self.services.tree.children(parent) else {
+            if self.services.tree.loading(parent) {
                 let t = Theme::get(ui.ctx());
                 ui.horizontal(|ui| {
                     ui.add_space(navtree::label_indent(depth));
@@ -854,14 +854,14 @@ impl App {
                             .color(t.faint),
                     );
                 });
-            } else if self.tree.error(parent).is_none() {
-                self.tree.request(parent);
+            } else if self.services.tree.error(parent).is_none() {
+                self.services.tree.request(parent);
             }
             return;
         };
         for p in children {
             let key = navtree::key(sec, p);
-            let exp = self.tree.folder_state(&key, p);
+            let exp = self.services.tree.folder_state(&key, p);
             let name = name_of(p);
             let selected = current == Some(p);
             let resp = place_item(
@@ -877,7 +877,7 @@ impl App {
                     }
                 },
             );
-            if selected && sec == SEC_PC && self.tree.scroll_pending.take() {
+            if selected && sec == SEC_PC && self.services.tree.scroll_pending.take() {
                 resp.scroll_to_me(Some(Align::Center));
             }
             if exp == Expand::Open {
@@ -897,7 +897,7 @@ pub(crate) struct GroupRename {
 
 impl App {
     pub(crate) fn group_rename_dialog(&mut self, ctx: &egui::Context) {
-        let Some(r) = &mut self.group_rename else {
+        let Some(r) = &mut self.presentation.group_rename else {
             return;
         };
         let mut ok = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
@@ -924,13 +924,13 @@ impl App {
             });
         });
         if ok {
-            match self.bookmarks.rename_group(&r.from, &r.text) {
+            match self.features.bookmarks.rename_group(&r.from, &r.text) {
                 Ok(()) => close = true,
                 Err(e) => r.error = Some(e),
             }
         }
         if close || modal.should_close() {
-            self.group_rename = None;
+            self.presentation.group_rename = None;
         }
     }
 }

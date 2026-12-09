@@ -24,17 +24,17 @@ impl App {
             Cmd::Up => self.pane_mut(s).up(),
             Cmd::Refresh => {
                 if let Some(dir) = self.current(s) {
-                    self.git.refresh(&dir);
-                    self.icons.forget_files(&dir);
+                    self.services.git.refresh(&dir);
+                    self.services.icons.forget_files(&dir);
                     self.folder_sizes_refresh(&dir);
                     let mut changes = Changes::default();
                     changes.include(&dir);
-                    self.column_cache.invalidate_related(&changes);
-                    self.tree.invalidate_related(&changes);
-                    self.snippets.invalidate_related(&changes);
-                    self.plugins.columns.invalidate_related(&changes);
+                    self.services.column_cache.invalidate_related(&changes);
+                    self.services.tree.invalidate_related(&changes);
+                    self.services.snippets.invalidate_related(&changes);
+                    self.features.plugins.columns.invalidate_related(&changes);
                 } else {
-                    self.icons.clear();
+                    self.services.icons.clear();
                     if let Some(p) = self.location(s) {
                         self.refresh_page(&p);
                     } else {
@@ -47,14 +47,16 @@ impl App {
             }
             Cmd::EditAddress => self.begin_address_edit(s),
             Cmd::Filter => self.navigation.sides[s].focus_filter = true,
-            Cmd::ToggleHidden => self.set_show_hidden(!self.settings.show_hidden),
-            Cmd::OpenSettings => self.settings_open = !self.settings_open,
+            Cmd::ToggleHidden => self.set_show_hidden(!self.preferences.settings.show_hidden),
+            Cmd::OpenSettings => self.presentation.settings_open = !self.presentation.settings_open,
             Cmd::ViewDetails => self.set_view(s, ViewMode::Details),
             Cmd::ViewSmallIcons => self.set_view(s, ViewMode::SmallIcons),
             Cmd::ViewMediumIcons => self.set_view(s, ViewMode::MediumIcons),
             Cmd::ViewLargeIcons => self.set_view(s, ViewMode::LargeIcons),
             Cmd::ViewColumns => self.set_view(s, ViewMode::Columns),
-            Cmd::ToggleDetailsPane => self.settings.details_pane = !self.settings.details_pane,
+            Cmd::ToggleDetailsPane => {
+                self.preferences.settings.details_pane = !self.preferences.settings.details_pane
+            }
             Cmd::SelectAll => self.pane_mut(s).select_all(),
             Cmd::NewTab => {
                 let p = self.location(s).or_else(dirs::home_dir);
@@ -110,7 +112,7 @@ impl App {
             }
             Cmd::ToggleFavorite => {
                 if let Some(p) = self.current(s) {
-                    let at = self.star_rect;
+                    let at = self.presentation.star_rect;
                     self.edit_bookmark(p, at);
                 }
             }
@@ -119,14 +121,16 @@ impl App {
                     self.launch_external(vec![Request::Terminal(dir)]);
                 }
             }
-            Cmd::CommandPalette => self.palette = Some(Palette::new(PaletteMode::Commands)),
-            Cmd::GoTo => self.palette = Some(Palette::new(PaletteMode::GoTo)),
+            Cmd::CommandPalette => {
+                self.presentation.palette = Some(Palette::new(PaletteMode::Commands))
+            }
+            Cmd::GoTo => self.presentation.palette = Some(Palette::new(PaletteMode::GoTo)),
             Cmd::OpenStorage => self.open_storage(),
             Cmd::RunAsAdmin => self.run_as_admin(s),
             Cmd::GoNetwork => self.navigate(s, lucis_rover_core::path::network()),
             Cmd::MapNetworkDrive => self.open_map_dialog(None),
             Cmd::AddCloudConnection => self.open_cloud_dialog(None),
-            Cmd::DisconnectNetworkDrive => self.network.disconnect_open = true,
+            Cmd::DisconnectNetworkDrive => self.features.network.disconnect_open = true,
             Cmd::AddNetworkLocation => self.open_place_dialog(None),
             Cmd::Search => self.open_search(),
             Cmd::QuickLook => self.open_quick_look(),
@@ -193,7 +197,7 @@ impl App {
             Cmd::CopyItems => self.clipboard_put(s, false),
             Cmd::CutItems => self.clipboard_put(s, true),
             Cmd::Paste => self.paste(s),
-            Cmd::Trash => self.trash_selected(s, !self.settings.use_recycle_bin),
+            Cmd::Trash => self.trash_selected(s, !self.preferences.settings.use_recycle_bin),
             Cmd::DeletePermanently => self.trash_selected(s, true),
             Cmd::Rename => self.begin_rename(s),
             Cmd::BatchRename => self.open_batch_rename(s),
@@ -205,7 +209,7 @@ impl App {
             Cmd::AddToBasket => self.add_selection_to_basket(s),
             Cmd::BasketCopyHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Copy),
             Cmd::BasketMoveHere => self.basket_here(s, lucis_rover_ops::plan::Kind::Move),
-            Cmd::ClearBasket => self.basket.clear(),
+            Cmd::ClearBasket => self.features.basket.clear(),
             Cmd::SaveSearch => self.save_search_dialog(s),
             Cmd::ComparePanes => self.toggle_compare_panes(),
             Cmd::SaveWorkspace => self.ws_dialog(None),
@@ -247,8 +251,12 @@ impl App {
                     } else {
                         Request::Menu {
                             target,
-                            extended: self.ctx.input(|i| i.modifiers.shift) && !self.by_keyboard,
-                            at: self.by_keyboard.then(|| self.menu_anchor(s, items)),
+                            extended: self.ctx.input(|i| i.modifiers.shift)
+                                && !self.presentation.by_keyboard,
+                            at: self
+                                .presentation
+                                .by_keyboard
+                                .then(|| self.menu_anchor(s, items)),
                         }
                     });
                 }

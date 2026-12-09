@@ -123,13 +123,13 @@ impl App {
     /// Count and unit for the title row and status bar of an app page.
     pub(crate) fn page_count(&self, p: &Path) -> (usize, &'static str) {
         if mpath::is_network(p) {
-            let n = self.network.computers.as_ref().map_or(0, Vec::len);
+            let n = self.features.network.computers.as_ref().map_or(0, Vec::len);
             (n, "computer")
         } else if let Some(server) = mpath::server_of(p) {
-            let n = match self.network.servers.get(&server.to_lowercase()) {
+            let n = match self.features.network.servers.get(&server.to_lowercase()) {
                 Some(ServerState::Ready(shares, _)) => shares
                     .iter()
-                    .filter(|s| self.settings.show_hidden || !s.hidden)
+                    .filter(|s| self.preferences.settings.show_hidden || !s.hidden)
                     .count(),
                 _ => 0,
             };
@@ -142,7 +142,7 @@ impl App {
     /// F5 on an app page.
     pub(crate) fn refresh_page(&mut self, p: &Path) {
         if mpath::is_network(p) {
-            self.network.scans = 0;
+            self.features.network.scans = 0;
             self.scan_network();
             self.load_places();
         } else if let Some(server) = mpath::server_of(p) {
@@ -164,7 +164,7 @@ impl App {
     }
 
     pub(crate) fn open_map_dialog(&mut self, folder: Option<String>) {
-        if self.network.connections_running() {
+        if self.features.network.connections_running() {
             self.notify(
                 "Wait for the current network request before opening another connection dialog.",
             );
@@ -175,7 +175,7 @@ impl App {
             self.notify("Every drive letter is already in use.");
             return;
         };
-        self.network.map = Some(MapDialog {
+        self.features.network.map = Some(MapDialog {
             letter,
             letters,
             folder: folder.unwrap_or_default(),
@@ -188,10 +188,10 @@ impl App {
 
     pub(crate) fn open_place_dialog(&mut self, edit: Option<usize>) {
         let (name, address) = edit
-            .and_then(|i| self.network_places.get(i))
+            .and_then(|i| self.features.network_places.get(i))
             .map(|p| (p.name.clone(), p.address.clone()))
             .unwrap_or_default();
-        self.network.place = Some(PlaceDialog {
+        self.features.network.place = Some(PlaceDialog {
             edit,
             name,
             address,
@@ -201,24 +201,31 @@ impl App {
     }
 
     pub(crate) fn remove_place(&mut self, i: usize) {
-        if i < self.network_places.len() {
-            let p = self.network_places.remove(i);
+        if i < self.features.network_places.len() {
+            let p = self.features.network_places.remove(i);
             self.notify(format!("Removed \"{}\" from network locations.", p.name));
         }
     }
 
     fn save_place(&mut self, address: String) {
-        if self.network_places.iter().any(|p| p.address == address) {
+        if self
+            .features
+            .network_places
+            .iter()
+            .any(|p| p.address == address)
+        {
             self.notify("That location is already saved.");
             return;
         }
         let name = default_place_name(&address);
         self.notify(format!("Saved \"{name}\" to network locations."));
-        self.network_places.push(NetPlace { name, address });
+        self.features
+            .network_places
+            .push(NetPlace { name, address });
     }
 
     fn mapped_drives(&self) -> Vec<(char, PathBuf, String)> {
-        let Some(places) = self.places.snapshot() else {
+        let Some(places) = self.services.places.snapshot() else {
             return Vec::new();
         };
         places
@@ -240,7 +247,7 @@ impl App {
     // ---- pages ------------------------------------------------------------------------
 
     pub(crate) fn network_page(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let n = &self.network;
+        let n = &self.features.network;
         let due = n
             .last_scan
             .is_some_and(|at| at.elapsed() >= RESCAN_AFTER && n.scans < AUTO_SCANS)
@@ -256,6 +263,7 @@ impl App {
         background_menu(ui, &mut act);
 
         let computers: Vec<Computer> = self
+            .features
             .network
             .computers
             .iter()
@@ -269,17 +277,18 @@ impl App {
             .filter(|(l, _, target)| keep(target) || keep(&format!("{l}:")))
             .collect();
         let places: Vec<(usize, NetPlace)> = self
+            .features
             .network_places
             .iter()
             .cloned()
             .enumerate()
             .filter(|(_, p)| keep(&p.name))
             .collect();
-        let scanning = self.network.scanning;
-        let first_scan = scanning && self.network.scans == 0;
-        let discovery_error = self.network.discovery_error.clone();
-        let connection_error = self.network.connection_error().map(str::to_owned);
-        let connection_label = self.network.connection_label();
+        let scanning = self.features.network.scanning;
+        let first_scan = scanning && self.features.network.scans == 0;
+        let discovery_error = self.features.network.discovery_error.clone();
+        let connection_error = self.features.network.connection_error().map(str::to_owned);
+        let connection_label = self.features.network.connection_label();
 
         page_scroll(ui, |ui| {
             ui.horizontal(|ui| {
@@ -461,18 +470,18 @@ impl App {
 
     pub(crate) fn server_page(&mut self, ui: &mut Ui, s: usize, t: &Theme, server: &str) {
         let key = server.to_lowercase();
-        if self.network.needs_shares(&key) && !self.network.reads_closing() {
+        if self.features.network.needs_shares(&key) && !self.features.network.reads_closing() {
             self.load_shares(server.to_owned());
         }
         let server_path = mpath::server_path(server);
         let mut act = None;
-        let busy = self.network.connection_label();
-        let refreshing = self.network.shares_loading(server);
+        let busy = self.features.network.connection_label();
+        let refreshing = self.features.network.shares_loading(server);
         let can_back = self.pane(s).history().can_go_back();
-        if let Some(error) = self.network.connection_error() {
+        if let Some(error) = self.features.network.connection_error() {
             ui.label(RichText::new(error).color(t.warn));
         }
-        match self.network.servers.get(&key) {
+        match self.features.network.servers.get(&key) {
             None | Some(ServerState::Loading) => {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.2);
@@ -523,7 +532,7 @@ impl App {
             Some(ServerState::Ready(shares, error)) => {
                 let filter = self.pane(s).filter().to_lowercase();
                 let hidden = shares.iter().filter(|s| s.hidden).count();
-                let show_hidden = self.settings.show_hidden;
+                let show_hidden = self.preferences.settings.show_hidden;
                 let visible: Vec<&Share> = shares
                     .iter()
                     .filter(|s| show_hidden || !s.hidden)
@@ -680,22 +689,22 @@ impl App {
     // ---- dialogs ----------------------------------------------------------------------
 
     pub(crate) fn network_dialogs(&mut self, ctx: &egui::Context) {
-        if self.network.force.is_some() {
+        if self.features.network.force.is_some() {
             self.force_dialog(ctx);
-        } else if self.network.map.is_some() {
+        } else if self.features.network.map.is_some() {
             self.map_dialog(ctx);
-        } else if self.network.place.is_some() {
+        } else if self.features.network.place.is_some() {
             self.place_dialog(ctx);
-        } else if self.network.disconnect_open {
+        } else if self.features.network.disconnect_open {
             self.disconnect_dialog(ctx);
         }
     }
 
     fn map_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let busy = self.network.connection_label();
-        let connection_error = self.network.connection_error().map(str::to_owned);
-        let Some(d) = &mut self.network.map else {
+        let busy = self.features.network.connection_label();
+        let connection_error = self.features.network.connection_error().map(str::to_owned);
+        let Some(d) = &mut self.features.network.map else {
             return;
         };
         let mut connect = false;
@@ -779,7 +788,7 @@ impl App {
             });
         });
         if (close || r.should_close()) && busy.is_none() {
-            self.network.map = None;
+            self.features.network.map = None;
             return;
         }
         if !connect || busy.is_some() {
@@ -796,7 +805,7 @@ impl App {
 
     fn place_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.network.place else {
+        let Some(d) = &mut self.features.network.place else {
             return;
         };
         let mut save = false;
@@ -869,7 +878,7 @@ impl App {
             });
         });
         if close || r.should_close() {
-            self.network.place = None;
+            self.features.network.place = None;
             return;
         }
         if !save {
@@ -889,16 +898,18 @@ impl App {
         };
         let place = NetPlace { name, address };
         match d.edit {
-            Some(i) if i < self.network_places.len() => self.network_places[i] = place,
-            _ => self.network_places.push(place),
+            Some(i) if i < self.features.network_places.len() => {
+                self.features.network_places[i] = place
+            }
+            _ => self.features.network_places.push(place),
         }
-        self.network.place = None;
+        self.features.network.place = None;
     }
 
     fn disconnect_dialog(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let mapped = self.mapped_drives();
-        let busy = self.network.connection_label();
+        let busy = self.features.network.connection_label();
         let mut pick = None;
         let mut close = false;
         let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
@@ -907,7 +918,7 @@ impl App {
             if let Some(label) = &busy {
                 ui.label(RichText::new(label).color(t.muted));
             }
-            if let Some(error) = self.network.connection_error() {
+            if let Some(error) = self.features.network.connection_error() {
                 ui.label(RichText::new(error).color(t.warn));
             }
             ui.add_space(8.0);
@@ -945,12 +956,12 @@ impl App {
             self.disconnect_drive(l, false);
         }
         if close || r.should_close() {
-            self.network.disconnect_open = false;
+            self.features.network.disconnect_open = false;
         }
     }
 
     fn force_dialog(&mut self, ctx: &egui::Context) {
-        let Some((letter, msg)) = self.network.force.clone() else {
+        let Some((letter, msg)) = self.features.network.force.clone() else {
             return;
         };
         let mut choice = None;
@@ -977,11 +988,11 @@ impl App {
         });
         match choice {
             Some(true) => {
-                self.network.force = None;
+                self.features.network.force = None;
                 self.disconnect_drive(letter, true);
             }
-            Some(false) => self.network.force = None,
-            None if r.should_close() => self.network.force = None,
+            Some(false) => self.features.network.force = None,
+            None if r.should_close() => self.features.network.force = None,
             None => {}
         }
     }

@@ -447,7 +447,7 @@ impl App {
             ui.scope_id().with(("pin-star", s)),
             Sense::click(),
         );
-        self.star_rect = star_rect;
+        self.presentation.star_rect = star_rect;
         if star.hovered() {
             theme::gloss_fill(ui.painter(), star_rect, t.round(4.0, 26.0), t.hover, t);
         }
@@ -703,7 +703,7 @@ impl App {
     /// One line about the file-name index, for the search help.
     fn index_note(&self) -> String {
         use crate::index_svc::Phase;
-        let Some(shared) = self.index.shared() else {
+        let Some(shared) = self.services.index.shared() else {
             return "The file-name index is off (Settings › Search), so searches scan folders."
                 .into();
         };

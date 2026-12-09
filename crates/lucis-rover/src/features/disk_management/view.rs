@@ -122,7 +122,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let ready = (!op.erases() || op.confirm.trim() == CONFIRM_WORD)
-                        && !self.storage.actions_running();
+                        && !self.features.storage.actions_running();
                     if ui.add_enabled(ready, egui::Button::new(title)).clicked() {
                         go = true;
                     }

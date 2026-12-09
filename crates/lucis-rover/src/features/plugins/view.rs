@@ -170,7 +170,7 @@ impl App {
             return;
         }
         let s = self.navigation.active;
-        let plugins = self.plugins.active.clone();
+        let plugins = self.features.plugins.active.clone();
         let found = plugins.iter().find_map(|p| {
             let m = p.ok().filter(|m| m.id == r.plugin)?;
             let a = m.actions.iter().find(|a| a.id == r.action)?;
@@ -201,7 +201,7 @@ impl App {
             return;
         }
         if let Some(text) = &action.confirm {
-            self.plugins.confirm = Some(Confirm {
+            self.features.plugins.confirm = Some(Confirm {
                 text: text.replace("{count}", &items.len().max(1).to_string()),
                 action,
                 plugin_dir,
@@ -214,7 +214,7 @@ impl App {
     }
 
     pub(crate) fn plugin_dialogs(&mut self, ctx: &egui::Context) {
-        let Some(c) = &self.plugins.confirm else {
+        let Some(c) = &self.features.plugins.confirm else {
             return;
         };
         let t = Theme::get(ctx);
@@ -237,8 +237,8 @@ impl App {
             });
         });
         if close || r.should_close() {
-            self.plugins.confirm = None;
-        } else if go && let Some(c) = self.plugins.confirm.take() {
+            self.features.plugins.confirm = None;
+        } else if go && let Some(c) = self.features.plugins.confirm.take() {
             self.start_plugin(c.action, c.plugin_dir, c.items, c.dir);
         }
     }

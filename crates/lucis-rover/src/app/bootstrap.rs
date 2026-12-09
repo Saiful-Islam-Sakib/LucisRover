@@ -1,6 +1,9 @@
 //! Application construction and compatible startup/session restoration.
 
-use super::{App, Navigation, Side, Tab};
+use super::{
+    App, Navigation, Side, Tab,
+    state::{Features, Persistence, Preferences, Presentation, Services},
+};
 use crate::{
     session::Session,
     settings::{Settings, Startup, ViewMode},
@@ -46,79 +49,106 @@ impl App {
             cursor_rect: None,
             scroll: (0.0, 0.0),
         };
+        let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
+        let tree = crate::navtree::NavTree::new();
+        let bookmarks = crate::bookmarks::Bookmarks::load(&saved.favorites);
+        let tags = crate::tags::Tags::load();
+        let workspaces = crate::workspaces::Workspaces::load();
+        let search_folders = crate::searchfolders::SearchFolders::load();
+        let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
+        let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
+        let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
+        let saved_settings = settings.to_json();
+        let theme_poll = Instant::now();
+        let fonts = crate::fonts::Fonts::install(&ctx);
+        let shell = crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx));
+        let snapshot = crate::snapshot::Snapshot::from_env();
+        let saved_json = saved.to_json();
+        let last_save = Instant::now();
+        let ops = crate::jobs::Ops::load();
         let mut app = Self {
-            navigation: Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved),
-            places: Default::default(),
-            tree: crate::navtree::NavTree::new(),
-            column_cache: Default::default(),
-            backdrop: None,
-            bookmarks: crate::bookmarks::Bookmarks::load(&saved.favorites),
-            group_rename: None,
-            shortcut_edit: Default::default(),
-            saved_bookmarks: String::new(),
-            tags: crate::tags::Tags::load(),
-            saved_tags: String::new(),
-            git: Default::default(),
-            term: None,
-            term_open: false,
-            term_focused: false,
-            term_focus_request: false,
-            term_restart: false,
-            workspaces: crate::workspaces::Workspaces::load(),
-            saved_workspaces: String::new(),
-            ws_dialog: None,
-            tag_editor: None,
-            bm_popup: None,
-            batch: None,
-            dups: None,
-            disk_usage: None,
-            file_diff: None,
-            checksums: None,
-            pack: None,
-            basket: saved.basket.clone(),
-            basket_rect: None,
-            folder_sizes: Default::default(),
-            search_folders: crate::searchfolders::SearchFolders::load(),
-            props: Default::default(),
-            diff_pick: None,
-            compare: None,
-            star_rect: Rect::NOTHING,
-            network_places: saved.network_places.clone(),
-            network: Default::default(),
-            cloud: crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx)),
-            plugins: Default::default(),
-            components: crate::tools::Components::new(&crate::ui::repaint::wake(&ctx)),
-            updater: crate::update::Updater::new(&crate::ui::repaint::wake(&ctx)),
+            navigation,
+            services: Services {
+                places: Default::default(),
+                tree,
+                column_cache: Default::default(),
+                git: Default::default(),
+                folder_sizes: Default::default(),
+                components,
+                updater,
+                path_completions: Default::default(),
+                index: Default::default(),
+                content: Default::default(),
+                snippets: Default::default(),
+                external_launches: Default::default(),
+                tips: Default::default(),
+                details: Default::default(),
+                icons: Default::default(),
+                shell,
+            },
+            features: Features {
+                bookmarks,
+                tags,
+                term: None,
+                term_open: false,
+                term_focused: false,
+                term_focus_request: false,
+                term_restart: false,
+                workspaces,
+                batch: None,
+                dups: None,
+                disk_usage: None,
+                compare: None,
+                file_diff: None,
+                checksums: None,
+                pack: None,
+                basket: saved.basket.clone(),
+                search_folders,
+                props: Default::default(),
+                network_places: saved.network_places.clone(),
+                network: Default::default(),
+                cloud,
+                plugins: Default::default(),
+                ops,
+                storage: crate::storage_ui::Storage::default(),
+                drive_health: Default::default(),
+                search: crate::search_ui::SearchState::default(),
+                preview: crate::preview_ui::PreviewState::default(),
+                archive: crate::archive_ui::ArchiveState::default(),
+            },
+            preferences: Preferences {
+                settings,
+                applied: None,
+                theme_poll,
+                backdrop: None,
+            },
+            presentation: Presentation {
+                group_rename: None,
+                shortcut_edit: Default::default(),
+                ws_dialog: None,
+                tag_editor: None,
+                bm_popup: None,
+                basket_rect: None,
+                diff_pick: None,
+                star_rect: Rect::NOTHING,
+                settings_open: false,
+                notice: None,
+                palette: None,
+                fonts,
+                title: String::new(),
+                by_keyboard: false,
+            },
+            persistence: Persistence {
+                saved_bookmarks: String::new(),
+                saved_tags: String::new(),
+                saved_workspaces: String::new(),
+                saved_settings,
+                saved_json,
+                last_save,
+                save_error_shown: false,
+            },
             restart_on_exit: false,
-            saved_settings: settings.to_json(),
-            settings,
-            applied: None,
-            theme_poll: Instant::now(),
-            settings_open: false,
-            notice: None,
-            palette: None,
-            path_completions: Default::default(),
-            fonts: crate::fonts::Fonts::install(&ctx),
-            shell: crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx)),
-            by_keyboard: false,
-            title: String::new(),
-            snapshot: crate::snapshot::Snapshot::from_env(),
-            saved_json: saved.to_json(),
-            last_save: Instant::now(),
-            save_error_shown: false,
-            ops: crate::jobs::Ops::load(),
-            storage: crate::storage_ui::Storage::default(),
-            drive_health: Default::default(),
-            search: crate::search_ui::SearchState::default(),
-            index: Default::default(),
-            content: Default::default(),
-            snippets: Default::default(),
-            preview: crate::preview_ui::PreviewState::default(),
-            archive: crate::archive_ui::ArchiveState::default(),
-            external_launches: Default::default(),
-            tips: Default::default(),
-            details: Default::default(),
-            icons: Default::default(),
+            snapshot,
             ctx,
         };
         let mut startup_notices: Vec<_> =
@@ -126,8 +156,8 @@ impl App {
                 .into_iter()
                 .filter_map(Result::err)
                 .collect();
-        if !app.settings.long_paths_offered
-            && let Err(error) = app.components.refresh_long_paths()
+        if !app.preferences.settings.long_paths_offered
+            && let Err(error) = app.services.components.refresh_long_paths()
         {
             startup_notices.push(error);
         }
@@ -136,7 +166,7 @@ impl App {
         }
         app.apply_settings(&app.ctx.clone());
         let fresh = saved.sides.is_empty();
-        let home = match app.settings.startup {
+        let home = match app.preferences.settings.startup {
             Startup::LastFolder => app.navigation.recent.first().cloned().unwrap_or(home),
             Startup::Home => home,
             Startup::ThisPc => lucis_rover_core::path::this_pc(),
@@ -149,7 +179,7 @@ impl App {
                 .enumerate()
                 .map(|(k, p)| {
                     let query = state.searches.get(k).filter(|q| !q.is_empty());
-                    let label = query.and_then(|q| app.search_folders.name_of(&p, q));
+                    let label = query.and_then(|q| app.features.search_folders.name_of(&p, q));
                     let mut tab = app.make_tab(p, true);
                     if let (Some(q), Some(label)) = (query, label) {
                         tab.search.text = q.clone();

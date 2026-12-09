@@ -78,7 +78,7 @@ impl App {
                     detail,
                 });
             }
-            for (i, w) in self.workspaces.list.iter().enumerate() {
+            for (i, w) in self.features.workspaces.list.iter().enumerate() {
                 items.push(Item {
                     target: Target::Workspace(w.name.clone()),
                     label: format!("Open workspace: {}", w.name),
@@ -90,7 +90,7 @@ impl App {
                 });
             }
             for a in crate::plugins_ui::menu_items(
-                &self.plugins.active,
+                &self.features.plugins.active,
                 lucis_rover_plugins::Place::Palette,
                 None,
             ) {
@@ -120,7 +120,7 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| display_path(p))
             };
-            for b in &self.bookmarks.items {
+            for b in &self.features.bookmarks.items {
                 add("★", b.name.clone(), &b.path);
             }
             for (s, side) in self.navigation.sides.iter().enumerate() {
@@ -144,7 +144,7 @@ impl App {
             for r in &self.navigation.recent {
                 add("🕘", name(r), r);
             }
-            if let Some(pl) = self.places.snapshot() {
+            if let Some(pl) = self.services.places.snapshot() {
                 for (kind, path) in &pl.quick {
                     add(
                         "",
@@ -184,7 +184,7 @@ impl App {
             .collect();
 
         // A typed path: the folder itself if it exists, then matching child folders.
-        if !commands && let Some(c) = self.path_completions.snapshot() {
+        if !commands && let Some(c) = self.services.path_completions.snapshot() {
             let extra = c
                 .exact
                 .iter()
@@ -208,7 +208,7 @@ impl App {
 
     fn request_completion(&mut self, p: &Palette) {
         let base = self.current(self.navigation.active);
-        self.path_completions.request(
+        self.services.path_completions.request(
             &p.query,
             base.as_deref(),
             p.mode == PaletteMode::Commands,
@@ -218,7 +218,9 @@ impl App {
 
     /// Consumes navigation keys before any widget sees them.
     pub(crate) fn palette_keys(&mut self, ctx: &egui::Context) {
-        let Some(p) = &mut self.palette else { return };
+        let Some(p) = &mut self.presentation.palette else {
+            return;
+        };
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 p.nav += 1;
@@ -244,14 +246,14 @@ impl App {
     }
 
     pub(crate) fn palette_window(&mut self, ctx: &egui::Context) {
-        if self.palette.is_none() {
-            self.path_completions.clear();
+        if self.presentation.palette.is_none() {
+            self.services.path_completions.clear();
         }
-        let notices = self.path_completions.poll();
+        let notices = self.services.path_completions.poll();
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }
-        let Some(mut p) = self.palette.take() else {
+        let Some(mut p) = self.presentation.palette.take() else {
             return;
         };
         self.request_completion(&p);
@@ -294,11 +296,11 @@ impl App {
                     p.selected = 0;
                 }
                 ui.separator();
-                if let Some(error) = self.path_completions.diagnostic() {
+                if let Some(error) = self.services.path_completions.diagnostic() {
                     let t = crate::theme::Theme::get(ui.ctx());
                     ui.colored_label(t.warn, error);
                     if ui.small_button("Retry").clicked() {
-                        self.path_completions.retry();
+                        self.services.path_completions.retry();
                     }
                 } else if n == 0 {
                     ui.label(RichText::new("No matches").weak());
@@ -341,8 +343,8 @@ impl App {
             }
         }
         if let Some((i, new_tab)) = chosen {
-            self.palette = None;
-            self.path_completions.clear();
+            self.presentation.palette = None;
+            self.services.path_completions.clear();
             match &items[i].target {
                 Target::Cmd(c) => self.run(*c),
                 Target::Workspace(n) => {
@@ -365,9 +367,9 @@ impl App {
             return;
         }
         if !p.close {
-            self.palette = Some(p);
+            self.presentation.palette = Some(p);
         } else {
-            self.path_completions.clear();
+            self.services.path_completions.clear();
         }
     }
 }

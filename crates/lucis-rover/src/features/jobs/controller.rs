@@ -30,15 +30,15 @@ use super::{
 
 impl App {
     pub(crate) fn poll_program_requests(&mut self) -> Vec<String> {
-        let mut update = self.ops.programs.poll();
-        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+        let mut update = self.features.ops.programs.poll();
+        if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
         }
         if let Some(request) = update.completed {
             let close_requested = self.ctx.input(|input| input.viewport().close_requested());
-            match self.ops.retry_after_programs(&request, close_requested) {
+            match self.features.ops.retry_after_programs(&request, close_requested) {
                 Ok(true) => {
-                    if let Err(error) = self.ops.programs.dismiss() {
+                    if let Err(error) = self.features.ops.programs.dismiss() {
                         update.notices.push(error);
                     }
                 }
@@ -53,6 +53,7 @@ impl App {
 
     pub(super) fn review_programs(&mut self, request: crate::services::lock_holders::Request) {
         if let Err(error) = self
+            .features
             .ops
             .programs
             .review(request, &crate::ui::repaint::wake(&self.ctx))
@@ -63,18 +64,19 @@ impl App {
 
     pub(super) fn confirm_programs(&mut self, force: bool) {
         let guard = self
+            .features
             .cloud
-            .ensure_programs_can_close(self.ops.programs.process_ids())
+            .ensure_programs_can_close(self.features.ops.programs.process_ids())
             .and_then(|()| {
-                if self.props.is_editing()
-                    || self.storage.actions_running()
-                    || self.network.connections_running()
-                    || self.plugins.actions_running()
-                    || self.components.installing()
-                    || self.cloud.configuration_running()
+                if self.features.props.is_editing()
+                    || self.features.storage.actions_running()
+                    || self.features.network.connections_running()
+                    || self.features.plugins.actions_running()
+                    || self.services.components.installing()
+                    || self.features.cloud.configuration_running()
                     || self.file_diff_saving()
-                    || self.drive_health.administrator_running()
-                    || self.updater.is_busy()
+                    || self.features.drive_health.administrator_running()
+                    || self.services.updater.is_busy()
                 {
                     Err("Wait for other accepted changes before closing Windows programs.".into())
                 } else {
@@ -82,16 +84,17 @@ impl App {
                 }
             });
         if let Err(error) = guard {
-            self.ops.programs.reject(error.clone());
+            self.features.ops.programs.reject(error.clone());
             self.notify(error);
             return;
         }
         if let Err(error) = self
+            .features
             .ops
             .programs
             .confirm(force, &crate::ui::repaint::wake(&self.ctx))
         {
-            self.ops.programs.reject(error.clone());
+            self.features.ops.programs.reject(error.clone());
             self.notify(error);
         }
     }
@@ -99,7 +102,7 @@ impl App {
     // ---- starting jobs ------------------------------------------------------------
 
     fn save_transfer_queue(&mut self) -> bool {
-        match self.ops.save_queue() {
+        match self.features.ops.save_queue() {
             Ok(()) => true,
             Err(error) => {
                 self.notify(format!("Couldn't save the unfinished transfers: {error}"));
@@ -110,28 +113,28 @@ impl App {
 
     fn can_start_operation(&mut self) -> bool {
         if let Some(reason) = self
-            .ops
+            .features.ops
             .mutation_block_reason()
             .or_else(|| {
-                self.props.is_editing().then_some(
+                self.features.props.is_editing().then_some(
                 "Wait for the Properties change to finish before starting another file operation.",
             )
             })
             .or_else(|| {
-                self.storage.changing_storage().then_some(
+                self.features.storage.changing_storage().then_some(
                     "Wait for the storage change to finish before starting another file operation.",
                 )
             })
-            .or_else(|| self.network.connections_running().then_some(
+            .or_else(|| self.features.network.connections_running().then_some(
                 "Wait for the network connection request to finish before starting another file operation."
             ))
-            .or_else(|| self.plugins.actions_running().then_some(
+            .or_else(|| self.features.plugins.actions_running().then_some(
                 "Wait for the plugin action to finish before starting another file operation."
             ))
-            .or_else(|| self.components.installing().then_some(
+            .or_else(|| self.services.components.installing().then_some(
                 "Wait for component installation to finish before starting another file operation."
             ))
-            .or_else(|| self.cloud.configuration_running().then_some(
+            .or_else(|| self.features.cloud.configuration_running().then_some(
                 "Wait for the cloud configuration request to finish before starting another file operation."
             ))
         {
@@ -144,35 +147,40 @@ impl App {
 
     fn can_start_history(&mut self) -> bool {
         if let Some(reason) = self
+            .features
             .ops
             .history_block_reason()
             .or_else(|| {
-                self.props
+                self.features
+                    .props
                     .is_editing()
                     .then_some("Wait for the Properties change to finish before Undo or Redo.")
             })
             .or_else(|| {
-                self.storage
+                self.features
+                    .storage
                     .changing_storage()
                     .then_some("Wait for the storage change to finish before Undo or Redo.")
             })
             .or_else(|| {
-                self.network.connections_running().then_some(
+                self.features.network.connections_running().then_some(
                     "Wait for the network connection request to finish before Undo or Redo.",
                 )
             })
             .or_else(|| {
-                self.plugins
+                self.features
+                    .plugins
                     .actions_running()
                     .then_some("Wait for the plugin action to finish before Undo or Redo.")
             })
             .or_else(|| {
-                self.components
+                self.services
+                    .components
                     .installing()
                     .then_some("Wait for component installation to finish before Undo or Redo.")
             })
             .or_else(|| {
-                self.cloud.configuration_running().then_some(
+                self.features.cloud.configuration_running().then_some(
                     "Wait for the cloud configuration request to finish before Undo or Redo.",
                 )
             })
@@ -191,20 +199,20 @@ impl App {
         work: impl FnOnce(&mut ChannelObserver) -> Outcome + Send + 'static,
     ) -> bool {
         let wake = crate::ui::repaint::wake(&self.ctx);
-        match self.ops.jobs[i].start_worker(kind, &wake, work) {
+        match self.features.ops.jobs[i].start_worker(kind, &wake, work) {
             Ok(()) => true,
             Err(StartError::Active) => {
                 self.notify("The current operation worker has not finished yet.");
                 false
             }
             Err(StartError::Spawn(error)) => {
-                let job = self.ops.jobs.remove(i);
-                let report = job.failed_to_start(error, &self.ops.journal);
+                let job = self.features.ops.jobs.remove(i);
+                let report = job.failed_to_start(error, &self.features.ops.journal);
                 if matches!(kind, WorkerKind::Execution)
                     && let Some(mut transfer) = job.unfinished_transfer()
                 {
                     transfer.interrupted = false;
-                    self.ops.saved.push(transfer);
+                    self.features.ops.saved.push(transfer);
                 }
                 self.finish_job(job, report);
                 false
@@ -221,16 +229,24 @@ impl App {
     }
 
     fn add_job(&mut self, what: What, phase: Phase) -> usize {
-        self.ops.next_job += 1;
-        let mut job = Job::new(self.ops.next_job, what, phase);
+        self.features.ops.next_job += 1;
+        let mut job = Job::new(self.features.ops.next_job, what, phase);
         if matches!(&job.what, What::Trash(_)) {
             job.scan_origins = ScanOrigins {
-                duplicates: self.dups.as_ref().and_then(|finder| finder.snapshot()),
-                disk_usage: self.disk_usage.as_ref().and_then(|usage| usage.snapshot()),
+                duplicates: self
+                    .features
+                    .dups
+                    .as_ref()
+                    .and_then(|finder| finder.snapshot()),
+                disk_usage: self
+                    .features
+                    .disk_usage
+                    .as_ref()
+                    .and_then(|usage| usage.snapshot()),
             };
         }
-        self.ops.jobs.push(job);
-        self.ops.jobs.len() - 1
+        self.features.ops.jobs.push(job);
+        self.features.ops.jobs.len() - 1
     }
 
     /// Copies or moves `sources` into `dest`. `kind: None` decides like Explorer's drag and drop:
@@ -269,7 +285,7 @@ impl App {
             dest: dest.clone(),
         };
         let i = self.add_job(what, Phase::Planning);
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         job.from_cut = from_cut;
         job.requested = kind;
         let (id, control) = (job.id, job.control.clone());
@@ -306,7 +322,7 @@ impl App {
             return;
         }
         let i = self.add_job(what, Phase::Running);
-        self.ops.jobs[i].options.policy = policy;
+        self.features.ops.jobs[i].options.policy = policy;
         self.spawn_execute(i, steps);
     }
 
@@ -321,18 +337,18 @@ impl App {
         };
         let steps = pending.steps().to_vec();
         let i = self.add_job(what, Phase::Running);
-        self.ops.jobs[i].history = Some(pending);
-        self.ops.jobs[i].options.policy = Policy::KeepBoth;
-        self.ops.toast = None;
+        self.features.ops.jobs[i].history = Some(pending);
+        self.features.ops.jobs[i].options.policy = Policy::KeepBoth;
+        self.features.ops.toast = None;
         self.spawn_execute(i, steps);
     }
 
     fn spawn_execute(&mut self, i: usize, steps: Vec<Step>) {
-        if self.ops.jobs[i].worker.is_some() {
+        if self.features.ops.jobs[i].worker.is_some() {
             self.notify("The current operation worker has not finished yet.");
             return;
         }
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         job.changes = Changes::from_steps(&steps);
         job.phase = Phase::Running;
         job.started = Some(Instant::now());
@@ -381,7 +397,7 @@ impl App {
             return;
         }
         let i = self.add_job(what.clone(), Phase::Running);
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         job.started = Some(Instant::now());
         match &what {
             What::Compress { dest, .. } => job.changes.include(dest),
@@ -416,7 +432,7 @@ impl App {
 
     /// Called from the preview dialog.
     pub(crate) fn approve_job(&mut self, id: u64) {
-        if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id)
+        if let Some(job) = self.features.ops.jobs.iter_mut().find(|j| j.id == id)
             && job.phase == Phase::Review
             && job.worker.is_none()
         {
@@ -427,20 +443,20 @@ impl App {
     }
 
     pub(crate) fn drop_job(&mut self, id: u64) {
-        self.ops.dismiss_job(id);
+        self.features.ops.dismiss_job(id);
         self.save_transfer_queue();
     }
 
     /// Restarts the transfers saved last time, in their order. Each is planned again; one that
     /// was interrupted skips the files it already copied.
     pub(crate) fn resume_saved(&mut self) {
-        for t in std::mem::take(&mut self.ops.saved) {
+        for t in std::mem::take(&mut self.features.ops.saved) {
             let Some(id) = self.plan_transfer(t.kind, t.sources.clone(), t.dest.clone(), false)
             else {
-                self.ops.saved.push(t);
+                self.features.ops.saved.push(t);
                 continue;
             };
-            if let Some(job) = self.ops.jobs.iter_mut().find(|j| j.id == id) {
+            if let Some(job) = self.features.ops.jobs.iter_mut().find(|j| j.id == id) {
                 job.options.verify = t.verify;
                 job.options.policy = if t.interrupted && t.policy == Policy::Ask {
                     Policy::SkipSame
@@ -455,10 +471,10 @@ impl App {
     /// Forgets one saved transfer, or all of them.
     pub(crate) fn discard_saved(&mut self, index: Option<usize>) {
         match index {
-            Some(i) if i < self.ops.saved.len() => {
-                self.ops.saved.remove(i);
+            Some(i) if i < self.features.ops.saved.len() => {
+                self.features.ops.saved.remove(i);
             }
-            _ => self.ops.saved.clear(),
+            _ => self.features.ops.saved.clear(),
         }
         self.save_transfer_queue();
     }
@@ -466,7 +482,7 @@ impl App {
     /// Swaps a queued transfer with the previous (`up`) or next queued one: on a shared drive
     /// the earlier one runs first.
     pub(crate) fn move_queued(&mut self, id: u64, up: bool) {
-        let jobs = &mut self.ops.jobs;
+        let jobs = &mut self.features.ops.jobs;
         let Some(i) = jobs.iter().position(|j| j.id == id) else {
             return;
         };
@@ -485,48 +501,48 @@ impl App {
     }
 
     pub(crate) fn set_queue_held(&mut self, held: bool) {
-        self.ops.held = held;
+        self.features.ops.held = held;
         self.pump_queue();
     }
 
     /// Starts queued transfers whose drives are free. Jobs on different drives run in parallel.
     pub(crate) fn pump_queue(&mut self) {
-        if self.ops.quitting
-            || self.ops.history_busy()
-            || self.props.is_editing()
-            || self.storage.changing_storage()
-            || self.network.connections_running()
-            || self.plugins.actions_running()
-            || self.components.installing()
-            || self.cloud.configuration_running()
+        if self.features.ops.quitting
+            || self.features.ops.history_busy()
+            || self.features.props.is_editing()
+            || self.features.storage.changing_storage()
+            || self.features.network.connections_running()
+            || self.features.plugins.actions_running()
+            || self.services.components.installing()
+            || self.features.cloud.configuration_running()
         {
             return;
         }
         let mut started = false;
         let mut i = 0;
-        while i < self.ops.jobs.len() {
-            if self.ops.jobs[i].phase != Phase::Queued
-                || self.ops.jobs[i].worker.is_some()
-                || (self.ops.held && !self.ops.jobs[i].forced)
+        while i < self.features.ops.jobs.len() {
+            if self.features.ops.jobs[i].phase != Phase::Queued
+                || self.features.ops.jobs[i].worker.is_some()
+                || (self.features.ops.held && !self.features.ops.jobs[i].forced)
             {
                 i += 1;
                 continue;
             }
-            let vols = &self.ops.jobs[i].volumes;
+            let vols = &self.features.ops.jobs[i].volumes;
             let busy =
-                self.ops.jobs.iter().any(|j| {
+                self.features.ops.jobs.iter().any(|j| {
                     j.phase == Phase::Running && j.volumes.iter().any(|v| vols.contains(v))
                 });
             if !busy {
-                let id = self.ops.jobs[i].id;
-                let steps = self.ops.jobs[i]
+                let id = self.features.ops.jobs[i].id;
+                let steps = self.features.ops.jobs[i]
                     .plan
                     .as_mut()
                     .map(|p| std::mem::take(&mut p.steps))
                     .unwrap_or_default();
                 self.spawn_execute(i, steps);
                 started = true;
-                if self.ops.jobs.get(i).is_none_or(|job| job.id != id) {
+                if self.features.ops.jobs.get(i).is_none_or(|job| job.id != id) {
                     continue;
                 }
             }
@@ -540,11 +556,11 @@ impl App {
 
     /// Lets a queued job start now, in parallel with whatever is using its drive.
     pub(crate) fn force_start(&mut self, id: u64) {
-        if let Some(i) = self.ops.jobs.iter().position(|j| j.id == id)
-            && self.ops.jobs[i].phase == Phase::Queued
+        if let Some(i) = self.features.ops.jobs.iter().position(|j| j.id == id)
+            && self.features.ops.jobs[i].phase == Phase::Queued
         {
-            self.ops.jobs[i].volumes.clear();
-            self.ops.jobs[i].forced = true;
+            self.features.ops.jobs[i].volumes.clear();
+            self.features.ops.jobs[i].forced = true;
             self.pump_queue();
         }
     }
@@ -553,9 +569,9 @@ impl App {
 
     pub(crate) fn poll_job_workers(&mut self) {
         let mut changed = false;
-        for i in (0..self.ops.jobs.len()).rev() {
-            self.ops.jobs[i].poll_worker();
-            if let Some(outcome) = self.ops.jobs[i].take_worker_outcome() {
+        for i in (0..self.features.ops.jobs.len()).rev() {
+            self.features.ops.jobs[i].poll_worker();
+            if let Some(outcome) = self.features.ops.jobs[i].take_worker_outcome() {
                 self.job_outcome(i, outcome);
                 changed = true;
             }
@@ -567,7 +583,7 @@ impl App {
     }
 
     fn job_outcome(&mut self, i: usize, outcome: Outcome) {
-        let job = &mut self.ops.jobs[i];
+        let job = &mut self.features.ops.jobs[i];
         match outcome {
             Outcome::Planned(plan, volumes) => {
                 if let What::Transfer { kind, .. } = &mut job.what {
@@ -575,7 +591,7 @@ impl App {
                 }
                 job.volumes = volumes;
                 if job.control.is_cancelled() {
-                    self.ops.jobs.remove(i);
+                    self.features.ops.jobs.remove(i);
                     self.finish_quit();
                     return;
                 }
@@ -586,7 +602,7 @@ impl App {
             }
             Outcome::NewFolderReady(path) => {
                 if job.control.is_cancelled() {
-                    self.ops.jobs.remove(i);
+                    self.features.ops.jobs.remove(i);
                     self.finish_quit();
                     return;
                 }
@@ -596,11 +612,11 @@ impl App {
                 self.spawn_execute(i, vec![Step::MkDir(path)]);
             }
             Outcome::Cancelled => {
-                self.ops.jobs.remove(i);
+                self.features.ops.jobs.remove(i);
                 self.finish_quit();
             }
             Outcome::Finished(report) => {
-                let job = self.ops.jobs.remove(i);
+                let job = self.features.ops.jobs.remove(i);
                 self.finish_job(job, *report);
             }
         }
@@ -610,7 +626,7 @@ impl App {
         let history = job
             .history
             .take()
-            .map(|pending| self.ops.journal.finish(pending, &report));
+            .map(|pending| self.features.ops.journal.finish(pending, &report));
         if history.as_ref().is_some_and(|history| history.recovered) {
             report.warnings.push(worker::failure(
                 PathBuf::new(),
@@ -630,26 +646,26 @@ impl App {
         }
         let recycled = job.recycled(&report);
         let wake = crate::ui::repaint::wake(&self.ctx);
-        let duplicates_closed = self.dups.as_mut().is_some_and(|finder| {
+        let duplicates_closed = self.features.dups.as_mut().is_some_and(|finder| {
             finder.confirm_recycled(&recycled, job.scan_origins.duplicates, &wake)
         });
         if duplicates_closed {
-            self.dups = None;
+            self.features.dups = None;
         }
-        let disk_usage_closed = self.disk_usage.as_mut().is_some_and(|usage| {
+        let disk_usage_closed = self.features.disk_usage.as_mut().is_some_and(|usage| {
             usage.confirm_recycled(&recycled, job.scan_origins.disk_usage, &wake)
         });
         if disk_usage_closed {
-            self.disk_usage = None;
+            self.features.disk_usage = None;
         }
         job.changes.include_report(&report);
         self.folder_sizes_changed(&job.changes);
         // Tags follow moved and renamed items (and come back when a move is undone).
-        if !self.tags.is_empty() {
+        if !self.features.tags.is_empty() {
             for step in report.undo.iter().rev() {
                 match step {
-                    Step::Move { src, dst, .. } => self.tags.moved(dst, src),
-                    Step::MoveOwned { src, dst, .. } => self.tags.moved(dst, &src.path),
+                    Step::Move { src, dst, .. } => self.features.tags.moved(dst, src),
+                    Step::MoveOwned { src, dst, .. } => self.features.tags.moved(dst, &src.path),
                     _ => {}
                 }
             }
@@ -694,11 +710,11 @@ impl App {
         let (history_changed, undo) = if let Some(history) = history {
             (true, history.undo)
         } else {
-            let id = self.ops.journal.record(text.clone(), &report);
+            let id = self.features.ops.journal.record(text.clone(), &report);
             (id.is_some(), id.filter(|_| report.undoable))
         };
-        if (history_changed || self.ops.journal_error.is_some())
-            && let Err(e) = self.ops.save_journal()
+        if (history_changed || self.features.ops.journal_error.is_some())
+            && let Err(e) = self.features.ops.save_journal()
         {
             self.notify(format!("Couldn't save the undo history: {e}"));
         }
@@ -734,7 +750,7 @@ impl App {
                     .map(|warning| format!("Warning: {}", warning.message())),
             )
             .collect();
-        self.ops.toast = Some(Toast {
+        self.features.ops.toast = Some(Toast {
             text,
             sticky: !details.is_empty(),
             details,
@@ -773,7 +789,7 @@ impl App {
                 is_dir,
             });
         }
-        if self.ops.quitting
+        if self.features.ops.quitting
             && (!report.errors.is_empty()
                 || !report.uncertain_trash.is_empty()
                 || !report.uncertain_copy.is_empty()
@@ -786,11 +802,11 @@ impl App {
     }
 
     pub(crate) fn refresh_changed_panes(&mut self, changes: &Changes, results: &[PathBuf]) {
-        self.column_cache.invalidate_related(changes);
-        self.icons.invalidate_related(changes);
-        self.tree.invalidate_related(changes);
-        self.snippets.invalidate_related(changes);
-        self.plugins.columns.invalidate_related(changes);
+        self.services.column_cache.invalidate_related(changes);
+        self.services.icons.invalidate_related(changes);
+        self.services.tree.invalidate_related(changes);
+        self.services.snippets.invalidate_related(changes);
+        self.features.plugins.columns.invalidate_related(changes);
         for (side_index, side) in self.navigation.sides.iter_mut().enumerate() {
             let visible = side_index == 0 || self.navigation.split;
             let active = side.tabs.active_index();
@@ -820,15 +836,15 @@ impl App {
             return;
         }
         if permanent || !paths.iter().all(|p| WinPlatform.can_trash(p)) {
-            self.ops.confirm = Some(ConfirmDelete {
+            self.features.ops.confirm = Some(ConfirmDelete {
                 paths,
                 no_bin: !permanent,
                 recycle: false,
             });
             return;
         }
-        if self.settings.confirm_delete {
-            self.ops.confirm = Some(ConfirmDelete {
+        if self.preferences.settings.confirm_delete {
+            self.features.ops.confirm = Some(ConfirmDelete {
                 paths,
                 no_bin: false,
                 recycle: true,
@@ -843,7 +859,7 @@ impl App {
     }
 
     pub(crate) fn delete_confirmed(&mut self) {
-        if let Some(c) = self.ops.confirm.take() {
+        if let Some(c) = self.features.ops.confirm.take() {
             if c.recycle {
                 self.start_steps(
                     What::Trash(c.paths.clone()),
@@ -1049,7 +1065,7 @@ impl App {
             },
             Phase::Planning,
         );
-        let control = self.ops.jobs[i].control.clone();
+        let control = self.features.ops.jobs[i].control.clone();
         self.launch_job_worker(i, WorkerKind::NewFolder, move |_| {
             if control.is_cancelled() {
                 return Outcome::Cancelled;
@@ -1142,7 +1158,7 @@ impl App {
         if !self.can_start_history() {
             return;
         }
-        match self.ops.journal.entries.iter().rev().find(|e| !e.undone) {
+        match self.features.ops.journal.entries.iter().rev().find(|e| !e.undone) {
             None => self.notify("Nothing to undo."),
             Some(e) if !e.undoable => self.notify(format!(
                 "\"{}\" can't be undone because items were deleted permanently or its effects couldn't be confirmed.",
@@ -1159,7 +1175,7 @@ impl App {
         if !self.can_start_history() {
             return;
         }
-        let Some(pending) = self.ops.journal.prepare_undo(id) else {
+        let Some(pending) = self.features.ops.journal.prepare_undo(id) else {
             self.notify("Undo the newer operations first.");
             return;
         };
@@ -1171,7 +1187,7 @@ impl App {
         if !self.can_start_history() {
             return;
         }
-        let Some(pending) = self.ops.journal.prepare_redo() else {
+        let Some(pending) = self.features.ops.journal.prepare_redo() else {
             self.notify("Nothing to redo.");
             return;
         };

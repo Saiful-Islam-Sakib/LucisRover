@@ -114,7 +114,7 @@ impl App {
         match m {
             TagMenu::Toggle { tag, on, path } => {
                 let paths = selection(self, &path);
-                self.tags.set(&paths, &tag, on);
+                self.features.tags.set(&paths, &tag, on);
             }
             TagMenu::New(path) => {
                 let apply_to = selection(self, &path);
@@ -124,13 +124,19 @@ impl App {
     }
 
     pub(crate) fn open_tag_editor(&mut self, tag: Option<&str>, apply_to: Vec<PathBuf>) {
-        let def = tag.and_then(|n| self.tags.def(n)).cloned();
-        let taken: Vec<[u8; 3]> = self.tags.defs.iter().filter_map(|d| d.color).collect();
+        let def = tag.and_then(|n| self.features.tags.def(n)).cloned();
+        let taken: Vec<[u8; 3]> = self
+            .features
+            .tags
+            .defs
+            .iter()
+            .filter_map(|d| d.color)
+            .collect();
         let color = match &def {
             Some(d) => d.color,
             None => PALETTE.iter().map(|p| p.1).find(|c| !taken.contains(c)),
         };
-        self.tag_editor = Some(TagEditor {
+        self.presentation.tag_editor = Some(TagEditor {
             original: def.as_ref().map(|d| d.name.clone()),
             name: def.map(|d| d.name).unwrap_or_default(),
             color,
@@ -156,7 +162,7 @@ impl App {
 
     pub(crate) fn tag_editor_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(ed) = &mut self.tag_editor else {
+        let Some(ed) = &mut self.presentation.tag_editor else {
             return;
         };
         let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
@@ -237,26 +243,26 @@ impl App {
             });
         });
         if close || r.should_close() {
-            self.tag_editor = None;
+            self.presentation.tag_editor = None;
             return;
         }
-        if delete && let Some(ed) = self.tag_editor.take() {
+        if delete && let Some(ed) = self.presentation.tag_editor.take() {
             if let Some(old) = ed.original {
-                self.tags.delete(&old);
+                self.features.tags.delete(&old);
             }
             return;
         }
         if !save {
             return;
         }
-        let Some(ed) = &mut self.tag_editor else {
+        let Some(ed) = &mut self.presentation.tag_editor else {
             return;
         };
-        if let Err(error) = ed.save(&mut self.tags) {
+        if let Err(error) = ed.save(&mut self.features.tags) {
             ed.error = Some(error);
             return;
         }
-        self.tag_editor = None;
+        self.presentation.tag_editor = None;
     }
 
     /// The sidebar's TAGS section.
@@ -268,8 +274,8 @@ impl App {
             text.trim().to_owned()
         };
         let mut action = None;
-        for d in &self.tags.defs {
-            let count = self.tags.count(&d.name);
+        for d in &self.features.tags.defs {
+            let count = self.features.tags.count(&d.name);
             let badge = (count > 0).then(|| count.to_string());
             let active = showing == tags::query_for(&d.name);
             let (resp, _) = crate::navtree::tree_row(
@@ -320,7 +326,7 @@ impl App {
         match a {
             TagSide::Show(n) => self.show_tag(&n),
             TagSide::Edit(n) => self.open_tag_editor(Some(&n), Vec::new()),
-            TagSide::Delete(n) => self.tags.delete(&n),
+            TagSide::Delete(n) => self.features.tags.delete(&n),
             TagSide::New => self.open_tag_editor(None, Vec::new()),
         }
     }

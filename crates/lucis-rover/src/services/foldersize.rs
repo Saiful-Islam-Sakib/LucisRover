@@ -185,17 +185,18 @@ fn sized_here(dir: &Path) -> bool {
 impl App {
     /// Each frame: collects finished sizes, fills them into the panes and queues missing ones.
     pub(crate) fn folder_sizes_tick(&mut self, ctx: &egui::Context) {
-        let (arrived, error) = self.folder_sizes.take_results();
+        let (arrived, error) = self.services.folder_sizes.take_results();
         if let Some(error) = error {
             self.notify(format!(
                 "Folder-size scanning stopped: {error} Refresh to retry."
             ));
         }
-        if !self.settings.folder_sizes {
-            self.folder_sizes.stop();
+        if !self.preferences.settings.folder_sizes {
+            self.services.folder_sizes.stop();
             return;
         }
         let due = self
+            .services
             .folder_sizes
             .last_tick
             .is_none_or(|t| t.elapsed() >= TICK);
@@ -203,7 +204,7 @@ impl App {
             ctx.request_repaint_after(TICK);
             return;
         }
-        self.folder_sizes.last_tick = Some(Instant::now());
+        self.services.folder_sizes.last_tick = Some(Instant::now());
         let mut shown = Vec::new();
         for s in 0..2 {
             if s == 1 && !self.navigation.split {
@@ -216,7 +217,7 @@ impl App {
             {
                 continue;
             }
-            let sizes = &self.folder_sizes;
+            let sizes = &self.services.folder_sizes;
             tab.pane.set_dir_sizes(|p| sizes.get(p));
             let pane = &tab.pane;
             shown.extend(
@@ -227,6 +228,7 @@ impl App {
             );
         }
         if let Err(error) = self
+            .services
             .folder_sizes
             .want(shown, &crate::ui::repaint::wake(ctx))
         {
@@ -238,13 +240,17 @@ impl App {
 
     /// After an operation: sizes of the folders it changed are out of date.
     pub(crate) fn folder_sizes_changed(&mut self, changes: &Changes) {
-        let gone = self.folder_sizes.forget(|path| changes.affects(path));
+        let gone = self
+            .services
+            .folder_sizes
+            .forget(|path| changes.affects(path));
         self.blank_sizes(&gone);
     }
 
     /// F5 in `dir`: everything below it, and the folders above it, are worked out again.
     pub(crate) fn folder_sizes_refresh(&mut self, dir: &Path) {
         let gone = self
+            .services
             .folder_sizes
             .forget(|path| is_within(path, dir) || is_within(dir, path));
         self.blank_sizes(&gone);

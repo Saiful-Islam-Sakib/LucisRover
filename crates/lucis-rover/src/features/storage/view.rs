@@ -94,12 +94,12 @@ impl App {
     /// Rescans drives shortly after Windows reports a device arriving or leaving.
     pub(crate) fn watch_devices(&mut self, ctx: &egui::Context) {
         if crate::keyhook::take_device_change() {
-            self.storage.rescan_at = Some(Instant::now() + DEVICE_SETTLE);
+            self.features.storage.rescan_at = Some(Instant::now() + DEVICE_SETTLE);
         }
-        if let Some(at) = self.storage.rescan_at {
+        if let Some(at) = self.features.storage.rescan_at {
             let now = Instant::now();
             if now >= at {
-                self.storage.rescan_at = None;
+                self.features.storage.rescan_at = None;
                 self.rescan_devices();
             } else {
                 ctx.request_repaint_after(at - now);
@@ -119,10 +119,10 @@ impl App {
             alias_of: None,
             network: None,
             ejectable: matches!(kind, K::Removable | K::Optical),
-            ejecting: self.storage.ejecting(letter),
+            ejecting: self.features.storage.ejecting(letter),
             detail: None,
         };
-        let Some(snap) = &self.storage.snap else {
+        let Some(snap) = &self.features.storage.snap else {
             return look;
         };
         if let Some(m) = snap.mapping(letter) {
@@ -170,19 +170,19 @@ impl App {
     }
 
     pub(crate) fn open_storage(&mut self) {
-        self.storage.open = true;
-        if self.storage.snap.is_none() {
+        self.features.storage.open = true;
+        if self.features.storage.snap.is_none() {
             self.load_storage();
         }
     }
 
     pub(crate) fn storage_window(&mut self, ctx: &egui::Context) {
-        if !self.storage.open {
+        if !self.features.storage.open {
             return;
         }
         let mut open = true;
         let mut actions = Vec::new();
-        self.storage.manage = self.settings.disk_management;
+        self.features.storage.manage = self.preferences.settings.disk_management;
         egui::Window::new("Storage")
             .open(&mut open)
             .default_size([820.0, 560.0])
@@ -193,32 +193,32 @@ impl App {
                     if ui.button("⟳ Rescan").clicked() {
                         actions.push(Action::Rescan);
                     }
-                    if self.storage.inventory_loading() {
+                    if self.features.storage.inventory_loading() {
                         ui.spinner();
                     }
                     ui.separator();
-                    if self.storage.distributions_loading() {
+                    if self.features.storage.distributions_loading() {
                         ui.spinner();
                         ui.label("Checking WSL…");
-                    } else if !self.storage.wsl_distros.is_empty() {
+                    } else if !self.features.storage.wsl_distros.is_empty() {
                         egui::ComboBox::from_label("Linux access via")
                             .selected_text(
-                                self.storage
+                                self.features.storage
                                     .selected_distro
                                     .as_deref()
                                     .unwrap_or("Choose a distro"),
                             )
                             .show_ui(ui, |ui| {
-                                for distro in &self.storage.wsl_distros {
+                                for distro in &self.features.storage.wsl_distros {
                                     ui.selectable_value(
-                                        &mut self.storage.selected_distro,
+                                        &mut self.features.storage.selected_distro,
                                         Some(distro.clone()),
                                         distro,
                                     );
                                 }
                             });
                     }
-                    if let Some(s) = &self.storage.snap {
+                    if let Some(s) = &self.features.storage.snap {
                         ui.label(
                             RichText::new(format!(
                                 "{} disk(s) · {} volume(s) · right-click .iso/.vhd/.vhdx files to mount",
@@ -230,14 +230,14 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.settings.disk_management, "Disk management")
+                    ui.checkbox(&mut self.preferences.settings.disk_management, "Disk management")
                         .on_hover_text(
                             "Show Format, New partition, Resize and Delete. The disk Windows "
                                 .to_owned()
                                 + "runs from is never offered. Each change asks for administrator "
                                 + "permission.",
                         );
-                    if self.settings.disk_management {
+                    if self.preferences.settings.disk_management {
                         ui.label(
                             RichText::new(
                                 "Formatting and deleting erase data. Back up first.",
@@ -246,21 +246,21 @@ impl App {
                         );
                     }
                 });
-                if let Some(error) = self.storage.inventory_error() {
+                if let Some(error) = self.features.storage.inventory_error() {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                 }
-                if let Some(error) = self.storage.action_error() {
+                if let Some(error) = self.features.storage.action_error() {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                 }
-                if let Some(error) = self.storage.persistence_error() {
+                if let Some(error) = self.features.storage.persistence_error() {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
                     if ui.button("Retry saving mount state").clicked() {
                         actions.push(Action::RetrySave);
                     }
                 }
-                if let Some(error) = &self.storage.wsl_error {
+                if let Some(error) = &self.features.storage.wsl_error {
                     ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                } else if !self.storage.distributions_loading() && self.storage.wsl_distros.is_empty() {
+                } else if !self.features.storage.distributions_loading() && self.features.storage.wsl_distros.is_empty() {
                     ui.label(
                         RichText::new(
                             "Install a normal WSL 2 Linux distribution to browse Linux partitions. Docker Desktop's internal distribution is not supported.",
@@ -269,8 +269,8 @@ impl App {
                     );
                 }
                 ui.separator();
-                let Some(snap) = &self.storage.snap else {
-                    ui.label(if self.storage.inventory_loading() {
+                let Some(snap) = &self.features.storage.snap else {
+                    ui.label(if self.features.storage.inventory_loading() {
                         "Reading disks…"
                     } else {
                         "No disk inventory is available. Use Rescan to retry."
@@ -281,35 +281,36 @@ impl App {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         for disk in &snap.disks {
-                            disk_card(ui, snap, disk, &self.storage, &mut actions);
+                            disk_card(ui, snap, disk, &self.features.storage, &mut actions);
                             ui.add_space(10.0);
                         }
-                        other_volumes(ui, snap, &self.storage, &mut actions);
+                        other_volumes(ui, snap, &self.features.storage, &mut actions);
                         aliases(ui, snap, &mut actions);
                     });
             });
         if !open {
-            self.storage.open = false;
+            self.features.storage.open = false;
         }
         for a in actions {
             match a {
                 Action::Open(p) => self.navigate(self.navigation.active, p),
                 Action::Eject(l) => self.eject_drive(l),
                 Action::Rescan => self.rescan_devices(),
-                Action::Select(d, i) => self.storage.selected = Some((d, i)),
+                Action::Select(d, i) => self.features.storage.selected = Some((d, i)),
                 Action::Health(d, title) => self.open_drive_health(d, title),
                 Action::DiskOp(kind) => {
-                    self.storage.disk_op = Some(crate::diskmgmt_ui::DiskOp::new(kind));
+                    self.features.storage.disk_op = Some(crate::diskmgmt_ui::DiskOp::new(kind));
                 }
                 Action::AddMountPoint(volume) => {
                     let letter = self
+                        .features
                         .storage
                         .snap
                         .as_ref()
                         .and_then(available_letters)
                         .and_then(|letters| letters.first().copied())
                         .unwrap_or('D');
-                    self.storage.dialog = Some(StorageDialog::AddMountPoint {
+                    self.features.storage.dialog = Some(StorageDialog::AddMountPoint {
                         volume,
                         letter,
                         folder: r"C:\Mounts\NewVolume\".into(),
@@ -317,7 +318,7 @@ impl App {
                     });
                 }
                 Action::RemoveMountPoint(path) => {
-                    self.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
+                    self.features.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
                 }
                 Action::MountLinux(disk, partition, distro, writable) => {
                     self.start_linux_mount(disk, partition, distro, writable, false);
@@ -326,7 +327,7 @@ impl App {
                     self.start_linux_mount(disk, partition, distro, writable, true);
                 }
                 Action::ConfirmWritable(disk, partition, distro, remount) => {
-                    self.storage.dialog = Some(StorageDialog::LinuxWritable {
+                    self.features.storage.dialog = Some(StorageDialog::LinuxWritable {
                         disk: Box::new(disk),
                         partition: Box::new(partition),
                         distro,
@@ -347,15 +348,15 @@ impl App {
             }
         }
         self.storage_dialog(ctx);
-        if let Some(mut op) = self.storage.disk_op.take()
+        if let Some(mut op) = self.features.storage.disk_op.take()
             && self.disk_op_dialog(ctx, &mut op)
         {
-            self.storage.disk_op = Some(op);
+            self.features.storage.disk_op = Some(op);
         }
     }
 
     fn storage_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.storage.dialog.clone() else {
+        let Some(mut dialog) = self.features.storage.dialog.clone() else {
             return;
         };
         let mut open = true;
@@ -378,7 +379,12 @@ impl App {
                     folder,
                     use_folder,
                 } => {
-                    let available = self.storage.snap.as_ref().and_then(available_letters);
+                    let available = self
+                        .features
+                        .storage
+                        .snap
+                        .as_ref()
+                        .and_then(available_letters);
                     ui.label("Choose a drive letter or an existing empty folder.");
                     ui.horizontal(|ui| {
                         ui.radio_value(use_folder, false, "Drive letter");
@@ -482,7 +488,7 @@ impl App {
         if let Some((disk, partition, distro, remount)) = linux_write {
             self.start_linux_mount(*disk, *partition, distro, true, remount);
         }
-        self.storage.dialog = if let Some(action) = request {
+        self.features.storage.dialog = if let Some(action) = request {
             match self.start_storage_helper(action) {
                 Ok(()) => None,
                 Err(error) => {

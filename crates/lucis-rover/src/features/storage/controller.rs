@@ -8,11 +8,11 @@ impl App {
         let Some(contents) = crate::session::Session::read_config("linux-mounts.json") else {
             return Ok(());
         };
-        self.storage.restore_mounts(&contents)
+        self.features.storage.restore_mounts(&contents)
     }
 
     pub(crate) fn save_linux_mounts(&mut self) -> Result<(), String> {
-        self.storage.persist_mounts_using(|contents| {
+        self.features.storage.persist_mounts_using(|contents| {
             crate::session::Session::write_config("linux-mounts.json", contents)
                 .map_err(|error| format!("Couldn't save Linux mount state: {error}"))
         })
@@ -20,6 +20,7 @@ impl App {
 
     pub(crate) fn load_storage(&mut self) {
         let notices = self
+            .features
             .storage
             .refresh_inventory(&crate::ui::repaint::wake(&self.ctx));
         if !notices.is_empty() {
@@ -28,26 +29,27 @@ impl App {
     }
 
     fn storage_action_allowed(&self, request: &Request) -> Result<(), String> {
-        if let Some(reason) = self.ops.mutation_block_reason() {
+        if let Some(reason) = self.features.ops.mutation_block_reason() {
             return Err(reason.into());
         }
-        if self.ops.busy()
-            || self.props.is_editing()
+        if self.features.ops.busy()
+            || self.features.props.is_editing()
             || self.file_diff_saving()
-            || self.archive.opening()
-            || self.network.connections_running()
-            || self.plugins.actions_running()
-            || self.components.installing()
-            || self.cloud.configuration_running()
+            || self.features.archive.opening()
+            || self.features.network.connections_running()
+            || self.features.plugins.actions_running()
+            || self.services.components.installing()
+            || self.features.cloud.configuration_running()
         {
             return Err("Wait for file operations, Properties changes, saves, archive opens, network/cloud requests, plugin actions and component installations before a storage action.".into());
         }
-        self.storage.ensure_action_allowed(request)
+        self.features.storage.ensure_action_allowed(request)
     }
 
     fn start_storage_request(&mut self, request: Request) -> Result<(), String> {
         self.storage_action_allowed(&request)?;
-        self.storage
+        self.features
+            .storage
             .start_action(request, &crate::ui::repaint::wake(&self.ctx))
     }
 
@@ -140,6 +142,7 @@ impl App {
             ));
         }
         if let Err(error) = self
+            .features
             .storage
             .start_action(request, &crate::ui::repaint::wake(&self.ctx))
         {
@@ -154,23 +157,23 @@ impl App {
     }
 
     pub(crate) fn poll_storage_actions(&mut self) -> Vec<String> {
-        let Some(mut update) = self.storage.poll_actions() else {
+        let Some(mut update) = self.features.storage.poll_actions() else {
             return vec![];
         };
         if let Err(error) = self.save_linux_mounts() {
             update.failed = true;
             update.notices.push(error);
         }
-        if update.rescan && self.storage.changed_inventory() {
+        if update.rescan && self.features.storage.changed_inventory() {
             self.rescan_devices();
         }
         if let Some(path) = update.navigate
-            && !self.ops.quitting
-            && !self.ops.confirm_quit
+            && !self.features.ops.quitting
+            && !self.features.ops.confirm_quit
         {
             self.navigate(self.navigation.active, path);
         }
-        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+        if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
             update.notices.push(
                 "Closing paused because a storage request or its saved state failed. Inspect its outcome before retrying or closing.".into()

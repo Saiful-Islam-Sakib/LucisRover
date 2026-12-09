@@ -11,15 +11,15 @@ use std::time::Duration;
 impl App {
     fn poll_indexers(&mut self) {
         let wake = wake(&self.ctx);
-        let mut notices = self.index.configure(
-            self.settings.index_enabled && !self.ops.quitting,
-            self.settings.index_admin,
+        let mut notices = self.services.index.configure(
+            self.preferences.settings.index_enabled && !self.features.ops.quitting,
+            self.preferences.settings.index_admin,
             &wake,
         );
-        notices.extend(self.content.configure(
-            self.settings.content_index && !self.ops.quitting,
-            self.index.shared(),
-            &self.settings.content_exclude,
+        notices.extend(self.services.content.configure(
+            self.preferences.settings.content_index && !self.features.ops.quitting,
+            self.services.index.shared(),
+            &self.preferences.settings.content_exclude,
             &wake,
         ));
         if !notices.is_empty() {
@@ -47,33 +47,42 @@ impl App {
                 ))
             })
             .collect();
-        self.git.observe(panes.iter().map(|(_, pane)| pane));
-        let mut notices = self.git.begin_frame();
-        if self.settings.git_status {
+        self.services
+            .git
+            .observe(panes.iter().map(|(_, pane)| pane));
+        let mut notices = self.services.git.begin_frame();
+        if self.preferences.settings.git_status {
             let wake = wake(&self.ctx);
             for (_, pane) in &panes {
-                if let Err(error) = self.git.request(&pane.path, &wake) {
+                if let Err(error) = self.services.git.request(&pane.path, &wake) {
                     notices.push(error);
                 }
             }
         }
-        self.git.end_frame();
-        self.tips.observe(panes.iter().map(|(_, pane)| pane));
-        notices.extend(self.tips.begin_frame());
-        self.snippets.observe(panes.iter().map(|(_, pane)| pane));
-        notices.extend(self.snippets.begin_frame());
-        self.plugins
+        self.services.git.end_frame();
+        self.services
+            .tips
+            .observe(panes.iter().map(|(_, pane)| pane));
+        notices.extend(self.services.tips.begin_frame());
+        self.services
+            .snippets
+            .observe(panes.iter().map(|(_, pane)| pane));
+        notices.extend(self.services.snippets.begin_frame());
+        self.features
+            .plugins
             .columns
             .observe(panes.iter().map(|(_, pane)| pane));
-        notices.extend(self.plugins.columns.begin_frame());
-        self.icons.observe(panes.iter().map(|(_, pane)| pane));
-        for details in &mut self.details {
+        notices.extend(self.features.plugins.columns.begin_frame());
+        self.services
+            .icons
+            .observe(panes.iter().map(|(_, pane)| pane));
+        for details in &mut self.services.details {
             details.observe(panes.iter().map(|(_, pane)| pane));
         }
-        notices.extend(self.tree.begin_frame(
+        notices.extend(self.services.tree.begin_frame(
             panes.iter().map(|(_, pane)| pane),
-            self.settings.show_hidden,
-            self.settings.show_protected,
+            self.preferences.settings.show_hidden,
+            self.preferences.settings.show_protected,
             &wake(&self.ctx),
         ));
         if !notices.is_empty() {
@@ -83,7 +92,7 @@ impl App {
             .into_iter()
             .filter_map(|(columns, pane)| columns.then_some(pane))
             .collect();
-        self.column_cache.begin_frame(&columns);
+        self.services.column_cache.begin_frame(&columns);
     }
 }
 
@@ -96,8 +105,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::update::frame_drawn();
-        let update = self.updater.poll();
-        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+        let update = self.services.updater.poll();
+        if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
         }
         for notice in update.notices {
@@ -108,12 +117,12 @@ impl eframe::App for App {
         }
         crate::chrome::edge_resize(&ctx);
         let mut notices = self.poll_plugin_work();
-        notices.extend(self.search.poll());
+        notices.extend(self.features.search.poll());
         notices.extend(self.poll_properties());
         notices.extend(self.poll_external_launches());
         notices.extend(self.poll_shell());
         notices.extend(self.poll_storage_actions());
-        notices.extend(self.storage.poll_inventory());
+        notices.extend(self.features.storage.poll_inventory());
         notices.extend(self.poll_drive_health());
         notices.extend(self.poll_network_connections());
         notices.extend(self.poll_network_reads());
@@ -153,7 +162,7 @@ impl eframe::App for App {
 
         self.apply_settings(&ctx);
         self.begin_listing_caches();
-        for error in self.icons.poll(&ctx) {
+        for error in self.services.icons.poll(&ctx) {
             self.notify(error);
         }
         self.navigation.drop_hover = None;
@@ -164,14 +173,14 @@ impl eframe::App for App {
         } else {
             self.classic_layout(ui, &t);
         }
-        self.column_cache.end_frame();
+        self.services.column_cache.end_frame();
         self.end_details_frame();
-        self.tips.end_frame();
-        let snippet_notices = self.snippets.end_frame(&wake(&ctx));
+        self.services.tips.end_frame();
+        let snippet_notices = self.services.snippets.end_frame(&wake(&ctx));
         if !snippet_notices.is_empty() {
             self.notify(snippet_notices.join("\n"));
         }
-        let plugin_notices = self.plugins.columns.end_frame(&wake(&ctx));
+        let plugin_notices = self.features.plugins.columns.end_frame(&wake(&ctx));
         if !plugin_notices.is_empty() {
             self.notify(plugin_notices.join("\n"));
         }
@@ -187,16 +196,16 @@ impl eframe::App for App {
             .any(|s| matches!(self.pane(s).state(), LoadState::Loading));
         if loading {
             ctx.request_repaint_after(Duration::from_millis(150));
-        } else if self.ops.busy() {
+        } else if self.features.ops.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        for error in self.icons.flush(&ctx) {
+        for error in self.services.icons.flush(&ctx) {
             self.notify(error);
         }
         self.save_session(false);
         if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx)) {
             if self.file_diff_dirty() {
-                self.ops.confirm_quit = true;
+                self.features.ops.confirm_quit = true;
             } else {
                 self.quit_cancelling_jobs();
             }
@@ -215,12 +224,12 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(true);
-        if self.cloud.mounts_running() {
+        if self.features.cloud.mounts_running() {
             eprintln!(
                 "App exit bypassed cloud process completion; upload completion is unconfirmed and cached data was not removed."
             );
         }
-        if self.updater.is_busy() {
+        if self.services.updater.is_busy() {
             eprintln!(
                 "App exit bypassed accepted update completion; update effects are unconfirmed."
             );

@@ -73,53 +73,53 @@ impl App {
 
     /// Keeps the open workspace in step with the tabs (called with the session save).
     pub(crate) fn autosave_workspace(&mut self) {
-        if self.workspaces.current.is_some() {
+        if self.features.workspaces.current.is_some() {
             let l = self.capture_layout();
-            self.workspaces.update_current(l);
+            self.features.workspaces.update_current(l);
         }
     }
 
     pub(crate) fn open_workspace(&mut self, name: &str) {
-        if self.workspaces.is_current(name) {
+        if self.features.workspaces.is_current(name) {
             return;
         }
-        let Some(target) = self.workspaces.get(name).cloned() else {
+        let Some(target) = self.features.workspaces.get(name).cloned() else {
             return;
         };
         let now = self.capture_layout();
-        if self.workspaces.current.is_some() {
-            self.workspaces.update_current(now);
+        if self.features.workspaces.current.is_some() {
+            self.features.workspaces.update_current(now);
         } else {
-            self.workspaces.previous = Some(now);
+            self.features.workspaces.previous = Some(now);
         }
         self.apply_layout(&target.layout);
-        self.workspaces.current = Some(target.name.clone());
+        self.features.workspaces.current = Some(target.name.clone());
         self.notify(format!("Workspace \"{}\"", target.name));
     }
 
     /// Leaves the open workspace, bringing back the tabs from before it (if any).
     pub(crate) fn close_workspace(&mut self) {
-        if self.workspaces.current.is_none() {
+        if self.features.workspaces.current.is_none() {
             return;
         }
         self.autosave_workspace();
-        self.workspaces.current = None;
-        if let Some(prev) = self.workspaces.previous.take() {
+        self.features.workspaces.current = None;
+        if let Some(prev) = self.features.workspaces.previous.take() {
             self.apply_layout(&prev);
         }
     }
 
     fn restore_previous(&mut self) {
-        let Some(prev) = self.workspaces.previous.take() else {
+        let Some(prev) = self.features.workspaces.previous.take() else {
             return;
         };
         self.autosave_workspace();
-        self.workspaces.current = None;
+        self.features.workspaces.current = None;
         self.apply_layout(&prev);
     }
 
     pub(crate) fn open_workspace_by_number(&mut self, n: usize) {
-        match self.workspaces.list.get(n).map(|w| w.name.clone()) {
+        match self.features.workspaces.list.get(n).map(|w| w.name.clone()) {
             Some(name) => self.open_workspace(&name),
             None => self.notify(format!("No workspace uses Alt+Shift+{}", n + 1)),
         }
@@ -130,7 +130,7 @@ impl App {
             WsAction::Open(n) => self.open_workspace(&n),
             WsAction::SaveAs => self.ws_dialog(None),
             WsAction::Rename(n) => self.ws_dialog(Some(n)),
-            WsAction::Delete(n) => self.workspaces.delete(&n),
+            WsAction::Delete(n) => self.features.workspaces.delete(&n),
             WsAction::Previous => self.restore_previous(),
             WsAction::Close => self.close_workspace(),
         }
@@ -140,17 +140,17 @@ impl App {
         let name = match &rename {
             Some(n) => n.clone(),
             None => {
-                let mut i = self.workspaces.list.len() + 1;
+                let mut i = self.features.workspaces.list.len() + 1;
                 loop {
                     let n = format!("Workspace {i}");
-                    if self.workspaces.get(&n).is_none() {
+                    if self.features.workspaces.get(&n).is_none() {
                         break n;
                     }
                     i += 1;
                 }
             }
         };
-        self.ws_dialog = Some(WsDialog {
+        self.presentation.ws_dialog = Some(WsDialog {
             rename,
             name,
             error: None,
@@ -160,7 +160,7 @@ impl App {
 
     pub(crate) fn ws_dialog_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
-        let Some(d) = &mut self.ws_dialog else {
+        let Some(d) = &mut self.presentation.ws_dialog else {
             return;
         };
         let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
@@ -230,13 +230,14 @@ impl App {
             });
         });
         if close || r.should_close() {
-            self.ws_dialog = None;
+            self.presentation.ws_dialog = None;
             return;
         }
         if !save {
             return;
         }
         let Some((name, rename)) = self
+            .presentation
             .ws_dialog
             .as_ref()
             .map(|d| (d.name.trim().to_owned(), d.rename.clone()))
@@ -244,7 +245,7 @@ impl App {
             return;
         };
         let set_error = |app: &mut Self, e: String| {
-            if let Some(d) = &mut app.ws_dialog {
+            if let Some(d) = &mut app.presentation.ws_dialog {
                 d.error = Some(e);
             }
         };
@@ -253,18 +254,18 @@ impl App {
             return;
         }
         let ok = match &rename {
-            Some(old) => self.workspaces.rename(old, &name),
+            Some(old) => self.features.workspaces.rename(old, &name),
             None => {
                 let layout = self.capture_layout();
-                let ok = self.workspaces.add(&name, layout);
+                let ok = self.features.workspaces.add(&name, layout);
                 if ok {
                     // Saving the loose tabs makes them the workspace, so nothing to go back to.
-                    if self.workspaces.current.is_some() {
+                    if self.features.workspaces.current.is_some() {
                         self.autosave_workspace();
                     } else {
-                        self.workspaces.previous = None;
+                        self.features.workspaces.previous = None;
                     }
-                    self.workspaces.current = Some(name.clone());
+                    self.features.workspaces.current = Some(name.clone());
                 }
                 ok
             }
@@ -276,7 +277,7 @@ impl App {
             );
             return;
         }
-        self.ws_dialog = None;
+        self.presentation.ws_dialog = None;
     }
 
     /// The workspace switcher in the title bar (over the sidebar). Shows the open workspace's
@@ -284,6 +285,7 @@ impl App {
     pub(crate) fn ws_switcher(&mut self, ui: &mut Ui, rect: Rect) {
         let t = Theme::get(ui.ctx());
         let label = self
+            .features
             .workspaces
             .current
             .clone()
@@ -300,7 +302,7 @@ impl App {
         if resp.hovered() || resp.is_pointer_button_down_on() {
             theme::gloss_fill(ui.painter(), hit, t.round(6.0, hit.height()), t.hover, &t);
         }
-        let open = self.workspaces.current.is_some();
+        let open = self.features.workspaces.current.is_some();
         theme::paint_glyph(
             ui,
             Pos2::new(rect.left() + 8.0, rect.center().y),
@@ -363,7 +365,7 @@ impl App {
 
     fn ws_menu(&self, ui: &mut Ui, action: &mut Option<WsAction>) {
         let t = Theme::get(ui.ctx());
-        if self.workspaces.list.is_empty() {
+        if self.features.workspaces.list.is_empty() {
             ui.label(
                 RichText::new("Save your tabs as a workspace to switch between sets of folders.")
                     .size(t.small())
@@ -371,8 +373,8 @@ impl App {
             );
             ui.separator();
         }
-        for (i, w) in self.workspaces.list.iter().enumerate() {
-            let cur = self.workspaces.is_current(&w.name);
+        for (i, w) in self.features.workspaces.list.iter().enumerate() {
+            let cur = self.features.workspaces.is_current(&w.name);
             let sc = if i < SHORTCUTS {
                 format!("Alt+Shift+{}", i + 1)
             } else {
@@ -389,20 +391,20 @@ impl App {
                 *action = Some(WsAction::Open(w.name.clone()));
             }
         }
-        if !self.workspaces.list.is_empty() {
+        if !self.features.workspaces.list.is_empty() {
             ui.separator();
         }
         if ui.button(theme::mi("Save tabs as workspace…")).clicked() {
             *action = Some(WsAction::SaveAs);
         }
-        if let Some(c) = &self.workspaces.current {
+        if let Some(c) = &self.features.workspaces.current {
             if ui.button(theme::mi("Rename workspace…")).clicked() {
                 *action = Some(WsAction::Rename(c.clone()));
             }
             if ui.button(theme::mi("Delete workspace")).clicked() {
                 *action = Some(WsAction::Delete(c.clone()));
             }
-            let label = if self.workspaces.previous.is_some() {
+            let label = if self.features.workspaces.previous.is_some() {
                 "Close workspace (back to previous tabs)"
             } else {
                 "Close workspace"
@@ -416,8 +418,8 @@ impl App {
     /// The sidebar's WORKSPACES section.
     pub(crate) fn workspaces_section(&self, ui: &mut Ui) -> Option<WsAction> {
         let mut action = None;
-        for (i, w) in self.workspaces.list.iter().enumerate() {
-            let cur = self.workspaces.is_current(&w.name);
+        for (i, w) in self.features.workspaces.list.iter().enumerate() {
+            let cur = self.features.workspaces.is_current(&w.name);
             let n = w.layout.tab_count();
             let badge = n.to_string();
             let (resp, _) = crate::navtree::tree_row(
@@ -456,7 +458,8 @@ impl App {
                 }
             });
         }
-        if self.workspaces.previous.is_some() && self.workspaces.current.is_some() {
+        if self.features.workspaces.previous.is_some() && self.features.workspaces.current.is_some()
+        {
             let (resp, _) = crate::navtree::tree_row(
                 ui,
                 0,

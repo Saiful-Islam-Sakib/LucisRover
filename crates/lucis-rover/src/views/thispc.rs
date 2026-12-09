@@ -62,11 +62,14 @@ struct Section {
 impl App {
     /// Number of drives shown on the page (title row and status bar).
     pub(crate) fn this_pc_count(&self) -> usize {
-        self.places.snapshot().map_or(0, |p| p.drives.len())
+        self.services
+            .places
+            .snapshot()
+            .map_or(0, |p| p.drives.len())
     }
 
     fn this_pc_sections(&self, filter: &str) -> Vec<Section> {
-        let Some(places) = self.places.snapshot() else {
+        let Some(places) = self.services.places.snapshot() else {
             return Vec::new();
         };
         let keep = |c: &Card| filter.is_empty() || c.title.to_lowercase().contains(filter);
@@ -90,7 +93,7 @@ impl App {
         let (mut local, mut network) = (Vec::new(), Vec::new());
         for d in &places.drives {
             let look = self.drive_look(d.letter, d.kind);
-            let title = if self.settings.drive_letter_first {
+            let title = if self.preferences.settings.drive_letter_first {
                 d.title_letter_first()
             } else {
                 d.title()
@@ -173,13 +176,13 @@ impl App {
     }
 
     pub(crate) fn this_pc_page(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        if let Some(error) = self.places.error()
+        if let Some(error) = self.services.places.error()
             && crate::ui::places::error(ui, error)
         {
             self.load_places();
         }
-        if self.places.snapshot().is_none() {
-            if self.places.error().is_none() {
+        if self.services.places.snapshot().is_none() {
+            if self.services.places.error().is_none() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.2);
                     ui.add(egui::Spinner::new().size(22.0).color(t.muted));
@@ -251,7 +254,9 @@ impl App {
                                         .shell_icon
                                         .then(|| {
                                             let px = if card.drive { 40.0 } else { 28.0 };
-                                            self.icons.path_image(&card.path, (px * ppp) as u32)
+                                            self.services
+                                                .icons
+                                                .path_image(&card.path, (px * ppp) as u32)
                                         })
                                         .flatten();
                                     paint_card(ui, card, sec.size, icon, t, &mut act);
