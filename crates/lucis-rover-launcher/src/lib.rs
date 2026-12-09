@@ -10,26 +10,26 @@
 //! Versions sit side by side, so an update never replaces files that are in use, and going back
 //! is just pointing `versions.json` at another folder.
 
+#![forbid(unsafe_code)]
+
 use std::{
     cmp::Ordering,
     fs, io,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use lucis_rover_platform::fs::os_path;
+
+mod state;
+pub use state::State;
+#[cfg(windows)]
+pub use state::VersionStore;
 
 pub const LAUNCHER: &str = "LucisRover.exe";
 pub const APP_EXE: &str = "LucisRover.exe";
+#[cfg(windows)]
 const STATE: &str = "versions.json";
 const HEALTHY: &str = ".started-ok";
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct State {
-    pub current: Option<String>,
-    /// Versions that crashed on their first start; never chosen automatically.
-    pub bad: Vec<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
@@ -67,41 +67,41 @@ impl Layout {
         self.version_dir(v).join(APP_EXE)
     }
 
-    pub fn load(&self) -> State {
-        fs::read(self.root.join(STATE))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self, state: &State) -> io::Result<()> {
-        let tmp = self.root.join(format!("{STATE}.tmp"));
-        fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
-        fs::rename(tmp, self.root.join(STATE))
+    #[cfg(windows)]
+    pub fn load(&self) -> io::Result<VersionStore> {
+        VersionStore::open(&self.root.join(STATE))
     }
 
     /// Installed versions, newest first.
-    pub fn installed(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(self.app_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().join(APP_EXE).is_file())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        v.sort_by(|a, b| cmp_versions(b, a));
-        v
+    pub fn installed(&self) -> io::Result<Vec<String>> {
+        let mut versions = Vec::new();
+        for entry in fs::read_dir(os_path(&self.app_dir()))? {
+            let entry = entry?;
+            let Ok(version) = entry.file_name().into_string() else {
+                continue;
+            };
+            if valid_version(&version) && executable_exists(&self.version_exe(&version))? {
+                versions.push(version);
+            }
+        }
+        versions.sort_by(|a, b| cmp_versions(b, a));
+        Ok(versions)
     }
 
     /// The version to start: the chosen one if it's there and hasn't failed, else the newest
     /// that hasn't failed.
-    pub fn choose(&self, state: &State) -> Option<String> {
-        let ok = |v: &String| !state.bad.contains(v) && self.version_exe(v).is_file();
-        state
-            .current
-            .clone()
-            .filter(ok)
-            .or_else(|| self.installed().into_iter().find(ok))
+    pub fn choose(&self, state: &State) -> io::Result<Option<String>> {
+        state.validate()?;
+        if let Some(version) = &state.current
+            && !state.bad.contains(version)
+            && executable_exists(&self.version_exe(version))?
+        {
+            return Ok(Some(version.clone()));
+        }
+        Ok(self
+            .installed()?
+            .into_iter()
+            .find(|version| !state.bad.contains(version)))
     }
 
     /// Written by the app once its first window has drawn.
@@ -115,20 +115,37 @@ impl Layout {
 
     /// Deletes the oldest versions so at most `keep` remain besides the current one. Folders
     /// still in use (a window of that version is open) are skipped and retried next time.
-    pub fn prune(&self, current: &str, keep: usize) -> Vec<String> {
+    pub fn prune(&self, current: &str, keep: usize) -> io::Result<Vec<String>> {
         let mut removed = Vec::new();
         let others: Vec<String> = self
-            .installed()
+            .installed()?
             .into_iter()
             .filter(|v| v != current)
             .collect();
         for v in others.into_iter().skip(keep) {
-            if fs::remove_dir_all(self.version_dir(&v)).is_ok() {
+            if fs::remove_dir_all(os_path(&self.version_dir(&v))).is_ok() {
                 removed.push(v);
             }
         }
-        removed
+        Ok(removed)
     }
+}
+
+fn executable_exists(path: &Path) -> io::Result<bool> {
+    match fs::metadata(os_path(path)) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn valid_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 40
+        && version.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
 }
 
 /// The text a release key signs for an update package: the version and the package's SHA-256
@@ -188,6 +205,7 @@ mod tests {
         assert_eq!(cmp_versions("v2.0.0", "1.9.9"), Ordering::Greater);
     }
 
+    #[cfg(windows)]
     fn fake(root: &Path, versions: &[&str]) -> Layout {
         let l = Layout::new(root);
         for v in versions {
@@ -198,22 +216,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn choose_skips_bad_and_missing() {
-        let dir = std::env::temp_dir().join(format!("mp-launch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let suffix = lucis_rover_platform::random::bytes::<16>().unwrap();
+        let suffix: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("lucis-launch-{suffix}"));
+        fs::create_dir(&dir).unwrap();
         let l = fake(&dir, &["0.1.0", "0.2.0", "0.10.0"]);
-        assert_eq!(l.installed(), ["0.10.0", "0.2.0", "0.1.0"]);
+        assert_eq!(l.installed().unwrap(), ["0.10.0", "0.2.0", "0.1.0"]);
         let mut s = State::default();
-        assert_eq!(l.choose(&s).as_deref(), Some("0.10.0"));
+        assert_eq!(l.choose(&s).unwrap().as_deref(), Some("0.10.0"));
         s.current = Some("0.2.0".into());
-        assert_eq!(l.choose(&s).as_deref(), Some("0.2.0"));
+        assert_eq!(l.choose(&s).unwrap().as_deref(), Some("0.2.0"));
         s.bad.push("0.2.0".into());
-        assert_eq!(l.choose(&s).as_deref(), Some("0.10.0"));
+        assert_eq!(l.choose(&s).unwrap().as_deref(), Some("0.10.0"));
         s.current = Some("9.9.9".into());
-        assert_eq!(l.choose(&s).as_deref(), Some("0.10.0"));
+        assert_eq!(l.choose(&s).unwrap().as_deref(), Some("0.10.0"));
 
-        assert_eq!(l.prune("0.10.0", 1), ["0.1.0"]);
-        assert_eq!(l.installed(), ["0.10.0", "0.2.0"]);
-        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(l.prune("0.10.0", 1).unwrap(), ["0.1.0"]);
+        assert_eq!(l.installed().unwrap(), ["0.10.0", "0.2.0"]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

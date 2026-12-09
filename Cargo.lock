@@ -2656,6 +2656,8 @@ name = "lucis-rover-launcher"
 version = "0.1.0"
 dependencies = [
  "embed-manifest",
+ "lucis-rover-platform",
+ "lucis-rover-services",
  "serde",
  "serde_json",
 ]

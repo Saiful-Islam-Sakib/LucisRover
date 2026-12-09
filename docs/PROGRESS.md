@@ -114,7 +114,8 @@ configuration owners. Operation history and transfer queues use explicit acknowl
 checkpoints through the same recovery registry. Linux mount records now share that
 protection while retaining restart uncertainty and read-only rechecks. Update-key trust
 now uses acknowledged protected snapshots and cooperating transaction ownership.
-Launcher metadata and the other tracked persistence work remain.
+Launcher choices/failed-version rollback now use protected snapshots too. Installer/
+backup publication and the other tracked persistence work remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -3480,6 +3481,48 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   no host installation/update/registry/UAC/account/permission/Bin/disk/mount mutation;
   passive startup can list WSL. Launcher metadata, installer/backup/publication
   ownership, legacy history and all other tracked R3/Phase 4-5/final gates remain.
+
+### Protected launcher version metadata (complete)
+- The launcher and every app runtime consumer now retain a typed protected
+  `versions.json` snapshot through selection and acknowledged publication. Silent
+  default loads and fixed `versions.json.tmp` writes are removed. A missing file
+  still initializes normally; malformed/incomplete/future/recovery data is kept
+  with an explicit error. Valid JSON keeps the existing current/bad shape.
+- Saved/requested names use the updater's existing single-component version
+  validator before joining paths. Native-aware installed-version enumeration
+  propagates read errors instead of claiming an empty installation. Failed startup
+  is persisted before automatic fallback; an unacknowledged write stops and reports
+  the failure instead of silently launching with unsaved rollback state.
+- App housekeeping loads metadata before destructive legacy cleanup; install and
+  switching retain their original loaded baseline instead of reopening it before
+  save. Read/write conflicts keep the newer primary. The launcher library now
+  forbids unsafe code; its existing native message box remains separate platform
+  extraction work. Dependencies add only the two local platform/services edges.
+- Three new owned store cases cover strict/recovery preservation, initialized/stale
+  writers/legacy temporary input, and honest inventory/invalid selection failures.
+  Two actual-launcher integration cases use only supervised fixture executables:
+  failed-first-start fallback survives restart, corrupt metadata starts nothing,
+  and denied rollback publication stops before launching the fallback.
+  The child entrypoint is ignored except when explicitly supervised by those cases.
+  All **64 selected cases pass / one supervised child entrypoint ignored**
+  (42 app/fifteen shared-store/seven launcher), with fmt, strict three-package
+  all-target Clippy, app/launcher builds and whitespace (`launcher-metadata-gate`).
+  No original-source behavioral-red run or new full-workspace gate is claimed.
+- Final native installed-layout apps 6272/11808 explicitly exit zero with visible
+  versions/trust diagnostics. Exact metadata/manifest/fixture hashes survive; the
+  versions failure also preserves both seeded downloads/partial-directory probes,
+  proving invalid metadata stops before that legacy cleanup. No package is present,
+  no new version/download output is created, and no pixel-equivalence is claimed.
+  App SHA: `DC7F2D1D5FDD070A85210A96D183566A9A80E97BC37745B732538B5936D96A0C`;
+  launcher: `2C8DA26DE47A767DE1438FB49F95B247B43A077448EE11197322BBB2586EB142`.
+  Evidence: `refactor-update-tasks/blocked-{versions,trust}-launcher-store.{json,png}`.
+  Parent trust checkpoint is `7190206`. Only owned processes/fixtures or injected
+  effects; no host installation/update/registry/UAC/account/permission/Bin/disk/
+  mount mutation; passive startup can list WSL.
+  Installer JSON matches the retained schema, but its direct state writer,
+  backup/restore and installer-file publication ownership remain R4 work.
+  No arbitrary-writer CAS/power-loss guarantee; other tracked R3/Phase 4-5 and full
+  workspace/system/regression gates remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

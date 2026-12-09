@@ -15,19 +15,26 @@ use lucis_rover_launcher::Layout;
 const WATCH: Duration = Duration::from_secs(45);
 
 fn main() {
-    let Some(root) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
-    else {
-        return;
-    };
+    if let Err(error) = run() {
+        message(&format!(
+            "Couldn't start Lucis Rover:\n\n{error}\n\nApp version metadata was not reset automatically."
+        ));
+        std::process::exit(1);
+    }
+}
+
+fn run() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let root = exe
+        .parent()
+        .ok_or_else(|| std::io::Error::other("The launcher has no installation folder."))?;
     let layout = Layout::new(root);
     LOG.set(layout.root.join("launcher.log")).ok();
     let _ = std::fs::write(LOG.get().unwrap(), "");
-    let mut state = layout.load();
+    let mut state = layout.load()?;
     let mut failed: Vec<String> = Vec::new();
     loop {
-        let Some(v) = layout.choose(&state) else {
+        let Some(v) = layout.choose(state.state())? else {
             let msg = if failed.is_empty() {
                 "Lucis Rover isn't installed correctly: no app version was found.\n\nPlease \
                  reinstall it."
@@ -58,14 +65,18 @@ fn main() {
                     failed.join(", ")
                 ));
             }
-            return;
+            return Ok(());
         }
         log(&format!("{v} didn't start; marking it bad"));
-        state.bad.push(v.clone());
-        if state.current.as_deref() == Some(v.as_str()) {
-            state.current = None;
-        }
-        let _ = layout.save(&state);
+        state.mark_failed(&v)?;
+        state.save().map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!(
+                    "Couldn't confirm failed-version metadata: {error}. Automatic fallback was stopped; inspect versions.json before retrying."
+                ),
+            )
+        })?;
         failed.push(v);
     }
 }

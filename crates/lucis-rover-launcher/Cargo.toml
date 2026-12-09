@@ -12,7 +12,11 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+lucis-rover-platform.workspace = true
+lucis-rover-services.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [build-dependencies]

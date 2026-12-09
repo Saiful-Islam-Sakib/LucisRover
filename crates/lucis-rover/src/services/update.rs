@@ -16,7 +16,7 @@ use std::{
 };
 
 use ed25519_dalek::{Signature, VerifyingKey};
-use lucis_rover_launcher::{APP_EXE, Layout, cmp_versions};
+use lucis_rover_launcher::{APP_EXE, Layout, cmp_versions, valid_version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -105,6 +105,7 @@ pub fn before_start() {
 /// half-unpacked folders, and forgets failures of versions that are gone.
 fn housekeeping(keep: usize) -> Result<(), String> {
     let Some(l) = layout() else { return Ok(()) };
+    let mut st = l.load().map_err(|error| error.to_string())?;
     let downloads = l.root.join("downloads");
     match fs::remove_dir_all(&downloads) {
         Ok(()) => {}
@@ -118,13 +119,14 @@ fn housekeeping(keep: usize) -> Result<(), String> {
                 .map_err(|error| format!("Couldn't clean an incomplete update: {error}"))?;
         }
     }
-    l.prune(VERSION, keep);
-    let mut st = l.load();
-    let installed = l.installed();
-    let before = st.bad.len();
-    st.bad.retain(|v| installed.contains(v));
-    if st.bad.len() != before {
-        l.save(&st)
+    l.prune(VERSION, keep)
+        .map_err(|error| format!("Couldn't inspect old app versions: {error}"))?;
+    let installed = l.installed().map_err(|error| error.to_string())?;
+    if st
+        .forget_missing_failures(&installed)
+        .map_err(|error| error.to_string())?
+    {
+        st.save()
             .map_err(|error| format!("Couldn't save update housekeeping: {error}"))?;
     }
     Ok(())
@@ -169,28 +171,33 @@ pub struct Installed {
 }
 
 /// Installed versions, newest first (empty for a development or portable copy).
-pub fn installed() -> Vec<Installed> {
+pub fn installed() -> Result<Vec<Installed>, String> {
     let Some(l) = layout() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let st = l.load();
-    let selected = l.choose(&st);
-    l.installed()
+    let st = l.load().map_err(|error| error.to_string())?;
+    let selected = l.choose(st.state()).map_err(|error| error.to_string())?;
+    Ok(l.installed()
+        .map_err(|error| format!("Couldn't inspect installed app versions: {error}"))?
         .into_iter()
         .map(|v| Installed {
             running: v == VERSION,
             selected: selected.as_deref() == Some(v.as_str()),
             started_ok: l.is_healthy(&v),
-            failed: st.bad.contains(&v),
+            failed: st.state().bad.contains(&v),
             has_backup: l.version_dir(&v).join(BACKUP).is_dir(),
             version: v,
         })
-        .collect()
+        .collect())
 }
 
 /// Makes `version` the one that starts next time (a rollback, or going forward again).
 pub fn switch_to(version: &str, restore_settings: bool) -> Result<(), String> {
     let l = layout().ok_or("Only an installed copy can switch versions.")?;
+    let mut st = l.load().map_err(|error| error.to_string())?;
+    if !valid_version(version) {
+        return Err("The requested app version name is invalid.".to_owned());
+    }
     if !l.version_exe(version).is_file() {
         return Err(format!("Version {version} isn't installed any more."));
     }
@@ -201,10 +208,8 @@ pub fn switch_to(version: &str, restore_settings: bool) -> Result<(), String> {
     } else {
         let _ = fs::remove_file(dir.join(RESTORE));
     }
-    let mut st = l.load();
-    st.current = Some(version.to_owned());
-    st.bad.retain(|v| v != version);
-    l.save(&st)
+    st.select(version).map_err(|error| error.to_string())?;
+    st.save()
         .map_err(|e| format!("Couldn't save the version choice: {e}"))
 }
 
@@ -359,14 +364,6 @@ fn fetch_manifest(src: &Source) -> Result<(Manifest, Base), String> {
     Ok((m, base))
 }
 
-fn valid_version(v: &str) -> bool {
-    !v.is_empty()
-        && v.len() <= 40
-        && v.chars().next().is_some_and(|c| c.is_ascii_digit())
-        && v.chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
-}
-
 fn package(m: &Manifest, base: &Base) -> Result<Package, String> {
     let u = m.url.trim();
     if u.starts_with("https://") || u.starts_with("http://") {
@@ -504,8 +501,8 @@ fn install(
 ) -> Result<(), String> {
     let mut trust = TrustStore::open(l)?;
     let v = &m.version;
-    let st = l.load();
-    if st.current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
+    let mut st = l.load().map_err(|error| error.to_string())?;
+    if st.state().current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
         return Ok(());
     }
     // Refuse a retired or uncertified key before downloading anything.
@@ -544,10 +541,8 @@ fn install(
     }
     fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
     backup_config(l);
-    let mut st = l.load();
-    st.current = Some(v.clone());
-    st.bad.retain(|b| b != v);
-    l.save(&st)
+    st.select(v).map_err(|error| error.to_string())?;
+    st.save()
         .map_err(|e| format!("Couldn't save the version choice: {e}"))
 }
 

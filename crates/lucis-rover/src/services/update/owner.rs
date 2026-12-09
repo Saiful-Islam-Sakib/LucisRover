@@ -250,7 +250,7 @@ fn spawn(
             }
         };
         let done = result?;
-        emit(&sender, &worker_wake, Event::Installed(super::installed()))?;
+        emit(&sender, &worker_wake, Event::Installed(super::installed()?))?;
         Ok(done)
     })
 }
