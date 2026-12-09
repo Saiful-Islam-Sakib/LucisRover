@@ -246,6 +246,7 @@ pub(crate) struct Engines {
     pub windows_search: bool,
     pub everything: bool,
     pub content: Option<std::sync::Arc<crate::content_svc::Shared>>,
+    pub scopes: Option<super::search_scopes::Client>,
 }
 
 pub(crate) fn run_best(
@@ -266,15 +267,27 @@ pub(crate) fn run_best(
     if !use_index || !request.index_ok {
         return run(request, cancel);
     }
-    if !crate::winsearch::service_running() {
+    let coverage = engines
+        .scopes
+        .as_ref()
+        .ok_or(super::search_scopes::Error::Closed)
+        .and_then(|scopes| scopes.check(&request.root, cancel));
+    let note = match coverage {
+        Ok(crate::winsearch::Coverage::Indexed) => None,
+        Ok(crate::winsearch::Coverage::Stopped) => {
+            Some("Windows Search service isn't running; searched the folder directly.".into())
+        }
+        Ok(crate::winsearch::Coverage::NotIndexed) => {
+            Some("Folder isn't indexed; searched it directly.".into())
+        }
+        Ok(crate::winsearch::Coverage::Cancelled) => {
+            Some("Windows Search scope check was cancelled; searched the folder directly.".into())
+        }
+        Err(error) => Some(format!("{error}; searched the folder directly.")),
+    };
+    if let Some(note) = note {
         let mut report = run(request, cancel);
-        report.note =
-            Some("Windows Search service isn't running; searched the folder directly.".into());
-        return report;
-    }
-    if !crate::winsearch::is_indexed(&request.root) {
-        let mut report = run(request, cancel);
-        report.note = Some("Folder isn't indexed; searched it directly.".into());
+        report.note = Some(note);
         return report;
     }
     match crate::winsearch::run(&request, cancel) {

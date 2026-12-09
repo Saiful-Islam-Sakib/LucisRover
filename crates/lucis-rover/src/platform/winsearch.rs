@@ -8,12 +8,10 @@ use std::{
 };
 
 use lucis_rover_core::filter;
+use lucis_rover_core::tasks::CancelToken;
 use windows::{
     Win32::System::{
-        Com::{
-            CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance,
-            CoInitializeEx, CoUninitialize,
-        },
+        Com::{CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance},
         Search::{
             CSearchManager, DBACCESSOR_ROWDATA, DBBINDING, DBMEMOWNER_CLIENTOWNED,
             DBPARAMIO_NOTPARAM, DBPART_STATUS, DBPART_VALUE, DBSTATUS_S_OK, DBTYPE_VARIANT,
@@ -42,54 +40,75 @@ const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const COLUMNS: usize = 3;
 const BATCH: usize = 64;
 
-struct Com;
-
-impl Com {
-    fn init() -> Self {
-        // Search threads are fresh, so this can't clash with an existing apartment.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Com
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        unsafe { CoUninitialize() };
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Coverage {
+    Indexed,
+    NotIndexed,
+    Stopped,
+    Cancelled,
 }
 
 /// Whether the Windows Search service (WSearch) is running. COM calls into a stopped service
 /// can block for minutes, so this is checked first.
-pub(crate) fn service_running() -> bool {
+fn service_running() -> Result<bool, String> {
+    // SAFETY: Handles are opened for read-only service queries and closed on every result path;
+    // the service name and status buffer remain valid for each synchronous native call.
     unsafe {
-        let Ok(scm) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else {
-            return false;
-        };
-        let running = OpenServiceW(scm, &HSTRING::from("WSearch"), SERVICE_QUERY_STATUS)
-            .ok()
-            .is_some_and(|svc| {
+        let scm = OpenSCManagerW(None, None, SC_MANAGER_CONNECT)
+            .map_err(|error| format!("Couldn't inspect Windows Search service: {error}"))?;
+        let result = match OpenServiceW(scm, &HSTRING::from("WSearch"), SERVICE_QUERY_STATUS) {
+            Ok(svc) => {
                 let mut status = SERVICE_STATUS::default();
-                let ok = QueryServiceStatus(svc, &mut status).is_ok()
-                    && status.dwCurrentState == SERVICE_RUNNING;
-                let _ = CloseServiceHandle(svc);
-                ok
-            });
-        let _ = CloseServiceHandle(scm);
-        running
+                let result = QueryServiceStatus(svc, &mut status)
+                    .map(|()| status.dwCurrentState == SERVICE_RUNNING)
+                    .map_err(|error| format!("Couldn't query Windows Search service: {error}"));
+                with_cleanup(
+                    result,
+                    CloseServiceHandle(svc).map_err(|error| {
+                        format!("Couldn't close Windows Search service handle: {error}")
+                    }),
+                )
+            }
+            Err(error) => Err(format!("Couldn't open Windows Search service: {error}")),
+        };
+        with_cleanup(
+            result,
+            CloseServiceHandle(scm)
+                .map_err(|error| format!("Couldn't close Windows Search service manager: {error}")),
+        )
     }
 }
 
-/// Whether `root` is inside the folders Windows Search indexes. Gives up after a few seconds
-/// (the stuck helper thread is left to finish on its own).
-pub(crate) fn is_indexed(root: &Path) -> bool {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let root = root.to_path_buf();
-    std::thread::spawn(move || {
-        let _com = Com::init();
-        let _ = tx.send(indexed(&root).unwrap_or(false));
-    });
-    rx.recv_timeout(std::time::Duration::from_secs(3))
-        .unwrap_or(false)
+fn with_cleanup<T>(result: Result<T, String>, cleanup: Result<(), String>) -> Result<T, String> {
+    match (result, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(format!("{error}\n{cleanup}")),
+    }
+}
+
+/// Runs only inside the owned scope worker; cancellation is checked around native calls.
+pub(crate) fn coverage(root: &Path, cancel: &CancelToken) -> Result<Coverage, String> {
+    if cancel.is_cancelled() {
+        return Ok(Coverage::Cancelled);
+    }
+    let running = service_running()?;
+    if cancel.is_cancelled() {
+        return Ok(Coverage::Cancelled);
+    }
+    if !running {
+        return Ok(Coverage::Stopped);
+    }
+    let _apartment = lucis_rover_platform::com::Apartment::mta()
+        .map_err(|error| format!("Windows Search COM initialization failed: {error}"))?;
+    let included = indexed(root).map_err(|error| format!("Windows Search scope: {error}"))?;
+    if cancel.is_cancelled() {
+        Ok(Coverage::Cancelled)
+    } else if included {
+        Ok(Coverage::Indexed)
+    } else {
+        Ok(Coverage::NotIndexed)
+    }
 }
 
 fn indexed(root: &Path) -> windows::core::Result<bool> {
@@ -107,7 +126,8 @@ fn indexed(root: &Path) -> windows::core::Result<bool> {
 /// Runs the search through the index. Name matching is re-checked locally, so results follow the
 /// same wildcard rules as the recursive search; content matching uses the index's word search.
 pub(crate) fn run(request: &SearchRequest, cancel: &AtomicBool) -> Result<SearchReport, String> {
-    let _com = Com::init();
+    let _apartment = lucis_rover_platform::com::Apartment::mta()
+        .map_err(|error| format!("Windows Search COM initialization failed: {error}"))?;
     let sql = build_sql(request);
     query(&sql, request, cancel).map_err(|e| format!("Windows Search: {}", e.message()))
 }
@@ -439,16 +459,19 @@ mod tests {
         );
     }
 
-    /// Needs the Windows Search service; run with `cargo test -- --ignored`.
+    /// Needs Windows Search and an explicitly supplied, nonempty indexed fixture folder.
     #[test]
     #[ignore]
     fn queries_the_live_index() {
-        let home = dirs::home_dir().unwrap();
-        if !service_running() || !is_indexed(&home) {
-            return;
-        }
+        let root = std::env::var_os("LUCIS_ROVER_WINDOWS_SEARCH_TEST_ROOT")
+            .map(PathBuf::from)
+            .expect("Set LUCIS_ROVER_WINDOWS_SEARCH_TEST_ROOT to an owned indexed fixture folder");
+        assert_eq!(
+            coverage(&root, &CancelToken::default()).unwrap(),
+            Coverage::Indexed
+        );
         let req = SearchRequest::new(SearchOptions {
-            root: home,
+            root,
             name_pattern: "*".into(),
             ..Default::default()
         })

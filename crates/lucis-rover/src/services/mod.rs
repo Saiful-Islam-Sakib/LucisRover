@@ -23,6 +23,7 @@ pub(crate) mod plugins;
 pub(crate) mod preview;
 pub(crate) mod scan_receipts;
 pub(crate) mod search;
+pub(crate) mod search_scopes;
 pub(crate) mod shell_host;
 pub(crate) mod snippets;
 pub(crate) mod stores;

@@ -232,6 +232,49 @@ fn parses_sizes() {
 }
 
 #[test]
+fn hidden_search_drives_owned_scope_reads_and_preserves_failed_source_walk_results() {
+    let fixture = Fixture::new();
+    let mut state = SearchState {
+        scopes: crate::services::search_scopes::Queries::with_read(std::sync::Arc::new(|_, _| {
+            Err("owned hidden scope failure".into())
+        })),
+        ..SearchState::default()
+    };
+    state
+        .start(
+            request(&fixture.0),
+            Engines {
+                windows_search: true,
+                ..Engines::default()
+            },
+            &Wake::new(|_| {}),
+        )
+        .unwrap();
+    assert!(!state.open);
+    let notices = finish(&mut state);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].contains("owned hidden scope failure"));
+    assert!(
+        state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("owned hidden scope failure")
+    );
+    let report = state.report.as_ref().unwrap();
+    assert!(!report.indexed && !report.cancelled);
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(report.results[0].path, fixture.0.join("right.rs"));
+    assert!(
+        report
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("owned hidden scope failure")
+    );
+}
+
+#[test]
 fn custom_dates_include_the_whole_end_day() {
     let f = Form {
         root: "C:\\".into(),

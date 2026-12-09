@@ -87,6 +87,7 @@ pub(crate) struct SearchState {
     pub(super) selected: Option<usize>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
+    scopes: crate::services::search_scopes::Queries,
 }
 
 struct Running {
@@ -121,6 +122,7 @@ impl SearchState {
         if let Some(request) = &self.request {
             request.task.cancel();
         }
+        self.scopes.cancel();
     }
 
     pub(super) fn close(&mut self) {
@@ -131,9 +133,10 @@ impl SearchState {
     pub(super) fn start(
         &mut self,
         request: SearchRequest,
-        engines: Engines,
+        mut engines: Engines,
         wake: &Wake,
     ) -> Result<(), String> {
+        engines.scopes = Some(self.scopes.client(wake));
         self.start_worker(wake, move |cancel| {
             search::run_best(request, engines, cancel.flag())
         })
@@ -161,19 +164,25 @@ impl SearchState {
     }
 
     pub(crate) fn poll(&mut self) -> Option<String> {
-        let result = self.request.as_mut()?.task.try_take()?;
-        self.request = None;
-        self.selected = None;
-        match result {
-            Ok(report) => {
-                self.report = Some(report);
-                None
+        let mut notices = self.scopes.poll();
+        if let Some(result) = self
+            .request
+            .as_mut()
+            .and_then(|request| request.task.try_take())
+        {
+            self.request = None;
+            self.selected = None;
+            match result {
+                Ok(report) => self.report = Some(report),
+                Err(error) => notices.push(error.to_string()),
             }
-            Err(error) => {
-                let message = error.to_string();
-                self.error = Some(message.clone());
-                Some(message)
-            }
+        }
+        if notices.is_empty() {
+            None
+        } else {
+            let message = notices.join("\n");
+            self.error = Some(message.clone());
+            Some(message)
         }
     }
 }

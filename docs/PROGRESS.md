@@ -103,7 +103,9 @@ switching now have one named actual-exit owner, bounded receipts and normal-clos
 Terminal startup/read/write/resize/close now retain named owned tasks and the original native
 process handle. Close/Restart and normal quit retain the old session until native resources,
 the original process and workers have actually finished; hidden polling reports failures.
-Confirmed program-close ownership, feature-model composition and persistence remain.
+Confirmed program-close requests now retain reviewed identities, original questions and accepted
+work through actual exit. Windows Search scope probes have a persistent bounded owner and explicit
+walk fallback; Everything status ownership, feature-model composition and persistence remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2943,6 +2945,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Snapshot prerequisite is committed as `bb9013d`. Windows Search/Everything still have
   separately tracked production raw workers, so R3 task-family completion and all remaining
   Phase 3-5/full workspace/system/regression gates are not complete.
+
+- Windows Search scope ownership is complete. A persistent headless owner retains one native
+  task and one bounded queued request; advanced search waits at most three seconds, then walks
+  the original folder with an explicit note. Timeout/cancellation do not free the native slot
+  before actual exit, and late failures remain visible even if the original caller has left.
+  Hidden search continues polling the owner. Service/COM/read/cleanup failures differ from
+  genuine Stopped/NotIndexed outcomes; the shared apartment guard balances initialization.
+  Seven added lifecycle/fallback/model cases and **29 selected cases pass / one opt-in live
+  Windows Search index case ignored** (`winsearch-owned-scope-final-gate`). The test-only
+  initializer lint was corrected; the strengthened model case, formatting, strict app
+  all-target Clippy, build and whitespace pass (`winsearch-owned-scope-verified-gate`).
+  Native disabled/enabled-source replays explicitly exit zero (PIDs 13900/5500), preserving
+  both owned fixture hashes and the two expected results. Disabled-source `scopes.png` matches
+  accepted `after.png` with **zero changed RGBA pixels over 2,052,000 pixels**, no tolerances
+  or masks. A separate enabled-source information hover exits zero (PID 15676) and visibly
+  confirms "Windows Search service isn't running; searched the folder directly."
+  No indexed query is claimed from these captures. The ignored live-index test now requires
+  an explicit owned indexed root rather than defaulting to user data or silently passing.
+  SHA: `184845D3BC0A820D2CCAB1426770080B15273592E75C284AC1E1AE99C517401B`.
+  Evidence: `refactor-advanced-search-tasks/scopes-verification.json`.
+  No registry/service/index configuration, real Bin/disk/account/UAC operation was performed;
+  passive startup can list WSL. Cancellation does not interrupt a blocking SDK call, nor does
+  app exit prove an external COM server stopped. Native query/root identity remains R4 work.
+  Program-close checkpoint is `4d70410`. Everything's detached status refresh is next; R3
+  task-family completion and remaining App/store/platform/provider/docs/final gates are open.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

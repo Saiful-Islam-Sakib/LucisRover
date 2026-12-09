@@ -560,6 +560,7 @@ impl App {
             windows_search: self.settings.windows_search,
             everything: self.settings.everything_ipc,
             content: self.content.shared().cloned(),
+            ..crate::search::Engines::default()
         };
         if let Err(error) =
             self.search
