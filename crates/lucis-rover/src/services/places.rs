@@ -17,6 +17,7 @@ pub(crate) struct Snapshot {
     pub(crate) quick: Vec<(KnownFolder, PathBuf)>,
     pub(crate) drives: Vec<DriveInfo>,
     pub(crate) wsl: Vec<PathBuf>,
+    errors: Vec<String>,
 }
 
 #[derive(Default)]
@@ -63,8 +64,16 @@ impl Places {
         if let Some(result) = update.value {
             match result {
                 Ok(Some(snapshot)) => {
+                    self.error = (!snapshot.errors.is_empty()).then(|| {
+                        format!(
+                            "Some locations couldn't be inspected:\n{}",
+                            snapshot.errors.join("\n")
+                        )
+                    });
+                    if let Some(error) = &self.error {
+                        notices.push(error.clone());
+                    }
                     self.snapshot = Some(snapshot);
-                    self.error = None;
                 }
                 result => {
                     let error = result.err().unwrap_or_else(|| TaskError::Incomplete {
@@ -114,12 +123,22 @@ fn discover(cancel: &CancelToken) -> Option<Snapshot> {
     if cancel.is_cancelled() {
         return None;
     }
-    let drives = win::drives();
-    if cancel.is_cancelled() {
+    let drives = win::drives(cancel);
+    if drives.cancelled || cancel.is_cancelled() {
         return None;
     }
-    let wsl = win::wsl_distros();
-    (!cancel.is_cancelled()).then_some(Snapshot { quick, drives, wsl })
+    let wsl = win::wsl_distros(cancel);
+    if wsl.cancelled || cancel.is_cancelled() {
+        return None;
+    }
+    let mut errors = drives.errors;
+    errors.extend(wsl.errors);
+    Some(Snapshot {
+        quick,
+        drives: drives.items,
+        wsl: wsl.items,
+        errors,
+    })
 }
 
 #[cfg(test)]

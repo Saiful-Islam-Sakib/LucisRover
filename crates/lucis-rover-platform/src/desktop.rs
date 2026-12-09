@@ -8,10 +8,7 @@ use std::{
 
 use windows::{
     Win32::{
-        Storage::FileSystem::{
-            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW,
-            GetVolumeInformationW,
-        },
+        Storage::FileSystem::GetLongPathNameW,
         System::{
             Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
@@ -25,6 +22,9 @@ use windows::{
 };
 
 use crate::wstr::wide;
+
+mod places;
+pub use places::{Discovery, drives, wsl_distros};
 
 /// Expands 8.3 short names (`SAIFUL~1`) to long names. Returns the input if it can't.
 pub fn long_path(path: PathBuf) -> PathBuf {
@@ -218,154 +218,6 @@ impl DriveInfo {
         let name = t.rsplit_once(" (").map(|(n, _)| n).unwrap_or(&t);
         format!("{}: {name}", self.letter)
     }
-}
-
-/// Enumerates drive letters. May be slow for disconnected network drives; call from a worker thread.
-pub fn drives() -> Vec<DriveInfo> {
-    // SAFETY: GetLogicalDrives takes no pointers and returns a scalar mask.
-    let mask = unsafe { GetLogicalDrives() };
-    (0..26u8)
-        .filter(|i| mask & (1 << i) != 0)
-        .map(|i| {
-            let letter = (b'A' + i) as char;
-            let root = PathBuf::from(format!("{letter}:\\"));
-            let root_w = wide(root.as_os_str());
-            // SAFETY: The terminated root remains live through the native call.
-            let kind = match unsafe { GetDriveTypeW(PCWSTR(root_w.as_ptr())) } {
-                2 => DriveKind::Removable,
-                3 => DriveKind::Fixed,
-                4 => DriveKind::Network,
-                5 => DriveKind::Optical,
-                6 => DriveKind::Ram,
-                _ => DriveKind::Unknown,
-            };
-            let mut label = [0u16; 261];
-            let mut fs = [0u16; 261];
-            // SAFETY: The root and both correctly sized output slices remain live.
-            let ok = unsafe {
-                GetVolumeInformationW(
-                    PCWSTR(root_w.as_ptr()),
-                    Some(&mut label),
-                    None,
-                    None,
-                    None,
-                    Some(&mut fs),
-                )
-                .is_ok()
-            };
-            let text = |b: &[u16]| {
-                String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
-            };
-            let (mut free, mut total) = (0u64, 0u64);
-            // SAFETY: The root and initialized scalar output locations remain live.
-            let space = unsafe {
-                GetDiskFreeSpaceExW(
-                    PCWSTR(root_w.as_ptr()),
-                    Some(&mut free),
-                    Some(&mut total),
-                    None,
-                )
-            }
-            .ok()
-            .map(|_| (free, total));
-            DriveInfo {
-                root,
-                letter,
-                label: if ok { text(&label) } else { String::new() },
-                filesystem: if ok { text(&fs) } else { String::new() },
-                kind,
-                space,
-            }
-        })
-        .collect()
-}
-
-/// Installed WSL distributions as `\\wsl.localhost\<name>` paths.
-///
-/// `\\wsl.localhost` only lists distributions that are running, so like Explorer we read the
-/// registered ones from the registry; opening one of the paths starts that distribution.
-pub fn wsl_distros() -> Vec<PathBuf> {
-    let mut names = registered_wsl_distros();
-    if let Ok(iter) = std::fs::read_dir(r"\\wsl.localhost\") {
-        names.extend(iter.filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into())));
-    }
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
-        .into_iter()
-        .map(|n| PathBuf::from(format!(r"\\wsl.localhost\{n}")))
-        .collect()
-}
-
-fn registered_wsl_distros() -> Vec<String> {
-    use windows::{
-        Win32::System::Registry::{
-            HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW,
-            RegGetValueW, RegOpenKeyExW,
-        },
-        core::{PWSTR, w},
-    };
-    let mut key = HKEY::default();
-    // SAFETY: `key` is a live out-parameter; it is closed below.
-    let opened = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Lxss"),
-            None,
-            KEY_READ,
-            &mut key,
-        )
-    };
-    if opened.is_err() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for i in 0.. {
-        let mut sub = [0u16; 256];
-        let mut len = sub.len() as u32;
-        // SAFETY: `sub` holds `len` characters.
-        let r = unsafe {
-            RegEnumKeyExW(
-                key,
-                i,
-                Some(PWSTR(sub.as_mut_ptr())),
-                &mut len,
-                None,
-                None,
-                None,
-                None,
-            )
-        };
-        if r.is_err() {
-            break;
-        }
-        let mut name = [0u16; 256];
-        let mut size = (name.len() * 2) as u32;
-        // SAFETY: `sub` is NUL-terminated by RegEnumKeyExW; `name` holds `size` bytes.
-        let ok = unsafe {
-            RegGetValueW(
-                key,
-                PCWSTR(sub.as_ptr()),
-                w!("DistributionName"),
-                RRF_RT_REG_SZ,
-                None,
-                Some(name.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-        };
-        if ok.is_ok() {
-            let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-            let s = String::from_utf16_lossy(&name[..n]);
-            if !s.is_empty() {
-                out.push(s);
-            }
-        }
-    }
-    // SAFETY: `key` was opened above.
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
-    out
 }
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;

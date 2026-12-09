@@ -3991,6 +3991,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   workspace claim. Native discovery diagnostics remain the separate open Places
   adapter work; other pending Phase 3-5/final gates are not declared complete.
 
+### Native Places discovery diagnostics (complete)
+- Drive and WSL reads now return typed partial discovery reports instead of
+  discarding native failures. Readable facts/siblings remain available; Places
+  retains bounded diagnostics in its existing persistent sidebar/This PC Retry
+  presentation. Existing coalescing, actual-exit and prior-snapshot-on-task-failure
+  behavior is unchanged.
+- Missing optional WSL registry/provider roots differ from access/enumeration
+  failures. Registry value, iteration and close failures survive; a failed value
+  does not hide readable later registrations. Empty optical/removable media
+  remains normal, while unexpected volume/free-space failures are explicit.
+- Native WSL names survive registry/UNC union, sorting and ASCII-insensitive
+  deduplication without reconstructing paths from lossy display strings.
+  Invalid/escaping/NUL share names are rejected explicitly. Reads are bounded
+  to 4,096 entries per source, 64 KiB per registry value, 8 MiB of retained
+  name bytes and twelve diagnostics plus an omission notice per report.
+  Cancellation checkpoints surround native calls; executing calls are not
+  claimed forcibly interruptible.
+- Thirteen new platform cases and one app partial-result/Retry case pass.
+  All **35 distinct selected cases pass** (thirteen isolated platform, five
+  app Places/caption, seventeen dependent storage), with formatting, isolated
+  strict platform/app all-target Clippy, app build and whitespace
+  (`places-discovery-targeted-gate`, `places-discovery-strict-gate`,
+  `places-discovery-final-gate`). The initial byte-array Clippy correction
+  is not behavioral-red evidence. No dependency/version changes.
+- Evidence: `refactor-platform/places-verification.json`; parent `8711431`.
+  Tests inject registry/drive/UNC sources: no live discovery, registry mutation,
+  WSL invocation, mount/disk change or new native UI/full-app/workspace claim.
+  Blank captions were fixed separately in `8711431`. Other remaining
+  platform/provider/identity, Phase 3-5 and final regression gates are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -13,6 +13,7 @@ fn sample(name: &str) -> Snapshot {
         quick: vec![(KnownFolder::Home, PathBuf::from(name))],
         drives: Vec::new(),
         wsl: Vec::new(),
+        errors: Vec::new(),
     }
 }
 
@@ -106,4 +107,41 @@ fn missing_snapshot_finishes_with_an_explicit_failure_instead_of_loading_forever
     assert_eq!(notices.len(), 1);
     assert!(notices[0].contains("stopped without a result"));
     assert!(state.snapshot().is_none() && state.error().is_some());
+}
+
+#[test]
+fn partial_discovery_keeps_usable_rows_and_persistent_diagnostics_until_successful_retry() {
+    let mut state = Places {
+        snapshot: Some(sample("old")),
+        ..Places::default()
+    };
+    let wake = Wake::new(|_| {});
+    state
+        .refresh_using(&wake, |_| {
+            let mut snapshot = sample("readable");
+            snapshot.wsl.push(PathBuf::from(r"\\wsl.localhost\Ubuntu"));
+            snapshot.errors = vec![
+                "drive access denied".into(),
+                "partial WSL enumeration".into(),
+            ];
+            Some(snapshot)
+        })
+        .unwrap();
+    let notices = finish(&mut state);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(home(&state), Some(Path::new("readable")));
+    assert_eq!(
+        state.snapshot().unwrap().wsl,
+        [Path::new(r"\\wsl.localhost\Ubuntu")]
+    );
+    let error = state.error().unwrap();
+    assert!(error.contains("drive access denied") && error.contains("partial WSL enumeration"));
+    assert!(state.poll().is_empty());
+    assert!(state.error().is_some());
+    state
+        .refresh_using(&wake, |_| Some(sample("recovered")))
+        .unwrap();
+    assert!(finish(&mut state).is_empty());
+    assert_eq!(home(&state), Some(Path::new("recovered")));
+    assert!(state.error().is_none());
 }
