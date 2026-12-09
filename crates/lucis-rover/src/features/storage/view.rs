@@ -1,10 +1,7 @@
 //! Storage dashboard (disks, partition bars, volumes, drive aliases), device-change refresh,
 //! and safe eject.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use lucis_rover_core::format::format_size;
@@ -13,15 +10,10 @@ use lucis_rover_storage::{
     Snapshot, Volume, helper::HelperAction,
 };
 
-use crate::app::App;
-
 pub(crate) use super::state::Storage;
 use super::state::*;
 
-/// Device-arrival broadcasts come in bursts; wait for them to settle before rescanning.
-const DEVICE_SETTLE: Duration = Duration::from_millis(700);
-
-enum Action {
+pub(super) enum Action {
     Open(PathBuf),
     Eject(char),
     Rescan,
@@ -67,7 +59,7 @@ fn color_for(snap: &Snapshot, disk: &Disk, part: &Partition) -> Color32 {
 
 const FREE_COLOR: Color32 = Color32::from_rgb(70, 74, 80);
 
-fn health_text(h: Health) -> (&'static str, Color32) {
+pub(super) fn health_text(h: Health) -> (&'static str, Color32) {
     match h {
         Health::Healthy => ("● Healthy", Color32::from_rgb(80, 180, 90)),
         Health::Warning => ("▲ Warning", Color32::from_rgb(230, 170, 40)),
@@ -76,7 +68,7 @@ fn health_text(h: Health) -> (&'static str, Color32) {
     }
 }
 
-fn disk_icon(d: &Disk) -> &'static str {
+pub(super) fn disk_icon(d: &Disk) -> &'static str {
     match d.bus {
         BusKind::Usb => "🔌",
         BusKind::FileBacked | BusKind::Virtual => "📀",
@@ -85,424 +77,270 @@ fn disk_icon(d: &Disk) -> &'static str {
     }
 }
 
-impl App {
-    pub(crate) fn rescan_devices(&mut self) {
-        self.load_places();
-        self.load_storage();
+pub(super) fn show(
+    ctx: &egui::Context,
+    storage: &mut Storage,
+    disk_management: &mut bool,
+) -> Option<Vec<Action>> {
+    if !storage.open {
+        return None;
     }
-
-    /// Rescans drives shortly after Windows reports a device arriving or leaving.
-    pub(crate) fn watch_devices(&mut self, ctx: &egui::Context) {
-        if crate::keyhook::take_device_change() {
-            self.features.storage.rescan_at = Some(Instant::now() + DEVICE_SETTLE);
-        }
-        if let Some(at) = self.features.storage.rescan_at {
-            let now = Instant::now();
-            if now >= at {
-                self.features.storage.rescan_at = None;
-                self.rescan_devices();
-            } else {
-                ctx.request_repaint_after(at - now);
-            }
-        }
-    }
-
-    pub(crate) fn drive_look(&self, letter: char, kind: crate::win::DriveKind) -> DriveLook {
-        use crate::win::DriveKind as K;
-        let mut look = DriveLook {
-            icon: match kind {
-                K::Optical => "💿",
-                K::Network => "🌐",
-                K::Removable => "🔌",
-                _ => "💾",
-            },
-            alias_of: None,
-            network: None,
-            ejectable: matches!(kind, K::Removable | K::Optical),
-            ejecting: self.features.storage.ejecting(letter),
-            detail: None,
-        };
-        let Some(snap) = &self.features.storage.snap else {
-            return look;
-        };
-        if let Some(m) = snap.mapping(letter) {
-            match m.kind {
-                MappingKind::Subst => {
-                    look.icon = "↪";
-                    look.alias_of = Some(m.target.clone());
-                    look.ejectable = false;
+    let mut open = true;
+    let mut actions = Vec::new();
+    storage.manage = *disk_management;
+    egui::Window::new("Storage")
+        .open(&mut open)
+        .default_size([820.0, 560.0])
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("⟳ Rescan").clicked() {
+                    actions.push(Action::Rescan);
                 }
-                MappingKind::Network => look.network = Some(m.target.clone()),
-            }
-            return look;
-        }
-        if let Some((disk, _, vol)) = snap.locate(letter) {
-            look.icon = disk_icon(disk);
-            look.ejectable = ejectable_disk(disk);
-            let mut d = format!("{} · {}", disk.title(), disk.bus.name());
-            if let Some(fs) = &vol.fs {
-                d = format!("{} · {d}", fs.name());
-            }
-            if disk.health != Health::Healthy && disk.health != Health::Unknown {
-                d.push_str(&format!(" · {}", health_text(disk.health).0));
-            }
-            look.detail = Some(d);
-        } else if let Some(v) = snap.volumes.iter().find(|v| v.letter() == Some(letter))
-            && v.drive_type == DriveType::Optical
-        {
-            look.ejectable = true;
-        }
-        look
-    }
-
-    /// Ejects the drive of the active pane's folder (command palette).
-    pub(crate) fn eject_current(&mut self) {
-        let letter = self
-            .current(self.navigation.active)
-            .and_then(|p| p.to_str().map(str::to_owned))
-            .filter(|s| s.get(1..2) == Some(":"))
-            .and_then(|s| s.chars().next())
-            .map(|c| c.to_ascii_uppercase());
-        match letter {
-            Some(l) => self.eject_drive(l),
-            None => self.notify("This folder isn't on a drive that can be ejected."),
-        }
-    }
-
-    pub(crate) fn open_storage(&mut self) {
-        self.features.storage.open = true;
-        if self.features.storage.snap.is_none() {
-            self.load_storage();
-        }
-    }
-
-    pub(crate) fn storage_window(&mut self, ctx: &egui::Context) {
-        if !self.features.storage.open {
-            return;
-        }
-        let mut open = true;
-        let mut actions = Vec::new();
-        self.features.storage.manage = self.preferences.settings.disk_management;
-        egui::Window::new("Storage")
-            .open(&mut open)
-            .default_size([820.0, 560.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("⟳ Rescan").clicked() {
-                        actions.push(Action::Rescan);
-                    }
-                    if self.features.storage.inventory_loading() {
-                        ui.spinner();
-                    }
-                    ui.separator();
-                    if self.features.storage.distributions_loading() {
-                        ui.spinner();
-                        ui.label("Checking WSL…");
-                    } else if !self.features.storage.wsl_distros.is_empty() {
-                        egui::ComboBox::from_label("Linux access via")
-                            .selected_text(
-                                self.features.storage
-                                    .selected_distro
-                                    .as_deref()
-                                    .unwrap_or("Choose a distro"),
-                            )
-                            .show_ui(ui, |ui| {
-                                for distro in &self.features.storage.wsl_distros {
-                                    ui.selectable_value(
-                                        &mut self.features.storage.selected_distro,
-                                        Some(distro.clone()),
-                                        distro,
-                                    );
-                                }
-                            });
-                    }
-                    if let Some(s) = &self.features.storage.snap {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} disk(s) · {} volume(s) · right-click .iso/.vhd/.vhdx files to mount",
-                                s.disks.len(),
-                                s.volumes.len()
-                            ))
-                            .weak(),
-                        );
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.preferences.settings.disk_management, "Disk management")
-                        .on_hover_text(
-                            "Show Format, New partition, Resize and Delete. The disk Windows "
-                                .to_owned()
-                                + "runs from is never offered. Each change asks for administrator "
-                                + "permission.",
-                        );
-                    if self.preferences.settings.disk_management {
-                        ui.label(
-                            RichText::new(
-                                "Formatting and deleting erase data. Back up first.",
-                            )
-                            .color(ui.visuals().warn_fg_color),
-                        );
-                    }
-                });
-                if let Some(error) = self.features.storage.inventory_error() {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                if storage.inventory_loading() {
+                    ui.spinner();
                 }
-                if let Some(error) = self.features.storage.action_error() {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                }
-                if let Some(error) = self.features.storage.persistence_error() {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                    if ui.button("Retry saving mount state").clicked() {
-                        actions.push(Action::RetrySave);
-                    }
-                }
-                if let Some(error) = &self.features.storage.wsl_error {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                } else if !self.features.storage.distributions_loading() && self.features.storage.wsl_distros.is_empty() {
-                    ui.label(
-                        RichText::new(
-                            "Install a normal WSL 2 Linux distribution to browse Linux partitions. Docker Desktop's internal distribution is not supported.",
+                ui.separator();
+                if storage.distributions_loading() {
+                    ui.spinner();
+                    ui.label("Checking WSL…");
+                } else if !storage.wsl_distros.is_empty() {
+                    egui::ComboBox::from_label("Linux access via")
+                        .selected_text(
+                            storage
+                                .selected_distro
+                                .as_deref()
+                                .unwrap_or("Choose a distro"),
                         )
+                        .show_ui(ui, |ui| {
+                            for distro in &storage.wsl_distros {
+                                ui.selectable_value(
+                                    &mut storage.selected_distro,
+                                    Some(distro.clone()),
+                                    distro,
+                                );
+                            }
+                        });
+                }
+                if let Some(s) = &storage.snap {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} disk(s) · {} volume(s) · right-click .iso/.vhd/.vhdx files to mount",
+                            s.disks.len(),
+                            s.volumes.len()
+                        ))
                         .weak(),
                     );
                 }
-                ui.separator();
-                let Some(snap) = &self.features.storage.snap else {
-                    ui.label(if self.features.storage.inventory_loading() {
-                        "Reading disks…"
-                    } else {
-                        "No disk inventory is available. Use Rescan to retry."
-                    });
-                    return;
-                };
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| {
-                        for disk in &snap.disks {
-                            disk_card(ui, snap, disk, &self.features.storage, &mut actions);
-                            ui.add_space(10.0);
-                        }
-                        other_volumes(ui, snap, &self.features.storage, &mut actions);
-                        aliases(ui, snap, &mut actions);
-                    });
             });
-        if !open {
-            self.features.storage.open = false;
-        }
-        for a in actions {
-            match a {
-                Action::Open(p) => self.navigate(self.navigation.active, p),
-                Action::Eject(l) => self.eject_drive(l),
-                Action::Rescan => self.rescan_devices(),
-                Action::Select(d, i) => self.features.storage.selected = Some((d, i)),
-                Action::Health(d, title) => self.open_drive_health(d, title),
-                Action::DiskOp(kind) => {
-                    self.features.storage.disk_op = Some(crate::diskmgmt_ui::DiskOp::new(kind));
+            ui.horizontal(|ui| {
+                ui.checkbox(disk_management, "Disk management")
+                    .on_hover_text(
+                        "Show Format, New partition, Resize and Delete. The disk Windows "
+                            .to_owned()
+                            + "runs from is never offered. Each change asks for administrator "
+                            + "permission.",
+                    );
+                if *disk_management {
+                    ui.label(
+                        RichText::new(
+                            "Formatting and deleting erase data. Back up first.",
+                        )
+                        .color(ui.visuals().warn_fg_color),
+                    );
                 }
-                Action::AddMountPoint(volume) => {
-                    let letter = self
-                        .features
-                        .storage
-                        .snap
-                        .as_ref()
-                        .and_then(available_letters)
-                        .and_then(|letters| letters.first().copied())
-                        .unwrap_or('D');
-                    self.features.storage.dialog = Some(StorageDialog::AddMountPoint {
-                        volume,
-                        letter,
-                        folder: r"C:\Mounts\NewVolume\".into(),
-                        use_folder: false,
-                    });
-                }
-                Action::RemoveMountPoint(path) => {
-                    self.features.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
-                }
-                Action::MountLinux(disk, partition, distro, writable) => {
-                    self.start_linux_mount(disk, partition, distro, writable, false);
-                }
-                Action::RemountLinux(disk, partition, distro, writable) => {
-                    self.start_linux_mount(disk, partition, distro, writable, true);
-                }
-                Action::ConfirmWritable(disk, partition, distro, remount) => {
-                    self.features.storage.dialog = Some(StorageDialog::LinuxWritable {
-                        disk: Box::new(disk),
-                        partition: Box::new(partition),
-                        distro,
-                        remount,
-                    });
-                }
-                Action::UnmountLinux(disk, partition, distro) => {
-                    self.start_linux_unmount(disk, partition, distro);
-                }
-                Action::CheckLinux(disk, partition, distro) => {
-                    self.check_linux_mount(disk, partition, distro);
-                }
-                Action::RetrySave => {
-                    if let Err(error) = self.save_linux_mounts() {
-                        self.notify(error);
-                    }
+            });
+            if let Some(error) = storage.inventory_error() {
+                ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+            }
+            if let Some(error) = storage.action_error() {
+                ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+            }
+            if let Some(error) = storage.persistence_error() {
+                ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                if ui.button("Retry saving mount state").clicked() {
+                    actions.push(Action::RetrySave);
                 }
             }
-        }
-        self.storage_dialog(ctx);
-        if let Some(mut op) = self.features.storage.disk_op.take()
-            && self.disk_op_dialog(ctx, &mut op)
-        {
-            self.features.storage.disk_op = Some(op);
-        }
+            if let Some(error) = &storage.wsl_error {
+                ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+            } else if !storage.distributions_loading() && storage.wsl_distros.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Install a normal WSL 2 Linux distribution to browse Linux partitions. Docker Desktop's internal distribution is not supported.",
+                    )
+                    .weak(),
+                );
+            }
+            ui.separator();
+            let Some(snap) = &storage.snap else {
+                ui.label(if storage.inventory_loading() {
+                    "Reading disks…"
+                } else {
+                    "No disk inventory is available. Use Rescan to retry."
+                });
+                return;
+            };
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    for disk in &snap.disks {
+                        disk_card(ui, snap, disk, storage, &mut actions);
+                        ui.add_space(10.0);
+                    }
+                    other_volumes(ui, snap, storage, &mut actions);
+                    aliases(ui, snap, &mut actions);
+                });
+        });
+    if !open {
+        storage.open = false;
     }
 
-    fn storage_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut dialog) = self.features.storage.dialog.clone() else {
-            return;
-        };
-        let mut open = true;
-        let mut cancel = false;
-        let mut request = None;
-        let mut linux_write = None;
-        let title = match dialog {
-            StorageDialog::AddMountPoint { .. } => "Add mount point",
-            StorageDialog::RemoveMountPoint(_) => "Remove mount point",
-            StorageDialog::LinuxWritable { .. } => "Write to a Linux partition?",
-        };
-        egui::Window::new(title)
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| match &mut dialog {
-                StorageDialog::AddMountPoint {
-                    volume,
-                    letter,
-                    folder,
-                    use_folder,
-                } => {
-                    let available = self
-                        .features
-                        .storage
-                        .snap
-                        .as_ref()
-                        .and_then(available_letters);
-                    ui.label("Choose a drive letter or an existing empty folder.");
-                    ui.horizontal(|ui| {
-                        ui.radio_value(use_folder, false, "Drive letter");
-                        ui.radio_value(use_folder, true, "Folder");
-                    });
-                    if *use_folder {
-                        ui.add(egui::TextEdit::singleline(folder).desired_width(300.0));
-                        ui.label(
-                            RichText::new("The folder must already exist and be empty.")
-                                .small()
-                                .weak(),
-                        );
-                    } else if let Some(letters) = &available {
-                        egui::ComboBox::from_label("Drive letter")
-                            .selected_text(format!("{letter}:"))
-                            .show_ui(ui, |ui| {
-                                for &candidate in letters {
-                                    ui.selectable_value(letter, candidate, format!("{candidate}:"));
-                                }
-                            });
-                    } else {
-                        ui.label("No unused drive letters are available.");
-                    }
-                    let target_ready = *use_folder
-                        || available
-                            .as_ref()
-                            .is_some_and(|letters| letters.contains(letter));
-                    if ui
-                        .add_enabled(target_ready, egui::Button::new("Mount"))
-                        .clicked()
-                    {
-                        request = Some(HelperAction::SetMountPoint {
-                            volume_path: volume.clone(),
-                            mount_point: if *use_folder {
-                                folder.clone()
-                            } else {
-                                format!("{letter}:\\")
-                            },
+    Some(actions)
+}
+
+pub(super) struct DialogOutcome {
+    pub(super) open: bool,
+    pub(super) request: Option<HelperAction>,
+    pub(super) linux_write: Option<(Box<Disk>, Box<Partition>, String, bool)>,
+}
+
+pub(super) fn dialog(
+    ctx: &egui::Context,
+    dialog: &mut StorageDialog,
+    snapshot: Option<&Snapshot>,
+) -> DialogOutcome {
+    let mut open = true;
+    let mut cancel = false;
+    let mut request = None;
+    let mut linux_write = None;
+    let title = match dialog {
+        StorageDialog::AddMountPoint { .. } => "Add mount point",
+        StorageDialog::RemoveMountPoint(_) => "Remove mount point",
+        StorageDialog::LinuxWritable { .. } => "Write to a Linux partition?",
+    };
+    egui::Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| match dialog {
+            StorageDialog::AddMountPoint {
+                volume,
+                letter,
+                folder,
+                use_folder,
+            } => {
+                let available = snapshot.and_then(available_letters);
+                ui.label("Choose a drive letter or an existing empty folder.");
+                ui.horizontal(|ui| {
+                    ui.radio_value(use_folder, false, "Drive letter");
+                    ui.radio_value(use_folder, true, "Folder");
+                });
+                if *use_folder {
+                    ui.add(egui::TextEdit::singleline(folder).desired_width(300.0));
+                    ui.label(
+                        RichText::new("The folder must already exist and be empty.")
+                            .small()
+                            .weak(),
+                    );
+                } else if let Some(letters) = &available {
+                    egui::ComboBox::from_label("Drive letter")
+                        .selected_text(format!("{letter}:"))
+                        .show_ui(ui, |ui| {
+                            for &candidate in letters {
+                                ui.selectable_value(letter, candidate, format!("{candidate}:"));
+                            }
                         });
+                } else {
+                    ui.label("No unused drive letters are available.");
+                }
+                let target_ready = *use_folder
+                    || available
+                        .as_ref()
+                        .is_some_and(|letters| letters.contains(letter));
+                if ui
+                    .add_enabled(target_ready, egui::Button::new("Mount"))
+                    .clicked()
+                {
+                    request = Some(HelperAction::SetMountPoint {
+                        volume_path: volume.clone(),
+                        mount_point: if *use_folder {
+                            folder.clone()
+                        } else {
+                            format!("{letter}:\\")
+                        },
+                    });
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            }
+            StorageDialog::LinuxWritable {
+                disk,
+                partition,
+                distro,
+                remount,
+            } => {
+                ui.set_max_width(460.0);
+                ui.label(
+                    "Changes are written by WSL's Linux kernel, the same driver Linux uses, \
+                     so ext4, Btrfs, XFS and F2FS are handled properly. Before you continue:",
+                );
+                ui.add_space(4.0);
+                for line in [
+                    "• No other system may have this partition open. If Linux on this disk \
+                     is hibernated or suspended, shut it down first, or its data can be lost.",
+                    "• Files keep their Linux owners and permissions: you can change only \
+                     what your WSL user may change.",
+                    "• Unmount before unplugging the disk or starting Linux from it.",
+                ] {
+                    ui.label(line);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let label = if *remount {
+                        "Make writable"
+                    } else {
+                        "Mount read-write"
+                    };
+                    if ui.button(label).clicked() {
+                        linux_write =
+                            Some((disk.clone(), partition.clone(), distro.clone(), *remount));
+                        cancel = true;
                     }
                     if ui.button("Cancel").clicked() {
                         cancel = true;
                     }
-                }
-                StorageDialog::LinuxWritable {
-                    disk,
-                    partition,
-                    distro,
-                    remount,
-                } => {
-                    ui.set_max_width(460.0);
-                    ui.label(
-                        "Changes are written by WSL's Linux kernel, the same driver Linux uses, \
-                         so ext4, Btrfs, XFS and F2FS are handled properly. Before you continue:",
-                    );
-                    ui.add_space(4.0);
-                    for line in [
-                        "• No other system may have this partition open. If Linux on this disk \
-                         is hibernated or suspended, shut it down first, or its data can be lost.",
-                        "• Files keep their Linux owners and permissions: you can change only \
-                         what your WSL user may change.",
-                        "• Unmount before unplugging the disk or starting Linux from it.",
-                    ] {
-                        ui.label(line);
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let label = if *remount {
-                            "Make writable"
-                        } else {
-                            "Mount read-write"
-                        };
-                        if ui.button(label).clicked() {
-                            linux_write =
-                                Some((disk.clone(), partition.clone(), distro.clone(), *remount));
-                            cancel = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                    });
-                }
-                StorageDialog::RemoveMountPoint(path) => {
-                    ui.label(format!(
-                        "Remove {path}? This does not delete the volume's data."
-                    ));
-                    ui.horizontal(|ui| {
-                        if ui.button("Remove mount point").clicked() {
-                            request = Some(HelperAction::RemoveMountPoint {
-                                mount_point: path.clone(),
-                            });
-                            cancel = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                    });
-                }
-            });
-        open &= !cancel;
-        if let Some((disk, partition, distro, remount)) = linux_write {
-            self.start_linux_mount(*disk, *partition, distro, true, remount);
-        }
-        self.features.storage.dialog = if let Some(action) = request {
-            match self.start_storage_helper(action) {
-                Ok(()) => None,
-                Err(error) => {
-                    self.notify(error);
-                    Some(dialog)
-                }
+                });
             }
-        } else {
-            open.then_some(dialog)
-        };
+            StorageDialog::RemoveMountPoint(path) => {
+                ui.label(format!(
+                    "Remove {path}? This does not delete the volume's data."
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Remove mount point").clicked() {
+                        request = Some(HelperAction::RemoveMountPoint {
+                            mount_point: path.clone(),
+                        });
+                        cancel = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            }
+        });
+    open &= !cancel;
+
+    DialogOutcome {
+        open,
+        request,
+        linux_write,
     }
 }
 
-fn available_letters(snap: &Snapshot) -> Option<Vec<char>> {
+pub(super) fn available_letters(snap: &Snapshot) -> Option<Vec<char>> {
     let occupied = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
     if occupied == 0 {
         return None;

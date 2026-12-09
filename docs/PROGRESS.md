@@ -3171,6 +3171,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   claimed. System/transfer boundaries, other R3/Phase 4-5 and final full workspace/
   system/regression gates remain unfinished.
 
+- Advanced search, cloud (including recovery), network, Storage and disk-management
+  rendering now receive bounded feature state/context and return typed outcomes.
+  Their App controllers retain task ownership, discovery timing, validation, admission,
+  cancellation/install/close/submit priority and mount/dialog sequencing.
+  All 34 retained helpers, 30 moved App entry bodies and 17 adapted renderers are
+  source-verified. Proof-tail indentation was normalized; no product failure is inferred
+  from that tooling mismatch. All **61 selected cases**, fmt, strict app all-target
+  Clippy/build/whitespace pass (`feature-environments-system-final-gate`).
+  Ten native apps explicitly exit zero with unchanged owned fixture hashes/topology.
+  Search, cloud prerequisites and Map network drive are raw-zero over 2,052,000 RGBA
+  pixels each, without masks/tolerances. Storage differs in 79 live C: free-space-digit
+  pixels (172 versus 171 GB), bounds `[1095,847,1104,860)`; alpha/all other pixels match.
+  Add network location shows the intended dialog in both images, but before contains
+  an unexpected comma in Address/derived Name while after is empty. Its 6,455 changes
+  are confined to those fields, Save enabled state and elapsed text. Both are retained;
+  unmatched input is rejected as pixel-equivalence coverage, not attributed to a product
+  fix. R4 CI retains exclusive/asserted replay input as well as action readiness.
+  SHA: `1B32230D8A61AB5BDA1D3EAD9FAE6FA7D159C386463D931D9D078FBCDE88F635`.
+  Evidence: `refactor-feature-environments/systems-verification.json`; parent `662df29`.
+  No search submission, network discovery/server query/connection/credential/disconnect,
+  backend/installer/recovery submission, SMART/UAC/mount/eject/disk/permission/Bin/
+  unrelated-process mutation or pending-work quit UI was exercised. Passive startup can
+  list WSL. Transfer boundaries, other R3/Phase 4-5 and final full workspace/system/
+  regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

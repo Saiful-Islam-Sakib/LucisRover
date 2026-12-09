@@ -8,9 +8,8 @@ use eframe::egui::{
 };
 
 use crate::{
-    app::App,
     fonts,
-    search::{FileKind, SearchRequest, SearchResult},
+    search::{FileKind, SearchResult},
     theme::{self, Theme, glyph},
     ui::widgets::{chip, field, ghost_button, heading, primary_button, switch},
 };
@@ -22,7 +21,7 @@ pub(crate) const DRAWER_W: f32 = 392.0;
 
 const ROW_H: f32 = 46.0;
 
-enum Action {
+pub(super) enum Action {
     Start,
     Cancel,
     Close,
@@ -35,544 +34,412 @@ enum Action {
     CopyPath(PathBuf),
 }
 
-impl App {
-    pub(crate) fn restore_saved_searches(&mut self) -> Result<(), String> {
-        let Some(contents) = crate::session::Session::read_config("saved-searches.json") else {
-            return Ok(());
-        };
-        self.features.search.saved = serde_json::from_str(&contents)
-            .map_err(|error| format!("Couldn't read saved searches: {error}"))?;
-        Ok(())
+pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: String) -> Vec<Action> {
+    let t = Theme::get(ui.ctx());
+    let mut actions = Vec::new();
+    let full = ui.max_rect();
+    if t.liquid.is_none() {
+        ui.painter()
+            .vline(full.left() + 0.5, full.y_range(), Stroke::new(1.0, t.line));
     }
+    ui.add_space(14.0);
+    header(ui, &t, &mut actions);
+    ui.add_space(10.0);
 
-    fn write_saved_searches(&mut self) {
-        match serde_json::to_string_pretty(&self.features.search.saved)
-            .map_err(|error| format!("Couldn't serialize saved searches: {error}"))
-            .and_then(|json| {
-                crate::session::Session::write_config("saved-searches.json", &json)
-                    .map_err(|error| format!("Couldn't save searches: {error}"))
-            }) {
-            Ok(()) => self.features.search.error = None,
-            Err(error) => self.features.search.error = Some(error),
-        }
-    }
-
-    fn save_current_search(&mut self) {
-        let f = &self.features.search.form;
-        let query = [f.name_pattern.trim(), f.content_pattern.trim()]
-            .into_iter()
-            .find(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| (f.kind != FileKind::Any).then(|| f.kind.label().to_owned()));
-        let Some(query) = query else {
-            self.features.search.error =
-                Some("Enter something to search for before saving.".into());
-            return;
-        };
-        let root_name = PathBuf::from(f.root.trim())
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| f.root.clone());
-        let saved = SavedSearch {
-            label: format!("{query} · {root_name}"),
-            form: f.clone(),
-        };
-        self.features
-            .search
-            .saved
-            .retain(|entry| entry.form != saved.form);
-        self.features.search.saved.push(saved);
-        if self.features.search.saved.len() > 50 {
-            self.features.search.saved.remove(0);
-        }
-        self.write_saved_searches();
-    }
-
-    pub(crate) fn open_search(&mut self) {
-        self.features.search.toggle(self.default_search_root());
-    }
-
-    fn default_search_root(&self) -> String {
-        self.current(self.navigation.active)
-            .or_else(dirs::home_dir)
-            .map(|path| crate::win::long_path(path).to_string_lossy().into_owned())
-            .unwrap_or_default()
-    }
-
-    /// The drawer's contents, inside the right panel the app reserves while it's open.
-    pub(crate) fn search_drawer(&mut self, ui: &mut Ui) {
-        let t = Theme::get(ui.ctx());
-        let mut actions = Vec::new();
-        let full = ui.max_rect();
-        if t.liquid.is_none() {
-            ui.painter()
-                .vline(full.left() + 0.5, full.y_range(), Stroke::new(1.0, t.line));
-        }
-        ui.add_space(14.0);
-        header(ui, &t, &mut actions);
-        ui.add_space(10.0);
-
-        let has_results = self.features.search.report.is_some() || self.features.search.running();
-        let form_h = if has_results {
-            (ui.available_height() * 0.62).max(220.0)
-        } else {
-            ui.available_height() - 64.0
-        };
-        egui::ScrollArea::vertical()
-            .id_salt("search-form")
-            .max_height(form_h)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.add_space(2.0);
-                self.form_ui(ui, &t, &mut actions);
-                ui.add_space(6.0);
-            });
-        ui.add_space(8.0);
-        self.footer(ui, &t, &mut actions);
-        if let Some(error) = &self.features.search.error {
+    let has_results = search.report.is_some() || search.running();
+    let form_h = if has_results {
+        (ui.available_height() * 0.62).max(220.0)
+    } else {
+        ui.available_height() - 64.0
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("search-form")
+        .max_height(form_h)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.add_space(2.0);
+            form_ui(ui, &t, search, current, &mut actions);
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                theme::paint_glyph(
-                    ui,
-                    ui.cursor().min + Vec2::new(7.0, 9.0),
-                    glyph::WARNING,
-                    13.0,
-                    t.danger,
-                );
-                ui.add_space(20.0);
-                ui.label(RichText::new(error).color(t.danger).size(t.small() + 0.5));
-            });
-        }
-        if has_results {
-            ui.add_space(10.0);
-            self.results_ui(ui, &t, &mut actions);
-        }
-        for action in actions {
-            self.search_action(action);
-        }
+        });
+    ui.add_space(8.0);
+    footer(ui, &t, search, &mut actions);
+    if let Some(error) = &search.error {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            theme::paint_glyph(
+                ui,
+                ui.cursor().min + Vec2::new(7.0, 9.0),
+                glyph::WARNING,
+                13.0,
+                t.danger,
+            );
+            ui.add_space(20.0);
+            ui.label(RichText::new(error).color(t.danger).size(t.small() + 0.5));
+        });
+    }
+    if has_results {
+        ui.add_space(10.0);
+        results_ui(ui, &t, search, &mut actions);
     }
 
-    fn search_action(&mut self, action: Action) {
-        match action {
-            Action::Start => self.start_search(),
-            Action::Cancel => self.features.search.stop(),
-            Action::Close => self.features.search.close(),
-            Action::Reset => {
-                let root = std::mem::take(&mut self.features.search.form.root);
-                self.features.search.form = Form {
-                    root,
-                    ..Form::default()
-                };
-                self.features.search.error = None;
-            }
-            Action::Save => self.save_current_search(),
-            Action::Load(form) => {
-                self.features.search.form = form;
-                self.features.search.error = None;
-                self.start_search();
-            }
-            Action::Forget(i) => {
-                if i < self.features.search.saved.len() {
-                    self.features.search.saved.remove(i);
-                    self.write_saved_searches();
-                }
-            }
-            Action::Open(path, is_dir) => {
-                if is_dir {
-                    self.navigate(self.navigation.active, path);
-                } else {
-                    self.open_files(vec![path]);
-                }
-            }
-            Action::Reveal(path) => {
-                if let Some(dir) = path.parent() {
-                    let s = self.navigation.active;
-                    self.navigation.sides[s].address = None;
-                    self.pane_mut(s).navigate_selecting(dir.to_path_buf(), path);
-                }
-            }
-            Action::CopyPath(path) => self.ctx.copy_text(path.display().to_string()),
-        }
-    }
+    actions
+}
 
-    fn form_ui(&mut self, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-        let enabled = !self.features.search.running();
-        let current = self.default_search_root();
-        let f = &mut self.features.search.form;
-        let collapsed = &mut self.features.search.filters_collapsed;
-        let pad = 18.0;
-        let mut submit = false;
-        let inner = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width() - pad);
-                    add(ui);
-                });
+fn form_ui(
+    ui: &mut Ui,
+    t: &Theme,
+    search: &mut SearchState,
+    current: String,
+    actions: &mut Vec<Action>,
+) {
+    let enabled = !search.running();
+    let f = &mut search.form;
+    let collapsed = &mut search.filters_collapsed;
+    let pad = 18.0;
+    let mut submit = false;
+    let inner = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - pad);
+                add(ui);
             });
-        };
-        ui.add_enabled_ui(enabled, |ui| {
-            inner(ui, &mut |ui| {
-                heading(ui, t, "Look in");
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - 40.0;
-                    let r = field(
-                        ui,
-                        t,
-                        "root",
-                        &mut f.root,
-                        "Folder path",
-                        Some(glyph::FOLDER),
-                        w,
-                    );
-                    submit |= entered(ui, &r);
-                    let here = theme::icon_button_sized(ui, glyph::HOME, true, 34.0, 14.0)
-                        .on_hover_text("Use the current folder");
-                    if here.clicked() {
-                        f.root = current.clone();
-                    }
-                });
-
-                heading(ui, t, "File name");
-                let w = ui.available_width();
-                let name = field(
-                    ui,
-                    t,
-                    "name",
-                    &mut f.name_pattern,
-                    "e.g. report or *.pdf",
-                    Some(glyph::DOCUMENT),
-                    w,
-                );
-                submit |= entered(ui, &name);
-                if std::mem::take(&mut self.features.search.focus) {
-                    name.request_focus();
-                }
-
-                heading(ui, t, "Containing text");
+        });
+    };
+    ui.add_enabled_ui(enabled, |ui| {
+        inner(ui, &mut |ui| {
+            heading(ui, t, "Look in");
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 40.0;
                 let r = field(
                     ui,
                     t,
-                    "content",
-                    &mut f.content_pattern,
-                    "Words or phrase inside files",
-                    Some(glyph::SEARCH),
+                    "root",
+                    &mut f.root,
+                    "Folder path",
+                    Some(glyph::FOLDER),
                     w,
                 );
                 submit |= entered(ui, &r);
+                let here = theme::icon_button_sized(ui, glyph::HOME, true, 34.0, 14.0)
+                    .on_hover_text("Use the current folder");
+                if here.clicked() {
+                    f.root = current.clone();
+                }
+            });
+
+            heading(ui, t, "File name");
+            let w = ui.available_width();
+            let name = field(
+                ui,
+                t,
+                "name",
+                &mut f.name_pattern,
+                "e.g. report or *.pdf",
+                Some(glyph::DOCUMENT),
+                w,
+            );
+            submit |= entered(ui, &name);
+            if std::mem::take(&mut search.focus) {
+                name.request_focus();
+            }
+
+            heading(ui, t, "Containing text");
+            let r = field(
+                ui,
+                t,
+                "content",
+                &mut f.content_pattern,
+                "Words or phrase inside files",
+                Some(glyph::SEARCH),
+                w,
+            );
+            submit |= entered(ui, &r);
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                toggle_chip(ui, t, "Aa", "Match case", &mut f.match_case);
+                toggle_chip(ui, t, "ab", "Whole word", &mut f.whole_word);
+                toggle_chip(ui, t, ".*", "Regex", &mut f.regex);
+            });
+
+            if filters_header(ui, t, f, *collapsed) {
+                *collapsed = !*collapsed;
+            }
+            if *collapsed {
+                return;
+            }
+            heading(ui, t, "File type");
+            chips(ui, |ui| {
+                for k in FileKind::ALL {
+                    if chip(ui, t, k.label(), f.kind == k).clicked() {
+                        f.kind = k;
+                    }
+                }
+            });
+
+            heading(ui, t, "Date modified");
+            chips(ui, |ui| {
+                for (d, label) in DatePreset::ALL {
+                    if chip(ui, t, label, f.date == d).clicked() {
+                        f.date = d;
+                    }
+                }
+            });
+            if f.date == DatePreset::Custom {
                 ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    toggle_chip(ui, t, "Aa", "Match case", &mut f.match_case);
-                    toggle_chip(ui, t, "ab", "Whole word", &mut f.whole_word);
-                    toggle_chip(ui, t, ".*", "Regex", &mut f.regex);
-                });
+                submit |= range_fields(
+                    ui,
+                    t,
+                    ("from", &mut f.date_from),
+                    ("to", &mut f.date_to),
+                    "YYYY-MM-DD",
+                );
+            }
 
-                if filters_header(ui, t, f, *collapsed) {
-                    *collapsed = !*collapsed;
-                }
-                if *collapsed {
-                    return;
-                }
-                heading(ui, t, "File type");
-                chips(ui, |ui| {
-                    for k in FileKind::ALL {
-                        if chip(ui, t, k.label(), f.kind == k).clicked() {
-                            f.kind = k;
-                        }
+            heading(ui, t, "Size");
+            chips(ui, |ui| {
+                for (s, label, tip) in SizePreset::ALL {
+                    let r = chip(ui, t, label, f.size == s);
+                    let r = if tip.is_empty() {
+                        r
+                    } else {
+                        r.on_hover_text(tip)
+                    };
+                    if r.clicked() {
+                        f.size = s;
                     }
-                });
-
-                heading(ui, t, "Date modified");
-                chips(ui, |ui| {
-                    for (d, label) in DatePreset::ALL {
-                        if chip(ui, t, label, f.date == d).clicked() {
-                            f.date = d;
-                        }
-                    }
-                });
-                if f.date == DatePreset::Custom {
-                    ui.add_space(6.0);
-                    submit |= range_fields(
-                        ui,
-                        t,
-                        ("from", &mut f.date_from),
-                        ("to", &mut f.date_to),
-                        "YYYY-MM-DD",
-                    );
                 }
+            });
+            if f.size == SizePreset::Custom {
+                ui.add_space(6.0);
+                submit |= range_fields(
+                    ui,
+                    t,
+                    ("min", &mut f.size_min),
+                    ("max", &mut f.size_max),
+                    "e.g. 10 MB",
+                );
+            }
 
-                heading(ui, t, "Size");
-                chips(ui, |ui| {
-                    for (s, label, tip) in SizePreset::ALL {
-                        let r = chip(ui, t, label, f.size == s);
-                        let r = if tip.is_empty() {
-                            r
-                        } else {
-                            r.on_hover_text(tip)
-                        };
-                        if r.clicked() {
-                            f.size = s;
-                        }
-                    }
-                });
-                if f.size == SizePreset::Custom {
-                    ui.add_space(6.0);
-                    submit |= range_fields(
-                        ui,
-                        t,
-                        ("min", &mut f.size_min),
-                        ("max", &mut f.size_max),
-                        "e.g. 10 MB",
-                    );
-                }
-
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    switch(ui, t, &mut f.include_hidden);
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("Include hidden and system files").color(t.text));
-                });
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                switch(ui, t, &mut f.include_hidden);
+                ui.add_space(6.0);
+                ui.label(RichText::new("Include hidden and system files").color(t.text));
             });
         });
-        if submit && enabled {
-            actions.push(Action::Start);
-        }
+    });
+    if submit && enabled {
+        actions.push(Action::Start);
     }
+}
 
-    fn footer(&mut self, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.add_enabled_ui(!self.features.search.running(), |ui| {
-                let saved = ghost_button(ui, t, Some(glyph::STAR), "Saved", true)
-                    .on_hover_text("Saved searches");
-                egui::Popup::menu(&saved).show(|ui| {
-                    ui.set_min_width(240.0);
-                    if ui.button(theme::mi("Save this search")).clicked() {
-                        actions.push(Action::Save);
+fn footer(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_enabled_ui(!search.running(), |ui| {
+            let saved = ghost_button(ui, t, Some(glyph::STAR), "Saved", true)
+                .on_hover_text("Saved searches");
+            egui::Popup::menu(&saved).show(|ui| {
+                ui.set_min_width(240.0);
+                if ui.button(theme::mi("Save this search")).clicked() {
+                    actions.push(Action::Save);
+                }
+                if !search.saved.is_empty() {
+                    ui.separator();
+                }
+                for (i, s) in search.saved.iter().enumerate().rev() {
+                    let r = ui.button(&s.label);
+                    if r.clicked() {
+                        actions.push(Action::Load(s.form.clone()));
                     }
-                    if !self.features.search.saved.is_empty() {
-                        ui.separator();
-                    }
-                    for (i, s) in self.features.search.saved.iter().enumerate().rev() {
-                        let r = ui.button(&s.label);
-                        if r.clicked() {
-                            actions.push(Action::Load(s.form.clone()));
+                    r.context_menu(|ui| {
+                        if ui.button(theme::mi("Remove")).clicked() {
+                            actions.push(Action::Forget(i));
                         }
-                        r.context_menu(|ui| {
-                            if ui.button(theme::mi("Remove")).clicked() {
-                                actions.push(Action::Forget(i));
-                            }
-                        });
-                    }
-                });
-                if ghost_button(ui, t, None, "Reset", false)
-                    .on_hover_text("Clear all fields and filters")
-                    .clicked()
-                {
-                    actions.push(Action::Reset);
+                    });
                 }
             });
+            if ghost_button(ui, t, None, "Reset", false)
+                .on_hover_text("Clear all fields and filters")
+                .clicked()
+            {
+                actions.push(Action::Reset);
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(18.0);
+            if search.running() {
+                if primary_button(ui, t, glyph::CLOSE, "Stop").clicked() {
+                    actions.push(Action::Cancel);
+                }
+            } else if primary_button(ui, t, glyph::SEARCH, "Search")
+                .on_hover_text("Enter")
+                .clicked()
+            {
+                actions.push(Action::Start);
+            }
+        });
+    });
+}
+
+fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Vec<Action>) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        r.left() + 18.0..=r.right() - 18.0,
+        r.top(),
+        Stroke::new(1.0, t.line),
+    );
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        if search.running() {
+            ui.add(egui::Spinner::new().size(14.0).color(t.accent));
+            ui.label(
+                RichText::new(if search.stopping() {
+                    "Stopping…"
+                } else {
+                    "Searching…"
+                })
+                .color(t.muted),
+            );
+            return;
+        }
+        let Some(report) = &search.report else {
+            return;
+        };
+        let n = report.results.len();
+        ui.label(
+            RichText::new(match n {
+                0 => "No results".to_owned(),
+                1 => "1 result".to_owned(),
+                n => format!("{n} results"),
+            })
+            .font(FontId::new(t.font, fonts::semibold()))
+            .color(t.text),
+        );
+        let mut meta = Vec::new();
+        if report.indexed && report.note.is_none() {
+            meta.push("from Windows Search".to_owned());
+        } else if report.indexed {
+            meta.push("from the index".to_owned());
+        }
+        if report.truncated {
+            meta.push("limit reached".to_owned());
+        }
+        if report.cancelled {
+            meta.push("stopped".to_owned());
+        }
+        if !meta.is_empty() {
+            ui.label(
+                RichText::new(meta.join(" · "))
+                    .color(t.muted)
+                    .size(t.small()),
+            );
+        }
+        let mut notes = Vec::new();
+        if let Some(n) = &report.note {
+            notes.push(n.clone());
+        }
+        if report.skipped_large + report.skipped_binary > 0 {
+            notes.push(format!(
+                "Skipped {} large and {} binary file(s) when matching text.",
+                report.skipped_large, report.skipped_binary
+            ));
+        }
+        if report.error_count > 0 {
+            notes.push(format!(
+                "{} folder(s) couldn't be read:",
+                report.error_count
+            ));
+            notes.extend(report.errors.iter().cloned());
+        }
+        if !notes.is_empty() {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(18.0);
-                if self.features.search.running() {
-                    if primary_button(ui, t, glyph::CLOSE, "Stop").clicked() {
-                        actions.push(Action::Cancel);
+                let color = if report.error_count > 0 {
+                    t.warn
+                } else {
+                    t.muted
+                };
+                let g = if report.error_count > 0 {
+                    glyph::WARNING
+                } else {
+                    glyph::INFO
+                };
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                theme::paint_glyph(ui, rect.center(), g, 13.0, color);
+                resp.on_hover_ui(|ui| {
+                    ui.set_max_width(360.0);
+                    for n in &notes {
+                        ui.label(n);
                     }
-                } else if primary_button(ui, t, glyph::SEARCH, "Search")
-                    .on_hover_text("Enter")
-                    .clicked()
-                {
-                    actions.push(Action::Start);
-                }
+                });
             });
-        });
-    }
-
-    fn results_ui(&mut self, ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(
-            r.left() + 18.0..=r.right() - 18.0,
-            r.top(),
-            Stroke::new(1.0, t.line),
-        );
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.add_space(18.0);
-            if self.features.search.running() {
-                ui.add(egui::Spinner::new().size(14.0).color(t.accent));
-                ui.label(
-                    RichText::new(if self.features.search.stopping() {
-                        "Stopping…"
-                    } else {
-                        "Searching…"
-                    })
-                    .color(t.muted),
-                );
-                return;
-            }
-            let Some(report) = &self.features.search.report else {
-                return;
-            };
-            let n = report.results.len();
-            ui.label(
-                RichText::new(match n {
-                    0 => "No results".to_owned(),
-                    1 => "1 result".to_owned(),
-                    n => format!("{n} results"),
-                })
-                .font(FontId::new(t.font, fonts::semibold()))
-                .color(t.text),
+        }
+    });
+    ui.add_space(4.0);
+    let Some(report) = &search.report else {
+        return;
+    };
+    if report.results.is_empty() {
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
+            theme::paint_glyph(
+                ui,
+                ui.cursor().min + Vec2::new(ui.available_width() / 2.0, 14.0),
+                glyph::SEARCH,
+                26.0,
+                t.faint,
             );
-            let mut meta = Vec::new();
-            if report.indexed && report.note.is_none() {
-                meta.push("from Windows Search".to_owned());
-            } else if report.indexed {
-                meta.push("from the index".to_owned());
-            }
-            if report.truncated {
-                meta.push("limit reached".to_owned());
-            }
-            if report.cancelled {
-                meta.push("stopped".to_owned());
-            }
-            if !meta.is_empty() {
-                ui.label(
-                    RichText::new(meta.join(" · "))
-                        .color(t.muted)
-                        .size(t.small()),
-                );
-            }
-            let mut notes = Vec::new();
-            if let Some(n) = &report.note {
-                notes.push(n.clone());
-            }
-            if report.skipped_large + report.skipped_binary > 0 {
-                notes.push(format!(
-                    "Skipped {} large and {} binary file(s) when matching text.",
-                    report.skipped_large, report.skipped_binary
-                ));
-            }
-            if report.error_count > 0 {
-                notes.push(format!(
-                    "{} folder(s) couldn't be read:",
-                    report.error_count
-                ));
-                notes.extend(report.errors.iter().cloned());
-            }
-            if !notes.is_empty() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(18.0);
-                    let color = if report.error_count > 0 {
-                        t.warn
-                    } else {
-                        t.muted
-                    };
-                    let g = if report.error_count > 0 {
-                        glyph::WARNING
-                    } else {
-                        glyph::INFO
-                    };
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-                    theme::paint_glyph(ui, rect.center(), g, 13.0, color);
-                    resp.on_hover_ui(|ui| {
-                        ui.set_max_width(360.0);
-                        for n in &notes {
-                            ui.label(n);
-                        }
-                    });
+            ui.add_space(36.0);
+            ui.label(
+                RichText::new("Try a broader name or fewer filters.")
+                    .color(t.muted)
+                    .size(t.small() + 0.5),
+            );
+        });
+        return;
+    }
+    let mut selected = search.selected;
+    egui::ScrollArea::vertical()
+        .id_salt("search-results")
+        .auto_shrink([false, false])
+        .show_rows(ui, ROW_H, report.results.len(), |ui, range| {
+            for i in range {
+                let res = &report.results[i];
+                let resp = result_row(ui, t, res, selected == Some(i));
+                if resp.clicked() {
+                    selected = Some(i);
+                }
+                if resp.double_clicked() {
+                    actions.push(Action::Open(res.path.clone(), res.is_dir));
+                }
+                resp.context_menu(|ui| {
+                    selected = Some(i);
+                    if ui.button(theme::mi("Open")).clicked() {
+                        actions.push(Action::Open(res.path.clone(), res.is_dir));
+                    }
+                    if ui.button(theme::mi("Open containing folder")).clicked() {
+                        actions.push(Action::Reveal(res.path.clone()));
+                    }
+                    ui.separator();
+                    if ui.button(theme::mi("Copy path")).clicked() {
+                        actions.push(Action::CopyPath(res.path.clone()));
+                    }
                 });
             }
         });
-        ui.add_space(4.0);
-        let Some(report) = &self.features.search.report else {
-            return;
-        };
-        if report.results.is_empty() {
-            ui.add_space(24.0);
-            ui.vertical_centered(|ui| {
-                theme::paint_glyph(
-                    ui,
-                    ui.cursor().min + Vec2::new(ui.available_width() / 2.0, 14.0),
-                    glyph::SEARCH,
-                    26.0,
-                    t.faint,
-                );
-                ui.add_space(36.0);
-                ui.label(
-                    RichText::new("Try a broader name or fewer filters.")
-                        .color(t.muted)
-                        .size(t.small() + 0.5),
-                );
-            });
-            return;
-        }
-        let mut selected = self.features.search.selected;
-        egui::ScrollArea::vertical()
-            .id_salt("search-results")
-            .auto_shrink([false, false])
-            .show_rows(ui, ROW_H, report.results.len(), |ui, range| {
-                for i in range {
-                    let res = &report.results[i];
-                    let resp = result_row(ui, t, res, selected == Some(i));
-                    if resp.clicked() {
-                        selected = Some(i);
-                    }
-                    if resp.double_clicked() {
-                        actions.push(Action::Open(res.path.clone(), res.is_dir));
-                    }
-                    resp.context_menu(|ui| {
-                        selected = Some(i);
-                        if ui.button(theme::mi("Open")).clicked() {
-                            actions.push(Action::Open(res.path.clone(), res.is_dir));
-                        }
-                        if ui.button(theme::mi("Open containing folder")).clicked() {
-                            actions.push(Action::Reveal(res.path.clone()));
-                        }
-                        ui.separator();
-                        if ui.button(theme::mi("Copy path")).clicked() {
-                            actions.push(Action::CopyPath(res.path.clone()));
-                        }
-                    });
-                }
-            });
-        self.features.search.selected = selected;
-        if !ui.memory(|m| m.focused().is_some())
-            && let Some(i) = selected
-            && ui.input(|i| i.key_pressed(Key::Enter))
-            && let Some(res) = report.results.get(i)
-        {
-            actions.push(Action::Open(res.path.clone(), res.is_dir));
-        }
-    }
-
-    fn start_search(&mut self) {
-        self.features.search.filters_collapsed = true;
-        if self.features.search.running() {
-            return;
-        }
-        let request = match options(&self.features.search.form).and_then(SearchRequest::new) {
-            Ok(request) => request,
-            Err(error) => {
-                self.features.search.error = Some(error);
-                return;
-            }
-        };
-        let engines = crate::search::Engines {
-            windows_search: self.preferences.settings.windows_search,
-            everything: self.preferences.settings.everything_ipc,
-            content: self.services.content.shared().cloned(),
-            ..crate::search::Engines::default()
-        };
-        if let Err(error) =
-            self.features
-                .search
-                .start(request, engines, &crate::ui::repaint::wake(&self.ctx))
-        {
-            self.features.search.error = Some(error);
-        }
+    search.selected = selected;
+    if !ui.memory(|m| m.focused().is_some())
+        && let Some(i) = selected
+        && ui.input(|i| i.key_pressed(Key::Enter))
+        && let Some(res) = report.results.get(i)
+    {
+        actions.push(Action::Open(res.path.clone(), res.is_dir));
     }
 }
 

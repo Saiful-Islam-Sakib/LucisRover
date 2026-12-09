@@ -2,10 +2,7 @@
 //! locations), a computer's page listing its shared folders (`\\server`), signing in to protected
 //! shares, and the Map network drive / Disconnect / network location dialogs.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{
     self, Button, Color32, FontId, Id, Key, Margin, Modal, RichText, ScrollArea, Sense, TextEdit,
@@ -14,15 +11,12 @@ use eframe::egui::{
 use lucis_rover_core::path::{self as mpath, display_path};
 
 use crate::{
-    app::App,
     commands::Cmd,
     fonts,
     network::{self, Computer, Share},
     session::NetPlace,
-    shellmenu::{Request, Target},
     theme::{self, Theme, glyph},
     thispc::{self, Card},
-    win::DriveKind,
 };
 
 use crate::ui::widgets::section_with as section;
@@ -30,12 +24,7 @@ use crate::ui::widgets::section_with as section;
 use super::state::*;
 pub(crate) use super::state::{NetworkState, place_path};
 
-/// Discovery fills in over a few seconds, so the page looks again a couple of times.
-const RESCAN_AFTER: Duration = Duration::from_secs(5);
-
-const AUTO_SCANS: u32 = 3;
-
-enum Act {
+pub(super) enum Act {
     Open(PathBuf),
     NewTab(PathBuf),
     OtherSide(PathBuf),
@@ -119,883 +108,679 @@ fn tile(path: PathBuf, g: char, title: String, tip: String) -> Card {
     }
 }
 
-impl App {
-    /// Count and unit for the title row and status bar of an app page.
-    pub(crate) fn page_count(&self, p: &Path) -> (usize, &'static str) {
-        if mpath::is_network(p) {
-            let n = self.features.network.computers.as_ref().map_or(0, Vec::len);
-            (n, "computer")
-        } else if let Some(server) = mpath::server_of(p) {
-            let n = match self.features.network.servers.get(&server.to_lowercase()) {
-                Some(ServerState::Ready(shares, _)) => shares
-                    .iter()
-                    .filter(|s| self.preferences.settings.show_hidden || !s.hidden)
-                    .count(),
-                _ => 0,
-            };
-            (n, "shared folder")
-        } else {
-            (self.this_pc_count(), "drive")
-        }
-    }
+pub(super) struct PageEnv<'a> {
+    pub(super) filter: String,
+    pub(super) mapped: Vec<(char, PathBuf, String)>,
+    pub(super) places: &'a [NetPlace],
+}
 
-    /// F5 on an app page.
-    pub(crate) fn refresh_page(&mut self, p: &Path) {
-        if mpath::is_network(p) {
-            self.features.network.scans = 0;
-            self.scan_network();
-            self.load_places();
-        } else if let Some(server) = mpath::server_of(p) {
-            self.load_shares(server.to_owned());
-        } else {
-            self.load_places();
-        }
-    }
+pub(super) fn page(
+    ui: &mut Ui,
+    network: &NetworkState,
+    t: &Theme,
+    env: PageEnv<'_>,
+) -> Option<Act> {
+    let filter = env.filter;
+    let keep = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
+    let mut act = None;
+    background_menu(ui, &mut act);
 
-    /// `ftp://` addresses open in Windows Explorer, since they aren't folders Windows can list.
-    pub(crate) fn open_outside(&mut self, path: &Path) -> bool {
-        if !mpath::is_ftp(path) {
-            return false;
-        }
-        self.launch_external(vec![crate::services::external_launch::Request::Explorer(
-            path.to_path_buf(),
-        )]);
-        true
-    }
+    let computers: Vec<Computer> = network
+        .computers
+        .iter()
+        .flatten()
+        .filter(|c| keep(&c.name))
+        .cloned()
+        .collect();
+    let mapped: Vec<_> = env
+        .mapped
+        .into_iter()
+        .filter(|(l, _, target)| keep(target) || keep(&format!("{l}:")))
+        .collect();
+    let places: Vec<(usize, NetPlace)> = env
+        .places
+        .iter()
+        .cloned()
+        .enumerate()
+        .filter(|(_, p)| keep(&p.name))
+        .collect();
+    let scanning = network.scanning;
+    let first_scan = scanning && network.scans == 0;
+    let discovery_error = network.discovery_error.clone();
+    let connection_error = network.connection_error().map(str::to_owned);
+    let connection_label = network.connection_label();
 
-    pub(crate) fn open_map_dialog(&mut self, folder: Option<String>) {
-        if self.features.network.connections_running() {
-            self.notify(
-                "Wait for the current network request before opening another connection dialog.",
-            );
-            return;
-        }
-        let letters = network::free_letters();
-        let Some(&letter) = letters.first() else {
-            self.notify("Every drive letter is already in use.");
-            return;
-        };
-        self.features.network.map = Some(MapDialog {
-            letter,
-            letters,
-            folder: folder.unwrap_or_default(),
-            reconnect: true,
-            other_credentials: false,
-            error: None,
-            focus: true,
+    page_scroll(ui, |ui| {
+        ui.horizontal(|ui| {
+            if theme::command_button(
+                ui,
+                Some(glyph::MAP_DRIVE),
+                "Map network drive",
+                false,
+                false,
+                true,
+            )
+            .clicked()
+            {
+                act = Some(Act::Map(None));
+            }
+            if theme::command_button(
+                ui,
+                Some(glyph::GLOBE),
+                "Add network location",
+                false,
+                false,
+                true,
+            )
+            .clicked()
+            {
+                act = Some(Act::AddPlace);
+            }
+            theme::vsep(ui);
+            if theme::command_button(
+                ui,
+                Some(glyph::SETTINGS),
+                "Sharing settings",
+                false,
+                false,
+                true,
+            )
+            .on_hover_text("Network discovery and file sharing (Windows Settings)")
+            .clicked()
+            {
+                act = Some(Act::SharingSettings);
+            }
+            if let Some(label) = &connection_label {
+                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                ui.label(RichText::new(label).size(t.small()).color(t.muted));
+            }
         });
-    }
-
-    pub(crate) fn open_place_dialog(&mut self, edit: Option<usize>) {
-        let (name, address) = edit
-            .and_then(|i| self.features.network_places.get(i))
-            .map(|p| (p.name.clone(), p.address.clone()))
-            .unwrap_or_default();
-        self.features.network.place = Some(PlaceDialog {
-            edit,
-            name,
-            address,
-            error: None,
-            focus: true,
-        });
-    }
-
-    pub(crate) fn remove_place(&mut self, i: usize) {
-        if i < self.features.network_places.len() {
-            let p = self.features.network_places.remove(i);
-            self.notify(format!("Removed \"{}\" from network locations.", p.name));
-        }
-    }
-
-    fn save_place(&mut self, address: String) {
-        if self
-            .features
-            .network_places
-            .iter()
-            .any(|p| p.address == address)
-        {
-            self.notify("That location is already saved.");
-            return;
-        }
-        let name = default_place_name(&address);
-        self.notify(format!("Saved \"{name}\" to network locations."));
-        self.features
-            .network_places
-            .push(NetPlace { name, address });
-    }
-
-    fn mapped_drives(&self) -> Vec<(char, PathBuf, String)> {
-        let Some(places) = self.services.places.snapshot() else {
-            return Vec::new();
-        };
-        places
-            .drives
-            .iter()
-            .filter_map(|d| {
-                let look = self.drive_look(d.letter, d.kind);
-                (look.network.is_some() || d.kind == DriveKind::Network).then(|| {
-                    (
-                        d.letter,
-                        d.root.clone(),
-                        look.network.unwrap_or_else(|| d.title()),
-                    )
-                })
-            })
-            .collect()
-    }
-
-    // ---- pages ------------------------------------------------------------------------
-
-    pub(crate) fn network_page(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let n = &self.features.network;
-        let due = n
-            .last_scan
-            .is_some_and(|at| at.elapsed() >= RESCAN_AFTER && n.scans < AUTO_SCANS)
-            && n.discovery_error.is_none();
-        if !n.scanning && !n.reads_closing() && (n.computers.is_none() || due) {
-            self.scan_network();
-        } else if n.scans < AUTO_SCANS && n.discovery_error.is_none() {
-            ui.ctx().request_repaint_after(RESCAN_AFTER);
-        }
-        let filter = self.pane(s).filter().to_lowercase();
-        let keep = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
-        let mut act = None;
-        background_menu(ui, &mut act);
-
-        let computers: Vec<Computer> = self
-            .features
-            .network
-            .computers
-            .iter()
-            .flatten()
-            .filter(|c| keep(&c.name))
-            .cloned()
-            .collect();
-        let mapped: Vec<_> = self
-            .mapped_drives()
-            .into_iter()
-            .filter(|(l, _, target)| keep(target) || keep(&format!("{l}:")))
-            .collect();
-        let places: Vec<(usize, NetPlace)> = self
-            .features
-            .network_places
-            .iter()
-            .cloned()
-            .enumerate()
-            .filter(|(_, p)| keep(&p.name))
-            .collect();
-        let scanning = self.features.network.scanning;
-        let first_scan = scanning && self.features.network.scans == 0;
-        let discovery_error = self.features.network.discovery_error.clone();
-        let connection_error = self.features.network.connection_error().map(str::to_owned);
-        let connection_label = self.features.network.connection_label();
-
-        page_scroll(ui, |ui| {
-            ui.horizontal(|ui| {
-                if theme::command_button(
-                    ui,
-                    Some(glyph::MAP_DRIVE),
-                    "Map network drive",
-                    false,
-                    false,
-                    true,
-                )
-                .clicked()
-                {
-                    act = Some(Act::Map(None));
-                }
-                if theme::command_button(
-                    ui,
-                    Some(glyph::GLOBE),
-                    "Add network location",
-                    false,
-                    false,
-                    true,
-                )
-                .clicked()
-                {
-                    act = Some(Act::AddPlace);
-                }
-                theme::vsep(ui);
-                if theme::command_button(
-                    ui,
-                    Some(glyph::SETTINGS),
-                    "Sharing settings",
-                    false,
-                    false,
-                    true,
-                )
-                .on_hover_text("Network discovery and file sharing (Windows Settings)")
-                .clicked()
-                {
-                    act = Some(Act::SharingSettings);
-                }
-                if let Some(label) = &connection_label {
-                    ui.add(egui::Spinner::new().size(12.0).color(t.muted));
-                    ui.label(RichText::new(label).size(t.small()).color(t.muted));
-                }
-            });
-            if let Some(error) = &connection_error {
-                ui.label(RichText::new(error).color(t.warn));
-            }
-            ui.add_space(14.0);
-
-            section(ui, "Computers", t, |ui| {
-                if scanning {
-                    ui.add(egui::Spinner::new().size(12.0).color(t.muted));
-                }
-            });
-            if let Some(error) = &discovery_error {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(error).color(t.warn));
-                    if ui.button("Retry").clicked() {
-                        act = Some(Act::Cmd(Cmd::Refresh));
-                    }
-                });
-            }
-            if computers.is_empty() {
-                let msg = if first_scan && filter.is_empty() {
-                    "Looking for computers and devices on your network…".to_owned()
-                } else if !filter.is_empty() {
-                    format!("No computers match \"{filter}\"")
-                } else if discovery_error.is_some() {
-                    "Discovery didn't finish. Retry, or type \\\\computer-name in the address bar."
-                        .to_owned()
-                } else {
-                    "No computers found. Network discovery may be off, or the other computers \
-                     may not share anything. You can still type \\\\computer-name in the \
-                     address bar."
-                        .to_owned()
-                };
-                ui.label(RichText::new(msg).color(t.muted));
-                ui.add_space(18.0);
-            } else {
-                cards(ui, |ui| {
-                    for c in &computers {
-                        let card = tile(
-                            c.path.clone(),
-                            glyph::SERVER,
-                            c.name.clone(),
-                            display_path(&c.path),
-                        );
-                        let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
-                        clicks(&resp, &c.path, &mut act);
-                        resp.context_menu(|ui| {
-                            open_menu(ui, &c.path, &mut act);
-                            ui.separator();
-                            if ui.button(theme::mi("Map network drive…")).clicked() {
-                                act = Some(Act::Map(Some(format!("{}\\", display_path(&c.path)))));
-                            }
-                            if ui.button(theme::mi("Sign in…")).clicked() {
-                                act = Some(Act::SignIn(c.path.clone()));
-                            }
-                            if ui.button(theme::mi("Copy path")).clicked() {
-                                act = Some(Act::CopyPath(c.path.clone()));
-                            }
-                        });
-                    }
-                });
-            }
-
-            if !mapped.is_empty() {
-                section(ui, "Mapped drives", t, |_| {});
-                cards(ui, |ui| {
-                    for (letter, root, target) in &mapped {
-                        let card = Card {
-                            path: root.clone(),
-                            glyph: glyph::NETWORK,
-                            shell_icon: false,
-                            title: format!("{letter}:"),
-                            line: Some(target.clone()),
-                            used: None,
-                            tip: format!("Network drive → {target}"),
-                            eject: None,
-                            drive: true,
-                        };
-                        let resp = thispc::draw_card(ui, &card, thispc::DRIVE, None, t);
-                        clicks(&resp, root, &mut act);
-                        resp.context_menu(|ui| {
-                            open_menu(ui, root, &mut act);
-                            ui.separator();
-                            if ui.button(theme::mi("Disconnect")).clicked() {
-                                act = Some(Act::Disconnect(*letter));
-                            }
-                            if ui.button(theme::mi("Properties")).clicked() {
-                                act = Some(Act::Properties(root.clone()));
-                            }
-                        });
-                    }
-                });
-            }
-
-            if !places.is_empty() {
-                section(ui, "Saved locations", t, |_| {});
-                cards(ui, |ui| {
-                    for (i, place) in &places {
-                        let Some(path) = place_path(place) else {
-                            continue;
-                        };
-                        let card = tile(
-                            path.clone(),
-                            place_glyph(place),
-                            place.name.clone(),
-                            place.address.clone(),
-                        );
-                        let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
-                        clicks(&resp, &path, &mut act);
-                        resp.context_menu(|ui| {
-                            open_menu(ui, &path, &mut act);
-                            ui.separator();
-                            if ui.button(theme::mi("Edit…")).clicked() {
-                                act = Some(Act::EditPlace(*i));
-                            }
-                            if ui.button(theme::mi("Remove")).clicked() {
-                                act = Some(Act::RemovePlace(*i));
-                            }
-                        });
-                    }
-                });
-            }
-
-            ui.label(
-                RichText::new(
-                    "Tip: type \\\\computer-name in the address bar to see the folders it shares.",
-                )
-                .size(t.small())
-                .color(t.faint),
-            );
-        });
-        self.page_act(s, act);
-    }
-
-    pub(crate) fn server_page(&mut self, ui: &mut Ui, s: usize, t: &Theme, server: &str) {
-        let key = server.to_lowercase();
-        if self.features.network.needs_shares(&key) && !self.features.network.reads_closing() {
-            self.load_shares(server.to_owned());
-        }
-        let server_path = mpath::server_path(server);
-        let mut act = None;
-        let busy = self.features.network.connection_label();
-        let refreshing = self.features.network.shares_loading(server);
-        let can_back = self.pane(s).history().can_go_back();
-        if let Some(error) = self.features.network.connection_error() {
+        if let Some(error) = &connection_error {
             ui.label(RichText::new(error).color(t.warn));
         }
-        match self.features.network.servers.get(&key) {
-            None | Some(ServerState::Loading) => {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.2);
-                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(format!("Getting the folders {server} shares…"))
-                            .color(t.muted),
-                    );
-                });
-            }
-            Some(ServerState::Failed(e)) => {
-                let sign_in = e.needs_sign_in();
-                ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.18);
-                    ui.label(
-                        RichText::new(
-                            if sign_in {
-                                glyph::SIGN_IN
-                            } else {
-                                glyph::WARNING
-                            }
-                            .to_string(),
-                        )
-                        .font(theme::icon_font(36.0))
-                        .color(if sign_in { t.accent } else { t.warn }),
-                    );
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new(if sign_in {
-                            format!("Sign in to see what {server} shares")
-                        } else {
-                            format!("Couldn't get the folders {server} shares")
-                        })
-                        .font(FontId::new(17.0, fonts::semibold()))
-                        .color(t.text),
-                    );
-                    ui.label(RichText::new(&e.message).color(t.muted));
-                    ui.add_space(14.0);
-                    action_row(ui, sign_in, can_back, busy.as_deref(), t, &mut act, || {
-                        Act::SignIn(server_path.clone())
-                    });
-                });
-                if matches!(act, Some(Act::Retry(_))) {
-                    act = Some(Act::Retry(server.to_owned()));
-                }
-            }
-            Some(ServerState::Ready(shares, error)) => {
-                let filter = self.pane(s).filter().to_lowercase();
-                let hidden = shares.iter().filter(|s| s.hidden).count();
-                let show_hidden = self.preferences.settings.show_hidden;
-                let visible: Vec<&Share> = shares
-                    .iter()
-                    .filter(|s| show_hidden || !s.hidden)
-                    .filter(|s| filter.is_empty() || s.name.to_lowercase().contains(&filter))
-                    .collect();
-                background_menu(ui, &mut act);
-                page_scroll(ui, |ui| {
-                    if let Some(error) = error {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&error.message).color(t.warn));
-                            ui.label(
-                                RichText::new("Previous rows may be out of date.").color(t.muted),
-                            );
-                            if ui.button("Retry").clicked() {
-                                act = Some(Act::Retry(server.to_owned()));
-                            }
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        if theme::command_button(
-                            ui,
-                            Some(glyph::MAP_DRIVE),
-                            "Map network drive",
-                            false,
-                            false,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            act = Some(Act::Map(Some(format!(r"\\{server}\"))));
-                        }
-                        if theme::command_button(
-                            ui,
-                            Some(glyph::SIGN_IN),
-                            "Sign in as someone else",
-                            false,
-                            false,
-                            busy.is_none(),
-                        )
-                        .on_hover_text("Enter a different user name and password for this computer")
-                        .clicked()
-                        {
-                            act = Some(Act::SignIn(server_path.clone()));
-                        }
-                        if let Some(b) = &busy {
-                            ui.add(egui::Spinner::new().size(12.0).color(t.muted));
-                            ui.label(RichText::new(b).size(t.small()).color(t.muted));
-                        }
-                        if refreshing {
-                            ui.add(egui::Spinner::new().size(12.0).color(t.muted));
-                            ui.label(
-                                RichText::new("Refreshing shared folders...")
-                                    .size(t.small())
-                                    .color(t.muted),
-                            );
-                        }
-                    });
-                    ui.add_space(14.0);
-                    section(ui, "Shared folders", t, |_| {});
-                    if visible.is_empty() {
-                        let msg = if !filter.is_empty() {
-                            format!("No shared folders match \"{filter}\"")
-                        } else if hidden > 0 && !show_hidden {
-                            format!(
-                                "{server} only has administrative shares — press Ctrl+H to show them"
-                            )
-                        } else {
-                            format!("{server} doesn't share any folders with you")
-                        };
-                        ui.label(RichText::new(msg).color(t.muted));
-                        ui.add_space(18.0);
-                    } else {
-                        cards(ui, |ui| {
-                            for share in &visible {
-                                let tip = if share.remark.is_empty() {
-                                    display_path(&share.path)
-                                } else {
-                                    format!("{}\n{}", share.remark, display_path(&share.path))
-                                };
-                                let card = tile(
-                                    share.path.clone(),
-                                    glyph::FOLDER_FILL,
-                                    share.name.clone(),
-                                    tip,
-                                );
-                                let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
-                                clicks(&resp, &share.path, &mut act);
-                                let p = &share.path;
-                                resp.context_menu(|ui| {
-                                    open_menu(ui, p, &mut act);
-                                    ui.separator();
-                                    let unc = display_path(p).trim_end_matches('\\').to_owned();
-                                    if ui.button(theme::mi("Map network drive…")).clicked() {
-                                        act = Some(Act::Map(Some(unc.clone())));
-                                    }
-                                    if ui.button(theme::mi("Save as network location")).clicked() {
-                                        act = Some(Act::SavePlace(unc));
-                                    }
-                                    if ui.button(theme::mi("Copy path")).clicked() {
-                                        act = Some(Act::CopyPath(p.clone()));
-                                    }
-                                    ui.separator();
-                                    if ui.button(theme::mi("Properties")).clicked() {
-                                        act = Some(Act::Properties(p.clone()));
-                                    }
-                                });
-                            }
-                        });
-                    }
-                });
-            }
-        }
-        self.page_act(s, act);
-    }
+        ui.add_space(14.0);
 
-    fn page_act(&mut self, s: usize, act: Option<Act>) {
-        match act {
-            Some(Act::Open(p)) => self.navigate(s, p),
-            Some(Act::NewTab(p)) => self.open_tab(s, p, true),
-            Some(Act::OtherSide(p)) => {
-                self.navigation.split = true;
-                self.navigate(1 - s, p);
+        section(ui, "Computers", t, |ui| {
+            if scanning {
+                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
             }
-            Some(Act::Map(folder)) => self.open_map_dialog(folder),
-            Some(Act::Disconnect(l)) => self.disconnect_drive(l, false),
-            Some(Act::AddPlace) => self.open_place_dialog(None),
-            Some(Act::SavePlace(a)) => self.save_place(a),
-            Some(Act::EditPlace(i)) => self.open_place_dialog(Some(i)),
-            Some(Act::RemovePlace(i)) => self.remove_place(i),
-            Some(Act::SignIn(p)) => self.sign_in(p),
-            Some(Act::Retry(server)) => self.load_shares(server),
-            Some(Act::Back) => self.pane_mut(s).back(1),
-            Some(Act::Properties(p)) => self.send_shell(Request::Verb {
-                target: Target::Items(vec![p]),
-                verb: "properties",
-            }),
-            Some(Act::CopyPath(p)) => {
-                self.ctx.copy_text(display_path(&p));
-                self.notify("Path copied.");
-            }
-            Some(Act::SharingSettings) => {
-                self.launch_external(vec![
-                    crate::services::external_launch::Request::SharingSettings,
-                ]);
-            }
-            Some(Act::Cmd(c)) => {
-                self.navigation.active = s;
-                self.run(c);
-            }
-            None => {}
-        }
-    }
-
-    // ---- dialogs ----------------------------------------------------------------------
-
-    pub(crate) fn network_dialogs(&mut self, ctx: &egui::Context) {
-        if self.features.network.force.is_some() {
-            self.force_dialog(ctx);
-        } else if self.features.network.map.is_some() {
-            self.map_dialog(ctx);
-        } else if self.features.network.place.is_some() {
-            self.place_dialog(ctx);
-        } else if self.features.network.disconnect_open {
-            self.disconnect_dialog(ctx);
-        }
-    }
-
-    fn map_dialog(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let busy = self.features.network.connection_label();
-        let connection_error = self.features.network.connection_error().map(str::to_owned);
-        let Some(d) = &mut self.features.network.map else {
-            return;
-        };
-        let mut connect = false;
-        let mut close = false;
-        let r = Modal::new(Id::unique("map-drive")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading("Map network drive");
-            ui.label(
-                RichText::new(
-                    "Give a shared folder its own drive letter so every program can use it.",
-                )
-                .color(t.muted),
-            );
-            ui.add_space(10.0);
-            egui::Grid::new("map-grid")
-                .num_columns(2)
-                .spacing([12.0, 10.0])
-                .show(ui, |ui| {
-                    if busy.is_some() {
-                        ui.disable();
-                    }
-                    ui.label("Drive");
-                    egui::ComboBox::from_id_salt("map-letter")
-                        .selected_text(format!("{}:", d.letter))
-                        .width(80.0)
-                        .show_ui(ui, |ui| {
-                            for &l in &d.letters {
-                                ui.selectable_value(&mut d.letter, l, format!("{l}:"));
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("Folder");
-                    let edit = ui.add(
-                        TextEdit::singleline(&mut d.folder)
-                            .hint_text(r"\\server\share  or  https://server/folder")
-                            .desired_width(320.0),
-                    );
-                    if std::mem::take(&mut d.focus) {
-                        edit.request_focus();
-                    }
-                    if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        connect = true;
-                    }
-                    ui.end_row();
-                });
-            ui.add_space(6.0);
-            ui.add_enabled(
-                busy.is_none(),
-                egui::Checkbox::new(&mut d.reconnect, "Reconnect at sign-in"),
-            );
-            ui.add_enabled(
-                busy.is_none(),
-                egui::Checkbox::new(
-                    &mut d.other_credentials,
-                    "Connect using different credentials",
-                ),
-            );
-            if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
-                ui.add_space(6.0);
-                ui.label(RichText::new(e).color(t.danger));
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let ok = network::remote_from_input(&d.folder).is_some() && busy.is_none();
-                if ui
-                    .add_enabled(ok, Button::new("Connect").fill(t.accent_soft))
-                    .clicked()
-                {
-                    connect = true;
-                }
-                if ui
-                    .add_enabled(busy.is_none(), Button::new("Cancel"))
-                    .clicked()
-                {
-                    close = true;
-                }
-                if let Some(b) = &busy {
-                    ui.add(egui::Spinner::new().size(14.0).color(t.muted));
-                    ui.label(RichText::new(b).color(t.muted));
-                }
-            });
         });
-        if (close || r.should_close()) && busy.is_none() {
-            self.features.network.map = None;
-            return;
-        }
-        if !connect || busy.is_some() {
-            return;
-        }
-        let Some(remote) = network::remote_from_input(&d.folder) else {
-            d.error = Some(r"Enter a shared folder such as \\server\share.".into());
-            return;
-        };
-        d.error = None;
-        let (letter, reconnect, other) = (d.letter, d.reconnect, d.other_credentials);
-        self.map_network_drive(letter, remote, reconnect, other);
-    }
-
-    fn place_dialog(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(d) = &mut self.features.network.place else {
-            return;
-        };
-        let mut save = false;
-        let mut close = false;
-        let r = Modal::new(Id::unique("net-place")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.heading(if d.edit.is_some() {
-                "Edit network location"
-            } else {
-                "Add network location"
+        if let Some(error) = &discovery_error {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(error).color(t.warn));
+                if ui.button("Retry").clicked() {
+                    act = Some(Act::Cmd(Cmd::Refresh));
+                }
             });
-            ui.label(
-                RichText::new("Saved locations appear on the Network page and in the sidebar.")
-                    .color(t.muted),
-            );
-            ui.add_space(10.0);
-            egui::Grid::new("place-grid")
-                .num_columns(2)
-                .spacing([12.0, 10.0])
-                .show(ui, |ui| {
-                    ui.label("Address");
-                    let edit = ui.add(
-                        TextEdit::singleline(&mut d.address)
-                            .hint_text(r"\\server\share, https://server/dav or ftp://server")
-                            .desired_width(340.0),
+        }
+        if computers.is_empty() {
+            let msg = if first_scan && filter.is_empty() {
+                "Looking for computers and devices on your network…".to_owned()
+            } else if !filter.is_empty() {
+                format!("No computers match \"{filter}\"")
+            } else if discovery_error.is_some() {
+                "Discovery didn't finish. Retry, or type \\\\computer-name in the address bar."
+                    .to_owned()
+            } else {
+                "No computers found. Network discovery may be off, or the other computers \
+                 may not share anything. You can still type \\\\computer-name in the \
+                 address bar."
+                    .to_owned()
+            };
+            ui.label(RichText::new(msg).color(t.muted));
+            ui.add_space(18.0);
+        } else {
+            cards(ui, |ui| {
+                for c in &computers {
+                    let card = tile(
+                        c.path.clone(),
+                        glyph::SERVER,
+                        c.name.clone(),
+                        display_path(&c.path),
                     );
-                    if std::mem::take(&mut d.focus) {
-                        edit.request_focus();
-                    }
-                    ui.end_row();
-                    ui.label("Name");
-                    let name = ui.add(
-                        TextEdit::singleline(&mut d.name)
-                            .hint_text(default_place_name(&d.address))
-                            .desired_width(340.0),
+                    let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
+                    clicks(&resp, &c.path, &mut act);
+                    resp.context_menu(|ui| {
+                        open_menu(ui, &c.path, &mut act);
+                        ui.separator();
+                        if ui.button(theme::mi("Map network drive…")).clicked() {
+                            act = Some(Act::Map(Some(format!("{}\\", display_path(&c.path)))));
+                        }
+                        if ui.button(theme::mi("Sign in…")).clicked() {
+                            act = Some(Act::SignIn(c.path.clone()));
+                        }
+                        if ui.button(theme::mi("Copy path")).clicked() {
+                            act = Some(Act::CopyPath(c.path.clone()));
+                        }
+                    });
+                }
+            });
+        }
+
+        if !mapped.is_empty() {
+            section(ui, "Mapped drives", t, |_| {});
+            cards(ui, |ui| {
+                for (letter, root, target) in &mapped {
+                    let card = Card {
+                        path: root.clone(),
+                        glyph: glyph::NETWORK,
+                        shell_icon: false,
+                        title: format!("{letter}:"),
+                        line: Some(target.clone()),
+                        used: None,
+                        tip: format!("Network drive → {target}"),
+                        eject: None,
+                        drive: true,
+                    };
+                    let resp = thispc::draw_card(ui, &card, thispc::DRIVE, None, t);
+                    clicks(&resp, root, &mut act);
+                    resp.context_menu(|ui| {
+                        open_menu(ui, root, &mut act);
+                        ui.separator();
+                        if ui.button(theme::mi("Disconnect")).clicked() {
+                            act = Some(Act::Disconnect(*letter));
+                        }
+                        if ui.button(theme::mi("Properties")).clicked() {
+                            act = Some(Act::Properties(root.clone()));
+                        }
+                    });
+                }
+            });
+        }
+
+        if !places.is_empty() {
+            section(ui, "Saved locations", t, |_| {});
+            cards(ui, |ui| {
+                for (i, place) in &places {
+                    let Some(path) = place_path(place) else {
+                        continue;
+                    };
+                    let card = tile(
+                        path.clone(),
+                        place_glyph(place),
+                        place.name.clone(),
+                        place.address.clone(),
                     );
-                    if (edit.lost_focus() || name.lost_focus())
-                        && ui.input(|i| i.key_pressed(Key::Enter))
-                    {
-                        save = true;
-                    }
-                    ui.end_row();
+                    let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
+                    clicks(&resp, &path, &mut act);
+                    resp.context_menu(|ui| {
+                        open_menu(ui, &path, &mut act);
+                        ui.separator();
+                        if ui.button(theme::mi("Edit…")).clicked() {
+                            act = Some(Act::EditPlace(*i));
+                        }
+                        if ui.button(theme::mi("Remove")).clicked() {
+                            act = Some(Act::RemovePlace(*i));
+                        }
+                    });
+                }
+            });
+        }
+
+        ui.label(
+            RichText::new(
+                "Tip: type \\\\computer-name in the address bar to see the folders it shares.",
+            )
+            .size(t.small())
+            .color(t.faint),
+        );
+    });
+    act
+}
+
+pub(super) struct ServerEnv {
+    pub(super) filter: String,
+    pub(super) can_back: bool,
+    pub(super) show_hidden: bool,
+}
+
+pub(super) fn server(
+    ui: &mut Ui,
+    network: &NetworkState,
+    t: &Theme,
+    server: &str,
+    env: ServerEnv,
+) -> Option<Act> {
+    let key = server.to_lowercase();
+    let server_path = mpath::server_path(server);
+    let mut act = None;
+    let busy = network.connection_label();
+    let refreshing = network.shares_loading(server);
+    let can_back = env.can_back;
+    if let Some(error) = network.connection_error() {
+        ui.label(RichText::new(error).color(t.warn));
+    }
+    match network.servers.get(&key) {
+        None | Some(ServerState::Loading) => {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.2);
+                ui.add(egui::Spinner::new().size(22.0).color(t.muted));
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("Getting the folders {server} shares…")).color(t.muted),
+                );
+            });
+        }
+        Some(ServerState::Failed(e)) => {
+            let sign_in = e.needs_sign_in();
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.18);
+                ui.label(
+                    RichText::new(
+                        if sign_in {
+                            glyph::SIGN_IN
+                        } else {
+                            glyph::WARNING
+                        }
+                        .to_string(),
+                    )
+                    .font(theme::icon_font(36.0))
+                    .color(if sign_in { t.accent } else { t.warn }),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(if sign_in {
+                        format!("Sign in to see what {server} shares")
+                    } else {
+                        format!("Couldn't get the folders {server} shares")
+                    })
+                    .font(FontId::new(17.0, fonts::semibold()))
+                    .color(t.text),
+                );
+                ui.label(RichText::new(&e.message).color(t.muted));
+                ui.add_space(14.0);
+                action_row(ui, sign_in, can_back, busy.as_deref(), t, &mut act, || {
+                    Act::SignIn(server_path.clone())
                 });
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "https:// addresses open as WebDAV folders. FTP sites open in Windows Explorer.",
-                )
-                .size(t.small())
-                .color(t.faint),
-            );
-            if let Some(e) = &d.error {
-                ui.add_space(6.0);
-                ui.label(RichText::new(e).color(t.danger));
+            });
+            if matches!(act, Some(Act::Retry(_))) {
+                act = Some(Act::Retry(server.to_owned()));
             }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        !d.address.trim().is_empty(),
-                        Button::new("Save").fill(t.accent_soft),
+        }
+        Some(ServerState::Ready(shares, error)) => {
+            let filter = env.filter;
+            let hidden = shares.iter().filter(|s| s.hidden).count();
+            let show_hidden = env.show_hidden;
+            let visible: Vec<&Share> = shares
+                .iter()
+                .filter(|s| show_hidden || !s.hidden)
+                .filter(|s| filter.is_empty() || s.name.to_lowercase().contains(&filter))
+                .collect();
+            background_menu(ui, &mut act);
+            page_scroll(ui, |ui| {
+                if let Some(error) = error {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&error.message).color(t.warn));
+                        ui.label(RichText::new("Previous rows may be out of date.").color(t.muted));
+                        if ui.button("Retry").clicked() {
+                            act = Some(Act::Retry(server.to_owned()));
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if theme::command_button(
+                        ui,
+                        Some(glyph::MAP_DRIVE),
+                        "Map network drive",
+                        false,
+                        false,
+                        true,
                     )
                     .clicked()
+                    {
+                        act = Some(Act::Map(Some(format!(r"\\{server}\"))));
+                    }
+                    if theme::command_button(
+                        ui,
+                        Some(glyph::SIGN_IN),
+                        "Sign in as someone else",
+                        false,
+                        false,
+                        busy.is_none(),
+                    )
+                    .on_hover_text("Enter a different user name and password for this computer")
+                    .clicked()
+                    {
+                        act = Some(Act::SignIn(server_path.clone()));
+                    }
+                    if let Some(b) = &busy {
+                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        ui.label(RichText::new(b).size(t.small()).color(t.muted));
+                    }
+                    if refreshing {
+                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        ui.label(
+                            RichText::new("Refreshing shared folders...")
+                                .size(t.small())
+                                .color(t.muted),
+                        );
+                    }
+                });
+                ui.add_space(14.0);
+                section(ui, "Shared folders", t, |_| {});
+                if visible.is_empty() {
+                    let msg = if !filter.is_empty() {
+                        format!("No shared folders match \"{filter}\"")
+                    } else if hidden > 0 && !show_hidden {
+                        format!(
+                            "{server} only has administrative shares — press Ctrl+H to show them"
+                        )
+                    } else {
+                        format!("{server} doesn't share any folders with you")
+                    };
+                    ui.label(RichText::new(msg).color(t.muted));
+                    ui.add_space(18.0);
+                } else {
+                    cards(ui, |ui| {
+                        for share in &visible {
+                            let tip = if share.remark.is_empty() {
+                                display_path(&share.path)
+                            } else {
+                                format!("{}\n{}", share.remark, display_path(&share.path))
+                            };
+                            let card = tile(
+                                share.path.clone(),
+                                glyph::FOLDER_FILL,
+                                share.name.clone(),
+                                tip,
+                            );
+                            let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
+                            clicks(&resp, &share.path, &mut act);
+                            let p = &share.path;
+                            resp.context_menu(|ui| {
+                                open_menu(ui, p, &mut act);
+                                ui.separator();
+                                let unc = display_path(p).trim_end_matches('\\').to_owned();
+                                if ui.button(theme::mi("Map network drive…")).clicked() {
+                                    act = Some(Act::Map(Some(unc.clone())));
+                                }
+                                if ui.button(theme::mi("Save as network location")).clicked() {
+                                    act = Some(Act::SavePlace(unc));
+                                }
+                                if ui.button(theme::mi("Copy path")).clicked() {
+                                    act = Some(Act::CopyPath(p.clone()));
+                                }
+                                ui.separator();
+                                if ui.button(theme::mi("Properties")).clicked() {
+                                    act = Some(Act::Properties(p.clone()));
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        }
+    }
+    act
+}
+
+pub(super) enum EditAction {
+    Close,
+    Submit,
+}
+
+pub(super) fn map_dialog(
+    ctx: &egui::Context,
+    d: &mut MapDialog,
+    busy: Option<String>,
+    connection_error: Option<String>,
+) -> Option<EditAction> {
+    let t = Theme::get(ctx);
+    let mut connect = false;
+    let mut close = false;
+    let r = Modal::new(Id::unique("map-drive")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        ui.heading("Map network drive");
+        ui.label(
+            RichText::new("Give a shared folder its own drive letter so every program can use it.")
+                .color(t.muted),
+        );
+        ui.add_space(10.0);
+        egui::Grid::new("map-grid")
+            .num_columns(2)
+            .spacing([12.0, 10.0])
+            .show(ui, |ui| {
+                if busy.is_some() {
+                    ui.disable();
+                }
+                ui.label("Drive");
+                egui::ComboBox::from_id_salt("map-letter")
+                    .selected_text(format!("{}:", d.letter))
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for &l in &d.letters {
+                            ui.selectable_value(&mut d.letter, l, format!("{l}:"));
+                        }
+                    });
+                ui.end_row();
+                ui.label("Folder");
+                let edit = ui.add(
+                    TextEdit::singleline(&mut d.folder)
+                        .hint_text(r"\\server\share  or  https://server/folder")
+                        .desired_width(320.0),
+                );
+                if std::mem::take(&mut d.focus) {
+                    edit.request_focus();
+                }
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    connect = true;
+                }
+                ui.end_row();
+            });
+        ui.add_space(6.0);
+        ui.add_enabled(
+            busy.is_none(),
+            egui::Checkbox::new(&mut d.reconnect, "Reconnect at sign-in"),
+        );
+        ui.add_enabled(
+            busy.is_none(),
+            egui::Checkbox::new(
+                &mut d.other_credentials,
+                "Connect using different credentials",
+            ),
+        );
+        if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(e).color(t.danger));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let ok = network::remote_from_input(&d.folder).is_some() && busy.is_none();
+            if ui
+                .add_enabled(ok, Button::new("Connect").fill(t.accent_soft))
+                .clicked()
+            {
+                connect = true;
+            }
+            if ui
+                .add_enabled(busy.is_none(), Button::new("Cancel"))
+                .clicked()
+            {
+                close = true;
+            }
+            if let Some(b) = &busy {
+                ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+                ui.label(RichText::new(b).color(t.muted));
+            }
+        });
+    });
+
+    if (close || r.should_close()) && busy.is_none() {
+        Some(EditAction::Close)
+    } else if !connect || busy.is_some() {
+        None
+    } else {
+        Some(EditAction::Submit)
+    }
+}
+
+pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<EditAction> {
+    let t = Theme::get(ctx);
+    let mut save = false;
+    let mut close = false;
+    let r = Modal::new(Id::unique("net-place")).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.heading(if d.edit.is_some() {
+            "Edit network location"
+        } else {
+            "Add network location"
+        });
+        ui.label(
+            RichText::new("Saved locations appear on the Network page and in the sidebar.")
+                .color(t.muted),
+        );
+        ui.add_space(10.0);
+        egui::Grid::new("place-grid")
+            .num_columns(2)
+            .spacing([12.0, 10.0])
+            .show(ui, |ui| {
+                ui.label("Address");
+                let edit = ui.add(
+                    TextEdit::singleline(&mut d.address)
+                        .hint_text(r"\\server\share, https://server/dav or ftp://server")
+                        .desired_width(340.0),
+                );
+                if std::mem::take(&mut d.focus) {
+                    edit.request_focus();
+                }
+                ui.end_row();
+                ui.label("Name");
+                let name = ui.add(
+                    TextEdit::singleline(&mut d.name)
+                        .hint_text(default_place_name(&d.address))
+                        .desired_width(340.0),
+                );
+                if (edit.lost_focus() || name.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter))
                 {
                     save = true;
                 }
-                if ui.button("Cancel").clicked() {
-                    close = true;
-                }
+                ui.end_row();
             });
-        });
-        if close || r.should_close() {
-            self.features.network.place = None;
-            return;
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "https:// addresses open as WebDAV folders. FTP sites open in Windows Explorer.",
+            )
+            .size(t.small())
+            .color(t.faint),
+        );
+        if let Some(e) = &d.error {
+            ui.add_space(6.0);
+            ui.label(RichText::new(e).color(t.danger));
         }
-        if !save {
-            return;
-        }
-        let address = d.address.trim().trim_matches('"').to_owned();
-        if !valid_place(&address) {
-            d.error = Some(
-                r"Enter a shared folder (\\server\share), a WebDAV address (https://…) or an FTP site (ftp://…)."
-                    .into(),
-            );
-            return;
-        }
-        let name = match d.name.trim() {
-            "" => default_place_name(&address),
-            n => n.to_owned(),
-        };
-        let place = NetPlace { name, address };
-        match d.edit {
-            Some(i) if i < self.features.network_places.len() => {
-                self.features.network_places[i] = place
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !d.address.trim().is_empty(),
+                    Button::new("Save").fill(t.accent_soft),
+                )
+                .clicked()
+            {
+                save = true;
             }
-            _ => self.features.network_places.push(place),
-        }
-        self.features.network.place = None;
-    }
-
-    fn disconnect_dialog(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let mapped = self.mapped_drives();
-        let busy = self.features.network.connection_label();
-        let mut pick = None;
-        let mut close = false;
-        let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.heading("Disconnect network drive");
-            if let Some(label) = &busy {
-                ui.label(RichText::new(label).color(t.muted));
-            }
-            if let Some(error) = self.features.network.connection_error() {
-                ui.label(RichText::new(error).color(t.warn));
-            }
-            ui.add_space(8.0);
-            if mapped.is_empty() {
-                ui.label(RichText::new("No network drives are mapped.").color(t.muted));
-            }
-            for (letter, _, target) in &mapped {
-                ui.horizontal(|ui| {
-                    theme::paint_glyph(
-                        ui,
-                        ui.cursor().min + Vec2::new(9.0, 10.0),
-                        glyph::NETWORK,
-                        14.0,
-                        t.muted,
-                    );
-                    ui.add_space(22.0);
-                    ui.label(RichText::new(format!("{letter}:")).strong());
-                    ui.label(RichText::new(target).color(t.muted));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(busy.is_none(), Button::new("Disconnect"))
-                            .clicked()
-                        {
-                            pick = Some(*letter);
-                        }
-                    });
-                });
-            }
-            ui.add_space(10.0);
-            if ui.button("Close").clicked() {
+            if ui.button("Cancel").clicked() {
                 close = true;
             }
         });
-        if let Some(l) = pick {
-            self.disconnect_drive(l, false);
-        }
-        if close || r.should_close() {
-            self.features.network.disconnect_open = false;
-        }
-    }
+    });
 
-    fn force_dialog(&mut self, ctx: &egui::Context) {
-        let Some((letter, msg)) = self.features.network.force.clone() else {
-            return;
-        };
-        let mut choice = None;
-        let r = Modal::new(Id::unique("force-disconnect")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading(format!("Disconnect {letter}: anyway?"));
-            ui.label(msg);
-            ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        Button::new(RichText::new("Disconnect anyway").color(Color32::WHITE))
-                            .fill(Color32::from_rgb(170, 40, 40)),
-                    )
-                    .clicked()
-                {
-                    choice = Some(true);
-                }
-                if ui.button("Cancel").clicked() {
-                    choice = Some(false);
-                }
-            });
-        });
-        match choice {
-            Some(true) => {
-                self.features.network.force = None;
-                self.disconnect_drive(letter, true);
-            }
-            Some(false) => self.features.network.force = None,
-            None if r.should_close() => self.features.network.force = None,
-            None => {}
-        }
+    if close || r.should_close() {
+        Some(EditAction::Close)
+    } else if save {
+        Some(EditAction::Submit)
+    } else {
+        None
     }
+}
+
+pub(super) struct DisconnectOutcome {
+    pub(super) pick: Option<char>,
+    pub(super) close: bool,
+}
+
+pub(super) fn disconnect_dialog(
+    ctx: &egui::Context,
+    mapped: Vec<(char, PathBuf, String)>,
+    busy: Option<String>,
+    connection_error: Option<&str>,
+) -> DisconnectOutcome {
+    let t = Theme::get(ctx);
+    let mut pick = None;
+    let mut close = false;
+    let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.heading("Disconnect network drive");
+        if let Some(label) = &busy {
+            ui.label(RichText::new(label).color(t.muted));
+        }
+        if let Some(error) = connection_error {
+            ui.label(RichText::new(error).color(t.warn));
+        }
+        ui.add_space(8.0);
+        if mapped.is_empty() {
+            ui.label(RichText::new("No network drives are mapped.").color(t.muted));
+        }
+        for (letter, _, target) in &mapped {
+            ui.horizontal(|ui| {
+                theme::paint_glyph(
+                    ui,
+                    ui.cursor().min + Vec2::new(9.0, 10.0),
+                    glyph::NETWORK,
+                    14.0,
+                    t.muted,
+                );
+                ui.add_space(22.0);
+                ui.label(RichText::new(format!("{letter}:")).strong());
+                ui.label(RichText::new(target).color(t.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(busy.is_none(), Button::new("Disconnect"))
+                        .clicked()
+                    {
+                        pick = Some(*letter);
+                    }
+                });
+            });
+        }
+        ui.add_space(10.0);
+        if ui.button("Close").clicked() {
+            close = true;
+        }
+    });
+
+    DisconnectOutcome {
+        pick,
+        close: close || r.should_close(),
+    }
+}
+
+pub(super) fn force_dialog(ctx: &egui::Context, letter: char, msg: String) -> Option<bool> {
+    let mut choice = None;
+    let r = Modal::new(Id::unique("force-disconnect")).show(ctx, |ui| {
+        ui.set_max_width(420.0);
+        ui.heading(format!("Disconnect {letter}: anyway?"));
+        ui.label(msg);
+        ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    Button::new(RichText::new("Disconnect anyway").color(Color32::WHITE))
+                        .fill(Color32::from_rgb(170, 40, 40)),
+                )
+                .clicked()
+            {
+                choice = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                choice = Some(false);
+            }
+        });
+    });
+
+    choice.or_else(|| r.should_close().then_some(false))
 }
 
 fn background_menu(ui: &mut Ui, act: &mut Option<Act>) {
