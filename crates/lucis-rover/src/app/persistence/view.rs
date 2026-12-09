@@ -1,0 +1,73 @@
+use crate::app::state::persistence::{ConfigId, ConfigIssue};
+use egui::{self, RichText, ScrollArea};
+
+pub(super) enum Action {
+    Retry(ConfigId),
+    Review(ConfigId),
+    Preserve(ConfigId),
+    Cancel(ConfigId),
+    Folder(ConfigId),
+    Dismiss(ConfigId),
+}
+
+pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action> {
+    if issues.is_empty() {
+        return None;
+    }
+    let mut action = None;
+    egui::Window::new("Configuration recovery")
+        .id(egui::Id::unique("configuration-recovery"))
+        .default_width(560.0)
+        .show(ctx, |ui| {
+            ui.label("Original files and your live changes are retained. Configuration errors must be resolved before normal close or restart.");
+            ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
+                for issue in issues {
+                    ui.separator();
+                    ui.strong(issue.name);
+                    if let Some(path) = &issue.path {
+                        ui.label(path.display().to_string());
+                    }
+                    if let Some(error) = &issue.error {
+                        ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+                    }
+                    if issue.busy {
+                        ui.spinner();
+                        ui.label("Waiting for configuration work to finish...");
+                    } else if issue.reviewing {
+                        ui.label("Review captured the existing primary and recovery entries. Continuing preserves both exact files and a copy of the current in-memory state, then saves the current state as the new primary. It does not merge external changes or replay file operations.");
+                        ui.horizontal(|ui| {
+                            if ui.button("Preserve files and save current state").clicked() {
+                                action = Some(Action::Preserve(issue.id));
+                            }
+                            if ui.button("Cancel review").clicked() {
+                                action = Some(Action::Cancel(issue.id));
+                            }
+                        });
+                    } else if issue.error.is_some() {
+                        ui.horizontal(|ui| {
+                            if ui.button("Retry saving").clicked() {
+                                action = Some(Action::Retry(issue.id));
+                            }
+                            if ui.button("Review recovery").clicked() {
+                                action = Some(Action::Review(issue.id));
+                            }
+                        });
+                        ui.label("Unreadable, corrupt, future-version or recovery-blocked input is never reset by Retry. Repair it and restart, or explicitly preserve it and select the current state.");
+                    }
+                    if !issue.preserved.is_empty() {
+                        ui.label("Recovery completed. Preserved copies:");
+                        for path in &issue.preserved {
+                            ui.label(path.display().to_string());
+                        }
+                        if ui.button("Done").clicked() {
+                            action = Some(Action::Dismiss(issue.id));
+                        }
+                    }
+                    if issue.path.is_some() && ui.button("Show configuration folder").clicked() {
+                        action = Some(Action::Folder(issue.id));
+                    }
+                }
+            });
+        });
+    action
+}

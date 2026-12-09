@@ -7,10 +7,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::Session;
-
-pub const FILE: &str = "bookmarks.json";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tag {
     Red,
@@ -121,18 +117,18 @@ pub struct Bookmarks {
 impl Bookmarks {
     pub const VERSION: u32 = 1;
 
-    /// Loads `bookmarks.json`; on first run, migrates the old Favorites list.
-    pub fn load(old_favorites: &[PathBuf]) -> Self {
-        match Session::read_config(FILE) {
-            Some(s) => Self::from_json(&s),
-            None => Self::migrate(old_favorites),
-        }
+    pub(crate) fn normalized(mut self) -> Result<Self, String> {
+        super::config::check_version(self.version, Self::VERSION)?;
+        self.version = Self::VERSION;
+        self.sanitize();
+        Ok(self)
     }
 
-    pub fn from_json(s: &str) -> Self {
-        let mut b: Self = serde_json::from_str(s).unwrap_or_default();
-        b.sanitize();
-        b
+    #[cfg(test)]
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        serde_json::from_str::<Self>(s)
+            .map_err(|error| error.to_string())?
+            .normalized()
     }
 
     pub fn migrate(favorites: &[PathBuf]) -> Self {
@@ -166,14 +162,11 @@ impl Bookmarks {
         }
     }
 
+    #[cfg(test)]
     pub fn to_json(&self) -> std::io::Result<String> {
         let mut b = self.clone();
         b.version = Self::VERSION;
         serde_json::to_string_pretty(&b).map_err(std::io::Error::other)
-    }
-
-    pub fn save_json(json: &str) -> std::io::Result<()> {
-        Session::write_config(FILE, json)
     }
 
     pub fn find(&self, path: &Path) -> Option<usize> {
@@ -337,7 +330,7 @@ mod tests {
         let b = Bookmarks::migrate(&[r"C:\a".into(), r"C:\b\c.txt".into(), r"C:\a".into()]);
         assert_eq!(b.items.len(), 2);
         assert_eq!(b.items[1].name, "c.txt");
-        let back = Bookmarks::from_json(&b.to_json().unwrap());
+        let back = Bookmarks::from_json(&b.to_json().unwrap()).unwrap();
         assert_eq!(back.items, b.items);
 
         let raw = r#"{"items":[
@@ -346,14 +339,14 @@ mod tests {
             {"path":"C:\\x"},
             {"path":"C:\\z","shortcut":12}
         ]}"#;
-        let b = Bookmarks::from_json(raw);
+        let b = Bookmarks::from_json(raw).unwrap();
         assert_eq!(b.items.len(), 3);
         assert_eq!(b.items[0].name, "x");
         assert_eq!(b.items[0].folder, "Work/Clients");
         assert_eq!(b.items[0].shortcut, Some(3));
         assert_eq!(b.items[1].shortcut, None);
         assert_eq!(b.items[2].shortcut, None);
-        assert!(Bookmarks::from_json("not json").items.is_empty());
+        assert!(Bookmarks::from_json("not json").is_err());
     }
 
     #[test]

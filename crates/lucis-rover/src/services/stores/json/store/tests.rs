@@ -65,6 +65,27 @@ fn cooperating_snapshots_preserve_newer_bytes_and_keep_the_rejected_edit_dirty()
 }
 
 #[test]
+fn background_publication_can_wait_for_a_cooperating_writer_without_replacing_its_result() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "waiting state".into();
+    let lock = writer_lock(&fixture.0).unwrap();
+    let (started, waiting) = std::sync::mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        started.send(()).unwrap();
+        store.save()?;
+        Ok::<_, io::Error>(store)
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    assert!(!worker.is_finished());
+    drop(lock);
+    let store = worker.join().unwrap().unwrap();
+    assert!(!store.is_dirty());
+    assert_eq!(fixture.open().value().text, "waiting state");
+}
+
+#[test]
 fn changed_corrupt_or_missing_files_are_not_overwritten_by_the_loaded_snapshot() {
     let fixture = Fixture::new();
     let mut original = fixture.open();

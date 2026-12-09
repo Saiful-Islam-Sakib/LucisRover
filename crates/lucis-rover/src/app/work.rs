@@ -64,6 +64,8 @@ work_registry! {
     index: QuietReader => |app: &App| app.services.index.is_busy(),
     content: QuietReader => |app: &App| app.services.content.is_busy(),
     shell_host: QuietReader => |app: &App| app.services.shell.is_running(),
+    configuration_writes: QuietReader => |app: &App| app.persistence.busy(),
+    configuration_persistence: Persistence => |app: &App| app.persistence.pending(),
     operation_persistence: Persistence => |app: &App| app.features.ops.persistence_pending(),
     storage_persistence: Persistence => |app: &App| app.features.storage.persistence_pending(),
     cloud_persistence: Persistence => |app: &App| app.features.cloud.persistence_pending(),
@@ -73,6 +75,7 @@ work_registry! {
     cloud_mounts: Observation => |app: &App| app.features.cloud.mounts_running(),
     unsaved: Observation => |app: &App| app.file_diff_dirty(),
     storage_changes: Observation => |app: &App| app.features.storage.changing_storage(),
+    configuration_error: Observation => |app: &App| app.persistence.failed(),
 }
 
 impl WorkStatus {
@@ -103,6 +106,7 @@ impl WorkStatus {
             || self.cloud_mounts
             || self.storage_persistence
             || self.cloud_persistence
+            || self.configuration_error
     }
 
     pub(crate) fn can_stop_mounts(&self) -> bool {
@@ -176,5 +180,21 @@ mod tests {
         work.component_reads = true;
         assert!(work.visible_readers());
         assert!(!work.accepted_running());
+    }
+
+    #[test]
+    fn ordinary_configuration_waits_quietly_but_failed_configuration_requires_confirmation() {
+        let mut work = WorkStatus {
+            configuration_writes: true,
+            configuration_persistence: true,
+            ..Default::default()
+        };
+        assert!(work.readers_running() && !work.visible_readers());
+        assert!(work.persistence_pending() && !work.can_stop_mounts());
+        assert!(!work.close_work());
+        work.configuration_writes = false;
+        work.configuration_error = true;
+        assert!(work.close_work() && work.persistence_pending());
+        assert!(!work.readers_running());
     }
 }

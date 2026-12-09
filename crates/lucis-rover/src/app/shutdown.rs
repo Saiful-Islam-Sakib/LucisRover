@@ -37,6 +37,7 @@ impl App {
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.block_accepted_work(CloseStage::Request);
+            self.save_session(true);
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
             }
@@ -57,6 +58,13 @@ impl App {
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
         self.block_accepted_work(CloseStage::Finish);
+        self.persistence.retry(None);
+        self.save_session(true);
+        if self.persistence.failed() {
+            self.features.ops.confirm_quit = true;
+            self.notify("Closing paused because configuration couldn't be saved. Inspect Configuration recovery; corrupt or externally changed files are retained.");
+            return;
+        }
         if let Err(error) = self.save_linux_mounts() {
             self.features.ops.confirm_quit = true;
             self.notify(format!(
@@ -132,6 +140,9 @@ impl App {
     }
 
     pub(crate) fn finish_quit(&mut self) {
+        if self.features.ops.quitting {
+            self.save_session(true);
+        }
         let work = self.work_status();
         if self.features.ops.quitting && work.can_stop_mounts() {
             self.features.cloud.stop_mounts();

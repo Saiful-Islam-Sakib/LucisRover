@@ -79,12 +79,31 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         self.saved_revision != self.revision
     }
 
-    /// Serializes cooperating writers and rejects changed snapshots; this is not native CAS.
-    pub(crate) fn save(&mut self) -> io::Result<()> {
-        self.save_using(|_| {})
+    pub(crate) fn capture(&mut self, value: &T) -> io::Result<()>
+    where
+        T: Clone + PartialEq,
+    {
+        if self.value != *value || (self.base.is_none() && !self.is_dirty()) {
+            *self.edit()? = value.clone();
+        }
+        Ok(())
     }
 
+    /// Serializes cooperating writers and rejects changed snapshots; this is not native CAS.
+    pub(crate) fn save(&mut self) -> io::Result<()> {
+        self.save_with_lock_wait(Duration::from_secs(2), |_| {})
+    }
+
+    #[cfg(test)]
     fn save_using(&mut self, after_publish: impl FnOnce(&Path)) -> io::Result<()> {
+        self.save_with_lock_wait(Duration::ZERO, after_publish)
+    }
+
+    fn save_with_lock_wait(
+        &mut self,
+        wait: Duration,
+        after_publish: impl FnOnce(&Path),
+    ) -> io::Result<()> {
         if !self.is_dirty() {
             return Ok(());
         }
@@ -97,7 +116,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             )
         })?;
         fs::create_dir_all(os_path(parent))?;
-        let _lock = writer_lock(parent)?;
+        let _lock = writer_lock_waiting(parent, wait)?;
         if self.recovery()?.is_some() {
             return Err(io::Error::other(
                 "A configuration recovery snapshot exists. Resolve it explicitly before saving; both files were kept.",
@@ -190,6 +209,10 @@ fn publish_bytes(
 }
 
 fn writer_lock(parent: &Path) -> io::Result<NamedMutex> {
+    writer_lock_waiting(parent, Duration::ZERO)
+}
+
+fn writer_lock_waiting(parent: &Path, wait: Duration) -> io::Result<NamedMutex> {
     let parent = FileReference::open(parent)?.identity();
     let sid = blake3::hash(lucis_rover_platform::identity::current_user_sid()?.as_bytes());
     let id: String = parent
@@ -199,7 +222,7 @@ fn writer_lock(parent: &Path) -> io::Result<NamedMutex> {
         .collect();
     NamedMutex::acquire(
         &format!(r"Global\LucisRoverJson-{sid}-{:016x}-{id}", parent.volume),
-        Duration::ZERO,
+        wait,
     )
 }
 

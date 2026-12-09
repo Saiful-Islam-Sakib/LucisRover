@@ -158,7 +158,7 @@ fn native_tags_do_not_replace_display_aliases_or_each_other_across_restart() {
         tags.set(std::slice::from_ref(path), tag, true);
     }
     let restored: Tags = fixture.round_trip("tags.json", &tags.to_json().unwrap());
-    let mut restored = Tags::from_json(&restored.to_json().unwrap());
+    let mut restored = Tags::from_json(&restored.to_json().unwrap()).unwrap();
     for (path, expected) in fixture.paths.iter().zip(["Red", "Green", "Blue"]) {
         let labels: Vec<_> = restored
             .of(path)

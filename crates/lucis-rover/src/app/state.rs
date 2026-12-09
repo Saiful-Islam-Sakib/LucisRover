@@ -9,7 +9,7 @@ use std::{
 
 mod features;
 mod navigation;
-mod persistence;
+pub(super) mod persistence;
 mod preferences;
 mod presentation;
 mod services;

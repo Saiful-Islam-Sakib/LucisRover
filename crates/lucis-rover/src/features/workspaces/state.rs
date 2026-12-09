@@ -1,10 +1,8 @@
 //! Feature state and non-rendering logic.
 
-use crate::{session::Session, settings::ViewMode};
+use crate::settings::ViewMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-
-pub const FILE: &str = "workspaces.json";
 
 /// Alt+Shift+1..9 opens the first nine workspaces.
 pub const SHORTCUTS: usize = 9;
@@ -67,23 +65,22 @@ pub(super) fn same(a: &str, b: &str) -> bool {
 impl Workspaces {
     pub const VERSION: u32 = 1;
 
-    pub fn load() -> Self {
-        let mut w: Self = Session::read_config(FILE)
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        w.version = Self::VERSION;
-        if w.current.as_deref().is_some_and(|c| w.get(c).is_none()) {
-            w.current = None;
+    pub(crate) fn normalized(mut self) -> Result<Self, String> {
+        crate::services::stores::config::check_version(self.version, Self::VERSION)?;
+        self.version = Self::VERSION;
+        if self
+            .current
+            .as_deref()
+            .is_some_and(|c| self.get(c).is_none())
+        {
+            self.current = None;
         }
-        w
+        Ok(self)
     }
 
+    #[cfg(test)]
     pub fn to_json(&self) -> std::io::Result<String> {
         serde_json::to_string_pretty(self).map_err(std::io::Error::other)
-    }
-
-    pub fn save_json(json: &str) -> std::io::Result<()> {
-        Session::write_config(FILE, json)
     }
 
     pub fn get(&self, name: &str) -> Option<&Workspace> {

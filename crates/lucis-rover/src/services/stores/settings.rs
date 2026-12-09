@@ -7,10 +7,6 @@ use lucis_rover_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::session::Session;
-
-const FILE: &str = "settings.json";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeChoice {
     #[default]
@@ -516,16 +512,10 @@ pub const DEFAULT_COLUMNS: [f32; 3] = [160.0, 130.0, 90.0];
 impl Settings {
     pub const VERSION: u32 = 1;
 
-    /// Loads `settings.json`; before it exists, carries over the preference older versions kept
-    /// in the session.
-    pub fn load(session: &Session) -> Self {
-        match Session::read_config(FILE).and_then(|s| serde_json::from_str::<Settings>(&s).ok()) {
-            Some(s) => s.sanitized(),
-            None => Self {
-                show_hidden: session.show_hidden,
-                ..Self::default()
-            },
-        }
+    pub(crate) fn normalized(mut self) -> Result<Self, String> {
+        super::config::check_version(self.version, Self::VERSION)?;
+        self.version = Self::VERSION;
+        Ok(self.sanitized())
     }
 
     fn sanitized(mut self) -> Self {
@@ -553,14 +543,11 @@ impl Settings {
         self
     }
 
+    #[cfg(test)]
     pub fn to_json(&self) -> std::io::Result<String> {
         let mut s = self.clone();
         s.version = Self::VERSION;
         serde_json::to_string_pretty(&s).map_err(std::io::Error::other)
-    }
-
-    pub fn save_json(json: &str) -> std::io::Result<()> {
-        Session::write_config(FILE, json)
     }
 }
 

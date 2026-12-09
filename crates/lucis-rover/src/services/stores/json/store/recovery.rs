@@ -15,6 +15,30 @@ pub(crate) struct Recovery<T> {
 }
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
+    /// Retains undecodable input for explicit review, never for ordinary saving.
+    pub(crate) fn review_unloaded(
+        path: &Path,
+        limit: u64,
+        live: T,
+    ) -> io::Result<(Self, RecoverySnapshot<T>)>
+    where
+        T: Clone,
+    {
+        let path = Self::absolute_path(path)?;
+        let bytes = read_bytes(&path, limit)?;
+        let store = Self {
+            path,
+            limit,
+            value: live.clone(),
+            base: bytes.as_deref().map(blake3::hash),
+            unconfirmed: None,
+            revision: 0,
+            saved_revision: 0,
+        };
+        let snapshot = store.recovery_snapshot(live)?;
+        Ok((store, snapshot))
+    }
+
     pub(crate) fn recovery_path(&self) -> io::Result<PathBuf> {
         recovery_path(&self.path)
     }

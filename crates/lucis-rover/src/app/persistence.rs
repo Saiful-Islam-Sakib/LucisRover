@@ -1,34 +1,17 @@
-//! Session projection and the existing periodic/exit save policy.
+//! Compatible model capture and protected configuration publication/recovery routing.
 
-use super::App;
-use crate::{
-    session::{Session, SideState},
-    settings::Settings,
-};
+use super::{App, state::persistence::ConfigId};
+use crate::session::{Session, SideState};
 use std::{
-    io,
     path::Path,
     time::{Duration, Instant},
 };
 
-pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+mod view;
 
-fn save_changed(
-    encoded: io::Result<String>,
-    saved: &mut String,
-    write: impl FnOnce(&str) -> io::Result<()>,
-) -> io::Result<()> {
-    let json = encoded?;
-    if json != *saved {
-        write(&json)?;
-        *saved = json;
-    }
-    Ok(())
-}
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
 impl App {
-    // ---- session ----------------------------------------------------------------
-
     pub(super) fn session(&self) -> Session {
         Session {
             version: Session::VERSION,
@@ -75,77 +58,106 @@ impl App {
             return;
         }
         self.persistence.last_save = Instant::now();
-        if let Err(e) = save_changed(
-            self.preferences.settings.to_json(),
-            &mut self.persistence.saved_settings,
-            Settings::save_json,
-        ) && !self.persistence.save_error_shown
-        {
-            self.persistence.save_error_shown = true;
-            self.notify(format!("Couldn't save settings: {e}"));
-        }
-        if let Err(e) = save_changed(
-            self.features.bookmarks.to_json(),
-            &mut self.persistence.saved_bookmarks,
-            crate::bookmarks::Bookmarks::save_json,
-        ) && !self.persistence.save_error_shown
-        {
-            self.persistence.save_error_shown = true;
-            self.notify(format!("Couldn't save bookmarks: {e}"));
-        }
-        if let Err(e) = save_changed(
-            self.features.tags.to_json(),
-            &mut self.persistence.saved_tags,
-            crate::tags::Tags::save_json,
-        ) && !self.persistence.save_error_shown
-        {
-            self.persistence.save_error_shown = true;
-            self.notify(format!("Couldn't save tags: {e}"));
-        }
+        self.persistence
+            .settings
+            .capture(&self.preferences.settings);
+        self.persistence.bookmarks.capture(&self.features.bookmarks);
+        self.persistence.tags.capture(&self.features.tags);
         self.autosave_workspace();
-        if let Err(e) = save_changed(
-            self.features.workspaces.to_json(),
-            &mut self.persistence.saved_workspaces,
-            crate::workspaces::Workspaces::save_json,
-        ) && !self.persistence.save_error_shown
-        {
-            self.persistence.save_error_shown = true;
-            self.notify(format!("Couldn't save workspaces: {e}"));
+        self.persistence
+            .workspaces
+            .capture(&self.features.workspaces);
+        self.persistence.session.capture(&self.session());
+        self.persistence.requested = true;
+        self.persistence.drive(&crate::ui::repaint::wake(&self.ctx));
+    }
+
+    pub(super) fn poll_configuration(&mut self) {
+        let notices = self.persistence.poll(&crate::ui::repaint::wake(&self.ctx));
+        if self.persistence.failed() && self.features.ops.quitting {
+            self.cancel_quit();
         }
-        if let Err(e) = save_changed(
-            self.session().to_json(),
-            &mut self.persistence.saved_json,
-            Session::save_json,
-        ) && !self.persistence.save_error_shown
-        {
-            self.persistence.save_error_shown = true;
-            self.notify(format!("Couldn't save tabs: {e}"));
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    fn prepare_configuration_recovery(&mut self, id: ConfigId) {
+        if self.persistence.busy() {
+            return;
+        }
+        let wake = crate::ui::repaint::wake(&self.ctx);
+        match id {
+            ConfigId::Settings => self
+                .persistence
+                .settings
+                .prepare_recovery(&self.preferences.settings, &wake),
+            ConfigId::Bookmarks => self
+                .persistence
+                .bookmarks
+                .prepare_recovery(&self.features.bookmarks, &wake),
+            ConfigId::Tags => self
+                .persistence
+                .tags
+                .prepare_recovery(&self.features.tags, &wake),
+            ConfigId::Workspaces => self
+                .persistence
+                .workspaces
+                .prepare_recovery(&self.features.workspaces, &wake),
+            ConfigId::Session => self
+                .persistence
+                .session
+                .prepare_recovery(&self.session(), &wake),
+        }
+    }
 
-    #[test]
-    fn encoding_failure_never_publishes_empty_output_or_advances_the_saved_snapshot() {
-        let mut saved = "existing snapshot".to_owned();
-        let error = save_changed(
-            Err(io::Error::new(io::ErrorKind::InvalidData, "invalid path")),
-            &mut saved,
-            |_| panic!("Invalid data must not reach the configuration writer"),
-        )
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(saved, "existing snapshot");
-        let mut written = None;
-        save_changed(Ok("valid snapshot".to_owned()), &mut saved, |json| {
-            written = Some(json.to_owned());
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(written.as_deref(), Some("valid snapshot"));
-        assert_eq!(saved, "valid snapshot");
+    fn preserve_configuration(&mut self, id: ConfigId) {
+        if self.persistence.busy() {
+            return;
+        }
+        let wake = crate::ui::repaint::wake(&self.ctx);
+        match id {
+            ConfigId::Settings => self
+                .persistence
+                .settings
+                .preserve_current(&self.preferences.settings, &wake),
+            ConfigId::Bookmarks => self
+                .persistence
+                .bookmarks
+                .preserve_current(&self.features.bookmarks, &wake),
+            ConfigId::Tags => self
+                .persistence
+                .tags
+                .preserve_current(&self.features.tags, &wake),
+            ConfigId::Workspaces => self
+                .persistence
+                .workspaces
+                .preserve_current(&self.features.workspaces, &wake),
+            ConfigId::Session => self
+                .persistence
+                .session
+                .preserve_current(&self.session(), &wake),
+        }
+    }
+
+    pub(crate) fn configuration_dialog(&mut self, ctx: &egui::Context) {
+        let Some(action) = view::show(ctx, &self.persistence.issues()) else {
+            return;
+        };
+        match action {
+            view::Action::Retry(id) => {
+                self.persistence.retry(Some(id));
+                self.save_session(true);
+            }
+            view::Action::Review(id) => self.prepare_configuration_recovery(id),
+            view::Action::Preserve(id) => self.preserve_configuration(id),
+            view::Action::Cancel(id) => self.persistence.cancel_review(id),
+            view::Action::Dismiss(id) => self.persistence.dismiss(id),
+            view::Action::Folder(id) => {
+                if let Some(folder) = self.persistence.folder(id) {
+                    self.navigate(self.navigation.active, folder);
+                }
+            }
+        }
     }
 }

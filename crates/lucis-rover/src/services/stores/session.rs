@@ -75,13 +75,16 @@ impl Session {
         AppDirs::discover().write_config(name, contents)
     }
 
-    /// Loads the saved session; a missing or unreadable file gives the default session.
-    pub fn load() -> Self {
-        Self::read_config("session.json")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+    pub(crate) fn normalized(mut self) -> Result<Self, String> {
+        super::config::check_version(self.version, Self::VERSION)?;
+        self.version = Self::VERSION;
+        for side in &mut self.sides {
+            side.active = side.active.min(side.tabs.len().saturating_sub(1));
+        }
+        Ok(self)
     }
 
+    #[cfg(test)]
     pub fn to_json(&self) -> std::io::Result<String> {
         let mut s = self.clone();
         s.version = Self::VERSION;
@@ -89,11 +92,6 @@ impl Session {
             side.active = side.active.min(side.tabs.len().saturating_sub(1));
         }
         serde_json::to_string_pretty(&s).map_err(std::io::Error::other)
-    }
-
-    /// Saves the session JSON.
-    pub fn save_json(json: &str) -> std::io::Result<()> {
-        Self::write_config("session.json", json)
     }
 }
 

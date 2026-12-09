@@ -24,6 +24,7 @@ impl App {
         let storage = work.storage;
         let storage_persistence = work.storage_persistence;
         let cloud_persistence = work.cloud_persistence;
+        let configuration_persistence = work.configuration_persistence;
         let cloud_configuration = work.cloud_configuration;
         let cloud_mounts = work.cloud_mounts;
         let network_reads = work.network_reads;
@@ -42,7 +43,7 @@ impl App {
             ui.set_max_width(420.0);
             ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
-            } else if persistence { "Application operation data hasn't been saved" }
+            } else if persistence { "Application data hasn't been saved" }
             else if programs { "A Windows program request is still running" }
             else if storage { "A storage request is still running" }
             else if network_connection { "A network connection request is still running" }
@@ -144,7 +145,15 @@ impl App {
                 ui.label("Accepted eject, disk, image and Linux mount requests must return and save their outcomes before closing. Respond to any administrator prompt. Keep running retains the original request; started storage changes are not forcibly cancelled.");
             }
             if persistence {
-                ui.label("Closing waits until application operation data is saved. Fix the storage problem and retry, or keep the app running.");
+                ui.label("Closing waits until application data is saved. Fix the storage problem and retry, or keep the app running.");
+                if configuration_persistence {
+                    ui.label("Settings, navigation, bookmarks, tags and workspaces must be saved. Configuration recovery retains original files and live changes.");
+                    for issue in self.persistence.issues() {
+                        if let Some(error) = issue.error {
+                            ui.label(format!("{}: {error}", issue.name));
+                        }
+                    }
+                }
                 if let Some(error) = self.features.ops.journal_error() {
                     ui.label(format!("Undo history: {error}"));
                 }

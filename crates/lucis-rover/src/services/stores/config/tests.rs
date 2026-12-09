@@ -1,0 +1,312 @@
+use super::*;
+use lucis_rover_ops::osfs;
+use lucis_rover_platform::fs::FileReference;
+use serde::Deserialize;
+use std::{
+    fs,
+    sync::{Arc, Barrier, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "lucis-configuration-owner-{:032x}",
+            windows::core::GUID::new().unwrap().to_u128()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("model.json")
+    }
+
+    fn load(&self) -> (Configuration<Document>, Document) {
+        Configuration::load(
+            Some(&self.0),
+            "model.json",
+            4096,
+            Document::default(),
+            Document::normalized,
+        )
+    }
+
+    fn read(&self) -> Document {
+        serde_json::from_slice(&osfs::read(&self.path()).unwrap()).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for entry in fs::read_dir(&self.0).unwrap() {
+            osfs::remove_file(&entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(&self.0).unwrap();
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Document {
+    version: u32,
+    text: String,
+}
+
+impl Document {
+    fn normalized(mut self) -> Result<Self, String> {
+        check_version(self.version, 1)?;
+        self.version = 1;
+        Ok(self)
+    }
+}
+
+fn wake() -> Wake {
+    Wake::new(|_| {})
+}
+
+fn settle<T>(owner: &mut Configuration<T>)
+where
+    T: Clone + PartialEq + DeserializeOwned + Serialize + Send + 'static,
+{
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while owner.busy() {
+        owner.poll();
+        assert!(Instant::now() < deadline, "Configuration task did not exit");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn corrupt_and_future_inputs_require_explicit_recovery_and_preserve_exact_originals() {
+    for bytes in [
+        b"not valid JSON".as_slice(),
+        br#"{"version":2,"text":"future state","unknown":[1,2,3]}"#,
+    ] {
+        let fixture = Fixture::new();
+        osfs::write(&fixture.path(), bytes).unwrap();
+        let (mut owner, mut live) = fixture.load();
+        assert!(owner.error().is_some() && owner.pending());
+        live.text = "current unsaved edits".into();
+        live.version = 1;
+        owner.capture(&live);
+        owner.retry();
+        owner.save(&wake());
+        assert!(!owner.busy());
+        assert_eq!(osfs::read(&fixture.path()).unwrap(), bytes);
+
+        owner.prepare_recovery(&live, &wake());
+        settle(&mut owner);
+        assert!(owner.reviewing() && owner.pending());
+        assert!(osfs::write(&fixture.path(), b"cannot edit the reviewed object").is_err());
+        owner.preserve_current(&live, &wake());
+        settle(&mut owner);
+        assert!(owner.error().is_none() && !owner.pending());
+        assert_eq!(fixture.read(), live);
+        assert!(
+            owner
+                .preserved()
+                .iter()
+                .any(|path| osfs::read(path).unwrap() == bytes)
+        );
+    }
+}
+
+#[test]
+fn existing_recovery_cannot_be_bypassed_by_an_unchanged_primary_or_retry() {
+    let fixture = Fixture::new();
+    let original = br#"{"version":1,"text":"saved"}"#;
+    let recovery = fixture.0.join("model.json.recovery.json");
+    osfs::write(&fixture.path(), original).unwrap();
+    osfs::write(&recovery, b"unreadable recovery JSON").unwrap();
+    let (mut owner, live) = fixture.load();
+    owner.capture(&live);
+    owner.retry();
+    owner.save(&wake());
+    assert!(!owner.busy() && owner.pending());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+    assert_eq!(osfs::read(&recovery).unwrap(), b"unreadable recovery JSON");
+    owner.prepare_recovery(&live, &wake());
+    settle(&mut owner);
+    owner.preserve_current(&live, &wake());
+    settle(&mut owner);
+    assert!(owner.error().is_none() && !owner.pending());
+    assert!(
+        owner
+            .preserved()
+            .iter()
+            .any(|path| osfs::read(path).unwrap() == original)
+    );
+    assert!(
+        owner
+            .preserved()
+            .iter()
+            .any(|path| osfs::read(path).unwrap() == b"unreadable recovery JSON")
+    );
+}
+
+#[test]
+fn queued_edits_wait_for_actual_exit_and_unchanged_captures_do_not_republish() {
+    let fixture = Fixture::new();
+    let (mut owner, mut live) = fixture.load();
+    live.text = "first".into();
+    owner.capture(&live);
+    let (entered, waiting) = mpsc::sync_channel(1);
+    let release = Arc::new(Barrier::new(2));
+    let held = release.clone();
+    let held_wake = Wake::new(move |_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-config-"))
+        {
+            entered.send(()).unwrap();
+            held.wait();
+        }
+    });
+    owner.save(&held_wake);
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(fixture.read().text, "first");
+    live.text = "second".into();
+    owner.capture(&live);
+    owner.poll();
+    assert!(owner.busy());
+    assert_eq!(fixture.read().text, "first");
+    release.wait();
+    settle(&mut owner);
+    assert!(owner.pending());
+    owner.save(&wake());
+    settle(&mut owner);
+    assert_eq!(fixture.read(), live);
+    assert!(!owner.pending());
+    let original = FileReference::open(&fixture.path()).unwrap();
+    let reader = osfs::open_snapshot(&fixture.path()).unwrap();
+    owner.capture(&live);
+    owner.save(&wake());
+    assert!(!owner.busy() && !owner.pending());
+    assert!(original.matches_path(&fixture.path()).unwrap());
+    drop(reader);
+}
+
+#[test]
+fn late_task_failure_retains_confirmed_publication_and_retry_only_acknowledges_it() {
+    let fixture = Fixture::new();
+    let (mut owner, mut live) = fixture.load();
+    live.text = "confirmed before wake failure".into();
+    owner.capture(&live);
+    let failing_wake = Wake::new(|_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-config-"))
+        {
+            panic!("owned late wake failure");
+        }
+    });
+    owner.save(&failing_wake);
+    settle(&mut owner);
+    assert!(owner.error().unwrap().contains("owned late wake failure"));
+    assert_eq!(fixture.read(), live);
+    let published = FileReference::open(&fixture.path()).unwrap();
+    owner.retry();
+    owner.save(&wake());
+    assert!(!owner.pending());
+    assert!(published.matches_path(&fixture.path()).unwrap());
+}
+
+#[test]
+fn changed_live_values_and_replaced_reviewed_files_require_a_fresh_review() {
+    let fixture = Fixture::new();
+    osfs::write(&fixture.path(), b"corrupt original").unwrap();
+    let (mut owner, mut live) = fixture.load();
+    live.version = 1;
+    owner.prepare_recovery(&live, &wake());
+    settle(&mut owner);
+    live.text = "changed after review".into();
+    owner.preserve_current(&live, &wake());
+    assert!(!owner.busy() && !owner.reviewing());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), b"corrupt original");
+
+    owner.prepare_recovery(&live, &wake());
+    settle(&mut owner);
+    let original = fixture.0.join("externally-moved.json");
+    osfs::rename(&fixture.path(), &original).unwrap();
+    osfs::write(&fixture.path(), b"external replacement").unwrap();
+    owner.preserve_current(&live, &wake());
+    settle(&mut owner);
+    assert!(owner.error().is_some() && owner.pending());
+    assert_eq!(
+        osfs::read(&fixture.path()).unwrap(),
+        b"external replacement"
+    );
+    assert_eq!(osfs::read(&original).unwrap(), b"corrupt original");
+}
+
+#[test]
+fn unavailable_roots_and_encoding_errors_cannot_publish_empty_configuration() {
+    let (mut absent, mut live) = Configuration::load(
+        None,
+        "model.json",
+        4096,
+        Document::default(),
+        Document::normalized,
+    );
+    live.text = "not silently saved".into();
+    absent.capture(&live);
+    absent.retry();
+    absent.save(&wake());
+    assert!(absent.error().is_some() && absent.pending() && !absent.busy());
+    assert!(absent.path().is_none());
+
+    let fixture = Fixture::new();
+    let (mut owner, mut session) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        4096,
+        crate::session::Session::default(),
+        crate::session::Session::normalized,
+    );
+    session.basket.push(PathBuf::from("invalid\0alias"));
+    owner.capture(&session);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_some() && owner.pending());
+    assert!(!fixture.path().exists());
+    assert_eq!(owner.store.as_ref().unwrap().value().basket, session.basket);
+}
+
+#[test]
+fn failed_publication_retains_live_edits_and_retry_cannot_overwrite_external_changes() {
+    let fixture = Fixture::new();
+    let (mut owner, mut live) = fixture.load();
+    owner.save(&wake());
+    settle(&mut owner);
+    let original = osfs::read(&fixture.path()).unwrap();
+    let reader = osfs::open_snapshot(&fixture.path()).unwrap();
+    live.text = "retained after publication failure".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_some() && owner.pending());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+    drop(reader);
+    owner.retry();
+    owner.save(&wake());
+    settle(&mut owner);
+    assert_eq!(fixture.read(), live);
+    assert!(!owner.pending());
+
+    let external = br#"{"version":1,"text":"new external state"}"#;
+    osfs::write(&fixture.path(), external).unwrap();
+    live.text = "new local edits".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().unwrap().contains("changed"));
+    owner.retry();
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.pending());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), external);
+    assert_eq!(owner.store.as_ref().unwrap().value(), &live);
+}

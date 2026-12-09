@@ -47,6 +47,7 @@ overlay_registry! {
     Workspace: |app| dialog(app.presentation.ws_dialog.is_some()) => Some(App::ws_dialog_window),
     Preview: |_| None => Some(App::preview_window),
     Archive: |_| None => Some(App::archive_window),
+    Configuration: |_| None => Some(App::configuration_dialog),
     Palette: |app| app.presentation.palette.is_some().then_some(Keyboard::Palette) => Some(App::palette_window),
     Operations: |app| dialog(app.features.ops.modal_open()) => Some(App::ops_dialogs),
     ShortcutCapture: |app| dialog(app.presentation.shortcut_edit.capturing.is_some()) => None,

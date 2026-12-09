@@ -5,6 +5,7 @@ use super::{
     state::{Features, Persistence, Preferences, Presentation, Services},
 };
 use crate::{
+    services::stores::config::Configuration,
     session::Session,
     settings::{Settings, Startup, ViewMode},
     watch::FolderWatch,
@@ -20,8 +21,24 @@ impl App {
         let mut startup_notices = Vec::new();
         crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
-        let mut saved = Session::load();
-        let settings = Settings::load(&saved);
+        let config_root = crate::platform::dirs::AppDirs::discover().config;
+        let (session_store, mut saved) = Configuration::load(
+            config_root.as_deref(),
+            "session.json",
+            8 * 1024 * 1024,
+            Session::default(),
+            Session::normalized,
+        );
+        let (settings_store, settings) = Configuration::load(
+            config_root.as_deref(),
+            "settings.json",
+            4 * 1024 * 1024,
+            Settings {
+                show_hidden: saved.show_hidden,
+                ..Settings::default()
+            },
+            Settings::normalized,
+        );
         if !settings.restore_tabs {
             saved.sides.clear();
             saved.split = false;
@@ -52,25 +69,35 @@ impl App {
         };
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
         let tree = crate::navtree::NavTree::new();
-        let bookmarks = crate::bookmarks::Bookmarks::load(&saved.favorites);
-        let tags = crate::tags::Tags::load();
-        let workspaces = crate::workspaces::Workspaces::load();
+        let (bookmarks_store, bookmarks) = Configuration::load(
+            config_root.as_deref(),
+            "bookmarks.json",
+            8 * 1024 * 1024,
+            crate::bookmarks::Bookmarks::migrate(&saved.favorites),
+            crate::bookmarks::Bookmarks::normalized,
+        );
+        let (tags_store, tags) = Configuration::load(
+            config_root.as_deref(),
+            "tags.json",
+            16 * 1024 * 1024,
+            crate::tags::Tags::default(),
+            crate::tags::Tags::normalized,
+        );
+        let (workspaces_store, workspaces) = Configuration::load(
+            config_root.as_deref(),
+            "workspaces.json",
+            16 * 1024 * 1024,
+            crate::workspaces::Workspaces::default(),
+            crate::workspaces::Workspaces::normalized,
+        );
         let search_folders = crate::searchfolders::SearchFolders::load();
         let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
         let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
         let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
-        let saved_settings = settings.to_json().unwrap_or_else(|error| {
-            startup_notices.push(format!("Couldn't encode settings: {error}"));
-            String::new()
-        });
         let theme_poll = Instant::now();
         let fonts = crate::fonts::Fonts::install(&ctx);
         let shell = crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx));
         let snapshot = crate::snapshot::Snapshot::from_env();
-        let saved_json = saved.to_json().unwrap_or_else(|error| {
-            startup_notices.push(format!("Couldn't encode the saved tabs: {error}"));
-            String::new()
-        });
         let last_save = Instant::now();
         let ops = crate::jobs::Ops::load();
         let mut app = Self {
@@ -146,13 +173,13 @@ impl App {
                 by_keyboard: false,
             },
             persistence: Persistence {
-                saved_bookmarks: String::new(),
-                saved_tags: String::new(),
-                saved_workspaces: String::new(),
-                saved_settings,
-                saved_json,
+                bookmarks: bookmarks_store,
+                tags: tags_store,
+                workspaces: workspaces_store,
+                settings: settings_store,
+                session: session_store,
                 last_save,
-                save_error_shown: false,
+                requested: false,
             },
             restart_on_exit: false,
             snapshot,

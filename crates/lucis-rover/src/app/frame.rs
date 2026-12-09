@@ -105,6 +105,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::update::frame_drawn();
+        self.poll_configuration();
         let update = self.services.updater.poll();
         if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
@@ -224,6 +225,11 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session(true);
+        if self.persistence.pending() {
+            eprintln!(
+                "App exit bypassed configuration completion; live changes or publication/recovery may remain unconfirmed."
+            );
+        }
         if self.features.cloud.mounts_running() {
             eprintln!(
                 "App exit bypassed cloud process completion; upload completion is unconfirmed and cached data was not removed."

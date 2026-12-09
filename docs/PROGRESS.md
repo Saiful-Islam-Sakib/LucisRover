@@ -3272,6 +3272,49 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Silent read/default behavior, protected-store adoption/recovery, remaining R3/Phase 4-5
   and the final full workspace/system/regression gates remain unfinished.
 
+### Protected ordinary configuration owners (complete)
+- Session, Settings, Bookmarks, Tags and Workspaces now use the shared typed revisioned
+  store. Existing JSON shapes, migration/sanitization, navigation projection and native
+  paths remain compatible. Newer versions, corrupt/unreadable inputs, unavailable roots
+  and existing recovery markers are explicit blocked states, never silent default writes.
+- One named actual-exit owner per configuration retains publication/review/resolve work,
+  queued newer values and confirmed results through late task failures. Ordinary saves
+  run off the UI thread, share ordered window scheduling and serialize only changed
+  snapshots. Cooperating store writes wait at most two seconds for their shared lock.
+  This does not claim arbitrary-writer namespace CAS or power-loss durability.
+- Persistent modeless Configuration recovery supports metadata-only Retry, bound review,
+  explicit preserve-current publication, archived paths and folder navigation. Recovery
+  preserves exact primary/recovery objects and the live snapshot before create-only
+  publication. Changed live values or replaced reviewed entries require a new review.
+  No operation/account/mount action is replayed. Normal close/restart tracks pending
+  configuration and actual task exit; failures retain the window and its state.
+- Nine added regressions replace the obsolete string-baseline helper case. All **42
+  selected cases**, then **665 runnable app cases / seven ignored**, formatting, strict
+  app all-target Clippy, build and whitespace pass (`configuration-owner-app-final-gate`).
+  Cases cover corrupt/future input, recovery inhibitors, held actual exit/new edits,
+  publication/encoding failures, changed external data, late failure acknowledgment,
+  guarded review and cooperating lock wait. The initial outdated corrupt-bookmark test
+  expectation and later generic-error type clarification were development issues, not
+  original-source behavioral-red evidence.
+- Five intermediate native navigation apps exit zero and assert unchanged persisted
+  actions/hashes. Tab reopen/cycle/palette are raw-zero; dual/goto differ only in 680/70
+  elapsed-label pixels. Final native apps 18384/3212 exit zero, assert F6/Go-to state and
+  are raw-zero over 2,052,000 RGBA pixels each, no masks/tolerances.
+  Final native recovery 16416 exits zero after actual Review/Preserve clicks, with exact
+  original corrupt-byte hash, three retained snapshots and selected version-1 state.
+  Layout/review-only apps 16844/11620 prove blocked managed close and retained corrupt
+  bytes, then are intentionally stopped by their owned PID; they are not zero-exit
+  teardown evidence. The first fixture failed before launch on an absent optional field.
+  Final SHA: `DFCC3BD20314A1629E9F9E82B837AAC977671A667764DC8B904EC5C4FCF59CA5`.
+  Evidence: `refactor-configuration-owners/{final-pixels,recovery-resolved-final}.json`;
+  earlier images/reports are retained. Native-path checkpoint is `e0a25ae`.
+  Only owned configuration/files/processes were changed; no real user configuration,
+  Bin, unrelated program, account, installer, registry, UAC, permission, mount or disk
+  mutation was selected. Passive startup can list WSL.
+  Saved searches, queue/history, Linux records and update/launcher protected metadata
+  still need adoption. Remaining R3/Phase 4-5 and full workspace/system regression
+  are unfinished; this is not the final phase boundary.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

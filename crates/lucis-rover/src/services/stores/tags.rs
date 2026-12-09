@@ -8,10 +8,6 @@ use std::path::{Path, PathBuf};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
-use crate::session::Session;
-
-pub const FILE: &str = "tags.json";
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TagDef {
     pub name: String,
@@ -95,16 +91,18 @@ fn same(a: &str, b: &str) -> bool {
 impl Tags {
     pub const VERSION: u32 = 1;
 
-    pub fn load() -> Self {
-        Session::read_config(FILE)
-            .map(|s| Self::from_json(&s))
-            .unwrap_or_default()
+    pub(crate) fn normalized(mut self) -> Result<Self, String> {
+        super::config::check_version(self.version, Self::VERSION)?;
+        self.version = Self::VERSION;
+        self.sanitize();
+        Ok(self)
     }
 
-    pub fn from_json(s: &str) -> Self {
-        let mut t: Self = serde_json::from_str(s).unwrap_or_default();
-        t.sanitize();
-        t
+    #[cfg(test)]
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        serde_json::from_str::<Self>(s)
+            .map_err(|error| error.to_string())?
+            .normalized()
     }
 
     fn sanitize(&mut self) {
@@ -126,12 +124,9 @@ impl Tags {
         }
     }
 
+    #[cfg(test)]
     pub fn to_json(&self) -> std::io::Result<String> {
         serde_json::to_string_pretty(self).map_err(std::io::Error::other)
-    }
-
-    pub fn save_json(json: &str) -> std::io::Result<()> {
-        Session::write_config(FILE, json)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -370,7 +365,7 @@ mod tests {
         assert_eq!(t.count("Red"), 2);
         assert!(t.edit("Red", "Urgent", Some([1, 2, 3])));
         assert!(t.has(&p(r"C:\a.txt"), "urgent"));
-        let back = Tags::from_json(&t.to_json().unwrap());
+        let back = Tags::from_json(&t.to_json().unwrap()).unwrap();
         assert_eq!(back.of(&p(r"C:\a.txt")).len(), 2);
         t.delete("Urgent");
         assert!(t.of(&p(r"C:\B.txt")).is_empty());
