@@ -341,6 +341,33 @@ fn groups_thousands() {
 }
 
 #[test]
+fn content_walk_preserves_readable_results_and_reports_corrupt_sources() {
+    let root = Fixture::new();
+    let readable = root.file("readable.txt");
+    root.file("broken.docx");
+    let job = ContentJob {
+        folder: root.0.clone(),
+        terms: vec!["owned".into()],
+        query: None,
+        vis: Visibility {
+            hidden: false,
+            protected: false,
+        },
+        everything: false,
+        index: None,
+    };
+    let mut last = None;
+    let error = job
+        .run(&AtomicBool::new(false), |found| last = Some(found))
+        .expect_err("A corrupt document must not become a successful complete search");
+    assert!(error.contains("broken.docx"), "{error}");
+    let found = last.unwrap();
+    assert!(!found.partial && !found.indexed);
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, readable.path);
+}
+
+#[test]
 fn walk_finds_matches_below_the_folder() {
     let root = Fixture::new();
     fs::create_dir_all(root.0.join("a").join("b")).unwrap();

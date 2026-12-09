@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::documents::{self, TextPolicy};
 use lucis_rover_content::store::{Stamp, Store};
 use lucis_rover_index::store::{F_DELETED, F_REPARSE, F_SYSTEM, UNKNOWN_SIZE};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -87,18 +88,23 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
         shared.done.store(0, Ordering::Relaxed);
         shared.queued.store(work.len(), Ordering::Relaxed);
         let mut last_commit = Instant::now();
-        for (path, stamp) in work {
+        for (path, _) in work {
             if shared.stopped() {
                 break;
             }
             shared.status()?.current = path.clone();
             let p = Path::new(&path);
-            let stamp = if stamp.mtime == 0 || stamp.size == UNKNOWN_SIZE {
-                std::fs::metadata(p).map(|m| stamp_of(&m)).unwrap_or(stamp)
-            } else {
-                stamp
+            let document = match documents::read(p, TextPolicy::Document, shared.cancel.flag()) {
+                Ok(document) => document,
+                Err(_) if shared.stopped() => break,
+                Err(error) => {
+                    return Err(format!(
+                        "Couldn't read {path} for the content index: {error}"
+                    ));
+                }
             };
-            let text = extract::extract(p).ok().flatten();
+            let stamp = stamp_of(&document.metadata);
+            let text = document.contents.into_text();
             store
                 .put(&path, stamp, text.as_deref())
                 .map_err(|error| format!("Couldn't update {path} in the content index: {error}"))?;

@@ -6,6 +6,7 @@ pub(crate) mod cloud;
 pub(crate) mod column_listings;
 pub(crate) mod content_svc;
 pub(crate) mod details;
+pub(crate) mod documents;
 pub(crate) mod external_launch;
 pub(crate) mod file_edit;
 pub(crate) mod folder_tips;

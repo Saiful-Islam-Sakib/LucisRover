@@ -60,7 +60,8 @@ indexed folders, and failed content-store mutations/commits cannot become Ready.
 Content maintenance now retains one actual-live writer through replacement, rebuild
 and shutdown; its immutable settings and headless status use the shared task runtime.
 Document extraction now reports corrupt ZIP/XML/PDF input and bounds total decompressed
-Office XML; remaining source/index error propagation is still in progress.
+Office XML. Shared native bounded source reads now serve snippets, matching and indexing;
+index completeness/unknown stamps and optional backend diagnostics are still in progress.
 The advanced-search drawer also retains one owned read through Stop/close/reopen,
 with actual-exit projection and hidden-view failure reporting instead of global replies.
 Properties fact/size discovery now uses a persistent latest-only read owner and bounded
@@ -3553,6 +3554,44 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Shared native bounded source reads, failed-extraction index stamps/completeness,
   optional backend diagnostics, other tracked R3/Phase 4-5 and full workspace/
   system/regression gates remain unfinished.
+
+### Shared document source integrity (complete)
+- `services/documents` now owns native-aware snapshot opening, regular-file checks,
+  metadata from that same opened file, bounded reads and cancellation checkpoints.
+  Snippets, indexed-result enrichment, direct matching and content maintenance reuse
+  it. The legacy silent/unbounded helper is removed. Source errors remain errors;
+  genuine binary and oversized inputs have distinct typed outcomes.
+- Existing policies remain: advanced matching keeps complete plain text within 8 MiB;
+  known indexed/snippet formats keep their 2,000,000-byte text prefix/format bounds;
+  unknown-extension snippets keep the bounded full-text fallback. A focused owned-file
+  case verifies matches beyond the indexed prefix remain available to full-text reads.
+  The original reader API still forwards with its existing Option contract.
+- Toolbar content walks retain readable results while reporting bounded traversal/
+  metadata/extraction errors through their existing terminal task result. Indexed
+  enrichment records read failures in SearchReport. Index reads now use opened-file
+  metadata and reject failed extraction before storing an empty successful stamp.
+  Index failure currently stops explicitly; readable-prefix continuation/retry and
+  honest coverage remain the next separate index-integrity item.
+- Two actual reds reproduce a missed literal trailing-dot/space file match and a
+  corrupt DOCX silently accepted as a completed toolbar search
+  (`document-source-errors-red`). The native-folder case already passed before this
+  change: it is a guard, not a bug-fix claim. Five new app cases/one library case
+  verify these paths, policy preservation, byte-limit probing and error/binary/
+  cancellation distinctions. All **47 selected cases** pass (34 app/13 content),
+  with fmt, strict two-package all-target Clippy, app build/whitespace
+  (`document-source-gate`). No dependency changes or new full-workspace claim.
+- Native isolated app 5020 explicitly exits zero, preserves exact fixture hashes/
+  both caches and displays indexed selected right.rs/132 B/matching greeting.
+  Exactly 68 RGB pixels differ from the decoder capture, only the elapsed digit
+  (7 versus 5 ms), inclusive bbox `[1607,1096,1614,1107]`; alpha/all other pixels
+  match. No masks/tolerances/raw-zero claim or native error/quit interaction claim.
+  SHA: `56E6BA92D35AA8CBC93ACACDEC19A515765389989CD79D58E1611A3E7274469E`.
+  Evidence: `refactor-content-workers/document-source{.png,-verification.json}`.
+  Decoder checkpoint: `b5f12c8`. Only owned fixtures/injected effects; no user/
+  account/credential/Bin/unrelated program/install/registry/UAC/permission/mount/
+  disk mutation; passive startup can list WSL. Index stamps/completeness, optional
+  backend diagnostics, other tracked R3/Phase 4-5 and full workspace/system/
+  regression gates remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

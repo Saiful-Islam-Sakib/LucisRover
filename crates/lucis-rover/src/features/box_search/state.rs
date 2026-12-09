@@ -1,5 +1,6 @@
 //! Feature state and non-rendering logic.
 
+use crate::services::documents::{self, TextPolicy};
 use lucis_rover_core::{
     entry::Entry,
     pane::Pane,
@@ -396,6 +397,7 @@ impl ContentJob {
             return Ok(());
         }
         let start = Instant::now();
+        let mut errors = documents::ReadErrors::default();
         let mut seen = std::collections::HashSet::new();
         let mut found: Vec<Entry> = Vec::new();
         let mut total = 0;
@@ -482,15 +484,30 @@ impl ContentJob {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let Ok(rd) = fs::read_dir(&dir) else {
-                continue;
+            let rd = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    errors.record(&dir, error);
+                    continue;
+                }
             };
-            for de in rd.flatten() {
+            for de in rd {
                 if cancel.load(Ordering::Relaxed) {
                     return Ok(());
                 }
-                let Ok(e) = Entry::from_dir_entry(&de) else {
-                    continue;
+                let de = match de {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        errors.record(&dir, error);
+                        continue;
+                    }
+                };
+                let e = match Entry::from_dir_entry(&de) {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        errors.record(&de.path(), error);
+                        continue;
+                    }
                 };
                 if e.is_dir {
                     let shown = if e.hidden && e.system {
@@ -510,9 +527,17 @@ impl ContentJob {
                 {
                     continue;
                 }
-                if lucis_rover_content::extract::extract(&e.path)
-                    .ok()
-                    .flatten()
+                let document = match documents::read(&e.path, TextPolicy::Document, cancel) {
+                    Ok(document) => document,
+                    Err(_) if cancel.load(Ordering::Relaxed) => return Ok(()),
+                    Err(error) => {
+                        errors.record(&e.path, error);
+                        continue;
+                    }
+                };
+                if document
+                    .contents
+                    .into_text()
                     .is_some_and(|text| crate::content_svc::text_matches(&text, &self.terms))
                 {
                     add(e, &mut found, &mut total);
@@ -536,7 +561,7 @@ impl ContentJob {
             indexed: false,
             partial: false,
         });
-        Ok(())
+        errors.into_result()
     }
 }
 

@@ -446,17 +446,5 @@ pub(crate) fn text_matches(text: &str, terms: &[String]) -> bool {
     })
 }
 
-/// The text of a file for matching: parsed documents, or any other file that decodes as text.
-pub(crate) fn read_text(p: &Path) -> Option<String> {
-    let name = p.file_name()?.to_string_lossy();
-    if extract::kind_of(&extract::ext_of(&name)).is_some() {
-        return extract::extract(p).ok().flatten();
-    }
-    let len = std::fs::metadata(p).ok()?.len();
-    if len > extract::MAX_TEXT_BYTES {
-        return None;
-    }
-    extract::decode_text(&std::fs::read(p).ok()?)
-}
 #[cfg(test)]
 mod tests;

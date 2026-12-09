@@ -2,7 +2,6 @@
 
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
@@ -16,6 +15,7 @@ const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 /// Results get a matching line up to this many.
 const SNIPPETS: usize = 100;
 use crate::content_svc::SNIPPET_WIDTH;
+use crate::services::documents::{self, Extracted, TextPolicy};
 use lucis_rover_content::extract;
 const MAX_REPORTED_ERRORS: usize = 12;
 
@@ -386,12 +386,24 @@ fn from_content_indexes(
         report.cancelled = true;
     }
     report.note = Some(format!("Answered by {}.", used.join(" and ")));
-    for r in report.results.iter_mut().take(SNIPPETS) {
+    for index in 0..report.results.len().min(SNIPPETS) {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        r.snippet = crate::content_svc::read_text(&r.path)
-            .and_then(|text| extract::snippet(&text, &terms, SNIPPET_WIDTH));
+        let path = report.results[index].path.clone();
+        match documents::read(&path, TextPolicy::Document, cancel) {
+            Ok(document) => {
+                report.results[index].snippet = document
+                    .contents
+                    .into_text()
+                    .and_then(|text| extract::snippet(&text, &terms, SNIPPET_WIDTH));
+            }
+            Err(_) if cancel.load(Ordering::Relaxed) => {
+                report.cancelled = true;
+                break;
+            }
+            Err(error) => record_error(&mut report, &path, error),
+        }
     }
     Ok(Some(report))
 }
@@ -474,49 +486,37 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
                 continue;
             }
             let mut snippet = None;
+            let mut size = item.size;
             if !request.content_pattern.is_empty() {
                 if item.is_dir || item.is_link {
                     continue;
                 }
-                let Some(size) = item.size else {
-                    continue;
-                };
-                let document = extract::kind_of(&extract::ext_of(&item.name.to_string_lossy()))
-                    .is_some_and(|k| k != extract::Kind::Text);
-                let text = if document {
-                    // Office, PDF, RTF and HTML: read the text inside.
-                    match extract::extract(&item.path) {
-                        Ok(Some(text)) => text,
-                        Ok(None) => {
-                            report.skipped_large += 1;
-                            continue;
-                        }
-                        Err(error) => {
-                            record_error(&mut report, &item.path, error);
-                            continue;
-                        }
+                let document = match documents::read(
+                    &item.path,
+                    TextPolicy::Full(MAX_CONTENT_BYTES),
+                    cancel,
+                ) {
+                    Ok(document) => document,
+                    Err(_) if cancel.load(Ordering::Relaxed) => {
+                        report.cancelled = true;
+                        break;
                     }
-                } else {
-                    if size > MAX_CONTENT_BYTES {
-                        report.skipped_large += 1;
-                        continue;
-                    }
-                    let mut bytes = Vec::with_capacity(size as usize);
-                    let read = fs::File::open(&item.path)
-                        .and_then(|file| file.take(MAX_CONTENT_BYTES + 1).read_to_end(&mut bytes));
-                    if let Err(error) = read {
+                    Err(error) => {
                         record_error(&mut report, &item.path, error);
                         continue;
                     }
-                    if bytes.len() as u64 > MAX_CONTENT_BYTES {
+                };
+                size = Some(document.metadata.len());
+                let text = match document.contents {
+                    Extracted::Text(text) => text,
+                    Extracted::TooLarge => {
                         report.skipped_large += 1;
                         continue;
                     }
-                    let Some(text) = extract::decode_text(&bytes) else {
+                    Extracted::Binary => {
                         report.skipped_binary += 1;
                         continue;
-                    };
-                    text
+                    }
                 };
                 let at = request.content_regex.as_ref().map_or_else(
                     || text.to_lowercase().find(&content_lower),
@@ -544,7 +544,7 @@ pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
             report.results.push(SearchResult {
                 path: item.path,
                 is_dir: item.is_dir,
-                size: item.size,
+                size,
                 snippet,
             });
         }
@@ -586,8 +586,62 @@ mod tests {
 
     impl Drop for TempDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
+                eprintln!("Couldn't clean owned search fixture: {error}");
+            }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_content_file_reads_do_not_search_the_trimmed_alias() {
+        let temp = TempDir::new();
+        let literal = temp.0.join("notes.rs. ");
+        let alias = temp.0.join("notes.rs");
+        fs::write(&alias, b"unrelated alias").unwrap();
+        lucis_rover_ops::osfs::write(&literal, b"needle in literal file").unwrap();
+        let request = SearchRequest::new(SearchOptions {
+            root: temp.0.clone(),
+            content_pattern: "needle".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let report = run(request, &AtomicBool::new(false));
+        assert_eq!(report.error_count, 0, "{report:?}");
+        assert_eq!(report.results.len(), 1, "{report:?}");
+        assert_eq!(report.results[0].path, literal);
+        assert_eq!(
+            report.results[0].snippet.as_deref(),
+            Some("needle in literal file")
+        );
+        assert_eq!(fs::read(alias).unwrap(), b"unrelated alias");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_content_folder_reads_do_not_search_the_trimmed_alias() {
+        let temp = TempDir::new();
+        let literal = temp.0.join("source. ");
+        let alias = temp.0.join("source");
+        lucis_rover_ops::osfs::create_dir(&literal).unwrap();
+        fs::create_dir(&alias).unwrap();
+        fs::write(alias.join("notes.rs"), b"unrelated alias").unwrap();
+        let expected = literal.join("notes.rs");
+        lucis_rover_ops::osfs::write(&expected, b"needle in literal folder").unwrap();
+        let request = SearchRequest::new(SearchOptions {
+            root: literal,
+            content_pattern: "needle".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let report = run(request, &AtomicBool::new(false));
+        assert_eq!(report.error_count, 0, "{report:?}");
+        assert_eq!(report.results.len(), 1, "{report:?}");
+        assert_eq!(report.results[0].path, expected);
+        assert_eq!(
+            fs::read(alias.join("notes.rs")).unwrap(),
+            b"unrelated alias"
+        );
     }
 
     #[test]

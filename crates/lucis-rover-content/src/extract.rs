@@ -32,6 +32,22 @@ pub enum Kind {
     Html,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Extracted {
+    Text(String),
+    TooLarge,
+    Binary,
+}
+
+impl Extracted {
+    pub fn into_text(self) -> Option<String> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::TooLarge | Self::Binary => None,
+        }
+    }
+}
+
 const TEXT_EXTS: &[&str] = &[
     "txt",
     "text",
@@ -185,7 +201,8 @@ pub fn wanted(name: &str, size: u64) -> bool {
     kind_of(&ext_of(name)).is_some_and(|k| size <= max_bytes(k))
 }
 
-fn max_bytes(kind: Kind) -> u64 {
+/// The maximum encoded input for this document format.
+pub fn max_bytes(kind: Kind) -> u64 {
     match kind {
         Kind::Text | Kind::Rtf | Kind::Html => MAX_TEXT_BYTES,
         _ => MAX_DOC_BYTES,
@@ -206,11 +223,20 @@ pub fn extract(path: &Path) -> io::Result<Option<String>> {
 
 /// Extracts from an already-open source, preserving the caller's file identity and read policy.
 pub fn extract_reader(kind: Kind, reader: impl Read) -> io::Result<Option<String>> {
-    let limit = max_bytes(kind);
+    Ok(extract_reader_with_limit(kind, reader, max_bytes(kind))?.into_text())
+}
+
+/// Applies the smaller of the caller's byte limit and the existing format limit.
+pub fn extract_reader_with_limit(
+    kind: Kind,
+    reader: impl Read,
+    limit: u64,
+) -> io::Result<Extracted> {
+    let limit = limit.min(max_bytes(kind));
     let mut bytes = Vec::new();
     reader.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
-        return Ok(None);
+        return Ok(Extracted::TooLarge);
     }
     let text = match kind {
         Kind::Text => decode_text(&bytes),
@@ -231,7 +257,7 @@ pub fn extract_reader(kind: Kind, reader: impl Read) -> io::Result<Option<String
         Kind::OpenDoc => opendoc(&bytes)?,
         Kind::Pdf => pdf_text(&bytes)?,
     };
-    Ok(text.map(|mut t| {
+    Ok(text.map_or(Extracted::Binary, |mut t| {
         if t.len() > MAX_CHARS {
             let mut end = MAX_CHARS;
             while !t.is_char_boundary(end) {
@@ -239,7 +265,7 @@ pub fn extract_reader(kind: Kind, reader: impl Read) -> io::Result<Option<String
             }
             t.truncate(end);
         }
-        t
+        Extracted::Text(t)
     }))
 }
 
@@ -763,6 +789,24 @@ mod tests {
         )]);
         let t = opendoc(&odt).unwrap().unwrap();
         assert!(t.contains("Title\nBody text é"), "{t:?}");
+    }
+
+    #[test]
+    fn caller_limits_bound_actual_reads_and_keep_binary_distinct() {
+        let mut reader = io::Cursor::new(b"readable text beyond the caller's bound");
+        assert_eq!(
+            extract_reader_with_limit(Kind::Text, &mut reader, 8).unwrap(),
+            Extracted::TooLarge
+        );
+        assert_eq!(reader.position(), 9);
+        assert_eq!(
+            extract_reader_with_limit(Kind::Text, b"exact".as_slice(), 5).unwrap(),
+            Extracted::Text("exact".into())
+        );
+        assert_eq!(
+            extract_reader_with_limit(Kind::Text, [0u8; 32].as_slice(), 32).unwrap(),
+            Extracted::Binary
+        );
     }
 
     #[test]
