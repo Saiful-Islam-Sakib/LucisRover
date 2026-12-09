@@ -1,7 +1,11 @@
 //! Pane activation, shortcut consumption and file-list keyboard navigation.
 
 use super::App;
-use crate::{commands::Cmd, settings::ViewMode, theme::Theme};
+use crate::{
+    commands::{Cmd, Source},
+    settings::ViewMode,
+    theme::Theme,
+};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 use std::{
     path::PathBuf,
@@ -41,7 +45,9 @@ impl App {
         let keymap = crate::keymap::get(ctx);
         ctx.input_mut(|i| {
             for (info, keys) in keymap.iter() {
-                if (info.global || !typing) && keys.iter().any(|k| crate::keymap::consume(i, k)) {
+                if info.enabled(Source::Keyboard { typing })
+                    && keys.iter().any(|k| crate::keymap::consume(i, k))
+                {
                     fired.push(info.cmd);
                 }
             }

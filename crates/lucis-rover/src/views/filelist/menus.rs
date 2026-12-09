@@ -1,7 +1,7 @@
 //! List outcomes and item/background/sort/group/view menus.
 
 use crate::{
-    commands::{Cmd, shortcut_text},
+    commands::{Cmd, Source, info, shortcut_text},
     ops_ui::RenameResult,
     settings::ViewMode,
     theme::{self, glyph},
@@ -66,8 +66,11 @@ pub(super) fn item_menu(
     let ctx = ui.ctx().clone();
     let item = |ui: &mut Ui, label: &str, cmd: Option<Cmd>| {
         let sc = cmd.map(|c| shortcut_text(&ctx, c)).unwrap_or_default();
-        ui.add(egui::Button::new(theme::mi(label)).shortcut_text(sc))
-            .clicked()
+        ui.add_enabled(
+            cmd.is_none_or(|cmd| info(cmd).enabled(Source::Menu)),
+            egui::Button::new(theme::mi(label)).shortcut_text(sc),
+        )
+        .clicked()
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -84,7 +87,10 @@ pub(super) fn item_menu(
             } else {
                 format!("{label} ({sc})")
             };
-            if theme::icon_button(ui, g, true).on_hover_text(tip).clicked() {
+            if theme::icon_button(ui, g, info(cmd).enabled(Source::Menu))
+                .on_hover_text(tip)
+                .clicked()
+            {
                 *menu = Some(Some(cmd));
                 ui.close();
             }

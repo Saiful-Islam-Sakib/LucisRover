@@ -11,7 +11,7 @@ use lucis_rover_core::{
 
 use crate::{
     app::{App, NOTICE_TIME},
-    commands::{Cmd, shortcut_text},
+    commands::{Cmd, Source, info, shortcut_text},
     filelist::{group_menu, sort_menu, view_menu},
     fonts,
     services::snippets::Snippet,
@@ -116,6 +116,10 @@ impl App {
         let medium = ui.max_rect().width() < 1120.0;
         let has_dir = self.current(s).is_some();
         let has_sel = self.pane(s).selection_summary().0 > 0;
+        let source = Source::Toolbar {
+            directory: has_dir,
+            selection: has_sel,
+        };
         let ctx = ui.ctx().clone();
         let tip = |label: &str, cmd: Cmd| {
             let sc = shortcut_text(&ctx, cmd);
@@ -148,7 +152,7 @@ impl App {
                 label("New folder"),
                 false,
                 false,
-                has_dir,
+                info(Cmd::NewFolder).enabled(source),
             )
             .on_hover_text(tip("New folder", Cmd::NewFolder))
             .clicked()
@@ -156,14 +160,14 @@ impl App {
                 action = Some(StripAction::Cmd(Cmd::NewFolder));
             }
             theme::group_break(ui, &mut slot, PILL_H);
-            for (g, name, cmd, enabled) in [
-                (glyph::CUT, "Cut", Cmd::CutItems, has_sel),
-                (glyph::COPY, "Copy", Cmd::CopyItems, has_sel),
-                (glyph::PASTE, "Paste", Cmd::Paste, has_dir),
-                (glyph::RENAME, "Rename", Cmd::Rename, has_sel),
-                (glyph::DELETE, "Delete", Cmd::Trash, has_sel),
+            for (g, name, cmd) in [
+                (glyph::CUT, "Cut", Cmd::CutItems),
+                (glyph::COPY, "Copy", Cmd::CopyItems),
+                (glyph::PASTE, "Paste", Cmd::Paste),
+                (glyph::RENAME, "Rename", Cmd::Rename),
+                (glyph::DELETE, "Delete", Cmd::Trash),
             ] {
-                if theme::icon_button(ui, g, enabled)
+                if theme::icon_button(ui, g, info(cmd).enabled(source))
                     .on_hover_text(tip(name, cmd))
                     .clicked()
                 {
@@ -177,7 +181,7 @@ impl App {
                 label2("Terminal"),
                 false,
                 false,
-                has_dir,
+                info(Cmd::Terminal).enabled(source),
             )
             .on_hover_text(tip("Open terminal here", Cmd::Terminal))
             .clicked()

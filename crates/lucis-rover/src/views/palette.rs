@@ -8,7 +8,7 @@ use lucis_rover_core::{fuzzy, path::display_path};
 
 use crate::{
     app::App,
-    commands::{COMMANDS, Cmd},
+    commands::{COMMANDS, Cmd, Source},
     ui::repaint::wake,
 };
 
@@ -66,7 +66,7 @@ impl App {
         let mut items: Vec<Item> = Vec::new();
         if commands {
             let keymap = crate::keymap::get(&self.ctx);
-            for c in COMMANDS {
+            for c in COMMANDS.iter().filter(|info| info.enabled(Source::Palette)) {
                 let detail = keymap
                     .keys(c.cmd)
                     .first()

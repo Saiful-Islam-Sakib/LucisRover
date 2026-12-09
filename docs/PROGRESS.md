@@ -3222,6 +3222,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Command dispatch, protected stores/recovery, remaining native integrity/platform/
   provider work, documentation and final full workspace/system regression remain.
 
+- Command metadata and dispatch now share one typed registration macro: it generates
+  all 87 variants and their same-order labels/default shortcuts, handler bindings and
+  contextual availability. App captures the original active side before invoking one
+  of 84 preserved handlers; grouped Copy path/name and native-menu commands retain
+  their original command identity. Debug names used in shortcut settings are unchanged.
+  Keyboard typing rules and the seven existing toolbar directory/selection predicates
+  are shared; palette/menu entries deliberately retain handler-local prerequisite
+  feedback rather than introducing a new global disable/visibility policy.
+  Mutation authorization remains in the unchanged feature/controllers, not UI predicates.
+  All 87 ordered metadata entries, 84 handler bodies and four retained helpers are
+  source-verified against `9ba25f0`. Two new source-policy regressions and **653 runnable
+  app cases / seven ignored**, fmt, strict app all-target Clippy/build/whitespace pass
+  (`command-dispatch-app-gate`). Ten native apps explicitly exit zero with both fixture
+  hashes intact and identical saved F6, Close/Reopen, cycling and Go-to-folder results.
+  Dual panes/two tab scenes/palette are raw-zero over 2,052,000 RGBA pixels each; Go to
+  folder differs only in 70 elapsed-digit pixels `[1733,1111,1742,1123)`. No masks/
+  tolerances/full-image Go-to equality claim. Palette filtering is visually verified.
+  SHA: `2309E2109F1B6182C4CEED86327B9909A3098EF687012BF8D6576B62B1364CDF`.
+  Evidence: `refactor-command-dispatch/verification.json`; transfer checkpoint `9ba25f0`.
+  No destructive/native shell/clipboard/installer/account/UAC/mount effect was selected;
+  passive startup can list WSL. Protected stores/recovery, remaining native integrity/
+  platform/provider work, documentation and final workspace/system regression remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
