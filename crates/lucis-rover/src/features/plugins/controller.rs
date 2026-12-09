@@ -32,7 +32,9 @@ impl App {
                 self.request_plugin_scan(true);
                 return;
             }
-            PageAction::OpenFolder => Kind::Folder { side: self.active },
+            PageAction::OpenFolder => Kind::Folder {
+                side: self.navigation.active,
+            },
             PageAction::InstallSamples => Kind::Samples,
         };
         if let Err(error) = self.plugin_action_allowed() {

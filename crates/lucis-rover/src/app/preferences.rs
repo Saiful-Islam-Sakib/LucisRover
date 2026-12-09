@@ -86,7 +86,7 @@ impl App {
         format::set_size_units(self.settings.size_units);
         format::set_date_style(self.settings.date_style);
         let options = self.view_options();
-        for side in &mut self.sides {
+        for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
                 tab.pane.set_options(options);
             }
@@ -105,7 +105,7 @@ impl App {
         if !self.settings.remember_views {
             return;
         }
-        let tab = self.sides[s].tabs.active();
+        let tab = self.navigation.sides[s].tabs.active();
         let Some(path) = tab.pane.current().map(Path::to_path_buf) else {
             return;
         };
@@ -114,11 +114,11 @@ impl App {
             group: tab.pane.group_by(),
             view: tab.view,
         };
-        session::remember_view(&mut self.folder_views, &path, view);
+        session::remember_view(&mut self.navigation.folder_views, &path, view);
     }
 
     pub(crate) fn set_view(&mut self, s: usize, view: ViewMode) {
-        self.sides[s].tabs.active_mut().view = view;
+        self.navigation.sides[s].tabs.active_mut().view = view;
         self.remember_view(s);
     }
 

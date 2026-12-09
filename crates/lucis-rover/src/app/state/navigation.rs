@@ -1,0 +1,264 @@
+//! Pane/tab, navigation history, layout and drag ownership independent of App services.
+
+use crate::{
+    session,
+    settings::{FolderView, ViewMode},
+    watch::FolderWatch,
+};
+use eframe::egui::Rect;
+use lucis_rover_core::{pane::Pane, path::display_path, tabs::TabSet};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+const MAX_CLOSED: usize = 25;
+
+/// One tab: a folder view plus its change watcher.
+pub(crate) struct Tab {
+    /// Stable id so each tab keeps its own scroll position.
+    pub id: u64,
+    pub pane: Pane,
+    pub watch: FolderWatch,
+    /// Restored tabs load lazily the first time they're shown.
+    pub(in crate::app) pending: Option<PathBuf>,
+    pub(in crate::app) seen: Option<PathBuf>,
+    pub view: ViewMode,
+    /// The folder whose remembered view settings were last applied.
+    pub(crate) view_for: Option<PathBuf>,
+    /// The toolbar search box's query and state for this tab.
+    pub search: crate::boxsearch::BoxSearch,
+}
+
+impl Tab {
+    pub fn path(&self) -> Option<&Path> {
+        self.pane.current().or(self.pending.as_deref())
+    }
+
+    pub fn title(&self) -> String {
+        if let Some(label) = &self.search.label {
+            return label.clone();
+        }
+        match self.path() {
+            Some(p) if lucis_rover_core::path::is_this_pc(p) => "This PC".into(),
+            Some(p) if lucis_rover_core::path::is_network(p) => "Network".into(),
+            Some(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| display_path(p).trim_end_matches('\\').to_owned()),
+            None => "New tab".into(),
+        }
+    }
+}
+
+/// One side of the window (left or right in dual-pane mode).
+pub(crate) struct Side {
+    pub tabs: TabSet<Tab>,
+    /// `Some` while the address bar is in text-edit mode.
+    pub address: Option<String>,
+    pub focus_address: bool,
+    pub focus_filter: bool,
+    pub filter_had_focus: bool,
+    pub rect: Rect,
+    /// The inline rename (or new-folder name) field, if open.
+    pub rename: Option<crate::jobs::Rename>,
+    /// Columns in the current icon grid, for Up/Down navigation.
+    pub grid_cols: usize,
+    /// Where the keyboard cursor's row was last drawn (anchors keyboard-opened menus).
+    pub cursor_rect: Option<Rect>,
+    /// Last scroll offset and viewport height of the file list.
+    pub scroll: (f32, f32),
+}
+
+pub(crate) struct Navigation {
+    pub(crate) sides: [Side; 2],
+    pub(crate) split: bool,
+    /// Left pane's share of the width in dual-pane mode.
+    pub(crate) split_ratio: f32,
+    pub(crate) active: usize,
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) visits: Vec<session::Visit>,
+    /// Items being dragged inside the window, and the drop target under the pointer this frame.
+    pub(crate) drag: Option<crate::dragdrop::ItemDrag>,
+    pub(crate) drop_hover: Option<PathBuf>,
+    /// Files being dragged over the window from another app.
+    pub(crate) external_drag: Option<Vec<PathBuf>>,
+    /// A tab an item drag is resting on (tab id, since when), to open it after a moment.
+    pub(crate) tab_spring: Option<(u64, Instant)>,
+    pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
+    pub(in crate::app) closed: Vec<PathBuf>,
+    pub(in crate::app) next_tab_id: u64,
+    pub(in crate::app) type_ahead: (String, Instant),
+}
+
+impl Navigation {
+    pub(crate) fn from_session(sides: [Side; 2], saved: &session::Session) -> Self {
+        Self {
+            sides,
+            split: saved.split,
+            split_ratio: if (0.1..=0.9).contains(&saved.split_ratio) {
+                saved.split_ratio
+            } else {
+                0.5
+            },
+            active: if saved.split {
+                saved.active_side.min(1)
+            } else {
+                0
+            },
+            recent: saved.recent.clone(),
+            visits: saved.visits.clone(),
+            drag: None,
+            drop_hover: None,
+            external_drag: None,
+            tab_spring: None,
+            folder_views: saved.folder_views.clone(),
+            closed: Vec::new(),
+            next_tab_id: 1,
+            type_ahead: (String::new(), Instant::now()),
+        }
+    }
+
+    pub(crate) fn pane(&self, side: usize) -> &Pane {
+        &self.sides[side].tabs.active().pane
+    }
+
+    pub(crate) fn pane_mut(&mut self, side: usize) -> &mut Pane {
+        &mut self.sides[side].tabs.active_mut().pane
+    }
+
+    pub(crate) fn current(&self, side: usize) -> Option<PathBuf> {
+        self.location(side)
+            .filter(|p| !lucis_rover_core::path::is_page(p))
+    }
+
+    pub(crate) fn location(&self, side: usize) -> Option<PathBuf> {
+        self.sides[side].tabs.active().path().map(Path::to_path_buf)
+    }
+
+    pub(crate) fn visible_sides(&self) -> std::ops::Range<usize> {
+        0..if self.split { 2 } else { 1 }
+    }
+
+    pub(crate) fn close_tab(&mut self, side: usize, index: usize) {
+        if let Some(tab) = self.sides[side].tabs.close(index) {
+            if let Some(p) = tab.path() {
+                self.closed.push(p.to_path_buf());
+                if self.closed.len() > MAX_CLOSED {
+                    self.closed.remove(0);
+                }
+            }
+        } else if self.split {
+            // Closing the last tab of a side closes dual-pane mode, like closing a split editor.
+            self.split = false;
+            if side == 0 {
+                self.sides.swap(0, 1);
+            }
+            self.active = 0;
+        }
+    }
+
+    pub(crate) fn move_tab(&mut self, from: (usize, usize), to: (usize, usize)) {
+        if from.0 == to.0 {
+            self.sides[from.0].tabs.move_tab(from.1, to.1);
+        } else if let Some(tab) = self.sides[from.0].tabs.close(from.1) {
+            self.sides[to.0].tabs.insert(to.1, tab, true);
+            self.active = to.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(paths: &[&str], first_id: u64) -> Side {
+        let tabs = paths
+            .iter()
+            .enumerate()
+            .map(|(offset, path)| Tab {
+                id: first_id + offset as u64,
+                pane: Pane::new(|| {}),
+                watch: FolderWatch::new(),
+                pending: Some(PathBuf::from(path)),
+                seen: None,
+                view: ViewMode::Details,
+                view_for: None,
+                search: Default::default(),
+            })
+            .collect();
+        Side {
+            tabs: TabSet::from_vec(tabs, 0).unwrap(),
+            address: None,
+            focus_address: false,
+            focus_filter: false,
+            filter_had_focus: false,
+            rect: Rect::NOTHING,
+            rename: None,
+            grid_cols: 1,
+            cursor_rect: None,
+            scroll: (0.0, 0.0),
+        }
+    }
+
+    #[test]
+    fn cross_side_tab_move_retains_lazy_state_and_activates_the_original_tab() {
+        let saved = session::Session {
+            split: true,
+            ..Default::default()
+        };
+        let mut navigation =
+            Navigation::from_session([side(&["first", "second"], 1), side(&["third"], 3)], &saved);
+        navigation.move_tab((0, 1), (1, 0));
+        assert_eq!(navigation.location(0), Some("first".into()));
+        assert_eq!(navigation.location(1), Some("second".into()));
+        assert_eq!(navigation.sides[1].tabs.active().id, 2);
+        assert!(navigation.sides[1].tabs.active().pending.is_some());
+        assert_eq!(navigation.sides[1].tabs.len(), 2);
+        assert_eq!(navigation.active, 1);
+        assert!(navigation.closed.is_empty());
+    }
+
+    #[test]
+    fn closing_last_left_tab_preserves_the_right_side_and_existing_reopen_history() {
+        let saved = session::Session {
+            split: true,
+            ..Default::default()
+        };
+        let mut navigation =
+            Navigation::from_session([side(&["first", "second"], 1), side(&["third"], 3)], &saved);
+        navigation.close_tab(0, 1);
+        navigation.close_tab(0, 0);
+        assert!(!navigation.split);
+        assert_eq!(navigation.active, 0);
+        assert_eq!(navigation.location(0), Some("third".into()));
+        assert_eq!(navigation.location(1), Some("first".into()));
+        assert_eq!(navigation.closed.pop(), Some("second".into()));
+    }
+
+    #[test]
+    fn restored_navigation_constrains_inactive_side_and_invalid_split_geometry() {
+        let saved = session::Session {
+            split: false,
+            split_ratio: f32::NAN,
+            active_side: 12,
+            recent: vec!["remembered".into()],
+            ..Default::default()
+        };
+        let navigation =
+            Navigation::from_session([side(&["first"], 1), side(&["second"], 2)], &saved);
+        assert_eq!(navigation.visible_sides(), 0..1);
+        assert_eq!(navigation.active, 0);
+        assert!(navigation.split_ratio.is_finite());
+        assert_eq!(navigation.recent, saved.recent);
+        let saved = session::Session {
+            split: true,
+            split_ratio: 0.7,
+            ..saved
+        };
+        let navigation = Navigation::from_session(navigation.sides, &saved);
+        assert_eq!(navigation.visible_sides(), 0..2);
+        assert_eq!(navigation.active, 1);
+        assert_eq!(navigation.split_ratio, 0.7);
+    }
+}

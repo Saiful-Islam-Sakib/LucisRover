@@ -18,4 +18,4 @@ mod state;
 mod tabs;
 
 pub use state::App;
-pub(crate) use state::{NOTICE_TIME, Side, Tab};
+pub(crate) use state::{NOTICE_TIME, Navigation, Side, Tab};

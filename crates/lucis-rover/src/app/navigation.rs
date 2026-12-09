@@ -7,13 +7,11 @@ use std::path::{Path, PathBuf};
 
 pub(super) const MAX_OPEN_AT_ONCE: usize = 32;
 
-pub(super) const MAX_CLOSED: usize = 25;
-
 impl App {
     // ---- tabs and navigation --------------------------------------------------
 
     pub(crate) fn navigate(&mut self, side: usize, path: PathBuf) {
-        self.sides[side].address = None;
+        self.navigation.sides[side].address = None;
         if self.open_outside(&path) {
             return;
         }
@@ -26,35 +24,18 @@ impl App {
             return;
         }
         let tab = self.make_tab(path, false);
-        self.sides[side].tabs.insert_after_active(tab, activate);
+        self.navigation.sides[side]
+            .tabs
+            .insert_after_active(tab, activate);
     }
 
     pub(crate) fn close_tab(&mut self, side: usize, index: usize) {
-        if let Some(tab) = self.sides[side].tabs.close(index) {
-            if let Some(p) = tab.path() {
-                self.closed.push(p.to_path_buf());
-                if self.closed.len() > MAX_CLOSED {
-                    self.closed.remove(0);
-                }
-            }
-        } else if self.split {
-            // Closing the last tab of a side closes dual-pane mode, like closing a split editor.
-            self.split = false;
-            if side == 0 {
-                self.sides.swap(0, 1);
-            }
-            self.active = 0;
-        }
+        self.navigation.close_tab(side, index);
     }
 
     /// Moves a tab within or between sides (drag and drop).
     pub(crate) fn move_tab(&mut self, from: (usize, usize), to: (usize, usize)) {
-        if from.0 == to.0 {
-            self.sides[from.0].tabs.move_tab(from.1, to.1);
-        } else if let Some(tab) = self.sides[from.0].tabs.close(from.1) {
-            self.sides[to.0].tabs.insert(to.1, tab, true);
-            self.active = to.0;
-        }
+        self.navigation.move_tab(from, to);
     }
 
     /// Enter / double-click: open the folder under the cursor, or open the selected files.
@@ -132,7 +113,7 @@ impl App {
         if path.is_file() {
             self.open_files(vec![path]);
         } else {
-            self.navigate(self.active, path);
+            self.navigate(self.navigation.active, path);
         }
     }
 
@@ -141,7 +122,7 @@ impl App {
             .location(side)
             .map(|p| display_path(&p))
             .unwrap_or_default();
-        self.sides[side].address = Some(text);
-        self.sides[side].focus_address = true;
+        self.navigation.sides[side].address = Some(text);
+        self.navigation.sides[side].focus_address = true;
     }
 }

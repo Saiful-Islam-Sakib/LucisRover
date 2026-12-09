@@ -23,11 +23,11 @@ enum Action {
 impl App {
     pub(crate) fn open_quick_look(&mut self) {
         let path = self
-            .pane(self.active)
+            .pane(self.navigation.active)
             .cursor_entry()
             .map(|entry| entry.path.clone())
             .or_else(|| {
-                self.pane(self.active)
+                self.pane(self.navigation.active)
                     .selected_entries()
                     .next()
                     .map(|entry| entry.path.clone())
@@ -179,7 +179,7 @@ impl App {
         }
         for action in actions {
             match action {
-                Action::Open(path, true) => self.navigate(self.active, path),
+                Action::Open(path, true) => self.navigate(self.navigation.active, path),
                 Action::Open(path, false) => self.open_files(vec![path]),
             }
         }

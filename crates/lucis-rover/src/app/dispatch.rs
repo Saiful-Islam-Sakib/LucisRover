@@ -17,7 +17,7 @@ impl App {
     // ---- commands -------------------------------------------------------------
 
     pub(crate) fn run(&mut self, cmd: Cmd) {
-        let s = self.active;
+        let s = self.navigation.active;
         match cmd {
             Cmd::Back => self.pane_mut(s).back(1),
             Cmd::Forward => self.pane_mut(s).forward(1),
@@ -41,12 +41,12 @@ impl App {
                         self.load_places();
                     }
                 }
-                let tab = self.sides[s].tabs.active_mut();
+                let tab = self.navigation.sides[s].tabs.active_mut();
                 tab.search.refresh(&mut tab.pane);
                 self.ctx.request_repaint();
             }
             Cmd::EditAddress => self.begin_address_edit(s),
-            Cmd::Filter => self.sides[s].focus_filter = true,
+            Cmd::Filter => self.navigation.sides[s].focus_filter = true,
             Cmd::ToggleHidden => self.set_show_hidden(!self.settings.show_hidden),
             Cmd::OpenSettings => self.settings_open = !self.settings_open,
             Cmd::ViewDetails => self.set_view(s, ViewMode::Details),
@@ -63,15 +63,15 @@ impl App {
                 }
             }
             Cmd::CloseTab => {
-                let i = self.sides[s].tabs.active_index();
+                let i = self.navigation.sides[s].tabs.active_index();
                 self.close_tab(s, i);
             }
-            Cmd::ReopenTab => match self.closed.pop() {
+            Cmd::ReopenTab => match self.navigation.closed.pop() {
                 Some(p) => self.open_tab(s, p, true),
                 None => self.notify("No recently closed tabs."),
             },
-            Cmd::NextTab => self.sides[s].tabs.cycle(1),
-            Cmd::PrevTab => self.sides[s].tabs.cycle(-1),
+            Cmd::NextTab => self.navigation.sides[s].tabs.cycle(1),
+            Cmd::PrevTab => self.navigation.sides[s].tabs.cycle(-1),
             Cmd::OpenInNewTab => {
                 let dirs: Vec<PathBuf> = self
                     .pane(s)
@@ -85,27 +85,27 @@ impl App {
                 }
             }
             Cmd::ToggleSplit => {
-                self.split = !self.split;
-                self.active = if self.split { 1 } else { 0 };
+                self.navigation.split = !self.navigation.split;
+                self.navigation.active = if self.navigation.split { 1 } else { 0 };
             }
             Cmd::SwitchSide => {
-                if self.split {
-                    self.active = 1 - self.active;
+                if self.navigation.split {
+                    self.navigation.active = 1 - self.navigation.active;
                 } else {
-                    self.split = true;
-                    self.active = 1;
+                    self.navigation.split = true;
+                    self.navigation.active = 1;
                 }
             }
             Cmd::ShowInOtherSide => {
                 if let Some(p) = self.location(s) {
-                    self.split = true;
+                    self.navigation.split = true;
                     self.navigate(1 - s, p);
                 }
             }
             Cmd::SwapSides => {
-                if self.split {
-                    self.sides.swap(0, 1);
-                    self.active = 1 - self.active;
+                if self.navigation.split {
+                    self.navigation.sides.swap(0, 1);
+                    self.navigation.active = 1 - self.navigation.active;
                 }
             }
             Cmd::ToggleFavorite => {
@@ -259,7 +259,7 @@ impl App {
     /// Client-area pixel position for a keyboard-opened menu: under the focused item, else the
     /// top of the list.
     pub(super) fn menu_anchor(&self, s: usize, items: bool) -> (i32, i32) {
-        let side = &self.sides[s];
+        let side = &self.navigation.sides[s];
         let p = match side.cursor_rect {
             Some(r) if items && side.rect.contains(r.center()) => {
                 r.left_bottom() + egui::vec2(40.0, 0.0)

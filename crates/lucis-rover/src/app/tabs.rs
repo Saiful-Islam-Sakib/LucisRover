@@ -20,9 +20,9 @@ impl App {
             pane.navigate(path);
             None
         };
-        self.next_tab_id += 1;
+        self.navigation.next_tab_id += 1;
         Tab {
-            id: self.next_tab_id,
+            id: self.navigation.next_tab_id,
             pane,
             watch: FolderWatch::new(),
             pending,
@@ -39,7 +39,7 @@ impl App {
         let visible = self.visible_sides();
         let remember = self.settings.remember_views;
         let default_view = self.settings.default_view;
-        for (si, side) in self.sides.iter_mut().enumerate() {
+        for (si, side) in self.navigation.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {
                 let shown = visible.contains(&si) && ti == active;
@@ -55,7 +55,7 @@ impl App {
                     let cur = cur.map(Path::to_path_buf);
                     let saved = cur
                         .as_ref()
-                        .and_then(|c| self.folder_views.iter().find(|(p, _)| p == c));
+                        .and_then(|c| self.navigation.folder_views.iter().find(|(p, _)| p == c));
                     let v = saved.map(|(_, v)| *v).unwrap_or(FolderView {
                         sort: SortSpec::default(),
                         group: GroupBy::None,
@@ -90,9 +90,13 @@ impl App {
                     if matches!(tab.pane.state(), LoadState::Ready { .. })
                         && let Some(p) = &cur
                     {
-                        session::push_recent(&mut self.recent, p);
+                        session::push_recent(&mut self.navigation.recent, p);
                         if self.settings.frequent_folders {
-                            session::record_visit(&mut self.visits, p, session::now_secs());
+                            session::record_visit(
+                                &mut self.navigation.visits,
+                                p,
+                                session::now_secs(),
+                            );
                         }
                         tab.seen = cur;
                     }

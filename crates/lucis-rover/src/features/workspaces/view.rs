@@ -16,6 +16,7 @@ impl App {
     pub(crate) fn capture_layout(&self) -> Layout {
         Layout {
             sides: self
+                .navigation
                 .sides
                 .iter()
                 .map(|s| WsSide {
@@ -32,9 +33,9 @@ impl App {
                     active: s.tabs.active_index(),
                 })
                 .collect(),
-            split: self.split,
-            split_ratio: self.split_ratio,
-            active_side: self.active,
+            split: self.navigation.split,
+            split_ratio: self.navigation.split_ratio,
+            active_side: self.navigation.active,
         }
     }
 
@@ -58,16 +59,16 @@ impl App {
                 Some(s) => s,
                 None => TabSet::new(self.make_tab(home.clone(), true)),
             };
-            let side = &mut self.sides[i];
+            let side = &mut self.navigation.sides[i];
             side.tabs = set;
             side.address = None;
             side.rename = None;
         }
-        self.split = l.split;
+        self.navigation.split = l.split;
         if (0.1..=0.9).contains(&l.split_ratio) {
-            self.split_ratio = l.split_ratio;
+            self.navigation.split_ratio = l.split_ratio;
         }
-        self.active = if l.split { l.active_side.min(1) } else { 0 };
+        self.navigation.active = if l.split { l.active_side.min(1) } else { 0 };
     }
 
     /// Keeps the open workspace in step with the tabs (called with the session save).

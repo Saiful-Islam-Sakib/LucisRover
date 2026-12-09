@@ -158,7 +158,7 @@ impl App {
     /// Ejects the drive of the active pane's folder (command palette).
     pub(crate) fn eject_current(&mut self) {
         let letter = self
-            .current(self.active)
+            .current(self.navigation.active)
             .and_then(|p| p.to_str().map(str::to_owned))
             .filter(|s| s.get(1..2) == Some(":"))
             .and_then(|s| s.chars().next())
@@ -293,7 +293,7 @@ impl App {
         }
         for a in actions {
             match a {
-                Action::Open(p) => self.navigate(self.active, p),
+                Action::Open(p) => self.navigate(self.navigation.active, p),
                 Action::Eject(l) => self.eject_drive(l),
                 Action::Rescan => self.rescan_devices(),
                 Action::Select(d, i) => self.storage.selected = Some((d, i)),

@@ -163,8 +163,8 @@ impl App {
             }
             Act::Open(path) => self.open_files(vec![path]),
             Act::Reveal(path) => {
-                let s = self.active;
-                self.sides[s].address = None;
+                let s = self.navigation.active;
+                self.navigation.sides[s].address = None;
                 if path.is_dir() {
                     self.open_folder(s, path);
                 } else if let Some(dir) = path.parent() {

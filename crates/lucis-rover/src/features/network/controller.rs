@@ -150,7 +150,7 @@ impl App {
                         self.load_shares(server.to_owned());
                     }
                 }
-                for side in &mut self.sides {
+                for side in &mut self.navigation.sides {
                     for tab in side.tabs.iter_mut() {
                         if tab.pane.current() == Some(path.as_path()) {
                             tab.pane.refresh();
@@ -163,7 +163,10 @@ impl App {
                 notices.push(format!("{letter}: is now connected to {remote}"));
                 self.load_places();
                 if !self.ops.quitting && !self.ops.confirm_quit {
-                    self.navigate(self.active, PathBuf::from(format!("{letter}:\\")));
+                    self.navigate(
+                        self.navigation.active,
+                        PathBuf::from(format!("{letter}:\\")),
+                    );
                 }
             }
             (ConnectionRequest::Disconnect { letter, .. }, Ok(())) => {

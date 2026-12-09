@@ -27,7 +27,7 @@ impl App {
             let previous_notice = self.notice.clone();
             match reply {
                 Reply::Run(command) => self.run(command),
-                Reply::OpenFolder(path) => self.open_folder(self.active, path),
+                Reply::OpenFolder(path) => self.open_folder(self.navigation.active, path),
             }
             if self.notice != previous_notice
                 && let Some((notice, _)) = &self.notice

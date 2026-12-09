@@ -43,7 +43,7 @@ impl App {
     }
 
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {
-        let tab = self.sides[self.active].tabs.active();
+        let tab = self.navigation.sides[self.navigation.active].tabs.active();
         let app = if win::is_elevated() {
             "Lucis Rover File Manager (Administrator)"
         } else {

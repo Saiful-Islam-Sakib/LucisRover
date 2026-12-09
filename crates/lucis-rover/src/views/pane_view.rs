@@ -36,7 +36,7 @@ impl App {
     pub(crate) fn side(&mut self, ui: &mut Ui, s: usize) {
         let t = Theme::get(ui.ctx());
         let full = ui.max_rect();
-        self.sides[s].rect = full;
+        self.navigation.sides[s].rect = full;
         let painter = ui.painter();
         if t.surface_bg.is_opaque() {
             painter.rect_filled(full, 0, t.surface);
@@ -58,7 +58,7 @@ impl App {
                 Stroke::new(1.0, t.line),
             );
         }
-        if self.split && self.active == s {
+        if self.navigation.split && self.navigation.active == s {
             painter.hline(full.x_range(), full.top() + 1.0, Stroke::new(2.0, t.accent));
         }
 
@@ -128,7 +128,7 @@ impl App {
         let mut action = None;
         let sort = self.pane(s).sort();
         let group = self.pane(s).group_by();
-        let view = self.sides[s].tabs.active().view;
+        let view = self.navigation.sides[s].tabs.active().view;
         let plugin_buttons = crate::plugins_ui::menu_items(
             &self.plugins.active,
             lucis_rover_plugins::Place::Toolbar,
@@ -291,7 +291,7 @@ impl App {
                                 st.details_pane,
                                 Some(Cmd::ToggleDetailsPane),
                             ),
-                            ("Dual pane", self.split, Some(Cmd::ToggleSplit)),
+                            ("Dual pane", self.navigation.split, Some(Cmd::ToggleSplit)),
                         ] {
                             let mut v = on;
                             if ui.checkbox(&mut v, label).clicked() {
@@ -335,14 +335,14 @@ impl App {
             });
         });
         let Some(action) = action else { return };
-        self.active = s;
+        self.navigation.active = s;
         match action {
             StripAction::Cmd(c) => self.run(c),
             StripAction::Sort(v) => self.set_sort(s, v),
             StripAction::Group(g) => self.set_group(s, g),
             StripAction::View(v) => self.set_view(s, v),
             StripAction::Plugin(r) => {
-                self.active = s;
+                self.navigation.active = s;
                 self.run_plugin(&r, lucis_rover_plugins::Place::Toolbar);
             }
         }
@@ -351,9 +351,9 @@ impl App {
     // ---- title ----------------------------------------------------------------------
 
     fn title_row(&self, ui: &mut Ui, s: usize, rect: Rect, t: &Theme) {
-        let tab = self.sides[s].tabs.active();
+        let tab = self.navigation.sides[s].tabs.active();
         let pane = &tab.pane;
-        let dim = self.split && self.active != s;
+        let dim = self.navigation.split && self.navigation.active != s;
         let base = rect.top() + 20.0;
         let tagged = pane.is_results() && crate::tags::is_tag_query(&tab.search.text);
         let heading = if let Some(label) = &tab.search.label {
@@ -423,8 +423,8 @@ impl App {
     // ---- status -----------------------------------------------------------------------
 
     fn status_bar(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let show_notice = !self.split || self.active == s;
-        let tab = self.sides[s].tabs.active();
+        let show_notice = !self.navigation.split || self.navigation.active == s;
+        let tab = self.navigation.sides[s].tabs.active();
         let pane = &tab.pane;
         let text = |s: String| RichText::new(s).size(t.small()).color(t.muted);
         let dot = |ui: &mut Ui| {
@@ -767,12 +767,12 @@ impl App {
                 ui.label(RichText::new(msg).color(t.muted));
             });
             if let Some(c) = cmd {
-                self.active = s;
+                self.navigation.active = s;
                 self.run(c);
             }
             return;
         }
-        let id = self.sides[s].tabs.active().id;
+        let id = self.navigation.sides[s].tabs.active().id;
         ui.push_id(("list", id), |ui| self.file_view(ui, s));
     }
 
@@ -787,7 +787,7 @@ impl App {
             None => self.activate(s),
             Some(Cmd::ShowInOtherSide) => {
                 if let Some(p) = first_dir {
-                    self.split = true;
+                    self.navigation.split = true;
                     self.navigate(1 - s, p);
                 }
             }
@@ -798,7 +798,9 @@ impl App {
                     .next()
                     .map(|e| e.path.clone());
                 if let Some(p) = first {
-                    let at = self.sides[s].cursor_rect.unwrap_or(self.star_rect);
+                    let at = self.navigation.sides[s]
+                        .cursor_rect
+                        .unwrap_or(self.star_rect);
                     self.edit_bookmark(p, at);
                 }
             }

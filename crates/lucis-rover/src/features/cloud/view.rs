@@ -106,7 +106,7 @@ impl App {
                         if !self.ops.quitting && self.cloud.configuration_admission().is_ok() {
                             if self.cloud.tools().ready() {
                                 self.cloud.open_when_ready =
-                                    Some((self.active, connection.id.clone()));
+                                    Some((self.navigation.active, connection.id.clone()));
                                 if let Err(error) = self.cloud.connect(connection, None) {
                                     self.cloud.open_when_ready = None;
                                     self.notify(error);
@@ -403,7 +403,7 @@ impl App {
             self.notify(error);
             return;
         }
-        let s = self.active;
+        let s = self.navigation.active;
         match a {
             CloudAction::RecheckTools => {
                 if let Err(error) = self.cloud.refresh_tools() {

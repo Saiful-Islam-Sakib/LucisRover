@@ -91,7 +91,7 @@ impl App {
             return;
         }
         egui::DragAndDrop::set_payload(&self.ctx, Payload);
-        self.drag = Some(ItemDrag {
+        self.navigation.drag = Some(ItemDrag {
             paths,
             from: self.current(s),
         });
@@ -100,14 +100,14 @@ impl App {
     /// Runs after all drop targets have been drawn: drops on release, hands off to OLE when the
     /// pointer leaves the window, and otherwise draws the drag badge.
     pub(crate) fn update_item_drag(&mut self, ctx: &egui::Context) {
-        let Some(drag) = &self.drag else {
+        let Some(drag) = &self.navigation.drag else {
             return;
         };
         let (pos, down, m) =
             ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_down(), i.modifiers));
-        let target = self.drop_hover.clone();
+        let target = self.navigation.drop_hover.clone();
         if !down {
-            let drag = self.drag.take().expect("checked above");
+            let drag = self.navigation.drag.take().expect("checked above");
             let Some(dest) = target else { return };
             if crate::basket::is_drop_target(&dest) {
                 self.add_to_basket(drag.paths);
@@ -126,7 +126,7 @@ impl App {
         let inside =
             pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p)) && ours_under_cursor();
         if !inside {
-            let drag = self.drag.take().expect("checked above");
+            let drag = self.navigation.drag.take().expect("checked above");
             match drag_out(&drag.paths) {
                 Ok(effect) if effect.0 & DROPEFFECT_MOVE.0 != 0 => {
                     self.run(crate::commands::Cmd::Refresh)
@@ -169,7 +169,7 @@ impl App {
 
     /// While files from another app hover over the window: what dropping them here would do.
     pub(crate) fn external_drag_badge(&self, ctx: &egui::Context) {
-        let Some(paths) = &self.external_drag else {
+        let Some(paths) = &self.navigation.external_drag else {
             return;
         };
         let (Some(pos), m) = ctx.input(|i| (i.pointer.hover_pos(), i.modifiers)) else {
@@ -181,10 +181,12 @@ impl App {
         } else {
             format!("{n} items")
         };
-        let dest = self.drop_hover.clone().or_else(|| {
+        let dest = self.navigation.drop_hover.clone().or_else(|| {
             let s = (0..2)
-                .find(|&s| (self.split || s == 0) && self.sides[s].rect.contains(pos))
-                .unwrap_or(self.active);
+                .find(|&s| {
+                    (self.navigation.split || s == 0) && self.navigation.sides[s].rect.contains(pos)
+                })
+                .unwrap_or(self.navigation.active);
             self.current(s)
         });
         let line = match dest {

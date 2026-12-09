@@ -112,8 +112,8 @@ impl App {
         if let Some(path) = reveal
             && let Some(dir) = path.parent()
         {
-            let s = self.active;
-            self.sides[s].address = None;
+            let s = self.navigation.active;
+            self.navigation.sides[s].address = None;
             self.pane_mut(s)
                 .navigate_selecting(dir.to_path_buf(), path.clone());
             self.dups = None;

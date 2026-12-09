@@ -127,7 +127,7 @@ impl App {
             Act::ApplyLinux => self.change_properties(Change::Linux),
             Act::Unblock => self.change_properties(Change::Unblock),
             Act::OpenTarget(directory) => {
-                let side = self.active;
+                let side = self.navigation.active;
                 self.navigate(side, directory);
             }
             Act::Copy(text) => {

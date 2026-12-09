@@ -40,7 +40,7 @@ impl App {
 
     pub(crate) fn tab_strip(&mut self, ui: &mut Ui, sidebar_width: f32) {
         let t = Theme::get(ui.ctx());
-        let s = self.active;
+        let s = self.navigation.active;
         let full = ui.max_rect();
         crate::chrome::title_area(ui, full);
         crate::chrome::caption_buttons(ui, full);
@@ -52,10 +52,10 @@ impl App {
         self.ws_switcher(ui, brand);
 
         let mut action = None;
-        let tabs = &self.sides[s].tabs;
+        let tabs = &self.navigation.sides[s].tabs;
         let active = tabs.active_index();
         let count = tabs.len();
-        let split = self.split;
+        let split = self.navigation.split;
         let area = Rect::from_x_y_ranges(
             brand.right() + 12.0..=full.right() - crate::chrome::BUTTONS_W - 8.0,
             full.y_range(),
@@ -73,7 +73,7 @@ impl App {
         );
         child.set_clip_rect(area.intersect(ui.clip_rect()));
         let ui = &mut child;
-        let item_drag = self.drag.is_some() || self.external_drag.is_some();
+        let item_drag = self.navigation.drag.is_some() || self.navigation.external_drag.is_some();
         let mut drop_on = None;
         let mut spring = None;
         for (i, tab) in tabs.iter().enumerate() {
@@ -250,53 +250,56 @@ impl App {
         ))
         .accessible_name("New tab");
         if drop_on.is_some() {
-            self.drop_hover = drop_on;
+            self.navigation.drop_hover = drop_on;
         }
         // Resting a dragged item on a tab opens it, so the drop can go further in.
-        match (spring, self.tab_spring) {
+        match (spring, self.navigation.tab_spring) {
             (Some((id, i)), Some((sid, since))) if id == sid => {
                 if since.elapsed() >= crate::dragdrop::SPRING_DELAY {
-                    self.sides[s].tabs.activate(i);
-                    self.tab_spring = None;
+                    self.navigation.sides[s].tabs.activate(i);
+                    self.navigation.tab_spring = None;
                 } else {
                     ui.ctx()
                         .request_repaint_after(crate::dragdrop::SPRING_DELAY);
                 }
             }
             (Some((id, _)), _) => {
-                self.tab_spring = Some((id, std::time::Instant::now()));
+                self.navigation.tab_spring = Some((id, std::time::Instant::now()));
                 ui.ctx()
                     .request_repaint_after(crate::dragdrop::SPRING_DELAY);
             }
-            (None, _) => self.tab_spring = None,
+            (None, _) => self.navigation.tab_spring = None,
         }
 
         let Some(action) = action else { return };
         match action {
-            TabAction::Activate(i) => self.sides[s].tabs.activate(i),
+            TabAction::Activate(i) => self.navigation.sides[s].tabs.activate(i),
             TabAction::Close(i) => self.close_tab(s, i),
             TabAction::CloseOthers(i) => {
-                for j in (0..self.sides[s].tabs.len()).rev().filter(|&j| j != i) {
+                for j in (0..self.navigation.sides[s].tabs.len())
+                    .rev()
+                    .filter(|&j| j != i)
+                {
                     self.close_tab(s, j);
                 }
             }
             TabAction::Duplicate(i) => {
-                self.sides[s].tabs.activate(i);
+                self.navigation.sides[s].tabs.activate(i);
                 self.run(Cmd::NewTab);
             }
             TabAction::ToOtherSide(i) => {
-                self.split = true;
-                if self.sides[s].tabs.len() > 1 {
-                    let end = self.sides[1 - s].tabs.len();
+                self.navigation.split = true;
+                if self.navigation.sides[s].tabs.len() > 1 {
+                    let end = self.navigation.sides[1 - s].tabs.len();
                     self.move_tab((s, i), (1 - s, end));
                 } else if let Some(p) = self.location(s) {
                     self.open_tab(1 - s, p, true);
-                    self.active = 1 - s;
+                    self.navigation.active = 1 - s;
                 }
             }
             TabAction::Move(from, to) => {
                 let to = if to == usize::MAX {
-                    self.sides[s].tabs.len() - usize::from(from.side == s)
+                    self.navigation.sides[s].tabs.len() - usize::from(from.side == s)
                 } else {
                     to
                 };
@@ -310,7 +313,7 @@ impl App {
 
     pub(crate) fn nav_row(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
-        let s = self.active;
+        let s = self.navigation.active;
         let full = ui.max_rect();
         let narrow = full.width() < 760.0;
         ui.horizontal_centered(|ui| {
@@ -393,9 +396,9 @@ impl App {
 
     fn address_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
         let (rect, bg) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
-        let editing = self.sides[s].address.is_some();
+        let editing = self.navigation.sides[s].address.is_some();
         field_frame(ui, rect, editing, t);
-        if let Some(text) = &mut self.sides[s].address {
+        if let Some(text) = &mut self.navigation.sides[s].address {
             let inner = rect.shrink2(Vec2::new(12.0, 0.0));
             let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
             let resp = child.centered_and_justified(|ui| {
@@ -408,7 +411,7 @@ impl App {
                 )
             });
             let resp = resp.inner;
-            if std::mem::take(&mut self.sides[s].focus_address) {
+            if std::mem::take(&mut self.navigation.sides[s].focus_address) {
                 resp.request_focus();
                 // Like Explorer: the whole path is selected, so typing replaces it.
                 if let Some(mut st) = TextEdit::load_state(ui.ctx(), resp.id) {
@@ -421,7 +424,7 @@ impl App {
                 }
             }
             if resp.lost_focus() {
-                let text = self.sides[s].address.take().unwrap_or_default();
+                let text = self.navigation.sides[s].address.take().unwrap_or_default();
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
                     match resolve_input(&text, self.current(s).as_deref()) {
                         Ok(p) => self.navigate(s, p),
@@ -516,7 +519,7 @@ impl App {
         let mut x = avail.left();
         let mut target = None;
         let mut new_tab = None;
-        let item_drag = self.drag.is_some() || self.external_drag.is_some();
+        let item_drag = self.navigation.drag.is_some() || self.navigation.external_drag.is_some();
         let mut drop_on = None;
         if truncated {
             theme::paint_text(
@@ -563,14 +566,14 @@ impl App {
             x += w + 8.0;
         }
         if drop_on.is_some() {
-            self.drop_hover = drop_on;
+            self.navigation.drop_hover = drop_on;
         }
         let edit = bg.clicked();
         bg.on_hover_text(
             "Click to type a path (Ctrl+L). Middle-click a folder to open it in a new tab",
         );
         if star_clicked {
-            self.active = s;
+            self.navigation.active = s;
             self.run(Cmd::ToggleFavorite);
         } else if let Some(p) = target {
             self.navigate(s, p);
@@ -585,9 +588,9 @@ impl App {
     /// from the file-name index where available) and lists them in the file list.
     fn filter_box(&mut self, ui: &mut Ui, s: usize, width: f32, t: &Theme) {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
-        let focused = self.sides[s].filter_had_focus;
+        let focused = self.navigation.sides[s].filter_had_focus;
         field_frame(ui, rect, focused, t);
-        let tab = self.sides[s].tabs.active();
+        let tab = self.navigation.sides[s].tabs.active();
         let busy = tab.search.busy;
         let has_text = !tab.search.text.is_empty();
         let folder = tab.title();
@@ -657,7 +660,7 @@ impl App {
         // using whether the box had focus last frame.
         let esc = focused && ui.input(|i| i.key_pressed(Key::Escape));
         let hint = format!("Search {folder} ({})", shortcut_text(ui.ctx(), Cmd::Filter));
-        let mut text = std::mem::take(&mut self.sides[s].tabs.active_mut().search.text);
+        let mut text = std::mem::take(&mut self.navigation.sides[s].tabs.active_mut().search.text);
         let before = text.clone();
         let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
         let resp = child
@@ -672,13 +675,13 @@ impl App {
                 )
             })
             .inner;
-        if std::mem::take(&mut self.sides[s].focus_filter) {
+        if std::mem::take(&mut self.navigation.sides[s].focus_filter) {
             resp.request_focus();
         }
         // `resp.has_focus()` is unreliable for TextEdit in egui 0.38; ask memory directly.
-        self.sides[s].filter_had_focus = ui.memory(|m| m.has_focus(resp.id));
+        self.navigation.sides[s].filter_had_focus = ui.memory(|m| m.has_focus(resp.id));
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let tab = self.sides[s].tabs.active_mut();
+        let tab = self.navigation.sides[s].tabs.active_mut();
         tab.search.text = text;
         if esc || (side_clicked && has_text) {
             tab.search.clear();

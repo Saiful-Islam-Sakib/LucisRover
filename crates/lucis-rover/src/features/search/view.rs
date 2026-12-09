@@ -89,7 +89,7 @@ impl App {
     }
 
     fn default_search_root(&self) -> String {
-        self.current(self.active)
+        self.current(self.navigation.active)
             .or_else(dirs::home_dir)
             .map(|path| crate::win::long_path(path).to_string_lossy().into_owned())
             .unwrap_or_default()
@@ -176,15 +176,15 @@ impl App {
             }
             Action::Open(path, is_dir) => {
                 if is_dir {
-                    self.navigate(self.active, path);
+                    self.navigate(self.navigation.active, path);
                 } else {
                     self.open_files(vec![path]);
                 }
             }
             Action::Reveal(path) => {
                 if let Some(dir) = path.parent() {
-                    let s = self.active;
-                    self.sides[s].address = None;
+                    let s = self.navigation.active;
+                    self.navigation.sides[s].address = None;
                     self.pane_mut(s).navigate_selecting(dir.to_path_buf(), path);
                 }
             }

@@ -16,7 +16,7 @@ use super::state::*;
 impl App {
     /// "Save search": names the active tab's search so it can be reopened as a folder.
     pub(crate) fn save_search_dialog(&mut self, s: usize) {
-        let tab = self.sides[s].tabs.active();
+        let tab = self.navigation.sides[s].tabs.active();
         let query = tab.search.text.trim().to_owned();
         let Some(folder) = tab
             .pane
@@ -62,13 +62,13 @@ impl App {
             ));
             return;
         }
-        let s = self.active;
+        let s = self.navigation.active;
         if new_tab {
             self.open_tab(s, f.folder.clone(), true);
         } else if self.current(s).as_deref() != Some(f.folder.as_path()) {
             self.navigate(s, f.folder.clone());
         }
-        let tab = self.sides[s].tabs.active_mut();
+        let tab = self.navigation.sides[s].tabs.active_mut();
         tab.search.clear();
         tab.search.text = f.query;
         tab.search.label = Some(f.name);
@@ -77,7 +77,10 @@ impl App {
 
     pub(crate) fn search_folders_section(&mut self, ui: &mut Ui) -> Option<SfAction> {
         let t = Theme::get(ui.ctx());
-        let active = &self.sides[self.active].tabs.active().search;
+        let active = &self.navigation.sides[self.navigation.active]
+            .tabs
+            .active()
+            .search;
         let current = active.label.as_deref();
         let mut action = None;
         for (i, f) in self.search_folders.list.iter().enumerate() {
@@ -155,7 +158,7 @@ impl App {
 
     /// Tabs showing a saved search follow its new name (or lose it).
     fn relabel_tabs(&mut self, old: &str, new: Option<&str>) {
-        for side in &mut self.sides {
+        for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
                 if tab.search.label.as_deref() == Some(old) {
                     tab.search.label = new.map(str::to_owned);
@@ -256,7 +259,7 @@ impl App {
                     Some(old) => {
                         self.relabel_tabs(&old.name, Some(&name));
                         // An edited query re-runs in the tabs showing it.
-                        for side in &mut self.sides {
+                        for side in &mut self.navigation.sides {
                             for tab in side.tabs.iter_mut() {
                                 if tab.search.label.as_deref() == Some(name.as_str())
                                     && tab.search.text != query
@@ -268,8 +271,8 @@ impl App {
                         }
                     }
                     None => {
-                        let s = self.active;
-                        let tab = self.sides[s].tabs.active_mut();
+                        let s = self.navigation.active;
+                        let tab = self.navigation.sides[s].tabs.active_mut();
                         if tab.search.text.trim() == query {
                             tab.search.label = Some(name.clone());
                         }

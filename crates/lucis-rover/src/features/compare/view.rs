@@ -60,10 +60,10 @@ pub(crate) fn badge(
 impl App {
     fn compare_roots(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         let cur = |s| self.current(s).filter(|p| p.is_dir());
-        if self.split {
+        if self.navigation.split {
             (cur(0), cur(1))
         } else {
-            (cur(self.active), None)
+            (cur(self.navigation.active), None)
         }
     }
 
@@ -93,7 +93,7 @@ impl App {
             }
             return;
         }
-        if !self.split {
+        if !self.navigation.split {
             self.notify("Turn on split view (two panes) to compare them.");
             return;
         }
@@ -110,7 +110,7 @@ impl App {
     /// Per-frame upkeep: results, following the panes, rescanning after a sync.
     pub(crate) fn compare_tick(&mut self) {
         let busy = self.ops.active().next().is_some();
-        let split = self.split;
+        let split = self.navigation.split;
         let (l, r) = self.compare_roots();
         let Some(c) = &mut self.compare else { return };
         c.poll();

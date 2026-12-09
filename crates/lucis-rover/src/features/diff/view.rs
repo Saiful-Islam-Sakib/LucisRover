@@ -56,13 +56,18 @@ impl App {
                 .collect()
         };
         let mine = files(s);
-        let other = if self.split { files(1 - s) } else { Vec::new() };
+        let other = if self.navigation.split {
+            files(1 - s)
+        } else {
+            Vec::new()
+        };
         let ordered = |a: PathBuf, b: PathBuf| if s == 0 { (a, b) } else { (b, a) };
         let pair = match (mine.as_slice(), other.as_slice()) {
             ([a, b], _) => Some((a.clone(), b.clone())),
             ([a], [b]) => Some(ordered(a.clone(), b.clone())),
             ([a], _) => {
                 let twin = self
+                    .navigation
                     .split
                     .then(|| self.current(1 - s))
                     .flatten()

@@ -19,6 +19,7 @@ impl App {
         Session {
             version: Session::VERSION,
             sides: self
+                .navigation
                 .sides
                 .iter()
                 .map(|s| SideState {
@@ -41,15 +42,15 @@ impl App {
                         .collect(),
                 })
                 .collect(),
-            split: self.split,
-            split_ratio: self.split_ratio,
-            active_side: self.active,
+            split: self.navigation.split,
+            split_ratio: self.navigation.split_ratio,
+            active_side: self.navigation.active,
             // Bookmarks live in bookmarks.json now.
             favorites: Vec::new(),
-            recent: self.recent.clone(),
-            visits: self.visits.clone(),
+            recent: self.navigation.recent.clone(),
+            visits: self.navigation.visits.clone(),
             show_hidden: self.settings.show_hidden,
-            folder_views: self.folder_views.clone(),
+            folder_views: self.navigation.folder_views.clone(),
             network_places: self.network_places.clone(),
             basket: self.basket.clone(),
         }

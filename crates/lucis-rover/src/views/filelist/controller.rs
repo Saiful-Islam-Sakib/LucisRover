@@ -7,17 +7,17 @@ use egui::Ui;
 impl App {
     pub(crate) fn file_view(&mut self, ui: &mut Ui, s: usize) {
         // A rename whose item is no longer listed here (navigated away, deleted) is dropped.
-        if let Some(r) = &self.sides[s].rename
+        if let Some(r) = &self.navigation.sides[s].rename
             && self.pane(s).find(&r.path).is_none()
             && !matches!(
                 self.pane(s).state(),
                 lucis_rover_core::pane::LoadState::Loading
             )
         {
-            self.sides[s].rename = None;
+            self.navigation.sides[s].rename = None;
         }
         let t = Theme::get(ui.ctx());
-        if self.sides[s].tabs.active().view == ViewMode::Columns {
+        if self.navigation.sides[s].tabs.active().view == ViewMode::Columns {
             self.column_view(ui, s);
         } else {
             self.file_list(ui, s, &t);
@@ -27,7 +27,7 @@ impl App {
     /// The current folder's items in the tab's view mode (also the middle of column view).
     pub(crate) fn file_list(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
         let scroll_to = self.pane_mut(s).take_scroll_request();
-        let view = self.sides[s].tabs.active().view;
+        let view = self.navigation.sides[s].tabs.active().view;
         let out = self.list_ui(ui, s, view, scroll_to, t);
         self.apply_outcome(s, out);
     }
@@ -37,7 +37,7 @@ impl App {
             Some(RenameResult::Commit) => {
                 self.commit_rename(s);
             }
-            Some(RenameResult::Cancel) => self.sides[s].rename = None,
+            Some(RenameResult::Cancel) => self.navigation.sides[s].rename = None,
             None => {}
         }
         if !out.non_ascii.is_empty() {
@@ -53,13 +53,13 @@ impl App {
             self.set_sort(s, sort);
         }
         if out.drop.is_some() {
-            self.drop_hover = out.drop;
+            self.navigation.drop_hover = out.drop;
         }
         if let Some(pos) = out.drag_start {
             self.begin_item_drag(s, pos);
         }
         if out.action.is_some() || out.menu.is_some() || out.background.is_some() {
-            self.active = s;
+            self.navigation.active = s;
         }
         match out.action {
             Some(RowAction::Click { pos, ctrl, shift }) => self.pane_mut(s).click(pos, ctrl, shift),
@@ -94,11 +94,11 @@ impl App {
             self.menu_command(s, cmd);
         }
         if let Some(m) = out.tag {
-            self.active = s;
+            self.navigation.active = s;
             self.apply_tag_menu(s, m);
         }
         if let Some((r, place)) = out.plugin {
-            self.active = s;
+            self.navigation.active = s;
             self.run_plugin(&r, place);
         }
         if let Some(key) = out.plugin_column {

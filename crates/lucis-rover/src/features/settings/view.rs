@@ -302,7 +302,7 @@ impl App {
             self.apply_settings(ctx);
             // A new default view applies to tabs that don't have a remembered view yet.
             if self.settings.default_view != before.default_view {
-                for side in &mut self.sides {
+                for side in &mut self.navigation.sides {
                     for tab in side.tabs.iter_mut() {
                         tab.view = self.settings.default_view;
                     }

@@ -339,7 +339,7 @@ impl App {
 
     /// The active filesystem location; the native worker validates its working directory.
     fn term_folder(&self) -> Option<PathBuf> {
-        self.current(self.active)
+        self.current(self.navigation.active)
             .filter(|p| !lucis_rover_core::path::is_page(p))
     }
 

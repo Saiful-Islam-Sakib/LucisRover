@@ -36,11 +36,12 @@ impl App {
         let folder_sizes = &self.folder_sizes;
 
         let dragging = self
+            .navigation
             .drag
             .as_ref()
             .map(|d| d.paths.as_slice())
-            .or(self.external_drag.as_deref());
-        let side = &mut self.sides[s];
+            .or(self.navigation.external_drag.as_deref());
+        let side = &mut self.navigation.sides[s];
         let tab_id = side.tabs.active().id;
         let pane = &side.tabs.active().pane;
         let rename = &mut side.rename;

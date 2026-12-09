@@ -125,7 +125,7 @@ impl App {
             .map(crate::win::long_path)
             .unwrap_or_else(|| r"C:\".into());
         let mut moved = 0;
-        for side in &mut self.sides {
+        for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
                 if tab.path().is_some_and(on_drive) {
                     tab.pane.navigate(home.clone());
@@ -168,7 +168,7 @@ impl App {
             && !self.ops.quitting
             && !self.ops.confirm_quit
         {
-            self.navigate(self.active, path);
+            self.navigate(self.navigation.active, path);
         }
         if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
             self.cancel_quit();

@@ -21,7 +21,7 @@ use super::state::*;
 impl App {
     /// Polls every tab's owned request and drives active-tab searches once per frame.
     pub(crate) fn drive_box_search(&mut self) {
-        for side in &mut self.sides {
+        for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
                 let b = &mut tab.search;
                 // Opening a folder from the results leaves the search.
@@ -49,7 +49,7 @@ impl App {
             .map_or(0, |c| c.changes.load(Ordering::Relaxed));
         let (hidden, protected) = (self.settings.show_hidden, self.settings.show_protected);
         for s in 0..2 {
-            let tab = self.sides[s].tabs.active_mut();
+            let tab = self.navigation.sides[s].tabs.active_mut();
             let folder = tab.pane.current().map(Path::to_path_buf);
             let b = &mut tab.search;
             let text = b.text.trim();

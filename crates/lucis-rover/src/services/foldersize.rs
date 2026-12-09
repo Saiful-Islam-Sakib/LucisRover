@@ -206,10 +206,10 @@ impl App {
         self.folder_sizes.last_tick = Some(Instant::now());
         let mut shown = Vec::new();
         for s in 0..2 {
-            if s == 1 && !self.split {
+            if s == 1 && !self.navigation.split {
                 continue;
             }
-            let tab = self.sides[s].tabs.active_mut();
+            let tab = self.navigation.sides[s].tabs.active_mut();
             if tab.view != ViewMode::Details
                 || !tab.pane.current().is_some_and(sized_here)
                 || tab.pane.is_results()
@@ -254,7 +254,7 @@ impl App {
         if gone.is_empty() {
             return;
         }
-        for side in &mut self.sides {
+        for side in &mut self.navigation.sides {
             for tab in side.tabs.iter_mut() {
                 tab.pane.forget_dir_sizes(|p| gone.contains(p));
             }

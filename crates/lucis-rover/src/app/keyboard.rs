@@ -11,7 +11,7 @@ use std::{
 impl App {
     /// Clicking anywhere in a pane makes it the active one (uses last frame's layout).
     pub(super) fn activate_side_under_pointer(&mut self, ctx: &egui::Context) {
-        if !self.split {
+        if !self.navigation.split {
             return;
         }
         let pos = ctx.input(|i| {
@@ -20,9 +20,9 @@ impl App {
                 .flatten()
         });
         if let Some(pos) = pos
-            && let Some(s) = (0..2).find(|&s| self.sides[s].rect.contains(pos))
+            && let Some(s) = (0..2).find(|&s| self.navigation.sides[s].rect.contains(pos))
         {
-            self.active = s;
+            self.navigation.active = s;
         }
     }
 
@@ -98,7 +98,7 @@ impl App {
             }
         }
         if let Some(n) = tab_index {
-            let tabs = &mut self.sides[self.active].tabs;
+            let tabs = &mut self.navigation.sides[self.navigation.active].tabs;
             // Ctrl+9 is always the last tab, as in browsers.
             let i = if n == 8 { tabs.len() - 1 } else { n };
             tabs.activate(i);
@@ -111,18 +111,18 @@ impl App {
 
     /// Keys for moving through the file list; only while no text field has focus.
     pub(super) fn list_keys(&mut self, ctx: &egui::Context) {
-        let s = self.active;
-        let height = self.sides[s].rect.height();
+        let s = self.navigation.active;
+        let height = self.navigation.sides[s].rect.height();
         let row = Theme::get(ctx).row;
         let rows = if height.is_finite() {
             (height / row) as isize
         } else {
             0
         };
-        let view = self.sides[s].tabs.active().view;
+        let view = self.navigation.sides[s].tabs.active().view;
         let columns = view == ViewMode::Columns;
         let grid = view != ViewMode::Details && !columns;
-        let cols = self.sides[s].grid_cols.max(1) as isize;
+        let cols = self.navigation.sides[s].grid_cols.max(1) as isize;
         let (step, page) = if grid {
             (cols, (rows / 3).max(1) * cols)
         } else {
@@ -131,7 +131,7 @@ impl App {
         let mut activate = false;
         let mut enter: Option<PathBuf> = None;
         let mut text = String::new();
-        let p = &mut self.sides[s].tabs.active_mut().pane;
+        let p = &mut self.navigation.sides[s].tabs.active_mut().pane;
         ctx.input_mut(|i| {
             let m = i.modifiers;
             let (shift, ctrl) = (m.shift, m.command);
@@ -188,13 +188,14 @@ impl App {
         if let Some(dir) = enter {
             self.navigate(s, dir);
         }
-        if !text.is_empty() && !(self.type_ahead.0.is_empty() && text.trim().is_empty()) {
-            if self.type_ahead.1.elapsed() > Duration::from_millis(900) {
-                self.type_ahead.0.clear();
+        if !text.is_empty() && !(self.navigation.type_ahead.0.is_empty() && text.trim().is_empty())
+        {
+            if self.navigation.type_ahead.1.elapsed() > Duration::from_millis(900) {
+                self.navigation.type_ahead.0.clear();
             }
-            self.type_ahead.0.push_str(&text.to_lowercase());
-            self.type_ahead.1 = Instant::now();
-            let prefix = self.type_ahead.0.clone();
+            self.navigation.type_ahead.0.push_str(&text.to_lowercase());
+            self.navigation.type_ahead.1 = Instant::now();
+            let prefix = self.navigation.type_ahead.0.clone();
             self.pane_mut(s).select_by_prefix(&prefix);
         }
     }

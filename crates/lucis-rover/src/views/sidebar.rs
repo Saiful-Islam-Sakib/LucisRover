@@ -306,7 +306,7 @@ impl App {
 
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
         let t = Theme::get(ui.ctx());
-        let current = self.location(self.active);
+        let current = self.location(self.navigation.active);
         self.tree.reveal(current.as_deref());
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
@@ -412,7 +412,7 @@ impl App {
                 }
 
                 let frequent: Vec<PathBuf> = if self.settings.frequent_folders {
-                    crate::session::frequent(&self.visits, crate::session::now_secs())
+                    crate::session::frequent(&self.navigation.visits, crate::session::now_secs())
                         .into_iter()
                         .filter(|p| {
                             !self.bookmarks.contains(Some(p))
@@ -449,10 +449,10 @@ impl App {
                 }
 
                 if self.settings.side_recent
-                    && !self.recent.is_empty()
+                    && !self.navigation.recent.is_empty()
                     && theme::side_heading(ui, "RECENT")
                 {
-                    for p in self.recent.iter().take(RECENT_SHOWN) {
+                    for p in self.navigation.recent.iter().take(RECENT_SHOWN) {
                         let name = name_of(p);
                         place_item(
                             ui,
@@ -749,7 +749,7 @@ impl App {
             self.load_tree_children(p);
         }
 
-        let s = self.active;
+        let s = self.navigation.active;
         match action {
             Some(PlaceAction::Tag(a)) => self.apply_tag_side(a),
             Some(PlaceAction::Workspace(a)) => self.ws_action(a),
@@ -760,7 +760,7 @@ impl App {
             Some(PlaceAction::Open(p)) => self.navigate(s, p),
             Some(PlaceAction::NewTab(p)) => self.open_tab(s, p, true),
             Some(PlaceAction::OtherSide(p)) => {
-                self.split = true;
+                self.navigation.split = true;
                 self.navigate(1 - s, p);
             }
             Some(PlaceAction::Eject(letter)) => self.eject_drive(letter),
@@ -783,10 +783,10 @@ impl App {
                     focus: true,
                 });
             }
-            Some(PlaceAction::ClearRecent) => self.recent.clear(),
-            Some(PlaceAction::DropHover(p)) => self.drop_hover = Some(p),
-            Some(PlaceAction::Forget(p)) => self.visits.retain(|v| v.path != p),
-            Some(PlaceAction::ClearFrequent) => self.visits.clear(),
+            Some(PlaceAction::ClearRecent) => self.navigation.recent.clear(),
+            Some(PlaceAction::DropHover(p)) => self.navigation.drop_hover = Some(p),
+            Some(PlaceAction::Forget(p)) => self.navigation.visits.retain(|v| v.path != p),
+            Some(PlaceAction::ClearFrequent) => self.navigation.visits.clear(),
             Some(PlaceAction::Rescan) => {
                 self.places.clear();
                 self.load_places();

@@ -1,6 +1,6 @@
 //! Application construction and compatible startup/session restoration.
 
-use super::{App, Side, Tab};
+use super::{App, Navigation, Side, Tab};
 use crate::{
     session::Session,
     settings::{Settings, Startup, ViewMode},
@@ -47,18 +47,7 @@ impl App {
             scroll: (0.0, 0.0),
         };
         let mut app = Self {
-            sides: [placeholder(&ctx), placeholder(&ctx)],
-            split: saved.split,
-            split_ratio: if (0.1..=0.9).contains(&saved.split_ratio) {
-                saved.split_ratio
-            } else {
-                0.5
-            },
-            active: if saved.split {
-                saved.active_side.min(1)
-            } else {
-                0
-            },
+            navigation: Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved),
             places: Default::default(),
             tree: crate::navtree::NavTree::new(),
             column_cache: Default::default(),
@@ -101,27 +90,17 @@ impl App {
             components: crate::tools::Components::new(&crate::ui::repaint::wake(&ctx)),
             updater: crate::update::Updater::new(&crate::ui::repaint::wake(&ctx)),
             restart_on_exit: false,
-            recent: saved.recent.clone(),
-            visits: saved.visits.clone(),
-            drag: None,
-            drop_hover: None,
-            external_drag: None,
-            tab_spring: None,
             saved_settings: settings.to_json(),
             settings,
             applied: None,
             theme_poll: Instant::now(),
             settings_open: false,
-            folder_views: saved.folder_views.clone(),
             notice: None,
             palette: None,
             path_completions: Default::default(),
             fonts: crate::fonts::Fonts::install(&ctx),
             shell: crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx)),
             by_keyboard: false,
-            closed: Vec::new(),
-            next_tab_id: 1,
-            type_ahead: (String::new(), Instant::now()),
             title: String::new(),
             snapshot: crate::snapshot::Snapshot::from_env(),
             saved_json: saved.to_json(),
@@ -158,7 +137,7 @@ impl App {
         app.apply_settings(&app.ctx.clone());
         let fresh = saved.sides.is_empty();
         let home = match app.settings.startup {
-            Startup::LastFolder => app.recent.first().cloned().unwrap_or(home),
+            Startup::LastFolder => app.navigation.recent.first().cloned().unwrap_or(home),
             Startup::Home => home,
             Startup::ThisPc => lucis_rover_core::path::this_pc(),
         };
@@ -186,20 +165,20 @@ impl App {
             };
             let tabs = TabSet::from_vec(tabs, state.active)
                 .unwrap_or_else(|| TabSet::new(app.make_tab(first, true)));
-            app.sides[i].tabs = tabs;
+            app.navigation.sides[i].tabs = tabs;
         }
         // A folder from the command line goes to the active side, reusing a tab already showing it.
         if let Some(p) = open
             && !fresh
         {
-            let s = app.active;
-            let existing = app.sides[s]
+            let s = app.navigation.active;
+            let existing = app.navigation.sides[s]
                 .tabs
                 .iter()
                 .position(|t| t.path() == Some(p.as_path()));
             match existing {
                 Some(i) => {
-                    app.sides[s].tabs.activate(i);
+                    app.navigation.sides[s].tabs.activate(i);
                 }
                 None => app.open_tab(s, p, true),
             }

@@ -3025,6 +3025,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   App composition, stores/copy/links/read integrity and Phase 4-5/final workspace/system
   regression remain unfinished.
 
+- Navigation now has a cohesive `app/state/navigation` owner: fourteen formerly flat App
+  fields, pane/tab state, layout, history and drag state stay together. Tab close/move and
+  compatible session initialization are headless; App retains accessor/controller forwarders.
+  Tab private visibility still covers the app boundary. Accepted services/features stay
+  long-lived; no JSON format or navigation policy change is intended.
+  Three added headless transitions/restoration cases and **647 runnable app cases pass /
+  seven ignored** (`app-composition-navigation-gate`); import-only cleanup is followed by
+  formatting, strict app all-target Clippy, app build and whitespace
+  (`app-composition-navigation-strict-gate`). All 41 non-composition caller files match
+  exactly the scoped field transformation plus Rustfmt. Initial token-only comparisons
+  were rejected because the formatter adds named-call commas and expression blocks.
+  Four native before/after pairs explicitly exit zero and assert persisted dual-pane,
+  Close/Reopen, tab cycling and the actual owned Go-to-folder target, preserving both
+  fixture hashes. Dual-pane/Close-Reopen/cycling are **raw-zero over 2,052,000 RGBA pixels**.
+  Go to folder has exactly 70 elapsed-digit pixels, 1 versus 2 ms, bbox
+  `[1733,1111,1742,1123]`; alpha/every other pixel match. No masks/tolerances or Go-to raw-zero
+  claim. Before PIDs: 9332/2360/7708/11796; after: 2104/10324/13300/17208.
+  SHA: `13A4EBB4E4190A7E443E2A851F42A701478982FDAC9992C0B68AFF5326A8615E`.
+  Evidence: `refactor-app-composition/navigation-verification.json`; parent: `e05155f`.
+  Native desktop drag is not claimed; tab movement is exercised headlessly. No real Bin/
+  unrelated-process/account/installer/registry/UAC/disk mutation; passive startup can list WSL.
+  Service/feature/preferences grouping, narrow environments/shared admission, remaining
+  stores/copy/links/read integrity and Phase 4-5/final workspace/system gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

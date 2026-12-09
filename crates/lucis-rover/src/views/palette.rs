@@ -123,8 +123,8 @@ impl App {
             for b in &self.bookmarks.items {
                 add("★", b.name.clone(), &b.path);
             }
-            for (s, side) in self.sides.iter().enumerate() {
-                if s == 1 && !self.split {
+            for (s, side) in self.navigation.sides.iter().enumerate() {
+                if s == 1 && !self.navigation.split {
                     break;
                 }
                 for t in side.tabs.iter() {
@@ -134,14 +134,14 @@ impl App {
                 }
             }
             // Subfolders of the current folder, so Ctrl+P doubles as a quick "jump into".
-            let pane = self.pane(self.active);
+            let pane = self.pane(self.navigation.active);
             for i in 0..pane.len().min(5000) {
                 let e = pane.entry(i);
                 if e.is_dir {
                     add("📁", e.name.to_string_lossy().into_owned(), &e.path);
                 }
             }
-            for r in &self.recent {
+            for r in &self.navigation.recent {
                 add("🕘", name(r), r);
             }
             if let Some(pl) = self.places.snapshot() {
@@ -207,7 +207,7 @@ impl App {
     }
 
     fn request_completion(&mut self, p: &Palette) {
-        let base = self.current(self.active);
+        let base = self.current(self.navigation.active);
         self.path_completions.request(
             &p.query,
             base.as_deref(),
@@ -354,7 +354,7 @@ impl App {
                     self.run_plugin(&r, lucis_rover_plugins::Place::Palette);
                 }
                 Target::Path(path) => {
-                    let s = self.active;
+                    let s = self.navigation.active;
                     if new_tab {
                         self.open_tab(s, path.clone(), true);
                     } else {

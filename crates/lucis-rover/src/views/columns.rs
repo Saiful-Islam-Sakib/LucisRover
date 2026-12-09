@@ -107,7 +107,7 @@ impl App {
 
         match action {
             Some(ColAction::Select(dir, item)) => {
-                self.sides[s].address = None;
+                self.navigation.sides[s].address = None;
                 self.pane_mut(s).navigate_selecting(dir, item);
             }
             Some(ColAction::Go(dir)) => self.navigate(s, dir),

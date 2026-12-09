@@ -749,10 +749,10 @@ impl App {
             && should_open_inline_rename(
                 self.current(side).as_deref(),
                 &parent,
-                self.sides[side].rename.is_some(),
+                self.navigation.sides[side].rename.is_some(),
             )
         {
-            self.sides[side].rename = Some(Rename {
+            self.navigation.sides[side].rename = Some(Rename {
                 text: display_name(&path),
                 path,
                 focus: true,
@@ -763,10 +763,10 @@ impl App {
             && should_open_inline_rename(
                 self.current(side).as_deref(),
                 &parent,
-                self.sides[side].rename.is_some(),
+                self.navigation.sides[side].rename.is_some(),
             )
         {
-            self.sides[side].rename = Some(Rename {
+            self.navigation.sides[side].rename = Some(Rename {
                 path,
                 text,
                 focus: true,
@@ -791,8 +791,8 @@ impl App {
         self.tree.invalidate_related(changes);
         self.snippets.invalidate_related(changes);
         self.plugins.columns.invalidate_related(changes);
-        for (side_index, side) in self.sides.iter_mut().enumerate() {
-            let visible = side_index == 0 || self.split;
+        for (side_index, side) in self.navigation.sides.iter_mut().enumerate() {
+            let visible = side_index == 0 || self.navigation.split;
             let active = side.tabs.active_index();
             for (tab_index, tab) in side.tabs.iter_mut().enumerate() {
                 if tab.pane.current().is_some_and(|path| changes.affects(path)) {
@@ -890,7 +890,7 @@ impl App {
 
     /// Copy or move the selection to the folder shown in the other pane.
     pub(crate) fn send_to_other_side(&mut self, s: usize, kind: Kind) {
-        if !self.split {
+        if !self.navigation.split {
             self.notify("Open the second pane first (F3).");
             return;
         }
@@ -997,7 +997,7 @@ impl App {
             return;
         }
         // The folder, tab or breadcrumb under the pointer, as found while the files hovered.
-        if let Some(dest) = self.drop_hover.clone() {
+        if let Some(dest) = self.navigation.drop_hover.clone() {
             if crate::basket::is_drop_target(&dest) {
                 self.add_to_basket(files);
                 return;
@@ -1019,9 +1019,11 @@ impl App {
         }
         let s = pos
             .and_then(|p| {
-                (0..2).find(|&s| (self.split || s == 0) && self.sides[s].rect.contains(p))
+                (0..2).find(|&s| {
+                    (self.navigation.split || s == 0) && self.navigation.sides[s].rect.contains(p)
+                })
             })
-            .unwrap_or(self.active);
+            .unwrap_or(self.navigation.active);
         let Some(dest) = self.current(s) else { return };
         let kind = if m.ctrl {
             Some(Kind::Copy)
@@ -1030,7 +1032,7 @@ impl App {
         } else {
             None
         };
-        self.active = s;
+        self.navigation.active = s;
         self.start_transfer(kind, files, dest, false);
     }
 
@@ -1081,7 +1083,7 @@ impl App {
             self.notify("Select something to rename first.");
             return;
         };
-        self.sides[s].rename = Some(Rename {
+        self.navigation.sides[s].rename = Some(Rename {
             path: e.path.clone(),
             text: e.display_name.clone(),
             focus: true,
@@ -1091,7 +1093,7 @@ impl App {
 
     /// Applies an inline rename. Returns false to keep the field open (invalid name, clash).
     pub(crate) fn commit_rename(&mut self, s: usize) -> bool {
-        let Some(r) = self.sides[s].rename.take() else {
+        let Some(r) = self.navigation.sides[s].rename.take() else {
             return true;
         };
         let old = display_name(&r.path);
@@ -1102,7 +1104,7 @@ impl App {
         }
         let keep = |app: &mut App, msg: String, r: Rename| {
             app.notify(msg);
-            app.sides[s].rename = Some(Rename { focus: true, ..r });
+            app.navigation.sides[s].rename = Some(Rename { focus: true, ..r });
             false
         };
         if let Some(reason) = invalid_name_reason(&new) {

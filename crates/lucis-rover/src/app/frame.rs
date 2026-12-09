@@ -31,7 +31,7 @@ impl App {
         let panes: Vec<_> = self
             .visible_sides()
             .filter_map(|side| {
-                let tab = self.sides[side].tabs.active();
+                let tab = self.navigation.sides[side].tabs.active();
                 let path = tab.pane.current().filter(|path| !is_page(path))?;
                 Some((
                     tab.view == ViewMode::Columns,
@@ -134,7 +134,7 @@ impl eframe::App for App {
         self.activate_side_under_pointer(&ctx);
         self.check_close(&ctx);
         self.handle_drops(&ctx);
-        self.external_drag = ctx.input(|i| {
+        self.navigation.external_drag = ctx.input(|i| {
             (!i.raw.hovered_files.is_empty()).then(|| {
                 i.raw
                     .hovered_files
@@ -156,7 +156,7 @@ impl eframe::App for App {
         for error in self.icons.poll(&ctx) {
             self.notify(error);
         }
-        self.drop_hover = None;
+        self.navigation.drop_hover = None;
         let t = Theme::get(&ctx);
         crate::theme::paint_wallpaper(&ctx, &t);
         if t.liquid.is_some() {

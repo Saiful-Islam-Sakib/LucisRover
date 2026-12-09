@@ -20,7 +20,7 @@ impl App {
             full.min.y = bar.bottom();
         }
         let min = (full.width() / 2.0 - GAP).min(260.0);
-        let x = (full.left() + full.width() * self.split_ratio)
+        let x = (full.left() + full.width() * self.navigation.split_ratio)
             .clamp(full.left() + min, full.right() - min);
         let handle = Rect::from_x_y_ranges(x - GAP / 2.0..=x + GAP / 2.0, full.y_range());
         let resp = ui.interact(
@@ -34,10 +34,10 @@ impl App {
         if resp.dragged()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            self.split_ratio = ((p.x - full.left()) / full.width()).clamp(0.1, 0.9);
+            self.navigation.split_ratio = ((p.x - full.left()) / full.width()).clamp(0.1, 0.9);
         }
         if resp.double_clicked() {
-            self.split_ratio = 0.5;
+            self.navigation.split_ratio = 0.5;
         }
         let t = Theme::get(ui.ctx());
         let rects = [
@@ -124,7 +124,7 @@ impl App {
                     .hline(r.x_range(), r.top() + 0.5, Stroke::new(1.0, t.line));
                 ui.painter()
                     .vline(r.left() + 0.5, r.y_range(), Stroke::new(1.0, t.line));
-                if self.split {
+                if self.navigation.split {
                     self.split_layout(ui);
                 } else {
                     self.side(ui, 0);
@@ -241,7 +241,7 @@ impl App {
             .show(ui, |ui| {
                 let r = ui.max_rect();
                 glass_panel(ui.painter(), r, t.card_radius(), &t, 1.0);
-                if self.split {
+                if self.navigation.split {
                     self.split_layout(ui);
                 } else {
                     self.side(ui, 0);

@@ -644,7 +644,7 @@ impl App {
             Some(Act::Open(p)) => self.navigate(s, p),
             Some(Act::NewTab(p)) => self.open_tab(s, p, true),
             Some(Act::OtherSide(p)) => {
-                self.split = true;
+                self.navigation.split = true;
                 self.navigate(1 - s, p);
             }
             Some(Act::Map(folder)) => self.open_map_dialog(folder),
@@ -670,7 +670,7 @@ impl App {
                 ]);
             }
             Some(Act::Cmd(c)) => {
-                self.active = s;
+                self.navigation.active = s;
                 self.run(c);
             }
             None => {}

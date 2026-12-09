@@ -142,14 +142,14 @@ impl App {
 
     /// Shows everything tagged `name` in the active tab, through the search box.
     pub(crate) fn show_tag(&mut self, name: &str) {
-        let s = self.active;
+        let s = self.navigation.active;
         let real = self
             .current(s)
             .is_some_and(|p| p.is_absolute() && p.is_dir());
         if !real && let Some(home) = dirs::home_dir() {
             self.navigate(s, home);
         }
-        let tab = self.sides[s].tabs.active_mut();
+        let tab = self.navigation.sides[s].tabs.active_mut();
         tab.search.text = tags::query_for(name);
         tab.search.now();
     }
@@ -262,9 +262,9 @@ impl App {
     /// The sidebar's TAGS section.
     pub(crate) fn tags_section(&self, ui: &mut Ui) -> Option<TagSide> {
         let t = Theme::get(ui.ctx());
-        let s = self.active;
+        let s = self.navigation.active;
         let showing = {
-            let text = &self.sides[s].tabs.active().search.text;
+            let text = &self.navigation.sides[s].tabs.active().search.text;
             text.trim().to_owned()
         };
         let mut action = None;

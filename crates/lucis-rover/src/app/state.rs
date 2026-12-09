@@ -1,84 +1,22 @@
 //! Window-owned resources, pane/tab state and shared accessors.
 
-use crate::{
-    palette::Palette,
-    services::places::Places,
-    session,
-    settings::{FolderView, Settings, ViewMode},
-    watch::FolderWatch,
-};
+use crate::{palette::Palette, services::places::Places, session, settings::Settings};
 use eframe::egui::{self, Rect};
-use lucis_rover_core::{pane::Pane, path::display_path, tabs::TabSet};
+use lucis_rover_core::pane::Pane;
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
+mod navigation;
+
+pub(crate) use navigation::{Navigation, Side, Tab};
+
 pub(crate) const NOTICE_TIME: Duration = Duration::from_secs(6);
-
-/// One tab: a folder view plus its change watcher.
-pub(crate) struct Tab {
-    /// Stable id so each tab keeps its own scroll position.
-    pub id: u64,
-    pub pane: Pane,
-    pub watch: FolderWatch,
-    /// Restored tabs load lazily the first time they're shown.
-    pub(super) pending: Option<PathBuf>,
-    pub(super) seen: Option<PathBuf>,
-    pub view: ViewMode,
-    /// The folder whose remembered view settings were last applied.
-    pub(crate) view_for: Option<PathBuf>,
-    /// The toolbar search box's query and state for this tab.
-    pub search: crate::boxsearch::BoxSearch,
-}
-
-impl Tab {
-    pub fn path(&self) -> Option<&Path> {
-        self.pane.current().or(self.pending.as_deref())
-    }
-
-    pub fn title(&self) -> String {
-        if let Some(label) = &self.search.label {
-            return label.clone();
-        }
-        match self.path() {
-            Some(p) if lucis_rover_core::path::is_this_pc(p) => "This PC".into(),
-            Some(p) if lucis_rover_core::path::is_network(p) => "Network".into(),
-            Some(p) => p
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| display_path(p).trim_end_matches('\\').to_owned()),
-            None => "New tab".into(),
-        }
-    }
-}
-
-/// One side of the window (left or right in dual-pane mode).
-pub(crate) struct Side {
-    pub tabs: TabSet<Tab>,
-    /// `Some` while the address bar is in text-edit mode.
-    pub address: Option<String>,
-    pub focus_address: bool,
-    pub focus_filter: bool,
-    pub filter_had_focus: bool,
-    pub rect: Rect,
-    /// The inline rename (or new-folder name) field, if open.
-    pub rename: Option<crate::jobs::Rename>,
-    /// Columns in the current icon grid, for Up/Down navigation.
-    pub grid_cols: usize,
-    /// Where the keyboard cursor's row was last drawn (anchors keyboard-opened menus).
-    pub cursor_rect: Option<Rect>,
-    /// Last scroll offset and viewport height of the file list.
-    pub scroll: (f32, f32),
-}
 
 pub struct App {
     pub(crate) ctx: egui::Context,
-    pub(crate) sides: [Side; 2],
-    pub(crate) split: bool,
-    /// Left pane's share of the width in dual-pane mode.
-    pub(crate) split_ratio: f32,
-    pub(crate) active: usize,
+    pub(crate) navigation: Navigation,
     pub(crate) places: Places,
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::services::column_listings::ColumnCache,
@@ -126,15 +64,6 @@ pub struct App {
     pub(crate) updater: crate::update::Updater,
     /// Start the current version again once this window has closed (after an update).
     pub(crate) restart_on_exit: bool,
-    pub(crate) recent: Vec<PathBuf>,
-    pub(crate) visits: Vec<session::Visit>,
-    /// Items being dragged inside the window, and the drop target under the pointer this frame.
-    pub(crate) drag: Option<crate::dragdrop::ItemDrag>,
-    pub(crate) drop_hover: Option<PathBuf>,
-    /// Files being dragged over the window from another app.
-    pub(crate) external_drag: Option<Vec<PathBuf>>,
-    /// A tab an item drag is resting on (tab id, since when), to open it after a moment.
-    pub(crate) tab_spring: Option<(u64, Instant)>,
     pub(crate) settings: Settings,
     pub(super) applied: Option<Settings>,
     pub(super) theme_poll: Instant,
@@ -142,14 +71,10 @@ pub struct App {
     pub(super) backdrop: Option<(crate::settings::Backdrop, bool, bool)>,
     pub(super) saved_settings: String,
     pub(crate) settings_open: bool,
-    pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
     pub(crate) notice: Option<(String, Instant)>,
     pub(crate) palette: Option<Palette>,
     pub(crate) path_completions: crate::services::path_completion::PathCompletions,
     pub(crate) fonts: crate::fonts::Fonts,
-    pub(super) closed: Vec<PathBuf>,
-    pub(super) next_tab_id: u64,
-    pub(super) type_ahead: (String, Instant),
     pub(super) title: String,
     pub(super) snapshot: Option<crate::snapshot::Snapshot>,
     pub(super) saved_json: String,
@@ -178,27 +103,26 @@ impl App {
     // ---- accessors ------------------------------------------------------------
 
     pub(crate) fn pane(&self, side: usize) -> &Pane {
-        &self.sides[side].tabs.active().pane
+        self.navigation.pane(side)
     }
 
     pub(crate) fn pane_mut(&mut self, side: usize) -> &mut Pane {
-        &mut self.sides[side].tabs.active_mut().pane
+        self.navigation.pane_mut(side)
     }
 
     /// The active tab's folder; `None` on This PC, Network and computer pages, which have no
     /// folder to act in.
     pub(crate) fn current(&self, side: usize) -> Option<PathBuf> {
-        self.location(side)
-            .filter(|p| !lucis_rover_core::path::is_page(p))
+        self.navigation.current(side)
     }
 
     /// The active tab's address, including the This PC page.
     pub(crate) fn location(&self, side: usize) -> Option<PathBuf> {
-        self.sides[side].tabs.active().path().map(Path::to_path_buf)
+        self.navigation.location(side)
     }
 
     pub(crate) fn visible_sides(&self) -> std::ops::Range<usize> {
-        0..if self.split { 2 } else { 1 }
+        self.navigation.visible_sides()
     }
 
     pub(crate) fn notify(&mut self, text: impl Into<String>) {

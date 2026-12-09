@@ -169,7 +169,7 @@ impl App {
             self.notify(error);
             return;
         }
-        let s = self.active;
+        let s = self.navigation.active;
         let plugins = self.plugins.active.clone();
         let found = plugins.iter().find_map(|p| {
             let m = p.ok().filter(|m| m.id == r.plugin)?;

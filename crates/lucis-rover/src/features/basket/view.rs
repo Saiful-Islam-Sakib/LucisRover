@@ -82,7 +82,7 @@ impl App {
     /// Sidebar section; also a drop target while files are dragged.
     pub(crate) fn basket_section(&mut self, ui: &mut Ui) -> Option<BasketAction> {
         let t = Theme::get(ui.ctx());
-        let dragging = self.drag.is_some();
+        let dragging = self.navigation.drag.is_some();
         let external = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         if self.basket.is_empty() && !dragging && !external {
             self.basket_rect = None;
@@ -184,13 +184,13 @@ impl App {
     }
 
     pub(crate) fn basket_action(&mut self, a: BasketAction) {
-        let s = self.active;
+        let s = self.navigation.active;
         match a {
             BasketAction::Open(p) if p.is_dir() => self.navigate(s, p),
             BasketAction::Open(p) => self.open_files(vec![p]),
             BasketAction::Reveal(p) => {
                 if let Some(dir) = p.parent() {
-                    self.sides[s].address = None;
+                    self.navigation.sides[s].address = None;
                     self.pane_mut(s).navigate_selecting(dir.to_path_buf(), p);
                 }
             }
@@ -203,12 +203,14 @@ impl App {
             BasketAction::Transfer(kind) => self.basket_here(s, kind),
             BasketAction::Drag(p) => {
                 egui::DragAndDrop::set_payload(&self.ctx, crate::dragdrop::Payload);
-                self.drag = Some(crate::dragdrop::ItemDrag {
+                self.navigation.drag = Some(crate::dragdrop::ItemDrag {
                     paths: vec![p],
                     from: None,
                 });
             }
-            BasketAction::DropHover => self.drop_hover = Some(PathBuf::from(DROP_TARGET)),
+            BasketAction::DropHover => {
+                self.navigation.drop_hover = Some(PathBuf::from(DROP_TARGET))
+            }
         }
     }
 
