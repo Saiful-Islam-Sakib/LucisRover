@@ -1,40 +1,6 @@
 use super::*;
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
-
-struct Temp(PathBuf);
-
-impl Temp {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "lucis-shell-images-{}-{stamp}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(lucis_rover_core::path::os_path(&self.0)) {
-            eprintln!(
-                "Couldn't clean owned image fixture {}: {error}",
-                self.0.display()
-            );
-        }
-    }
-}
+use crate::testutil::Temp;
+use std::{fs, path::PathBuf};
 
 fn bmp(rgb: [u8; 3]) -> Vec<u8> {
     let mut bytes = b"BM".to_vec();

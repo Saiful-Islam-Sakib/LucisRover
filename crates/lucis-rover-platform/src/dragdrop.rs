@@ -70,24 +70,46 @@ impl Drop for Pidl {
     }
 }
 
-/// Call on the owner's OLE-initialized UI thread. Blocks until the native drag ends.
-pub fn drag_out(hwnd: HWND, paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
+struct DragItems {
+    items: IShellItemArray,
+    // Keep original allocations until the array and drag data have been released.
+    _pidls: Vec<Pidl>,
+}
+
+fn prepare_items(paths: &[PathBuf]) -> Result<DragItems, String> {
     // SAFETY: Input strings and owned PIDLs remain live through parsing/array creation.
-    // Returned COM interfaces stay on this thread; the data/array/PIDL drop order and
-    // borrowed owner remain valid through the synchronous OLE drag.
+    // The returned array and original PIDLs retain their lifetime/drop order together.
     unsafe {
         let mut pidls = Vec::new();
         for p in paths {
-            let wide = crate::wstr::wide(p);
-            let mut pidl = std::ptr::null_mut();
-            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
+            let wide = crate::shell_path::parsing_path(p)
+                .map_err(|error| format!("Can't drag \"{}\": {error}", p.display()))?;
+            let mut pidl = Pidl(std::ptr::null_mut());
+            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl.0, 0, None)
                 .map_err(|e| format!("Windows can't find \"{}\": {}", p.display(), e.message()))?;
-            pidls.push(Pidl(pidl));
+            if pidl.0.is_null() {
+                return Err("Windows returned an empty shell item for the drag.".into());
+            }
+            pidls.push(pidl);
         }
         let ptrs: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.0 as *const _).collect();
         let items: IShellItemArray =
             SHCreateShellItemArrayFromIDLists(&ptrs).map_err(|e| e.message())?;
-        let data: IDataObject = items
+        Ok(DragItems {
+            items,
+            _pidls: pidls,
+        })
+    }
+}
+
+/// Call on the owner's OLE-initialized UI thread. Blocks until the native drag ends.
+pub fn drag_out(hwnd: HWND, paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
+    let prepared = prepare_items(paths)?;
+    // SAFETY: These owned interfaces stay on the OLE-initialized caller thread; the
+    // data/array/PIDL drop order and borrowed owner remain live through the native drag.
+    unsafe {
+        let data: IDataObject = prepared
+            .items
             .BindToHandler(None, &BHID_DataObject)
             .map_err(|e| e.message())?;
         SHDoDragDrop(
@@ -99,3 +121,6 @@ pub fn drag_out(hwnd: HWND, paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
         .map_err(|e| format!("Drag and drop failed: {}", e.message()))
     }
 }
+
+#[cfg(test)]
+mod tests;

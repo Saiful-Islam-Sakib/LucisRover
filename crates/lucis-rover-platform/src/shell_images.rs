@@ -1,11 +1,6 @@
 //! Thread-affine shell extraction with renderer-independent, bounded RGBA output.
 
-use std::{
-    ffi::c_void,
-    io,
-    mem::size_of,
-    path::{Component, Path},
-};
+use std::{ffi::c_void, io, mem::size_of, path::Path};
 
 use windows::{
     Win32::{
@@ -176,20 +171,16 @@ impl ShellImages {
 }
 
 fn image_path(path: &Path) -> io::Result<Vec<u16>> {
-    let path = lucis_rover_core::path::plain_path(path.to_path_buf());
-    let wide = wstr::wide_checked(&path)?;
-    // Shell image handlers reject verbatim paths but can silently open a different, trimmed
-    // file for their plain spelling. Never ask them to resolve a normalization-sensitive name.
-    if path.components().any(|component| {
-        matches!(component, Component::Normal(name)
-            if lucis_rover_core::path::is_special_name(&name.to_string_lossy()))
-    }) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Windows shell images don't support literal device, trailing-dot or trailing-space names. Built-in icons remain available.",
-        ));
-    }
-    Ok(wide)
+    crate::shell_path::parsing_path(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::Unsupported {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Windows shell images don't support literal device, trailing-dot or trailing-space names. Built-in icons remain available.",
+            )
+        } else {
+            error
+        }
+    })
 }
 
 fn image_from_icon(icon: &Icon) -> io::Result<Option<Image>> {

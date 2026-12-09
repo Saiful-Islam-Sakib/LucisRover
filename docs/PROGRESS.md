@@ -4056,6 +4056,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   checked NUL/literal-name targets are the next separately tracked fix.
   Other native lifetime/identity, Phase 3-5 and full workspace/system gates remain.
 
+### Outgoing shell drag path protection (complete)
+- Two actual owned shell-item preparation regressions resolved a NUL-suffixed
+  input to its truncated alias and a literal trailing-dot/space parent to the
+  different trimmed parent's path (`dragdrop-shell-paths-red`). Neither probe
+  starts an OLE drag or changes the clipboard.
+- Drag preparation and shell images now share checked native shell-path
+  preparation. Embedded NUL is rejected; known literal device/dot/space names
+  fail explicitly instead of delegating the alias. Built-in operations remain
+  available for these names. Existing image fallback wording is preserved.
+  Original PIDLs and their array remain owned through dispatch, including
+  partial-parse cleanup.
+- A positive native case verifies ordinary/explicitly extended/unpaired-UTF-16
+  names and a distinct U+FFFD display alias against actual file identities.
+  Three added cases/all **fourteen selected cases pass** (six isolated platform,
+  seven Core path, one app drop policy), with formatting, isolated strict
+  platform/app all-target Clippy, app build and whitespace
+  (`dragdrop-shell-paths-final-gate`). Shared owned fixtures fail on unsuccessful
+  normal cleanup; the final six native cases/Clippy pass and no fixture roots
+  remain (`dragdrop-shell-paths-cleanup-gate`).
+- Evidence: `refactor-platform/dragdrop-paths-verification.json`; parent `8112d86`.
+  No actual native drag/drop, clipboard, association, external application,
+  user data or new UI/full-app/workspace claim. These checks are not a physical
+  identity guarantee across delayed external effects. Other launch/menu paths,
+  native lifetime/identity, Phase 3-5 and full workspace/system gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
