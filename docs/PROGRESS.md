@@ -3952,6 +3952,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   root identity, other Phase 3-5 and full workspace/system/regression gates
   remain unfinished.
 
+### Windows environment platform boundary (complete)
+- The existing drive/WSL discovery, extension registration, environment dialogs
+  and shell/terminal launch wrappers now live in platform's `desktop` adapter.
+  The app facade forbids unsafe code and retains app-specific update-aware
+  executable selection and its original error before elevated dispatch.
+- Every moved function body matches `ac0307f` after the declared import/signature/
+  launch-target split, safety comments and Rustfmt (`desktop-extraction-source-proof`).
+  Existing discovery, fallback, argument and COM policies deliberately remain;
+  this move is not a fix for their separately tracked diagnostics, native-path
+  or asynchronous-shell compatibility gaps.
+- All **25 selected app cases pass**: nineteen Places/storage and six actual
+  external-launch owner cases. Formatting, isolated strict platform all-target
+  Clippy, strict app all-target Clippy, app build and whitespace pass
+  (`desktop-extraction-gate`, `desktop-extraction-launch-gate`).
+  Only the existing Windows Diagnostics/Debug binding feature is declared in
+  platform; package versions and lockfile are unchanged.
+- Evidence: `refactor-platform/desktop-verification.json`; parent `ac0307f`.
+  Tests use injected accepted effects; no actual shell association/terminal/UAC,
+  discovery/registry mutation or new native UI/full-app/workspace claim.
+  Symbolic-link producer compatibility remains open: the documented handle-based
+  reparse operation requires privilege, whereas CreateSymbolicLinkW also supports
+  Developer Mode but returns no producer handle. Do not silently drop that
+  existing support or adopt an object merely by reopening its pathname.
+  Remaining platform/provider/identity, Phase 3-5 and final gates are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

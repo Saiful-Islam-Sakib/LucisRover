@@ -6,6 +6,8 @@ pub mod com;
 #[cfg(windows)]
 pub mod credentials;
 #[cfg(windows)]
+pub mod desktop;
+#[cfg(windows)]
 pub mod error;
 pub mod fs;
 #[cfg(windows)]
