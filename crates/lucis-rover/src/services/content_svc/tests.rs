@@ -367,8 +367,8 @@ fn real_store_and_wake_failures_release_the_writer_and_preserve_specific_errors(
         };
         if matches!(failure, 1 | 3) {
             Store::open(&cache).unwrap().close().unwrap();
-            fs::create_dir(cache.join("state.tmp")).unwrap();
         }
+        let blocked_cache = cache.clone();
         let owner = thread::current().id();
         let calls = AtomicUsize::new(0);
         let wake = Wake::new(move |_| {
@@ -377,10 +377,14 @@ fn real_store_and_wake_failures_release_the_writer_and_preserve_specific_errors(
                 4 => Some(0),
                 _ => None,
             };
-            if thread::current().id() != owner
-                && panic_at == Some(calls.fetch_add(1, Ordering::Relaxed))
-            {
-                panic!("controlled content wake failure");
+            if thread::current().id() != owner {
+                let call = calls.fetch_add(1, Ordering::Relaxed);
+                if matches!(failure, 1 | 3) && call == 0 {
+                    fs::create_dir(blocked_cache.join("state.bin")).unwrap();
+                }
+                if panic_at == Some(call) {
+                    panic!("controlled content wake failure");
+                }
             }
         });
         let output = cache.clone();
@@ -416,10 +420,12 @@ fn real_store_and_wake_failures_release_the_writer_and_preserve_specific_errors(
         assert!(!shared.ready() && matches!(shared.phase(), Phase::Failed(_)));
         assert!(poll(&mut fixture.1, &names, &[]).is_empty());
         if !matches!(failure, 0 | 4) {
-            if matches!(failure, 1 | 3) {
-                fs::remove_dir(cache.join("state.tmp")).unwrap();
-            }
-            let mut reopened = Store::open(&cache).unwrap();
+            let mut reopened = if matches!(failure, 1 | 3) {
+                fs::remove_dir(cache.join("state.bin")).unwrap();
+                Store::rebuild(&cache).unwrap()
+            } else {
+                Store::open(&cache).unwrap()
+            };
             reopened
                 .put(
                     "released.txt",
@@ -495,7 +501,7 @@ fn failed_commit_cannot_be_overwritten_by_ready() {
             .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
             .unwrap();
         if fail {
-            fs::create_dir(cache.join("state.tmp")).unwrap();
+            fs::create_dir(cache.join("state.bin")).unwrap();
         }
         let result = finish(&shared, &mut store);
         if fail {
@@ -511,6 +517,7 @@ fn failed_commit_cannot_be_overwritten_by_ready() {
             assert!(shared.ready());
             assert_eq!(shared.changes.load(Ordering::Relaxed), 1);
         }
+        store.close().unwrap();
     }
 }
 

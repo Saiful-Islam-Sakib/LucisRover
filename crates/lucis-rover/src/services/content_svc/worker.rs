@@ -12,14 +12,23 @@ pub(super) fn run(shared: Arc<Shared>, rebuild: bool) -> Result<(), String> {
     let dir = crate::platform::dirs::AppDirs::discover()
         .cache
         .ok_or_else(|| "No folder for the content index.".to_owned())?
-        .join("content");
+        .join(format!(
+            "content-v{}",
+            lucis_rover_content::store::CACHE_VERSION
+        ));
     run_at(&shared, &dir, rebuild)
 }
 
 pub(super) fn run_at(shared: &Shared, dir: &Path, rebuild: bool) -> Result<(), String> {
     lucis_rover_index::walk::background_priority();
-    let mut store =
-        Store::open(dir).map_err(|error| format!("Couldn't open the content index: {error}"))?;
+    let mut store = if rebuild {
+        Store::rebuild(dir)
+    } else {
+        Store::open(dir)
+    }
+    .map_err(|error| {
+        format!("Couldn't open the content index (cache files were preserved): {error}")
+    })?;
     // Drain the writer even if a progress/wake callback unwinds out of maintenance.
     let result = catch_unwind(AssertUnwindSafe(|| maintain(shared, &mut store, rebuild)))
         .unwrap_or_else(|payload| {
@@ -48,9 +57,6 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
     shared.docs.store(store.reader().docs(), Ordering::Relaxed);
     shared.set_phase(Phase::Waiting)?;
     if rebuild {
-        store
-            .clear()
-            .map_err(|error| format!("Couldn't clear the content index: {error}"))?;
         shared.docs.store(0, Ordering::Relaxed);
         shared.changes.fetch_add(1, Ordering::Relaxed);
     }

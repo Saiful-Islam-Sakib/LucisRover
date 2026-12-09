@@ -5,15 +5,17 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, Read, Write},
     ops::Bound,
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use lucis_rover_platform::fs as native_fs;
 use tantivy::{
     Index, IndexReader, IndexWriter, ReloadPolicy, SegmentReader, Term,
     collector::{Collector, SegmentCollector},
+    directory::Directory,
     query::{
         BooleanQuery, InvertedIndexRangeQuery, Occur, PhraseQuery, Query, RegexPhraseQuery,
         RegexQuery, TermQuery, wildcard_query_to_regex_str,
@@ -32,7 +34,7 @@ pub struct Stamp {
 }
 
 pub struct Store {
-    dir: PathBuf,
+    directory: directory::CacheDirectory,
     index: Index,
     reader: IndexReader,
     writer: Option<IndexWriter>,
@@ -46,8 +48,10 @@ pub struct Store {
 
 const STATE: &str = "state.bin";
 const STATE_MAGIC: &[u8; 8] = b"MPCSTAT1";
-/// Bump when the schema or extraction changes so old indexes are rebuilt.
-const VERSION: &str = "1";
+/// A new generation gets a separate cache directory, preserving older extraction results.
+pub const CACHE_VERSION: &str = "2";
+const MAX_STATE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_KEY_BYTES: usize = 128 * 1024;
 
 fn schema() -> (Schema, Field, Field, Field) {
     let mut b = Schema::builder();
@@ -58,35 +62,74 @@ fn schema() -> (Schema, Field, Field, Field) {
 }
 
 impl Store {
-    /// Opens (or creates) the index in `dir`. A damaged or outdated index is wiped and rebuilt.
+    /// Opens a recognized cache, or initializes an empty directory. Failures preserve it.
     pub fn open(dir: &Path) -> io::Result<Store> {
-        match Self::try_open(dir) {
-            Ok(s) => Ok(s),
-            Err(_) => {
-                let _ = fs::remove_dir_all(dir);
-                Self::try_open(dir).map_err(io::Error::other)
-            }
-        }
+        Self::open_with(dir, false)
     }
 
-    fn try_open(dir: &Path) -> Result<Store, String> {
-        let version = dir.join("version");
-        if dir.exists() && fs::read_to_string(&version).ok().as_deref() != Some(VERSION) {
-            return Err("outdated".into());
+    /// Explicitly discards cached documents/stamps after validating the format and schema.
+    pub fn rebuild(dir: &Path) -> io::Result<Store> {
+        Self::open_with(dir, true)
+    }
+
+    fn open_with(dir: &Path, rebuild: bool) -> io::Result<Store> {
+        fs::create_dir_all(native_fs::os_path(dir))?;
+        let version_path = dir.join("version");
+        let version = match read_bounded_file(&version_path, 16) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        match version {
+            Some(version) if version == CACHE_VERSION.as_bytes() => {}
+            Some(_) => {
+                return Err(invalid_state(
+                    "Unsupported content-cache version; files were preserved",
+                ));
+            }
+            None => {
+                if fs::read_dir(native_fs::os_path(dir))?
+                    .next()
+                    .transpose()?
+                    .is_some()
+                {
+                    return Err(invalid_state(
+                        "Unrecognized nonempty content-cache directory; files were preserved",
+                    ));
+                }
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(native_fs::os_path(&version_path))?;
+                file.write_all(CACHE_VERSION.as_bytes())?;
+                file.flush()?;
+            }
         }
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        fs::write(&version, VERSION).map_err(|e| e.to_string())?;
         let (schema, key, path, body) = schema();
-        let mdir = directory::CacheDirectory::open(dir).map_err(|e| e.to_string())?;
-        let index = Index::open_or_create(mdir, schema).map_err(|e| e.to_string())?;
-        let reader = index
+        let directory =
+            directory::CacheDirectory::open(&native_fs::os_path(dir)).map_err(io::Error::other)?;
+        let index = Index::open_or_create(directory.clone(), schema).map_err(io::Error::other)?;
+        let reader: IndexReader = index
             .reader_builder()
             .reload_policy(ReloadPolicy::Manual)
             .try_into()
-            .map_err(|e: tantivy::TantivyError| e.to_string())?;
-        let state = read_state(&dir.join(STATE)).unwrap_or_default();
-        Ok(Store {
-            dir: dir.to_owned(),
+            .map_err(io::Error::other)?;
+        let state = if rebuild {
+            HashMap::new()
+        } else {
+            match read_state(&dir.join(STATE)) {
+                Ok(state) => state,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && reader.searcher().num_docs() == 0 =>
+                {
+                    HashMap::new()
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        let mut store = Store {
+            directory,
             index,
             reader,
             writer: None,
@@ -95,7 +138,17 @@ impl Store {
             body,
             state,
             pending: 0,
-        })
+        };
+        if rebuild && let Err(error) = store.clear() {
+            return match store.close() {
+                Ok(()) => Err(error),
+                Err(closing) => Err(io::Error::new(
+                    error.kind(),
+                    format!("{error}; couldn't drain the content-cache writer: {closing}"),
+                )),
+            };
+        }
+        Ok(store)
     }
 
     fn writer(&mut self) -> tantivy::Result<&mut IndexWriter> {
@@ -108,7 +161,17 @@ impl Store {
     /// Adds or replaces a file's text. `text` is `None` for files that have no readable text;
     /// they're remembered so they aren't read again until they change.
     pub fn put(&mut self, path: &str, stamp: Stamp, text: Option<&str>) -> tantivy::Result<()> {
+        if !valid_key(path) {
+            return Err(tantivy::TantivyError::InvalidArgument(
+                "Invalid or oversized content-cache path".into(),
+            ));
+        }
         let k = path.to_lowercase();
+        if !valid_key(&k) {
+            return Err(tantivy::TantivyError::InvalidArgument(
+                "The normalized content-cache path is oversized".into(),
+            ));
+        }
         let (kf, pf, bf) = (self.key, self.path, self.body);
         let w = self.writer()?;
         w.delete_term(Term::from_field_text(kf, &k));
@@ -141,11 +204,12 @@ impl Store {
         if self.pending == 0 {
             return Ok(());
         }
+        let state = encode_state(&self.state)?;
         if let Some(w) = self.writer.as_mut() {
             w.commit().map_err(io::Error::other)?;
         }
         self.reader.reload().map_err(io::Error::other)?;
-        write_state(&self.dir.join(STATE), &self.state)?;
+        self.directory.atomic_write(Path::new(STATE), &state)?;
         self.pending = 0;
         Ok(())
     }
@@ -355,69 +419,270 @@ impl SegmentCollector for SegPaths {
     }
 }
 
+fn read_bounded_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let file = native_fs::open_snapshot(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(invalid_state("Invalid or oversized content-cache metadata"));
+    }
+    let bytes = native_fs::read_bounded(file, limit)?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid_state(
+            "Content-cache metadata exceeds its read bound",
+        ));
+    }
+    Ok(bytes)
+}
+
 fn read_state(path: &Path) -> io::Result<HashMap<String, Stamp>> {
-    let mut r = BufReader::new(fs::File::open(path)?);
+    let bytes = read_bounded_file(path, MAX_STATE_BYTES)?;
+    decode_state(&bytes)
+}
+
+fn decode_state(bytes: &[u8]) -> io::Result<HashMap<String, Stamp>> {
+    let mut r = io::Cursor::new(bytes);
     let mut magic = [0; 8];
     r.read_exact(&mut magic)?;
     if &magic != STATE_MAGIC {
-        return Err(io::Error::other("bad state file"));
+        return Err(invalid_state("Invalid content-cache state header"));
     }
     let mut b4 = [0; 4];
     let mut b8 = [0; 8];
     r.read_exact(&mut b8)?;
-    let n = u64::from_le_bytes(b8) as usize;
-    let mut map = HashMap::with_capacity(n.min(10_000_000));
+    let n = u64::from_le_bytes(b8);
+    if n > (bytes.len() as u64 - r.position()) / 17 {
+        return Err(invalid_state("Truncated content-cache state records"));
+    }
+    let mut map = HashMap::new();
     for _ in 0..n {
         r.read_exact(&mut b4)?;
         let len = u32::from_le_bytes(b4) as usize;
+        if len == 0 || len > MAX_KEY_BYTES || len as u64 + 12 > bytes.len() as u64 - r.position() {
+            return Err(invalid_state("Invalid content-cache path length"));
+        }
         let mut s = vec![0; len];
         r.read_exact(&mut s)?;
         r.read_exact(&mut b4)?;
         let mtime = u32::from_le_bytes(b4);
         r.read_exact(&mut b8)?;
         let size = u64::from_le_bytes(b8);
-        map.insert(
-            String::from_utf8(s).map_err(io::Error::other)?,
-            Stamp { mtime, size },
-        );
+        let key = String::from_utf8(s)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        if !valid_key(&key) {
+            return Err(invalid_state("Invalid content-cache path"));
+        }
+        map.try_reserve(1).map_err(io::Error::other)?;
+        if map.insert(key, Stamp { mtime, size }).is_some() {
+            return Err(invalid_state("Duplicate content-cache state path"));
+        }
+    }
+    if r.position() != bytes.len() as u64 {
+        return Err(invalid_state(
+            "Unexpected trailing content-cache state bytes",
+        ));
     }
     Ok(map)
 }
 
-fn write_state(path: &Path, state: &HashMap<String, Stamp>) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    {
-        let mut w = BufWriter::new(fs::File::create(&tmp)?);
-        w.write_all(STATE_MAGIC)?;
-        w.write_all(&(state.len() as u64).to_le_bytes())?;
-        for (k, s) in state {
-            w.write_all(&(k.len() as u32).to_le_bytes())?;
-            w.write_all(k.as_bytes())?;
-            w.write_all(&s.mtime.to_le_bytes())?;
-            w.write_all(&s.size.to_le_bytes())?;
+fn encode_state(state: &HashMap<String, Stamp>) -> io::Result<Vec<u8>> {
+    let mut length = 16usize;
+    for key in state.keys() {
+        if !valid_key(key) {
+            return Err(invalid_state("Invalid content-cache path"));
         }
-        w.flush()?;
+        length = length
+            .checked_add(16 + key.len())
+            .ok_or_else(|| invalid_state("Content-cache state size overflow"))?;
+        if length as u64 > MAX_STATE_BYTES {
+            return Err(invalid_state("Content-cache state exceeds its write bound"));
+        }
     }
-    fs::rename(tmp, path)
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).map_err(io::Error::other)?;
+    bytes.extend_from_slice(STATE_MAGIC);
+    bytes.extend_from_slice(&(state.len() as u64).to_le_bytes());
+    for (key, stamp) in state {
+        bytes.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(key.as_bytes());
+        bytes.extend_from_slice(&stamp.mtime.to_le_bytes());
+        bytes.extend_from_slice(&stamp.size.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MAX_KEY_BYTES && !key.contains('\0')
+}
+
+fn invalid_state(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{path::PathBuf, sync::atomic::AtomicU64, time::SystemTime};
 
-    fn temp() -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "mp-content-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&d);
-        d
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-content-store-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if let Err(error) = fs::remove_dir_all(&self.0) {
+                eprintln!("Couldn't clean owned content-store fixture: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_or_unrecognized_caches_are_not_recursively_reset() {
+        for foreign_schema in [false, true] {
+            let fixture = Fixture::new();
+            let probe = fixture.0.join("foreign-probe.txt");
+            fs::write(&probe, b"preserve this unrelated file").unwrap();
+            let version = if foreign_schema { CACHE_VERSION } else { "999" };
+            fs::write(fixture.0.join("version"), version).unwrap();
+            if foreign_schema {
+                let mut builder = Schema::builder();
+                builder.add_text_field("foreign", TEXT);
+                Index::create_in_dir(&fixture.0, builder.build()).unwrap();
+            }
+            assert!(
+                Store::open(&fixture.0).is_err(),
+                "An unsupported version/schema must not be deleted and reopened as empty"
+            );
+            assert_eq!(fs::read(&probe).unwrap(), b"preserve this unrelated file");
+            assert_eq!(
+                fs::read(fixture.0.join("version")).unwrap(),
+                version.as_bytes()
+            );
+        }
+        let fixture = Fixture::new();
+        let probe = fixture.0.join("unrecognized.txt");
+        fs::write(&probe, b"preserve missing-version input").unwrap();
+        assert!(Store::open(&fixture.0).is_err());
+        assert_eq!(fs::read(probe).unwrap(), b"preserve missing-version input");
+    }
+
+    #[test]
+    fn corrupt_state_is_an_error_not_an_empty_successful_cache() {
+        let fixture = Fixture::new();
+        let mut store = Store::open(&fixture.0).unwrap();
+        store
+            .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
+            .unwrap();
+        store.commit().unwrap();
+        store.close().unwrap();
+        let probe = fixture.0.join("foreign-probe.txt");
+        fs::write(&probe, b"preserve alongside explicit rebuild").unwrap();
+        let state = fixture.0.join(STATE);
+        fs::write(&state, b"corrupt cached stamps").unwrap();
+        assert!(
+            Store::open(&fixture.0).is_err(),
+            "Malformed state must not be accepted as complete empty coverage"
+        );
+        assert_eq!(fs::read(&state).unwrap(), b"corrupt cached stamps");
+        let mut rebuilt = Store::rebuild(&fixture.0).unwrap();
+        assert!(rebuilt.state.is_empty());
+        assert_eq!(rebuilt.reader().docs(), 0);
+        rebuilt
+            .put("repaired.txt", Stamp { mtime: 2, size: 6 }, Some("needle"))
+            .unwrap();
+        rebuilt.commit().unwrap();
+        rebuilt.close().unwrap();
+        let reopened = Store::open(&fixture.0).unwrap();
+        assert_eq!(reopened.state.len(), 1);
+        assert_eq!(
+            reopened
+                .reader()
+                .search(&["needle".into()], None, 10, &AtomicBool::new(false))
+                .unwrap(),
+            ["repaired.txt"]
+        );
+        reopened.close().unwrap();
+        assert_eq!(
+            fs::read(probe).unwrap(),
+            b"preserve alongside explicit rebuild"
+        );
+    }
+
+    #[test]
+    fn malformed_state_lengths_duplicates_and_trailing_bytes_are_rejected() {
+        let mut map = HashMap::new();
+        map.insert("owned.txt".into(), Stamp { mtime: 1, size: 6 });
+        let valid = encode_state(&map).unwrap();
+        let mut count = valid.clone();
+        count[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        let mut length = valid.clone();
+        length[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut duplicate = valid.clone();
+        duplicate[8..16].copy_from_slice(&2u64.to_le_bytes());
+        duplicate.extend_from_slice(&valid[16..]);
+        let mut trailing = valid.clone();
+        trailing.push(1);
+        let mut nul = valid.clone();
+        nul[20] = 0;
+        let mut invalid_utf8 = valid.clone();
+        invalid_utf8[20] = 0xff;
+        for bytes in [count, length, duplicate, trailing, nul, invalid_utf8] {
+            assert!(decode_state(&bytes).is_err());
+        }
+        assert_eq!(decode_state(&valid).unwrap(), map);
+    }
+
+    #[test]
+    fn explicit_rebuild_cannot_displace_an_existing_writer() {
+        let fixture = Fixture::new();
+        let mut writer = Store::open(&fixture.0).unwrap();
+        writer
+            .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
+            .unwrap();
+        writer.commit().unwrap();
+        let state = fs::read(fixture.0.join(STATE)).unwrap();
+        assert!(Store::rebuild(&fixture.0).is_err());
+        assert_eq!(fs::read(fixture.0.join(STATE)).unwrap(), state);
+        assert_eq!(writer.reader().docs(), 1);
+        writer.close().unwrap();
+        let rebuilt = Store::rebuild(&fixture.0).unwrap();
+        assert!(rebuilt.state.is_empty());
+        assert_eq!(rebuilt.reader().docs(), 0);
+        rebuilt.close().unwrap();
+    }
+
+    #[test]
+    fn cache_commits_preserve_unowned_legacy_staging_names() {
+        let fixture = Fixture::new();
+        let mut store = Store::open(&fixture.0).unwrap();
+        let probe = fixture.0.join("state.tmp");
+        fs::write(&probe, b"unrelated staging collision").unwrap();
+        store
+            .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
+            .unwrap();
+        store.commit().unwrap();
+        store.close().unwrap();
+        assert_eq!(fs::read(probe).unwrap(), b"unrelated staging collision");
     }
 
     #[test]
     fn indexes_searches_scopes_and_persists() {
-        let dir = temp();
+        let fixture = Fixture::new();
+        let dir = fixture.0.clone();
         let no = AtomicBool::new(false);
         let st = |m| Stamp { mtime: m, size: 1 };
         {
@@ -476,18 +741,19 @@ mod tests {
                 r.search(&["budget".into()], None, 100, &no).unwrap(),
                 [r"C:\Docs\Budget.docx"]
             );
+            s.close().unwrap();
         }
         let s = Store::open(&dir).unwrap();
         assert_eq!(s.state.len(), 3);
         assert_eq!(s.state[r"c:\docs\sub\notes.txt"], st(5));
         assert_eq!(s.reader().docs(), 2);
-        drop(s);
-        let _ = fs::remove_dir_all(&dir);
+        s.close().unwrap();
     }
 
     #[test]
     fn close_drains_committed_segments_and_releases_the_writer() {
-        let dir = temp();
+        let fixture = Fixture::new();
+        let dir = fixture.0.clone();
         let mut store = Store::open(&dir).unwrap();
         for n in 0..16 {
             store
@@ -523,6 +789,5 @@ mod tests {
         );
         reopened.close().unwrap();
         drop(reader);
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

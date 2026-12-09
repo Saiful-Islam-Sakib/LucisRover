@@ -3593,6 +3593,41 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   backend diagnostics, other tracked R3/Phase 4-5 and full workspace/system/
   regression gates remain unfinished.
 
+### Content-cache preservation (complete)
+- Opening a failed, unsupported or foreign cache no longer recursively deletes it
+  and retries as an empty success. Version/schema/state errors retain their input.
+  Explicit Rebuild respects the live writer lock and can replace malformed state;
+  unsupported versions/schemas still fail without deleting their files.
+- State reads/encoding are bounded to 512 MiB, with bounded native-path keys,
+  allocation checks and explicit count/length/UTF-8/NUL/duplicate/trailing-data
+  validation. Unique atomic metadata publication preserves unrelated `state.tmp`
+  collisions. This is not a transaction spanning Tantivy and the state file.
+- Revised extraction starts in `content-v2`, derived from the shared cache version,
+  rather than trusting earlier empty/partial extraction stamps. The legacy `content`
+  directory is retained; no automatic old-cache cleanup/eviction is added.
+  Only a local platform dependency edge changes; no package versions change.
+- Three actual owned red cases reproduced destructive unsupported-version reset,
+  malformed-state empty success and overwritten legacy staging collisions
+  (`content-cache-safety-red`). Five added cases also verify malformed lengths/
+  keys and writer-locked rebuild. Initial app failures needed failure-injection
+  adaptation to the new publication boundary; the later misplaced test fixture
+  was corrected before the final gate, not claimed as product red evidence.
+  All **52 selected cases** (18 content/34 app), fmt, strict two-package all-target
+  Clippy, app build and whitespace pass (`content-cache-safety-final-fixed-gate`).
+- Final isolated native app 17872 explicitly exits zero, preserves exact fixture
+  hashes/the seeded legacy cache probe, writes the new version-2 cache and displays
+  indexed selected right.rs/132 B/matching greeting. Exactly 60 RGB pixels differ
+  from the source checkpoint, only the elapsed digit (5 versus 3 ms), inclusive
+  bbox `[1607,1096,1614,1107]`, max delta 138; alpha/all other pixels match.
+  No masks/tolerances/raw-zero or native Rebuild/error interaction claim. SHA:
+  `A92BCAA7D258BDB3C913E012D6594CD18AEC73646EBEFB9A0F35E268787AD1E3`.
+  Evidence: `refactor-content-workers/cache-integrity-final{.png,-verification.json}`;
+  parent source checkpoint: `30e4046`. Owned/injected effects only; no user/
+  account/credential/Bin/unrelated program/install/registry/UAC/permission/mount/
+  disk mutation; passive startup can list WSL. Per-file index diagnostics/retry/
+  completeness, optional backends, stamp freshness and all other tracked R3/
+  Phase 4-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

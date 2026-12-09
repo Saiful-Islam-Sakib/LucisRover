@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 lucis-rover-core.workspace = true
+lucis-rover-platform.workspace = true
 pdf-extract.workspace = true
 quick-xml.workspace = true
 tantivy.workspace = true
