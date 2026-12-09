@@ -116,7 +116,22 @@ impl App {
         let shell = crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx));
         let snapshot = crate::snapshot::Snapshot::from_env();
         let last_save = Instant::now();
-        let ops = crate::jobs::Ops::load();
+        let (journal_store, journal) = Configuration::load(
+            config_root.as_deref(),
+            crate::features::jobs::state::JOURNAL_FILE,
+            64 * 1024 * 1024,
+            lucis_rover_ops::journal::Journal::default(),
+            lucis_rover_ops::journal::Journal::validated,
+        );
+        let (queue_store, saved_transfers) = Configuration::load(
+            config_root.as_deref(),
+            crate::features::jobs::state::QUEUE_FILE,
+            64 * 1024 * 1024,
+            Vec::new(),
+            Ok,
+        );
+        let mut ops = crate::jobs::Ops::from_saved(journal, saved_transfers);
+        ops.observe_persistence(journal_store.error(), queue_store.error());
         let mut app = Self {
             navigation,
             services: Services {
@@ -197,6 +212,8 @@ impl App {
                 search_folders: search_folders_store,
                 saved_searches: saved_searches_store,
                 session: session_store,
+                journal: journal_store,
+                queue: queue_store,
                 last_save,
                 requested: false,
             },

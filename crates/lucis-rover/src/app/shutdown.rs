@@ -81,7 +81,10 @@ impl App {
             ));
             return;
         }
-        if let Err(error) = self.features.ops.begin_quit() {
+        if let Err(error) = self.features.ops.begin_quit(
+            |value| self.persistence.journal.save_confirmed(value),
+            |value| self.persistence.queue.save_confirmed(value),
+        ) {
             self.features.ops.confirm_quit = true;
             self.notify(format!(
                 "Closing paused because operation data couldn't be saved: {error}"

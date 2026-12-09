@@ -2,7 +2,9 @@
 
 use crate::{
     bookmarks::Bookmarks,
-    features::{search::state::SavedSearch, search_folders::state::SearchFolder},
+    features::{
+        jobs::state::SavedTransfer, search::state::SavedSearch, search_folders::state::SearchFolder,
+    },
     services::stores::config::Configuration,
     session::Session,
     settings::Settings,
@@ -10,6 +12,7 @@ use crate::{
     workspaces::Workspaces,
 };
 use lucis_rover_core::tasks::Wake;
+use lucis_rover_ops::journal::Journal;
 use std::{path::PathBuf, time::Instant};
 
 pub(crate) struct ConfigIssue {
@@ -22,8 +25,13 @@ pub(crate) struct ConfigIssue {
     pub(crate) preserved: Vec<PathBuf>,
 }
 
+enum SaveMode {
+    Scheduled,
+    Explicit,
+}
+
 macro_rules! configuration_owners {
-    ($($field:ident: $model:ty => $id:ident),+ $(,)?) => {
+    ($($field:ident: $model:ty => $id:ident($mode:ident)),+ $(,)?) => {
         #[derive(Clone, Copy)]
         pub(crate) enum ConfigId {
             $($id),+
@@ -59,9 +67,11 @@ macro_rules! configuration_owners {
                     return;
                 }
                 $(
-                    self.$field.save(wake);
-                    if self.$field.busy() {
-                        return;
+                    if matches!(SaveMode::$mode, SaveMode::Scheduled) {
+                        self.$field.save(wake);
+                        if self.$field.busy() {
+                            return;
+                        }
                     }
                 )+
                 self.requested = false;
@@ -117,11 +127,16 @@ macro_rules! configuration_owners {
 }
 
 configuration_owners! {
-    settings: Settings => Settings,
-    bookmarks: Bookmarks => Bookmarks,
-    tags: Tags => Tags,
-    workspaces: Workspaces => Workspaces,
-    search_folders: Vec<SearchFolder> => SearchFolders,
-    saved_searches: Vec<SavedSearch> => SavedSearches,
-    session: Session => Session,
+    settings: Settings => Settings(Scheduled),
+    bookmarks: Bookmarks => Bookmarks(Scheduled),
+    tags: Tags => Tags(Scheduled),
+    workspaces: Workspaces => Workspaces(Scheduled),
+    search_folders: Vec<SearchFolder> => SearchFolders(Scheduled),
+    saved_searches: Vec<SavedSearch> => SavedSearches(Scheduled),
+    session: Session => Session(Scheduled),
+    journal: Journal => Journal(Explicit),
+    queue: Vec<SavedTransfer> => Queue(Explicit),
 }
+
+#[cfg(test)]
+mod tests;

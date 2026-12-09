@@ -95,7 +95,7 @@ impl App {
     // ---- starting jobs ------------------------------------------------------------
 
     fn save_transfer_queue(&mut self) -> bool {
-        match self.features.ops.save_queue() {
+        match self.save_operation_queue() {
             Ok(()) => true,
             Err(error) => {
                 self.notify(format!("Couldn't save the unfinished transfers: {error}"));
@@ -439,6 +439,7 @@ impl App {
     pub(crate) fn pump_queue(&mut self) {
         if self.features.ops.quitting
             || self.features.ops.history_busy()
+            || self.features.ops.persistence_pending()
             || self
                 .work_status()
                 .conflict_reason(Mutation::FileOperation)
@@ -463,6 +464,10 @@ impl App {
                 });
             if !busy {
                 let id = self.features.ops.jobs[i].id;
+                if let Err(error) = self.prepare_transfer_start(i) {
+                    self.notify(format!("The transfer has not started: {error}"));
+                    return;
+                }
                 let steps = self.features.ops.jobs[i]
                     .plan
                     .as_mut()
@@ -642,7 +647,7 @@ impl App {
             (id.is_some(), id.filter(|_| report.undoable))
         };
         if (history_changed || self.features.ops.journal_error.is_some())
-            && let Err(e) = self.features.ops.save_journal()
+            && let Err(e) = self.save_operation_history()
         {
             self.notify(format!("Couldn't save the undo history: {e}"));
         }

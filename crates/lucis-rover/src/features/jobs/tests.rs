@@ -45,7 +45,8 @@ impl Temp {
         Self(path)
     }
 
-    fn write(&self, file: &str, json: &str) -> Result<(), String> {
+    fn write(&self, file: &str, value: &impl serde::Serialize) -> Result<(), String> {
+        let json = serde_json::to_vec(value).map_err(|error| error.to_string())?;
         fs::write(self.0.join(file), json).map_err(|error| error.to_string())
     }
 }
@@ -205,8 +206,11 @@ fn dismissal_and_repeated_close_keep_ownership_through_actual_worker_exit() {
         }),
         Err(StartError::Active)
     ));
-    ops.begin_quit_using(|file, json| temp.write(file, json))
-        .unwrap();
+    ops.begin_quit(
+        |value| temp.write(JOURNAL_FILE, value),
+        |value| temp.write(QUEUE_FILE, value),
+    )
+    .unwrap();
     assert!(ops.modal_open() && ops.busy());
     assert!(ops.gate_close(false, false) && !ops.quit_ready(false));
     ops.dismiss_job(1);
@@ -218,7 +222,7 @@ fn dismissal_and_repeated_close_keep_ownership_through_actual_worker_exit() {
     assert_eq!(report.undo, vec![Step::MkDir("confirmed inverse".into())]);
     ops.journal
         .record("completed before cancellation".into(), &report);
-    ops.save_journal_using(|json| temp.write(JOURNAL_FILE, json))
+    ops.save_journal(|value| temp.write(JOURNAL_FILE, value))
         .unwrap();
     ops.jobs.clear();
     assert!(ops.quit_ready(false));
@@ -415,8 +419,7 @@ fn late_task_wake_failure_keeps_actual_native_copy_bytes_guard_and_history() {
     let id = journal
         .record("confirmed copy, failed wake".into(), &report)
         .unwrap();
-    temp.write(JOURNAL_FILE, &serde_json::to_string(&journal).unwrap())
-        .unwrap();
+    temp.write(JOURNAL_FILE, &journal).unwrap();
     let restored: Journal =
         serde_json::from_slice(&fs::read(temp.0.join(JOURNAL_FILE)).unwrap()).unwrap();
     assert_eq!(restored.next_undo().unwrap().id, id);
@@ -653,14 +656,21 @@ fn persistence_failures_gate_close_and_retry_keeps_frozen_transfer_intents() {
     ops.jobs.push(transfer(&source, &destination));
     let expected = ops.unfinished();
     assert!(
-        ops.begin_quit_using(|_, json| fs::write(&temp.0, json).map_err(|e| e.to_string()))
-            .is_err()
+        ops.begin_quit(
+            |value| temp.write(JOURNAL_FILE, value),
+            |value| fs::write(&temp.0, serde_json::to_vec(value).unwrap())
+                .map_err(|error| error.to_string()),
+        )
+        .is_err()
     );
     assert!(!ops.quitting && !ops.jobs[0].control.is_cancelled());
     assert!(ops.queue_error.is_some());
     assert!(ops.gate_close(false, false));
-    ops.begin_quit_using(|file, json| temp.write(file, json))
-        .unwrap();
+    ops.begin_quit(
+        |value| temp.write(JOURNAL_FILE, value),
+        |value| temp.write(QUEUE_FILE, value),
+    )
+    .unwrap();
     assert!(ops.quitting && ops.jobs[0].control.is_cancelled());
     let frozen = fs::read(temp.0.join(QUEUE_FILE)).unwrap();
     assert_eq!(
@@ -678,13 +688,19 @@ fn persistence_failures_gate_close_and_retry_keeps_frozen_transfer_intents() {
         },
     );
     assert!(
-        ops.save_journal_using(|json| fs::write(&temp.0, json).map_err(|e| e.to_string()))
-            .is_err()
+        ops.save_journal(
+            |value| fs::write(&temp.0, serde_json::to_vec(value).unwrap())
+                .map_err(|error| error.to_string())
+        )
+        .is_err()
     );
     assert!(ops.journal_error.is_some());
     assert!(ops.gate_close(false, false) && !ops.quit_ready(false));
-    ops.begin_quit_using(|file, json| temp.write(file, json))
-        .unwrap();
+    ops.begin_quit(
+        |value| temp.write(JOURNAL_FILE, value),
+        |value| temp.write(QUEUE_FILE, value),
+    )
+    .unwrap();
     assert_eq!(fs::read(temp.0.join(QUEUE_FILE)).unwrap(), frozen);
     assert!(ops.quit_ready(false));
     let restored: Journal =
@@ -693,7 +709,150 @@ fn persistence_failures_gate_close_and_retry_keeps_frozen_transfer_intents() {
     ops.cancel_closing();
     assert!(!ops.quitting && !ops.confirm_quit);
     assert_eq!(ops.saved, expected);
-    ops.save_queue_using(|json| temp.write(QUEUE_FILE, json))
+    ops.save_queue(|value| temp.write(QUEUE_FILE, value))
         .unwrap();
     assert_eq!(fs::read(temp.0.join(QUEUE_FILE)).unwrap(), frozen);
+}
+
+#[test]
+fn queued_transfers_require_a_confirmed_interrupted_intent_before_start_and_keep_frozen_state() {
+    let temp = Temp::new();
+    let source = temp.0.join("source");
+    let destination = temp.0.join("output").join("source");
+    let mut ops = Ops::default();
+    let mut job = transfer(&source, &destination);
+    job.phase = Phase::Queued;
+    ops.jobs.push(job);
+    let unstarted = ops.unfinished();
+    assert!(!unstarted[0].interrupted);
+    assert!(
+        ops.arm_queued(0, |snapshot| {
+            assert!(snapshot[0].interrupted);
+            Err("Owned publication failure".into())
+        })
+        .is_err()
+    );
+    assert_eq!(ops.jobs[0].phase, Phase::Queued);
+    assert_eq!(ops.unfinished(), unstarted);
+    assert!(!ops.jobs[0].control.is_cancelled() && ops.jobs[0].worker.is_none());
+    assert!(ops.mutation_block_reason().is_some());
+
+    ops.arm_queued(0, |value| temp.write(QUEUE_FILE, value))
+        .unwrap();
+    assert_eq!(ops.jobs[0].phase, Phase::Running);
+    let confirmed: Vec<SavedTransfer> =
+        serde_json::from_slice(&fs::read(temp.0.join(QUEUE_FILE)).unwrap()).unwrap();
+    assert!(confirmed[0].interrupted);
+    assert_eq!(ops.unfinished(), confirmed);
+    assert!(ops.mutation_block_reason().is_none());
+    ops.begin_quit(
+        |value| temp.write(JOURNAL_FILE, value),
+        |value| temp.write(QUEUE_FILE, value),
+    )
+    .unwrap();
+    ops.jobs.clear();
+    assert_eq!(ops.queue_snapshot(), confirmed);
+    assert!(
+        ops.arm_queued(0, |_| panic!("Closing wrote a new transfer"))
+            .is_err()
+    );
+    ops.save_queue(|_| panic!("Closing replaced the frozen transfer list"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Vec<SavedTransfer>>(&fs::read(temp.0.join(QUEUE_FILE)).unwrap())
+            .unwrap(),
+        confirmed
+    );
+    ops.cancel_closing();
+    assert_eq!(ops.saved, confirmed);
+}
+
+#[test]
+fn corrupt_operation_inputs_block_writes_and_close_until_explicit_preserving_recovery() {
+    use crate::services::stores::config::Configuration;
+
+    let temp = Temp::new();
+    let journal_path = temp.0.join(JOURNAL_FILE);
+    let queue_path = temp.0.join(QUEUE_FILE);
+    let original = br#"{"version":2,"entries":[],"next_id":0,"new_receipts":["keep"]}"#;
+    let bad_queue = br#"[{"kind":null,"sources":[],"dest":"C:\\owned","future_effect":true}]"#;
+    fs::write(&journal_path, original).unwrap();
+    fs::write(&queue_path, bad_queue).unwrap();
+    let (mut journal_store, journal) =
+        Configuration::load(Some(&temp.0), JOURNAL_FILE, 8192, Journal::default(), Ok);
+    let (mut queue_store, saved) = Configuration::load(
+        Some(&temp.0),
+        QUEUE_FILE,
+        8192,
+        Vec::<SavedTransfer>::new(),
+        Ok,
+    );
+    let mut ops = Ops::from_saved(journal, saved);
+    ops.observe_persistence(journal_store.error(), queue_store.error());
+    assert!(ops.persistence_pending() && ops.mutation_block_reason().is_some());
+    ops.journal.record(
+        "Retained current history".into(),
+        &Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir(temp.0.join("owned inverse"))],
+            ..Report::default()
+        },
+    );
+    assert!(
+        ops.begin_quit(
+            |value| journal_store.save_confirmed(value),
+            |_| panic!("Failed history confirmation advanced closing"),
+        )
+        .is_err()
+    );
+    assert!(!ops.quitting);
+    assert_eq!(fs::read(&journal_path).unwrap(), original);
+    assert_eq!(fs::read(&queue_path).unwrap(), bad_queue);
+
+    let wake = Wake::new(|_| {});
+    journal_store.prepare_recovery(&ops.journal, &wake);
+    until(|| {
+        journal_store.poll();
+        !journal_store.busy()
+    });
+    journal_store.preserve_current(&ops.journal, &wake);
+    until(|| {
+        journal_store.poll();
+        !journal_store.busy()
+    });
+    assert!(journal_store.error().is_none());
+    assert!(
+        journal_store
+            .preserved()
+            .iter()
+            .any(|path| fs::read(path).unwrap() == original)
+    );
+    queue_store.prepare_recovery(&ops.queue_snapshot(), &wake);
+    until(|| {
+        queue_store.poll();
+        !queue_store.busy()
+    });
+    queue_store.preserve_current(&ops.queue_snapshot(), &wake);
+    until(|| {
+        queue_store.poll();
+        !queue_store.busy()
+    });
+    assert!(queue_store.error().is_none());
+    assert!(
+        queue_store
+            .preserved()
+            .iter()
+            .any(|path| fs::read(path).unwrap() == bad_queue)
+    );
+    ops.observe_persistence(journal_store.error(), queue_store.error());
+    assert!(!ops.persistence_pending() && ops.mutation_block_reason().is_none());
+    let restored: Journal = serde_json::from_slice(&fs::read(journal_path).unwrap()).unwrap();
+    assert_eq!(restored, ops.journal);
+    ops.begin_quit(
+        |value| journal_store.save_confirmed(value),
+        |value| queue_store.save_confirmed(value),
+    )
+    .unwrap();
+    assert!(ops.quitting && !ops.persistence_pending());
 }

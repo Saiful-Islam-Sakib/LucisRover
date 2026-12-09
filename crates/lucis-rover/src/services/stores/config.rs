@@ -187,6 +187,25 @@ where
         });
     }
 
+    pub(crate) fn save_confirmed(&mut self, value: &T) -> Result<(), String> {
+        self.capture(value);
+        let result = if let Some(error) = &self.error {
+            Err(error.clone())
+        } else if self.blocked {
+            Err("Review the retained configuration inputs before saving.".into())
+        } else if self.busy() {
+            Err("Wait for the configuration task to finish before confirming this write.".into())
+        } else if let Some(store) = &mut self.store {
+            store.save().map_err(|error| error.to_string())
+        } else {
+            Err("The configuration store is unavailable; live changes were retained.".into())
+        };
+        if let Err(error) = &result {
+            self.fail(error.clone());
+        }
+        result
+    }
+
     pub(crate) fn prepare_recovery(&mut self, value: &T, wake: &Wake) {
         if self.busy() {
             return;

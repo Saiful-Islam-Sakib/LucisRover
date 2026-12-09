@@ -13,8 +13,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ### Modular refactor, phases 1-5 (in progress)
 **Current:** Phases 0-2 are complete. Phase 3's known production worker families now use
 the shared owned-task runtime. App composes nine root resources, and cross-feature mutation
-admission is centralized. Thirteen feature-view modules now have bounded state/context
-and typed outcomes; remaining feature boundaries, persistence and other architectural seams
+admission is centralized. All 25 feature-view modules now have bounded state/context
+and typed outcomes; persistence and other architectural seams
 are unfinished. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
@@ -108,8 +108,11 @@ the original process and workers have actually finished; hidden polling reports 
 Confirmed program-close requests now retain reviewed identities, original questions and accepted
 work through actual exit. Windows Search scope probes and Everything status now have persistent
 bounded owners and explicit diagnostics. Known production worker families are migrated; shared
-accepted-work admission and resource composition are complete. Remaining feature boundaries
-and persistence work are next.
+accepted-work admission, resource composition, feature-view boundaries and command
+registration are complete. Ordinary settings and saved searches now have protected
+configuration owners. Operation history and transfer queues use explicit acknowledged
+checkpoints through the same recovery registry. Linux records, update/launcher metadata
+and the other tracked persistence work remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -3343,6 +3346,45 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
   Linux permission/mount/disk action is selected; passive startup can list WSL.
   Journal/queue, Linux records, update/launcher metadata, the other tracked R3/Phase 4-5
+  seams and full workspace/system regression remain unfinished.
+
+### Protected operation history and transfer queues (complete)
+- `journal.json` and `queue.json` now use typed revisions, bounded protected reads,
+  explicit retained-input recovery and the shared normal-close registry. Unsupported
+  Journal/Entry/transfer fields and invalid, duplicate or already exhausted saved
+  history identifiers block loading instead of silently replacing the input.
+  Existing object/array formats, optional partial-history fields and native paths remain.
+- Headless Ops accepts typed write callbacks instead of serializing or discovering
+  directories. Ordinary configuration stays asynchronously scheduled; operation
+  checkpoints intentionally confirm synchronously so write-before-cancellation and
+  accepted-receipt ordering cannot change. Shared cooperating lock waits remain bounded.
+  A queued transfer confirms its interrupted intent before its mutating worker starts;
+  failed confirmation restores Queued without starting/cancelling work.
+  Frozen close snapshots survive retries, recovery and Keep running.
+- Five focused cases cover scheduling/explicit acknowledgment, retained publication
+  errors and unchanged file identity, queue-start acknowledgment/frozen state, actual
+  corrupt-input recovery and saved identifier validation. All **51 selected cases**
+  (42 app/nine Ops), formatting, strict app/Ops all-target Clippy, app build and
+  whitespace pass (`operation-stores-final-gate`). The initial 41/42 app result was
+  a double-serialized existing test fixture after its writer became typed; that
+  adaptation was corrected, not claimed as original-source behavioral-red evidence.
+  All **108 Ops regressions** also pass against the stricter persisted model
+  (`operation-stores-ops-regression`), 150 distinct app/Ops cases across these gates.
+  The previous full app gate remains 665 runnable/seven ignored.
+- Five final native applications explicitly exit zero. Owned creation/restart-Undo/
+  restart-Redo (13912/5344/16936) assert actual directory states and persisted guarded
+  history; the exact empty fixture/output are removed nonrecursively. Actual
+  Review/Preserve for corrupt Journal/queue (14012/14204) asserts exact corrupt-byte
+  archives, all three preserved snapshots and the chosen empty object/array.
+  Persistent fixture hashes remain unchanged; no pixel-equivalence claim is made.
+  SHA: `7C56FC5537FAC093022C078ABF6BB26FCB4D0F0AB16920FE9B14350D36DF27BA`.
+  Evidence: `refactor-app-composition/operation-stores-history-verification.json` and
+  `refactor-configuration-owners/recovery-resolved-{journal,queue}.{json,png}`.
+  Parent saved-search checkpoint is `6ac1c36`. Only owned fixtures/configurations
+  are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
+  Linux permission/mount/disk action is selected; passive startup can list WSL.
+  Arbitrary namespace CAS and power-loss durability are not claimed. Legacy path-only
+  history, Linux records, update/launcher metadata, the other tracked R3/Phase 4-5
   seams and full workspace/system regression remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)

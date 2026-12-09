@@ -1,9 +1,8 @@
 //! Feature state and non-rendering logic.
 
 use super::worker::{self, ChannelObserver, Kind as WorkerKind, Outcome, Worker};
-use crate::{
-    services::{operation_changes::Changes, scan_receipts::Recycled, tasks::TaskError, wake::Wake},
-    session::Session,
+use crate::services::{
+    operation_changes::Changes, scan_receipts::Recycled, tasks::TaskError, wake::Wake,
 };
 use lucis_rover_core::{path::display_path, path_serde};
 use lucis_rover_ops::{
@@ -22,9 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const JOURNAL_FILE: &str = "journal.json";
+pub(crate) const JOURNAL_FILE: &str = "journal.json";
 
-pub(super) const QUEUE_FILE: &str = "queue.json";
+pub(crate) const QUEUE_FILE: &str = "queue.json";
 
 pub(crate) const TOAST_TIME: Duration = Duration::from_secs(8);
 
@@ -148,6 +147,7 @@ pub(super) struct ScanOrigins {
 
 /// An unfinished transfer kept in `queue.json` so it survives closing the app.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SavedTransfer {
     pub kind: Option<Kind>,
     #[serde(with = "path_serde::vec")]
@@ -610,24 +610,16 @@ pub(crate) struct Ops {
     pub saved: Vec<SavedTransfer>,
     /// Queue on hold: queued transfers wait until it's released.
     pub held: bool,
-    /// What `queue.json` holds now.
-    pub(super) queue_json: String,
     pub(super) journal_error: Option<String>,
     pub(super) queue_error: Option<String>,
     frozen_queue: Option<Vec<SavedTransfer>>,
 }
 
 impl Ops {
-    pub fn load() -> Self {
-        let journal = Session::read_config(JOURNAL_FILE)
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        let queue_json = Session::read_config(QUEUE_FILE).unwrap_or_default();
-        let saved = serde_json::from_str(&queue_json).unwrap_or_default();
+    pub(crate) fn from_saved(journal: Journal, saved: Vec<SavedTransfer>) -> Self {
         Self {
             journal,
             saved,
-            queue_json,
             ..Self::default()
         }
     }
@@ -655,48 +647,40 @@ impl Ops {
         list
     }
 
-    /// Writes `queue.json` when the unfinished transfers changed.
-    pub(super) fn save_queue(&mut self) -> Result<(), String> {
-        self.save_queue_using(|json| {
-            Session::write_config(QUEUE_FILE, json).map_err(|error| error.to_string())
-        })
+    pub(crate) fn queue_snapshot(&self) -> Vec<SavedTransfer> {
+        self.frozen_queue
+            .clone()
+            .unwrap_or_else(|| self.unfinished())
     }
 
-    pub(super) fn save_queue_using(
+    pub(crate) fn save_queue(
         &mut self,
-        write: impl FnOnce(&str) -> Result<(), String>,
+        write: impl FnOnce(&Vec<SavedTransfer>) -> Result<(), String>,
     ) -> Result<(), String> {
         if self.quitting {
             return Ok(());
         }
-        let result = (|| {
-            let json = serde_json::to_string(&self.unfinished()).map_err(|e| e.to_string())?;
-            if json != self.queue_json {
-                write(&json)?;
-                self.queue_json = json;
-            }
-            Ok(())
-        })();
+        let result = write(&self.unfinished());
         self.queue_error = result.as_ref().err().cloned();
         result
     }
 
-    pub(super) fn save_journal(&mut self) -> Result<(), String> {
-        self.save_journal_using(|json| {
-            Session::write_config(JOURNAL_FILE, json).map_err(|error| error.to_string())
-        })
-    }
-
-    pub(super) fn save_journal_using(
+    pub(crate) fn save_journal(
         &mut self,
-        write: impl FnOnce(&str) -> Result<(), String>,
+        write: impl FnOnce(&Journal) -> Result<(), String>,
     ) -> Result<(), String> {
-        let result = (|| {
-            let json = serde_json::to_string(&self.journal).map_err(|e| e.to_string())?;
-            write(&json)
-        })();
+        let result = write(&self.journal);
         self.journal_error = result.as_ref().err().cloned();
         result
+    }
+
+    pub(crate) fn observe_persistence(&mut self, journal: Option<&str>, queue: Option<&str>) {
+        if self.journal_error.as_deref() != journal {
+            self.journal_error = journal.map(str::to_owned);
+        }
+        if self.queue_error.as_deref() != queue {
+            self.queue_error = queue.map(str::to_owned);
+        }
     }
 
     pub(crate) fn persistence_pending(&self) -> bool {
@@ -711,25 +695,38 @@ impl Ops {
         self.queue_error.as_deref()
     }
 
-    pub(crate) fn begin_quit(&mut self) -> Result<(), String> {
-        self.begin_quit_using(|file, json| {
-            Session::write_config(file, json).map_err(|error| error.to_string())
-        })
-    }
-
-    pub(super) fn begin_quit_using(
+    pub(crate) fn begin_quit(
         &mut self,
-        mut write: impl FnMut(&str, &str) -> Result<(), String>,
+        write_journal: impl FnOnce(&Journal) -> Result<(), String>,
+        write_queue: impl FnOnce(&Vec<SavedTransfer>) -> Result<(), String>,
     ) -> Result<(), String> {
-        if self.journal_error.is_some() {
-            self.save_journal_using(|json| write(JOURNAL_FILE, json))?;
-        }
+        self.save_journal(write_journal)?;
         if self.quitting {
             self.confirm_quit = false;
             return Ok(());
         }
-        self.save_queue_using(|json| write(QUEUE_FILE, json))?;
+        self.save_queue(write_queue)?;
         self.freeze_for_quit();
+        Ok(())
+    }
+
+    pub(crate) fn arm_queued(
+        &mut self,
+        i: usize,
+        write: impl FnOnce(&Vec<SavedTransfer>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.quitting {
+            return Err("The application is closing; no transfer was started.".into());
+        }
+        let job = self.jobs.get_mut(i).ok_or("The queued transfer changed.")?;
+        if job.phase != Phase::Queued || job.worker.is_some() {
+            return Err("The transfer is not ready to start.".into());
+        }
+        job.phase = Phase::Running;
+        if let Err(error) = self.save_queue(write) {
+            self.jobs[i].phase = Phase::Queued;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -775,6 +772,10 @@ impl Ops {
         if self.quitting {
             Some(
                 "Closing is waiting for operations to finish. Choose Keep running before starting another operation.",
+            )
+        } else if self.persistence_pending() {
+            Some(
+                "Resolve the saved operation history or transfer queue before another file change. Existing inputs and live state have been retained.",
             )
         } else if self.history_busy() {
             Some("Wait for Undo or Redo to finish before starting another file operation.")

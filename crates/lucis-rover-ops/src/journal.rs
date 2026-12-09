@@ -27,7 +27,8 @@ pub enum Direction {
 }
 
 /// One completed operation and how to reverse it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Entry {
     pub id: u64,
     /// Seconds since the Unix epoch.
@@ -74,13 +75,30 @@ pub struct Completion {
 }
 
 /// History of file operations, newest last. Persisted by the app so undo survives restarts.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Journal {
     pub entries: Vec<Entry>,
     next_id: u64,
 }
 
 impl Journal {
+    pub fn validated(self) -> Result<Self, String> {
+        let mut ids = std::collections::HashSet::with_capacity(self.entries.len());
+        if self.next_id == u64::MAX
+            || self
+                .entries
+                .iter()
+                .any(|entry| entry.id == 0 || entry.id > self.next_id || !ids.insert(entry.id))
+        {
+            return Err(
+                "The saved operation history has invalid or exhausted identifiers; the original file was retained."
+                    .into(),
+            );
+        }
+        Ok(self)
+    }
+
     /// Records a finished job. Returns its id, or `None` when nothing changed.
     pub fn record(&mut self, label: String, report: &Report) -> Option<u64> {
         if report.done == 0 && report.undo.is_empty() && !report.irreversible {
@@ -248,6 +266,29 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_identifiers_must_not_reuse_live_ids_or_start_already_exhausted() {
+        let mut journal = Journal::default();
+        journal.record(
+            "owned history".into(),
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("owned inverse".into())],
+                ..Report::default()
+            },
+        );
+        assert!(journal.clone().validated().is_ok());
+        let mut invalid = journal.clone();
+        invalid.next_id = 0;
+        assert!(invalid.validated().is_err());
+        let mut invalid = journal.clone();
+        invalid.next_id = u64::MAX;
+        assert!(invalid.validated().is_err());
+        journal.entries.push(journal.entries[0].clone());
+        assert!(journal.validated().is_err());
+    }
 
     fn evict(journal: &mut Journal, id: u64) {
         for n in 0..MAX_ENTRIES {

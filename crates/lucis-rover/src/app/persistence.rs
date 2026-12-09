@@ -82,8 +82,30 @@ impl App {
         self.persistence.drive(&crate::ui::repaint::wake(&self.ctx));
     }
 
+    pub(crate) fn save_operation_queue(&mut self) -> Result<(), String> {
+        self.features
+            .ops
+            .save_queue(|value| self.persistence.queue.save_confirmed(value))
+    }
+
+    pub(crate) fn save_operation_history(&mut self) -> Result<(), String> {
+        self.features
+            .ops
+            .save_journal(|value| self.persistence.journal.save_confirmed(value))
+    }
+
+    pub(crate) fn prepare_transfer_start(&mut self, i: usize) -> Result<(), String> {
+        self.features
+            .ops
+            .arm_queued(i, |value| self.persistence.queue.save_confirmed(value))
+    }
+
     pub(super) fn poll_configuration(&mut self) {
         let notices = self.persistence.poll(&crate::ui::repaint::wake(&self.ctx));
+        self.features.ops.observe_persistence(
+            self.persistence.journal.error(),
+            self.persistence.queue.error(),
+        );
         if self.persistence.failed() && self.features.ops.quitting {
             self.cancel_quit();
         }
@@ -122,6 +144,14 @@ impl App {
                 .persistence
                 .saved_searches
                 .prepare_recovery(&self.features.search.saved, &wake),
+            ConfigId::Journal => self
+                .persistence
+                .journal
+                .prepare_recovery(&self.features.ops.journal, &wake),
+            ConfigId::Queue => self
+                .persistence
+                .queue
+                .prepare_recovery(&self.features.ops.queue_snapshot(), &wake),
             ConfigId::Session => self
                 .persistence
                 .session
@@ -159,6 +189,14 @@ impl App {
                 .persistence
                 .saved_searches
                 .preserve_current(&self.features.search.saved, &wake),
+            ConfigId::Journal => self
+                .persistence
+                .journal
+                .preserve_current(&self.features.ops.journal, &wake),
+            ConfigId::Queue => self
+                .persistence
+                .queue
+                .preserve_current(&self.features.ops.queue_snapshot(), &wake),
             ConfigId::Session => self
                 .persistence
                 .session
@@ -173,6 +211,14 @@ impl App {
         match action {
             view::Action::Retry(id) => {
                 self.persistence.retry(Some(id));
+                let result = match id {
+                    ConfigId::Journal => self.save_operation_history(),
+                    ConfigId::Queue => self.save_operation_queue(),
+                    _ => Ok(()),
+                };
+                if let Err(error) = result {
+                    self.notify(error);
+                }
                 self.save_session(true);
             }
             view::Action::Review(id) => self.prepare_configuration_recovery(id),

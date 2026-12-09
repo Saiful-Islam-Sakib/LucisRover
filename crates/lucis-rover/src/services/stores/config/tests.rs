@@ -419,3 +419,26 @@ fn advanced_saved_search_arrays_keep_flattened_filters_and_block_unsupported_inp
     assert!(owner.pending() && !owner.busy());
     assert_eq!(osfs::read(&fixture.path()).unwrap(), unsupported);
 }
+
+#[test]
+fn confirmed_writes_retain_errors_until_retry_and_do_not_republish_unchanged_models() {
+    let fixture = Fixture::new();
+    let (mut owner, mut live) = fixture.load();
+    owner.save_confirmed(&live).unwrap();
+    let original = osfs::read(&fixture.path()).unwrap();
+    let reader = osfs::open_snapshot(&fixture.path()).unwrap();
+    live.text = "retained checkpoint".into();
+    assert!(owner.save_confirmed(&live).is_err());
+    assert!(owner.pending() && owner.error().is_some() && !owner.busy());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+    drop(reader);
+    assert!(owner.save_confirmed(&live).is_err());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+    owner.retry();
+    owner.save_confirmed(&live).unwrap();
+    assert_eq!(fixture.read(), live);
+    assert!(!owner.pending());
+    let published = FileReference::open(&fixture.path()).unwrap();
+    owner.save_confirmed(&live).unwrap();
+    assert!(published.matches_path(&fixture.path()).unwrap());
+}
