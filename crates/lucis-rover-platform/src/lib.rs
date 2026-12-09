@@ -19,6 +19,8 @@ pub mod process;
 #[cfg(windows)]
 pub mod random;
 #[cfg(windows)]
+pub mod search;
+#[cfg(windows)]
 pub mod shell_images;
 #[cfg(windows)]
 pub mod sync;

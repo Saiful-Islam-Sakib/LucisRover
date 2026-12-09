@@ -2,8 +2,8 @@ use super::*;
 use std::{
     ffi::c_void,
     os::windows::ffi::OsStrExt,
+    path::Path,
     sync::{Arc, Mutex, atomic::AtomicUsize},
-    time::{Duration, SystemTime},
 };
 use windows::{
     Win32::{
@@ -15,6 +15,9 @@ use windows::{
     },
     core::implement,
 };
+
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
 fn row(path: &[u16]) -> Row {
     let mut row = Row {
@@ -39,7 +42,7 @@ fn returned_native_utf16_is_not_replaced_with_a_different_display_path() {
         .chain([0xd800, b'x' as u16])
         .collect();
     let row = row(&path);
-    let (actual, _, _) = row.parsed().unwrap();
+    let actual = row.parsed().unwrap().path;
     assert_eq!(actual, PathBuf::from(OsString::from_wide(&path)));
 }
 
@@ -78,9 +81,9 @@ fn malformed_columns_are_rejected_without_hiding_legitimate_null_sizes() {
     folder.attrs = FILE_ATTRIBUTE_DIRECTORY;
     folder.status[2] = DBSTATUS_S_ISNULL.0 as u32;
     folder.length[2] = usize::MAX;
-    let (_, attrs, size) = folder.parsed().unwrap();
-    assert_eq!(attrs, FILE_ATTRIBUTE_DIRECTORY);
-    assert_eq!(size, None);
+    let hit = folder.parsed().unwrap();
+    assert_eq!(hit.attrs, FILE_ATTRIBUTE_DIRECTORY);
+    assert_eq!(hit.size, None);
     assert!(
         row(&r"C:\owned\..\file.txt".encode_utf16().collect::<Vec<_>>())
             .parsed()
@@ -382,13 +385,47 @@ impl IRowset_Impl for OwnedRows_Impl {
     }
 }
 
-fn request() -> SearchRequest {
-    SearchRequest::new(crate::search::SearchOptions {
-        root: r"C:\owned".into(),
-        name_pattern: "*".into(),
-        ..Default::default()
-    })
-    .unwrap()
+#[derive(Debug, Default)]
+struct Collected {
+    results: Vec<super::Hit>,
+    errors: Vec<String>,
+    error_count: usize,
+    truncated: bool,
+    cancelled: bool,
+    discard: bool,
+    stop: bool,
+}
+
+impl QuerySink for Collected {
+    fn hit(&mut self, hit: super::Hit) -> ControlFlow<()> {
+        if self.stop {
+            return ControlFlow::Break(());
+        }
+        if !self.discard {
+            self.results.push(hit);
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn error(&mut self, error: String) {
+        self.error_count += 1;
+        self.errors.push(error);
+    }
+}
+
+fn collect_with(
+    rows: &IRowset,
+    cancel: &AtomicBool,
+    mut collected: Collected,
+) -> Result<Collected, String> {
+    let report = query_rows(rows, &mut collected, cancel)?;
+    collected.truncated = report.truncated;
+    collected.cancelled = report.cancelled;
+    Ok(collected)
+}
+
+fn collect(rows: &IRowset, cancel: &AtomicBool) -> Result<Collected, String> {
+    collect_with(rows, cancel, Collected::default())
 }
 
 fn rowset(state: &Arc<State>) -> IRowset {
@@ -408,7 +445,7 @@ fn row_fetch_failure_still_releases_the_created_accessor() {
         state: state.clone(),
     }
     .into();
-    assert!(query_rows(&rows, &request(), &AtomicBool::new(false)).is_err());
+    assert!(collect(&rows, &AtomicBool::new(false)).is_err());
     assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
     assert_eq!(state.released_rows.load(Ordering::SeqCst), 0);
 }
@@ -420,7 +457,7 @@ fn failed_row_data_keeps_an_explicit_diagnostic_and_releases_native_leases() {
         state: state.clone(),
     }
     .into();
-    let report = query_rows(&rows, &request(), &AtomicBool::new(false)).unwrap();
+    let report = collect(&rows, &AtomicBool::new(false)).unwrap();
     assert_eq!(report.error_count, 1);
     assert!(!report.errors.is_empty());
     assert!(report.results.is_empty());
@@ -446,7 +483,7 @@ fn actual_native_bindings_preserve_readable_siblings_and_report_failed_rows() {
         ],
         ..Default::default()
     });
-    let report = query_rows(&rowset(&state), &request(), &AtomicBool::new(false)).unwrap();
+    let report = collect(&rowset(&state), &AtomicBool::new(false)).unwrap();
     assert_eq!(report.error_count, 1);
     assert_eq!(report.errors.len(), 1);
     assert_eq!(report.results.len(), 2);
@@ -456,7 +493,7 @@ fn actual_native_bindings_preserve_readable_siblings_and_report_failed_rows() {
         report.results[1].path,
         PathBuf::from(OsString::from_wide(&native))
     );
-    assert!(report.results[1].is_dir);
+    assert_ne!(report.results[1].attrs & FILE_ATTRIBUTE_DIRECTORY, 0);
     assert_eq!(report.results[1].size, None);
     assert_eq!(state.released_rows.load(Ordering::SeqCst), 3);
     assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
@@ -480,7 +517,7 @@ fn invalid_binding_counts_and_replaced_buffers_fail_before_data_reads() {
     ] {
         let fetched = !state.invalid_binding;
         let state = Arc::new(state);
-        let error = query_rows(&rowset(&state), &request(), &AtomicBool::new(false)).unwrap_err();
+        let error = collect(&rowset(&state), &AtomicBool::new(false)).unwrap_err();
         assert!(!error.is_empty());
         assert_eq!(state.data_reads.load(Ordering::SeqCst), 0);
         assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
@@ -517,7 +554,7 @@ fn fetch_warnings_late_failures_and_release_errors_keep_results_but_not_false_co
     ] {
         state.values = vec![Some(Hit::new(Path::new(r"C:\owned\file.txt")))];
         let state = Arc::new(state);
-        let report = query_rows(&rowset(&state), &request(), &AtomicBool::new(false)).unwrap();
+        let report = collect(&rowset(&state), &AtomicBool::new(false)).unwrap();
         assert_eq!(report.results.len(), 1);
         assert_eq!(report.error_count, 1, "{:?}", report.errors);
         assert_eq!(report.errors.len(), 1);
@@ -527,7 +564,7 @@ fn fetch_warnings_late_failures_and_release_errors_keep_results_but_not_false_co
 }
 
 #[test]
-fn discarded_rows_and_diagnostic_storage_are_bounded_even_without_provider_eof() {
+fn discarded_and_failed_row_work_is_bounded_even_without_provider_eof() {
     let mut hit = Hit::new(Path::new(r"C:\owned\hidden.txt"));
     hit.attrs = FILE_ATTRIBUTE_HIDDEN;
     for (values, eof_at_budget) in [
@@ -542,7 +579,15 @@ fn discarded_rows_and_diagnostic_storage_are_bounded_even_without_provider_eof()
             values,
             ..Default::default()
         });
-        let report = query_rows(&rowset(&state), &request(), &AtomicBool::new(false)).unwrap();
+        let report = collect_with(
+            &rowset(&state),
+            &AtomicBool::new(false),
+            Collected {
+                discard: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert!(report.truncated);
         assert!(report.results.is_empty());
         assert_eq!(state.data_reads.load(Ordering::SeqCst), MAX_NATIVE_ROWS);
@@ -550,7 +595,7 @@ fn discarded_rows_and_diagnostic_storage_are_bounded_even_without_provider_eof()
         assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
         if unreadable {
             assert_eq!(report.error_count, MAX_NATIVE_ROWS);
-            assert_eq!(report.errors.len(), MAX_REPORTED_ERRORS);
+            assert_eq!(report.errors.len(), MAX_NATIVE_ROWS);
         } else {
             assert_eq!(report.error_count, 0);
         }
@@ -566,18 +611,14 @@ fn cancellation_stops_between_rows_and_releases_the_whole_fetched_batch() {
         cancel_after_data: Some(cancel.clone()),
         ..Default::default()
     });
-    let report = query_rows(&rowset(&state), &request(), &cancel).unwrap();
+    let report = collect(&rowset(&state), &cancel).unwrap();
     assert!(report.cancelled);
     assert_eq!(state.data_reads.load(Ordering::SeqCst), 1);
     assert_eq!(state.released_rows.load(Ordering::SeqCst), 2);
     assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
 
     let state = Arc::new(State::default());
-    assert!(
-        query_rows(&rowset(&state), &request(), &cancel)
-            .unwrap()
-            .cancelled
-    );
+    assert!(collect(&rowset(&state), &cancel).unwrap().cancelled);
     assert!(!state.fetched.load(Ordering::SeqCst));
     assert_eq!(state.released_accessors.load(Ordering::SeqCst), 0);
 
@@ -587,7 +628,7 @@ fn cancellation_stops_between_rows_and_releases_the_whole_fetched_batch() {
         cancel_at_eof: Some(cancel.clone()),
         ..Default::default()
     });
-    let report = query_rows(&rowset(&state), &request(), &cancel).unwrap();
+    let report = collect(&rowset(&state), &cancel).unwrap();
     assert!(report.cancelled);
     assert_eq!(report.results.len(), 1);
     assert_eq!(state.released_rows.load(Ordering::SeqCst), 1);
@@ -649,96 +690,40 @@ fn initialized_sources_close_on_setup_failure_and_report_failed_explicit_cleanup
     }
     .into();
     let mut source = Source::initialize(inner).unwrap();
-    let report = finish_report(Ok(SearchReport::default()), source.close()).unwrap();
-    assert_eq!(report.error_count, 1);
-    assert!(report.errors[0].contains("uninitialize"));
+    let mut collected = Collected::default();
+    finish_report(Ok(QueryReport::default()), source.close(), &mut collected).unwrap();
+    assert_eq!(collected.error_count, 1);
+    assert!(collected.errors[0].contains("uninitialize"));
     drop(source);
     assert_eq!(state.closed.load(Ordering::SeqCst), 1);
 }
 
-struct Files {
-    root: PathBuf,
-    paths: Vec<PathBuf>,
-}
-
-impl Files {
-    fn new() -> Self {
-        let unique = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "lucis-winsearch-rows-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        Self {
-            root,
-            paths: Vec::new(),
-        }
-    }
-
-    fn write(&mut self, name: &str, data: &[u8], modified: SystemTime) -> PathBuf {
-        let path = self.root.join(name);
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(lucis_rover_platform::fs::os_path(&path))
-            .unwrap();
-        self.paths.push(path.clone());
-        use std::io::Write;
-        (&file).write_all(data).unwrap();
-        file.set_modified(modified).unwrap();
-        path
-    }
-}
-
-impl Drop for Files {
-    fn drop(&mut self) {
-        for path in &self.paths {
-            if let Err(error) = std::fs::remove_file(lucis_rover_platform::fs::os_path(path)) {
-                eprintln!("Couldn't clean owned fixture {}: {error}", path.display());
-            }
-        }
-        if let Err(error) = std::fs::remove_dir(&self.root) {
-            eprintln!(
-                "Couldn't clean owned fixture {}: {error}",
-                self.root.display()
-            );
-        }
-    }
-}
-
 #[test]
-fn date_filters_read_literal_native_files_and_report_missing_metadata() {
-    let mut files = Files::new();
-    let earlier = SystemTime::UNIX_EPOCH + Duration::from_secs(3_600);
-    let later = earlier + Duration::from_secs(3_600);
-    let literal = files.write("date.txt. ", b"literal bytes", later);
-    let alias = files.write("date.txt", b"ordinary alias", earlier);
-    let state = Arc::new(State {
-        values: vec![
-            Some(Hit::new(&literal)),
-            Some(Hit::new(&files.root.join("missing.txt"))),
-            Some(Hit::new(&alias)),
-        ],
-        ..Default::default()
-    });
-    let mut request = request();
-    request.modified = (Some(later), Some(later + Duration::from_secs(1)));
-    let report = query_rows(&rowset(&state), &request, &AtomicBool::new(false)).unwrap();
-    assert_eq!(report.results.len(), 1);
-    assert_eq!(report.results[0].path, literal);
-    assert_eq!(report.error_count, 1);
-    assert!(report.errors[0].contains("missing.txt"));
-    assert_eq!(state.released_rows.load(Ordering::SeqCst), 3);
-    assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        std::fs::read(lucis_rover_platform::fs::os_path(&literal)).unwrap(),
-        b"literal bytes"
-    );
-    assert_eq!(std::fs::read(alias).unwrap(), b"ordinary alias");
-    let root = files.root.clone();
-    drop(files);
-    assert!(!root.try_exists().unwrap());
+fn a_stopped_consumer_releases_unvisited_rows_without_more_get_data_calls() {
+    for fail_row_release in [false, true] {
+        let hit = Hit::new(Path::new(r"C:\owned\file.txt"));
+        let state = Arc::new(State {
+            values: vec![Some(hit.clone()), Some(hit)],
+            fail_row_release,
+            ..Default::default()
+        });
+        let report = collect_with(
+            &rowset(&state),
+            &AtomicBool::new(false),
+            Collected {
+                stop: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(report.truncated);
+        assert!(report.results.is_empty());
+        assert_eq!(report.error_count, usize::from(fail_row_release));
+        if fail_row_release {
+            assert!(report.errors[0].contains("release"));
+        }
+        assert_eq!(state.data_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(state.released_rows.load(Ordering::SeqCst), 2);
+        assert_eq!(state.released_accessors.load(Ordering::SeqCst), 1);
+    }
 }

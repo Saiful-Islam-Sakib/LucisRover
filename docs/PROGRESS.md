@@ -3916,6 +3916,42 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   native extraction, other tracked Phase 3-5 and full workspace/system/regression
   gates remain unfinished.
 
+### Native search platform boundary (complete)
+- The verified Everything IPC transport and Windows Search COM/SCM adapters now
+  live in `lucis-rover-platform::search`. Their app facades forbid unsafe code.
+  Everything scope construction and Windows Search SQL, scope, filtering, result
+  projection and retained-diagnostic limits remain application policy.
+- A synchronous native row sink preserves encounter ordering across transport
+  and application metadata diagnostics, without buffering a second result set.
+  Consumers can stop at the existing match limit; all fetched rows/accessors
+  still release, and cleanup diagnostics remain observable after stopping.
+  The native work cap is shared with application SQL TOP. Owned COM fixtures
+  move with the adapter; literal-file date filtering stays with app policy.
+- Six source comparisons against `8f14b98` verify unchanged Everything transport
+  after declared visibility/scope/live-test/comment relocation, its scope and
+  opt-in live test, Windows SQL/scope helpers, native resource guards and result
+  policy after explicit sink-control-flow/report-borrow adaptation.
+  SQL/scope strings are now computed before native apartment setup; these pure
+  computations do not add filesystem/service calls.
+- Three added cases cover stop/cleanup, application filtering/native flags and
+  the 1,000-match limit. Strengthened owned-file coverage verifies metadata/native
+  diagnostic encounter order and the shared twelve-message cap. No live index
+  is needed. All **57 selected cases pass / two live-index cases ignored**:
+  23 isolated platform and 34 dependent app cases. Formatting, isolated strict
+  platform all-target Clippy, strict app all-target Clippy, app build and
+  whitespace checks pass (`search-extraction-final-gate`).
+- Only Windows binding features and a direct test dependency on the already
+  resolved `windows-core 0.101.0` are added; no package version changes. The first
+  lint pass identified one moved test's misplaced safety comment, now corrected.
+  The first source-proof script omitted the declared report-borrow adaptation;
+  its corrected six comparisons pass (`search-extraction-source-proof-final`).
+  Neither is an original-source behavioral-red claim.
+- Evidence: `refactor-native-search/extraction-verification.json`; parent
+  `8f14b98`. No live index, user data/admin/disk action or new UI/full-app/
+  workspace equivalence claim. Remaining platform extraction, provider/native
+  root identity, other Phase 3-5 and full workspace/system/regression gates
+  remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
