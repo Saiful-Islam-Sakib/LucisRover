@@ -19,7 +19,13 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
         let ctx = cc.egui_ctx.clone();
         let mut startup_notices = Vec::new();
-        crate::keyhook::install(cc, &ctx);
+        let input = match crate::keyhook::install(cc, &ctx) {
+            Ok(input) => Some(input),
+            Err(error) => {
+                startup_notices.push(error);
+                None
+            }
+        };
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let config_root = crate::platform::dirs::AppDirs::discover().config;
         let (session_store, mut saved) = Configuration::load(
@@ -198,6 +204,7 @@ impl App {
                 backdrop: None,
             },
             presentation: Presentation {
+                input,
                 group_rename: None,
                 shortcut_edit: Default::default(),
                 ws_dialog: None,

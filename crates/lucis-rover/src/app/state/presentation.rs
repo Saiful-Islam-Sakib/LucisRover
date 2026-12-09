@@ -5,6 +5,7 @@ use eframe::egui::Rect;
 use std::{path::PathBuf, time::Instant};
 
 pub(crate) struct Presentation {
+    pub(in crate::app) input: Option<lucis_rover_platform::window_input::WindowInput>,
     pub(crate) group_rename: Option<crate::sidebar::GroupRename>,
     /// Recording or confirming a shortcut on the Keyboard settings page.
     pub(crate) shortcut_edit: crate::settings_ui::ShortcutEdit,

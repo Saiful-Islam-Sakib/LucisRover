@@ -215,6 +215,14 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(error) = self
+            .presentation
+            .input
+            .as_mut()
+            .and_then(|input| input.take_error())
+        {
+            self.notify(error);
+        }
         crate::keyhook::inject(ctx, raw);
         if let Some(s) = &mut self.snapshot {
             s.inject(raw);

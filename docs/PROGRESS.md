@@ -4191,6 +4191,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Menu native input/resources/thread lifetime, bookmark activation and remaining
   Phase 3-5/full workspace/system/regression gates stay unfinished.
 
+### Owned native window input (complete)
+- The native subclass now lives in platform behind a non-Send window-lifetime
+  registration. Invalid/wrong-thread/duplicate installation fails explicitly;
+  actual callback failures cannot unwind through Windows. Exact callback-data
+  ownership survives reentrancy, window destruction and explicit removal.
+  Failed removal retains data with a diagnostic rather than risking a stale pointer.
+  App retains the guard, reports failures and keeps its unsafe-free egui adapter.
+- Two new platform cases and **ten selected cases pass / one real-clipboard case
+  ignored**, with formatting, isolated strict platform/app all-target Clippy,
+  build and whitespace (`window-input-boundary-gate`). A bounded owned child uses
+  real private windows/synthetic notices and asserts exact reference release;
+  original key/modifier policy is covered without global input/clipboard changes.
+- Four native apps (13264/4004/5364/4792) exit zero, preserve fixture hashes and
+  assert persisted F6/Close-Reopen/cycle/Go-to actions. Both tab scenes are raw-zero
+  over 2,052,000 RGBA pixels. Dual-pane has 13,727 sidebar-content differences;
+  Go-to has 14,814 sidebar pixels plus 83 elapsed-digit pixels (3 versus 0 ms).
+  Alpha/every other pixel matches the older resources reference, with no masks/
+  tolerances/recaptures or full-image equality claim for those two scenes.
+  SHA: `2B52F3E3174EADBE7F63A2A784ACE070C00729E4223FBC0193DBDC5B70CE5751`.
+  Evidence: `refactor-platform/window-input-verification.json`; parent `ade70d8`.
+  No physical keyboard/clipboard/drag/association/admin/device mutation or full
+  workspace claim; passive startup can list WSL. Menu input/resources/thread
+  lifetime, other Phase 3-5/final workspace/system gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
