@@ -4292,6 +4292,18 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   full-workspace guarantee. Passive startup can list WSL. Bookmark activation,
   remaining native adapters and other Phase 3-5/final gates remain unfinished.
 
+### Unicode path scheme classification (complete)
+- An actual Core regression reproduced a panic for `C:\` followed by a folder
+  emoji: the FTP detector sliced UTF-8 at byte six before proving an ASCII prefix.
+  Prefix comparison now uses bytes while retaining the original case-insensitive
+  scheme/nonempty-address policy. Native Unicode navigation input stays unchanged.
+- The new regression covers short multibyte drive/UNC names, ordinary FTP Unicode
+  suffixes and incomplete schemes. All **eight Core path cases** pass, formatting,
+  strict Core all-target Clippy and whitespace pass (`native-path-ftp-red`,
+  `native-path-ftp-gate`). No native UI/full-app/workspace claim.
+  Parent shell extraction: `c19fba6`. Bookmark metadata and the broader provider/
+  native-identity, Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

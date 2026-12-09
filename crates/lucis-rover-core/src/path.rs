@@ -71,7 +71,7 @@ pub fn is_lan_server(name: &str) -> bool {
 /// An `ftp://` address, which Windows can only open in Explorer (it isn't a filesystem path).
 pub fn is_ftp(path: &Path) -> bool {
     path.to_str()
-        .is_some_and(|s| s.len() > 6 && s[..6].eq_ignore_ascii_case("ftp://"))
+        .is_some_and(|s| s.len() > 6 && s.as_bytes()[..6].eq_ignore_ascii_case(b"ftp://"))
 }
 
 /// Turns a web address into the WebDAV path Windows can open as a folder:
@@ -543,6 +543,20 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn ftp_classification_accepts_unicode_paths_without_byte_boundary_panics() {
+        for input in ["C:\\\u{1f4c1}", "C:\\a\u{20ac}", "\\\\\u{1f4c1}\\share"] {
+            assert!(!is_ftp(Path::new(input)));
+            assert_eq!(
+                resolve_input_with(input, None, env).unwrap(),
+                normalize(Path::new(input))
+            );
+        }
+        assert!(is_ftp(Path::new("FtP://host/\u{1f4c1}")));
+        assert!(!is_ftp(Path::new("ftp://")));
+        assert!(!is_ftp(Path::new("ftp:/host")));
     }
 
     #[test]
