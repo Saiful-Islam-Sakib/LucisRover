@@ -40,6 +40,7 @@ impl App {
     pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             self.shortcut_edit = ShortcutEdit::default();
+            self.components.request_everything_status(false);
             return;
         }
         let t = Theme::get(ctx);
@@ -63,6 +64,7 @@ impl App {
         let mut plugin_action = None;
         let mut update_action = None;
         let mut component_action = None;
+        let mut check_everything = false;
         let backdrop_active = self.backdrop_active();
         let screen = ctx.content_rect();
         let radius = if t.liquid.is_some() {
@@ -222,7 +224,15 @@ impl App {
                                 Page::Behavior => behavior(ui, s, &t),
                                 Page::Keyboard => keyboard(ui, s, &t, &mut self.shortcut_edit),
                                 Page::Search => {
-                                    if search(ui, s, &t, content.as_deref()) {
+                                    let outcome = search(
+                                        ui,
+                                        s,
+                                        &t,
+                                        content.as_deref(),
+                                        &self.components.everything_status,
+                                    );
+                                    check_everything |= outcome.check_everything;
+                                    if outcome.rebuild {
                                         self.content.rebuild();
                                     }
                                 }
@@ -285,6 +295,9 @@ impl App {
         if let Some(action) = component_action {
             self.component_action(action);
         }
+        self.components.request_everything_status(
+            check_everything && self.settings_open && self.settings.everything_ipc,
+        );
         if self.settings != before {
             self.apply_settings(ctx);
             // A new default view applies to tabs that don't have a remembered view yet.

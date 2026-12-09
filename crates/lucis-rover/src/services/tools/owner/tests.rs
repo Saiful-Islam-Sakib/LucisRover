@@ -314,6 +314,71 @@ fn spawn_failure_is_known_unstarted_and_auto_refresh_does_not_erase_its_error_or
 }
 
 #[test]
+fn closing_and_installation_wait_for_hidden_status_exit_without_replaying_it() {
+    let mut owner = owner();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let (ready, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let released = std::sync::Mutex::new(released);
+    owner.everything_status = super::EverythingStatus::with_read(Arc::new(move |cancel| {
+        seen.fetch_add(1, Ordering::AcqRel);
+        ready.send(()).unwrap();
+        released.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        assert!(cancel.is_cancelled());
+        Ok(crate::everything::ReadStatus::Ready(Some(
+            crate::everything::Info {
+                version: "obsolete".into(),
+                db_loaded: true,
+            },
+        )))
+    }));
+    owner.request_everything_status(true);
+    poll_reads(&mut owner);
+    waiting.recv_timeout(TIMEOUT).unwrap();
+    owner.begin_shutdown();
+    assert!(owner.reads_running());
+    owner.keep_running();
+    poll_reads(&mut owner);
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    owner.action(Action::Install(Comp::Everything)).unwrap();
+    owner.begin_shutdown();
+    assert!(owner.installing() && owner.reads_running());
+    poll_reads(&mut owner);
+    assert!(!owner.everything_status.checked);
+    release.send(()).unwrap();
+    let starts = AtomicUsize::new(0);
+    let deadline = Instant::now() + TIMEOUT;
+    while owner.installing() || owner.reads_running() {
+        let update = owner.poll_using(|_, receipts, wake| {
+            starts.fetch_add(1, Ordering::AcqRel);
+            tasks::spawn("component-test", wake, CancelToken::default(), move || {
+                receipts
+                    .send(Receipt::Starting(Comp::Everything, false))
+                    .unwrap();
+                receipts
+                    .send(Receipt::Installed(
+                        Comp::Everything,
+                        Ok(InstallOutcome::default()),
+                    ))
+                    .unwrap();
+                Ok(vec![Comp::Everything])
+            })
+        });
+        assert!(!update.failed_installation);
+        assert!(
+            Instant::now() < deadline,
+            "Status/installation did not exit"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(starts.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert!(!owner.everything_status.checked && owner.everything_status.info.is_none());
+    assert!(owner.closing);
+}
+
+#[test]
 fn prerequisite_batch_uses_shared_close_ownership_and_reports_completion_only_after_actual_exit() {
     let (wake, ready, release) = held_wake(true);
     let mut owner = Components::new(&wake);

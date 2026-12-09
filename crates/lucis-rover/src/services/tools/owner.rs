@@ -2,7 +2,7 @@ use std::sync::mpsc::SyncSender;
 
 use crate::services::tasks::{CancelToken, LatestQuery, Task, TaskError, TaskOutcome, Wake};
 
-use super::{Comp, State, management, queries};
+use super::{Comp, EverythingStatus, State, management, queries};
 
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -25,6 +25,7 @@ impl Action {
 
 pub struct Components {
     pub state: State,
+    pub everything_status: EverythingStatus,
     wake: Wake,
     query: LatestQuery<queries::Report>,
     request: Option<queries::Kind>,
@@ -45,6 +46,7 @@ impl Components {
     pub fn new(wake: &Wake) -> Self {
         Self {
             state: State::default(),
+            everything_status: EverythingStatus::default(),
             wake: wake.clone(),
             query: LatestQuery::default(),
             request: None,
@@ -59,7 +61,11 @@ impl Components {
     }
 
     pub fn reads_running(&self) -> bool {
-        self.query.is_busy()
+        self.query.is_busy() || self.everything_status.is_running()
+    }
+
+    pub fn request_everything_status(&mut self, wanted: bool) {
+        self.everything_status.set_wanted(wanted, &self.wake);
     }
 
     pub fn refresh_long_paths(&mut self) -> Result<(), String> {
@@ -87,6 +93,7 @@ impl Components {
         self.management
             .enqueue(management::Request::new(kind, &self.state));
         self.query.cancel();
+        self.everything_status.cancel();
         self.request = None;
         self.resume = Some(queries::Kind::Detect);
         self.state.message = None;
@@ -137,6 +144,7 @@ impl Components {
             self.resume = Some(request);
         }
         self.query.cancel();
+        self.everything_status.cancel();
         self.sync_busy();
     }
 
@@ -166,6 +174,10 @@ impl Components {
         ) -> Result<Task<management::Completion>, TaskError>,
     ) -> Update {
         let mut update = Update::default();
+        let allow_status = !self.closing && !self.installing();
+        update
+            .notices
+            .extend(self.everything_status.poll(&self.wake, allow_status));
         let reports = self.query.poll_outcomes();
         if let Some(report) = reports.current {
             let kind = self.request.take();
@@ -210,9 +222,10 @@ impl Components {
             self.state.message = Some(Err(error.clone()));
             update.notices.push(error);
         }
+        let reads_running = self.reads_running();
         if let Some(completed) =
             self.management
-                .poll_using(&mut self.state, self.query.is_busy(), &self.wake, spawn)
+                .poll_using(&mut self.state, reads_running, &self.wake, spawn)
         {
             update.installation_completed = true;
             update.failed_installation = completed.failed;

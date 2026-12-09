@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use lucis_rover_core::entry::Entry;
+use lucis_rover_core::{entry::Entry, tasks::CancelToken};
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
@@ -92,26 +92,89 @@ pub(crate) fn info() -> Option<Info> {
     })
 }
 
-/// [`info`] for the UI thread: the last known answer, refreshed in the background every few
-/// seconds so a busy Everything never stalls a frame.
-pub(crate) fn status(ctx: &eframe::egui::Context) -> Option<Info> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static CACHE: Mutex<(Option<Instant>, bool, Option<Info>)> = Mutex::new((None, false, None));
-    let mut c = CACHE.lock().unwrap();
-    let stale = c.0.is_none_or(|t| t.elapsed() >= Duration::from_secs(3));
-    if stale && !c.1 {
-        c.1 = true;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let i = info();
-            let mut c = CACHE.lock().unwrap();
-            *c = (Some(Instant::now()), false, i);
-            ctx.request_repaint();
-        });
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReadStatus {
+    Ready(Option<Info>),
+    Cancelled,
+}
+
+/// Read-only status IPC; call only from an owned worker.
+pub(crate) fn read_status(cancel: &CancelToken) -> Result<ReadStatus, String> {
+    if cancel.is_cancelled() {
+        return Ok(ReadStatus::Cancelled);
     }
-    ctx.request_repaint_after(Duration::from_secs(3));
-    c.2.clone()
+    let Some(hwnd) = window() else {
+        return Ok(ReadStatus::Ready(None));
+    };
+    inspect_status(cancel, |query| ask(hwnd, query))
+}
+
+fn inspect_status(
+    cancel: &CancelToken,
+    mut read: impl FnMut(usize) -> Option<usize>,
+) -> Result<ReadStatus, String> {
+    let queries = [
+        (GET_MAJOR_VERSION, "major version"),
+        (GET_MINOR_VERSION, "minor version"),
+        (GET_REVISION, "revision"),
+        (IS_DB_LOADED, "database status"),
+    ];
+    let mut values = [0; 4];
+    for (index, (query, label)) in queries.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Ok(ReadStatus::Cancelled);
+        }
+        values[index] = read(query).ok_or_else(|| {
+            format!("Everything didn't answer its {label} request (timed out or unavailable)")
+        })?;
+        if cancel.is_cancelled() {
+            return Ok(ReadStatus::Cancelled);
+        }
+    }
+    let [major, minor, revision, loaded] = values;
+    Ok(ReadStatus::Ready(Some(Info {
+        version: format!("{major}.{minor}.{revision}"),
+        db_loaded: loaded != 0,
+    })))
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn missing_database_reply_is_not_reported_as_loading() {
+        let result = inspect_status(&CancelToken::default(), |query| {
+            (query != IS_DB_LOADED).then_some(1)
+        });
+        assert!(result.unwrap_err().contains("database status"));
+        let result = inspect_status(&CancelToken::default(), |query| {
+            Some(usize::from(query != IS_DB_LOADED))
+        });
+        let ReadStatus::Ready(Some(info)) = result.unwrap() else {
+            panic!("A genuine loading server was not returned");
+        };
+        assert!(!info.db_loaded);
+    }
+
+    #[test]
+    fn cancellation_between_replies_stops_more_ipc_but_keeps_known_failures() {
+        let cancel = CancelToken::default();
+        let mut calls = 0;
+        let result = inspect_status(&cancel, |_| {
+            calls += 1;
+            cancel.cancel();
+            Some(1)
+        });
+        assert_eq!(result.unwrap(), ReadStatus::Cancelled);
+        assert_eq!(calls, 1);
+        let cancel = CancelToken::default();
+        let result = inspect_status(&cancel, |_| {
+            cancel.cancel();
+            None
+        });
+        assert!(result.unwrap_err().contains("major version"));
+    }
 }
 
 /// One result.

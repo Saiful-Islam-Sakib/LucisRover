@@ -53,6 +53,9 @@ impl App {
     }
 
     pub(crate) fn poll_components(&mut self) -> Vec<String> {
+        if !self.settings_open || !self.settings.everything_ipc {
+            self.components.request_everything_status(false);
+        }
         let mut update = self.components.poll();
         if update.installation_completed {
             if let Err(error) = self.cloud.refresh_tools() {

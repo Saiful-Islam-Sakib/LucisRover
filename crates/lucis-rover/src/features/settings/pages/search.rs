@@ -6,14 +6,20 @@ use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::{self, RichText, Ui};
 
-/// Returns true when "Rebuild" was clicked.
+#[derive(Default)]
+pub(in crate::features::settings) struct SearchOutcome {
+    pub rebuild: bool,
+    pub check_everything: bool,
+}
+
 pub(in crate::features::settings) fn search(
     ui: &mut Ui,
     s: &mut Settings,
     t: &Theme,
     content: Option<&crate::content_svc::Shared>,
-) -> bool {
-    let mut rebuild = false;
+    everything: &crate::tools::EverythingStatus,
+) -> SearchOutcome {
+    let mut outcome = SearchOutcome::default();
     section(ui, "File names", t);
     toggle(
         ui,
@@ -77,7 +83,7 @@ pub(in crate::features::settings) fn search(
         };
         row(ui, t, "Content index", &status, |ui| {
             if ui.button("Rebuild").clicked() {
-                rebuild = true;
+                outcome.rebuild = true;
             }
         });
     }
@@ -90,7 +96,7 @@ pub(in crate::features::settings) fn search(
             |_| {},
         );
         if filtering() && !shown(ui, t, "skip these folders exclude") {
-            return rebuild;
+            return outcome;
         }
         let mut text = s.content_exclude.join("\n");
         let edit = ui.add(
@@ -111,11 +117,8 @@ pub(in crate::features::settings) fn search(
     }
     section(ui, "Everything", t);
     let ev = if s.everything_ipc {
-        match crate::everything::status(ui.ctx()) {
-            Some(i) if i.db_loaded => format!("Connected to Everything {}", i.version),
-            Some(i) => format!("Everything {} is loading its database", i.version),
-            None => "Everything isn't running; our own indexes are used".to_owned(),
-        }
+        outcome.check_everything = true;
+        everything_caption(everything)
     } else {
         "Searches use only our own indexes".to_owned()
     };
@@ -126,5 +129,57 @@ pub(in crate::features::settings) fn search(
         &ev,
         &mut s.everything_ipc,
     );
-    rebuild
+    outcome
+}
+
+fn everything_caption(status: &crate::tools::EverythingStatus) -> String {
+    let known = if status.checked {
+        match &status.info {
+            Some(info) if info.db_loaded => format!("Connected to Everything {}", info.version),
+            Some(info) => format!("Everything {} is loading its database", info.version),
+            None => "Everything isn't running; our own indexes are used".to_owned(),
+        }
+    } else {
+        "Checking Everything...".to_owned()
+    };
+    match &status.error {
+        Some(error) if status.checked => format!("{error}\nLast known status: {known}"),
+        Some(error) => error.clone(),
+        None => known,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn rendering_requests_cached_status_without_starting_native_work() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let status = crate::tools::EverythingStatus::with_read(Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::AcqRel);
+            panic!("Settings rendering invoked native status work");
+        }));
+        let ctx = egui::Context::default();
+        let mut settings = Settings {
+            everything_ipc: true,
+            index_enabled: false,
+            content_index: false,
+            ..Default::default()
+        };
+        let mut result = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let theme = Theme::get(ui.ctx());
+            result = Some(search(ui, &mut settings, &theme, None, &status));
+        });
+        output.textures_delta.clear();
+        assert!(result.unwrap().check_everything);
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+        assert!(!status.is_running());
+    }
 }

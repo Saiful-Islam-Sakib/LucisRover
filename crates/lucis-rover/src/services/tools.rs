@@ -9,12 +9,14 @@ use std::{
 
 pub(crate) use crate::platform::process::output;
 
+mod everything;
 mod install;
 mod management;
 mod owner;
 mod queries;
 mod reads;
 mod updates;
+pub(crate) use everything::Status as EverythingStatus;
 pub use owner::{Action, Components};
 pub use updates::CheckOutput;
 

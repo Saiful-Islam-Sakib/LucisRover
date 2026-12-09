@@ -104,8 +104,9 @@ Terminal startup/read/write/resize/close now retain named owned tasks and the or
 process handle. Close/Restart and normal quit retain the old session until native resources,
 the original process and workers have actually finished; hidden polling reports failures.
 Confirmed program-close requests now retain reviewed identities, original questions and accepted
-work through actual exit. Windows Search scope probes have a persistent bounded owner and explicit
-walk fallback; Everything status ownership, feature-model composition and persistence remain.
+work through actual exit. Windows Search scope probes and Everything status now have persistent
+bounded owners and explicit diagnostics. Known production worker families are migrated; shared
+accepted-work admission, feature-model composition and remaining persistence work are next.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2970,6 +2971,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   app exit prove an external COM server stopped. Native query/root identity remains R4 work.
   Program-close checkpoint is `4d70410`. Everything's detached status refresh is next; R3
   task-family completion and remaining App/store/platform/provider/docs/final gates are open.
+
+- Everything status ownership is complete. The existing component service owns one latest-only
+  native read; Settings emits demand and consumes cached state rather than spawning or doing IPC
+  while rendering. Hidden/disabled/closing reads cancel without releasing their actual-live slot;
+  normal close and accepted component installation wait for exit. Keep running retains the owner.
+  Genuine missing-server/loading outcomes differ from failed IPC. Last accepted status survives
+  refresh/domain/late failures; persistent errors, three-second backoff and duplicate-notice
+  suppression replace the global mutex/cache. Native cancellation checks surround bounded IPC,
+  without claiming interruption of a message already executing.
+  Eight added protocol/service/component/render cases and **45 selected cases pass / one live
+  Everything-index test ignored**, formatting, strict app all-target Clippy, build and whitespace
+  (`everything-status-owned-verified-gate`). The initial misplaced test module was corrected
+  before the successful gate; that compile error is not behavioral-red evidence.
+  Native before/after explicitly exit zero (PIDs 10780/18216), preserve both fixture hashes and
+  match with **zero changed RGBA pixels over 2,052,000 pixels**, no tolerances or masks. The
+  enabled toggle accurately shows that Everything is not running; no Install/update action was
+  clicked. Pending-status native quit UI is not claimed; its ownership is covered headlessly.
+  SHA: `A075F1515C05971566F457B603F24268B03240EB3A37907657789F223B265F50`.
+  Evidence: `refactor-everything-status/verification.json`.
+  The production raw-thread audit leaves only the named, joined application index rebuild,
+  specialized Core task/cleanup constructors and scoped index readers; fixture threads and tar
+  builders are classified separately. No global worker-pool or external native-worker lifetime
+  guarantee is inferred. Legacy optional Everything reads in content-search backends remain a
+  separately tracked integrity item, not part of this status-only migration.
+  No live index query/host installation/registry write/UAC/account/Bin/disk action was performed;
+  passive startup/component detection can list/query WSL. Windows Search checkpoint: `07d333b`.
+  Known R3 worker-family migration is complete. App composition/shared admission, remaining
+  store/copy/link/read-integrity work and Phase 4-5/full workspace/system gates remain open.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
