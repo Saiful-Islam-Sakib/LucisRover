@@ -4414,6 +4414,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   commands or live user-file changes. Recycle/storage extraction, object/provider/
   store work, Phase 5 and final workspace/system/regression remain unfinished.
 
+### Shared native filesystem I/O (complete)
+- The existing `osfs` wrappers now have one implementation in
+  `platform::fs::osfs`, which forbids unsafe code. Ops keeps its compatible
+  forwarding module and four original regressions; native Properties reuses
+  the same wrappers. Native recycle extraction can now reuse this policy without
+  importing Ops or duplicating path preparation.
+- Production source is identical after its crate-relative import/unsafe prohibition,
+  and all four retained test bodies match after an explicit PathBuf import.
+  All **47 selected cases pass / three ignored** (four Ops/43 app), formatting,
+  isolated strict platform and Ops/app all-target Clippy/build/whitespace pass
+  (`native-filesystem-io-extraction-gate`). Actual owned native names, device/long
+  paths, bounded reads, fake-Bin callbacks, protected operations and native facts
+  retain their previous results. No dependency or persistence-format changes.
+  Evidence: `refactor-platform/filesystem-io-extraction-verification.json`;
+  parent `7ee3236`.
+  No real Bin/user-program/WSL permission mutation or new UI/full-workspace/final
+  system claim. Recycle receipt/record/native-boundary extraction is next;
+  other tracked Phase 3-5/final workspace/system/regression work remains unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

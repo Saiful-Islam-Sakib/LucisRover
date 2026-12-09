@@ -36,6 +36,7 @@ pub mod links;
 mod links_windows;
 #[cfg(windows)]
 pub mod locks;
+pub mod osfs;
 #[cfg(windows)]
 pub mod properties;
 #[cfg(unix)]

@@ -245,7 +245,7 @@ pub fn on_disk(path: &Path, size: u64, attrs: u32, cluster: u64) -> u64 {
 /// Sets or clears read-only / hidden.
 pub fn set_attr(path: &Path, flag: u32, on: bool) -> std::io::Result<()> {
     use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW};
-    let attrs = std::fs::symlink_metadata(super::os_path(path))?.file_attributes();
+    let attrs = super::osfs::symlink_metadata(path)?.file_attributes();
     let new = if on { attrs | flag } else { attrs & !flag };
     let w = wide(path);
     // SAFETY: The terminated path remains live; the flags are passed by value.
@@ -257,5 +257,5 @@ pub fn set_attr(path: &Path, flag: u32, on: bool) -> std::io::Result<()> {
 pub fn unblock(path: &Path) -> std::io::Result<()> {
     let mut s = path.as_os_str().to_owned();
     s.push(":Zone.Identifier");
-    std::fs::remove_file(super::os_path(Path::new(&s)))
+    super::osfs::remove_file(Path::new(&s))
 }
