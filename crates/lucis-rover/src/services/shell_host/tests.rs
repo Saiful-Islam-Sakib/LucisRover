@@ -14,6 +14,39 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+#[test]
+fn returned_dispatch_stays_busy_while_native_thread_lifetime_is_retained() {
+    let mut host = ShellHost::empty(&Wake::new(|_| {}));
+    let (release, release_rx) = mpsc::channel();
+    host.start_worker(move |rx, out, _, _, _| {
+        let Work::Request(id, _) = rx.recv_timeout(TIMEOUT).unwrap() else {
+            panic!("Missing native request");
+        };
+        assert!(out.send(Event::Started(id)).is_ok());
+        assert!(out.send(Event::Returned(id, Ok(()))).is_ok());
+        assert!(matches!(rx.recv_timeout(TIMEOUT).unwrap(), Work::Stop));
+        assert!(
+            out.send(Event::Waiting(Ok(native::Waiting {
+                references: 1,
+                windows: 1,
+            })))
+            .is_ok()
+        );
+        release_rx.recv_timeout(TIMEOUT).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    host.send(request(r"C:\owned\retained")).unwrap();
+    host.shutdown().unwrap();
+    let update = wait_for(&mut host, |host| host.waiting().is_some());
+    assert!(!update.failed && update.notices.is_empty());
+    assert!(host.pending.is_empty() && host.is_busy() && host.is_running());
+    assert!(host.send(request(r"C:\owned\blocked")).is_err());
+    release.send(()).unwrap();
+    let update = wait_for(&mut host, |host| !host.is_running());
+    assert!(!update.failed && update.notices.is_empty() && !host.is_busy());
+}
+
 fn request(path: &str) -> Request {
     Request::Verb {
         target: Target::Items(vec![PathBuf::from(path)]),

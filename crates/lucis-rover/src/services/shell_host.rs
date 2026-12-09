@@ -18,6 +18,7 @@ struct Worker {
     events: Receiver<Event>,
     signal: Signal,
     stopping: bool,
+    waiting: Option<Result<native::Waiting, String>>,
 }
 
 struct Pending {
@@ -88,6 +89,7 @@ impl ShellHost {
             events,
             signal,
             stopping: false,
+            waiting: None,
         });
         Ok(())
     }
@@ -131,7 +133,13 @@ impl ShellHost {
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        !self.pending.is_empty() || !self.nudges.is_empty()
+        !self.pending.is_empty() || !self.nudges.is_empty() || self.waiting().is_some()
+    }
+
+    pub(crate) fn waiting(&self) -> Option<&Result<native::Waiting, String>> {
+        self.worker
+            .as_ref()
+            .and_then(|worker| worker.waiting.as_ref())
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -207,6 +215,15 @@ impl ShellHost {
                 }
                 Event::Reply(reply) => update.replies.push(reply),
                 Event::NudgePointer(window) => self.start_nudge(window, &mut update),
+                Event::Waiting(waiting) => {
+                    if let Err(error) = &waiting {
+                        update.failed = true;
+                        update.notices.push(error.clone());
+                    }
+                    if let Some(worker) = &mut self.worker {
+                        worker.waiting = Some(waiting);
+                    }
+                }
             }
         }
         if let Some(outcome) = outcome {

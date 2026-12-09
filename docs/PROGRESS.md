@@ -4235,6 +4235,35 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Native thread-reference/dialog lifetime, bookmark activation and remaining
   Phase 3-5/full workspace/system/regression gates remain unfinished.
 
+### Native shell reference and window lifetime (complete)
+- The owned STA now publishes a checked shell thread reference before native requests.
+  Normal stop, cancellation, dispatch/callback failure and lost notifications stop new
+  dispatch without abandoning creating-thread windows or cooperating native references.
+  Bounded message batches keep those windows responsive until actual release; normal
+  close then clears the thread slot and balances COM. Keep running retains the old host.
+- Platform owns stable native counter storage and refuses an existing/replaced slot.
+  Exceptional teardown retains unconfirmed native storage with an explicit diagnostic.
+  Only the exact host and the OS-reported per-thread IME window are excluded from
+  nonchild-window retention; no class-name/visibility guesses or foreign-thread closes.
+  The first private probe exposed IME infrastructure in enumeration, not a product red.
+- Returned dispatch remains visibly busy while native lifetime is retained. The quit
+  dialog reports retained reference/window counts or the persistent compatibility error.
+  Native wait failures retain pumping instead of tearing down an active apartment.
+- Five new cases/all **40 selected cases pass / one real-clipboard case ignored**,
+  formatting, isolated strict platform/app all-target Clippy, build and whitespace pass
+  (`native-shell-lifetime-final-gate`). Actual native publication/fetch/release counters
+  are 1/2/0. Six bounded child scenarios independently retain references/windows across
+  Stop, cancellation and injected dispatch panic, then assert actual thread completion.
+  A separate bounded child creates/queries/releases real selected/background menus
+  without showing/invoking them, retaining exact owned file bytes.
+- Microsoft shell-reference/EnumThreadWindows/IME contracts and exact evidence:
+  `refactor-platform/shell-lifetime-verification.json`; parent `6d96711`.
+  This supports cooperating references and creating-thread windows, not arbitrary
+  noncooperating extensions, external dialogs/processes/services or cloud upload flushing.
+  No actual menu/Properties/association/clipboard/UAC invocation or full-workspace/native
+  UI claim. Remaining platform extraction, bookmark activation and other Phase 3-5/
+  final workspace/system/regression gates are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

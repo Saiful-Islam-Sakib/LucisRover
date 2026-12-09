@@ -97,7 +97,15 @@ impl App {
                 ui.label("Accepted application launches must return before closing. A native Open with or administrator prompt may need your response. Already launched applications keep running independently.");
             }
             if shell {
-                ui.label("Waiting for accepted native menus, Properties and shell commands to return. Close a native menu or respond to its dialog to continue. Shell extensions may continue their own asynchronous work after returning.");
+                ui.label("Waiting for native menus, Properties, creating-thread windows and cooperating shell references. Close native dialogs to continue; Keep running retains them. Arbitrary external extension or launched-program completion is not guaranteed.");
+                if let Some(waiting) = self.services.shell.waiting() {
+                    match waiting {
+                        Ok(waiting) => {
+                            ui.label(format!("Windows still owns {} shell reference(s) and {} creating-thread window(s).", waiting.references, waiting.windows));
+                        }
+                        Err(error) => { ui.label(error); }
+                    }
+                }
             }
             if inventory {
                 ui.label("Closing cancels pending storage and WSL discovery reads and waits for their actual exit. An executing native disk query may need time to return.");

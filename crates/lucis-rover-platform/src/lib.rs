@@ -33,6 +33,8 @@ pub mod shell_images;
 #[cfg(windows)]
 pub mod shell_path;
 #[cfg(windows)]
+pub mod shell_thread;
+#[cfg(windows)]
 pub mod sync;
 #[cfg(windows)]
 pub mod tcp;
