@@ -112,8 +112,9 @@ accepted-work admission, resource composition, feature-view boundaries and comma
 registration are complete. Ordinary settings and saved searches now have protected
 configuration owners. Operation history and transfer queues use explicit acknowledged
 checkpoints through the same recovery registry. Linux mount records now share that
-protection while retaining restart uncertainty and read-only rechecks. Update/launcher
-metadata and the other tracked persistence work remain.
+protection while retaining restart uncertainty and read-only rechecks. Update-key trust
+now uses acknowledged protected snapshots and cooperating transaction ownership.
+Launcher metadata and the other tracked persistence work remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -3451,6 +3452,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The launcher does not consume the new store yet. Trust/versions corruption and
   publication adoption, broader optional service extraction, the remaining tracked
   R3/Phase 4-5 seams and full workspace/system regression remain unfinished.
+
+### Protected update-key retirement (complete)
+- `trust.json` now uses the shared bounded revisioned store. Existing malformed,
+  incomplete, unsupported or pending-recovery input blocks update requests instead
+  of resetting retired keys to zero. A genuinely missing file keeps the previous
+  fresh-install zero-floor policy; direct root signatures remain valid above a
+  release-key retirement floor. Signature/certification policy itself is unchanged.
+- The shared service now exposes its thread-affine directory-write guard. Cooperating
+  updaters acquire it before reading trust and retain it across verification,
+  retirement acknowledgment and installation. Retirement can only raise the floor;
+  failed writes stop installation, and an unconfirmed write is never called success.
+  The existing snapshot checks still reject noncooperating changed inputs on write.
+  This is not arbitrary namespace CAS or protection against external deletion/tampering.
+- Three owned filesystem regressions cover strict preserved input, denied publication/
+  retained pending floor/save-only retry and serialized competing retirements. All
+  **57 selected cases** pass (42 app/fifteen shared-store), with fmt, strict app/
+  services/launcher all-target Clippy, app build and whitespace
+  (`update-trust-store-gate`). No original-source behavioral-red run is claimed.
+- Native owned installed-layout replay 5028 explicitly exits zero. It reads a local
+  manifest and visibly refuses unsupported trust without advertising/installing it.
+  Exact trust/version/manifest/fixture hashes survive; no package is present and
+  no downloads, staging or new version is created. No pixel-equivalence claim.
+  SHA: `85F769FFCE57693E184903F77A86A976FC59856D67C7E2EB855AE7C9827103E8`.
+  Evidence: `refactor-update-tasks/blocked-trust.{json,png}`.
+  Parent shared-store checkpoint is `776479b`. Only owned fixtures/injected effects;
+  no host installation/update/registry/UAC/account/permission/Bin/disk/mount mutation;
+  passive startup can list WSL. Launcher metadata, installer/backup/publication
+  ownership, legacy history and all other tracked R3/Phase 4-5/final gates remain.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

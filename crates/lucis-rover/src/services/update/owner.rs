@@ -257,11 +257,13 @@ fn spawn(
 
 fn check(request: Request, sender: &SyncSender<Event>, wake: &Wake) -> Completion {
     let (manifest, base) = super::fetch_manifest(&request.source?)?;
-    if let Some(layout) = super::layout()
-        && let Ok((_, serial)) =
-            super::signing_key(&manifest, &super::public_key(), super::min_serial(layout))
-    {
-        super::raise_min_serial(layout, serial);
+    if let Some(layout) = super::layout() {
+        let mut trust = super::TrustStore::open(layout)?;
+        if let Ok((_, serial)) =
+            super::signing_key(&manifest, &super::public_key(), trust.minimum())
+        {
+            trust.raise(serial)?;
+        }
     }
     if super::cmp_versions(&manifest.version, VERSION) != Ordering::Greater {
         emit(sender, wake, Event::Available(None))?;

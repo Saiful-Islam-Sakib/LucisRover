@@ -26,7 +26,9 @@ use crate::{
 };
 
 mod owner;
+mod trust;
 pub use owner::{Request, Updater};
+use trust::TrustStore;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -494,48 +496,20 @@ pub fn verify(
     })
 }
 
-/// Remembers which release key numbers this install still accepts; shared by every version
-/// in the install, so rolling back doesn't bring a retired key back.
-const TRUST: &str = "trust.json";
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Trust {
-    min_key_serial: u32,
-}
-
-fn min_serial(l: &Layout) -> u32 {
-    fs::read_to_string(l.root.join(TRUST))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Trust>(&s).ok())
-        .map_or(0, |t| t.min_key_serial)
-}
-
-/// Retires release keys numbered below `serial` (called only with root-certified numbers).
-fn raise_min_serial(l: &Layout, serial: u32) {
-    if serial > min_serial(l) {
-        let t = Trust {
-            min_key_serial: serial,
-        };
-        if let Ok(s) = serde_json::to_string(&t) {
-            let _ = fs::write(l.root.join(TRUST), s);
-        }
-    }
-}
-
 fn install(
     l: &Layout,
     m: &Manifest,
     base: &Base,
     progress: &dyn Fn(String) -> Result<(), String>,
 ) -> Result<(), String> {
+    let mut trust = TrustStore::open(l)?;
     let v = &m.version;
     let st = l.load();
     if st.current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
         return Ok(());
     }
     // Refuse a retired or uncertified key before downloading anything.
-    signing_key(m, &public_key(), min_serial(l))?;
+    signing_key(m, &public_key(), trust.minimum())?;
     let downloads = l.root.join("downloads");
     fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
     let zip = downloads.join(format!("lucis-rover-{v}.zip"));
@@ -551,8 +525,8 @@ fn install(
     let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&zip);
     progress("Verifying the signature…".to_owned())?;
-    let serial = verify(m, &bytes, &public_key(), min_serial(l))?;
-    raise_min_serial(l, serial);
+    let serial = verify(m, &bytes, &public_key(), trust.minimum())?;
+    trust.raise(serial)?;
     progress(format!("Installing Lucis Rover {v}…"))?;
     let tmp = l.app_dir().join(format!("{v}.partial"));
     let _ = fs::remove_dir_all(&tmp);

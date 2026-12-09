@@ -212,6 +212,11 @@ fn writer_lock(parent: &Path) -> io::Result<NamedMutex> {
     writer_lock_waiting(parent, Duration::ZERO)
 }
 
+/// Holds the store's cooperating directory lock across a same-thread transaction.
+pub fn lock_directory_writes(parent: &Path) -> io::Result<NamedMutex> {
+    writer_lock_waiting(parent, Duration::from_secs(2))
+}
+
 fn writer_lock_waiting(parent: &Path, wait: Duration) -> io::Result<NamedMutex> {
     let parent = FileReference::open(parent)?.identity();
     let sid = blake3::hash(lucis_rover_platform::identity::current_user_sid()?.as_bytes());

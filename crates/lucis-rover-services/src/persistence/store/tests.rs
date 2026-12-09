@@ -69,7 +69,7 @@ fn background_publication_can_wait_for_a_cooperating_writer_without_replacing_it
     let fixture = Fixture::new();
     let mut store = fixture.open();
     store.edit().unwrap().text = "waiting state".into();
-    let lock = writer_lock(&fixture.0).unwrap();
+    let lock = lock_directory_writes(&fixture.0).unwrap();
     let (started, waiting) = std::sync::mpsc::sync_channel(1);
     let worker = thread::spawn(move || {
         started.send(()).unwrap();
