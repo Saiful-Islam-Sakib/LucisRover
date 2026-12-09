@@ -296,17 +296,28 @@ pub(super) fn handle_watch_event(shared: &Shared, event: notify::Result<notify::
     let result = catch_unwind(AssertUnwindSafe(|| match event {
         Ok(event) => {
             if event.need_rescan() {
-                shared.overflow.store(true, Ordering::Relaxed);
+                shared.mark_overflow()?;
+            }
+            use notify::event::{AccessKind, AccessMode, MetadataKind, ModifyKind};
+            if matches!(
+                event.kind,
+                notify::EventKind::Access(kind)
+                    if kind != AccessKind::Close(AccessMode::Write)
+            ) || matches!(
+                event.kind,
+                notify::EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime))
+            ) {
+                return Ok(());
             }
             event.paths.iter().try_for_each(|path| {
                 if let Some(parent) = path.parent() {
-                    shared.mark_dirty(parent.to_path_buf())?;
+                    shared.mark_dirty(parent.to_path_buf(), path.clone())?;
                 }
                 Ok::<_, String>(())
             })
         }
         Err(error) => {
-            shared.overflow.store(true, Ordering::Relaxed);
+            shared.mark_overflow()?;
             shared.set_note(format!("File-name index watch failed: {error}"))
         }
     }))
@@ -324,13 +335,27 @@ pub(super) fn handle_watch_event(shared: &Shared, event: notify::Result<notify::
 }
 
 pub(super) fn apply_dirty(shared: &Shared) -> Result<(), String> {
-    let mut pending: Vec<_> = shared
-        .dirty
-        .lock()
-        .map_err(|_| "The file-name index change lock is poisoned.")?
-        .drain()
-        .collect();
+    let (mut pending, mut paths): (Vec<_>, _) = {
+        let mut dirty = shared
+            .dirty
+            .lock()
+            .map_err(|_| "The file-name index change lock is poisoned.")?;
+        let paths = std::mem::take(
+            &mut *shared
+                .pending_paths
+                .lock()
+                .map_err(|_| "The file-name index pending-path lock is poisoned.")?,
+        );
+        (dirty.drain().collect(), paths)
+    };
     if pending.is_empty() {
+        if !paths.is_empty() {
+            {
+                let _index = shared.write()?;
+                shared.publish_changes(paths)?;
+            }
+            shared.wake.request();
+        }
         return Ok(());
     }
     for _ in 0..64 {
@@ -357,7 +382,7 @@ pub(super) fn apply_dirty(shared: &Shared) -> Result<(), String> {
             ));
         }
         let mut index = shared.write()?;
-        shared.changes.fetch_add(1, Ordering::Relaxed);
+        shared.publish_changes(std::mem::take(&mut paths))?;
         for (directory, id, entries) in reads {
             match entries {
                 Ok(entries) => {

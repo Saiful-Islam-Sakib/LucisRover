@@ -13,7 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod changes;
 mod worker;
+
+pub(crate) use changes::{ChangedPaths, Revision};
+use changes::{History, PendingPaths};
 
 const MAX_DIRTY: usize = 10_000;
 const MAX_NOTES: usize = 8;
@@ -36,6 +40,8 @@ pub(crate) struct Shared {
     note: Mutex<VecDeque<String>>,
     cancel: CancelToken,
     dirty: Mutex<HashSet<PathBuf>>,
+    pending_paths: Mutex<PendingPaths>,
+    history: Mutex<History>,
     replay: Mutex<Option<HashSet<PathBuf>>>,
     overflow: AtomicBool,
     wake: Wake,
@@ -50,6 +56,16 @@ impl Shared {
         shared
     }
 
+    #[cfg(test)]
+    pub(super) fn refresh_fixture(&self, path: &Path) -> Result<(), String> {
+        let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Content,
+        )))
+        .add_path(path.to_path_buf());
+        worker::handle_watch_event(self, Ok(event));
+        worker::apply_dirty(self)
+    }
+
     fn new(wake: &Wake) -> Self {
         Self {
             index: RwLock::new(Index::new()),
@@ -60,6 +76,8 @@ impl Shared {
             note: Mutex::new(VecDeque::new()),
             cancel: CancelToken::default(),
             dirty: Mutex::new(HashSet::new()),
+            pending_paths: Mutex::new(PendingPaths::default()),
+            history: Mutex::new(History::default()),
             replay: Mutex::new(None),
             overflow: AtomicBool::new(false),
             wake: wake.clone(),
@@ -80,6 +98,38 @@ impl Shared {
                 Err("The file-name index data lock is poisoned.".into())
             }
         }
+    }
+
+    pub fn read_changes(&self, since: Option<Revision>) -> Result<ReadChanges<'_>, String> {
+        let index = self.read()?;
+        let revision = (
+            self.epoch.load(Ordering::Relaxed),
+            self.changes.load(Ordering::Relaxed),
+        );
+        let paths = self
+            .history
+            .lock()
+            .map_err(|_| "The file-name index revision-history lock is poisoned.")?
+            .since(since, revision);
+        Ok(ReadChanges {
+            index,
+            revision,
+            paths,
+        })
+    }
+
+    // Both the history and its counter publish while the caller owns the data write lock.
+    fn publish_changes(&self, paths: PendingPaths) -> Result<(), String> {
+        let revision = (
+            self.epoch.load(Ordering::Relaxed),
+            self.changes.load(Ordering::Relaxed).wrapping_add(1),
+        );
+        self.history
+            .lock()
+            .map_err(|_| "The file-name index revision-history lock is poisoned.")?
+            .record(revision, paths);
+        self.changes.store(revision.1, Ordering::Relaxed);
+        Ok(())
     }
 
     fn write(&self) -> Result<std::sync::RwLockWriteGuard<'_, Index>, String> {
@@ -153,7 +203,7 @@ impl Shared {
         Ok(())
     }
 
-    fn mark_dirty(&self, directory: PathBuf) -> Result<(), String> {
+    fn mark_dirty(&self, directory: PathBuf, changed: PathBuf) -> Result<(), String> {
         if self.overflow.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -165,15 +215,21 @@ impl Shared {
             .dirty
             .lock()
             .map_err(|_| "The file-name index change lock is poisoned.")?;
+        let mut paths = self
+            .pending_paths
+            .lock()
+            .map_err(|_| "The file-name index pending-path lock is poisoned.")?;
         if dirty.len() >= MAX_DIRTY
             || replay
                 .as_ref()
                 .is_some_and(|replay| replay.len() >= MAX_DIRTY)
+            || !paths.insert(changed)
         {
             dirty.clear();
             if let Some(replay) = replay.as_mut() {
                 replay.clear();
             }
+            paths.invalidate_all();
             self.overflow.store(true, Ordering::Relaxed);
         } else {
             if let Some(replay) = replay.as_mut() {
@@ -181,6 +237,15 @@ impl Shared {
             }
             dirty.insert(directory);
         }
+        Ok(())
+    }
+
+    fn mark_overflow(&self) -> Result<(), String> {
+        self.pending_paths
+            .lock()
+            .map_err(|_| "The file-name index pending-path lock is poisoned.")?
+            .invalidate_all();
+        self.overflow.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -194,6 +259,12 @@ impl Shared {
             thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+pub(crate) struct ReadChanges<'a> {
+    pub index: std::sync::RwLockReadGuard<'a, Index>,
+    pub revision: Revision,
+    pub paths: ChangedPaths,
 }
 
 struct Running {

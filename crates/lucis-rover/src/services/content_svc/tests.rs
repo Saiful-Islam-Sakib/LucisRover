@@ -142,6 +142,237 @@ fn indexed_paths(shared: &Shared, term: &str) -> Vec<String> {
     paths
 }
 
+fn watched_same_stamp_change(preserve_timestamp: bool) {
+    use std::{os::windows::fs::OpenOptionsExt, time::UNIX_EPOCH};
+
+    let mut fixture = Fixture::new();
+    let source = fixture.0.join("source");
+    let changed = source.join("changed");
+    let kept = source.join("kept");
+    fs::create_dir(&changed).unwrap();
+    fs::create_dir(&kept).unwrap();
+    let path = changed.join("body.txt");
+    let unrelated = kept.join("unrelated.txt");
+    fs::write(&path, b"before inside").unwrap();
+    fs::write(&unrelated, b"unrelated body").unwrap();
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 5;
+    let original = UNIX_EPOCH + Duration::from_secs(seconds) + Duration::from_millis(100);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(original))
+        .unwrap();
+    let names = fixture.shared().names.clone();
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert!(shared.ready(), "{:?}", shared.phase());
+    assert_eq!(
+        indexed_paths(&shared, "before"),
+        [path.to_string_lossy().into_owned()]
+    );
+    let before = stamp_of(&fs::metadata(&path).unwrap()).unwrap();
+    let _unrelated_lease = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&unrelated)
+        .unwrap();
+    fs::write(&path, b"latest inside").unwrap();
+    let modified = original
+        + if preserve_timestamp {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(100)
+        };
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    assert_eq!(stamp_of(&fs::metadata(&path).unwrap()).unwrap(), before);
+    names.refresh_fixture(&path).unwrap();
+    let expected = shared.name_revision();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while shared.status().unwrap().completed != Some(expected) {
+        let notices = poll(&mut fixture.1, &names, &[]);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert!(
+            Instant::now() < deadline,
+            "The changed name revision was not acknowledged: {:?}",
+            shared.phase()
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(shared.ready(), "{:?}", shared.phase());
+    assert_eq!(
+        indexed_paths(&shared, "latest"),
+        [path.to_string_lossy().into_owned()],
+        "A watched same-stamp edit must replace the cached body"
+    );
+    assert!(indexed_paths(&shared, "before").is_empty());
+    assert_eq!(shared.done.load(Ordering::Relaxed), 1);
+    assert_eq!(shared.queued.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        indexed_paths(&shared, "unrelated"),
+        [unrelated.to_string_lossy().into_owned()]
+    );
+}
+
+#[test]
+fn watched_same_size_same_second_edits_refresh_only_the_affected_source() {
+    watched_same_stamp_change(false);
+}
+
+#[test]
+fn watched_metadata_preserving_edits_refresh_only_the_affected_source() {
+    watched_same_stamp_change(true);
+}
+
+#[test]
+fn stopped_same_stamp_refresh_durably_invalidates_the_unread_body() {
+    use std::sync::{OnceLock, Weak};
+
+    let mut fixture = Fixture::new();
+    let path = fixture.0.join("source").join("inside.txt");
+    let cache_dir = fixture.0.join("content");
+    let names = fixture.shared().names.clone();
+    let handoff = Arc::new(OnceLock::<Weak<Shared>>::new());
+    let armed = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let inspect = handoff.clone();
+    let gate = armed.clone();
+    let wake = Wake::new(move |_| {
+        if gate.load(Ordering::Acquire)
+            && inspect
+                .get()
+                .and_then(Weak::upgrade)
+                .is_some_and(|shared| shared.docs.load(Ordering::Acquire) == 0)
+            && gate.swap(false, Ordering::AcqRel)
+        {
+            entered_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    let directory = cache_dir.clone();
+    let notices =
+        fixture
+            .1
+            .configure_using(true, Some(&names), &[], &wake, move |shared, rebuild| {
+                assert!(handoff.set(Arc::downgrade(&shared)).is_ok());
+                worker::run_at(&shared, &directory, rebuild)
+            });
+    assert!(notices.is_empty(), "{notices:?}");
+    let shared = fixture.1.shared().unwrap().clone();
+    until(|| shared.ready());
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, b"latest inside").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    armed.store(true, Ordering::Release);
+    names.refresh_fixture(&path).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    fixture.1.shutdown();
+    release_tx.send(()).unwrap();
+    assert!(fixture.stop().is_empty());
+    assert!(!fixture.1.is_busy());
+    let cache = Store::open(&cache_dir).unwrap();
+    assert!(
+        !cache
+            .state
+            .contains_key(&path.to_string_lossy().to_lowercase()),
+        "Unprocessed same-stamp work must survive a fresh name-index restart"
+    );
+    cache.close().unwrap();
+    let fresh_names = fixture.shared().names.clone();
+    start_real(&mut fixture, &fresh_names, &[]);
+    let shared = fixture.1.shared().unwrap();
+    assert_eq!(
+        indexed_paths(shared, "latest"),
+        [path.to_string_lossy().into_owned()]
+    );
+    assert!(indexed_paths(shared, "needle").is_empty());
+}
+
+#[test]
+#[ignore = "read-only retained 100k-file corpus; set LUCIS_ROVER_OWNED_100K explicitly"]
+fn retained_owned_100k_keeps_a_single_watched_body_refresh_scoped() {
+    let mut fixture = Fixture::new();
+    let source = PathBuf::from(
+        std::env::var_os("LUCIS_ROVER_OWNED_100K")
+            .expect("Provide the explicitly owned, empty-file performance corpus"),
+    );
+    let started = Instant::now();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&source),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(built.issues.note().is_none());
+    let build_ms = started.elapsed().as_millis();
+    let mut store = Store::open(&fixture.0.join("content")).unwrap();
+    let mut first = None;
+    let mut count = 0;
+    for id in 0..built.index.len() as u32 {
+        let rec = built.index.rec(id);
+        if rec.flags & (F_DIR | lucis_rover_index::store::F_DELETED) != 0 {
+            continue;
+        }
+        assert_eq!(rec.size, 0, "The retained corpus must contain empty files");
+        assert!(extract::wanted(built.index.name(id), 0));
+        let path = built.index.path(id);
+        first.get_or_insert_with(|| PathBuf::from(&path));
+        store
+            .put(
+                &path,
+                Stamp {
+                    mtime: rec.mtime,
+                    size: 0,
+                },
+                None,
+            )
+            .unwrap();
+        count += 1;
+    }
+    assert_eq!(count, 100_000);
+    store.commit().unwrap();
+    store.close().unwrap();
+    let primed_ms = started.elapsed().as_millis();
+    let names = index_svc::Shared::fixture(built.index);
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert!(shared.ready(), "{:?}", shared.phase());
+    assert_eq!(shared.done.load(Ordering::Relaxed), 0);
+    let refresh = Instant::now();
+    names.refresh_fixture(&first.unwrap()).unwrap();
+    let event_ms = refresh.elapsed().as_millis();
+    let expected = shared.name_revision();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while shared.status().unwrap().completed != Some(expected) {
+        assert!(poll(&mut fixture.1, &names, &[]).is_empty());
+        assert!(Instant::now() < deadline, "Scoped performance pass stalled");
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(shared.ready(), "{:?}", shared.phase());
+    assert_eq!(shared.queued.load(Ordering::Relaxed), 1);
+    assert_eq!(shared.done.load(Ordering::Relaxed), 1);
+    println!(
+        "owned_100k files={count} build_ms={build_ms} prime_through_ms={primed_ms} event_rescan_ms={event_ms} refresh_including_maintenance_wait_ms={} bodies_read=1",
+        refresh.elapsed().as_millis()
+    );
+}
+
 #[test]
 fn corrupt_sources_retain_readable_siblings_and_retry_without_replaying_successes() {
     let mut fixture = Fixture::new();

@@ -95,15 +95,20 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
             continue;
         }
         last_diff = Some(Instant::now());
-        let work = diff(shared, store, &shared.excludes)?;
+        let work = diff(shared, store, &shared.excludes, seen)?;
         seen = Some(work.revision);
         if shared.stopped() {
             break;
         }
-        for key in work.gone {
+        let invalidated = !work.stale.is_empty();
+        for key in work.gone.into_iter().chain(work.stale) {
             store.remove(&key).map_err(|error| {
                 format!("Couldn't remove {key} from the content index: {error}")
             })?;
+        }
+        // A stopped/failed read must not leave a same-stamp body valid across restart.
+        if invalidated {
+            commit(shared, store)?;
         }
         let mut errors = ReadErrors::default();
         if let Some(note) = names.note() {
@@ -218,13 +223,61 @@ struct Work {
     revision: NameRevision,
     files: Vec<(String, Stamp)>,
     gone: Vec<String>,
+    stale: Vec<String>,
 }
 
-fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
-    let ix = shared.names.read()?;
-    let revision = shared.name_revision();
+enum Recheck {
+    All,
+    Paths(HashSet<String>),
+}
+
+impl Recheck {
+    fn new(paths: index_svc::ChangedPaths) -> Self {
+        match paths {
+            index_svc::ChangedPaths::All => Self::All,
+            index_svc::ChangedPaths::Paths(paths) => {
+                let mut keys = HashSet::new();
+                for path in paths {
+                    if path.to_str().is_none() {
+                        return Self::All;
+                    }
+                    keys.insert(index_svc::index_path(&path).to_lowercase());
+                }
+                Self::Paths(keys)
+            }
+        }
+    }
+
+    fn affects(&self, lower: &str) -> bool {
+        let Self::Paths(paths) = self else {
+            return true;
+        };
+        let mut ancestor = lower.trim_end_matches('\\');
+        loop {
+            if paths.contains(ancestor) {
+                return true;
+            }
+            let Some(at) = ancestor.rfind('\\') else {
+                return false;
+            };
+            ancestor = &ancestor[..at];
+        }
+    }
+}
+
+fn diff(
+    shared: &Shared,
+    store: &Store,
+    ex: &Excludes,
+    since: Option<NameRevision>,
+) -> Result<Work, String> {
+    let snapshot = shared.names.read_changes(since)?;
+    let ix = snapshot.index;
+    let revision = snapshot.revision;
+    let recheck = Recheck::new(snapshot.paths);
     let mut live: HashSet<String> = HashSet::new();
     let mut work: Vec<(String, Stamp)> = Vec::new();
+    let mut stale = Vec::new();
     let mut stack: Vec<(u32, String)> = ix
         .roots()
         .iter()
@@ -236,6 +289,7 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
                 revision,
                 files: Vec::new(),
                 gone: Vec::new(),
+                stale: Vec::new(),
             });
         }
         for c in ix.children(dir) {
@@ -269,9 +323,13 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
                 mtime: r.mtime,
                 size: r.size,
             };
+            let forced = recheck.affects(&key);
+            if forced && store.state.contains_key(&key) {
+                stale.push(key.clone());
+            }
             let changed = match store.state.get(&key) {
                 None => true,
-                Some(_) if r.mtime == 0 || r.size == UNKNOWN_SIZE => true,
+                Some(_) if forced || r.mtime == 0 || r.size == UNKNOWN_SIZE => true,
                 Some(old) => *old != stamp,
             };
             if changed {
@@ -296,5 +354,6 @@ fn diff(shared: &Shared, store: &Store, ex: &Excludes) -> Result<Work, String> {
         revision,
         files: work,
         gone,
+        stale,
     })
 }

@@ -3747,6 +3747,53 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   R3/Phase 4-5/full workspace/system/regression gates are not complete. Owned/injected
   effects only; no user/admin/disk changes, while passive startup can list WSL.
 
+### Scoped content stamp invalidation (complete)
+- Two actual owned reds prove both same-size/same-second edits and exact-
+  timestamp-preserving edits remained stale after the real watch-event/rescan
+  adapter acknowledged a new revision (`content-watched-stamp-red`).
+  Observed changed paths now override coarse stamp equality. Unrelated bodies
+  are not reread; the regressions retain an exclusive unrelated-file lease.
+- Name data, revision counters and bounded path history publish together under
+  the data write lock. History retains at most 64 batches/10,000 paths/8 MiB
+  encoded path bytes, with a similarly bounded pending-path payload. Replaced
+  snapshots, missed history and overflow explicitly require full revalidation.
+  New consumers retain relevant pre-rebuild events. Read/access-time events do
+  not feed content-read loops; write-close and rescan signals remain meaningful.
+- Same-stamp invalidations commit before body reads. A held commit-wake/Stop case
+  verifies actual disk reopen with the unread stamp absent, then a fresh name/
+  content owner recovers the current body. Poisoned history/pending locks are
+  explicit errors. Cache v3/record layout/dependencies are unchanged; this is
+  event-driven invalidation, not a claim of nanosecond stamps, offline metadata-
+  preserving edit detection, immutable snapshots or filesystem transactions.
+- All **66 distinct selected cases** pass: 33 service/name cases, 32 dependent
+  search/snippet cases and the explicit owned 100k case. Formatting, strict
+  index/content/app all-target Clippy, app build and whitespace pass
+  (`content-watched-stamp-second-gate`, `content-watched-stamp-verified-gate`).
+  The first gate's misplaced struct was an authored placement error, not another
+  product red. The added large-corpus case is opt-in; unsafe/live ignored cases
+  were not run.
+- Actual retained 100,000-empty-file corpus: build 200 ms, cumulative cache
+  priming through 3,112 ms, parent metadata rescan 398 ms, one watched-event
+  refresh 12,250 ms including the maintenance wait, **one body read**, not
+  100,000. Source files are read-only and retained for final regression. This is
+  one local debug observation, not an end-to-end/CI latency threshold or a claim
+  that the parent metadata rescan is constant-time.
+- Native 15668 explicitly exits zero, preserves exact fixture hashes/legacy
+  probes, and retains selected right.rs/132 B/greeting. Exactly **858 RGB pixels**
+  change only in elapsed footer text, 7 versus 10 ms, bbox
+  `[1550,1095,1729,1108)`, max delta 140. Alpha/every other pixel match; no
+  masks/tolerances/raw-zero/error-or-quit-interaction claim. Decoded cache stamps
+  are identical; independent HashMap encoding order changes raw state bytes and
+  their correctly paired acknowledgment. SHA:
+  `423CBE092D8882B4F13D018C9ADDC484D85D8A26A359FC9174E1EEA38103F293`.
+  Evidence: `refactor-content-workers/watched-stamps-final.png` and
+  `watched-stamps-verification.json`; parent: `8a956ba`.
+- Scoped toolbar live refresh is next: use these paths for nested/excluded-folder
+  changes without unrelated global full scans, including name-owner replacement.
+  Other tracked R3/Phase 4-5/full workspace/system/regression gates remain open.
+  Owned/injected effects only; no user/admin/disk changes, while passive startup
+  can list WSL.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

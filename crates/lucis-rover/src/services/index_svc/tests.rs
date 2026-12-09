@@ -310,7 +310,7 @@ fn cache_and_watcher_failures_are_persistent_diagnostics_not_silent_defaults() {
 
 #[test]
 fn poisoned_data_status_and_diagnostic_locks_are_explicit_not_recovered_guards() {
-    for kind in 0..3 {
+    for kind in 0..5 {
         let shared = Shared::new(&Wake::new(|_| {}));
         assert!(
             catch_unwind(AssertUnwindSafe(|| match kind {
@@ -322,9 +322,17 @@ fn poisoned_data_status_and_diagnostic_locks_are_explicit_not_recovered_guards()
                     let _guard = shared.phase.lock().unwrap();
                     panic!("poison owned index status");
                 }
-                _ => {
+                2 => {
                     let _guard = shared.note.lock().unwrap();
                     panic!("poison owned index diagnostics");
+                }
+                3 => {
+                    let _guard = shared.history.lock().unwrap();
+                    panic!("poison owned revision history");
+                }
+                _ => {
+                    let _guard = shared.pending_paths.lock().unwrap();
+                    panic!("poison owned pending paths");
                 }
             }))
             .is_err()
@@ -338,9 +346,79 @@ fn poisoned_data_status_and_diagnostic_locks_are_explicit_not_recovered_guards()
             1 => assert!(
                 matches!(shared.phase(), Phase::Failed(error) if error.contains("poisoned"))
             ),
-            _ => assert!(shared.note().unwrap().contains("poisoned")),
+            2 => assert!(shared.note().unwrap().contains("poisoned")),
+            3 => assert!(
+                shared
+                    .read_changes(None)
+                    .err()
+                    .unwrap()
+                    .contains("revision-history")
+            ),
+            _ => assert!(
+                shared
+                    .mark_dirty("owned".into(), "owned\\file.txt".into())
+                    .unwrap_err()
+                    .contains("pending-path")
+            ),
         }
     }
+}
+
+#[test]
+fn read_access_does_not_invalidate_content_but_write_close_and_overflow_do() {
+    use notify::event::{AccessKind, AccessMode, MetadataKind, ModifyKind};
+
+    let fixture = Fixture::new();
+    let path = fixture.root.join("owned.txt");
+    fs::write(&path, b"owned").unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.root),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let shared = Shared::fixture(built.index);
+    for kind in [
+        notify::EventKind::Access(AccessKind::Read),
+        notify::EventKind::Access(AccessKind::Open(AccessMode::Read)),
+        notify::EventKind::Access(AccessKind::Close(AccessMode::Read)),
+        notify::EventKind::Modify(ModifyKind::Metadata(MetadataKind::AccessTime)),
+    ] {
+        worker::handle_watch_event(&shared, Ok(notify::Event::new(kind).add_path(path.clone())));
+    }
+    worker::apply_dirty(&shared).unwrap();
+    let snapshot = shared.read_changes(None).unwrap();
+    let revision = snapshot.revision;
+    assert!(matches!(snapshot.paths, ChangedPaths::Paths(paths) if paths.is_empty()));
+    drop(snapshot.index);
+    worker::handle_watch_event(
+        &shared,
+        Ok(
+            notify::Event::new(notify::EventKind::Access(AccessKind::Close(
+                AccessMode::Write,
+            )))
+            .add_path(path.clone()),
+        ),
+    );
+    worker::apply_dirty(&shared).unwrap();
+    let snapshot = shared.read_changes(Some(revision)).unwrap();
+    assert!(matches!(
+        snapshot.paths,
+        ChangedPaths::Paths(paths) if paths == HashSet::from([path])
+    ));
+    let revision = snapshot.revision;
+    drop(snapshot.index);
+    worker::handle_watch_event(
+        &shared,
+        Ok(notify::Event::new(notify::EventKind::Any).set_flag(notify::event::Flag::Rescan)),
+    );
+    worker::apply_dirty(&shared).unwrap();
+    assert!(shared.overflow.load(Ordering::Relaxed));
+    assert!(matches!(
+        shared.read_changes(Some(revision)).unwrap().paths,
+        ChangedPaths::All
+    ));
 }
 
 #[test]
@@ -349,7 +427,10 @@ fn change_pressure_coalesces_into_a_full_rebuild_instead_of_unbounded_queues() {
     *shared.replay.lock().unwrap() = Some(HashSet::new());
     for index in 0..MAX_DIRTY * 2 {
         shared
-            .mark_dirty(format!("owned-change-{index}").into())
+            .mark_dirty(
+                format!("owned-change-{index}").into(),
+                format!("owned-change-{index}\\file.txt").into(),
+            )
             .unwrap();
     }
 

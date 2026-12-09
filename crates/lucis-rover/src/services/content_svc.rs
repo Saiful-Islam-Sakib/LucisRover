@@ -58,7 +58,7 @@ pub(crate) enum Phase {
     Failed(String),
 }
 
-type NameRevision = (u64, u64);
+type NameRevision = index_svc::Revision;
 
 struct Status {
     searcher: Option<Searcher>,
