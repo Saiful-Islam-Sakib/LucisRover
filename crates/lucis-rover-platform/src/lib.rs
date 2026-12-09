@@ -6,6 +6,8 @@ pub mod appearance;
 #[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
+pub mod context_menu;
+#[cfg(windows)]
 pub mod credentials;
 #[cfg(windows)]
 pub mod desktop;

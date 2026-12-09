@@ -16,8 +16,9 @@ use std::{
     },
 };
 
-use crate::platform::wstr::wide;
 use lucis_rover_core::tasks::{CancelToken, Wake, panic_message};
+use lucis_rover_platform::context_menu::ContextMenu;
+pub use lucis_rover_platform::context_menu::Target;
 use windows::{
     Win32::{
         Foundation::{
@@ -25,17 +26,12 @@ use windows::{
             WAIT_FAILED, WPARAM,
         },
         Graphics::Gdi::{ClientToScreen, ScreenToClient},
-        System::{
-            Com::CoTaskMemFree,
-            Threading::{CreateEventW, SetEvent},
-        },
+        System::Threading::{CreateEventW, SetEvent},
         UI::{
             Shell::{
-                BHID_SFViewObject, CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL,
-                CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, Common::ITEMIDLIST,
-                GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, ILFindLastID, IShellFolder,
-                IShellItem, SEE_MASK_NOASYNC, SHBindToParent, SHCreateItemFromParsingName,
-                SHGetDesktopFolder, SHParseDisplayName,
+                CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
+                CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2,
+                IContextMenu3, SEE_MASK_NOASYNC,
             },
             WindowsAndMessaging::{
                 CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -96,14 +92,6 @@ fn apply_menu_theme() {
         flush();
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    /// Items, in one folder or spread over several (e.g. search results).
-    Items(Vec<PathBuf>),
-    /// The folder background: New ▸, Paste, Properties of the folder itself, ...
-    Background(PathBuf),
-}
-
 pub enum Request {
     Menu {
         target: Target,
@@ -464,58 +452,6 @@ fn emit(event: Event) -> bool {
     })
 }
 
-struct Pidl(*mut ITEMIDLIST);
-
-impl Drop for Pidl {
-    fn drop(&mut self) {
-        unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
-    }
-}
-
-unsafe fn context_menu(hwnd: HWND, target: &Target) -> Result<IContextMenu, String> {
-    unsafe {
-        match target {
-            Target::Items(items) => {
-                let mut pidls = Vec::new();
-                for p in items {
-                    let mut pidl = std::ptr::null_mut();
-                    SHParseDisplayName(PCWSTR(wide(p).as_ptr()), None, &mut pidl, 0, None)
-                        .map_err(|e| format!("Windows can't find \"{}\": {e}", p.display()))?;
-                    pidls.push(Pidl(pidl));
-                }
-                let first = items.first().ok_or("Select something first.")?;
-                let one_folder = items.iter().all(|p| p.parent() == first.parent());
-                // Items from several folders (search results): the Desktop folder accepts
-                // absolute IDs, like Explorer's search view, so one menu covers them all.
-                let (folder, children): (IShellFolder, Vec<*const ITEMIDLIST>) = if one_folder {
-                    (
-                        SHBindToParent(pidls[0].0, None).map_err(|e| e.message())?,
-                        pidls
-                            .iter()
-                            .map(|p| ILFindLastID(p.0) as *const _)
-                            .collect(),
-                    )
-                } else {
-                    (
-                        SHGetDesktopFolder().map_err(|e| e.message())?,
-                        pidls.iter().map(|p| p.0 as *const _).collect(),
-                    )
-                };
-                folder
-                    .GetUIObjectOf(hwnd, &children, None)
-                    .map_err(|e| e.message())
-            }
-            Target::Background(dir) => {
-                let item: IShellItem =
-                    SHCreateItemFromParsingName(PCWSTR(wide(dir).as_ptr()), None)
-                        .map_err(|e| format!("Windows can't open \"{}\": {e}", dir.display()))?;
-                item.BindToHandler(None, &BHID_SFViewObject)
-                    .map_err(|e| e.message())
-            }
-        }
-    }
-}
-
 struct Menu(HMENU);
 
 impl Drop for Menu {
@@ -539,7 +475,8 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
             #[cfg(test)]
             Request::Probe(work) => return work(),
         };
-        let menu = context_menu(hwnd, &target)?;
+        let prepared = ContextMenu::new(hwnd, &target)?;
+        let menu = prepared.interface();
         let popup = Menu(CreatePopupMenu().map_err(|e| e.message())?);
         let mut flags = CMF_NORMAL | CMF_CANRENAME;
         if extended {
@@ -559,7 +496,7 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
             }
         }
         if let Some(verb) = verb {
-            return invoke(&menu, Invoke::Verb(verb), &target, pt);
+            return invoke(menu, Invoke::Verb(verb), &target, pt);
         }
 
         ACTIVE.with(|a| *a.borrow_mut() = Some(menu.clone()));
@@ -582,13 +519,13 @@ unsafe fn handle(hwnd: HWND, request: Request) -> Result<(), String> {
             return Ok(());
         }
         let offset = id - FIRST_ID;
-        let verb = command_verb(&menu, offset);
-        if let Some(r) = intercept(verb.as_deref(), &target, origin.as_deref()) {
+        let verb = command_verb(menu, offset);
+        if let Some(r) = intercept(verb.as_deref(), &target, origin.as_deref())? {
             refocus_main();
             reply(r);
             return Ok(());
         }
-        invoke(&menu, Invoke::Offset(offset), &target, pt)
+        invoke(menu, Invoke::Offset(offset), &target, pt)
     }
 }
 
@@ -666,8 +603,9 @@ fn intercept(
     verb: Option<&str>,
     target: &Target,
     origin: Option<&std::path::Path>,
-) -> Option<Reply> {
-    let verb = verb?.to_ascii_lowercase();
+) -> Result<Option<Reply>, String> {
+    let Some(verb) = verb else { return Ok(None) };
+    let verb = verb.to_ascii_lowercase();
     let cmd = match verb.as_str() {
         "cut" => Cmd::CutItems,
         "copy" => Cmd::CopyItems,
@@ -677,18 +615,22 @@ fn intercept(
         "newfolder" => Cmd::NewFolder,
         "refresh" => Cmd::Refresh,
         "open" | "explore" | "opennewwindow" => match target {
-            Target::Items(items) if items.len() == 1 && items[0].is_dir() => {
-                return Some(Reply::OpenFolder(items[0].clone()));
+            Target::Items(items) if items.len() == 1 => {
+                let metadata = std::fs::metadata(lucis_rover_core::path::os_path(&items[0]))
+                    .map_err(|error| format!("Couldn't inspect the selected menu item: {error}"))?;
+                return Ok(metadata
+                    .is_dir()
+                    .then(|| Reply::OpenFolder(items[0].clone())));
             }
-            _ => return None,
+            _ => return Ok(None),
         },
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(Reply::Run {
+    Ok(Some(Reply::Run {
         command: cmd,
         target: target.clone(),
         origin: origin.map(std::path::Path::to_path_buf),
-    })
+    }))
 }
 
 enum Invoke {
@@ -703,9 +645,12 @@ unsafe fn invoke(
     pt: POINT,
 ) -> Result<(), String> {
     let dir = match target {
-        Target::Items(items) => items.first().and_then(|p| p.parent()).map(wide),
-        Target::Background(d) => Some(wide(d)),
-    };
+        Target::Items(items) => items.first().and_then(|p| p.parent()),
+        Target::Background(d) => Some(d.as_path()),
+    }
+    .map(lucis_rover_platform::shell_path::parsing_path)
+    .transpose()
+    .map_err(|error| format!("Couldn't prepare the menu directory: {error}"))?;
     let verb_a: Vec<u8>;
     let verb_w: Vec<u16>;
     let (lp_verb, lp_verb_w) = match how {
@@ -714,6 +659,9 @@ unsafe fn invoke(
             PCWSTR(o as usize as *const u16),
         ),
         Invoke::Verb(v) => {
+            if v.is_empty() || !v.is_ascii() || v.as_bytes().contains(&0) {
+                return Err("The native menu verb must be nonempty ASCII without NUL.".into());
+            }
             verb_a = v.bytes().chain(Some(0)).collect();
             verb_w = v.encode_utf16().chain(Some(0)).collect();
             (PCSTR(verb_a.as_ptr()), PCWSTR(verb_w.as_ptr()))
@@ -764,7 +712,9 @@ mod tests {
         .into_iter()
         .map(|(verb, command)| {
             (
-                intercept(Some(verb), &target, Some(&origin)).unwrap(),
+                intercept(Some(verb), &target, Some(&origin))
+                    .unwrap()
+                    .unwrap(),
                 command,
             )
         })
@@ -782,6 +732,15 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn intercepted_open_reports_inspection_failure_instead_of_dispatching_a_fallback() {
+        let target = Target::Items(vec![std::path::PathBuf::from(
+            "C:\\owned\\invalid\0menu-target",
+        )]);
+        let error = intercept(Some("open"), &target, None).err().unwrap();
+        assert!(error.contains("inspect"), "{error}");
     }
 
     #[test]
@@ -876,12 +835,13 @@ mod tests {
         let target = Target::Items(files.to_vec());
         unsafe {
             let _ = windows::Win32::System::Ole::OleInitialize(None);
-            let menu = context_menu(HWND::default(), &target).unwrap();
+            let prepared = ContextMenu::new(HWND::default(), &target).unwrap();
+            let menu = prepared.interface();
             let popup = Menu(CreatePopupMenu().unwrap());
             menu.QueryContextMenu(popup.0, 0, FIRST_ID, LAST_ID, CMF_NORMAL)
                 .ok()
                 .unwrap();
-            invoke(&menu, Invoke::Verb("copy"), &target, POINT::default()).unwrap();
+            invoke(menu, Invoke::Verb("copy"), &target, POINT::default()).unwrap();
             // The shell renders the clipboard lazily; flushing makes CF_HDROP readable.
             windows::Win32::System::Ole::OleFlushClipboard().unwrap();
         }

@@ -4215,6 +4215,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   workspace claim; passive startup can list WSL. Menu input/resources/thread
   lifetime, other Phase 3-5/final workspace/system gates remain unfinished.
 
+### Checked native menu inputs and resources (complete)
+- The native factory now shares checked, owned PIDLs with drag/Explorer adapters.
+  Menu/folder/item interfaces, identifiers and balanced thread COM initialization
+  have one ordered owner. Selected/background paths and invocation directories
+  retain native UTF-16; empty selections, NUL and normalization-sensitive literal
+  names fail explicitly instead of dispatching against an alias.
+- Generic interception still retains original targets. Folder-Open inspection
+  now uses native-aware metadata and reports inspection failures, rather than
+  silently falling through to an unrelated shell action. Explicit verb strings
+  must be nonempty ASCII without NUL.
+- Three added cases/all **31 selected cases pass / one real-clipboard case
+  ignored**, with formatting, isolated strict platform/app all-target Clippy,
+  app build and whitespace (`native-menu-input-gate`). Actual owned PIDLs resolve
+  to the original native/extended-file identities, distinct from display aliases;
+  literal-parent and NUL requests fail without touching either file.
+  Evidence: `refactor-platform/menu-input-verification.json`; parent `17805e7`.
+  No actual menu/verb/clipboard/association/Properties/UI/full-workspace claim.
+  Native thread-reference/dialog lifetime, bookmark activation and remaining
+  Phase 3-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
