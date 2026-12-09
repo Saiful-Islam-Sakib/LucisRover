@@ -3842,6 +3842,36 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Phase 5 and full workspace/system/regression gates remain unfinished. Only
   owned/injected effects; no user/admin/disk changes, while startup can list WSL.
 
+### Everything query framing and reply ownership (complete)
+- Three actual protocol reds reproduce a native UTF-16 name becoming its different
+  display alias, acceptance of a missing terminator, and loss of valid pre-epoch
+  FILETIMEs (`everything-protocol-red`). Native names/dates now survive; malformed
+  headers/counts/fields/table offsets/strings/nulls/relative or escaping paths fail
+  explicitly before result allocation. The official SDK layout/terminators and
+  potentially different returned sort are verified, not guessed.
+- Incoming copies are capped at 64 MiB, results at 1,000 and native query/path
+  lengths at 32,767 UTF-16 units. Copy allocation failures/panics are explicit.
+  Checked nonreused per-query IDs, receiver correlation and a first-frame policy
+  reject stale/duplicate replies. This is correlation, not sender authentication.
+  Owned reply windows/slots survive completion/cancellation/unwind, cleanup errors
+  are retained, and the bounded message pump checks cancellation without draining
+  unrelated windows. The shared class intentionally lasts for the process.
+- Six new/all **19 selected cases pass / one live-index case ignored**, with fmt,
+  strict app all-target Clippy/build/whitespace (`everything-protocol-checked-gate`).
+  Owned real windows exercise actual synchronous WM_COPYDATA delivery and successful
+  creation/destruction. Oversize-pointer rejection and copy panic use bounded direct
+  callback/injected cases, not a live server or original-source abort/OOM experiment.
+  The first implementation's class-inspection module mismatch and the new native
+  test's optional-argument compilation issue were corrected, not extra product reds.
+- No live Everything database/user index is queried; its ignored test now requires
+  an explicitly supplied owned indexed root before native dispatch. No UI-equivalence/
+  full-app/workspace claim or host/account/admin/disk changes. Payload bounds are not
+  hard RSS or instant interruption guarantees. SDK SHA:
+  `F5716D9513CCE6B462B5170A0A2E7E081E191D9BCAC6774F5DECC061497DF443`.
+  Evidence: `refactor-native-search/everything-verification.json`; parent `0a361ae`.
+  Windows Search row/path/metadata/resource handling and native extraction are next;
+  other remaining Phase 3-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
