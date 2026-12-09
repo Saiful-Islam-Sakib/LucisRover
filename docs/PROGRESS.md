@@ -3094,6 +3094,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   can list WSL. Narrow feature environments and the remaining R3/Phase 4-5/final full
   workspace/system regression are still unfinished.
 
+- Eight utility renderers now accept only their feature state/context and return typed
+  actions/outcomes: checksum, duplicate, disk-use, archive, Properties, health, pack and
+  rename. They have no App identifier. Feature-local controllers retain selection,
+  preferences, shared admission and cross-feature effects through existing App forwarders;
+  accepted work keeps its original owner/lifetime. Twenty-seven renderer/helper bodies and
+  ten moved App entry/action bodies are unchanged after Rustfmt, including their strings.
+  All **59 selected cases**, fmt, strict app all-target Clippy/build/whitespace pass
+  (`feature-environments-utility-final-gate`).
+  Sixteen before/after native processes explicitly exit zero, preserve fixture hashes and
+  directory topology, and visibly open all eight intended scenes. Checksum, treemap,
+  colored sunburst, rename and archive are **raw-zero over 2,052,000 RGBA pixels each**.
+  Duplicates changes only 594 elapsed-label pixels; pack only 83 elapsed-digit pixels;
+  Properties only 191 live Accessed-minute pixels. Alpha/all other pixels match, no masks/
+  tolerances. No native Health/SMART/admin read or accepted pack/rename submission is claimed.
+  The first ambiguous pack query selected ZIP; its exact owned output was hash/contents-
+  verified and cleaned, and that baseline was rejected. The unique query's `verified-before`
+  captures are the accepted reference; no original behavioral regression is claimed.
+  SHA: `BF2E08BB7B919A87F1672D35C2B1AC086E5553EEF067F3DECD9C623D560E6F2E`.
+  Evidence: `refactor-feature-environments/utilities-verification.json`; parent: `4c17400`.
+  No real Bin/unrelated-process/association/account/installer/registry/UAC/permission/mount/
+  disk mutation; passive startup can list WSL. Other feature boundaries and remaining
+  R3/Phase 4-5/final full workspace/system regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

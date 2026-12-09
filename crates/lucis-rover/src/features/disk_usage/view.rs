@@ -5,8 +5,6 @@
 pub(crate) use super::state::ColorBy;
 use super::state::{DiskUsageModel, Scan, Summary, ext_of};
 use super::treemap::{Cell, treemap};
-use crate::app::App;
-use crate::jobs::What;
 use crate::services::{
     scan_receipts::{Recycled, ScanUpdate},
     wake::Wake,
@@ -16,13 +14,7 @@ use crate::ui::widgets::ghost_button;
 use egui::{Align, Align2, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::du::{Kind, Node};
-use lucis_rover_ops::exec::Policy;
-use lucis_rover_ops::step::Step;
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::Ordering,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
 
 use super::sunburst::{Seg, sunburst};
 
@@ -61,7 +53,12 @@ impl DiskUsage {
         false
     }
 
-    fn new(root: PathBuf, sunburst: bool, color_by: ColorBy, ctx: &egui::Context) -> Self {
+    pub(super) fn new(
+        root: PathBuf,
+        sunburst: bool,
+        color_by: ColorBy,
+        ctx: &egui::Context,
+    ) -> Self {
         Self {
             state: DiskUsageModel::new(root, &crate::ui::repaint::wake(ctx)),
             cells: Vec::new(),
@@ -76,6 +73,7 @@ impl DiskUsage {
 }
 
 pub(super) enum Act {
+    Close,
     Zoom(Vec<usize>),
     Up,
     Select(Vec<usize>),
@@ -88,101 +86,24 @@ pub(super) enum Act {
     ColorBy(ColorBy),
 }
 
-impl App {
-    /// Opens Disk usage for the selected folder on side `s`, or the folder it shows.
-    pub(crate) fn open_disk_usage(&mut self, s: usize) {
-        let root = self
-            .pane(s)
-            .selected_entries()
-            .find(|e| e.is_dir)
-            .map(|e| e.path.clone())
-            .or_else(|| {
-                self.pane(s)
-                    .current()
-                    .filter(|p| p.is_dir())
-                    .map(Path::to_path_buf)
-            });
-        match root {
-            Some(root) => self.disk_usage_for(root),
-            None => self.notify("Open a folder or drive to see what's using its space."),
-        }
+pub(super) fn show(ctx: &egui::Context, d: &mut DiskUsage) -> Option<Act> {
+    let t = Theme::get(ctx);
+    d.state.poll();
+    if d.state.scan.is_some() {
+        ctx.request_repaint_after(Duration::from_millis(150));
     }
+    let mut open = true;
+    let mut act = None;
+    egui::Window::new("Disk usage")
+        .id(Id::unique("disk-usage"))
+        .open(&mut open)
+        .default_size([1100.0, 700.0])
+        .min_size([640.0, 420.0])
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| body(ui, d, &t, &mut act));
 
-    pub(crate) fn disk_usage_for(&mut self, root: PathBuf) {
-        self.features.disk_usage = Some(DiskUsage::new(
-            root,
-            self.preferences.settings.disk_usage_sunburst,
-            self.preferences.settings.disk_usage_color,
-            &self.ctx,
-        ));
-    }
-
-    pub(crate) fn disk_usage_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(d) = &mut self.features.disk_usage else {
-            return;
-        };
-        d.state.poll();
-        if d.state.scan.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(150));
-        }
-        let mut open = true;
-        let mut act = None;
-        egui::Window::new("Disk usage")
-            .id(Id::unique("disk-usage"))
-            .open(&mut open)
-            .default_size([1100.0, 700.0])
-            .min_size([640.0, 420.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| body(ui, d, &t, &mut act));
-        if !open {
-            self.features.disk_usage = None;
-            return;
-        }
-        let Some(act) = act else {
-            return;
-        };
-        let Some(d) = &mut self.features.disk_usage else {
-            return;
-        };
-        match act {
-            Act::Zoom(p) => d.state.zoom(p),
-            Act::Up => d.state.up(),
-            Act::Select(p) => d.state.selected = Some(p),
-            Act::Rescan => d.state.start(&crate::ui::repaint::wake(ctx)),
-            Act::Stop => d.state.stop(),
-            Act::Chart(sunburst) => {
-                d.sunburst = sunburst;
-                d.state.menu = None;
-                self.preferences.settings.disk_usage_sunburst = sunburst;
-            }
-            Act::ColorBy(c) => {
-                d.color_by = c;
-                self.preferences.settings.disk_usage_color = c;
-            }
-            Act::Open(path) => self.open_files(vec![path]),
-            Act::Reveal(path) => {
-                let s = self.navigation.active;
-                self.navigation.sides[s].address = None;
-                if path.is_dir() {
-                    self.open_folder(s, path);
-                } else if let Some(dir) = path.parent() {
-                    self.pane_mut(s)
-                        .navigate_selecting(dir.to_path_buf(), path.clone());
-                }
-            }
-            Act::Trash(p) => {
-                if let Some(path) = d.state.path_of(&p) {
-                    self.start_steps(
-                        What::Trash(vec![path.clone()]),
-                        vec![Step::Trash(vec![path])],
-                        Policy::Skip,
-                    );
-                }
-            }
-        }
-    }
+    if open { act } else { Some(Act::Close) }
 }
 
 fn body(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>) {

@@ -1,4 +1,7 @@
-use super::edits::Change;
+use super::{
+    edits::Change,
+    view::{self, Act},
+};
 use crate::app::{App, Mutation};
 use std::path::PathBuf;
 
@@ -49,5 +52,33 @@ impl App {
             self.finish_quit();
         }
         notices
+    }
+    pub(crate) fn props_window(&mut self, ctx: &egui::Context) {
+        let Some((paths, act)) = view::show(ctx, &mut self.features.props) else {
+            return;
+        };
+
+        match act {
+            Act::Close => self.features.props.close(),
+            Act::Refresh => self.open_properties(paths),
+            Act::Windows => {
+                use crate::shellmenu::{Request, Target};
+                self.send_shell(Request::Verb {
+                    target: Target::Items(paths),
+                    verb: "properties",
+                });
+            }
+            Act::Attr(flag, on) => self.change_properties(Change::Attr(flag, on)),
+            Act::ApplyLinux => self.change_properties(Change::Linux),
+            Act::Unblock => self.change_properties(Change::Unblock),
+            Act::OpenTarget(directory) => {
+                let side = self.navigation.active;
+                self.navigate(side, directory);
+            }
+            Act::Copy(text) => {
+                ctx.copy_text(text);
+                self.notify("Copied.");
+            }
+        }
     }
 }

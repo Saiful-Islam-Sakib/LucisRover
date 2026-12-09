@@ -1,158 +1,79 @@
 //! The batch rename dialog: rules on top, a live old → new preview below. Opens from F2 with
 //! several items selected, the context menu or the command palette.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-
 use egui::{Button, Id, Key, Modal, RichText, TextEdit, Ui};
-use lucis_rover_ops::batch::{self, Case, Item, Preview, Rules, Scope};
-use lucis_rover_ops::exec::Policy;
+use lucis_rover_ops::batch::{self, Case, Preview, Scope};
 
-use crate::app::App;
-use crate::jobs::What;
 use crate::theme::Theme;
 
 pub(crate) use super::state::BatchRename;
 use super::state::*;
 
-impl App {
-    /// Opens the dialog for the selection on side `s` (in the order shown).
-    pub(crate) fn open_batch_rename(&mut self, s: usize) {
-        let items: Vec<Item> = self
-            .pane(s)
-            .selected_entries()
-            .map(|e| Item {
-                path: e.path.clone(),
-                is_dir: e.is_dir,
-                date: e
-                    .modified
-                    .map(|m| {
-                        chrono::DateTime::<chrono::Local>::from(m)
-                            .format("%Y-%m-%d")
-                            .to_string()
-                    })
-                    .unwrap_or_default(),
-            })
-            .collect();
-        if items.is_empty() {
-            self.notify("Select the files or folders to rename first.");
-            return;
-        }
-        let dirs: HashSet<PathBuf> = items
-            .iter()
-            .filter_map(|i| i.path.parent().map(Path::to_path_buf))
-            .collect();
-        self.features.batch = Some(BatchRename {
-            side: s,
-            items,
-            rules: Rules::default(),
-            ext_mode: ExtMode::Keep,
-            ext_text: String::new(),
-            taken: listing(&dirs),
-            cache: None,
-            focus: 3,
-        });
-    }
+pub(super) enum Action {
+    Close,
+    Apply,
+}
 
-    pub(crate) fn batch_rename_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(b) = &mut self.features.batch else {
-            return;
+pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
+    let t = Theme::get(ctx);
+    // Before the text fields see it: Enter in a single-line field would just unfocus it.
+    let mut apply = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+    let mut close = false;
+    let count = b.items.len();
+    let r = Modal::new(Id::unique("batch-rename")).show(ctx, |ui| {
+        ui.set_width(720.0);
+        ui.heading(format!(
+            "Rename {count} item{}",
+            if count == 1 { "" } else { "s" }
+        ));
+        ui.label(
+            RichText::new("Changes show in the preview below. Ctrl+Z undoes the whole batch.")
+                .color(t.muted),
+        );
+        ui.add_space(10.0);
+        rules_grid(ui, b, &t);
+        ui.add_space(10.0);
+        let (ok, problems, error) = match b.preview() {
+            Ok(p) => (
+                p.iter().filter(|p| p.status == batch::Status::Ok).count(),
+                p.iter().filter(|p| p.status.is_problem()).count(),
+                None,
+            ),
+            Err(e) => (0, 0, Some(e.clone())),
         };
-        // Before the text fields see it: Enter in a single-line field would just unfocus it.
-        let mut apply = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
-        let mut close = false;
-        let count = b.items.len();
-        let r = Modal::new(Id::unique("batch-rename")).show(ctx, |ui| {
-            ui.set_width(720.0);
-            ui.heading(format!(
-                "Rename {count} item{}",
-                if count == 1 { "" } else { "s" }
-            ));
-            ui.label(
-                RichText::new("Changes show in the preview below. Ctrl+Z undoes the whole batch.")
-                    .color(t.muted),
-            );
-            ui.add_space(10.0);
-            rules_grid(ui, b, &t);
-            ui.add_space(10.0);
-            let (ok, problems, error) = match b.preview() {
-                Ok(p) => (
-                    p.iter().filter(|p| p.status == batch::Status::Ok).count(),
-                    p.iter().filter(|p| p.status.is_problem()).count(),
-                    None,
-                ),
-                Err(e) => (0, 0, Some(e.clone())),
-            };
-            preview_table(ui, b, &t);
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if let Some(e) = &error {
-                    ui.label(RichText::new(format!("Invalid pattern: {e}")).color(t.danger));
-                } else {
-                    let mut s = format!("{ok} will be renamed");
-                    if problems > 0 {
-                        s.push_str(&format!(" · {problems} skipped"));
-                    }
-                    ui.label(RichText::new(s).color(if problems > 0 { t.warn } else { t.muted }));
+        preview_table(ui, b, &t);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if let Some(e) = &error {
+                ui.label(RichText::new(format!("Invalid pattern: {e}")).color(t.danger));
+            } else {
+                let mut s = format!("{ok} will be renamed");
+                if problems > 0 {
+                    s.push_str(&format!(" · {problems} skipped"));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                    let label = format!("Rename {ok}");
-                    if ui
-                        .add_enabled(ok > 0, Button::new(label).fill(t.accent_soft))
-                        .clicked()
-                    {
-                        apply = true;
-                    }
-                });
+                ui.label(RichText::new(s).color(if problems > 0 { t.warn } else { t.muted }));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+                let label = format!("Rename {ok}");
+                if ui
+                    .add_enabled(ok > 0, Button::new(label).fill(t.accent_soft))
+                    .clicked()
+                {
+                    apply = true;
+                }
             });
         });
-        if close || r.should_close() {
-            self.features.batch = None;
-            return;
-        }
-        if apply {
-            self.apply_batch_rename();
-        }
-    }
+    });
 
-    fn apply_batch_rename(&mut self) {
-        let Some(mut b) = self.features.batch.take() else {
-            return;
-        };
-        let Ok(previews) = b.preview().clone() else {
-            self.features.batch = Some(b);
-            return;
-        };
-        let salt = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        let steps = batch::steps(&previews, salt);
-        if steps.is_empty() {
-            self.features.batch = Some(b);
-            return;
-        }
-        let count = previews
-            .iter()
-            .filter(|p| p.status == batch::Status::Ok)
-            .count();
-        let folder = b.items[0]
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        self.start_steps(
-            What::BatchRename {
-                count,
-                folder,
-                side: b.side,
-            },
-            steps,
-            Policy::Skip,
-        );
+    if close || r.should_close() {
+        Some(Action::Close)
+    } else if apply {
+        Some(Action::Apply)
+    } else {
+        None
     }
 }
 

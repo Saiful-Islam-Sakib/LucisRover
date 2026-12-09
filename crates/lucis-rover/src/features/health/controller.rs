@@ -1,3 +1,4 @@
+use super::view::{self, Action};
 use crate::app::App;
 
 impl App {
@@ -33,5 +34,21 @@ impl App {
             );
         }
         update.notices
+    }
+    pub(crate) fn drive_health_window(&mut self, ctx: &egui::Context) {
+        match view::show(ctx, &self.features.drive_health) {
+            Some(Action::Close) => self.features.drive_health.close_window(),
+            Some(Action::Refresh) => {
+                if let Err(error) = self
+                    .features
+                    .drive_health
+                    .refresh(&crate::ui::repaint::wake(ctx))
+                {
+                    self.notify(error);
+                }
+            }
+            Some(Action::ReadMore) => self.read_admin_health(),
+            None => {}
+        }
     }
 }

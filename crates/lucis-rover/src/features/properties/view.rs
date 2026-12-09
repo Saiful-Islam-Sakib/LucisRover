@@ -7,18 +7,16 @@ use lucis_rover_core::{format::format_size, path::display_path};
 use std::path::PathBuf;
 
 use crate::{
-    app::App,
     props::{self, FLAGS, HIDDEN, READONLY},
     theme::{Theme, glyph},
     ui::formatting::format_time,
     ui::widgets::{ghost_button, grid_row as row, info_chip as chip, primary_button},
 };
 
-use super::edits::Change;
 pub(crate) use super::state::Properties;
 use super::state::*;
 
-enum Act {
+pub(super) enum Act {
     Close,
     Windows,
     Refresh,
@@ -45,97 +43,73 @@ fn size_text(n: u64) -> String {
     format!("{} ({} bytes)", format_size(n), group_digits(n))
 }
 
-impl App {
-    pub(crate) fn props_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let editing = self.features.props.is_editing();
-        let can_edit = self.features.props.accepts_edits();
-        let Some(w) = &mut self.features.props.window else {
-            return;
-        };
-        let mut act = None;
-        if !ctx.egui_wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            act = Some(Act::Close);
-        }
-        let title = match w.paths.as_slice() {
-            [one] => format!(
-                "{} — Properties",
-                one.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| display_path(one))
-            ),
-            many => format!("{} items — Properties", many.len()),
-        };
-        let mut open = true;
-        egui::Window::new(title)
-            .id(Id::unique("props-window"))
-            .open(&mut open)
-            .default_size([540.0, 660.0])
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .min_width(440.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ScrollArea::vertical()
-                    .auto_shrink([false, true])
-                    .max_height((ui.available_height() - 52.0).max(120.0))
-                    .show(ui, |ui| body(ui, w, &t, &mut act, can_edit, editing));
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if primary_button(ui, &t, glyph::CHECK, "Close").clicked() {
-                        act = Some(Act::Close);
-                    }
-                    if ghost_button(
-                        ui,
-                        &t,
-                        Some(glyph::PROPERTIES),
-                        "Windows Properties…",
-                        false,
-                    )
-                    .on_hover_text(
-                        "Explorer's own dialog: sharing, security, previous versions and \
-                             tabs added by other apps",
-                    )
-                    .clicked()
-                    {
-                        act = Some(Act::Windows);
-                    }
-                    if ghost_button(ui, &t, Some(glyph::REFRESH), "Refresh", false).clicked() {
-                        act = Some(Act::Refresh);
-                    }
-                });
-            });
-        if !open {
-            act = Some(Act::Close);
-        }
-        let Some(act) = act else { return };
-        let paths = w.paths.clone();
-        match act {
-            Act::Close => self.features.props.close(),
-            Act::Refresh => self.open_properties(paths),
-            Act::Windows => {
-                use crate::shellmenu::{Request, Target};
-                self.send_shell(Request::Verb {
-                    target: Target::Items(paths),
-                    verb: "properties",
-                });
-            }
-            Act::Attr(flag, on) => self.change_properties(Change::Attr(flag, on)),
-            Act::ApplyLinux => self.change_properties(Change::Linux),
-            Act::Unblock => self.change_properties(Change::Unblock),
-            Act::OpenTarget(directory) => {
-                let side = self.navigation.active;
-                self.navigate(side, directory);
-            }
-            Act::Copy(text) => {
-                ctx.copy_text(text);
-                self.notify("Copied.");
-            }
-        }
+pub(super) fn show(ctx: &egui::Context, props: &mut Properties) -> Option<(Vec<PathBuf>, Act)> {
+    let t = Theme::get(ctx);
+    let editing = props.is_editing();
+    let can_edit = props.accepts_edits();
+    let Some(w) = &mut props.window else {
+        return None;
+    };
+    let mut act = None;
+    if !ctx.egui_wants_keyboard_input()
+        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        act = Some(Act::Close);
     }
+    let title = match w.paths.as_slice() {
+        [one] => format!(
+            "{} — Properties",
+            one.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| display_path(one))
+        ),
+        many => format!("{} items — Properties", many.len()),
+    };
+    let mut open = true;
+    egui::Window::new(title)
+        .id(Id::unique("props-window"))
+        .open(&mut open)
+        .default_size([540.0, 660.0])
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .min_width(440.0)
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height((ui.available_height() - 52.0).max(120.0))
+                .show(ui, |ui| body(ui, w, &t, &mut act, can_edit, editing));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if primary_button(ui, &t, glyph::CHECK, "Close").clicked() {
+                    act = Some(Act::Close);
+                }
+                if ghost_button(
+                    ui,
+                    &t,
+                    Some(glyph::PROPERTIES),
+                    "Windows Properties…",
+                    false,
+                )
+                .on_hover_text(
+                    "Explorer's own dialog: sharing, security, previous versions and \
+                         tabs added by other apps",
+                )
+                .clicked()
+                {
+                    act = Some(Act::Windows);
+                }
+                if ghost_button(ui, &t, Some(glyph::REFRESH), "Refresh", false).clicked() {
+                    act = Some(Act::Refresh);
+                }
+            });
+        });
+    if !open {
+        act = Some(Act::Close);
+    }
+
+    act.map(|act| (w.paths.clone(), act))
 }
 
 fn section(ui: &mut egui::Ui, t: &Theme, title: &str) {

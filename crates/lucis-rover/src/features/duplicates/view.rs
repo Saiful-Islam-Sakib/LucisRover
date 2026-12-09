@@ -7,11 +7,7 @@ use std::time::Duration;
 use egui::{Id, Modal, RichText, Sense, Ui};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::dups::Group;
-use lucis_rover_ops::exec::Policy;
-use lucis_rover_ops::step::Step;
 
-use crate::app::App;
-use crate::jobs::What;
 use crate::theme::{Theme, glyph};
 use crate::ui::repaint::wake;
 use crate::ui::widgets::{ghost_button, primary_button};
@@ -24,100 +20,53 @@ enum Row {
     File(usize, usize),
 }
 
-impl App {
-    /// Scans the selected folders on side `s`, or the folder it shows when none are selected.
-    pub(crate) fn open_find_duplicates(&mut self, s: usize) {
-        let mut roots: Vec<PathBuf> = self
-            .pane(s)
-            .selected_entries()
-            .filter(|e| e.is_dir)
-            .map(|e| e.path.clone())
-            .collect();
-        if roots.is_empty() {
-            match self.pane(s).current() {
-                Some(p) if p.is_dir() => roots.push(p.to_path_buf()),
-                _ => {
-                    self.notify("Open a folder to look for duplicates in.");
-                    return;
-                }
-            }
-        }
-        let mut d = DupFinder {
-            roots,
-            min_size: 1,
-            include_hidden: false,
-            scan: None,
-            done: None,
-            snapshot: None,
-            error: None,
-            groups: Vec::new(),
-            marked: Vec::new(),
-            freed: 0,
-        };
-        d.start(&wake(&self.ctx));
-        self.features.dups = Some(d);
-    }
+#[derive(Default)]
+pub(super) struct Outcome {
+    pub(super) close: bool,
+    pub(super) trash: Option<Vec<PathBuf>>,
+    pub(super) reveal: Option<PathBuf>,
+}
 
-    pub(crate) fn dups_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(d) = &mut self.features.dups else {
-            return;
-        };
-        d.poll();
-        if d.scan.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(120));
+pub(super) fn show(ctx: &egui::Context, d: &mut DupFinder) -> Outcome {
+    let t = Theme::get(ctx);
+    d.poll();
+    if d.scan.is_some() {
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+    let mut close = false;
+    let mut trash: Option<Vec<PathBuf>> = None;
+    let mut reveal: Option<PathBuf> = None;
+    let r = Modal::new(Id::unique("find-duplicates")).show(ctx, |ui| {
+        ui.set_width(820.0);
+        ui.heading("Find duplicate files");
+        let roots = d
+            .roots
+            .iter()
+            .map(|r| r.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        ui.label(RichText::new(format!("In {roots} and its subfolders")).color(t.muted));
+        ui.add_space(10.0);
+        options_row(ui, d, &t);
+        ui.add_space(10.0);
+        if let Some(error) = &d.error {
+            ui.label(RichText::new(error).color(t.warn));
+        } else if let Some(scan) = &d.scan {
+            scanning(ui, scan, &t);
+        } else if d.groups.is_empty() {
+            let (files, took) = d.done.unwrap_or_default();
+            empty(ui, &t, files, took, d.freed);
+        } else {
+            results(ui, d, &t, &mut reveal);
         }
-        let mut close = false;
-        let mut trash: Option<Vec<PathBuf>> = None;
-        let mut reveal: Option<PathBuf> = None;
-        let r = Modal::new(Id::unique("find-duplicates")).show(ctx, |ui| {
-            ui.set_width(820.0);
-            ui.heading("Find duplicate files");
-            let roots = d
-                .roots
-                .iter()
-                .map(|r| r.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            ui.label(RichText::new(format!("In {roots} and its subfolders")).color(t.muted));
-            ui.add_space(10.0);
-            options_row(ui, d, &t);
-            ui.add_space(10.0);
-            if let Some(error) = &d.error {
-                ui.label(RichText::new(error).color(t.warn));
-            } else if let Some(scan) = &d.scan {
-                scanning(ui, scan, &t);
-            } else if d.groups.is_empty() {
-                let (files, took) = d.done.unwrap_or_default();
-                empty(ui, &t, files, took, d.freed);
-            } else {
-                results(ui, d, &t, &mut reveal);
-            }
-            ui.add_space(10.0);
-            footer(ui, d, &t, &mut close, &mut trash);
-        });
-        if close || r.should_close() {
-            self.features.dups = None;
-            return;
-        }
-        if let Some(paths) = trash
-            && !paths.is_empty()
-        {
-            self.start_steps(
-                What::Trash(paths.clone()),
-                vec![Step::Trash(paths)],
-                Policy::Skip,
-            );
-        }
-        if let Some(path) = reveal
-            && let Some(dir) = path.parent()
-        {
-            let s = self.navigation.active;
-            self.navigation.sides[s].address = None;
-            self.pane_mut(s)
-                .navigate_selecting(dir.to_path_buf(), path.clone());
-            self.features.dups = None;
-        }
+        ui.add_space(10.0);
+        footer(ui, d, &t, &mut close, &mut trash);
+    });
+
+    Outcome {
+        close: close || r.should_close(),
+        trash,
+        reveal,
     }
 }
 

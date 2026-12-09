@@ -2,23 +2,20 @@
 //! compared with a pasted digest or with each other, saved as a checksum list, or checked
 //! against a list (`*.sha256`, `SHA256SUMS`, `*.md5`, `*.b3`, `*.sfv`, …).
 
-use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use egui::{Align, FontId, Id, Key, Layout, Modifiers, RichText, Ui};
 use lucis_rover_core::format::format_size;
 
-use crate::app::App;
-use crate::checksum::{self, Algo};
+use crate::checksum::Algo;
 use crate::theme::{self, Theme, glyph};
-use crate::ui::repaint::wake;
 use crate::ui::theme::status::{green, red};
 use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
 pub(crate) use super::state::Checksums;
 use super::state::*;
 
-enum Act {
+pub(super) enum Act {
     Toggle(Algo),
     Cancel,
     Save(Algo),
@@ -26,102 +23,29 @@ enum Act {
     Close,
 }
 
-impl App {
-    /// "Checksums…": the selected files, or the files named in a selected checksum list.
-    pub(crate) fn open_checksums(&mut self, s: usize) {
-        let paths: Vec<PathBuf> = self
-            .pane(s)
-            .selected_entries()
-            .filter(|e| !e.is_dir)
-            .map(|e| e.path.clone())
-            .collect();
-        if paths.is_empty() {
-            self.notify("Select one or more files to calculate checksums.");
-            return;
-        }
-        let mut on = [false; 6];
-        for a in Algo::ALL {
-            on[a.index()] = self
-                .preferences
-                .settings
-                .checksum_algos
-                .iter()
-                .any(|n| n == a.name());
-        }
-        if !on.contains(&true) {
-            on[Algo::Sha256.index()] = true;
-        }
-        if let [list] = paths.as_slice()
-            && checksum::is_list(list)
-        {
-            match checksum::read_list(list) {
-                Ok(entries) if !entries.is_empty() => {
-                    let rows = entries
-                        .into_iter()
-                        .map(|(p, a, h)| Row::new(p, Some((a, h))))
-                        .collect();
-                    self.features.checksums = Some(Checksums::new(
-                        rows,
-                        [false; 6],
-                        Some(list.clone()),
-                        &wake(&self.ctx),
-                    ));
-                    return;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    self.notify(format!("Couldn't read the checksum list: {e}"));
-                    return;
-                }
-            }
-        }
-        let rows = paths.into_iter().map(|p| Row::new(p, None)).collect();
-        self.features.checksums = Some(Checksums::new(rows, on, None, &wake(&self.ctx)));
+pub(super) fn show(ctx: &egui::Context, c: &mut Checksums) -> Option<Act> {
+    let t = Theme::get(ctx);
+    c.poll();
+    let mut act = None;
+    if !ctx.egui_wants_keyboard_input()
+        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+    {
+        act = Some(Act::Close);
+    }
+    let mut open = true;
+    egui::Window::new("Checksums")
+        .id(Id::unique("checksums"))
+        .open(&mut open)
+        .default_size([760.0, 460.0])
+        .min_size([520.0, 300.0])
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| body(ui, c, &t, &mut act));
+    if !open {
+        act = Some(Act::Close);
     }
 
-    pub(crate) fn checksums_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(c) = &mut self.features.checksums else {
-            return;
-        };
-        c.poll();
-        let mut act = None;
-        if !ctx.egui_wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-        {
-            act = Some(Act::Close);
-        }
-        let mut open = true;
-        egui::Window::new("Checksums")
-            .id(Id::unique("checksums"))
-            .open(&mut open)
-            .default_size([760.0, 460.0])
-            .min_size([520.0, 300.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| body(ui, c, &t, &mut act));
-        if !open {
-            act = Some(Act::Close);
-        }
-        let Some(act) = act else { return };
-        match act {
-            Act::Toggle(a) => {
-                c.on[a.index()] = !c.on[a.index()];
-                if c.list.is_none() {
-                    self.preferences.settings.checksum_algos =
-                        c.algos().iter().map(|a| a.name().to_owned()).collect();
-                }
-                c.start(&wake(ctx));
-            }
-            Act::Cancel => c.cancel(),
-            Act::Save(a) => c.save(a),
-            Act::CopyAll => {
-                ctx.copy_text(c.all_text());
-                c.status = Some("Copied".to_owned());
-            }
-            Act::Close => self.features.checksums = None,
-        }
-    }
+    act
 }
 
 fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
