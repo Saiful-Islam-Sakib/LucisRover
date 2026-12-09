@@ -1124,6 +1124,7 @@ impl App {
             self.plugins.block_actions();
             self.components.begin_shutdown();
             self.updater.begin_shutdown();
+            self.block_terminal();
             self.cloud.block_configuration();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
@@ -1142,7 +1143,8 @@ impl App {
                 || self.network.connections_running()
                 || self.plugins.actions_running()
                 || self.components.installing()
-                || self.updater.is_busy();
+                || self.updater.is_busy()
+                || self.terminal_busy();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1176,6 +1178,7 @@ impl App {
         self.plugins.block_actions();
         self.components.begin_shutdown();
         self.updater.begin_shutdown();
+        self.block_terminal();
         self.cloud.block_configuration();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
@@ -1200,6 +1203,7 @@ impl App {
             ));
             return;
         }
+        self.stop_terminal();
         self.archive.cancel_openings();
         self.storage.close_inventory();
         self.drive_health.cancel_reads();
@@ -1222,6 +1226,7 @@ impl App {
         self.plugins.resume_actions();
         self.components.keep_running();
         self.updater.keep_running();
+        self.resume_terminal();
         self.cloud.resume_configuration();
         if let Err(error) = self
             .plugins
@@ -1257,7 +1262,8 @@ impl App {
             || self.plugins.actions_running()
             || self.components.installing()
             || self.cloud.configuration_running()
-            || self.updater.is_busy();
+            || self.updater.is_busy()
+            || self.terminal_busy();
         if self.ops.quitting
             && !self.ops.busy()
             && !finishing

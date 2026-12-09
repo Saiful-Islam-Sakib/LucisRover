@@ -118,6 +118,7 @@ impl eframe::App for App {
         notices.extend(self.poll_network_connections());
         notices.extend(self.poll_network_reads());
         notices.extend(self.poll_components());
+        notices.extend(self.poll_terminal());
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
         }
@@ -216,6 +217,11 @@ impl eframe::App for App {
         if self.updater.is_busy() {
             eprintln!(
                 "App exit bypassed accepted update completion; update effects are unconfirmed."
+            );
+        }
+        if self.terminal_busy() {
+            eprintln!(
+                "App exit bypassed terminal completion; owned shell/console cleanup is still pending."
             );
         }
         if self.restart_on_exit

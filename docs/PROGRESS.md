@@ -100,7 +100,10 @@ uses authenticated, peer-verified control: only confirmed read-only, clean VFS s
 graceful exit. Writable or uncertain state retains the process/cache and pauses closing; the user
 declined forced disconnect. Update checks/downloads/installation, startup cleanup and version
 switching now have one named actual-exit owner, bounded receipts and normal-close protection.
-Terminal and confirmed program-close ownership, feature-model composition and persistence remain.
+Terminal startup/read/write/resize/close now retain named owned tasks and the original native
+process handle. Close/Restart and normal quit retain the old session until native resources,
+the original process and workers have actually finished; hidden polling reports failures.
+Confirmed program-close ownership, feature-model composition and persistence remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2812,6 +2815,38 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   No version/dependency changes. Terminal startup/reader/writer/close ownership is next,
   retaining native call limitations rather than claiming arbitrary descendant containment;
   program-close and other Phase 3-5/full workspace/system work remains unfinished.
+
+- Embedded-terminal ownership is complete. A headless session owns named startup/read/write/
+  resize/close work, native console resources and the retained original process. Close/Restart
+  cannot replace an unfinished session; normal close blocks input, confirms shell interruption
+  and waits for actual process/task exit. Keep running retains shutdown already started.
+  EOF is not process exit; domain/late failures remain visible. Reader output continues draining
+  after parser/wake failure, avoiding an abandoned reader during blocking native console close.
+  Console calls have a separate mutex and stay off the UI thread; hidden-view polling continues.
+  Input/cursor replies have separate bounded queues, ordinary input cannot starve indefinitely,
+  and oversized paste is rejected without partial enqueue. Titles/diagnostics are bounded.
+  Existing VT rendering/scrollback/color behavior remains; typed overlay ownership now prevents
+  modal/palette input reaching the shell. Follow retains native namespaces and literal quotes,
+  rejecting NUL/newlines/unrepresentable UTF-16 instead of selecting display aliases.
+  Invalid real CWD is an explicit worker startup error, not a silent home fallback.
+  An additional injected case verifies Close during startup never creates a shell or reports
+  intentional cancellation as a failure. Ten new runnable cases include bounded owned System32
+  CMD execution, retained original exit 259 and actual console/worker completion.
+  Final gate: **41 passed / one supervised child entrypoint ignored**, formatting, strict
+  platform/app all-target Clippy, app build and whitespace pass
+  (`terminal-owner-cancellation-final-gate`). The guarded child is run by its passing bounded
+  parent; it is not an untested native-path claim. Final isolated app replay explicitly exits
+  zero (PID 8048), matches the accepted cloud dialog over 2,052,000 pixels at zero tolerances/
+  no masks and preserves metadata, fixture hashes and absence of backend config.
+  Binary SHA: `3F40559944A6FD75773656B628F32860AB0CD76560A3940C790043CB491DA59C`.
+  Evidence: `refactor-terminal-tasks/ownership-verification.json`.
+  No default PowerShell/user-profile or native terminal/pending-quit UI replay is claimed.
+  Native calls remain boundary-cancellable; portable-pty provides no creation-time private-job/
+  arbitrary descendant/service/Linux guarantee. Emergency Drop retains original resources in
+  named cleanup; emergency task-spawn failure explicitly logs and retains them until process
+  exit rather than blocking the dying UI or claiming normal shutdown. Broader shell/provider/
+  path compatibility remains Phase 4 work. Confirmed program-close, remaining Phase 3-5 seams
+  and final full workspace/system/regression gates are still incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

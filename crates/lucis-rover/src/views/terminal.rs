@@ -3,172 +3,51 @@
 //! the folder you browse when it's sitting at a prompt, and supports selection, copy (Ctrl+C
 //! with a selection), paste (Ctrl+V or right-click) and scrollback.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use egui::{
     Color32, CornerRadius, Event, EventFilter, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke,
     Ui, Vec2,
 };
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::app::App;
+use crate::services::terminal::{Parser, Session};
 use crate::theme::{self, Theme, glyph};
 
-const SCROLLBACK: usize = 5000;
 const FONT_SIZE: f32 = 13.0;
 const HEADER_H: f32 = 30.0;
 
-/// Collects what the screen parser can't act on by itself.
-#[derive(Default)]
-struct Cb {
-    title: String,
-    /// Answers to queries (ConPTY asks for the cursor position at startup).
-    replies: Vec<u8>,
-}
-
-impl vt100::Callbacks for Cb {
-    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
-        self.title = String::from_utf8_lossy(title).into_owned();
-    }
-
-    fn unhandled_csi(
-        &mut self,
-        screen: &mut vt100::Screen,
-        i1: Option<u8>,
-        _i2: Option<u8>,
-        params: &[&[u16]],
-        c: char,
-    ) {
-        if c == 'n' && i1.is_none() && params.first().and_then(|p| p.first()) == Some(&6) {
-            let (r, c) = screen.cursor_position();
-            self.replies
-                .extend_from_slice(format!("\x1b[{};{}R", r + 1, c + 1).as_bytes());
-        }
-    }
-}
-
-type Parser = vt100::Parser<Cb>;
-
 pub(crate) struct Term {
+    session: Session,
     parser: Arc<Mutex<Parser>>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
-    exited: Arc<AtomicBool>,
     size: (u16, u16),
-    pub shell: &'static str,
     /// The folder the shell was last sent to.
     synced: Option<PathBuf>,
     /// Text selection as (row, col) in screen cells: anchor and current end.
     sel: Option<((u16, u16), (u16, u16))>,
 }
 
-impl Drop for Term {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-    }
-}
-
-fn on_path(exe: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
-}
-
-fn shell() -> &'static str {
-    if on_path("pwsh.exe") {
-        "pwsh.exe"
-    } else {
-        "powershell.exe"
-    }
-}
-
-fn nz(v: u16) -> std::num::NonZeroU16 {
-    std::num::NonZeroU16::new(v.max(1)).unwrap_or(std::num::NonZeroU16::MIN)
-}
-
 impl Term {
     pub fn spawn(cwd: &Path, rows: u16, cols: u16, ctx: &egui::Context) -> Result<Self, String> {
-        let size = PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        };
-        let pair = native_pty_system()
-            .openpty(size)
-            .map_err(|e| format!("Couldn't open a console: {e}"))?;
-        let shell = shell();
-        let mut cmd = CommandBuilder::new(shell);
-        cmd.arg("-NoLogo");
-        cmd.cwd(cwd);
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| format!("Couldn't start {shell}: {e}"))?;
-        drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
-            pair.master.take_writer().map_err(|e| e.to_string())?,
-        ));
-        let parser = Arc::new(Mutex::new(Parser::new_with_callbacks(
-            nz(rows),
-            nz(cols),
-            SCROLLBACK,
-            Cb::default(),
-        )));
-        let exited = Arc::new(AtomicBool::new(false));
-        let (p, w, x, ctx) = (parser.clone(), writer.clone(), exited.clone(), ctx.clone());
-        std::thread::Builder::new()
-            .name("terminal-read".into())
-            .spawn(move || {
-                let mut buf = [0u8; 16 * 1024];
-                loop {
-                    match reader.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let replies = {
-                                let Ok(mut p) = p.lock() else { break };
-                                p.process(&buf[..n]);
-                                std::mem::take(&mut p.callbacks_mut().replies)
-                            };
-                            if !replies.is_empty()
-                                && let Ok(mut w) = w.lock()
-                            {
-                                let _ = w.write_all(&replies);
-                                let _ = w.flush();
-                            }
-                            ctx.request_repaint();
-                        }
-                    }
-                }
-                x.store(true, Ordering::Relaxed);
-                ctx.request_repaint();
-            })
-            .map_err(|e| e.to_string())?;
+        let session = Session::spawn(cwd, rows, cols, &crate::ui::repaint::wake(ctx))?;
+        let parser = session.parser.clone();
         Ok(Self {
+            session,
             parser,
-            writer,
-            master: pair.master,
-            child,
-            exited,
             size: (rows, cols),
-            shell,
             synced: Some(cwd.to_path_buf()),
             sel: None,
         })
     }
 
     pub fn exited(&self) -> bool {
-        self.exited.load(Ordering::Relaxed)
+        self.session.exited()
     }
 
     pub fn send(&self, bytes: &[u8]) {
-        if let Ok(mut w) = self.writer.lock() {
-            let _ = w.write_all(bytes);
-            let _ = w.flush();
+        if let Err(error) = self.session.send(bytes) {
+            self.session.report(error);
         }
     }
 
@@ -176,56 +55,79 @@ impl Term {
         if self.size == (rows, cols) {
             return;
         }
-        self.size = (rows, cols);
-        if let Ok(mut p) = self.parser.lock() {
-            p.set_size(nz(rows), nz(cols));
+        if !self.session.stopping()
+            && let Err(error) = self.session.resize(rows, cols)
+        {
+            self.session.report(error);
+            return;
         }
-        let _ = self.master.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        self.size = (rows, cols);
+        match self.parser.lock() {
+            Ok(mut parser) => parser.set_size(
+                crate::services::terminal::nz(rows),
+                crate::services::terminal::nz(cols),
+            ),
+            Err(_) => self
+                .session
+                .report("Terminal screen resize lock is poisoned."),
+        }
     }
 
     pub fn title(&self) -> String {
-        self.parser
-            .lock()
-            .map(|p| p.callbacks().title.clone())
-            .unwrap_or_default()
+        match self.parser.lock() {
+            Ok(parser) => parser.callbacks().title.clone(),
+            Err(_) => {
+                self.session
+                    .report("Terminal screen title lock is poisoned.");
+                "Terminal screen unavailable".into()
+            }
+        }
     }
 
     /// Changes the shell's folder when it's idle at a prompt (nothing typed, no full-screen
     /// app); otherwise waits for a later frame.
     fn follow(&mut self, want: &Path) {
-        if self.synced.as_deref() == Some(want) || self.exited() {
+        if self.synced.as_deref() == Some(want) || self.exited() || self.session.stopping() {
             return;
         }
-        let at_prompt = self.parser.lock().is_ok_and(|p| {
-            let s = p.screen();
-            if s.alternate_screen() || s.scrollback() > 0 {
-                return false;
+        let at_prompt = match self.parser.lock() {
+            Ok(p) => {
+                let s = p.screen();
+                if s.alternate_screen() || s.scrollback() > 0 {
+                    false
+                } else {
+                    let (row, col) = s.cursor_position();
+                    let cols = s.size().1.get();
+                    let before = s.contents_between(row, 0, row, col);
+                    let line = s.contents_between(row, 0, row, cols);
+                    before.trim_end().chars().last().is_some_and(prompt_end)
+                        && line.trim_end() == before.trim_end()
+                }
             }
-            let (row, col) = s.cursor_position();
-            let cols = s.size().1.get();
-            let before = s.contents_between(row, 0, row, col);
-            let line = s.contents_between(row, 0, row, cols);
-            before.trim_end().chars().last().is_some_and(prompt_end)
-                && line.trim_end() == before.trim_end()
-        });
+            Err(_) => {
+                self.session
+                    .report("Terminal follow-folder screen lock is poisoned.");
+                return;
+            }
+        };
         if !at_prompt {
             return;
         }
-        let p = want.to_string_lossy().replace('\'', "''");
-        self.send(format!("Set-Location -LiteralPath '{p}'\r").as_bytes());
-        self.synced = Some(want.to_path_buf());
+        match location_command(want).and_then(|command| self.session.send(command.as_bytes())) {
+            Ok(()) => self.synced = Some(want.to_path_buf()),
+            Err(error) => self.session.report(error),
+        }
     }
 
     fn paste(&self, text: &str) {
-        let bracketed = self
-            .parser
-            .lock()
-            .is_ok_and(|p| p.screen().bracketed_paste());
+        let bracketed = match self.parser.lock() {
+            Ok(parser) => parser.screen().bracketed_paste(),
+            Err(_) => {
+                self.session
+                    .report("Terminal paste screen lock is poisoned.");
+                return;
+            }
+        };
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         if bracketed {
             self.send(format!("\x1b[200~{text}\x1b[201~").as_bytes());
@@ -235,18 +137,41 @@ impl Term {
     }
 
     fn scroll_to_bottom(&self) {
-        if let Ok(mut p) = self.parser.lock() {
-            p.screen_mut().set_scrollback(0);
+        match self.parser.lock() {
+            Ok(mut parser) => parser.screen_mut().set_scrollback(0),
+            Err(_) => self
+                .session
+                .report("Terminal scrollback screen lock is poisoned."),
         }
     }
 
-    fn selected_text(&self) -> Option<String> {
-        let (a, b) = self.sel?;
+    fn selected_text(&self) -> Result<Option<String>, String> {
+        let Some((a, b)) = self.sel else {
+            return Ok(None);
+        };
         let (s, e) = if a <= b { (a, b) } else { (b, a) };
-        let p = self.parser.lock().ok()?;
+        let p = self
+            .parser
+            .lock()
+            .map_err(|_| "Terminal selection screen lock is poisoned.".to_owned())?;
         let text = p.screen().contents_between(s.0, s.1, e.0, e.1 + 1);
-        (!text.is_empty()).then_some(text)
+        Ok((!text.is_empty()).then_some(text))
     }
+}
+
+fn location_command(path: &Path) -> Result<String, String> {
+    let path = lucis_rover_core::path::os_path(path);
+    let path = path
+        .to_str()
+        .filter(|path| !path.contains(['\0', '\r', '\n']))
+        .ok_or_else(|| {
+            "This native folder name cannot be represented safely in a PowerShell command. Terminal follow was not sent."
+                .to_owned()
+        })?;
+    Ok(format!(
+        "Set-Location -LiteralPath '{}'\r",
+        path.replace('\'', "''")
+    ))
 }
 
 /// The bytes a key press sends, as a VT terminal would.
@@ -349,7 +274,62 @@ enum HeaderAction {
 }
 
 impl App {
+    pub(crate) fn terminal_busy(&self) -> bool {
+        self.term
+            .as_ref()
+            .is_some_and(|term| term.session.is_busy())
+    }
+
+    pub(crate) fn block_terminal(&mut self) {
+        if let Some(term) = &mut self.term {
+            term.session.begin_shutdown();
+        }
+    }
+
+    pub(crate) fn stop_terminal(&mut self) {
+        self.term_restart = false;
+        if let Some(term) = &mut self.term {
+            term.session.request_close();
+        }
+    }
+
+    pub(crate) fn resume_terminal(&mut self) {
+        if let Some(term) = &mut self.term {
+            term.session.keep_running();
+        }
+    }
+
+    pub(crate) fn poll_terminal(&mut self) -> Vec<String> {
+        let Some(term) = &mut self.term else {
+            return Vec::new();
+        };
+        let update = term.session.poll();
+        let stopping = term.session.stopping();
+        let remove = term.session.removable();
+        if update.failed {
+            if self.ops.quitting || self.ops.confirm_quit {
+                self.cancel_quit();
+            }
+            if stopping {
+                self.term_restart = false;
+                self.term_open = true;
+            }
+        } else if remove {
+            self.term = None;
+            if self.term_restart && !self.ops.quitting {
+                self.term_restart = false;
+                self.term_open = true;
+                self.term_focus_request = true;
+            }
+        }
+        update.notices
+    }
+
     pub(crate) fn toggle_terminal(&mut self) {
+        if self.ops.quitting || self.ops.confirm_quit {
+            self.notify("Choose Keep running before opening the terminal.");
+            return;
+        }
         self.term_open = !self.term_open;
         self.term_focus_request = self.term_open;
         if !self.term_open {
@@ -357,13 +337,14 @@ impl App {
         }
     }
 
-    /// The folder the terminal should be in: the active pane's folder when it's a real one.
+    /// The active filesystem location; the native worker validates its working directory.
     fn term_folder(&self) -> Option<PathBuf> {
         self.current(self.active)
-            .filter(|p| !lucis_rover_core::path::is_page(p) && p.is_dir())
+            .filter(|p| !lucis_rover_core::path::is_page(p))
     }
 
     pub(crate) fn terminal_panel(&mut self, ui: &mut Ui) {
+        let terminal_input = self.terminal_keyboard_allowed();
         let t = Theme::get(ui.ctx());
         let full = ui.max_rect();
         ui.allocate_rect(full, Sense::hover());
@@ -378,7 +359,7 @@ impl App {
             Some(term) => {
                 let t = term.title();
                 if t.is_empty() {
-                    term.shell.trim_end_matches(".exe").to_owned()
+                    term.session.shell.trim_end_matches(".exe").to_owned()
                 } else {
                     t
                 }
@@ -430,14 +411,29 @@ impl App {
             bx -= 28.0;
         }
         match action {
-            Some(HeaderAction::Restart) => self.term = None,
+            Some(HeaderAction::Restart) if self.ops.quitting || self.ops.confirm_quit => {
+                self.notify("Choose Keep running before restarting the terminal.");
+                return;
+            }
+            Some(HeaderAction::Restart) => {
+                if let Some(term) = &mut self.term {
+                    self.term_restart = true;
+                    term.session.request_close();
+                } else {
+                    self.term_restart = false;
+                    self.term_focus_request = true;
+                }
+            }
             Some(HeaderAction::Hide) => {
                 self.term_open = false;
                 self.term_focused = false;
                 return;
             }
             Some(HeaderAction::Close) => {
-                self.term = None;
+                self.term_restart = false;
+                if let Some(term) = &mut self.term {
+                    term.session.request_close();
+                }
                 self.term_open = false;
                 self.term_focused = false;
                 return;
@@ -456,6 +452,20 @@ impl App {
 
         let want = self.term_folder();
         if self.term.is_none() {
+            if self.ops.quitting
+                || self.ops.confirm_quit
+                || ui.ctx().input(|input| input.viewport().close_requested())
+            {
+                theme::paint_text(
+                    ui,
+                    body,
+                    "Choose Keep running before starting a terminal.",
+                    FontId::proportional(t.small()),
+                    t.warn,
+                    false,
+                );
+                return;
+            }
             let cwd = want
                 .clone()
                 .or_else(dirs::home_dir)
@@ -518,16 +528,22 @@ impl App {
         }
         if resp.secondary_clicked() {
             resp.request_focus();
-            if let Some(text) = term.selected_text() {
-                ui.ctx().copy_text(text);
-                term.sel = None;
-            } else if let Some(text) = crate::winops::clipboard_text() {
-                term.paste(&text);
+            match term.selected_text() {
+                Ok(Some(text)) => {
+                    ui.ctx().copy_text(text);
+                    term.sel = None;
+                }
+                Ok(None) => {
+                    if let Some(text) = crate::winops::clipboard_text() {
+                        term.paste(&text);
+                    }
+                }
+                Err(error) => term.session.report(error),
             }
         }
         let focused = resp.has_focus();
         self.term_focused = focused;
-        if focused {
+        if focused && terminal_input {
             ui.memory_mut(|mem| {
                 mem.set_focus_lock_filter(
                     id,
@@ -539,10 +555,14 @@ impl App {
                     },
                 )
             });
-            let app_cursor = term
-                .parser
-                .lock()
-                .is_ok_and(|p| p.screen().application_cursor());
+            let app_cursor = match term.parser.lock() {
+                Ok(parser) => parser.screen().application_cursor(),
+                Err(_) => {
+                    term.session
+                        .report("Terminal keyboard screen lock is poisoned.");
+                    return;
+                }
+            };
             let events = ui.input(|i| i.events.clone());
             let mut hide = false;
             let mut typed = false;
@@ -562,15 +582,17 @@ impl App {
                         term.paste(&s);
                         typed = true;
                     }
-                    Event::Copy => {
-                        if let Some(text) = term.selected_text() {
+                    Event::Copy => match term.selected_text() {
+                        Ok(Some(text)) => {
                             ui.ctx().copy_text(text);
                             term.sel = None;
-                        } else {
+                        }
+                        Ok(None) => {
                             term.send(b"\x03");
                             typed = true;
                         }
-                    }
+                        Err(error) => term.session.report(error),
+                    },
                     Event::Cut => term.send(b"\x18"),
                     Event::Key {
                         key,
@@ -600,12 +622,19 @@ impl App {
         }
         if resp.hovered() {
             let dy = ui.input(|i| i.smooth_scroll_delta.y);
-            if dy != 0.0
-                && let Ok(mut p) = term.parser.lock()
-            {
-                let lines = (dy / ch).round() as i64;
-                let cur = p.screen().scrollback() as i64;
-                p.screen_mut().set_scrollback((cur + lines).max(0) as usize);
+            if dy != 0.0 {
+                match term.parser.lock() {
+                    Ok(mut parser) => {
+                        let lines = (dy / ch).round() as i64;
+                        let cur = parser.screen().scrollback() as i64;
+                        parser
+                            .screen_mut()
+                            .set_scrollback((cur + lines).max(0) as usize);
+                    }
+                    Err(_) => term
+                        .session
+                        .report("Terminal scrolling screen lock is poisoned."),
+                }
             }
         }
 
@@ -623,6 +652,14 @@ impl App {
         let in_sel = |r: u16, c: u16| sel.is_some_and(|(s, e)| (r, c) >= s && (r, c) <= e);
         let exited = term.exited();
         let Ok(p) = term.parser.lock() else {
+            theme::paint_text(
+                ui,
+                body,
+                "Terminal screen is unavailable. Restart the terminal; its resources remain owned.",
+                FontId::proportional(t.small()),
+                t.danger,
+                false,
+            );
             return;
         };
         let screen = p.screen();
@@ -683,25 +720,32 @@ impl App {
             }
         }
         drop(p);
-        if exited {
+        if exited || term.session.stopping() || term.session.error().is_some() {
             let r = Rect::from_min_size(
                 Pos2::new(body.left(), body.bottom() - 26.0),
                 Vec2::new(body.width(), 24.0),
             );
             painter.rect_filled(r, 4, t.surface);
+            let status = term.session.error().unwrap_or(if term.session.stopping() {
+                "Ending the shell and waiting for its console and workers to exit..."
+            } else {
+                "The shell has exited. Click here and press Enter to start a new one."
+            });
             theme::paint_text(
                 ui,
                 r.shrink2(Vec2::new(8.0, 0.0)),
-                "The shell has exited. Click here and press Enter to start a new one.",
+                status,
                 FontId::proportional(t.small()),
                 t.warn,
                 false,
             );
+            ui.interact(r, id.with("terminal-status"), Sense::hover())
+                .on_hover_text(status);
         }
         if self.term_restart {
-            self.term_restart = false;
-            self.term = None;
-            self.term_focus_request = true;
+            if !term.session.stopping() {
+                term.session.request_close();
+            }
             ui.ctx().request_repaint();
         }
     }
@@ -716,11 +760,31 @@ fn prompt_end(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::terminal::{Cb, nz};
 
     #[test]
     fn recognises_prompts() {
         assert!(prompt_end('>') && prompt_end('❯') && prompt_end('$'));
         assert!(!prompt_end('a') && !prompt_end(')'));
+    }
+
+    #[test]
+    fn follow_preserves_quotes_and_rejects_unrepresentable_native_paths() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        assert_eq!(
+            location_command(Path::new("C:\\O'Connor\\folder ")).unwrap(),
+            "Set-Location -LiteralPath '\\\\?\\C:\\O''Connor\\folder '\r"
+        );
+        let raw = PathBuf::from(OsString::from_wide(&[
+            b'C' as u16,
+            b':' as u16,
+            b'\\' as u16,
+            0xd801,
+            b'x' as u16,
+        ]));
+        assert!(location_command(&raw).is_err());
+        assert!(location_command(Path::new("C:\\folder\0alias")).is_err());
+        assert!(location_command(Path::new("C:\\folder\r\nexit")).is_err());
     }
 
     #[test]

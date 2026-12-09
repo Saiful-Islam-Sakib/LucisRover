@@ -25,6 +25,7 @@ pub(crate) mod search;
 pub(crate) mod shell_host;
 pub(crate) mod snippets;
 pub(crate) mod stores;
+pub(crate) mod terminal;
 pub(crate) mod tools;
 pub(crate) mod tree_children;
 pub(crate) mod update;

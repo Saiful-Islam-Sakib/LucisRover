@@ -304,6 +304,7 @@ impl App {
         let component_installation = self.components.installing();
         let component_reads = self.components.reads_running();
         let app_update = self.updater.is_busy();
+        let terminal = self.terminal_busy();
         let persistence =
             self.ops.persistence_pending() || storage_persistence || cloud_persistence;
         let closing = self.ops.quitting;
@@ -318,6 +319,8 @@ impl App {
             else if plugin_action { "A plugin request is still running" }
             else if component_installation { "A component request is still running" }
             else if app_update { "An app update request is still running" }
+            else if terminal && closing { "Ending the terminal session" }
+            else if terminal { "The terminal is still active" }
             else if cloud_configuration { "A cloud configuration request is still running" }
             else if cloud_mounts && closing { "Disconnecting cloud drives" }
             else if cloud_mounts { "Cloud drives are still active" }
@@ -392,6 +395,9 @@ impl App {
             if app_update {
                 ui.label("Closing waits for accepted app checks, downloads, installation, version switching and cleanup to finish. Keep running retains the original request; a failure pauses closing.");
             }
+            if terminal {
+                ui.label("Closing ends the owned shell and its console, which can interrupt running terminal commands. The app waits for the original process, output reader and input/console workers to exit. Native console calls may need time; Keep running retains any shutdown already started.");
+            }
             if cloud_configuration {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
@@ -444,6 +450,7 @@ impl App {
                     else if component_installation { "Finish component request and close" }
                     else if cloud_configuration { "Finish cloud request and close" }
                     else if cloud_mounts { "Disconnect cloud drives and close" }
+                    else if terminal && !transfers { "End terminal and close" }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }

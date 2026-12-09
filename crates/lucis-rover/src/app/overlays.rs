@@ -54,6 +54,13 @@ overlay_registry! {
 }
 
 impl App {
+    pub(crate) fn terminal_keyboard_allowed(&self) -> bool {
+        matches!(
+            OVERLAYS.keyboard_owner(self),
+            None | Some((_, Keyboard::Terminal))
+        )
+    }
+
     pub(super) fn overlay_keys(&mut self, ctx: &egui::Context) {
         match OVERLAYS.keyboard_owner(self) {
             Some((_, Keyboard::Dialog | Keyboard::Terminal)) => {}
