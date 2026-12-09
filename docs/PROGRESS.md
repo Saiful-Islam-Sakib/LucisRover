@@ -4304,6 +4304,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Parent shell extraction: `c19fba6`. Bookmark metadata and the broader provider/
   native-identity, Phase 3-5/final gates remain incomplete.
 
+### Native bookmark activation metadata (complete)
+- Bookmark activation inspects the actual native path, not a trailing-dot/space
+  alias. Missing/unreadable/NUL paths now produce a notification without launching
+  or silently navigating. This PC, Network, server pages and FTP addresses retain
+  their existing routing without filesystem inspection.
+- Two actual owned regressions reproduce the previous literal-file misclassification
+  and suppressed missing-target error. Three added cases cover original files versus
+  different-kind display aliases, native UTF-16, directory aliases, inspection errors
+  and virtual pages. All **17 selected app cases** pass, formatting, strict app
+  all-target Clippy/build/whitespace pass (`native-bookmark-metadata-red`,
+  `native-bookmark-metadata-final-gate`). An intermediate simultaneous test-directory
+  name collision was corrected with a local atomic sequence, not a product fix.
+  Core's eight path cases passed the immediately preceding classification gate.
+- Native shell path/input work is complete within the checked adapter contracts;
+  unsupported shell literal names fail explicitly rather than selecting aliases.
+  No actual association/menu/FTP/network/clipboard/UAC/UI/full-workspace or delayed
+  physical-object guarantee is claimed. Parent: `6a316af`. Remaining platform/
+  provider/identity/store, Phase 5 and final system/regression gates remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
