@@ -16,6 +16,7 @@ use std::{
 use lucis_rover_content::{extract, store::Searcher};
 use lucis_rover_index::store::F_DIR;
 
+use super::change_log::{self, ChangedPaths, History, PendingPaths, Revision};
 pub(crate) use super::snippets::SNIPPET_WIDTH;
 use super::tasks::{self, CancelToken, Task, Wake};
 use crate::index_svc;
@@ -77,6 +78,8 @@ pub(crate) struct Shared {
     cancel: CancelToken,
     /// Bumped after each commit (search results may have changed).
     pub changes: AtomicU64,
+    epoch: AtomicU64,
+    history: Mutex<History>,
     excludes: Excludes,
     names: Arc<index_svc::Shared>,
     wake: Wake,
@@ -89,9 +92,18 @@ impl Shared {
         searcher: Searcher,
         phase: Phase,
     ) -> Arc<Self> {
+        Self::fixture_with_names(index_svc::Shared::fixture(names), searcher, phase)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_with_names(
+        names: Arc<index_svc::Shared>,
+        searcher: Searcher,
+        phase: Phase,
+    ) -> Arc<Self> {
         let shared = Arc::new(Self::new(
             &Wanted {
-                names: index_svc::Shared::fixture(names),
+                names,
                 excludes: Vec::new(),
             },
             &Wake::new(|_| {}),
@@ -99,6 +111,19 @@ impl Shared {
         shared.status().unwrap().searcher = Some(searcher);
         shared.set_phase(phase).unwrap();
         shared
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_finish(
+        &self,
+        store: &mut lucis_rover_content::store::Store,
+        changed: &[&Path],
+    ) -> Result<(), String> {
+        let mut paths = PendingPaths::default();
+        for path in changed {
+            worker::include_existing(&mut paths, path);
+        }
+        worker::finish(self, store, &mut paths, self.name_revision(), None)
     }
 
     fn new(wanted: &Wanted, wake: &Wake) -> Self {
@@ -114,6 +139,8 @@ impl Shared {
             queued: AtomicUsize::new(0),
             cancel: CancelToken::default(),
             changes: AtomicU64::new(0),
+            epoch: AtomicU64::new(0),
+            history: Mutex::new(History::default()),
             excludes: Excludes::new(&wanted.excludes),
             names: wanted.names.clone(),
             wake: wake.clone(),
@@ -129,6 +156,63 @@ impl Shared {
 
     pub fn searcher(&self) -> Result<Option<Searcher>, String> {
         Ok(self.status()?.searcher.clone())
+    }
+
+    pub fn revision(&self) -> Revision {
+        (
+            self.epoch.load(Ordering::Relaxed),
+            self.changes.load(Ordering::Relaxed),
+        )
+    }
+
+    pub fn try_changes_since(
+        &self,
+        since: Revision,
+        root: &Path,
+    ) -> Result<Option<ChangedPaths>, String> {
+        let _status = match self.status.try_lock() {
+            Ok(status) => status,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                self.cancel.cancel();
+                return Err("The content-index state lock is poisoned.".into());
+            }
+        };
+        let paths = match self.history.try_lock() {
+            Ok(history) => history.since(Some(since), self.revision()),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("The content-index revision-history lock is poisoned.".into());
+            }
+        };
+        if paths.is_empty() {
+            return Ok(Some(paths));
+        }
+        let Some(names) = self.names.try_read()? else {
+            return Ok(None);
+        };
+        Ok(Some(
+            if index_svc::scopes_are_lexical(&names, root, &paths) {
+                paths
+            } else {
+                ChangedPaths::All
+            },
+        ))
+    }
+
+    fn publish_changes(&self, paths: PendingPaths) -> Result<(), String> {
+        {
+            let _status = self.status()?;
+            let revision = change_log::next_revision(self.revision())?;
+            self.history
+                .lock()
+                .map_err(|_| "The content-index revision-history lock is poisoned.")?
+                .record(revision, paths);
+            self.epoch.store(revision.0, Ordering::Relaxed);
+            self.changes.store(revision.1, Ordering::Relaxed);
+        }
+        self.wake.request();
+        Ok(())
     }
 
     pub fn phase(&self) -> Phase {

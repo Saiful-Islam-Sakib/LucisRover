@@ -142,7 +142,7 @@ fn indexed_paths(shared: &Shared, term: &str) -> Vec<String> {
     paths
 }
 
-fn watched_same_stamp_change(preserve_timestamp: bool) {
+fn watched_same_stamp_change(preserve_timestamp: bool, alias: bool) {
     use std::{os::windows::fs::OpenOptionsExt, time::UNIX_EPOCH};
 
     let mut fixture = Fixture::new();
@@ -155,6 +155,9 @@ fn watched_same_stamp_change(preserve_timestamp: bool) {
     let unrelated = kept.join("unrelated.txt");
     fs::write(&path, b"before inside").unwrap();
     fs::write(&unrelated, b"unrelated body").unwrap();
+    if alias {
+        fs::hard_link(&path, kept.join("alias.unindexed")).unwrap();
+    }
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -170,6 +173,7 @@ fn watched_same_stamp_change(preserve_timestamp: bool) {
     let names = fixture.shared().names.clone();
     let shared = start_pass(&mut fixture, &names, &[]);
     assert!(shared.ready(), "{:?}", shared.phase());
+    let revision = shared.revision();
     assert_eq!(
         indexed_paths(&shared, "before"),
         [path.to_string_lossy().into_owned()]
@@ -217,6 +221,13 @@ fn watched_same_stamp_change(preserve_timestamp: bool) {
     assert!(indexed_paths(&shared, "before").is_empty());
     assert_eq!(shared.done.load(Ordering::Relaxed), 1);
     assert_eq!(shared.queued.load(Ordering::Relaxed), 1);
+    let scopes = shared.try_changes_since(revision, &kept).unwrap().unwrap();
+    assert!(scopes.affects(&changed));
+    assert_eq!(
+        scopes.affects(&kept),
+        alias,
+        "Ordinary commits stay local; native hard-link aliases require a global refresh"
+    );
     assert_eq!(
         indexed_paths(&shared, "unrelated"),
         [unrelated.to_string_lossy().into_owned()]
@@ -225,12 +236,17 @@ fn watched_same_stamp_change(preserve_timestamp: bool) {
 
 #[test]
 fn watched_same_size_same_second_edits_refresh_only_the_affected_source() {
-    watched_same_stamp_change(false);
+    watched_same_stamp_change(false, false);
 }
 
 #[test]
 fn watched_metadata_preserving_edits_refresh_only_the_affected_source() {
-    watched_same_stamp_change(true);
+    watched_same_stamp_change(true, false);
+}
+
+#[test]
+fn watched_hard_link_edits_retain_the_global_query_refresh_fallback() {
+    watched_same_stamp_change(true, true);
 }
 
 #[test]
@@ -930,7 +946,13 @@ fn failed_commit_cannot_be_overwritten_by_ready() {
         if changed {
             shared.names.changes.fetch_add(1, Ordering::Relaxed);
         }
-        let result = finish(&shared, &mut store, revision, None);
+        let result = finish(
+            &shared,
+            &mut store,
+            &mut PendingPaths::default(),
+            revision,
+            None,
+        );
         if fail {
             assert!(result.is_err());
             assert!(
@@ -947,6 +969,28 @@ fn failed_commit_cannot_be_overwritten_by_ready() {
         }
         store.close().unwrap();
     }
+}
+
+#[test]
+fn poisoned_commit_history_is_an_explicit_scope_error_not_an_empty_delta() {
+    let fixture = Fixture::new();
+    let shared = fixture.shared();
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            let _guard = shared.history.lock().unwrap();
+            panic!("poison owned content revision history");
+        }))
+        .is_err()
+    );
+    let error = shared
+        .try_changes_since((0, 0), &fixture.0.join("source"))
+        .err()
+        .unwrap();
+    assert!(error.contains("revision-history") && error.contains("poisoned"));
+    let mut paths = PendingPaths::default();
+    paths.insert(fixture.0.join("source").join("inside.txt"));
+    assert!(shared.publish_changes(paths).is_err());
+    assert_eq!(shared.revision(), (0, 0));
 }
 
 #[test]

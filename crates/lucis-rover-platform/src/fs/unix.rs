@@ -19,6 +19,10 @@ fn reference(file: File) -> io::Result<FileReference> {
     })
 }
 
+pub fn link_count(file: &File) -> io::Result<u64> {
+    Ok(file.metadata()?.nlink())
+}
+
 impl FileReference {
     pub fn from_file(file: &File) -> io::Result<Self> {
         reference(file.try_clone()?)

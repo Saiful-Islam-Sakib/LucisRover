@@ -47,11 +47,12 @@ impl App {
             .services
             .content
             .shared()
-            .map_or(0, |c| c.changes.load(Ordering::Relaxed));
+            .map_or((0, 0), |c| c.revision());
         let (hidden, protected) = (
             self.preferences.settings.show_hidden,
             self.preferences.settings.show_protected,
         );
+        let mut notices = Vec::new();
         for s in 0..2 {
             let tab = self.navigation.sides[s].tabs.active_mut();
             let folder = tab.pane.current().map(Path::to_path_buf);
@@ -85,20 +86,23 @@ impl App {
                 self.ctx.request_repaint_after(DEBOUNCE);
                 continue;
             }
-            if b.defer_version_change(&key) {
-                continue;
-            }
-            // Index changes only matter to results that came from the index.
-            if !typed
-                && b.sent.as_ref().is_some_and(|k| {
-                    k.hidden == key.hidden
-                        && k.protected == key.protected
-                        && k.tags == key.tags
-                        && k.content == key.content
-                })
-                && b.status.as_ref().is_some_and(|st| !st.indexed)
-            {
-                b.sent = Some(key);
+            let refresh = match b.should_refresh(
+                &key,
+                self.services.index.shared().map(AsRef::as_ref),
+                self.services.content.shared().map(AsRef::as_ref),
+            ) {
+                Ok(refresh) => refresh,
+                Err(error) => {
+                    notices.push(format!(
+                        "Search change tracking: {error}; rechecking the folder directly."
+                    ));
+                    !b.defer_version_change(&key)
+                }
+            };
+            if !refresh {
+                if !b.busy && b.sent.as_ref() != Some(&key) {
+                    self.ctx.request_repaint_after(Duration::from_millis(50));
+                }
                 continue;
             }
             b.stop();
@@ -106,6 +110,7 @@ impl App {
             let wake = wake(&self.ctx);
             let (tag_terms, rest) = crate::tags::split_query(&key.text);
             if !tag_terms.is_empty() {
+                b.content_terms.clear();
                 let rest = rest.trim();
                 let query = if rest.is_empty() {
                     None
@@ -215,6 +220,7 @@ impl App {
                             indexed: true,
                             note: None,
                             partial: false,
+                            global_changes: false,
                         });
                         return Ok(());
                     }
@@ -222,6 +228,9 @@ impl App {
                 walk(&key.folder, &query, vis, cancel, start, report);
                 Ok(())
             });
+        }
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 }

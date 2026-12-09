@@ -1,5 +1,6 @@
 //! Owned name-index maintenance and shared searchable snapshots.
 
+use super::change_log::{self, History, PendingPaths};
 use super::tasks::{self, CancelToken, Task, Wake};
 use lucis_rover_index::store::Index;
 use std::{
@@ -13,11 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod changes;
 mod worker;
 
-pub(crate) use changes::{ChangedPaths, Revision};
-use changes::{History, PendingPaths};
+pub(crate) use super::change_log::{ChangedPaths, Revision};
 
 const MAX_DIRTY: usize = 10_000;
 const MAX_NOTES: usize = 8;
@@ -49,7 +48,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     #[cfg(test)]
-    pub(super) fn fixture(index: Index) -> Arc<Self> {
+    pub(crate) fn fixture(index: Index) -> Arc<Self> {
         let shared = Arc::new(Self::new(&Wake::new(|_| {})));
         shared.swap(index).unwrap();
         shared.set_phase(Phase::Ready).unwrap();
@@ -57,7 +56,7 @@ impl Shared {
     }
 
     #[cfg(test)]
-    pub(super) fn refresh_fixture(&self, path: &Path) -> Result<(), String> {
+    pub(crate) fn refresh_fixture(&self, path: &Path) -> Result<(), String> {
         let event = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Data(
             notify::event::DataChange::Content,
         )))
@@ -118,16 +117,46 @@ impl Shared {
         })
     }
 
-    // Both the history and its counter publish while the caller owns the data write lock.
-    fn publish_changes(&self, paths: PendingPaths) -> Result<(), String> {
+    /// Does not wait behind directory enumeration holding the index write lock.
+    pub fn try_changes_since(
+        &self,
+        since: Revision,
+        root: &Path,
+    ) -> Result<Option<ChangedPaths>, String> {
+        let Some(index) = self.try_read()? else {
+            return Ok(None);
+        };
         let revision = (
             self.epoch.load(Ordering::Relaxed),
-            self.changes.load(Ordering::Relaxed).wrapping_add(1),
+            self.changes.load(Ordering::Relaxed),
         );
+        let paths = match self.history.try_lock() {
+            Ok(history) => history.since(Some(since), revision),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err("The file-name index revision-history lock is poisoned.".into());
+            }
+        };
+        Ok(Some(
+            if paths.is_empty() || scopes_are_lexical(&index, root, &paths) {
+                paths
+            } else {
+                ChangedPaths::All
+            },
+        ))
+    }
+
+    // Both the history and its counter publish while the caller owns the data write lock.
+    fn publish_changes(&self, paths: PendingPaths) -> Result<(), String> {
+        let revision = change_log::next_revision((
+            self.epoch.load(Ordering::Relaxed),
+            self.changes.load(Ordering::Relaxed),
+        ))?;
         self.history
             .lock()
             .map_err(|_| "The file-name index revision-history lock is poisoned.")?
             .record(revision, paths);
+        self.epoch.store(revision.0, Ordering::Relaxed);
         self.changes.store(revision.1, Ordering::Relaxed);
         Ok(())
     }
@@ -196,8 +225,9 @@ impl Shared {
     fn swap(&self, fresh: Index) -> Result<(), String> {
         {
             let mut index = self.write()?;
+            let epoch = change_log::next_epoch()?;
             *index = fresh;
-            self.epoch.fetch_add(1, Ordering::Relaxed);
+            self.epoch.store(epoch, Ordering::Relaxed);
         }
         self.wake.request();
         Ok(())
@@ -265,6 +295,49 @@ pub(crate) struct ReadChanges<'a> {
     pub index: std::sync::RwLockReadGuard<'a, Index>,
     pub revision: Revision,
     pub paths: ChangedPaths,
+}
+
+pub(super) fn scopes_are_lexical(index: &Index, root: &Path, changes: &ChangedPaths) -> bool {
+    let ChangedPaths::Paths(paths) = changes else {
+        return false;
+    };
+    scope_is_lexical(index, root)
+        && paths.iter().all(|path| {
+            path.is_absolute()
+                && path.to_str().is_some()
+                && !path.as_os_str().as_encoded_bytes().contains(&0)
+                && path
+                    .parent()
+                    .is_some_and(|parent| scope_is_lexical(index, parent))
+                && index
+                    .lookup(&index_path(path))
+                    .is_none_or(|id| index.rec(id).flags & lucis_rover_index::store::F_REPARSE == 0)
+        })
+}
+
+fn scope_is_lexical(index: &Index, root: &Path) -> bool {
+    use lucis_rover_index::store::{F_DIR, F_REPARSE, NONE};
+    use lucis_rover_ops::names::same_path;
+
+    if root.to_str().is_none() {
+        return false;
+    }
+    let Some(mut id) = index.lookup(&index_path(root)) else {
+        return false;
+    };
+    if index.rec(id).flags & F_DIR == 0 || !same_path(root, Path::new(&index.path(id))) {
+        return false;
+    }
+    loop {
+        let record = index.rec(id);
+        if record.flags & F_REPARSE != 0 {
+            return false;
+        }
+        if record.parent == NONE {
+            return true;
+        }
+        id = record.parent;
+    }
 }
 
 struct Running {

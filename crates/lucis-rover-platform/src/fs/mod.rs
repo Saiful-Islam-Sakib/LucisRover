@@ -36,8 +36,12 @@ mod links_windows;
 pub mod locks;
 #[cfg(unix)]
 mod unix;
+#[cfg(unix)]
+pub use unix::link_count;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::link_count;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIdentity {
@@ -78,6 +82,10 @@ impl FileReference {
 
     pub fn metadata(&self) -> io::Result<Metadata> {
         self.file.metadata()
+    }
+
+    pub fn link_count(&self) -> io::Result<u64> {
+        link_count(&self.file)
     }
 }
 

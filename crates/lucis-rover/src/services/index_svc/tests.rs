@@ -83,6 +83,92 @@ fn wait(model: &mut IndexService, ready: impl Fn(&IndexService) -> bool) {
 }
 
 #[test]
+fn replacement_name_owners_cannot_reuse_a_different_snapshots_revision() {
+    let fixture = Fixture::new();
+    let first = fixture.root.join("first.txt");
+    fs::write(&first, b"first body").unwrap();
+    let build = || {
+        lucis_rover_index::walk::build(
+            std::slice::from_ref(&fixture.root),
+            &AtomicUsize::new(0),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .unwrap()
+        .index
+    };
+    let before = Shared::fixture(build());
+    fs::remove_file(first).unwrap();
+    fs::write(fixture.root.join("second.txt"), b"replacement body").unwrap();
+    let after = Shared::fixture(build());
+    let old = before.read_changes(None).unwrap();
+    let new = after.read_changes(None).unwrap();
+    assert!(
+        old.revision != new.revision,
+        "Different source owners/snapshots must not reuse an old query cursor"
+    );
+}
+
+#[test]
+fn unknown_and_reparse_query_roots_keep_conservative_scope_fallbacks() {
+    use lucis_rover_index::store::{F_DIR, F_REPARSE, FsEntry, UNKNOWN_SIZE};
+
+    let fixture = Fixture::new();
+    let changed = fixture.root.join("changed.txt");
+    fs::write(&changed, b"source").unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.root),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let shared = Shared::fixture(built.index);
+    let before = shared.read_changes(None).unwrap().revision;
+    {
+        let mut index = shared.write().unwrap();
+        let root = index.lookup(&index_path(&fixture.root)).unwrap();
+        let mut entries = lucis_rover_index::walk::read_entries(&fixture.root).unwrap();
+        entries.push(FsEntry {
+            name: "alias".into(),
+            flags: F_DIR | F_REPARSE,
+            size: UNKNOWN_SIZE,
+            mtime: 0,
+            ctime: 0,
+        });
+        index.rescan_dir(root, &entries);
+        let mut paths = PendingPaths::default();
+        paths.insert(changed);
+        shared.publish_changes(paths).unwrap();
+    }
+    for root in [fixture.root.join("alias"), fixture.root.join("not-indexed")] {
+        assert!(
+            shared
+                .try_changes_since(before, &root)
+                .unwrap()
+                .unwrap()
+                .affects(&root),
+            "An uncertain root must not suppress a previously global refresh"
+        );
+    }
+    let before = shared.read_changes(None).unwrap().revision;
+    {
+        let _index = shared.write().unwrap();
+        let mut paths = PendingPaths::default();
+        paths.insert(PathBuf::from(r"C:\unmapped-source-alias\body.txt"));
+        shared.publish_changes(paths).unwrap();
+    }
+    assert!(
+        shared
+            .try_changes_since(before, &fixture.root)
+            .unwrap()
+            .unwrap()
+            .affects(&fixture.root),
+        "An unmapped event parent must not be assumed unrelated to a known root"
+    );
+}
+
+#[test]
 fn settings_coalesce_until_actual_exit_and_retired_failures_survive_shutdown() {
     let mut fixture = Fixture::new();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -342,18 +428,32 @@ fn poisoned_data_status_and_diagnostic_locks_are_explicit_not_recovered_guards()
                 assert!(shared.read().is_err());
                 assert!(shared.try_read().is_err());
                 assert!(shared.write().is_err());
+                assert!(
+                    shared
+                        .try_changes_since((0, 0), Path::new(r"C:\owned"))
+                        .is_err()
+                );
             }
             1 => assert!(
                 matches!(shared.phase(), Phase::Failed(error) if error.contains("poisoned"))
             ),
             2 => assert!(shared.note().unwrap().contains("poisoned")),
-            3 => assert!(
-                shared
-                    .read_changes(None)
-                    .err()
-                    .unwrap()
-                    .contains("revision-history")
-            ),
+            3 => {
+                assert!(
+                    shared
+                        .read_changes(None)
+                        .err()
+                        .unwrap()
+                        .contains("revision-history")
+                );
+                assert!(
+                    shared
+                        .try_changes_since((0, 0), Path::new(r"C:\owned"))
+                        .err()
+                        .unwrap()
+                        .contains("revision-history")
+                );
+            }
             _ => assert!(
                 shared
                     .mark_dirty("owned".into(), "owned\\file.txt".into())

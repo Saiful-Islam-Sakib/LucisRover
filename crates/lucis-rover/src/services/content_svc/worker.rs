@@ -56,12 +56,14 @@ pub(super) fn run_at(shared: &Shared, dir: &Path, rebuild: bool) -> Result<(), S
 }
 
 fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), String> {
+    let mut paths = PendingPaths::default();
     shared.status()?.searcher = Some(store.reader());
     shared.docs.store(store.reader().docs(), Ordering::Relaxed);
     shared.set_phase(Phase::Waiting)?;
     if rebuild {
         shared.docs.store(0, Ordering::Relaxed);
-        shared.changes.fetch_add(1, Ordering::Relaxed);
+        paths.invalidate_all();
+        shared.publish_changes(std::mem::take(&mut paths))?;
     }
     let mut seen = None;
     let mut last_diff: Option<Instant> = None;
@@ -101,14 +103,21 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
             break;
         }
         let invalidated = !work.stale.is_empty();
-        for key in work.gone.into_iter().chain(work.stale) {
+        for key in work.gone {
             store.remove(&key).map_err(|error| {
                 format!("Couldn't remove {key} from the content index: {error}")
             })?;
+            paths.insert(key.into());
+        }
+        for key in work.stale {
+            store.remove(&key).map_err(|error| {
+                format!("Couldn't remove {key} from the content index: {error}")
+            })?;
+            include_existing(&mut paths, Path::new(&key));
         }
         // A stopped/failed read must not leave a same-stamp body valid across restart.
         if invalidated {
-            commit(shared, store)?;
+            commit(shared, store, &mut paths)?;
         }
         let mut errors = ReadErrors::default();
         if let Some(note) = names.note() {
@@ -134,6 +143,11 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
             );
             match document {
                 Ok((document, stamp)) => {
+                    if document.single_link {
+                        paths.insert(p.to_path_buf());
+                    } else {
+                        paths.invalidate_all();
+                    }
                     let text = document.contents.into_text();
                     store.put(&path, stamp, text.as_deref()).map_err(|error| {
                         format!("Couldn't update {path} in the content index: {error}")
@@ -147,29 +161,56 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
                         store.remove(&key).map_err(|error| {
                             format!("Couldn't invalidate {path} in the content index: {error}")
                         })?;
+                        paths.invalidate_all();
                     }
                 }
             }
             shared.done.fetch_add(1, Ordering::Relaxed);
             if store.pending() >= COMMIT_FILES || last_commit.elapsed() >= COMMIT_EVERY {
-                commit(shared, store)?;
+                commit(shared, store, &mut paths)?;
                 last_commit = Instant::now();
             }
         }
         let error = errors.into_result().err();
         retry = error.is_some();
-        finish(shared, store, work.revision, error.as_deref())?;
+        finish(shared, store, &mut paths, work.revision, error.as_deref())?;
     }
-    commit(shared, store)
+    commit(shared, store, &mut paths)
+}
+
+pub(super) fn include_existing(paths: &mut PendingPaths, path: &Path) {
+    use std::os::windows::fs::MetadataExt;
+
+    let ordinary =
+        lucis_rover_platform::fs::FileReference::open(path).and_then(|file| {
+            let metadata = file.metadata()?;
+            Ok(metadata.is_file()
+                && metadata.file_attributes() & 0x400 == 0
+                && file.link_count()? == 1)
+        });
+    match ordinary {
+        Ok(true) => {
+            paths.insert(path.to_path_buf());
+        }
+        Ok(false) => paths.invalidate_all(),
+        Err(error) => {
+            eprintln!(
+                "Content-change scope unavailable for {}: {error}; rechecking all live content queries.",
+                path.display()
+            );
+            paths.invalidate_all();
+        }
+    }
 }
 
 pub(super) fn finish(
     shared: &Shared,
     store: &mut Store,
+    paths: &mut PendingPaths,
     revision: NameRevision,
     error: Option<&str>,
 ) -> Result<(), String> {
-    commit(shared, store)?;
+    commit(shared, store, paths)?;
     {
         let mut status = shared.status()?;
         status.current.clear();
@@ -182,7 +223,7 @@ pub(super) fn finish(
     Ok(())
 }
 
-fn commit(shared: &Shared, store: &mut Store) -> Result<(), String> {
+fn commit(shared: &Shared, store: &mut Store, paths: &mut PendingPaths) -> Result<(), String> {
     if store.pending() == 0 {
         return Ok(());
     }
@@ -192,8 +233,10 @@ fn commit(shared: &Shared, store: &mut Store) -> Result<(), String> {
         return Err(message);
     }
     shared.docs.store(store.reader().docs(), Ordering::Relaxed);
-    shared.changes.fetch_add(1, Ordering::Relaxed);
-    shared.wake.request();
+    if paths.is_empty() {
+        paths.invalidate_all();
+    }
+    shared.publish_changes(std::mem::take(paths))?;
     Ok(())
 }
 

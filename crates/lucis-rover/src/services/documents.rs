@@ -21,6 +21,8 @@ pub(crate) enum TextPolicy {
 pub(crate) struct Document {
     pub metadata: std::fs::Metadata,
     pub contents: Extracted,
+    /// False also when the filesystem cannot establish that this object has a single link.
+    pub single_link: bool,
 }
 
 pub(crate) fn read(path: &Path, policy: TextPolicy, cancel: &AtomicBool) -> io::Result<Document> {
@@ -33,6 +35,7 @@ pub(crate) fn read(path: &Path, policy: TextPolicy, cancel: &AtomicBool) -> io::
             "Document reads require a regular file",
         ));
     }
+    let single_link = matches!(fs::link_count(&file), Ok(1));
     check(cancel)?;
     let kind = path
         .file_name()
@@ -57,7 +60,11 @@ pub(crate) fn read(path: &Path, policy: TextPolicy, cancel: &AtomicBool) -> io::
         }
     };
     check(cancel)?;
-    Ok(Document { metadata, contents })
+    Ok(Document {
+        metadata,
+        contents,
+        single_link,
+    })
 }
 
 fn check(cancel: &AtomicBool) -> io::Result<()> {

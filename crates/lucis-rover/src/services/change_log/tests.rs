@@ -64,7 +64,7 @@ fn path_count_bytes_and_unknown_events_have_explicit_full_invalidation() {
         if bytes {
             assert!(!paths.insert(PathBuf::from("a".repeat(MAX_BYTES + 1))));
         } else {
-            for index in 0..super::super::MAX_DIRTY {
+            for index in 0..MAX_PATHS {
                 assert!(paths.insert(PathBuf::from(format!(r"C:\owned\{index}"))));
             }
             assert!(!paths.insert(PathBuf::from(r"C:\owned\overflow")));

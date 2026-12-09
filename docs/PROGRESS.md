@@ -3794,6 +3794,54 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Owned/injected effects only; no user/admin/disk changes, while passive startup
   can list WSL.
 
+### Scoped live content-query refresh (complete)
+- Two actual source/watch reds reproduce stale completed results after a nested
+  excluded-folder edit and reused revisions from different recreated name owners
+  (`content-query-scopes-red`). Shared bounded path history now covers name changes
+  and durable content commits; checked process-global epochs cannot silently reuse
+  a different snapshot's identity. History gaps/overflow/rebuilds remain conservative.
+- Related nested edits refresh actual direct results, including content-excluded
+  folders. Unrelated name/content changes do not restart whole-folder scans.
+  Relevant version churn coalesces behind actual-live reads, preserving selection;
+  pending refreshes do not repeatedly clone history. Nonblocking history reads
+  retry busy locks; tracking errors are explicit and retain a conservative retry.
+  Switching to tag searches clears obsolete content terms.
+- Opened-file native link counts preserve global fallback for hard links and
+  uncertain metadata. An actual red against the intermediate scoped implementation
+  proved external hard-link edits could otherwise be missed with the cache disabled
+  (`content-query-scopes-alias-red`). Final scans retain alias/incomplete-read facts;
+  busy requests cannot prematurely acknowledge unrelated versions. Unknown/reparse
+  roots and unmapped/relative/reparse event-parent scopes also require full refresh.
+  The event-parent guard is conservative coverage, not another original-source red.
+- All **127 distinct selected cases** pass: 95 app, 31 platform filesystem and the
+  explicit owned 100k case. The final event-parent guard passes all **56 affected
+  app cases / one opt-in ignored**, fmt, strict app all-target Clippy/build/whitespace
+  (`content-query-scopes-final-gate`); earlier expanded platform/content/app strict
+  gates pass. No new full-app/full-workspace result is claimed.
+  Retained 100k observation: build 187 ms, cumulative prime 3,046 ms, parent metadata
+  rescan 395 ms, refresh 11,926 ms including maintenance wait, **one body read**.
+  This local debug sample predates only the final event-parent guard, not a latency
+  threshold or constant-time metadata-rescan claim; the source corpus is retained.
+- Final native 17384/2904 explicitly exit zero and remain responsive at five seconds.
+  Independent captures show zero matches initially, then body.txt/target/45 B after
+  a five-second edit, without F5/repeated query and with zero content-cache segments.
+  Headless actual-source cases isolate policy; native capture is integration, not
+  instrumented exact query-completion timing. Exact temporary sources are cleaned
+  nonrecursively. Ordinary native 8680 exits zero, preserves fixtures/legacy probes/
+  current cache and selected right.rs/132 B/greeting. Exactly **849 RGB pixels**
+  change only in elapsed footer text, 10 versus 6 ms, bbox
+  `[1550,1095,1729,1108)`, max delta 140; alpha/every other pixel match, no masks/
+  tolerances/raw-zero claim. All three final screenshots are visually verified.
+  SHA: `7B949EABAB8024BA9830A728CB9D1EE16BE2CD8789F1FF8E8141FD0BD6CF1074`.
+  Evidence: `refactor-content-workers/query-scopes-verification.json`; parent
+  `dace307`. No dependency/cache-format changes. Path payload bounds are not hard
+  RSS bounds; arbitrary physical/provider alias identity, offline edit detection
+  and immutable snapshots remain unclaimed. Unix code was not executed here.
+- This completes the tracked content-read integrity family. Symbolic-link/legacy
+  history, update publication/store bypasses, remaining platform/provider work,
+  Phase 5 and full workspace/system/regression gates remain unfinished. Only
+  owned/injected effects; no user/admin/disk changes, while startup can list WSL.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

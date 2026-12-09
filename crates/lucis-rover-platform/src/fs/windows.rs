@@ -171,6 +171,25 @@ pub(super) fn mark_removed(file: &File) -> io::Result<()> {
     }
 }
 
+fn standard_info(file: &File) -> io::Result<FILE_STANDARD_INFO> {
+    let mut info = FILE_STANDARD_INFO::default();
+    // SAFETY: the file is open and the writable buffer has the specified size/layout.
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle(file),
+            FileStandardInfo,
+            &mut info as *mut _ as *mut _,
+            std::mem::size_of_val(&info) as u32,
+        )
+    }
+    .map_err(io_error)?;
+    Ok(info)
+}
+
+pub fn link_count(file: &File) -> io::Result<u64> {
+    Ok(standard_info(file)?.NumberOfLinks.into())
+}
+
 impl FileReference {
     pub fn from_file(file: &File) -> io::Result<Self> {
         reference(reopen(file, FILE_READ_ATTRIBUTES.0, SHARE_ALL)?)
@@ -235,17 +254,7 @@ impl FileReference {
     }
 
     pub fn is_removed(&self) -> io::Result<bool> {
-        let mut info = FILE_STANDARD_INFO::default();
-        // SAFETY: the reference is open and the writable buffer has the specified size/layout.
-        unsafe {
-            GetFileInformationByHandleEx(
-                handle(&self.file),
-                FileStandardInfo,
-                &mut info as *mut _ as *mut _,
-                std::mem::size_of_val(&info) as u32,
-            )
-        }
-        .map_err(io_error)?;
+        let info = standard_info(&self.file)?;
         Ok(info.DeletePending != 0 || info.NumberOfLinks == 0)
     }
 

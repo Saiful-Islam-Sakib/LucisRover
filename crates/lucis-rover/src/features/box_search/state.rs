@@ -1,8 +1,11 @@
 //! Feature state and non-rendering logic.
 
 use crate::services::{
+    change_log::Revision,
     content_candidates::{self, Warmup},
+    content_svc,
     documents::{self, TextPolicy},
+    index_svc,
 };
 use lucis_rover_core::{
     entry::Entry,
@@ -75,7 +78,17 @@ pub(super) struct Key {
     /// Tag edits refresh `tag:` searches.
     pub(super) tags: u64,
     /// Content index commits refresh `content:` searches.
-    pub(super) content: u64,
+    pub(super) content: Revision,
+}
+
+impl Key {
+    fn same_inputs(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.folder == other.folder
+            && self.hidden == other.hidden
+            && self.protected == other.protected
+            && self.tags == other.tags
+    }
 }
 
 /// One tab's search box.
@@ -86,6 +99,8 @@ pub(crate) struct BoxSearch {
     pub(super) sent: Option<Key>,
     shown: Option<Key>,
     request: Option<Request>,
+    checked: Option<(Key, bool)>,
+    global_changes: bool,
     listing_generation: u64,
     pub busy: bool,
     pub status: Option<Status>,
@@ -114,6 +129,8 @@ pub(crate) struct Found {
     pub note: Option<String>,
     /// More results may follow (a walking search still running).
     pub partial: bool,
+    /// File aliases or incomplete reads prevent excluding changes outside this root.
+    pub global_changes: bool,
 }
 
 struct Request {
@@ -154,14 +171,73 @@ impl BoxSearch {
     }
 
     pub(super) fn defer_version_change(&self, key: &Key) -> bool {
-        self.busy
-            && self.sent.as_ref().is_some_and(|sent| {
-                sent.text == key.text
-                    && sent.folder == key.folder
-                    && sent.hidden == key.hidden
-                    && sent.protected == key.protected
-                    && sent.tags == key.tags
-            })
+        self.busy && self.sent.as_ref().is_some_and(|sent| sent.same_inputs(key))
+    }
+
+    pub(super) fn should_refresh(
+        &mut self,
+        key: &Key,
+        names: Option<&index_svc::Shared>,
+        content: Option<&content_svc::Shared>,
+    ) -> Result<bool, String> {
+        self.should_refresh_using(key, |previous, current| {
+            Self::relevant_changes(previous, current, names, content)
+        })
+    }
+
+    fn should_refresh_using(
+        &mut self,
+        key: &Key,
+        resolve: impl FnOnce(&Key, &Key) -> Result<Option<bool>, String>,
+    ) -> Result<bool, String> {
+        if self.sent.as_ref() == Some(key) {
+            return Ok(false);
+        }
+        let Some(sent) = &self.sent else {
+            return Ok(true);
+        };
+        if !sent.same_inputs(key) {
+            return Ok(true);
+        }
+        if self.content_terms.is_empty() {
+            if self.busy {
+                return Ok(false);
+            }
+            if (sent.epoch, sent.changes) == (key.epoch, key.changes)
+                || self.status.as_ref().is_some_and(|status| !status.indexed)
+            {
+                self.sent = Some(key.clone());
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        if !self.busy && self.global_changes {
+            return Ok(true);
+        }
+        let (needed, error) = if let Some((checked, needed)) = &self.checked
+            && checked.same_inputs(key)
+            && (*needed || checked == key)
+        {
+            (*needed, None)
+        } else {
+            match resolve(sent, key) {
+                Ok(Some(needed)) => (needed, None),
+                Ok(None) => return Ok(false),
+                Err(error) => (true, Some(error)),
+            }
+        };
+        self.checked = Some((key.clone(), needed));
+        if !needed {
+            // Until the walk finishes, unseen file aliases may still require these versions.
+            if !self.busy {
+                self.sent = Some(key.clone());
+            }
+            return Ok(false);
+        }
+        if let Some(error) = error {
+            return Err(error);
+        }
+        Ok(!self.busy)
     }
 
     pub fn clear(&mut self) {
@@ -171,12 +247,47 @@ impl BoxSearch {
         self.shown = None;
         self.status = None;
         self.content_terms.clear();
+        self.global_changes = false;
         self.label = None;
     }
 
     pub(super) fn stop(&mut self) {
         self.request = None;
         self.busy = false;
+        self.checked = None;
+    }
+
+    fn relevant_changes(
+        previous: &Key,
+        current: &Key,
+        names: Option<&index_svc::Shared>,
+        content: Option<&content_svc::Shared>,
+    ) -> Result<Option<bool>, String> {
+        if (previous.epoch, previous.changes) != (current.epoch, current.changes) {
+            let Some(names) = names else {
+                return Ok(Some(true));
+            };
+            let Some(paths) =
+                names.try_changes_since((previous.epoch, previous.changes), &current.folder)?
+            else {
+                return Ok(None);
+            };
+            if paths.affects(&current.folder) {
+                return Ok(Some(true));
+            }
+        }
+        if previous.content != current.content {
+            let Some(content) = content else {
+                return Ok(Some(true));
+            };
+            let Some(paths) = content.try_changes_since(previous.content, &current.folder)? else {
+                return Ok(None);
+            };
+            if paths.affects(&current.folder) {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
     }
 
     pub(super) fn start(
@@ -252,6 +363,7 @@ impl BoxSearch {
         }
         if let Some(found) = &latest {
             self.shown = self.sent.clone();
+            self.global_changes = found.global_changes;
             self.status = Some(Status {
                 count: found.entries.len(),
                 total: found.total,
@@ -330,6 +442,7 @@ pub(super) fn tagged(
         indexed: false,
         note: None,
         partial: false,
+        global_changes: false,
     }
 }
 
@@ -387,6 +500,7 @@ pub(super) fn walk(
                 indexed: false,
                 note: None,
                 partial: true,
+                global_changes: false,
             });
         }
     }
@@ -397,6 +511,7 @@ pub(super) fn walk(
         indexed: false,
         note: None,
         partial: false,
+        global_changes: false,
     });
 }
 
@@ -484,6 +599,7 @@ impl ContentJob {
                 indexed: true,
                 note: notes.message(),
                 partial: true,
+                global_changes: true,
             });
             true
         });
@@ -497,6 +613,7 @@ impl ContentJob {
             .message()
             .map(|note| format!("{note}\nSearched the requested folder directly."));
         let mut errors = documents::ReadErrors::default();
+        let mut global_changes = false;
         let mut seen = std::collections::HashSet::new();
         let mut total = 0;
         let mut add = |entry: Entry, found: &mut Vec<Entry>, total: &mut usize| {
@@ -560,6 +677,7 @@ impl ContentJob {
                         continue;
                     }
                 };
+                global_changes |= e.is_link || !document.single_link;
                 e.size = Some(document.metadata.len());
                 if self.keep(&e)
                     && document
@@ -578,10 +696,12 @@ impl ContentJob {
                         indexed: false,
                         note: note.clone(),
                         partial: true,
+                        global_changes: true,
                     });
                 }
             }
         }
+        let result = errors.into_result();
         report(Found {
             entries: found,
             total,
@@ -589,8 +709,9 @@ impl ContentJob {
             indexed: false,
             note,
             partial: false,
+            global_changes: global_changes || result.is_err(),
         });
-        errors.into_result()
+        result
     }
 }
 

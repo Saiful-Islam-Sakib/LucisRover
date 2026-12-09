@@ -57,6 +57,7 @@ fn snapshot(entry: Entry, partial: bool) -> Found {
         indexed: false,
         note: None,
         partial,
+        global_changes: false,
     }
 }
 
@@ -71,6 +72,348 @@ fn finish(search: &mut BoxSearch) -> Option<Found> {
         thread::sleep(Duration::from_millis(1));
     }
     latest
+}
+
+#[test]
+fn nested_excluded_content_changes_request_a_new_authoritative_search() {
+    let fixture = Fixture::new();
+    let nested = fixture.0.join("target");
+    fs::create_dir(&nested).unwrap();
+    let path = nested.join("body.txt");
+    fs::write(&path, b"unrelated body").unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.0),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let names = index_svc::Shared::fixture(built.index);
+    let snapshot = names.read_changes(None).unwrap();
+    let key = Key {
+        text: "content:needle".into(),
+        folder: fixture.0.clone(),
+        hidden: false,
+        protected: false,
+        epoch: snapshot.revision.0,
+        changes: snapshot.revision.1,
+        tags: 0,
+        content: (0, 0),
+    };
+    drop(snapshot.index);
+    let mut search = BoxSearch {
+        text: key.text.clone(),
+        content_terms: vec!["needle".into()],
+        sent: Some(key.clone()),
+        ..BoxSearch::default()
+    };
+    let make_job = || ContentJob {
+        folder: fixture.0.clone(),
+        terms: vec!["needle".into()],
+        query: None,
+        vis: Visibility::default(),
+        everything: false,
+        index: None,
+    };
+    search.start_content(make_job(), &Wake::new(|_| {}));
+    assert!(finish(&mut search).unwrap().entries.is_empty());
+    fs::write(&path, b"needle in the excluded descendant").unwrap();
+    names.refresh_fixture(&path).unwrap();
+    let snapshot = names.read_changes(None).unwrap();
+    let mut next = key;
+    next.epoch = snapshot.revision.0;
+    next.changes = snapshot.revision.1;
+    drop(snapshot.index);
+    assert!(
+        search.should_refresh(&next, Some(&names), None).unwrap(),
+        "A final walked result must still observe related nested name-index events"
+    );
+    search.sent = Some(next);
+    search.start_content(make_job(), &Wake::new(|_| {}));
+    let found = finish(&mut search).unwrap();
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, path);
+}
+
+struct Sources {
+    names: Arc<index_svc::Shared>,
+    content: Arc<content_svc::Shared>,
+    store: lucis_rover_content::store::Store,
+}
+
+impl Sources {
+    fn new(root: &Path) -> Self {
+        let index = lucis_rover_index::walk::build(
+            &[root.to_path_buf()],
+            &AtomicUsize::new(0),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+        .unwrap()
+        .index;
+        let names = index_svc::Shared::fixture(index);
+        let store = lucis_rover_content::store::Store::open(&root.join("cache")).unwrap();
+        let content = content_svc::Shared::fixture_with_names(
+            names.clone(),
+            store.reader(),
+            content_svc::Phase::Ready,
+        );
+        Self {
+            names,
+            content,
+            store,
+        }
+    }
+
+    fn publish(&mut self, path: &Path) {
+        let document =
+            documents::read(path, TextPolicy::Document, &AtomicBool::new(false)).unwrap();
+        let text = document.contents.into_text();
+        self.store
+            .put(
+                &path.to_string_lossy(),
+                lucis_rover_content::store::Stamp {
+                    size: document.metadata.len(),
+                    mtime: 1,
+                },
+                text.as_deref(),
+            )
+            .unwrap();
+        self.content
+            .fixture_finish(&mut self.store, &[path])
+            .unwrap();
+    }
+
+    fn key(&self, folder: &Path) -> Key {
+        Key {
+            text: "content:needle".into(),
+            folder: folder.to_path_buf(),
+            hidden: false,
+            protected: false,
+            epoch: self.names.epoch.load(Ordering::Relaxed),
+            changes: self.names.changes.load(Ordering::Relaxed),
+            tags: 0,
+            content: self.content.revision(),
+        }
+    }
+}
+
+#[test]
+fn unrelated_name_and_committed_content_changes_do_not_restart_a_folder_scan() {
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("shown");
+    let other = fixture.0.join("other");
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(&other).unwrap();
+    let selected = folder.join("result.txt");
+    let unrelated = other.join("body.txt");
+    fs::write(&selected, b"needle in the selected source").unwrap();
+    fs::write(&unrelated, b"old unrelated source").unwrap();
+    let mut sources = Sources::new(&fixture.0);
+    sources.publish(&selected);
+    let key = sources.key(&folder);
+    let mut search = BoxSearch {
+        text: key.text.clone(),
+        content_terms: vec!["needle".into()],
+        sent: Some(key),
+        ..BoxSearch::default()
+    };
+    search.start_content(
+        ContentJob {
+            folder: folder.clone(),
+            terms: vec!["needle".into()],
+            query: None,
+            vis: Visibility::default(),
+            everything: false,
+            index: Some(sources.content.clone()),
+        },
+        &Wake::new(|_| {}),
+    );
+    assert_eq!(finish(&mut search).unwrap().entries[0].path, selected);
+    let generation = search.listing_generation();
+    fs::write(&unrelated, b"new unrelated source").unwrap();
+    sources.names.refresh_fixture(&unrelated).unwrap();
+    sources.publish(&unrelated);
+    let next = sources.key(&folder);
+    assert!(
+        !search
+            .should_refresh(&next, Some(&sources.names), Some(&sources.content))
+            .unwrap()
+    );
+    assert_eq!(search.listing_generation(), generation);
+    assert!(search.sent.as_ref() == Some(&next));
+    fs::write(&selected, b"needle in the changed selected source").unwrap();
+    sources.names.refresh_fixture(&selected).unwrap();
+    sources.publish(&selected);
+    assert!(
+        search
+            .should_refresh(
+                &sources.key(&folder),
+                Some(&sources.names),
+                Some(&sources.content),
+            )
+            .unwrap()
+    );
+    sources.store.close().unwrap();
+}
+
+#[test]
+fn a_searched_hard_link_keeps_external_alias_events_refreshable_without_a_content_cache() {
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("shown");
+    fs::create_dir(&folder).unwrap();
+    let outside = fixture.0.join("outside.txt");
+    let alias = folder.join("alias.txt");
+    fs::write(&outside, b"initial body").unwrap();
+    fs::hard_link(&outside, &alias).unwrap();
+    let sources = Sources::new(&fixture.0);
+    let mut search = BoxSearch {
+        text: "content:needle".into(),
+        content_terms: vec!["needle".into()],
+        sent: Some(sources.key(&folder)),
+        ..BoxSearch::default()
+    };
+    let make_job = || ContentJob {
+        folder: folder.clone(),
+        terms: vec!["needle".into()],
+        query: None,
+        vis: Visibility::default(),
+        everything: false,
+        index: None,
+    };
+    search.start_content(make_job(), &Wake::new(|_| {}));
+    assert!(finish(&mut search).unwrap().entries.is_empty());
+    fs::write(&outside, b"needle through the external hard link").unwrap();
+    sources.names.refresh_fixture(&outside).unwrap();
+    let next = sources.key(&folder);
+    assert!(
+        search
+            .should_refresh(&next, Some(&sources.names), None)
+            .unwrap(),
+        "A known file alias must not become stale merely because its other path is outside the root"
+    );
+    search.sent = Some(next);
+    search.start_content(make_job(), &Wake::new(|_| {}));
+    assert_eq!(finish(&mut search).unwrap().entries[0].path, alias);
+    sources.store.close().unwrap();
+}
+
+#[test]
+fn relevant_versions_wait_for_actual_exit_without_being_lost_among_unrelated_edits() {
+    let fixture = Fixture::new();
+    let folder = fixture.0.join("shown");
+    fs::create_dir(&folder).unwrap();
+    let selected = folder.join("result.txt");
+    let other = fixture.0.join("other.txt");
+    fs::write(&selected, b"needle in the selected source").unwrap();
+    fs::write(&other, b"other source").unwrap();
+    let mut sources = Sources::new(&fixture.0);
+    sources.publish(&selected);
+    let mut search = BoxSearch {
+        text: "content:needle".into(),
+        content_terms: vec!["needle".into()],
+        sent: Some(sources.key(&folder)),
+        ..BoxSearch::default()
+    };
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let owner = thread::current().id();
+    let first = AtomicBool::new(true);
+    let wake = Wake::new(move |_| {
+        if thread::current().id() != owner && first.swap(false, Ordering::AcqRel) {
+            entered_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        }
+    });
+    search.start_content(
+        ContentJob {
+            folder: folder.clone(),
+            terms: vec!["needle".into()],
+            query: None,
+            vis: Visibility::default(),
+            everything: false,
+            index: Some(sources.content.clone()),
+        },
+        &wake,
+    );
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let generation = search.listing_generation();
+    sources.names.refresh_fixture(&selected).unwrap();
+    let mut next = sources.key(&folder);
+    let mut cancelled = false;
+    for _ in 0..3 {
+        cancelled |= search
+            .should_refresh(&next, Some(&sources.names), Some(&sources.content))
+            .unwrap();
+        sources.names.refresh_fixture(&other).unwrap();
+        next = sources.key(&folder);
+    }
+    let unchanged = search.busy && generation == search.listing_generation();
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert!(!cancelled && unchanged);
+    assert!(
+        search
+            .should_refresh(&next, Some(&sources.names), Some(&sources.content))
+            .unwrap()
+    );
+    let mut visible = next.clone();
+    visible.hidden = true;
+    assert!(search.should_refresh(&visible, None, None).unwrap());
+    search.invalidate();
+    assert!(search.should_refresh(&next, None, None).unwrap());
+    sources.store.close().unwrap();
+}
+
+#[test]
+fn temporarily_busy_tracking_retries_and_failed_tracking_reports_once_without_starvation() {
+    let fixture = Fixture::new();
+    let entry = fixture.file("result.txt");
+    let key = Key {
+        text: "content:owned".into(),
+        folder: fixture.0.clone(),
+        hidden: false,
+        protected: false,
+        epoch: 1,
+        changes: 0,
+        tags: 0,
+        content: (0, 0),
+    };
+    let mut search = BoxSearch {
+        text: key.text.clone(),
+        content_terms: vec!["owned".into()],
+        sent: Some(key.clone()),
+        ..BoxSearch::default()
+    };
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    search.start("content-search", &Wake::new(|_| {}), move |_, report| {
+        entered_tx.send(()).unwrap();
+        release_rx.recv_timeout(TIMEOUT).unwrap();
+        report(snapshot(entry, false));
+    });
+    entered_rx.recv_timeout(TIMEOUT).unwrap();
+    let mut next = key.clone();
+    next.changes = 1;
+    let deferred = !search.should_refresh_using(&next, |_, _| Ok(None)).unwrap();
+    let unacknowledged = search.sent.as_ref() == Some(&key);
+    let error = search
+        .should_refresh_using(&next, |_, _| Err("owned scope-tracking failure".into()))
+        .unwrap_err();
+    next.changes += 1;
+    let pending = !search
+        .should_refresh_using(&next, |_, _| panic!("A pending refresh re-read its scopes"))
+        .unwrap();
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert!(deferred && unacknowledged && pending);
+    assert_eq!(error, "owned scope-tracking failure");
+    assert!(
+        search
+            .should_refresh_using(&next, |_, _| panic!("The accepted retry lost its scopes"))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -91,7 +434,7 @@ fn invalidation_rejects_old_results_without_clearing_the_query_or_saved_label() 
             epoch: 1,
             changes: 1,
             tags: 1,
-            content: 1,
+            content: (1, 1),
         }),
         ..BoxSearch::default()
     };
@@ -148,7 +491,7 @@ fn result_refresh_retains_query_selection_and_completed_listing_revision() {
             epoch: 0,
             changes: 0,
             tags: 0,
-            content: 0,
+            content: (0, 0),
         }),
         ..BoxSearch::default()
     };
@@ -451,7 +794,7 @@ fn refreshing_content_keeps_selection_until_authoritative_results_replace_candid
         epoch: 0,
         changes: 0,
         tags: 0,
-        content: 0,
+        content: (0, 0),
     };
     let mut search = BoxSearch {
         text: key.text.clone(),
@@ -494,7 +837,7 @@ fn refreshing_content_keeps_selection_until_authoritative_results_replace_candid
     let partial = found.partial;
     let mut latest = search.sent.clone().unwrap();
     latest.changes += 1;
-    latest.content += 1;
+    latest.content.1 += 1;
     let deferred = search.defer_version_change(&latest);
     let mut edited = latest.clone();
     edited.text.push_str(" edited");
