@@ -23,4 +23,6 @@ pub mod shell_images;
 #[cfg(windows)]
 pub mod sync;
 #[cfg(windows)]
+pub mod tcp;
+#[cfg(windows)]
 pub mod wstr;

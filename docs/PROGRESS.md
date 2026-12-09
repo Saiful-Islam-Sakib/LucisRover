@@ -2706,6 +2706,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   upload-safe disconnect is the next separate item; native cloud paths, other workers/stores
   and remaining Phase 3-5/final full workspace/system regression are still unfinished.
 
+- Private loopback-control identity is complete as the upload-safety prerequisite. The
+  platform verifies the **server end of an already-connected socket**, including both
+  address/port tuples and the expected retained process ID, before credentials can be sent.
+  A bounded native table decoder rejects incomplete data; an expired startup log can use
+  only one unambiguous owned loopback listener. A listening-port snapshot alone is not
+  accepted as peer identity. The caller must keep the original process handle throughout
+  the request. Three owned-socket/table cases, fmt, strict platform/app all-target Clippy
+  and whitespace pass (`cloud-control-peer-verified-gate`). New Windows binding features
+  only, no versions/lockfile changes. The first Clippy pass required the current typed
+  `as_chunks` API, not a behavior fix. No production client has adopted this API yet.
+  No account/mount/credential/installer/UAC/WSL/disk action, external network request or
+  native app replay; the tests open only their own ephemeral loopback sockets.
+  **Upload-safety decision:** the user declined an unsafe Force disconnect option.
+  Retain the writable process/cache and pause ordinary close whenever safe completion
+  cannot be established. Pinned rclone `7b2cb79d863b90b08da9dcf318e2cad4f1152959`
+  exposes upload counters but not an open-writer barrier; its VFS options are copied,
+  Shutdown cancels the cache, and core/quit does not establish a writer drain.
+  WinFsp `ada6de157df4fa99f5a866b6ac7af66918d6d838` does not implement
+  FSCTL_LOCK_VOLUME; its NPCancelConnection does not use fForce to check open files.
+  Do not invent those guarantees or silently force termination. Authenticated bounded
+  control, read-only graceful completion and explicit writable uncertainty are next;
+  the old termination policy still exists until that separate integration is committed.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
