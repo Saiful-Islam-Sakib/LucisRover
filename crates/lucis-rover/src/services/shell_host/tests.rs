@@ -1,5 +1,4 @@
 use super::*;
-use crate::commands::Cmd;
 use std::{
     ffi::OsString,
     os::windows::ffi::OsStringExt,
@@ -167,7 +166,7 @@ fn original_and_late_errors_preserve_replies_and_separate_unknown_from_unstarted
         assert!(out.send(Event::Started(first)).is_ok());
         assert!(
             out.send(Event::Reply(Reply::Run {
-                command: Cmd::Refresh,
+                command: lucis_rover_platform::shell_menu::Action::Refresh,
                 target: Target::Background(PathBuf::from(r"C:\owned\one")),
                 origin: Some(PathBuf::from(r"C:\owned\one")),
             }))
@@ -196,7 +195,7 @@ fn original_and_late_errors_preserve_replies_and_separate_unknown_from_unstarted
     assert!(matches!(
         update.replies.as_slice(),
         [Reply::Run {
-            command: Cmd::Refresh,
+            command: lucis_rover_platform::shell_menu::Action::Refresh,
             ..
         }]
     ));

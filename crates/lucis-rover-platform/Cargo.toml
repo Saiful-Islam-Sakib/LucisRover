@@ -3,6 +3,9 @@ name = "lucis-rover-platform"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+test-support = []
+
 [dependencies]
 lucis-rover-core.workspace = true
 serde.workspace = true

@@ -31,6 +31,8 @@ pub mod search;
 #[cfg(windows)]
 pub mod shell_images;
 #[cfg(windows)]
+pub mod shell_menu;
+#[cfg(windows)]
 pub mod shell_path;
 #[cfg(windows)]
 pub mod shell_thread;

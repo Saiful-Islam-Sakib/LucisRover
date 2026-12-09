@@ -39,7 +39,7 @@ impl App {
                         self.location(side).as_deref(),
                         &self.selected_paths(side),
                     ) {
-                        self.run(command);
+                        self.run(command.into());
                     } else {
                         self.notify(
                             "That menu no longer matches the active folder and selection. Open it again from the file list to run this command.",

@@ -4264,6 +4264,34 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   UI claim. Remaining platform extraction, bookmark activation and other Phase 3-5/
   final workspace/system/regression gates are unfinished.
 
+### Native shell host platform extraction (complete)
+- The native STA host, menus, verbs, input preparation and lifetime pumping now live
+  in `lucis-rover-platform::shell_menu`. The app facade forbids unsafe code and maps
+  the seven native actions exhaustively to the original commands; request ownership,
+  reply ordering, original targets and shutdown waiting remain feature-owned.
+- Source comparisons against `0afbe42` preserve native host/menu/invocation bodies,
+  all four moved native regressions/helpers and request labels after the declared
+  cross-crate adaptations and Rustfmt. An explicit development-only `test-support`
+  feature preserves real private-host probes without a production callback API.
+  The existing real-clipboard test stays ignored, with an exclusive fixture and
+  balanced platform OLE helper. No package versions or lockfile changed.
+- All **40 selected cases pass / one real-clipboard case ignored** (29 platform,
+  eleven app), formatting, isolated strict default/all-feature platform and app
+  all-target Clippy, app build and whitespace pass (`native-shell-extraction-gate`,
+  `native-shell-extraction-final-gate`). A moved test's safety-comment placement
+  was corrected before the final gate; this was not a behavioral regression.
+- Four isolated native apps explicitly exit zero (5220/17232/18404/14928), preserve
+  both fixture hashes and assert persisted F6/Close-Reopen/cycle/Go-to actions.
+  Dual-pane and both tab scenes are raw-zero over 2,052,000 RGBA pixels each.
+  Go to folder differs only in 85 elapsed-digit RGB pixels, end-exclusive bbox
+  `[1733,1111,1742,1123)`, max delta 105; alpha/all other pixels match. No masks,
+  tolerances, recaptures or full-image Go-to equality claim.
+  App SHA: `AC695B336AE2B56BB07DBC8D2B5150DFF1DF272C57F680A995F5AE9EC9E2A8CE`.
+  Evidence: `refactor-platform/shell-extraction-verification.json`; parent `0afbe42`.
+  No actual menu/verb/clipboard/association/Properties/UAC/arbitrary-extension or
+  full-workspace guarantee. Passive startup can list WSL. Bookmark activation,
+  remaining native adapters and other Phase 3-5/final gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

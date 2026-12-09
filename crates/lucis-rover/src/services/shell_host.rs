@@ -119,7 +119,7 @@ impl ShellHost {
         self.pending.insert(
             id,
             Pending {
-                label: label(&request),
+                label: request.label(),
                 started: false,
             },
         );
@@ -308,22 +308,6 @@ impl Drop for ShellHost {
                 eprintln!("{error}");
             }
         }
-    }
-}
-
-fn label(request: &Request) -> String {
-    let (kind, target) = match request {
-        Request::Menu { target, .. } => ("Windows menu", target),
-        Request::Verb { target, verb } => (*verb, target),
-        #[cfg(test)]
-        Request::Probe(_) => return "Native callback probe".into(),
-    };
-    match target {
-        Target::Items(paths) => match paths.as_slice() {
-            [path] => format!("{kind} for {}", path.display()),
-            _ => format!("{kind} for {} items", paths.len()),
-        },
-        Target::Background(path) => format!("{kind} for {}", path.display()),
     }
 }
 

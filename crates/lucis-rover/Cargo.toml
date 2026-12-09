@@ -51,6 +51,7 @@ crc32fast.workspace = true
 lucis-rover-platform.workspace = true
 
 [dev-dependencies]
+lucis-rover-platform = { workspace = true, features = ["test-support"] }
 sevenz-rust2 = { workspace = true, features = ["compress", "util"] }
 lzma-rust2 = { workspace = true, features = ["std", "xz", "encoder"] }
 
