@@ -20,7 +20,7 @@ pub(in crate::features::settings) fn updates_page(
     let mut action = None;
     let installed = update::layout().is_some();
     let (busy, message, available, ready, checked) = {
-        let st = up.state.lock().unwrap();
+        let st = &up.state;
         (
             st.busy.clone(),
             st.message.clone(),
@@ -70,7 +70,7 @@ pub(in crate::features::settings) fn updates_page(
                 }
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(busy.is_none(), |ui| {
+                    ui.add_enabled_ui(busy.is_none() && !up.state.requests_blocked, |ui| {
                         use crate::ui::widgets::ghost_button;
                         if ready.is_some() {
                             if ghost_button(ui, t, Some(glyph::REFRESH), "Restart now", false)
@@ -209,7 +209,7 @@ pub(in crate::features::settings) fn updates_page(
          saved first, so switching forward again can restore them.",
         &mut restore,
     );
-    for v in update::installed() {
+    for v in &up.state.installed {
         let mut parts = Vec::new();
         if v.running {
             parts.push("Running now");
@@ -250,7 +250,7 @@ pub(in crate::features::settings) fn updates_page(
                     }
                 } else if ui
                     .add_enabled(
-                        busy.is_none(),
+                        busy.is_none() && !up.state.requests_blocked,
                         Button::new(if older {
                             "Roll back"
                         } else {

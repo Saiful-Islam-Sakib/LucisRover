@@ -13,13 +13,17 @@ impl App {
         if crate::update::layout().is_none() {
             return;
         }
-        crate::update::housekeeping(self.settings.keep_versions as usize);
-        if self.settings.update_check != UpdateCheck::Manual {
-            self.updater.check(
-                crate::update::Source::from_settings(&self.settings),
-                self.settings.update_check == UpdateCheck::Auto,
-                true,
-            );
+        let request =
+            (self.settings.update_check != UpdateCheck::Manual).then(|| crate::update::Request {
+                source: crate::update::Source::from_settings(&self.settings),
+                install: self.settings.update_check == UpdateCheck::Auto,
+                background: true,
+            });
+        if let Err(error) = self
+            .updater
+            .startup(self.settings.keep_versions as usize, request)
+        {
+            self.notify(error);
         }
     }
 

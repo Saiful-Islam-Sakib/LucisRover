@@ -99,10 +99,7 @@ impl App {
             cloud: crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx)),
             plugins: Default::default(),
             components: crate::tools::Components::new(&crate::ui::repaint::wake(&ctx)),
-            updater: {
-                let ctx = ctx.clone();
-                crate::update::Updater::new(move || ctx.request_repaint())
-            },
+            updater: crate::update::Updater::new(&crate::ui::repaint::wake(&ctx)),
             restart_on_exit: false,
             recent: saved.recent.clone(),
             visits: saved.visits.clone(),

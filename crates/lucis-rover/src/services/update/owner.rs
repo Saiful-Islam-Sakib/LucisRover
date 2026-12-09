@@ -1,0 +1,307 @@
+use std::{
+    cmp::Ordering,
+    sync::mpsc::{self, Receiver, SyncSender},
+    time::Duration,
+};
+
+use crate::services::tasks::{self, CancelToken, Task, TaskError, Wake};
+
+use super::{Installed, Manifest, Source, VERSION};
+
+pub struct Request {
+    pub source: Result<Source, String>,
+    pub install: bool,
+    pub background: bool,
+}
+
+enum Work {
+    Check(Request),
+    Housekeeping(usize),
+    Switch(String, bool),
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Check,
+    Housekeeping,
+    Switch,
+}
+
+enum Event {
+    Progress(String),
+    Available(Option<Manifest>),
+    Installed(Vec<Installed>),
+    Ready(String),
+    Notice(String),
+}
+
+enum Done {
+    Checked(String),
+    Housekept,
+    Switched,
+}
+
+type Completion = Result<Done, String>;
+
+struct Pending {
+    task: Task<Completion>,
+    events: Receiver<Event>,
+    kind: Kind,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub busy: Option<String>,
+    pub message: Option<Result<String, String>>,
+    pub available: Option<Manifest>,
+    pub checked: bool,
+    pub ready: Option<String>,
+    pub installed: Vec<Installed>,
+    pub requests_blocked: bool,
+}
+
+pub struct Updater {
+    pub state: State,
+    pending: Option<Pending>,
+    startup: Option<Request>,
+    wake: Wake,
+    closing: bool,
+}
+
+#[derive(Default)]
+pub struct Update {
+    pub notices: Vec<String>,
+    pub failed: bool,
+    pub switched: bool,
+}
+
+impl Updater {
+    pub fn new(wake: &Wake) -> Self {
+        Self {
+            state: State::default(),
+            pending: None,
+            startup: None,
+            wake: wake.clone(),
+            closing: false,
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn startup(&mut self, keep: usize, request: Option<Request>) -> Result<(), String> {
+        self.start(Work::Housekeeping(keep))?;
+        self.startup = request;
+        Ok(())
+    }
+
+    pub fn check(
+        &mut self,
+        source: Result<Source, String>,
+        install: bool,
+        background: bool,
+    ) -> Result<(), String> {
+        self.start(Work::Check(Request {
+            source,
+            install,
+            background,
+        }))
+    }
+
+    pub fn switch(&mut self, version: String, restore: bool) -> Result<(), String> {
+        self.start(Work::Switch(version, restore))
+    }
+
+    fn start(&mut self, work: Work) -> Result<(), String> {
+        self.start_using(work, spawn)
+    }
+
+    fn start_using(
+        &mut self,
+        work: Work,
+        spawn: impl FnOnce(Work, SyncSender<Event>, &Wake) -> Result<Task<Completion>, TaskError>,
+    ) -> Result<(), String> {
+        if self.closing {
+            return Err("Choose Keep running before starting another app update request.".into());
+        }
+        if self.is_busy() {
+            return Err("Wait for the accepted app update request to finish.".into());
+        }
+        let (kind, label) = match &work {
+            Work::Check(_) => (Kind::Check, "Checking for updates…"),
+            Work::Housekeeping(_) => (Kind::Housekeeping, "Cleaning old app versions…"),
+            Work::Switch(_, _) => (Kind::Switch, "Saving the app version choice…"),
+        };
+        let (sender, events) = mpsc::sync_channel(8);
+        let task = match spawn(work, sender, &self.wake) {
+            Ok(task) => task,
+            Err(error) => {
+                let error = error.to_string();
+                self.state.message = Some(Err(error.clone()));
+                return Err(error);
+            }
+        };
+        self.pending = Some(Pending { task, events, kind });
+        self.state.message = None;
+        self.state.busy = Some(label.into());
+        Ok(())
+    }
+
+    pub fn begin_shutdown(&mut self) {
+        self.closing = true;
+        self.startup = None;
+        self.state.requests_blocked = true;
+    }
+
+    pub fn keep_running(&mut self) {
+        self.closing = false;
+        self.state.requests_blocked = false;
+    }
+
+    fn drain(&mut self, update: &mut Update) {
+        let Some(pending) = &self.pending else { return };
+        for event in pending.events.try_iter() {
+            match event {
+                Event::Progress(label) => self.state.busy = Some(label),
+                Event::Available(manifest) => self.state.available = manifest,
+                Event::Installed(installed) => self.state.installed = installed,
+                Event::Ready(version) => self.state.ready = Some(version),
+                Event::Notice(notice) => update.notices.push(notice),
+            }
+        }
+    }
+
+    pub fn poll(&mut self) -> Update {
+        self.poll_using(spawn)
+    }
+
+    fn poll_using(
+        &mut self,
+        spawn: impl FnOnce(Work, SyncSender<Event>, &Wake) -> Result<Task<Completion>, TaskError>,
+    ) -> Update {
+        let mut update = Update::default();
+        self.drain(&mut update);
+        let outcome = self.pending.as_mut().and_then(|pending| {
+            pending
+                .task
+                .try_outcome()
+                .map(|outcome| (pending.kind, outcome))
+        });
+        if let Some((kind, outcome)) = outcome {
+            self.drain(&mut update);
+            self.pending = None;
+            self.state.busy = None;
+            self.state.checked |= matches!(kind, Kind::Check);
+            let mut errors = Vec::new();
+            match outcome.result {
+                Ok(Ok(Done::Checked(message))) => self.state.message = Some(Ok(message)),
+                Ok(Ok(Done::Housekept)) => {}
+                Ok(Ok(Done::Switched)) => update.switched = true,
+                Ok(Err(error)) => errors.push(error),
+                Err(error) => errors.push(format!(
+                    "{error}. App update effects are unconfirmed; inspect installed versions before retrying. The request was not replayed."
+                )),
+            }
+            errors.extend(outcome.exit_error.map(|error| error.to_string()));
+            if !errors.is_empty() {
+                let error = errors.join("\n");
+                self.state.message = Some(Err(error.clone()));
+                update.notices.push(error);
+                update.failed = true;
+                update.switched = false;
+                self.startup = None;
+            }
+            if !self.closing
+                && let Some(request) = self.startup.take()
+                && let Err(error) = self.start_using(Work::Check(request), spawn)
+            {
+                update.failed = true;
+                update.notices.push(error);
+            }
+        }
+        if self.is_busy() {
+            self.wake.request_after(Duration::from_millis(100));
+        }
+        update
+    }
+}
+
+fn emit(sender: &SyncSender<Event>, wake: &Wake, event: Event) -> Result<(), String> {
+    sender
+        .send(event)
+        .map_err(|_| "The app update result owner closed; effects are unconfirmed.".to_owned())?;
+    wake.request();
+    Ok(())
+}
+
+fn spawn(
+    work: Work,
+    sender: SyncSender<Event>,
+    wake: &Wake,
+) -> Result<Task<Completion>, TaskError> {
+    let worker_wake = wake.clone();
+    tasks::spawn("app-update", wake, CancelToken::default(), move || {
+        let result = match work {
+            Work::Check(request) => check(request, &sender, &worker_wake),
+            Work::Housekeeping(keep) => super::housekeeping(keep).map(|()| Done::Housekept),
+            Work::Switch(version, restore) => {
+                super::switch_to(&version, restore).map(|()| Done::Switched)
+            }
+        };
+        let done = result?;
+        emit(&sender, &worker_wake, Event::Installed(super::installed()))?;
+        Ok(done)
+    })
+}
+
+fn check(request: Request, sender: &SyncSender<Event>, wake: &Wake) -> Completion {
+    let (manifest, base) = super::fetch_manifest(&request.source?)?;
+    if let Some(layout) = super::layout()
+        && let Ok((_, serial)) =
+            super::signing_key(&manifest, &super::public_key(), super::min_serial(layout))
+    {
+        super::raise_min_serial(layout, serial);
+    }
+    if super::cmp_versions(&manifest.version, VERSION) != Ordering::Greater {
+        emit(sender, wake, Event::Available(None))?;
+        return Ok(Done::Checked(format!(
+            "Lucis Rover {VERSION} is the latest version."
+        )));
+    }
+    let version = manifest.version.clone();
+    emit(sender, wake, Event::Available(Some(manifest.clone())))?;
+    let Some(layout) = super::layout().filter(|_| request.install) else {
+        if request.background {
+            emit(
+                sender,
+                wake,
+                Event::Notice(format!(
+                    "Lucis Rover {version} is available. Install it from Settings › Updates."
+                )),
+            )?;
+        }
+        return Ok(Done::Checked(format!(
+            "Lucis Rover {version} is available."
+        )));
+    };
+    super::install(layout, &manifest, &base, &|label| {
+        emit(sender, wake, Event::Progress(label))
+    })?;
+    emit(sender, wake, Event::Ready(version.clone()))?;
+    if request.background {
+        emit(
+            sender,
+            wake,
+            Event::Notice(format!(
+                "Lucis Rover {version} was installed and opens the next time you start the app."
+            )),
+        )?;
+    }
+    Ok(Done::Checked(format!(
+        "Lucis Rover {version} is installed. Restart to start using it."
+    )))
+}
+
+#[cfg(test)]
+mod tests;

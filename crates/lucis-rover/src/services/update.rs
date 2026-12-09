@@ -6,15 +6,13 @@
 //! switched back to, optionally with the settings that were in use with it.
 
 use std::{
-    cmp::Ordering,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Arc, Mutex, OnceLock,
+        OnceLock,
         atomic::{AtomicU32, Ordering as AtomicOrdering},
     },
-    thread,
 };
 
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -26,6 +24,9 @@ use crate::{
     session::Session,
     settings::{Settings, UpdateSource},
 };
+
+mod owner;
+pub use owner::{Request, Updater};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -100,24 +101,31 @@ pub fn before_start() {
 
 /// Background cleanup at startup: drops versions beyond `keep`, leftover downloads and
 /// half-unpacked folders, and forgets failures of versions that are gone.
-pub fn housekeeping(keep: usize) {
-    let Some(l) = layout() else { return };
-    thread::spawn(move || {
-        let _ = fs::remove_dir_all(l.root.join("downloads"));
-        for e in fs::read_dir(l.app_dir()).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().ends_with(".partial") {
-                let _ = fs::remove_dir_all(e.path());
-            }
+fn housekeeping(keep: usize) -> Result<(), String> {
+    let Some(l) = layout() else { return Ok(()) };
+    let downloads = l.root.join("downloads");
+    match fs::remove_dir_all(&downloads) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Couldn't clean old update downloads: {error}")),
+    }
+    for entry in fs::read_dir(l.app_dir()).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.file_name().to_string_lossy().ends_with(".partial") {
+            fs::remove_dir_all(entry.path())
+                .map_err(|error| format!("Couldn't clean an incomplete update: {error}"))?;
         }
-        l.prune(VERSION, keep);
-        let mut st = l.load();
-        let installed = l.installed();
-        let before = st.bad.len();
-        st.bad.retain(|v| installed.contains(v));
-        if st.bad.len() != before {
-            let _ = l.save(&st);
-        }
-    });
+    }
+    l.prune(VERSION, keep);
+    let mut st = l.load();
+    let installed = l.installed();
+    let before = st.bad.len();
+    st.bad.retain(|v| installed.contains(v));
+    if st.bad.len() != before {
+        l.save(&st)
+            .map_err(|error| format!("Couldn't save update housekeeping: {error}"))?;
+    }
+    Ok(())
 }
 
 fn copy_json(from: &Path, to: &Path) -> io::Result<usize> {
@@ -515,7 +523,12 @@ fn raise_min_serial(l: &Layout, serial: u32) {
     }
 }
 
-fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> Result<(), String> {
+fn install(
+    l: &Layout,
+    m: &Manifest,
+    base: &Base,
+    progress: &dyn Fn(String) -> Result<(), String>,
+) -> Result<(), String> {
     let v = &m.version;
     let st = l.load();
     if st.current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
@@ -526,7 +539,7 @@ fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> 
     let downloads = l.root.join("downloads");
     fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
     let zip = downloads.join(format!("lucis-rover-{v}.zip"));
-    progress(format!("Downloading Lucis Rover {v}…"));
+    progress(format!("Downloading Lucis Rover {v}…"))?;
     match package(m, base)? {
         Package::Url(u) => {
             curl(&u, Some(&zip), 1800).map_err(|e| format!("Download failed: {e}"))?;
@@ -537,10 +550,10 @@ fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> 
     }
     let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&zip);
-    progress("Verifying the signature…".to_owned());
+    progress("Verifying the signature…".to_owned())?;
     let serial = verify(m, &bytes, &public_key(), min_serial(l))?;
     raise_min_serial(l, serial);
-    progress(format!("Installing Lucis Rover {v}…"));
+    progress(format!("Installing Lucis Rover {v}…"))?;
     let tmp = l.app_dir().join(format!("{v}.partial"));
     let _ = fs::remove_dir_all(&tmp);
     zip::ZipArchive::new(io::Cursor::new(bytes))
@@ -562,113 +575,6 @@ fn install(l: &Layout, m: &Manifest, base: &Base, progress: &dyn Fn(String)) -> 
     st.bad.retain(|b| b != v);
     l.save(&st)
         .map_err(|e| format!("Couldn't save the version choice: {e}"))
-}
-
-// ---- background updater ---------------------------------------------------------------
-
-#[derive(Default)]
-pub struct State {
-    /// What's running now, e.g. "Downloading…".
-    pub busy: Option<String>,
-    pub message: Option<Result<String, String>>,
-    /// A newer version found by the last check.
-    pub available: Option<Manifest>,
-    pub checked: bool,
-    /// Installed and waiting for a restart.
-    pub ready: Option<String>,
-    /// Shown once as a notification.
-    pub notice: Option<String>,
-}
-
-#[derive(Clone)]
-pub struct Updater {
-    pub state: Arc<Mutex<State>>,
-    repaint: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl Updater {
-    pub fn new(repaint: impl Fn() + Send + Sync + 'static) -> Self {
-        Self {
-            state: Default::default(),
-            repaint: Arc::new(repaint),
-        }
-    }
-
-    pub fn take_notice(&self) -> Option<String> {
-        self.state.lock().unwrap().notice.take()
-    }
-
-    /// Looks for a newer version; with `install`, also installs it (used next start, or after
-    /// "Restart now"). `background` is the startup check: it reports through a notification
-    /// and stays quiet about errors.
-    pub fn check(&self, source: Result<Source, String>, install: bool, background: bool) {
-        {
-            let mut s = self.state.lock().unwrap();
-            if s.busy.is_some() {
-                return;
-            }
-            s.busy = Some("Checking for updates…".to_owned());
-            s.message = None;
-        }
-        (self.repaint)();
-        let me = self.clone();
-        thread::spawn(move || {
-            let r = me.run(source, install, background);
-            let mut s = me.state.lock().unwrap();
-            s.busy = None;
-            s.checked = true;
-            if !(background && r.is_err()) {
-                s.message = Some(r);
-            }
-            drop(s);
-            (me.repaint)();
-        });
-    }
-
-    fn run(
-        &self,
-        source: Result<Source, String>,
-        then_install: bool,
-        background: bool,
-    ) -> Result<String, String> {
-        let (m, base) = fetch_manifest(&source?)?;
-        // A newer root-certified release key retires older ones even before it's used for an
-        // install, so a leaked old key can't be used against this copy afterwards.
-        if let Some(l) = layout()
-            && let Ok((_, serial)) = signing_key(&m, &public_key(), min_serial(l))
-        {
-            raise_min_serial(l, serial);
-        }
-        if cmp_versions(&m.version, VERSION) != Ordering::Greater {
-            self.state.lock().unwrap().available = None;
-            return Ok(format!("Lucis Rover {VERSION} is the latest version."));
-        }
-        let v = m.version.clone();
-        self.state.lock().unwrap().available = Some(m.clone());
-        let Some(l) = layout().filter(|_| then_install) else {
-            if background {
-                self.state.lock().unwrap().notice = Some(format!(
-                    "Lucis Rover {v} is available. Install it from Settings › Updates."
-                ));
-            }
-            return Ok(format!("Lucis Rover {v} is available."));
-        };
-        let progress = |text: String| {
-            self.state.lock().unwrap().busy = Some(text);
-            (self.repaint)();
-        };
-        install(l, &m, &base, &progress)?;
-        let mut s = self.state.lock().unwrap();
-        s.ready = Some(v.clone());
-        if background {
-            s.notice = Some(format!(
-                "Lucis Rover {v} was installed and opens the next time you start the app."
-            ));
-        }
-        Ok(format!(
-            "Lucis Rover {v} is installed. Restart to start using it."
-        ))
-    }
 }
 
 #[cfg(test)]

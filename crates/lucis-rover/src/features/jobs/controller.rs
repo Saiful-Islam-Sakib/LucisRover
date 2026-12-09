@@ -1123,6 +1123,7 @@ impl App {
             self.plugins.columns.close();
             self.plugins.block_actions();
             self.components.begin_shutdown();
+            self.updater.begin_shutdown();
             self.cloud.block_configuration();
             if let Err(error) = self.save_linux_mounts() {
                 self.notify(error);
@@ -1140,7 +1141,8 @@ impl App {
                 || self.cloud.mounts_running()
                 || self.network.connections_running()
                 || self.plugins.actions_running()
-                || self.components.installing();
+                || self.components.installing()
+                || self.updater.is_busy();
             let unsaved = self.file_diff_dirty();
             if self.ops.gate_close(finishing, unsaved) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1173,6 +1175,7 @@ impl App {
         self.plugins.columns.close();
         self.plugins.block_actions();
         self.components.begin_shutdown();
+        self.updater.begin_shutdown();
         self.cloud.block_configuration();
         if let Err(error) = self.save_linux_mounts() {
             self.ops.confirm_quit = true;
@@ -1218,6 +1221,7 @@ impl App {
         self.plugins.columns.keep_running();
         self.plugins.resume_actions();
         self.components.keep_running();
+        self.updater.keep_running();
         self.cloud.resume_configuration();
         if let Err(error) = self
             .plugins
@@ -1252,7 +1256,8 @@ impl App {
             || self.network.connections_running()
             || self.plugins.actions_running()
             || self.components.installing()
-            || self.cloud.configuration_running();
+            || self.cloud.configuration_running()
+            || self.updater.is_busy();
         if self.ops.quitting
             && !self.ops.busy()
             && !finishing

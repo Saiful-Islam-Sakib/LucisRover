@@ -98,7 +98,9 @@ Cloud preparation/mount/log/watch work now has one named owner per accepted driv
 admission/letter reservations and nonblocking normal-close protection. Ordinary disconnect now
 uses authenticated, peer-verified control: only confirmed read-only, clean VFS state can request
 graceful exit. Writable or uncertain state retains the process/cache and pauses closing; the user
-declined forced disconnect. Update/terminal and feature-model composition remain.
+declined forced disconnect. Update checks/downloads/installation, startup cleanup and version
+switching now have one named actual-exit owner, bounded receipts and normal-close protection.
+Terminal and confirmed program-close ownership, feature-model composition and persistence remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2762,6 +2764,37 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   filesystem and rejects absent/ambiguous instances; its lack of a writer barrier remains.
   Native cloud paths, update/terminal, App/persistence/platform/provider/docs and the final
   full workspace/system/regression gates remain incomplete.
+
+- App update ownership is complete. One named actual-exit task and a bounded feature-local
+  FIFO replace detached cleanup/check threads and shared UI-state mutexes. Startup cleanup
+  precedes its captured optional check; closing drops only an unstarted automatic follow-up.
+  Checks, downloads, installation and version switching cannot overlap within the owner.
+  Confirmed available/ready/version snapshots survive late failure; accepted work survives
+  normal close/Keep running until actual exit. Spawn/domain/late failures are persistent,
+  including formerly hidden background errors, and never trigger automatic replay.
+  Version switching restarts only after successful actual exit. Settings reads owned state
+  and cached installed versions, not a worker lock or per-frame version-directory enumeration.
+  Existing signature/root-certification/rotation and launcher rollback protocols are unchanged;
+  inspection exposed separate legacy trust/version-store and update-file publication work.
+  Cleanup/notification errors are now explicit. Individual locked-version prune skips retain
+  their previous policy, and cross-process publication/foreign-file ownership is not claimed.
+  Six added cases/all **29 selected update/jobs/Settings app cases pass**, including the
+  three existing signature/source cases; fmt, strict app/launcher all-target Clippy, app build
+  and whitespace pass (`update-owner-verified-gate`). The initial incorrect task-closure
+  arity was corrected before compilation, not claimed as a behavioral red.
+  Native Updates presentation exits zero (PID 17816) and visibly shows the version, portable
+  policy, custom source and manual checks. No update button was clicked. Native Add cloud
+  regression exits zero (PID 17096), matches all 2,052,000 pixels at zero tolerances/no masks,
+  and preserves metadata/fixture hashes/no backend config. Both use binary SHA-256
+  `0E4470F019AE9A9D502375F53E5C149EFE58A89C71F74C3B82D14FA0F19484C3`.
+  Evidence: session `refactor-update-tasks/ownership-verification.json`.
+  Tests inject installation/switch/cleanup outcomes or read an owned manifest folder; no host
+  installation, network update request, UAC/registry/disk/account/mount action or native
+  pending-update quit interaction was exercised. Passive startup can list/query WSL.
+  A remaining raw confirmed-program-close worker was found in jobs/view.rs and explicitly
+  tracked; it must not be forgotten when closing the task family.
+  Terminal/program-close, App composition/dispatch, protected stores/update publication,
+  remaining platform/providers/docs and full workspace/system regression are unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

@@ -303,6 +303,7 @@ impl App {
         let plugin_action = self.plugins.actions_running();
         let component_installation = self.components.installing();
         let component_reads = self.components.reads_running();
+        let app_update = self.updater.is_busy();
         let persistence =
             self.ops.persistence_pending() || storage_persistence || cloud_persistence;
         let closing = self.ops.quitting;
@@ -316,6 +317,7 @@ impl App {
             else if network_connection { "A network connection request is still running" }
             else if plugin_action { "A plugin request is still running" }
             else if component_installation { "A component request is still running" }
+            else if app_update { "An app update request is still running" }
             else if cloud_configuration { "A cloud configuration request is still running" }
             else if cloud_mounts && closing { "Disconnecting cloud drives" }
             else if cloud_mounts { "Cloud drives are still active" }
@@ -386,6 +388,9 @@ impl App {
             }
             if component_reads {
                 ui.label("Closing cancels component/version checks and waits for their actual exit. Keep running can safely resume interrupted reads.");
+            }
+            if app_update {
+                ui.label("Closing waits for accepted app checks, downloads, installation, version switching and cleanup to finish. Keep running retains the original request; a failure pauses closing.");
             }
             if cloud_configuration {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");

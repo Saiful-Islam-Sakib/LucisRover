@@ -96,8 +96,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::update::frame_drawn();
-        if let Some(n) = self.updater.take_notice() {
-            self.notify(n);
+        let update = self.updater.poll();
+        if update.failed && (self.ops.quitting || self.ops.confirm_quit) {
+            self.cancel_quit();
+        }
+        for notice in update.notices {
+            self.notify(notice);
+        }
+        if update.switched {
+            self.restart_app();
         }
         crate::chrome::edge_resize(&ctx);
         let mut notices = self.poll_plugin_work();
@@ -204,6 +211,11 @@ impl eframe::App for App {
         if self.cloud.mounts_running() {
             eprintln!(
                 "App exit bypassed cloud process completion; upload completion is unconfirmed and cached data was not removed."
+            );
+        }
+        if self.updater.is_busy() {
+            eprintln!(
+                "App exit bypassed accepted update completion; update effects are unconfirmed."
             );
         }
         if self.restart_on_exit
