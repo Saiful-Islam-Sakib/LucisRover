@@ -4111,6 +4111,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   explicitly visible. Shell COM/lifetime, remaining native paths/identity and
   Phase 3-5/full workspace/system/regression gates remain unfinished.
 
+### External terminal path preparation (complete)
+- Three actual reds reproduced stripped extended namespaces, accepted native
+  paths that Windows Terminal's UTF-8 CLI cannot represent, and curly-quote
+  folder names breaking PowerShell source (`native-terminal-paths-red`).
+  The PowerShell probe runs the actual no-profile interpreter in a bounded
+  private job, with a stub `Set-Location`; it never navigates the filesystem.
+- Side-effect-free builders preserve native namespace prefixes and existing
+  WSL distribution/folder/semicolon behavior. NUL and unrepresentable UTF-16
+  stop explicitly before dispatch. Ordinary root arguments no longer need
+  the old slash/dot workaround; standard process quoting handles them.
+  Windows Terminal's upstream UTF-8 conversion and delimiter handling are
+  verified at `44c28f8a0315dbb53ebd0ff4358ba1f59ab1b11f`.
+- PowerShell receives its literal folder through a command-local environment
+  value, not generated source. Actual argument receipts preserve ASCII/
+  typographic quotes, spaces and metacharacters. Host environment and existing
+  interactive profile policy are unchanged. If both launchers fail, both
+  errors survive; normal Windows Terminal-to-PowerShell/WSL fallback remains.
+- Four new cases/all **23 selected cases pass** (seventeen platform/six app
+  launch-owner), formatting, isolated strict platform/app all-target Clippy,
+  app build and whitespace (`native-terminal-paths-gate`).
+  Evidence: `refactor-platform/terminal-paths-verification.json`;
+  parent `549772c`. No interactive terminal/profile, actual WSL, association,
+  UAC, user files, new native UI or full-workspace test was invoked.
+  This does not prove external programs honor every namespace or retain a
+  delayed object identity. Explorer/menu paths, shell lifetime and remaining
+  Phase 3-5/full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

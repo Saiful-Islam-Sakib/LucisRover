@@ -228,7 +228,30 @@ const CREATE_NEW_CONSOLE: u32 = 0x10;
 /// Opens a terminal in `dir`: Windows Terminal if installed, otherwise PowerShell.
 /// Folders inside a WSL distro open a Linux shell there instead.
 pub fn open_terminal(dir: &Path) -> Result<(), String> {
-    use lucis_rover_core::path::{display_path, wsl_location};
+    let (mut wt, mut fallback) = terminal_commands(dir)?;
+    let primary_error = match wt.spawn() {
+        Ok(_) => return Ok(()),
+        Err(error) => error,
+    };
+    fallback
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "Couldn't start a terminal. Windows Terminal: {primary_error}; fallback: {error}"
+            )
+        })
+}
+
+fn terminal_commands(dir: &Path) -> Result<(Command, Command), String> {
+    use lucis_rover_core::path::{os_path, wsl_location};
+    crate::wstr::wide_checked(dir)
+        .map_err(|error| format!("Couldn't prepare the terminal folder: {error}"))?;
+    let native = os_path(dir);
+    let text = native.to_str().ok_or(
+        "Windows Terminal's UTF-8 command interface can't represent this native UTF-16 folder. The folder has not been opened.",
+    )?;
     let shell: Vec<String> = match wsl_location(dir) {
         // Long option names so Windows Terminal doesn't mistake `-d` for its own option.
         Some((distro, linux)) => vec![
@@ -240,11 +263,6 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
         ],
         None => Vec::new(),
     };
-    let mut text = display_path(dir);
-    // `wt -d "C:\"` would read `\"` as an escaped quote; `C:\.` is the same folder.
-    if text.ends_with('\\') {
-        text.push('.');
-    }
     let mut wt = Command::new("wt.exe");
     // Windows Terminal treats `;` as a command separator unless escaped.
     if shell.is_empty() {
@@ -252,26 +270,21 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
     } else {
         wt.args(shell.iter().map(|a| a.replace(';', r"\;")));
     }
-    if wt.spawn().is_ok() {
-        return Ok(());
-    }
-    let mut fallback = if shell.is_empty() {
+    let fallback = if shell.is_empty() {
         let mut c = Command::new("powershell.exe");
-        c.arg("-NoExit").arg("-Command").arg(format!(
-            "Set-Location -LiteralPath '{}'",
-            text.replace('\'', "''")
-        ));
+        // Filenames are data, not PowerShell source; curly quotes are also delimiters.
+        c.env("LUCIS_ROVER_TERMINAL_DIR", text).args([
+            "-NoExit",
+            "-Command",
+            "Set-Location -LiteralPath $env:LUCIS_ROVER_TERMINAL_DIR",
+        ]);
         c
     } else {
         let mut c = Command::new(&shell[0]);
         c.args(&shell[1..]);
         c
     };
-    fallback
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Couldn't start a terminal: {e}"))
+    Ok((wt, fallback))
 }
 
 /// Whether Windows has a registered file type for `ext` (no dot, lowercase), which is what
