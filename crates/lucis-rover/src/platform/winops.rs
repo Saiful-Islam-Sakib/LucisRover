@@ -1,5 +1,7 @@
 //! Windows services for file operations: fast copy, Recycle Bin, lock holders, file clipboard.
 
+#![forbid(unsafe_code)]
+
 use lucis_rover_core::tasks::CancelToken;
 use lucis_rover_ops::{
     osfs,
@@ -7,6 +9,8 @@ use lucis_rover_ops::{
     step::{LinkKind, OwnedFile, Ticket},
 };
 use lucis_rover_platform::fs::FileReference;
+pub(super) use lucis_rover_platform::fs::volume::long_path;
+pub use lucis_rover_platform::fs::volume::volume_root;
 use std::{
     ffi::OsString,
     fs,
@@ -15,17 +19,6 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use windows::{
-    Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW,
-        GetVolumePathNameW,
-    },
-    core::PCWSTR,
-};
-
-const DRIVE_FIXED: u32 = 3;
-
-use crate::platform::wstr::{from_wide, from_wide_os, wide_path};
 
 pub(super) fn io_error(e: windows::core::Error) -> io::Error {
     lucis_rover_platform::error::io_error(e)
@@ -33,19 +26,6 @@ pub(super) fn io_error(e: windows::core::Error) -> io::Error {
 
 pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
     lucis_rover_platform::fs::move_no_replace(source, destination)
-}
-
-/// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
-pub fn volume_root(path: &Path) -> Option<PathBuf> {
-    let p = wide_path(path);
-    let mut buf = [0u16; 1024];
-    unsafe { GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut buf) }.ok()?;
-    Some(plain_path(from_wide_os(&buf)))
-}
-
-/// Drops the `\\?\` prefix [`wide_path`] may have added, so results look like ordinary paths.
-fn plain_path(s: OsString) -> PathBuf {
-    lucis_rover_core::path::plain_path(PathBuf::from(s))
 }
 
 pub struct WinPlatform;
@@ -56,21 +36,11 @@ impl Platform for WinPlatform {
     }
 
     fn volume_id(&self, path: &Path) -> Option<String> {
-        let root = volume_root(path)?;
-        let r = wide_path(&root);
-        let mut name = [0u16; 64];
-        if unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(r.as_ptr()), &mut name) }.is_ok() {
-            Some(from_wide(&name))
-        } else {
-            Some(root.to_string_lossy().to_lowercase())
-        }
+        lucis_rover_platform::fs::volume::volume_id(path)
     }
 
     fn free_space(&self, path: &Path) -> Option<u64> {
-        let p = wide_path(path);
-        let mut free = 0u64;
-        unsafe { GetDiskFreeSpaceExW(PCWSTR(p.as_ptr()), Some(&mut free), None, None) }.ok()?;
-        Some(free)
+        lucis_rover_platform::fs::volume::free_space(path)
     }
 
     fn copy_file(
@@ -92,11 +62,7 @@ impl Platform for WinPlatform {
     }
 
     fn can_trash(&self, path: &Path) -> bool {
-        let Some(root) = volume_root(path) else {
-            return false;
-        };
-        let r = wide_path(&root);
-        unsafe { GetDriveTypeW(PCWSTR(r.as_ptr())) == DRIVE_FIXED }
+        lucis_rover_platform::fs::volume::is_fixed_drive(path)
     }
 
     fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
@@ -157,29 +123,6 @@ impl Platform for WinPlatform {
                 .map_err(|error| error.error),
             _ => lucis_rover_ops::platform::make_link(kind, target, link),
         }
-    }
-}
-
-/// Expands 8.3 short names. The path's parent must exist; the name itself may not.
-pub(super) fn long_path(path: &Path) -> PathBuf {
-    let try_long = |p: &Path| -> Option<PathBuf> {
-        let w = wide_path(p);
-        let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), None) };
-        if n == 0 {
-            return None;
-        }
-        let mut buf = vec![0u16; n as usize];
-        let n = unsafe { GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut buf)) } as usize;
-        (n > 0 && n < buf.len()).then(|| plain_path(from_wide_os(&buf[..n])))
-    };
-    if let Some(p) = try_long(path) {
-        return p;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => {
-            try_long(parent).map_or_else(|| path.to_path_buf(), |p| p.join(name))
-        }
-        _ => path.to_path_buf(),
     }
 }
 

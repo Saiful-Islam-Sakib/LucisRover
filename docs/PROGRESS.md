@@ -4375,6 +4375,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   screenshot/full-workspace/final-system gate. Remaining Properties/recycle/storage
   adapters, provider/object/store work, Phase 5 and final regression are unfinished.
 
+### Native volume helper platform extraction (complete)
+- Volume roots/IDs, available space, fixed-drive classification and long-name
+  expansion now live in `platform::fs::volume`. App `winops` retains Ops/recycle
+  composition and forwarding, and now forbids unsafe code.
+- All six moved native/helper bodies match `e041847` after declared visibility/name,
+  safety comments, blank-line normalization and Rustfmt. Existing optional failures,
+  the legacy volume-ID fallback and name-expansion policies remain unchanged;
+  this is not a new provider/native-identity or error-integrity guarantee.
+- All **28 selected cases pass / three ignored**, formatting, isolated strict
+  platform/app all-target Clippy/build/whitespace pass
+  (`native-volume-extraction-gate`). Existing cases include actual owned same-volume
+  IDs/native-name expansion, protected copy/move/history and Properties facts.
+  The initial proof retained comment-removal blank lines; correcting that comparison
+  yields all six matches, without changing production code.
+  Evidence: `refactor-platform/volume-extraction-verification.json`.
+  No dependency changes, new UI/full-workspace/system gate, real Bin operation or
+  user-program termination. Remaining Properties/recycle/storage adapters and other
+  tracked Phase 3-5/final workspace/system/regression work remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

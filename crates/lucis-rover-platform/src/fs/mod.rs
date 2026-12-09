@@ -23,6 +23,8 @@ pub use config::long_paths_enabled;
 mod version;
 #[cfg(windows)]
 pub use version::file_version;
+#[cfg(windows)]
+pub mod volume;
 
 pub mod copy;
 #[cfg(windows)]
