@@ -3196,6 +3196,32 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   list WSL. Transfer boundaries, other R3/Phase 4-5 and final full workspace/system/
   regression gates remain unfinished.
 
+- Operations/transfer rendering now receives bounded feature state and returns typed
+  outcomes to `features/jobs/controller/presentation.rs`. Saved-transfer actions,
+  request reopening and Hold are applied before their original next render stage;
+  queue counts, feature-local pause timing, dialog priority, reply/cancel ordering,
+  fresh cloud guards and toast expiry/Undo priority are preserved.
+  Four retained helpers, the exact dialog-priority body, ten adapted renderers and
+  the complete ordered controller are source-verified against `f382af0`.
+  All **23 selected operation/program-owner cases**, fmt, strict app all-target Clippy,
+  build and whitespace pass (`feature-environments-transfer-final-gate`).
+  Six native apps explicitly exit zero with unchanged owned source/collision bytes
+  and exact unstarted/interrupted queue assertions. Delete confirmation, collision
+  review and saved-transfer panels visibly render without submitting their actions.
+  Strict comparison finds 6,195 / 6,195 / 6,224 changed pixels respectively, confined
+  to the sidebar artifact-directory tree `[15,183,312,1042)`; the entire content/
+  modal/panel area and alpha match. No masks/tolerances/full-image equality claim.
+  SHA: `00B9EB2014914EEA7E7A9ABF00963E3F7372547EA2C8E71F00A910CA9D526855`.
+  Evidence: `refactor-feature-environments/transfers-verification.json`.
+  All 25 feature view files are audited App-free; App integration controllers and the
+  global shutdown view intentionally remain orchestration boundaries. Nine composed
+  App roots and bounded feature views complete this decomposition item, not all phases.
+  No delete/copy/Resume submission, running-job controls, live error/conflict reply or
+  program termination/pending-job quit UI is claimed. No real Bin/association/account/
+  installer/registry/UAC/permission/mount/disk effect; passive startup can list WSL.
+  Command dispatch, protected stores/recovery, remaining native integrity/platform/
+  provider work, documentation and final full workspace/system regression remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

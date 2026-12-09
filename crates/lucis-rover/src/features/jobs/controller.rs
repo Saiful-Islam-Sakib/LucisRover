@@ -2,6 +2,8 @@
 //! time, questions to the user (name clashes, errors), results, and the undo journal.
 //! The dialogs and the transfer panel are drawn in `view.rs`.
 
+mod presentation;
+
 use std::{
     path::{Path, PathBuf},
     time::Instant,
