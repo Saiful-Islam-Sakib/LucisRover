@@ -193,8 +193,13 @@ impl eframe::App for App {
             self.notify(error);
         }
         self.save_session(false);
-        if let Some(s) = &mut self.snapshot {
-            s.tick(&ctx);
+        if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx)) {
+            if self.file_diff_dirty() {
+                self.ops.confirm_quit = true;
+            } else {
+                self.quit_cancelling_jobs();
+            }
+            ctx.request_repaint();
         }
     }
 

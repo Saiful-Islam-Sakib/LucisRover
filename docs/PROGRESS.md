@@ -2894,6 +2894,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   The named confirmed-program-close owner and reviewed confirmation UI are next. Its legacy
   shutdown worker is still present, and the remaining Phase 3-5/final gates remain incomplete.
 
+- Managed self-capture shutdown is complete as a regression-harness prerequisite. The image
+  callback signals one completion instead of issuing a direct viewport Close. App consumes it
+  once through the existing accepted-work coordinator; unsaved comparisons still require review,
+  and failed operations still pause closing rather than being silently acknowledged.
+  One focused callback/real-BMP regression, formatting, strict app all-target Clippy, build and
+  whitespace checks pass (`snapshot-managed-close-final-gate`).
+  Native owned locked-file replay explicitly exits zero (PID 17028), retains the original
+  46-byte file/hash, performs no rename and leaves the owned locker running until its natural
+  zero exit. After capture/managed cancellation, the replay explicitly clicks the measured
+  title-bar Close to acknowledge the retained operation failure. Earlier timed-out attempts are
+  rejected as normal-exit evidence. A temporary follow-up capture identifies the intentional
+  "Closing paused because a file operation failed" state; the diagnostic instrumentation was
+  removed before the final build. No destructor deadlock is claimed.
+  SHA: `4CBD7FBD645582FC48DC89FFEC358ECC9268BF2330371C5210898AF8CD9D5F00`.
+  Evidence: `refactor-program-close-tasks/managed-snapshot-verification.json` and
+  `error-managed-final-verification.json`. No RM shutdown, unrelated-process termination,
+  real Bin/disk/UAC/account action; passive startup can list WSL.
+  Program-close ownership and the remaining Phase 3-5/full workspace/system gates follow.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

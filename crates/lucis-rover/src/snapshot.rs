@@ -11,7 +11,10 @@
 use std::{
     io::{self, Write},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -29,6 +32,7 @@ pub struct Snapshot {
     out: PathBuf,
     started: Instant,
     requested: bool,
+    captured: Arc<AtomicBool>,
     delay: Duration,
     steps: Vec<String>,
     next_step: usize,
@@ -57,6 +61,7 @@ impl Snapshot {
             out: out.into(),
             started: Instant::now(),
             requested: false,
+            captured: Arc::new(AtomicBool::new(false)),
             delay: std::env::var("LUCIS_ROVER_SNAPSHOT_DELAY")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -105,20 +110,26 @@ impl Snapshot {
         raw.events.extend(events);
     }
 
-    pub fn tick(&mut self, ctx: &egui::Context) {
+    /// Signals one managed close after the image callback; never bypasses live app owners.
+    pub fn tick(&mut self, ctx: &egui::Context) -> bool {
+        if self.captured.swap(false, Ordering::AcqRel) {
+            return true;
+        }
         if !self.requested && self.started.elapsed() >= self.delay {
             self.requested = true;
             let (out, ctx2) = (self.out.clone(), ctx.clone());
+            let captured = self.captured.clone();
             let cb = ScreenshotCallback::new(move |image: Arc<ColorImage>| {
                 if let Err(e) = write_bmp(&out, &image) {
                     eprintln!("snapshot failed: {e}");
                 }
-                ctx2.send_viewport_cmd(ViewportCommand::Close);
+                captured.store(true, Ordering::Release);
                 ctx2.request_repaint();
             });
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(cb));
         }
         ctx.request_repaint_after(Duration::from_millis(100));
+        false
     }
 }
 
@@ -253,4 +264,81 @@ fn write_bmp(path: &PathBuf, img: &ColorImage) -> io::Result<()> {
         out.extend_from_slice(&[p.b(), p.g(), p.r(), 255]);
     }
     std::fs::File::create(path)?.write_all(&out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn completed_capture_requests_one_managed_close_without_a_direct_viewport_exit() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "lucis-managed-snapshot-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let out = root.join("owned.bmp");
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let path = self.0.join("owned.bmp");
+                if let Err(error) = std::fs::remove_file(path)
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    eprintln!("Owned snapshot cleanup failed: {error}");
+                }
+                if let Err(error) = std::fs::remove_dir(&self.0) {
+                    eprintln!("Owned snapshot directory cleanup failed: {error}");
+                }
+            }
+        }
+        let _cleanup = Cleanup(root);
+        let ctx = egui::Context::default();
+        let mut snapshot = Snapshot {
+            out: out.clone(),
+            started: Instant::now(),
+            requested: false,
+            captured: Arc::new(AtomicBool::new(false)),
+            delay: Duration::ZERO,
+            steps: Vec::new(),
+            next_step: 0,
+            last_step: Instant::now(),
+            hovered: Vec::new(),
+        };
+        let mut output = ctx.run_ui(Default::default(), |ui| assert!(!snapshot.tick(ui.ctx())));
+        let callback = output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .find_map(|command| {
+                if let ViewportCommand::Screenshot(callback) = command {
+                    Some(callback.clone())
+                } else {
+                    None
+                }
+            })
+            .expect("Capture was not requested");
+        output.textures_delta.clear();
+        callback.complete(Arc::new(ColorImage::filled([2, 2], egui::Color32::GREEN)));
+        assert!(out.is_file());
+        let mut output = ctx.run_ui(Default::default(), |ui| assert!(snapshot.tick(ui.ctx())));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|command| matches!(command, ViewportCommand::Close))
+        );
+        output.textures_delta.clear();
+        let mut output = ctx.run_ui(Default::default(), |ui| assert!(!snapshot.tick(ui.ctx())));
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .is_empty()
+        );
+        output.textures_delta.clear();
+    }
 }
