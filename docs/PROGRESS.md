@@ -11,13 +11,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Status
 
 ### Modular refactor, phases 1-5 (in progress)
-**Current:** Phases 0-2 are complete. Phase 3's shared task runtime, checksum, Quick Look and
-duplicate/comparison/disk-usage scans and file-comparison loading/saves are complete; other
-workers and architectural seams remain. Native recycle/Restore effects, protected moves and
+**Current:** Phases 0-2 are complete. Phase 3's known production worker families now use
+the shared owned-task runtime. App composes nine root resources, and cross-feature mutation
+admission is centralized. Thirteen feature-view modules now have bounded state/context
+and typed outcomes; remaining feature boundaries, persistence and other architectural seams
+are unfinished. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
 Hard-link/junction creation and junction-copy history now retain producer identities and native
-reparse data. Symbolic-link ownership and other worker lifecycle work are still pending.
+reparse data. Symbolic-link ownership and legacy history migration are still pending.
 Operation callbacks and owned plan/execute/archive/new-folder tasks preserve confirmed effects
 through cancellation, late failures and actual thread exit; close/restart waits for persisted
 history and saved transfer intents. Undo/Redo serialize with file mutations and retain original
@@ -106,7 +108,8 @@ the original process and workers have actually finished; hidden polling reports 
 Confirmed program-close requests now retain reviewed identities, original questions and accepted
 work through actual exit. Windows Search scope probes and Everything status now have persistent
 bounded owners and explicit diagnostics. Known production worker families are migrated; shared
-accepted-work admission, feature-model composition and remaining persistence work are next.
+accepted-work admission and resource composition are complete. Remaining feature boundaries
+and persistence work are next.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -3116,6 +3119,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   No real Bin/unrelated-process/association/account/installer/registry/UAC/permission/mount/
   disk mutation; passive startup can list WSL. Other feature boundaries and remaining
   R3/Phase 4-5/final full workspace/system regression remain unfinished.
+
+- Comparison/bar, file-difference, Quick Look, Settings and plugin-confirmation rendering
+  now receive bounded feature state/context and return typed outcomes to App controllers.
+  Settings receives explicit read-only plugin/component/Everything/update/content state;
+  its rebuild request is routed before the original ordered plugin/update/component effects.
+  Hidden polling, compare reopen/close/sync ordering, save/quit guards, shortcut-capture
+  baseline timing, default-view propagation and close-wins plugin confirmation are preserved.
+  The views have no App identifier. All 33 retained helper bodies, twelve moved App entry
+  bodies and six adapted render/action bodies are source-verified, including their strings.
+  An initially misindented proof wrapper was corrected; no product failure is claimed.
+  All **58 selected cases**, fmt, strict app all-target Clippy/build/whitespace pass
+  (`feature-environments-window-final-gate`).
+  Fourteen native before/after apps exit zero with preserved fixture hashes/topology.
+  File difference, Quick Look and component/shortcut/plugin Settings are **raw-zero over
+  2,052,000 RGBA pixels each**. Updates differs in 17,722 workspace-switcher hover/tooltip
+  pixels and 85 elapsed-digit pixels (0 versus 1 ms); alpha/all other pixels match, without
+  masks/tolerances. The first folder-comparison before image did not show its modal and is
+  rejected as rendering coverage; its after image visibly shows the intended modal, but no
+  pixel-equivalence claim is made. A zero-exit palette probe verifies the exact command.
+  Native UI binary SHA: `9094526721496FF6922B908710EB1FB3F8294CD5D8AF3D45886209F5A0BBA421`;
+  final import-only grouping build: `2B9C4F2A06A6DF18EE1D7DF3B5E70098C698E1480772FD883310D37DA3758504`.
+  Evidence: `refactor-feature-environments/windows-verification.json`; parent: `6141df1`.
+  No comparison sync/edit/save, plugin script/confirmation submission, Install/update,
+  association/Bin/unrelated-process/account/registry/UAC/permission/mount/disk mutation;
+  passive startup can list WSL. Pending-work quit UI is not native coverage. Organizer,
+  system and transfer boundaries, other R3/Phase 4-5 and final workspace/system regression
+  remain unfinished. Missing-action/readiness assertions are explicitly retained for R4 CI.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

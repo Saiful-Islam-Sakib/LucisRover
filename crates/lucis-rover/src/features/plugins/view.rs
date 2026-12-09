@@ -4,16 +4,12 @@
 use eframe::egui::{self, Key, KeyboardShortcut, Modal, Modifiers, RichText};
 use lucis_rover_plugins as mp;
 
-use crate::{
-    app::App,
-    theme::{Theme, glyph},
-};
+use crate::theme::{Theme, glyph};
 
 use crate::services::plugins::*;
 pub(crate) use crate::services::plugins::{ActionRef, ColRef, all_columns, columns_for};
 
 pub(crate) use super::state::PluginState;
-use super::state::*;
 
 pub(crate) struct MenuItem {
     pub r: ActionRef,
@@ -136,111 +132,41 @@ pub(crate) fn shortcuts(plugins: &Snapshot) -> Vec<(ActionRef, KeyboardShortcut)
     out
 }
 
-impl App {
-    /// Items an action started from `place` works on: the selection, or the current folder
-    /// when nothing is selected (always the folder for the background menu).
-    fn plugin_items(&self, s: usize, place: mp::Place) -> Vec<mp::Item> {
-        let sel: Vec<mp::Item> = if place == mp::Place::Background {
-            Vec::new()
-        } else {
-            self.pane(s)
-                .selected_entries()
-                .map(|e| mp::Item {
-                    path: e.path.clone(),
-                    is_dir: e.is_dir,
-                })
-                .collect()
-        };
-        if !sel.is_empty() || place == mp::Place::Context {
-            return sel;
-        }
-        self.current(s)
-            .map(|d| {
-                vec![mp::Item {
-                    path: d,
-                    is_dir: true,
-                }]
-            })
-            .unwrap_or_default()
-    }
+pub(super) enum DialogAction {
+    Cancel,
+    Continue,
+}
 
-    pub(crate) fn run_plugin(&mut self, r: &ActionRef, place: mp::Place) {
-        if let Err(error) = self.plugin_action_allowed() {
-            self.notify(error);
-            return;
-        }
-        let s = self.navigation.active;
-        let plugins = self.features.plugins.active.clone();
-        let found = plugins.iter().find_map(|p| {
-            let m = p.ok().filter(|m| m.id == r.plugin)?;
-            let a = m.actions.iter().find(|a| a.id == r.action)?;
-            Some((p.dir.clone(), a.clone()))
-        });
-        let Some((plugin_dir, action)) = found else {
-            self.notify("That plugin isn't turned on any more.");
-            return;
-        };
-        let Some(dir) = self.current(s) else {
-            self.notify(format!("{} needs a folder.", action.title));
-            return;
-        };
-        let mut items = self.plugin_items(s, place);
-        if action.targets == mp::Targets::None {
-            items.clear();
-        }
-        if !mp::applies(&action, &items) {
-            self.notify(format!(
-                "{} doesn't work on {}.",
-                action.title,
-                if items.is_empty() {
-                    "nothing selected".to_owned()
-                } else {
-                    "the selected items".to_owned()
-                }
-            ));
-            return;
-        }
-        if let Some(text) = &action.confirm {
-            self.features.plugins.confirm = Some(Confirm {
-                text: text.replace("{count}", &items.len().max(1).to_string()),
-                action,
-                plugin_dir,
-                items,
-                dir,
-            });
-            return;
-        }
-        self.start_plugin(action, plugin_dir, items, dir);
-    }
-
-    pub(crate) fn plugin_dialogs(&mut self, ctx: &egui::Context) {
-        let Some(c) = &self.features.plugins.confirm else {
-            return;
-        };
-        let t = Theme::get(ctx);
-        let mut go = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        let mut close = false;
-        let r = Modal::new(egui::Id::unique("plugin-confirm")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.heading(&c.action.title);
+pub(super) fn show(ctx: &egui::Context, plugins: &PluginState) -> Option<DialogAction> {
+    let Some(c) = &plugins.confirm else {
+        return None;
+    };
+    let t = Theme::get(ctx);
+    let mut go = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+    let mut close = false;
+    let r = Modal::new(egui::Id::unique("plugin-confirm")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading(&c.action.title);
+        ui.add_space(6.0);
+        ui.label(RichText::new(&c.text).color(t.muted));
+        ui.add_space(16.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                close = true;
+            }
             ui.add_space(6.0);
-            ui.label(RichText::new(&c.text).color(t.muted));
-            ui.add_space(16.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
-                    close = true;
-                }
-                ui.add_space(6.0);
-                if crate::ui::widgets::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
-                    go = true;
-                }
-            });
+            if crate::ui::widgets::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
+                go = true;
+            }
         });
-        if close || r.should_close() {
-            self.features.plugins.confirm = None;
-        } else if go && let Some(c) = self.features.plugins.confirm.take() {
-            self.start_plugin(c.action, c.plugin_dir, c.items, c.dir);
-        }
+    });
+
+    if close || r.should_close() {
+        Some(DialogAction::Cancel)
+    } else if go {
+        Some(DialogAction::Continue)
+    } else {
+        None
     }
 }
 

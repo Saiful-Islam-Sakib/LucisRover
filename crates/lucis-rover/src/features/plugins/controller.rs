@@ -1,7 +1,8 @@
 use super::{
     actions::Intent,
     management::{Kind, Request},
-    state::PageAction,
+    state::{Confirm, PageAction},
+    view::{self, ActionRef},
 };
 use crate::{
     app::App,
@@ -159,5 +160,95 @@ impl App {
             self.refresh_changed_panes(&changes, &[]);
         }
         update.notices
+    }
+}
+
+impl App {
+    /// Items an action started from `place` works on: the selection, or the current folder
+    /// when nothing is selected (always the folder for the background menu).
+    fn plugin_items(&self, s: usize, place: mp::Place) -> Vec<mp::Item> {
+        let sel: Vec<mp::Item> = if place == mp::Place::Background {
+            Vec::new()
+        } else {
+            self.pane(s)
+                .selected_entries()
+                .map(|e| mp::Item {
+                    path: e.path.clone(),
+                    is_dir: e.is_dir,
+                })
+                .collect()
+        };
+        if !sel.is_empty() || place == mp::Place::Context {
+            return sel;
+        }
+        self.current(s)
+            .map(|d| {
+                vec![mp::Item {
+                    path: d,
+                    is_dir: true,
+                }]
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn run_plugin(&mut self, r: &ActionRef, place: mp::Place) {
+        if let Err(error) = self.plugin_action_allowed() {
+            self.notify(error);
+            return;
+        }
+        let s = self.navigation.active;
+        let plugins = self.features.plugins.active.clone();
+        let found = plugins.iter().find_map(|p| {
+            let m = p.ok().filter(|m| m.id == r.plugin)?;
+            let a = m.actions.iter().find(|a| a.id == r.action)?;
+            Some((p.dir.clone(), a.clone()))
+        });
+        let Some((plugin_dir, action)) = found else {
+            self.notify("That plugin isn't turned on any more.");
+            return;
+        };
+        let Some(dir) = self.current(s) else {
+            self.notify(format!("{} needs a folder.", action.title));
+            return;
+        };
+        let mut items = self.plugin_items(s, place);
+        if action.targets == mp::Targets::None {
+            items.clear();
+        }
+        if !mp::applies(&action, &items) {
+            self.notify(format!(
+                "{} doesn't work on {}.",
+                action.title,
+                if items.is_empty() {
+                    "nothing selected".to_owned()
+                } else {
+                    "the selected items".to_owned()
+                }
+            ));
+            return;
+        }
+        if let Some(text) = &action.confirm {
+            self.features.plugins.confirm = Some(Confirm {
+                text: text.replace("{count}", &items.len().max(1).to_string()),
+                action,
+                plugin_dir,
+                items,
+                dir,
+            });
+            return;
+        }
+        self.start_plugin(action, plugin_dir, items, dir);
+    }
+
+    pub(crate) fn plugin_dialogs(&mut self, ctx: &egui::Context) {
+        match view::show(ctx, &self.features.plugins) {
+            Some(view::DialogAction::Cancel) => self.features.plugins.confirm = None,
+            Some(view::DialogAction::Continue) => {
+                if let Some(c) = self.features.plugins.confirm.take() {
+                    self.start_plugin(c.action, c.plugin_dir, c.items, c.dir);
+                }
+            }
+            None => {}
+        }
     }
 }

@@ -6,15 +6,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use egui::{Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::compare::{self, Action, Dir, Mode, State};
-use lucis_rover_ops::exec::Policy;
 
-use crate::app::App;
-use crate::jobs::What;
 use crate::theme::{self, Theme, glyph};
 use crate::ui::repaint::wake;
 use crate::ui::theme::status::{amber, blue, green};
@@ -57,277 +54,155 @@ pub(crate) fn badge(
     pill(ui, right, y, label, c, t) + 6.0
 }
 
-impl App {
-    fn compare_roots(&self) -> (Option<PathBuf>, Option<PathBuf>) {
-        let cur = |s| self.current(s).filter(|p| p.is_dir());
-        if self.navigation.split {
-            (cur(0), cur(1))
+pub(super) enum BarAction {
+    Stop,
+    Open,
+}
+
+#[derive(Default)]
+pub(super) struct Outcome {
+    pub(super) close: bool,
+    pub(super) dismiss: bool,
+    pub(super) open_file: Option<PathBuf>,
+    pub(super) sync: Option<Vec<lucis_rover_ops::step::Step>>,
+}
+
+pub(super) fn bar(ui: &mut Ui, c: &mut Compare, rect: Rect) -> Option<BarAction> {
+    let t = Theme::get(ui.ctx());
+    ui.painter().rect_filled(
+        rect.shrink2(Vec2::new(6.0, 3.0)),
+        t.round(6.0, 30.0),
+        t.hover,
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(14.0, 3.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let ui = &mut child;
+    theme::paint_glyph(
+        ui,
+        Pos2::new(ui.cursor().left() + 8.0, rect.center().y),
+        glyph::COMPARE,
+        14.0,
+        t.accent,
+    );
+    ui.add_space(22.0);
+    let mut close = false;
+    let mut open = false;
+    if c.scan.is_some() && !c.quiet_scan {
+        ui.add(egui::Spinner::new().size(14.0));
+        ui.label(RichText::new("Comparing the two panes…").color(t.muted));
+    } else if let Some(e) = &c.error {
+        ui.label(RichText::new(e).color(t.warn));
+    } else {
+        let [lo, ro, ln, rn, d] = c.counts();
+        if lo + ro + ln + rn + d == 0 {
+            ui.label(RichText::new("The two panes match").color(green(&t)));
         } else {
-            (cur(self.navigation.active), None)
-        }
-    }
-
-    /// "Compare folders…": opens the compare window, prefilled from the panes.
-    pub(crate) fn open_compare(&mut self) {
-        if let Some(c) = &mut self.features.compare {
-            c.window = true;
-            return;
-        }
-        let (l, r) = self.compare_roots();
-        let mut c = Compare::new(l, r);
-        c.window = true;
-        if !c.left.is_empty() && !c.right.is_empty() {
-            c.start(&wake(&self.ctx));
-        }
-        self.features.compare = Some(c);
-    }
-
-    /// "Compare split panes": marks differences between the two panes (toggles).
-    pub(crate) fn toggle_compare_panes(&mut self) {
-        if let Some(c) = &mut self.features.compare
-            && c.inplace
-        {
-            c.inplace = false;
-            if !c.window {
-                self.features.compare = None;
-            }
-            return;
-        }
-        if !self.navigation.split {
-            self.notify("Turn on split view (two panes) to compare them.");
-            return;
-        }
-        let (l, r) = self.compare_roots();
-        let c = self
-            .features
-            .compare
-            .get_or_insert_with(|| Compare::new(l.clone(), r.clone()));
-        c.inplace = true;
-        c.left = l.map(|p| p.display().to_string()).unwrap_or_default();
-        c.right = r.map(|p| p.display().to_string()).unwrap_or_default();
-        c.start(&wake(&self.ctx));
-    }
-
-    /// Per-frame upkeep: results, following the panes, rescanning after a sync.
-    pub(crate) fn compare_tick(&mut self) {
-        let busy = self.features.ops.active().next().is_some();
-        let split = self.navigation.split;
-        let (l, r) = self.compare_roots();
-        let Some(c) = &mut self.features.compare else {
-            return;
-        };
-        c.poll();
-        if c.scan.is_some() {
-            self.ctx.request_repaint_after(Duration::from_millis(150));
-        }
-        if c.inplace && !split {
-            c.inplace = false;
-            if !c.window {
-                self.features.compare = None;
-                return;
-            }
-        }
-        // Follow changes on disk while the panes are marked.
-        let roots = c.roots.clone().filter(|_| c.inplace);
-        if roots.as_ref() != c.live.as_ref().map(|w| &w.roots) {
-            c.live = roots.map(|r| LiveWatch::new(r, &wake(&self.ctx)));
-        }
-        if let Some(w) = &mut c.live
-            && c.scan.is_none()
-            && c.preview.is_none()
-            && !busy
-            && w.due(&wake(&self.ctx))
-        {
-            w.dirty_at = None;
-            c.start(&wake(&self.ctx));
-            c.quiet_scan = true;
-        }
-        if c.rescan_after_jobs && !busy {
-            c.rescan_after_jobs = false;
-            c.start(&wake(&self.ctx));
-        }
-        if c.inplace
-            && !c.window
-            && let (Some(l), Some(r)) = (l, r)
-        {
-            let (ls, rs) = (l.display().to_string(), r.display().to_string());
-            if ls != c.left || rs != c.right {
-                c.left = ls;
-                c.right = rs;
-                c.start(&wake(&self.ctx));
-            }
-        }
-    }
-
-    /// The bar above split panes while they're being compared.
-    pub(crate) fn compare_bar(&mut self, ui: &mut Ui, rect: Rect) {
-        let t = Theme::get(ui.ctx());
-        let Some(c) = &mut self.features.compare else {
-            return;
-        };
-        ui.painter().rect_filled(
-            rect.shrink2(Vec2::new(6.0, 3.0)),
-            t.round(6.0, 30.0),
-            t.hover,
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(Vec2::new(14.0, 3.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        let ui = &mut child;
-        theme::paint_glyph(
-            ui,
-            Pos2::new(ui.cursor().left() + 8.0, rect.center().y),
-            glyph::COMPARE,
-            14.0,
-            t.accent,
-        );
-        ui.add_space(22.0);
-        let mut close = false;
-        let mut open = false;
-        if c.scan.is_some() && !c.quiet_scan {
-            ui.add(egui::Spinner::new().size(14.0));
-            ui.label(RichText::new("Comparing the two panes…").color(t.muted));
-        } else if let Some(e) = &c.error {
-            ui.label(RichText::new(e).color(t.warn));
-        } else {
-            let [lo, ro, ln, rn, d] = c.counts();
-            if lo + ro + ln + rn + d == 0 {
-                ui.label(RichText::new("The two panes match").color(green(&t)));
-            } else {
-                for (n, label, col) in [
-                    (lo, "only left", green(&t)),
-                    (ro, "only right", blue(&t)),
-                    (ln, "newer left", green(&t)),
-                    (rn, "newer right", blue(&t)),
-                    (d, "differ", amber(&t)),
-                ] {
-                    if n > 0 {
-                        ui.label(RichText::new(format!("{n} {label}")).color(col));
-                        ui.add_space(6.0);
-                    }
+            for (n, label, col) in [
+                (lo, "only left", green(&t)),
+                (ro, "only right", blue(&t)),
+                (ln, "newer left", green(&t)),
+                (rn, "newer right", blue(&t)),
+                (d, "differ", amber(&t)),
+            ] {
+                if n > 0 {
+                    ui.label(RichText::new(format!("{n} {label}")).color(col));
+                    ui.add_space(6.0);
                 }
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if small_button(ui, &t, glyph::CLOSE, "Stop comparing").clicked() {
-                close = true;
-            }
-            if small_button(ui, &t, glyph::REFRESH, "Compare again").clicked() {
-                c.start(&wake(ui.ctx()));
-            }
-            if c.scan.is_none()
-                && ui
-                    .add(egui::Button::new(theme::mi("Sync…")))
-                    .on_hover_text("Review the differences and sync the panes")
-                    .clicked()
-            {
-                open = true;
-            }
-        });
-        if close {
-            self.toggle_compare_panes();
-        } else if open && let Some(c) = &mut self.features.compare {
-            c.window = true;
-        }
     }
-
-    pub(crate) fn compare_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(c) = &mut self.features.compare else {
-            return;
-        };
-        if !c.window {
-            return;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if small_button(ui, &t, glyph::CLOSE, "Stop comparing").clicked() {
+            close = true;
         }
-        let mut close = false;
-        let mut open_file: Option<PathBuf> = None;
-        let mut sync: Option<Vec<lucis_rover_ops::step::Step>> = None;
-        let r = Modal::new(Id::unique("compare-folders")).show(ctx, |ui| {
-            ui.set_width(940.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(glyph::COMPARE.to_string())
-                        .font(theme::icon_font(18.0))
-                        .color(t.accent),
-                );
-                ui.add_space(4.0);
-                ui.heading(if c.preview.is_some() {
-                    "Review sync"
-                } else {
-                    "Compare folders"
-                });
+        if small_button(ui, &t, glyph::REFRESH, "Compare again").clicked() {
+            c.start(&wake(ui.ctx()));
+        }
+        if c.scan.is_none()
+            && ui
+                .add(egui::Button::new(theme::mi("Sync…")))
+                .on_hover_text("Review the differences and sync the panes")
+                .clicked()
+        {
+            open = true;
+        }
+    });
+
+    if close {
+        Some(BarAction::Stop)
+    } else if open {
+        Some(BarAction::Open)
+    } else {
+        None
+    }
+}
+
+pub(super) fn show(ctx: &egui::Context, c: &mut Compare) -> Outcome {
+    let t = Theme::get(ctx);
+    if !c.window {
+        return Outcome::default();
+    }
+    let mut close = false;
+    let mut open_file: Option<PathBuf> = None;
+    let mut sync: Option<Vec<lucis_rover_ops::step::Step>> = None;
+    let r = Modal::new(Id::unique("compare-folders")).show(ctx, |ui| {
+        ui.set_width(940.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(glyph::COMPARE.to_string())
+                    .font(theme::icon_font(18.0))
+                    .color(t.accent),
+            );
+            ui.add_space(4.0);
+            ui.heading(if c.preview.is_some() {
+                "Review sync"
+            } else {
+                "Compare folders"
             });
-            ui.add_space(8.0);
-            if c.preview.is_some() {
-                preview(ui, c, &t, &mut sync);
-            } else {
-                paths_row(ui, c, &t);
-                ui.add_space(8.0);
-                options_row(ui, c, &t);
-                ui.add_space(8.0);
-                if let Some(scan) = &c.scan {
-                    scanning(ui, scan, &t);
-                } else if let Some(e) = &c.error {
-                    message(ui, &t, "Can't compare", e);
-                } else if c.done.is_none() {
-                    message(
-                        ui,
-                        &t,
-                        "Pick two folders",
-                        "Type or paste the folders to compare, then press Compare.",
-                    );
-                } else if c.differences() == 0 && !c.show_same {
-                    let (n, took) = c.done.unwrap_or_default();
-                    message(
-                        ui,
-                        &t,
-                        "The folders match",
-                        &format!("{n} items compared in {:.1} s", took.as_secs_f32()),
-                    );
-                } else {
-                    tree(ui, c, &t, &mut open_file);
-                }
-                ui.add_space(10.0);
-                footer(ui, c, &t, &mut close);
-            }
         });
-        if let Some(rel) = open_file
-            && let Some((l, r)) = c.roots.clone()
-        {
-            // The compare window is modal, so step aside while the files are compared.
-            c.window = false;
-            self.compare_files_for(l.join(&rel), r.join(&rel), true);
-            return;
-        }
-        if close || (r.should_close() && c.preview.is_none()) {
-            c.window = false;
-            if !c.inplace {
-                self.features.compare = None;
-            }
-            return;
-        }
-        if r.should_close() {
-            c.preview = None;
-        }
-        if let Some(steps) = sync {
-            let (l, r) = c.roots.clone().unwrap_or_default();
-            let count = steps.len();
-            c.preview = None;
-            c.rescan_after_jobs = true;
-            if count > 0 {
-                self.start_steps(
-                    What::Sync {
-                        left: l,
-                        right: r,
-                        count,
-                    },
-                    steps,
-                    Policy::Overwrite,
+        ui.add_space(8.0);
+        if c.preview.is_some() {
+            preview(ui, c, &t, &mut sync);
+        } else {
+            paths_row(ui, c, &t);
+            ui.add_space(8.0);
+            options_row(ui, c, &t);
+            ui.add_space(8.0);
+            if let Some(scan) = &c.scan {
+                scanning(ui, scan, &t);
+            } else if let Some(e) = &c.error {
+                message(ui, &t, "Can't compare", e);
+            } else if c.done.is_none() {
+                message(
+                    ui,
+                    &t,
+                    "Pick two folders",
+                    "Type or paste the folders to compare, then press Compare.",
                 );
+            } else if c.differences() == 0 && !c.show_same {
+                let (n, took) = c.done.unwrap_or_default();
+                message(
+                    ui,
+                    &t,
+                    "The folders match",
+                    &format!("{n} items compared in {:.1} s", took.as_secs_f32()),
+                );
+            } else {
+                tree(ui, c, &t, &mut open_file);
             }
+            ui.add_space(10.0);
+            footer(ui, c, &t, &mut close);
         }
+    });
+
+    Outcome {
+        close,
+        dismiss: r.should_close(),
+        open_file,
+        sync,
     }
 }
 

@@ -3,8 +3,6 @@
 //! block can be copied to the other side and saved (encoding and line endings preserved).
 //! Binary files get an aligned hex view with the differing bytes marked.
 
-use std::path::PathBuf;
-
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, Color32, FontId, Id, Key, Layout, Modal, Modifiers, Pos2, Rect, RichText, Sense, Stroke,
@@ -13,7 +11,6 @@ use egui::{
 use lucis_rover_core::format::{format_size, format_time};
 use lucis_rover_ops::textdiff::{Kind, Options};
 
-use crate::app::App;
 use crate::services::highlight::Span;
 use crate::theme::{self, Theme, glyph};
 use crate::ui::repaint::wake;
@@ -40,284 +37,184 @@ enum Act {
     Close,
 }
 
-impl App {
-    /// "Compare files": two selected files, one selected in each pane, a file and its namesake in
-    /// the other pane, or the file picked earlier with "Compare files" and the selected one.
-    pub(crate) fn compare_files(&mut self, s: usize) {
-        if self.file_diff_saving() {
-            self.notify("A file comparison is saving. Wait before opening another comparison.");
-            return;
-        }
-        let files = |side: usize| -> Vec<PathBuf> {
-            self.pane(side)
-                .selected_entries()
-                .filter(|e| !e.is_dir)
-                .map(|e| e.path.clone())
-                .collect()
-        };
-        let mine = files(s);
-        let other = if self.navigation.split {
-            files(1 - s)
-        } else {
-            Vec::new()
-        };
-        let ordered = |a: PathBuf, b: PathBuf| if s == 0 { (a, b) } else { (b, a) };
-        let pair = match (mine.as_slice(), other.as_slice()) {
-            ([a, b], _) => Some((a.clone(), b.clone())),
-            ([a], [b]) => Some(ordered(a.clone(), b.clone())),
-            ([a], _) => {
-                let twin = self
-                    .navigation
-                    .split
-                    .then(|| self.current(1 - s))
-                    .flatten()
-                    .and_then(|d| a.file_name().map(|n| d.join(n)))
-                    .filter(|p| p.is_file() && p != a);
-                if let Some(p) = self
-                    .presentation
-                    .diff_pick
-                    .take()
-                    .filter(|p| p != a && p.is_file())
-                {
-                    Some((p, a.clone()))
-                } else if let Some(twin) = twin {
-                    Some(ordered(a.clone(), twin))
-                } else {
-                    self.notify(format!(
-                        "Picked \"{}\". Now right-click the second file and choose Compare with.",
-                        name(a)
-                    ));
-                    self.presentation.diff_pick = Some(a.clone());
-                    return;
-                }
-            }
-            _ => None,
-        };
-        let (a, b) = pair.unzip();
-        self.presentation.diff_pick = None;
-        self.features.file_diff = Some(FileDiff::new(
-            a,
-            b,
-            &wake(&self.ctx),
-            Theme::get(&self.ctx).dark,
-        ));
-    }
+pub(super) struct Env {
+    pub(super) quit_modal: bool,
+    pub(super) mutation_reason: Option<&'static str>,
+}
 
-    pub(crate) fn compare_files_for(&mut self, a: PathBuf, b: PathBuf, from_compare: bool) {
-        if self.file_diff_saving() {
-            self.notify("A file comparison is saving. Wait before opening another comparison.");
-            return;
-        }
-        let mut d = FileDiff::new(
-            Some(a),
-            Some(b),
-            &wake(&self.ctx),
-            Theme::get(&self.ctx).dark,
-        );
-        d.back_to_compare = from_compare;
-        self.features.file_diff = Some(d);
-    }
+pub(super) enum Action {
+    Close,
+}
 
-    pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let quit_modal = self.features.ops.confirm_quit;
-        let mutation_reason = self.mutation_reason(crate::app::Mutation::ComparisonSave);
-        let mutations_busy = mutation_reason.is_some();
-        let Some(d) = &mut self.features.file_diff else {
-            return;
-        };
-        d.poll();
-        if let Some(pending) = d.take_after_save() {
-            match pending {
-                Pending::Close => return self.close_file_diff(),
-                Pending::Reload => d.load(&wake(ctx), t.dark),
-            }
+pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Action> {
+    let t = Theme::get(ctx);
+    let quit_modal = env.quit_modal;
+    let mutation_reason = env.mutation_reason;
+    let mutations_busy = mutation_reason.is_some();
+    d.poll();
+    if let Some(pending) = d.take_after_save() {
+        match pending {
+            Pending::Close => return Some(Action::Close),
+            Pending::Reload => d.load(&wake(ctx), t.dark),
         }
-        let mut act = None;
-        if d.confirm.is_none() && !quit_modal && !ctx.egui_wants_keyboard_input() {
-            ctx.input_mut(|i| {
-                act = if i.consume_key(Modifiers::NONE, Key::F8)
-                    || i.consume_key(Modifiers::ALT, Key::ArrowDown)
+    }
+    let mut act = None;
+    if d.confirm.is_none() && !quit_modal && !ctx.egui_wants_keyboard_input() {
+        ctx.input_mut(|i| {
+            act = if i.consume_key(Modifiers::NONE, Key::F8)
+                || i.consume_key(Modifiers::ALT, Key::ArrowDown)
+            {
+                Some(Act::Next)
+            } else if i.consume_key(Modifiers::NONE, Key::F7)
+                || i.consume_key(Modifiers::ALT, Key::ArrowUp)
+            {
+                Some(Act::Prev)
+            } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
+                Some(Act::Undo)
+            } else if i.consume_key(Modifiers::COMMAND, Key::S) {
+                Some(Act::SaveAll)
+            } else if i.consume_key(Modifiers::NONE, Key::Escape) {
+                Some(Act::Close)
+            } else {
+                None
+            };
+        });
+    }
+    let mut open = true;
+    egui::Window::new("Compare files")
+        .id(Id::unique("file-diff"))
+        .open(&mut open)
+        .default_size([1240.0, 760.0])
+        .min_size([720.0, 420.0])
+        .resizable(true)
+        .collapsible(false)
+        .show(ctx, |ui| body(ui, d, &t, &mut act));
+    if !open {
+        act = Some(Act::Close);
+    }
+    if let Some(p) = d.confirm
+        && !quit_modal
+    {
+        let r = Modal::new(Id::unique("file-diff-confirm")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading("Save changes?");
+            ui.add_space(6.0);
+            ui.label("The files have changes that haven't been saved.");
+            if mutations_busy {
+                ui.label("Wait for Properties and storage changes to finish before saving.");
+            }
+            ui.add_space(12.0);
+            let mut choice = None;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled_ui(!mutations_busy, |ui| {
+                        primary_button(ui, &t, glyph::CHECK, "Save")
+                    })
+                    .inner
+                    .clicked()
                 {
-                    Some(Act::Next)
-                } else if i.consume_key(Modifiers::NONE, Key::F7)
-                    || i.consume_key(Modifiers::ALT, Key::ArrowUp)
-                {
-                    Some(Act::Prev)
-                } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
-                    Some(Act::Undo)
-                } else if i.consume_key(Modifiers::COMMAND, Key::S) {
-                    Some(Act::SaveAll)
-                } else if i.consume_key(Modifiers::NONE, Key::Escape) {
-                    Some(Act::Close)
-                } else {
-                    None
-                };
+                    choice = Some(true);
+                }
+                if ghost_button(ui, &t, None, "Don't save", false).clicked() {
+                    choice = Some(false);
+                }
+                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                    d.confirm = None;
+                }
             });
+            choice
+        });
+        if r.should_close() {
+            d.confirm = None;
         }
-        let mut open = true;
-        egui::Window::new("Compare files")
-            .id(Id::unique("file-diff"))
-            .open(&mut open)
-            .default_size([1240.0, 760.0])
-            .min_size([720.0, 420.0])
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| body(ui, d, &t, &mut act));
-        if !open {
-            act = Some(Act::Close);
-        }
-        if let Some(p) = d.confirm
-            && !quit_modal
-        {
-            let r = Modal::new(Id::unique("file-diff-confirm")).show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.heading("Save changes?");
-                ui.add_space(6.0);
-                ui.label("The files have changes that haven't been saved.");
-                if mutations_busy {
-                    ui.label("Wait for Properties and storage changes to finish before saving.");
-                }
-                ui.add_space(12.0);
-                let mut choice = None;
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled_ui(!mutations_busy, |ui| {
-                            primary_button(ui, &t, glyph::CHECK, "Save")
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        choice = Some(true);
-                    }
-                    if ghost_button(ui, &t, None, "Don't save", false).clicked() {
-                        choice = Some(false);
-                    }
-                    if ghost_button(ui, &t, None, "Cancel", false).clicked() {
-                        d.confirm = None;
-                    }
-                });
-                choice
-            });
-            if r.should_close() {
-                d.confirm = None;
+        if let Some(save) = r.inner {
+            if save {
+                d.save_all(&wake(ctx));
             }
-            if let Some(save) = r.inner {
-                if save {
-                    d.save_all(&wake(ctx));
-                }
-                d.confirm = None;
-                if d.saving() {
-                    d.after_save = Some(p);
-                } else if !d.dirty() || !save {
-                    match p {
-                        Pending::Close => return self.close_file_diff(),
-                        Pending::Reload => {
-                            d.load(&wake(ctx), t.dark);
-                        }
+            d.confirm = None;
+            if d.saving() {
+                d.after_save = Some(p);
+            } else if !d.dirty() || !save {
+                match p {
+                    Pending::Close => return Some(Action::Close),
+                    Pending::Reload => {
+                        d.load(&wake(ctx), t.dark);
                     }
                 }
             }
         }
-        let Some(act) = act else { return };
-        if let Some(reason) = mutation_reason
-            && matches!(act, Act::Save(_) | Act::SaveAll)
-        {
-            d.status = Some(reason.into());
-            return;
-        }
-        if d.saving() {
-            match act {
-                Act::Close => {
-                    d.after_save = Some(Pending::Close);
-                    d.status.get_or_insert_with(|| {
-                        "Saving file changes; this window will close after successful saves.".into()
-                    });
-                    return;
-                }
-                Act::Reload => {
-                    d.after_save = Some(Pending::Reload);
-                    return;
-                }
-                Act::Copy(..) | Act::Undo | Act::Save(_) | Act::SaveAll | Act::Swap => return,
-                _ => {}
-            }
-        }
+    }
+    let act = act?;
+    if let Some(reason) = mutation_reason
+        && matches!(act, Act::Save(_) | Act::SaveAll)
+    {
+        d.status = Some(reason.into());
+        return None;
+    }
+    if d.saving() {
         match act {
-            Act::Next => {
-                let n = d.count();
-                if n > 0 {
-                    d.jump_to(d.current.map_or(0, |c| (c + 1).min(n - 1)));
-                }
-            }
-            Act::Prev => d.jump_to(d.current.map_or(0, |c| c.saturating_sub(1))),
-            Act::Copy(h, to_right) => d.copy(h, to_right),
-            Act::Undo => d.undo(),
-            Act::Save(s) => d.save(s, &wake(ctx)),
-            Act::SaveAll => d.save_all(&wake(ctx)),
-            Act::Expand(start) => {
-                d.expanded.insert(start);
-                if let Content::Text(v) = &mut d.content {
-                    v.rebuild(d.only_diffs, &d.expanded);
-                }
-            }
-            Act::JumpTo(row) => d.jump = Some(row),
-            Act::Rediff => {
-                d.expanded.clear();
-                d.rediff();
-            }
-            Act::Swap => {
-                d.paths.swap(0, 1);
-                if d.dirty() {
-                    d.confirm = Some(Pending::Reload);
-                } else {
-                    d.load(&wake(ctx), t.dark);
-                }
+            Act::Close => {
+                d.after_save = Some(Pending::Close);
+                d.status.get_or_insert_with(|| {
+                    "Saving file changes; this window will close after successful saves.".into()
+                });
+                return None;
             }
             Act::Reload => {
-                if d.dirty() {
-                    d.confirm = Some(Pending::Reload);
-                } else {
-                    d.load(&wake(ctx), t.dark);
-                }
+                d.after_save = Some(Pending::Reload);
+                return None;
             }
-            Act::Close => {
-                if d.dirty() {
-                    d.confirm = Some(Pending::Close);
-                } else {
-                    self.close_file_diff();
-                }
+            Act::Copy(..) | Act::Undo | Act::Save(_) | Act::SaveAll | Act::Swap => return None,
+            _ => {}
+        }
+    }
+    match act {
+        Act::Next => {
+            let n = d.count();
+            if n > 0 {
+                d.jump_to(d.current.map_or(0, |c| (c + 1).min(n - 1)));
+            }
+        }
+        Act::Prev => d.jump_to(d.current.map_or(0, |c| c.saturating_sub(1))),
+        Act::Copy(h, to_right) => d.copy(h, to_right),
+        Act::Undo => d.undo(),
+        Act::Save(s) => d.save(s, &wake(ctx)),
+        Act::SaveAll => d.save_all(&wake(ctx)),
+        Act::Expand(start) => {
+            d.expanded.insert(start);
+            if let Content::Text(v) = &mut d.content {
+                v.rebuild(d.only_diffs, &d.expanded);
+            }
+        }
+        Act::JumpTo(row) => d.jump = Some(row),
+        Act::Rediff => {
+            d.expanded.clear();
+            d.rediff();
+        }
+        Act::Swap => {
+            d.paths.swap(0, 1);
+            if d.dirty() {
+                d.confirm = Some(Pending::Reload);
+            } else {
+                d.load(&wake(ctx), t.dark);
+            }
+        }
+        Act::Reload => {
+            if d.dirty() {
+                d.confirm = Some(Pending::Reload);
+            } else {
+                d.load(&wake(ctx), t.dark);
+            }
+        }
+        Act::Close => {
+            if d.dirty() {
+                d.confirm = Some(Pending::Close);
+            } else {
+                return Some(Action::Close);
             }
         }
     }
-
-    pub(crate) fn file_diff_saving(&self) -> bool {
-        self.features
-            .file_diff
-            .as_ref()
-            .is_some_and(FileDiff::saving)
-    }
-
-    pub(crate) fn file_diff_dirty(&self) -> bool {
-        self.features
-            .file_diff
-            .as_ref()
-            .is_some_and(FileDiff::dirty)
-    }
-
-    pub(crate) fn close_file_diff(&mut self) {
-        if self.file_diff_saving() {
-            return;
-        }
-        let Some(d) = self.features.file_diff.take() else {
-            return;
-        };
-        if d.back_to_compare
-            && let Some(c) = &mut self.features.compare
-        {
-            c.reopen(&wake(&self.ctx), d.saved);
-        }
-    }
+    None
 }
 
 fn body(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
