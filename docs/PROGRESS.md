@@ -95,9 +95,10 @@ Cloud prerequisites now reuse the accepted component installer instead of a deta
 Prerequisite discovery/startup now use one coalescing owned read, actual-exit projection and
 explicit retryable diagnostics instead of detached workers/shared tool-result locks.
 Cloud preparation/mount/log/watch work now has one named owner per accepted drive, retained
-admission/letter reservations and nonblocking normal-close protection. Ordinary disconnect is
-still the previous termination policy, not upload-safe completion; that is the next separate
-cloud item. Update/terminal and feature-model composition remain.
+admission/letter reservations and nonblocking normal-close protection. Ordinary disconnect now
+uses authenticated, peer-verified control: only confirmed read-only, clean VFS state can request
+graceful exit. Writable or uncertain state retains the process/cache and pauses closing; the user
+declined forced disconnect. Update/terminal and feature-model composition remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -2728,6 +2729,39 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Do not invent those guarantees or silently force termination. Authenticated bounded
   control, read-only graceful completion and explicit writable uncertainty are next;
   the old termination policy still exists until that separate integration is committed.
+
+- Conservative cloud disconnect is complete under the explicit no-Force policy.
+  Each mount gets cryptographic private credentials, a random IPv4 loopback port and a
+  bounded authenticated JSON client. Credentials stay out of argv/metadata and are sent
+  only after verifying the connected server tuple against the retained original process.
+  Authenticated PID and exact VFS selection precede required typed cache/read-only facts.
+  Partial log lines, missing/negative/duplicate safety fields, redirects, duplicate or
+  conflicting HTTP headers, invalid status/length/encoding and oversized/incomplete replies
+  cannot become successful acknowledgments. Read/write operations share a request deadline.
+  Requested and actual read-only mode must both be true. Pending uploads remain visible
+  as queued/active counts; cache errors/out-of-space retain ownership. Clean read-only state
+  requests graceful quit once, including uncertain acknowledgment handling, and waits for
+  actual contained-process/thread exit. A delayed exit reports uncertainty without killing.
+  **Writable zero counters still do not prove a writer drain:** the original process/cache
+  remain running and ordinary close pauses. There is no Force action or automatic termination.
+  Emergency process Drop/forced app teardown remains different from ordinary disconnect and
+  does not promise upload safety. This is not universal writable graceful-disconnect support.
+  Ten added cases/all **150 selected app cases and 24 platform process/TCP cases pass**,
+  with formatting, strict app/platform all-target Clippy, build and whitespace
+  (`cloud-safe-disconnect-final-verified`). Development helper placement was corrected before
+  compilation; a socket fixture explicitly restores blocking mode on accepted Windows sockets
+  after its WouldBlock failure. Neither is claimed as an original-source behavioral red.
+  Base64 was already resolved; the lockfile adds only the app dependency edge, no new versions.
+  Final native Add dialog exits zero (PID 8104), matches all **2,052,000 pixels** at zero
+  tolerances/no masks and preserves metadata, both fixture hashes and absent backend config.
+  Binary SHA-256: `8F5247B7A3CBAEAA0E8E5E7126D3B336BBFF73D1FE71067A811EA22E9B4A52E5`.
+  Evidence: session `refactor-cloud-tasks/graceful-control-verification.json`.
+  Tests use injected drivers and owned ephemeral sockets/children; no actual credentials,
+  account, mount, installer/UAC or native pending-mount/quit/flush action was exercised.
+  Passive native startup can list WSL. Pinned rclone VFS selection canonicalizes the requested
+  filesystem and rejects absent/ambiguous instances; its lack of a writer barrier remains.
+  Native cloud paths, update/terminal, App/persistence/platform/provider/docs and the final
+  full workspace/system/regression gates remain incomplete.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

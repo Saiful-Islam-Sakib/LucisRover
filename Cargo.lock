@@ -2570,6 +2570,7 @@ dependencies = [
 name = "lucis-rover"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "blake3",
  "bzip2",
  "chrono",

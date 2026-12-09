@@ -11,6 +11,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+base64.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 eframe.workspace = true

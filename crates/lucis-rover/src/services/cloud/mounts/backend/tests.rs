@@ -9,6 +9,8 @@ use std::sync::{
 #[derive(Default)]
 struct State {
     monitor_error: AtomicBool,
+    hold_exit: AtomicBool,
+    queued: AtomicUsize,
     stop_calls: AtomicUsize,
     allow_stop: AtomicBool,
     stopped: AtomicBool,
@@ -22,8 +24,15 @@ struct Fake {
 }
 
 impl Process for Fake {
-    fn poll(&mut self) -> Result<Option<String>, String> {
-        if self.state.monitor_error.load(Ordering::Acquire) {
+    fn poll(&mut self) -> Result<Option<Exit>, String> {
+        if self.state.stopped.load(Ordering::Acquire)
+            && !self.state.hold_exit.load(Ordering::Acquire)
+        {
+            Ok(Some(Exit {
+                success: true,
+                message: "owned process exited zero".into(),
+            }))
+        } else if self.state.monitor_error.load(Ordering::Acquire) {
             Err("injected process monitoring failure".into())
         } else {
             Ok(None)
@@ -38,13 +47,20 @@ impl Process for Fake {
         }
     }
 
-    fn stop(&mut self) -> Result<(), String> {
+    fn stop(&mut self) -> Result<control::Stop, String> {
         self.state.stop_calls.fetch_add(1, Ordering::AcqRel);
         if !self.state.allow_stop.load(Ordering::Acquire) {
             return Err("injected process exit cannot be confirmed".into());
         }
+        let queued = self.state.queued.load(Ordering::Acquire) as u64;
+        if queued != 0 {
+            return Ok(control::Stop::Pending {
+                queued,
+                uploading: 0,
+            });
+        }
         self.state.stopped.store(true, Ordering::Release);
-        Ok(())
+        Ok(control::Stop::Requested)
     }
 
     fn letter(&self) -> char {
@@ -54,7 +70,9 @@ impl Process for Fake {
 
 impl Drop for Fake {
     fn drop(&mut self) {
-        if !self.state.stopped.load(Ordering::Acquire) {
+        if !self.state.stopped.load(Ordering::Acquire)
+            || self.state.hold_exit.load(Ordering::Acquire)
+        {
             self.state.dropped_running.store(true, Ordering::Release);
         }
     }
@@ -193,6 +211,68 @@ fn startup_timeout_reports_failure_only_after_the_original_process_has_stopped()
             .all(|status| !matches!(status, Status::On(_)))
     );
     assert_eq!(state.stop_calls.load(Ordering::Acquire), 1);
+    assert!(state.stopped.load(Ordering::Acquire));
+    assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn graceful_acknowledgment_does_not_release_an_original_process_still_exiting() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    state.hold_exit.store(true, Ordering::Release);
+    let (control, updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: true,
+        },
+        Duration::from_secs(45),
+    );
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.stop();
+    assert_eq!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Disconnecting
+    );
+    assert!(task.try_take().is_none());
+    assert!(!state.dropped_running.load(Ordering::Acquire));
+    state.hold_exit.store(false, Ordering::Release);
+    finish(&mut task).unwrap();
+    assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn queued_uploads_keep_the_process_owned_until_drain_and_actual_exit() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    state.queued.store(1, Ordering::Release);
+    let (control, updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: true,
+        },
+        Duration::from_secs(45),
+    );
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.stop();
+    assert_eq!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Draining {
+            queued: 1,
+            uploading: 0
+        }
+    );
+    assert!(task.try_take().is_none());
+    assert!(!state.stopped.load(Ordering::Acquire));
+    state.queued.store(0, Ordering::Release);
+    finish(&mut task).unwrap();
     assert!(state.stopped.load(Ordering::Acquire));
     assert!(!state.dropped_running.load(Ordering::Acquire));
 }

@@ -391,7 +391,7 @@ impl App {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
             if cloud_mounts {
-                ui.label("Closing disconnects cloud drives and waits for their owned processes to exit. Cached data is retained; process exit alone does not confirm uploads. Finish writes before closing.");
+                ui.label("Closing waits for confirmed read-only VFS uploads, graceful stop and actual process exit. Writable drives remain running when open-writer safety cannot be proved; no forced disconnect is performed. Cached data is retained and a failure pauses closing.");
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");

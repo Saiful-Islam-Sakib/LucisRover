@@ -13,6 +13,7 @@ use crate::services::tasks::{self, CancelToken, Task, TaskError, Wake};
 use super::{Cloud, Conn, Status, access::MountPermit};
 
 mod backend;
+mod control;
 
 const MAX_MOUNTS: usize = 26;
 
@@ -231,10 +232,12 @@ impl Mounts {
             self.pending.remove(&id);
         }
         if self.is_busy() {
-            let changing = self
-                .status
-                .values()
-                .any(|status| matches!(status, Status::Connecting | Status::Disconnecting));
+            let changing = self.status.values().any(|status| {
+                matches!(
+                    status,
+                    Status::Connecting | Status::Disconnecting | Status::Draining { .. }
+                )
+            });
             self.wake.request_after(if changing {
                 Duration::from_millis(100)
             } else {

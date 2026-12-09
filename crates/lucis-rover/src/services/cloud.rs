@@ -695,6 +695,7 @@ pub enum Status {
     Off,
     Connecting,
     Disconnecting,
+    Draining { queued: u64, uploading: u64 },
     On(char),
     Error(String),
 }

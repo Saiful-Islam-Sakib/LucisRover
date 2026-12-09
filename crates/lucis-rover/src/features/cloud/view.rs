@@ -37,6 +37,9 @@ fn status_text(s: &Status) -> String {
         Status::Off => "Not connected".into(),
         Status::Connecting => "Connecting…".into(),
         Status::Disconnecting => "Disconnecting…".into(),
+        Status::Draining { queued, uploading } => {
+            format!("Waiting for cached uploads: {queued} queued, {uploading} active")
+        }
         Status::On(l) => format!("Connected as {l}:"),
         Status::Error(e) => e.clone(),
     }
@@ -149,7 +152,7 @@ impl App {
                     self.navigate(side, cloud::drive_root(l));
                 }
                 Status::Error(_) | Status::Off => self.cloud.open_when_ready = None,
-                Status::Connecting | Status::Disconnecting => {}
+                Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {}
             }
         }
         for (_, name, e) in failed {
@@ -298,7 +301,9 @@ impl App {
             let st = self.cloud.status(&c.id);
             let badge = match &st {
                 Status::On(l) => Some(format!("{l}:")),
-                Status::Connecting | Status::Disconnecting => Some("…".to_owned()),
+                Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {
+                    Some("…".to_owned())
+                }
                 _ => None,
             };
             let active = matches!(st, Status::On(l) if Some(l) == cur_letter);
@@ -314,7 +319,9 @@ impl App {
             );
             let dot = match &st {
                 Status::On(_) => Some(GREEN),
-                Status::Connecting | Status::Disconnecting => Some(t.warn),
+                Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {
+                    Some(t.warn)
+                }
                 Status::Error(_) => Some(t.danger),
                 Status::Off => None,
             };
@@ -324,7 +331,7 @@ impl App {
                 ui.painter()
                     .circle_stroke(at, 3.5, Stroke::new(1.0, t.surface));
             }
-            if resp.clicked() && !matches!(st, Status::Disconnecting) {
+            if resp.clicked() && !matches!(st, Status::Disconnecting | Status::Draining { .. }) {
                 action = Some(match st {
                     Status::On(_) => CloudAction::Open(c.id.clone()),
                     _ => CloudAction::Connect(c.id.clone()),
@@ -348,6 +355,9 @@ impl App {
                         }
                         Status::Disconnecting => {
                             ui.add_enabled(false, egui::Button::new("Disconnecting…"));
+                        }
+                        Status::Draining { .. } => {
+                            ui.add_enabled(false, egui::Button::new("Waiting for cached uploads…"));
                         }
                         Status::Error(_) if self.cloud.mounts.retained(&c.id) => {
                             if ui.button(theme::mi("Retry disconnect")).clicked() {

@@ -10,36 +10,43 @@ use crate::{
     services::tasks::CancelToken,
 };
 
-use super::{Completion, Control};
+use super::{Completion, Control, control};
 use crate::cloud::{Conn, Rc, Status, Tools, access::MountPermit, clean_error};
 
 const POLL: Duration = Duration::from_millis(250);
 
 trait Process {
-    fn poll(&mut self) -> Result<Option<String>, String>;
+    fn poll(&mut self) -> Result<Option<Exit>, String>;
     fn ready(&mut self) -> Result<bool, String>;
-    fn stop(&mut self) -> Result<(), String>;
+    fn stop(&mut self) -> Result<control::Stop, String>;
     fn letter(&self) -> char;
+}
+
+struct Exit {
+    success: bool,
+    message: String,
 }
 
 struct Native {
     process: RunningProcess,
     letter: char,
+    control: control::Client,
+    read_only: bool,
 }
 
 impl Process for Native {
-    fn poll(&mut self) -> Result<Option<String>, String> {
-        self.process
-            .poll()
-            .map(|status| {
-                status.map(|status| {
-                    format!(
-                        "rclone exited ({status}): {}. Upload completion is not inferred; cached data was kept.",
-                        clean_error(&String::from_utf8_lossy(self.process.recent_stderr()))
-                    )
-                })
-            })
-            .map_err(|error| error.to_string())
+    fn poll(&mut self) -> Result<Option<Exit>, String> {
+        if let Some(status) = self.process.poll().map_err(|error| error.to_string())? {
+            return Ok(Some(Exit {
+                success: status.success(),
+                message: format!(
+                    "rclone exited ({status}): {}. Upload completion is not inferred; cached data was kept.",
+                    clean_error(&String::from_utf8_lossy(self.process.recent_stderr()))
+                ),
+            }));
+        }
+        self.control.observe(self.process.recent_stderr())?;
+        Ok(None)
     }
 
     fn ready(&mut self) -> Result<bool, String> {
@@ -50,11 +57,8 @@ impl Process for Native {
         }
     }
 
-    fn stop(&mut self) -> Result<(), String> {
-        self.process
-            .terminate_and_wait()
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+    fn stop(&mut self) -> Result<control::Stop, String> {
+        control::stop(&mut self.control.remote(&self.process), self.read_only)
     }
 
     fn letter(&self) -> char {
@@ -128,18 +132,25 @@ fn prepare(
         None => free,
     };
     let letter = permit.reserve_letter(&candidates)?;
+    let controller = control::Client::new(conn.remote())?;
     let rc = Rc::open()?;
     let cache = AppDirs::discover()
         .data
         .ok_or("The cloud cache settings folder is unavailable.")?
         .join("cloud-cache");
     let mut command = mount_command(&rc, conn, letter, cache);
+    controller.configure(&mut command);
     if cancelled() {
         return Ok(None);
     }
     let process = RunningProcess::start(&mut command, 16_384)
         .map_err(|error| format!("Couldn't start the contained cloud process: {error}"))?;
-    Ok(Some(Native { process, letter }))
+    Ok(Some(Native {
+        process,
+        letter,
+        control: controller,
+        read_only: conn.read_only,
+    }))
 }
 
 fn mount_command(rc: &Rc, conn: &Conn, letter: char, cache: PathBuf) -> std::process::Command {
@@ -184,6 +195,10 @@ fn drive(
     let mut cancelled = false;
     let mut timeout_handled = false;
     let mut diagnostic = None;
+    let mut stopping = false;
+    let mut requested = None;
+    let mut progress = None;
+    let mut wait_reported = false;
     loop {
         let new_cancel = cancel.is_cancelled() && !cancelled;
         cancelled |= new_cancel;
@@ -191,15 +206,26 @@ fn drive(
         let timed_out = !on && !timeout_handled && started.elapsed() >= startup_timeout;
         if stop || timed_out {
             timeout_handled |= timed_out;
+            stopping = true;
+        }
+        if stopping {
             match process.stop() {
-                Ok(()) if timed_out => {
-                    return Err("The cloud drive didn't appear in time. Its contained process exited; cached data was kept, not claimed uploaded.".into());
+                Ok(control::Stop::Pending { queued, uploading }) => {
+                    if progress != Some((queued, uploading)) {
+                        publish(Status::Draining { queued, uploading }, updates)?;
+                        progress = Some((queued, uploading));
+                    }
                 }
-                Ok(()) => return Ok(()),
+                Ok(control::Stop::Requested) => {
+                    requested.get_or_insert_with(Instant::now);
+                    stopping = false;
+                    publish(Status::Disconnecting, updates)?;
+                }
                 Err(error) => {
+                    stopping = false;
                     report(
                         format!(
-                            "Cloud process exit is unconfirmed: {error}. Ownership and cache were retained; retry disconnect after inspection."
+                            "Cloud disconnect is unconfirmed: {error}. Ownership and cache were retained; retry disconnect after inspection."
                         ),
                         &mut diagnostic,
                         updates,
@@ -208,7 +234,14 @@ fn drive(
             }
         }
         match process.poll() {
-            Ok(Some(exit)) => return Err(exit),
+            Ok(Some(exit)) if requested.is_some() && exit.success => {
+                return if timeout_handled {
+                    Err("The cloud drive didn't appear in time. Its contained process exited; cached data was kept, not claimed uploaded.".into())
+                } else {
+                    Ok(())
+                };
+            }
+            Ok(Some(exit)) => return Err(exit.message),
             Ok(None) => {}
             Err(error) => {
                 report(
@@ -220,7 +253,15 @@ fn drive(
                 )?;
             }
         }
-        if !on && diagnostic.is_none() {
+        if requested.is_some_and(|at| at.elapsed() >= Duration::from_secs(30)) && !wait_reported {
+            wait_reported = true;
+            report(
+                "Cloud graceful stop has not reached actual exit. Ownership/cache were retained; no forced termination was performed.".into(),
+                &mut diagnostic,
+                updates,
+            )?;
+        }
+        if !on && diagnostic.is_none() && !stopping && requested.is_none() {
             match process.ready() {
                 Ok(true) => {
                     updates.send(Status::On(process.letter())).map_err(|_| {
@@ -234,6 +275,12 @@ fn drive(
         }
         thread::sleep(POLL);
     }
+}
+
+fn publish(status: Status, updates: &SyncSender<Status>) -> Result<(), String> {
+    updates.send(status).map_err(|_| {
+        "The cloud connection result owner closed; process/cache completion is unconfirmed.".into()
+    })
 }
 
 fn report(
