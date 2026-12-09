@@ -4394,6 +4394,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   user-program termination. Remaining Properties/recycle/storage adapters and other
   tracked Phase 3-5/final workspace/system/regression work remain incomplete.
 
+### Native Properties platform extraction (complete)
+- Native file/allocation IDs, reparse tags, streams, owners, cluster/allocated-size
+  queries and attribute/Unblock adapters now live in `platform::fs::properties`.
+  The app facade forbids unsafe code; WSL/Ops composition, folder traversal,
+  progress, target navigation and presentation remain app-owned.
+- Eight native bodies/blocks, both declared app projections, six retained app
+  collection/navigation/diagnostic bodies and all attribute constants match
+  `051801c` after imports/public visibility, existing osfs expansion, comments
+  and Rustfmt. Optional native facts, estimation/fallback policy and strings
+  are preserved. This extraction does not establish delayed edit-target guards
+  or comprehensive optional-native-fact diagnostics.
+- All **16 selected cases pass**, formatting, isolated strict platform/app
+  all-target Clippy/build/whitespace pass (`native-properties-extraction-gate`).
+  Existing actual owned-file cases retain hard-link/stream/size/owner facts,
+  attribute/Unblock results, unchanged file bytes and read/edit lifecycles.
+  Evidence: `refactor-platform/properties-extraction-verification.json`.
+  No dependency changes, new UI/full-workspace/system gate, real WSL permission
+  commands or live user-file changes. Recycle/storage extraction, object/provider/
+  store work, Phase 5 and final workspace/system/regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

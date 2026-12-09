@@ -2,50 +2,21 @@
 //! size on disk, hard-link count, link targets, alternate data streams, attribute flags, owner
 //! and the programs that have a file open. Collected by caller-owned workers.
 
+#![forbid(unsafe_code)]
+
 use lucis_rover_ops::{osfs, platform::Platform, step::LinkKind};
+use lucis_rover_platform::fs::properties::{
+    ARCHIVE, COMPRESSED, ENCRYPTED, INTEGRITY, NOT_INDEXED, OFFLINE, PINNED, RECALL_ON_DATA_ACCESS,
+    RECALL_ON_OPEN, REPARSE, SPARSE, SYSTEM, UNPINNED, cluster, file_facts, on_disk, owner,
+    reparse_tag,
+};
+pub use lucis_rover_platform::fs::properties::{HIDDEN, READONLY, set_attr, streams, unblock};
 use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
-use windows::{
-    Win32::{
-        Foundation::{CloseHandle, HLOCAL, LocalFree},
-        Security::{
-            Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
-            LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-            SID_NAME_USE,
-        },
-        Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_STANDARD_INFO, FileStandardInfo, FindClose, FindFirstFileW, FindFirstStreamW,
-            FindNextStreamW, FindStreamInfoStandard, GetCompressedFileSizeW, GetDiskFreeSpaceW,
-            GetFileInformationByHandle, GetFileInformationByHandleEx, OPEN_EXISTING,
-            WIN32_FIND_DATAW, WIN32_FIND_STREAM_DATA,
-        },
-    },
-    core::{PCWSTR, PWSTR},
-};
-
-use crate::platform::wstr::wide_path as wide;
-
-pub const READONLY: u32 = 0x1;
-pub const HIDDEN: u32 = 0x2;
-const SYSTEM: u32 = 0x4;
-const ARCHIVE: u32 = 0x20;
-const SPARSE: u32 = 0x200;
-const REPARSE: u32 = 0x400;
-const COMPRESSED: u32 = 0x800;
-const OFFLINE: u32 = 0x1000;
-const NOT_INDEXED: u32 = 0x2000;
-const ENCRYPTED: u32 = 0x4000;
-const INTEGRITY: u32 = 0x8000;
-const RECALL_ON_OPEN: u32 = 0x4_0000;
-const PINNED: u32 = 0x8_0000;
-const UNPINNED: u32 = 0x10_0000;
-const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
 const MAX_ERRORS: usize = 12;
 
 /// Attribute flags worth showing, with a short explanation.
@@ -214,42 +185,10 @@ pub fn item(path: &Path, stop: &AtomicBool) -> std::io::Result<Item> {
     it.modified = md.modified().ok();
     it.accessed = md.accessed().ok();
     it.attrs = md.file_attributes();
-    let w = wide(path);
-    unsafe {
-        if let Ok(h) = CreateFileW(
-            PCWSTR(w.as_ptr()),
-            0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-            None,
-        ) {
-            let mut std_info = FILE_STANDARD_INFO::default();
-            if GetFileInformationByHandleEx(
-                h,
-                FileStandardInfo,
-                (&raw mut std_info).cast(),
-                size_of::<FILE_STANDARD_INFO>() as u32,
-            )
-            .is_ok()
-            {
-                it.links = Some(std_info.NumberOfLinks);
-                if !it.is_dir {
-                    it.on_disk = Some(std_info.AllocationSize.max(0) as u64);
-                }
-            }
-            let mut info = BY_HANDLE_FILE_INFORMATION::default();
-            if GetFileInformationByHandle(h, &mut info).is_ok() {
-                let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-                it.file_id = Some(format!(
-                    "{id:#018x} on volume {:08X}",
-                    info.dwVolumeSerialNumber
-                ));
-            }
-            let _ = CloseHandle(h);
-        }
-    }
+    let native = file_facts(path, it.is_dir);
+    it.links = native.links;
+    it.on_disk = native.on_disk;
+    it.file_id = native.file_id;
     if it.attrs & REPARSE != 0 {
         it.reparse = Some(reparse(path));
     }
@@ -302,16 +241,7 @@ fn reparse(path: &Path) -> Reparse {
             target: target.map(|target| link_target(path, target)),
         };
     }
-    let mut data = WIN32_FIND_DATAW::default();
-    let w = wide(path);
-    let tag = unsafe { FindFirstFileW(PCWSTR(w.as_ptr()), &mut data) }
-        .map(|h| {
-            unsafe {
-                let _ = FindClose(h);
-            }
-            data.dwReserved0
-        })
-        .unwrap_or(0);
+    let tag = reparse_tag(path);
     let kind = match tag {
         t if t & 0xFFFF_0FFF == 0x9000_001A => {
             "Cloud file (OneDrive or another sync app)".to_owned()
@@ -325,137 +255,6 @@ fn reparse(path: &Path) -> Reparse {
         t => format!("Reparse point (tag {t:#010X})"),
     };
     Reparse { kind, target: None }
-}
-
-/// Alternate data streams (not the file's main contents).
-pub fn streams(path: &Path) -> Vec<(String, u64)> {
-    let w = wide(path);
-    let mut out = Vec::new();
-    let mut data = WIN32_FIND_STREAM_DATA::default();
-    let Ok(h) = (unsafe {
-        FindFirstStreamW(
-            PCWSTR(w.as_ptr()),
-            FindStreamInfoStandard,
-            (&raw mut data).cast(),
-            None,
-        )
-    }) else {
-        return out;
-    };
-    loop {
-        let name = String::from_utf16_lossy(
-            &data.cStreamName[..data
-                .cStreamName
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(data.cStreamName.len())],
-        );
-        // ":Zone.Identifier:$DATA" → "Zone.Identifier"; "::$DATA" is the main stream.
-        let name = name.trim_end_matches(":$DATA").trim_start_matches(':');
-        if !name.is_empty() {
-            out.push((name.to_owned(), data.StreamSize.max(0) as u64));
-        }
-        if unsafe { FindNextStreamW(h, (&raw mut data).cast()) }.is_err() {
-            break;
-        }
-    }
-    unsafe {
-        let _ = FindClose(h);
-    }
-    out
-}
-
-fn owner(path: &Path) -> Option<String> {
-    let w = wide(path);
-    let mut sid = PSID::default();
-    let mut sd = PSECURITY_DESCRIPTOR::default();
-    let r = unsafe {
-        GetNamedSecurityInfoW(
-            PCWSTR(w.as_ptr()),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            Some(&mut sid),
-            None,
-            None,
-            None,
-            &mut sd,
-        )
-    };
-    if r.0 != 0 {
-        return None;
-    }
-    let mut name = [0u16; 256];
-    let mut domain = [0u16; 256];
-    let (mut n, mut d) = (name.len() as u32, domain.len() as u32);
-    let mut use_ = SID_NAME_USE::default();
-    let ok = unsafe {
-        LookupAccountSidW(
-            PCWSTR::null(),
-            sid,
-            Some(PWSTR(name.as_mut_ptr())),
-            &mut n,
-            Some(PWSTR(domain.as_mut_ptr())),
-            &mut d,
-            &mut use_,
-        )
-    }
-    .is_ok();
-    unsafe {
-        let _ = LocalFree(Some(HLOCAL(sd.0)));
-    }
-    ok.then(|| {
-        let name = String::from_utf16_lossy(&name[..n as usize]);
-        let domain = String::from_utf16_lossy(&domain[..d as usize]);
-        if domain.is_empty() {
-            name
-        } else {
-            format!("{domain}\\{name}")
-        }
-    })
-}
-
-/// Bytes per cluster on the volume holding `path`.
-fn cluster(path: &Path) -> u64 {
-    let Some(root) = crate::winops::volume_root(path) else {
-        return 4096;
-    };
-    let w = crate::platform::wstr::wide(&root);
-    let (mut spc, mut bps, mut free, mut total) = (0u32, 0u32, 0u32, 0u32);
-    let ok = unsafe {
-        GetDiskFreeSpaceW(
-            PCWSTR(w.as_ptr()),
-            Some(&mut spc),
-            Some(&mut bps),
-            Some(&mut free),
-            Some(&mut total),
-        )
-    }
-    .is_ok();
-    if ok && spc > 0 && bps > 0 {
-        u64::from(spc) * u64::from(bps)
-    } else {
-        4096
-    }
-}
-
-/// Size on disk for one file found while walking: compressed and sparse files ask the file
-/// system; others round up to whole clusters (as Explorer does).
-fn on_disk(path: &Path, size: u64, attrs: u32, cluster: u64) -> u64 {
-    let size = if attrs & (COMPRESSED | SPARSE) != 0 {
-        let w = wide(path);
-        let mut high = 0u32;
-        let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&mut high)) };
-        if low == u32::MAX {
-            size
-        } else {
-            (u64::from(high) << 32) | u64::from(low)
-        }
-    } else if attrs & (OFFLINE | RECALL_ON_DATA_ACCESS) != 0 {
-        0
-    } else {
-        size
-    };
-    size.div_ceil(cluster) * cluster
 }
 
 /// Adds `path` (and everything below it, not following links) to `t`.
@@ -548,23 +347,6 @@ fn record_diagnostic(totals: &mut Totals, path: &Path, error: &impl std::fmt::Di
     if totals.errors.len() < MAX_ERRORS {
         totals.errors.push(format!("{}: {error}", path.display()));
     }
-}
-
-/// Sets or clears read-only / hidden.
-pub fn set_attr(path: &Path, flag: u32, on: bool) -> std::io::Result<()> {
-    use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW};
-    let attrs = osfs::symlink_metadata(path)?.file_attributes();
-    let new = if on { attrs | flag } else { attrs & !flag };
-    let w = wide(path);
-    unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(new)) }
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
-}
-
-/// Removes the "came from the internet" mark (the `Zone.Identifier` stream).
-pub fn unblock(path: &Path) -> std::io::Result<()> {
-    let mut s = path.as_os_str().to_owned();
-    s.push(":Zone.Identifier");
-    osfs::remove_file(Path::new(&s))
 }
 
 #[cfg(test)]
