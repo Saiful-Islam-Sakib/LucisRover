@@ -39,6 +39,7 @@ pub mod locks;
 pub mod osfs;
 #[cfg(windows)]
 pub mod properties;
+pub mod recycle;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

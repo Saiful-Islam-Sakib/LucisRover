@@ -4433,6 +4433,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   system claim. Recycle receipt/record/native-boundary extraction is next;
   other tracked Phase 3-5/final workspace/system/regression work remains unfinished.
 
+### Shared recycle receipts and native record codec (complete)
+- Portable Ticket/TrashReceipt/TrashError contracts now live in
+  `platform::fs::recycle`; the original Ops paths remain compatible reexports.
+  Windows `$I` encoding, bounded reading and parsing live in its `record` module,
+  with app forwarding. Platform can now own native recycle transport without
+  depending on Ops or changing operation/history JSON.
+- Ticket and all receipt declarations/implementations, plus all three codec
+  bodies, match `1f83d74` after declared imports/visibility and Rustfmt.
+  All **59 selected cases pass / three ignored** (50 app/nine Ops), including
+  owned fake-Bin callbacks, native record round trips, operation/history and
+  scan-accounting consumers. Formatting, isolated strict platform and Ops/app
+  all-target Clippy, app build and whitespace pass
+  (`native-recycle-contract-extraction-gate`, `native-recycle-contract-final-gate`).
+  An unused test-only forwarding import was removed after the first strict gate;
+  no behavioral correction or new regression case was required for this extraction.
+  Evidence: `refactor-platform/recycle-contract-extraction-verification.json`.
+  No dependency/format changes, real Bin operation, shared clipboard access,
+  new UI/full-workspace/final-system claim. Native recycle/storage adapters
+  and other tracked Phase 3-5/final workspace/system work remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

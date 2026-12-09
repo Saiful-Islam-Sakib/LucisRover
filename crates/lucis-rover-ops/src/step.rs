@@ -2,6 +2,7 @@ pub use lucis_rover_core::links::LinkKind;
 use lucis_rover_core::path_serde;
 use lucis_rover_platform::fs::FileIdentity;
 use lucis_rover_platform::fs::links::LinkSnapshot;
+pub use lucis_rover_platform::fs::recycle::Ticket;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -11,17 +12,6 @@ pub struct OwnedFile {
     #[serde(with = "path_serde")]
     pub path: PathBuf,
     pub identity: FileIdentity,
-}
-
-/// Identifies one item in the Recycle Bin so exactly that item can be restored later.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ticket {
-    /// Where the item lived before it was recycled.
-    #[serde(with = "path_serde")]
-    pub original: PathBuf,
-    /// Platform handle for the recycled item (on Windows, its `$I…` info file).
-    #[serde(with = "path_serde")]
-    pub handle: PathBuf,
 }
 
 /// One primitive filesystem action. Plans and undo records are lists of steps.
