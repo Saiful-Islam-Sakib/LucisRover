@@ -2,13 +2,10 @@
 //! name, sidebar group, color tag, note and a Ctrl+Alt+1..9 shortcut. Closing it any way
 //! but "Remove" keeps the bookmark with the edits.
 
-use std::path::PathBuf;
-
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use lucis_rover_core::path::display_path;
 
 use crate::{
-    app::App,
     bookmarks::Tag,
     fonts,
     theme::{self, Theme, glyph},
@@ -17,13 +14,13 @@ use crate::{
 
 use super::state::BookmarkDraft;
 
-const WIDTH: f32 = 384.0;
+pub(super) const WIDTH: f32 = 384.0;
 
 pub(crate) struct BmPopup {
-    state: BookmarkDraft,
-    anchor: Rect,
-    opened: u64,
-    focus_name: bool,
+    pub(super) state: BookmarkDraft,
+    pub(super) anchor: Rect,
+    pub(super) opened: u64,
+    pub(super) focus_name: bool,
 }
 
 pub(crate) fn tag_color(tag: Tag) -> Color32 {
@@ -31,107 +28,56 @@ pub(crate) fn tag_color(tag: Tag) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-enum Close {
+pub(super) enum Close {
     Keep,
     Remove,
 }
 
-impl App {
-    /// Bookmarks `path` (if it isn't yet) and opens the editor under `anchor`. Pressing the
-    /// star again while the editor is open just closes it.
-    pub(crate) fn edit_bookmark(&mut self, path: PathBuf, anchor: Rect) {
-        if let Some(p) = self.presentation.bm_popup.take() {
-            let same = p.state.path == path;
-            self.commit_bookmark(p);
-            if same {
-                return;
-            }
-        }
-        let state = BookmarkDraft::new(path, &mut self.features.bookmarks);
-        let anchor = if anchor.is_finite() && anchor.is_positive() {
-            anchor
-        } else {
-            let c = self.ctx.content_rect();
-            Rect::from_center_size(
-                Pos2::new(c.center().x + WIDTH / 2.0, c.top() + 80.0),
-                Vec2::ZERO,
-            )
-        };
-        self.presentation.bm_popup = Some(BmPopup {
-            state,
-            anchor,
-            opened: self.ctx.cumulative_pass_nr(),
-            focus_name: true,
+pub(super) fn show(
+    ctx: &egui::Context,
+    p: &mut BmPopup,
+    folders: &[String],
+    owners: &[Option<String>],
+) -> Option<Close> {
+    let t = Theme::get(ctx);
+    let screen = ctx.content_rect();
+    // Right-align under the star; flip left-aligned when that would leave the window.
+    let (pos, pivot) = if p.anchor.right() - WIDTH > screen.left() + 8.0 {
+        (
+            Pos2::new(p.anchor.right(), p.anchor.bottom() + 8.0),
+            Align2::RIGHT_TOP,
+        )
+    } else {
+        (
+            Pos2::new(p.anchor.left(), p.anchor.bottom() + 8.0),
+            Align2::LEFT_TOP,
+        )
+    };
+    let mut close = None;
+    let area = egui::Area::new(egui::Id::unique("bookmark-editor"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .pivot(pivot)
+        .constrain(true)
+        .show(ctx, |ui| {
+            let fill = ui.visuals().window_fill.to_opaque().gamma_multiply(0.97);
+            egui::Frame::popup(ui.style())
+                .fill(fill)
+                .inner_margin(egui::Margin::same(18))
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH);
+                    close = editor(ui, &t, p, folders, owners);
+                });
         });
+    let fresh = ctx.cumulative_pass_nr() == p.opened;
+    if close.is_none()
+        && !fresh
+        && (area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(Key::Escape)))
+    {
+        close = Some(Close::Keep);
     }
 
-    fn commit_bookmark(&mut self, p: BmPopup) {
-        p.state.commit(&mut self.features.bookmarks);
-    }
-
-    pub(crate) fn bookmark_popup(&mut self, ctx: &egui::Context) {
-        let Some(mut p) = self.presentation.bm_popup.take() else {
-            return;
-        };
-        if self.features.bookmarks.find(&p.state.path).is_none() {
-            return;
-        }
-        let t = Theme::get(ctx);
-        let folders = self.features.bookmarks.folders();
-        let index = self.features.bookmarks.find(&p.state.path).unwrap_or(0);
-        let owners: Vec<Option<String>> = (1..=9u8)
-            .map(|n| {
-                self.features
-                    .bookmarks
-                    .shortcut_owner(n, index)
-                    .map(|b| b.name.clone())
-            })
-            .collect();
-        let screen = ctx.content_rect();
-        // Right-align under the star; flip left-aligned when that would leave the window.
-        let (pos, pivot) = if p.anchor.right() - WIDTH > screen.left() + 8.0 {
-            (
-                Pos2::new(p.anchor.right(), p.anchor.bottom() + 8.0),
-                Align2::RIGHT_TOP,
-            )
-        } else {
-            (
-                Pos2::new(p.anchor.left(), p.anchor.bottom() + 8.0),
-                Align2::LEFT_TOP,
-            )
-        };
-        let mut close = None;
-        let area = egui::Area::new(egui::Id::unique("bookmark-editor"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos)
-            .pivot(pivot)
-            .constrain(true)
-            .show(ctx, |ui| {
-                let fill = ui.visuals().window_fill.to_opaque().gamma_multiply(0.97);
-                egui::Frame::popup(ui.style())
-                    .fill(fill)
-                    .inner_margin(egui::Margin::same(18))
-                    .show(ui, |ui| {
-                        ui.set_width(WIDTH);
-                        close = editor(ui, &t, &mut p, &folders, &owners);
-                    });
-            });
-        let fresh = ctx.cumulative_pass_nr() == p.opened;
-        if close.is_none()
-            && !fresh
-            && (area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(Key::Escape)))
-        {
-            close = Some(Close::Keep);
-        }
-        match close {
-            None => self.presentation.bm_popup = Some(p),
-            Some(Close::Keep) => self.commit_bookmark(p),
-            Some(Close::Remove) => {
-                p.state.remove(&mut self.features.bookmarks);
-                self.notify(format!("Removed bookmark \"{}\"", p.state.draft.name));
-            }
-        }
-    }
+    close
 }
 
 fn editor(

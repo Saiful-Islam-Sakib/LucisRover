@@ -1,11 +1,8 @@
 //! Tag UI: the dots drawn next to names, the "Tags" submenu, the new/edit tag dialog and the
 //! sidebar section.
 
-use std::path::PathBuf;
-
 use egui::{FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
 
-use crate::app::App;
 use crate::tags::{self, PALETTE, TagDef};
 use crate::theme::{self, Theme, glyph};
 use crate::ui::widgets::swatch;
@@ -101,233 +98,150 @@ pub(crate) fn tags_menu(
     }
 }
 
-impl App {
-    pub(crate) fn apply_tag_menu(&mut self, s: usize, m: TagMenu) {
-        let selection = |app: &Self, path: &PathBuf| {
-            let sel = app.selected_paths(s);
-            if sel.contains(path) {
-                sel
-            } else {
-                vec![path.clone()]
-            }
-        };
-        match m {
-            TagMenu::Toggle { tag, on, path } => {
-                let paths = selection(self, &path);
-                self.features.tags.set(&paths, &tag, on);
-            }
-            TagMenu::New(path) => {
-                let apply_to = selection(self, &path);
-                self.open_tag_editor(None, apply_to);
-            }
-        }
-    }
+pub(super) enum EditorAction {
+    Close,
+    Delete,
+    Save,
+}
 
-    pub(crate) fn open_tag_editor(&mut self, tag: Option<&str>, apply_to: Vec<PathBuf>) {
-        let def = tag.and_then(|n| self.features.tags.def(n)).cloned();
-        let taken: Vec<[u8; 3]> = self
-            .features
-            .tags
-            .defs
-            .iter()
-            .filter_map(|d| d.color)
-            .collect();
-        let color = match &def {
-            Some(d) => d.color,
-            None => PALETTE.iter().map(|p| p.1).find(|c| !taken.contains(c)),
-        };
-        self.presentation.tag_editor = Some(TagEditor {
-            original: def.as_ref().map(|d| d.name.clone()),
-            name: def.map(|d| d.name).unwrap_or_default(),
-            color,
-            apply_to,
-            error: None,
-            focus: 3,
-        });
-    }
-
-    /// Shows everything tagged `name` in the active tab, through the search box.
-    pub(crate) fn show_tag(&mut self, name: &str) {
-        let s = self.navigation.active;
-        let real = self
-            .current(s)
-            .is_some_and(|p| p.is_absolute() && p.is_dir());
-        if !real && let Some(home) = dirs::home_dir() {
-            self.navigate(s, home);
-        }
-        let tab = self.navigation.sides[s].tabs.active_mut();
-        tab.search.text = tags::query_for(name);
-        tab.search.now();
-    }
-
-    pub(crate) fn tag_editor_window(&mut self, ctx: &egui::Context) {
-        let t = Theme::get(ctx);
-        let Some(ed) = &mut self.presentation.tag_editor else {
-            return;
-        };
-        let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        let mut close = false;
-        let mut delete = false;
-        let editing = ed.original.is_some();
-        let r = Modal::new(Id::unique("tag-editor")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.heading(if editing { "Edit tag" } else { "New tag" });
-            if !editing && !ed.apply_to.is_empty() {
-                let n = ed.apply_to.len();
-                ui.label(
-                    RichText::new(format!(
-                        "It will be added to the {n} selected item{}.",
-                        if n == 1 { "" } else { "s" }
-                    ))
-                    .color(t.muted),
-                );
-            }
-            ui.add_space(12.0);
-            ui.label(RichText::new("Name").color(t.muted));
-            let field = ui.add(
-                TextEdit::singleline(&mut ed.name)
-                    .hint_text("e.g. Invoices, Project X")
-                    .desired_width(f32::INFINITY),
+pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAction> {
+    let t = Theme::get(ctx);
+    let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let mut close = false;
+    let mut delete = false;
+    let editing = ed.original.is_some();
+    let r = Modal::new(Id::unique("tag-editor")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        ui.heading(if editing { "Edit tag" } else { "New tag" });
+        if !editing && !ed.apply_to.is_empty() {
+            let n = ed.apply_to.len();
+            ui.label(
+                RichText::new(format!(
+                    "It will be added to the {n} selected item{}.",
+                    if n == 1 { "" } else { "s" }
+                ))
+                .color(t.muted),
             );
-            if ed.focus > 0 {
-                field.request_focus();
-                ed.focus -= 1;
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Name").color(t.muted));
+        let field = ui.add(
+            TextEdit::singleline(&mut ed.name)
+                .hint_text("e.g. Invoices, Project X")
+                .desired_width(f32::INFINITY),
+        );
+        if ed.focus > 0 {
+            field.request_focus();
+            ed.focus -= 1;
+        }
+        if field.changed() {
+            ed.error = None;
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Colour").color(t.muted));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (label, c) in PALETTE {
+                swatch(ui, &t, Some(c), label, &mut ed.color);
             }
-            if field.changed() {
-                ed.error = None;
+            swatch(ui, &t, None, "No colour", &mut ed.color);
+        });
+        if let Some(e) = &ed.error {
+            ui.add_space(8.0);
+            ui.label(RichText::new(e).color(t.danger));
+        }
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            if editing
+                && crate::ui::widgets::ghost_button(
+                    ui,
+                    &t,
+                    Some(glyph::DELETE),
+                    "Delete tag",
+                    false,
+                )
+                .clicked()
+            {
+                delete = true;
             }
-            ui.add_space(12.0);
-            ui.label(RichText::new("Colour").color(t.muted));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for (label, c) in PALETTE {
-                    swatch(ui, &t, Some(c), label, &mut ed.color);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                    close = true;
                 }
-                swatch(ui, &t, None, "No colour", &mut ed.color);
-            });
-            if let Some(e) = &ed.error {
-                ui.add_space(8.0);
-                ui.label(RichText::new(e).color(t.danger));
-            }
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                if editing
-                    && crate::ui::widgets::ghost_button(
-                        ui,
-                        &t,
-                        Some(glyph::DELETE),
-                        "Delete tag",
-                        false,
-                    )
-                    .clicked()
+                ui.add_space(6.0);
+                if crate::ui::widgets::primary_button(
+                    ui,
+                    &t,
+                    glyph::CHECK,
+                    if editing { "Save" } else { "Create" },
+                )
+                .clicked()
                 {
-                    delete = true;
+                    save = true;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
-                        close = true;
-                    }
-                    ui.add_space(6.0);
-                    if crate::ui::widgets::primary_button(
-                        ui,
-                        &t,
-                        glyph::CHECK,
-                        if editing { "Save" } else { "Create" },
-                    )
-                    .clicked()
-                    {
-                        save = true;
-                    }
-                });
             });
         });
-        if close || r.should_close() {
-            self.presentation.tag_editor = None;
-            return;
-        }
-        if delete && let Some(ed) = self.presentation.tag_editor.take() {
-            if let Some(old) = ed.original {
-                self.features.tags.delete(&old);
-            }
-            return;
-        }
-        if !save {
-            return;
-        }
-        let Some(ed) = &mut self.presentation.tag_editor else {
-            return;
-        };
-        if let Err(error) = ed.save(&mut self.features.tags) {
-            ed.error = Some(error);
-            return;
-        }
-        self.presentation.tag_editor = None;
-    }
+    });
 
-    /// The sidebar's TAGS section.
-    pub(crate) fn tags_section(&self, ui: &mut Ui) -> Option<TagSide> {
-        let t = Theme::get(ui.ctx());
-        let s = self.navigation.active;
-        let showing = {
-            let text = &self.navigation.sides[s].tabs.active().search.text;
-            text.trim().to_owned()
-        };
-        let mut action = None;
-        for d in &self.features.tags.defs {
-            let count = self.features.tags.count(&d.name);
-            let badge = (count > 0).then(|| count.to_string());
-            let active = showing == tags::query_for(&d.name);
-            let (resp, _) = crate::navtree::tree_row(
-                ui,
-                0,
-                ' ',
-                &d.name,
-                active,
-                badge.as_deref(),
-                crate::navtree::Expand::Leaf,
-                false,
-            );
-            dot(
-                ui,
-                Pos2::new(resp.rect.left() + 28.0, resp.rect.center().y),
-                5.5,
-                d,
-                &t,
-            );
-            if resp.clicked() {
+    if close || r.should_close() {
+        Some(EditorAction::Close)
+    } else if delete {
+        Some(EditorAction::Delete)
+    } else if save {
+        Some(EditorAction::Save)
+    } else {
+        None
+    }
+}
+
+pub(super) fn section(ui: &mut Ui, tags: &tags::Tags, showing: &str) -> Option<TagSide> {
+    let t = Theme::get(ui.ctx());
+    let mut action = None;
+    for d in &tags.defs {
+        let count = tags.count(&d.name);
+        let badge = (count > 0).then(|| count.to_string());
+        let active = showing == tags::query_for(&d.name);
+        let (resp, _) = crate::navtree::tree_row(
+            ui,
+            0,
+            ' ',
+            &d.name,
+            active,
+            badge.as_deref(),
+            crate::navtree::Expand::Leaf,
+            false,
+        );
+        dot(
+            ui,
+            Pos2::new(resp.rect.left() + 28.0, resp.rect.center().y),
+            5.5,
+            d,
+            &t,
+        );
+        if resp.clicked() {
+            action = Some(TagSide::Show(d.name.clone()));
+        }
+        resp.on_hover_text(format!(
+            "{count} item{} tagged {}",
+            if count == 1 { "" } else { "s" },
+            d.name
+        ))
+        .context_menu(|ui| {
+            if ui.button(theme::mi("Show tagged items")).clicked() {
                 action = Some(TagSide::Show(d.name.clone()));
             }
-            resp.on_hover_text(format!(
-                "{count} item{} tagged {}",
-                if count == 1 { "" } else { "s" },
-                d.name
-            ))
-            .context_menu(|ui| {
-                if ui.button(theme::mi("Show tagged items")).clicked() {
-                    action = Some(TagSide::Show(d.name.clone()));
-                }
-                if ui.button(theme::mi("Edit tag…")).clicked() {
-                    action = Some(TagSide::Edit(d.name.clone()));
-                }
-                if ui.button(theme::mi("Delete tag")).clicked() {
-                    action = Some(TagSide::Delete(d.name.clone()));
-                }
-                ui.separator();
-                if ui.button(theme::mi("New tag…")).clicked() {
-                    action = Some(TagSide::New);
-                }
-            });
-        }
-        action
+            if ui.button(theme::mi("Edit tag…")).clicked() {
+                action = Some(TagSide::Edit(d.name.clone()));
+            }
+            if ui.button(theme::mi("Delete tag")).clicked() {
+                action = Some(TagSide::Delete(d.name.clone()));
+            }
+            ui.separator();
+            if ui.button(theme::mi("New tag…")).clicked() {
+                action = Some(TagSide::New);
+            }
+        });
     }
-
-    pub(crate) fn apply_tag_side(&mut self, a: TagSide) {
-        match a {
-            TagSide::Show(n) => self.show_tag(&n),
-            TagSide::Edit(n) => self.open_tag_editor(Some(&n), Vec::new()),
-            TagSide::Delete(n) => self.features.tags.delete(&n),
-            TagSide::New => self.open_tag_editor(None, Vec::new()),
-        }
-    }
+    action
 }

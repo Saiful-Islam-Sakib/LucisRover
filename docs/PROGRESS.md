@@ -3147,6 +3147,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   system and transfer boundaries, other R3/Phase 4-5 and final workspace/system regression
   remain unfinished. Missing-action/readiness assertions are explicitly retained for R4 CI.
 
+- Bookmarks, tags, saved-search folders, workspaces and basket rendering now receive
+  bounded feature state/context and return typed outcomes to App integration controllers.
+  Original save/remove validation, cancel/save priority, workspace layout effects and
+  basket drop geometry publication are preserved. No renderer imports App.
+  Eight retained helper bodies, 24 moved App entry bodies, ten adapted rendering bodies
+  and four validation/effect routes are source-verified, including their strings.
+  All **17 selected organizer/navigation cases**, fmt, strict app all-target Clippy,
+  app build and whitespace pass (`feature-environments-organizer-build`).
+  Twelve native processes explicitly exit zero with unchanged owned fixture hashes/topology.
+  Bookmark, saved-search and workspace dialog/menu are raw-zero over 2,052,000 RGBA
+  pixels each. The basket sidebar and persisted left.rs are verified. Initial after
+  differs in 77,178 selection-only pixels: 911 toolbar, 75,590 row and 677 status pixels;
+  alpha/every other pixel match. An unchanged-binary/input replay is raw-zero, without
+  masks/tolerances. Both images are retained; no product cause/fix is claimed for that
+  transient selection difference. The first unscrolled before basket scene is rejected
+  as rendering coverage; its explicit-scroll replacement is `verified-before-basket.png`.
+  SHA: `F49F73269C9FD5B132D993622C475435AD3E67F7606AACE4F2E4DF5AADBFF6B9`.
+  Evidence: `refactor-feature-environments/organizers-verification.json`; parent `3243d09`.
+  No tag submission, workspace/search save, basket transfer/drop, association/Bin/
+  unrelated-process/account/installer/registry/UAC/permission/mount/disk mutation;
+  passive startup can list WSL. Native tag-dialog and pending-work quit UI are not
+  claimed. System/transfer boundaries, other R3/Phase 4-5 and final full workspace/
+  system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
