@@ -111,8 +111,9 @@ bounded owners and explicit diagnostics. Known production worker families are mi
 accepted-work admission, resource composition, feature-view boundaries and command
 registration are complete. Ordinary settings and saved searches now have protected
 configuration owners. Operation history and transfer queues use explicit acknowledged
-checkpoints through the same recovery registry. Linux records, update/launcher metadata
-and the other tracked persistence work remain.
+checkpoints through the same recovery registry. Linux mount records now share that
+protection while retaining restart uncertainty and read-only rechecks. Update/launcher
+metadata and the other tracked persistence work remain.
 The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
 Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
 
@@ -3386,6 +3387,41 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Arbitrary namespace CAS and power-loss durability are not claimed. Legacy path-only
   history, Linux records, update/launcher metadata, the other tracked R3/Phase 4-5
   seams and full workspace/system regression remain unfinished.
+
+### Protected Linux mount-state persistence (complete)
+- `linux-mounts.json` now uses the typed protected configuration owner and explicit
+  acknowledged checkpoints. Corrupt, unreadable, unsupported or competing inputs
+  remain untouched until explicit Review/Preserve; recovery and normal-close waiting
+  are shared with the other stores. Save-only Retry never replays a storage action.
+- Storage consumes typed records/callbacks rather than JSON or directory discovery.
+  Every restored record remains uncertain, including a legacy record without that
+  flag. Serial-less uncertain records survive; the existing confirmed-record filter
+  remains. Failed persistence blocks new storage mutations but keeps read-only
+  Check mount available. Accepted effects/live rows survive conflicts and recovery,
+  and diagnostics remain until publication is acknowledged.
+- Removed the last silent `Session`/`AppDirs` JSON readers and deterministic-temp
+  writers, including their absent-folder false-success path. The two native config-
+  parent regressions now exercise the protected owner; directory-discovery policy
+  and ordinary JSON arrays remain unchanged.
+- Two focused actual-store cases cover corrupt/future input, retained exact bytes,
+  read-only admission, accepted injected receipts, external conflicts, recovery and
+  restart uncertainty. All **63 selected cases**, formatting, strict app all-target
+  Clippy, build and whitespace pass (`linux-mount-store-gate`). No original-source
+  behavioral-red run is claimed; the previous full app gate remains 665/seven ignored.
+- Final native 11116 exits zero after actual Review/Preserve of corrupt mount state,
+  preserving exact original bytes/all three snapshots and choosing the empty array.
+  Native 18204 exits zero with a deliberately nonexistent disk/distribution fixture:
+  normal close retains every identity/mode field and persists `uncertain: true`.
+  No mount action is requested. Both persistent fixture hashes survive; no pixel-
+  equivalence claim. SHA:
+  `3C69949CB304BF495DD5A753BCA3DCC0FF5EF952D23559B6105E8874B3CDDF37`.
+  Evidence: `refactor-configuration-owners/{recovery-resolved-mounts,mount-record-final}.{json,png}`.
+  Parent operation-store checkpoint is `911f8ba`. Only owned fixtures/configurations
+  are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
+  Linux permission/mount/disk action is selected; passive startup can list WSL.
+  This does not establish delayed physical-device identity, arbitrary-writer CAS or
+  power-loss durability. Update/launcher metadata, legacy history, the other tracked
+  R3/Phase 4-5 seams and full workspace/system regression remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

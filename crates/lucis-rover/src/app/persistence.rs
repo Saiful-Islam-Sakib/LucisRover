@@ -100,11 +100,26 @@ impl App {
             .arm_queued(i, |value| self.persistence.queue.save_confirmed(value))
     }
 
+    pub(crate) fn save_linux_mounts(&mut self) -> Result<(), String> {
+        self.features
+            .storage
+            .persist_mounts_using(|value| self.persistence.linux_mounts.save_confirmed(value))
+    }
+
+    pub(crate) fn retry_linux_mounts(&mut self) -> Result<(), String> {
+        self.persistence.linux_mounts.retry();
+        self.save_linux_mounts()
+    }
+
     pub(super) fn poll_configuration(&mut self) {
         let notices = self.persistence.poll(&crate::ui::repaint::wake(&self.ctx));
         self.features.ops.observe_persistence(
             self.persistence.journal.error(),
             self.persistence.queue.error(),
+        );
+        self.features.storage.observe_persistence(
+            self.persistence.linux_mounts.error(),
+            !self.persistence.linux_mounts.pending(),
         );
         if self.persistence.failed() && self.features.ops.quitting {
             self.cancel_quit();
@@ -152,6 +167,10 @@ impl App {
                 .persistence
                 .queue
                 .prepare_recovery(&self.features.ops.queue_snapshot(), &wake),
+            ConfigId::LinuxMounts => self
+                .persistence
+                .linux_mounts
+                .prepare_recovery(&self.features.storage.saved_mounts(), &wake),
             ConfigId::Session => self
                 .persistence
                 .session
@@ -197,6 +216,10 @@ impl App {
                 .persistence
                 .queue
                 .preserve_current(&self.features.ops.queue_snapshot(), &wake),
+            ConfigId::LinuxMounts => self
+                .persistence
+                .linux_mounts
+                .preserve_current(&self.features.storage.saved_mounts(), &wake),
             ConfigId::Session => self
                 .persistence
                 .session
@@ -214,6 +237,7 @@ impl App {
                 let result = match id {
                     ConfigId::Journal => self.save_operation_history(),
                     ConfigId::Queue => self.save_operation_queue(),
+                    ConfigId::LinuxMounts => self.save_linux_mounts(),
                     _ => Ok(()),
                 };
                 if let Err(error) = result {

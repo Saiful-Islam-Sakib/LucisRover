@@ -64,17 +64,6 @@ impl Session {
         AppDirs::discover().config
     }
 
-    /// Reads a file from the settings folder.
-    pub fn read_config(name: &str) -> Option<String> {
-        AppDirs::discover().read_config(name)
-    }
-
-    /// Writes a file in the settings folder atomically (temp file + rename), so a crash never
-    /// leaves it half-written.
-    pub fn write_config(name: &str, contents: &str) -> std::io::Result<()> {
-        AppDirs::discover().write_config(name, contents)
-    }
-
     pub(crate) fn normalized(mut self) -> Result<Self, String> {
         super::config::check_version(self.version, Self::VERSION)?;
         self.version = Self::VERSION;

@@ -1,6 +1,8 @@
 use super::*;
+use crate::services::stores::config::Configuration;
 use lucis_rover_storage::{BusKind, Health, MediaKind, PartitionStyle, parttype::PartType};
 use std::{
+    fs,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,15 +23,14 @@ fn unconfirmed_disks_without_serials_are_not_silently_dropped_from_restart_state
         linux_mounts: vec![LinuxMount::at(&target, false, true)],
         ..Storage::default()
     };
-    let mut saved = String::new();
+    let mut saved = Vec::new();
     storage
         .persist_mounts_using(|contents| {
-            saved = contents.to_owned();
+            saved = contents.clone();
             Ok(())
         })
         .unwrap();
-    let mut restarted = Storage::default();
-    restarted.restore_mounts(&saved).unwrap();
+    let restarted = Storage::from_saved(saved);
     assert_eq!(restarted.linux_mounts.len(), 1);
     assert!(
         restarted.linux_mounts[0].uncertain && restarted.linux_mounts[0].disk_serial.is_empty()
@@ -293,10 +294,10 @@ fn uncertain_mounts_persist_and_block_changes_until_an_explicit_read_only_check_
     let update = finish(&mut storage);
     assert!(update.failed && update.navigate.is_none());
     assert!(storage.linux_mounts[0].uncertain);
-    let mut saved = String::new();
+    let mut saved = Vec::new();
     storage
         .persist_mounts_using(|contents| {
-            saved = contents.to_owned();
+            saved = contents.clone();
             Ok(())
         })
         .unwrap();
@@ -306,8 +307,7 @@ fn uncertain_mounts_persist_and_block_changes_until_an_explicit_read_only_check_
             .unwrap_err()
             .contains("Check mount")
     );
-    let mut restarted = Storage::default();
-    restarted.restore_mounts(&saved).unwrap();
+    let mut restarted = Storage::from_saved(saved);
     assert!(restarted.linux_mounts[0].uncertain);
     start(
         &mut restarted,
@@ -327,9 +327,7 @@ fn uncertain_mounts_persist_and_block_changes_until_an_explicit_read_only_check_
     );
     let mut legacy = serde_json::to_value(&restarted.linux_mounts).unwrap();
     legacy[0].as_object_mut().unwrap().remove("uncertain");
-    restarted
-        .restore_mounts(&serde_json::to_string(&legacy).unwrap())
-        .unwrap();
+    restarted = Storage::from_saved(serde_json::from_value(legacy).unwrap());
     assert!(
         restarted.linux_mounts[0].uncertain,
         "Restart trusted a stale read-write flag"
@@ -378,7 +376,7 @@ fn confirmed_unmount_waits_for_actual_exit_and_save_retry_does_not_repeat_the_ac
     storage
         .linux_mounts
         .push(LinuxMount::at(&target(), false, false));
-    let original = serde_json::to_string(&storage.linux_mounts).unwrap();
+    let original = storage.saved_mounts();
     let (wake, returned, release) = held_wake(false);
     let dispatched = Arc::new(AtomicBool::new(false));
     let work = dispatched.clone();
@@ -415,17 +413,172 @@ fn confirmed_unmount_waits_for_actual_exit_and_save_retry_does_not_repeat_the_ac
     let mut saved = original;
     storage
         .persist_mounts_using(|contents| {
-            saved = contents.to_owned();
+            saved = contents.clone();
             Ok(())
         })
         .unwrap();
-    assert_eq!(saved, "[]");
+    assert!(saved.is_empty());
     assert!(!storage.persistence_pending() && storage.persistence_error().is_none());
     assert!(storage.poll_actions().is_none());
     storage.resume_actions();
     assert!(
         storage
             .ensure_action_allowed(&linux(LinuxOperation::Mount(false)))
+            .is_ok()
+    );
+}
+
+struct MountFixture(PathBuf);
+
+impl MountFixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "lucis-mount-store-{:032x}",
+            windows::core::GUID::new().unwrap().to_u128()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("linux-mounts.json")
+    }
+
+    fn load(&self) -> (Configuration<Vec<LinuxMount>>, Storage) {
+        let (owner, saved) =
+            Configuration::load(Some(&self.0), "linux-mounts.json", 8192, Vec::new(), Ok);
+        let mut storage = Storage::from_saved(saved);
+        storage.observe_persistence(owner.error(), !owner.pending());
+        (owner, storage)
+    }
+}
+
+impl Drop for MountFixture {
+    fn drop(&mut self) {
+        for entry in fs::read_dir(&self.0).unwrap() {
+            lucis_rover_ops::osfs::remove_file(&entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(&self.0).unwrap();
+    }
+}
+
+fn preserve_mounts(owner: &mut Configuration<Vec<LinuxMount>>, storage: &mut Storage) {
+    let wake = Wake::new(|_| {});
+    owner.prepare_recovery(&storage.saved_mounts(), &wake);
+    until(|| {
+        owner.poll();
+        !owner.busy()
+    });
+    assert!(owner.reviewing());
+    owner.preserve_current(&storage.saved_mounts(), &wake);
+    until(|| {
+        owner.poll();
+        !owner.busy()
+    });
+    storage.observe_persistence(owner.error(), !owner.pending());
+    assert!(!owner.pending() && owner.error().is_none());
+}
+
+#[test]
+fn corrupt_mount_inputs_are_retained_without_blocking_read_only_checks() {
+    let mut future = serde_json::to_value(vec![LinuxMount::at(&target(), false, false)]).unwrap();
+    future[0]["future_mount_options"] = serde_json::json!({"keep": true});
+    for original in [b"{]".to_vec(), serde_json::to_vec(&future).unwrap()] {
+        let fixture = MountFixture::new();
+        fs::write(fixture.path(), &original).unwrap();
+        let (mut owner, mut storage) = fixture.load();
+        assert!(storage.linux_mounts.is_empty() && storage.persistence_pending());
+        assert!(storage.persistence_error().is_some());
+        assert!(storage.ensure_action_allowed(&Request::Eject('Q')).is_err());
+        assert!(
+            storage
+                .ensure_action_allowed(&linux(LinuxOperation::Check))
+                .is_ok()
+        );
+        assert!(
+            storage
+                .persist_mounts_using(|value| owner.save_confirmed(value))
+                .is_err()
+        );
+        assert_eq!(fs::read(fixture.path()).unwrap(), original);
+        preserve_mounts(&mut owner, &mut storage);
+        assert!(!storage.persistence_pending() && storage.persistence_error().is_none());
+        assert!(
+            owner
+                .preserved()
+                .iter()
+                .any(|path| fs::read(path).unwrap() == original)
+        );
+        assert!(
+            serde_json::from_slice::<Vec<LinuxMount>>(&fs::read(fixture.path()).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            storage
+                .ensure_action_allowed(&linux(LinuxOperation::Mount(false)))
+                .is_ok()
+        );
+    }
+}
+
+#[test]
+fn accepted_mount_receipts_survive_write_conflicts_recovery_and_restart_uncertainty() {
+    let fixture = MountFixture::new();
+    fs::write(fixture.path(), b"[]").unwrap();
+    let (mut owner, mut storage) = fixture.load();
+    start(
+        &mut storage,
+        linux(LinuxOperation::Mount(true)),
+        &Wake::new(|_| {}),
+        || {
+            Report::simple(Ok(Effect::Mounted(
+                r"C:\owned fake Linux mount".into(),
+                true,
+            )))
+        },
+    )
+    .unwrap();
+    let update = finish(&mut storage);
+    assert!(!update.failed && update.navigate.is_some());
+    let accepted = storage.saved_mounts();
+    assert!(accepted[0].writable && !accepted[0].uncertain);
+    let competing = br#"[{"future_mount_record":"retain exact bytes"}]"#;
+    fs::write(fixture.path(), competing).unwrap();
+    assert!(
+        storage
+            .persist_mounts_using(|value| owner.save_confirmed(value))
+            .is_err()
+    );
+    assert_eq!(fs::read(fixture.path()).unwrap(), competing);
+    assert_eq!(storage.saved_mounts(), accepted);
+    owner.retry();
+    storage.observe_persistence(owner.error(), !owner.pending());
+    assert!(storage.persistence_error().is_some() && storage.persistence_pending());
+    preserve_mounts(&mut owner, &mut storage);
+    assert!(!storage.persistence_pending() && storage.poll_actions().is_none());
+    assert!(
+        owner
+            .preserved()
+            .iter()
+            .any(|path| fs::read(path).unwrap() == competing)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Vec<LinuxMount>>(&fs::read(fixture.path()).unwrap()).unwrap(),
+        accepted
+    );
+    let (reopened, restarted) = fixture.load();
+    assert!(reopened.error().is_none() && !restarted.persistence_pending());
+    assert!(restarted.linux_mounts[0].uncertain && restarted.linux_mounts[0].writable);
+    assert!(
+        restarted
+            .ensure_action_allowed(&linux(LinuxOperation::Unmount))
+            .unwrap_err()
+            .contains("Check mount")
+    );
+    assert!(
+        restarted
+            .ensure_action_allowed(&linux(LinuxOperation::Check))
             .is_ok()
     );
 }

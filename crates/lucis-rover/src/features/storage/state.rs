@@ -26,7 +26,7 @@ pub(crate) struct Storage {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(super) struct LinuxMount {
+pub(crate) struct LinuxMount {
     pub(super) disk_number: u32,
     pub(super) disk_size: u64,
     pub(super) disk_serial: String,

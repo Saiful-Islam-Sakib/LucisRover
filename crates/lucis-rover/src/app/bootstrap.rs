@@ -132,6 +132,15 @@ impl App {
         );
         let mut ops = crate::jobs::Ops::from_saved(journal, saved_transfers);
         ops.observe_persistence(journal_store.error(), queue_store.error());
+        let (mounts_store, saved_mounts) = Configuration::load(
+            config_root.as_deref(),
+            "linux-mounts.json",
+            8 * 1024 * 1024,
+            Vec::new(),
+            Ok,
+        );
+        let mut storage = crate::storage_ui::Storage::from_saved(saved_mounts);
+        storage.observe_persistence(mounts_store.error(), !mounts_store.pending());
         let mut app = Self {
             navigation,
             services: Services {
@@ -176,7 +185,7 @@ impl App {
                 cloud,
                 plugins: Default::default(),
                 ops,
-                storage: crate::storage_ui::Storage::default(),
+                storage,
                 drive_health: Default::default(),
                 search: crate::search_ui::SearchState::default(),
                 preview: crate::preview_ui::PreviewState::default(),
@@ -214,6 +223,7 @@ impl App {
                 session: session_store,
                 journal: journal_store,
                 queue: queue_store,
+                linux_mounts: mounts_store,
                 last_save,
                 requested: false,
             },
@@ -222,9 +232,6 @@ impl App {
             ctx,
         };
         app.features.search.saved = saved_searches;
-        if let Err(error) = app.restore_linux_mounts() {
-            startup_notices.push(error);
-        }
         if !app.preferences.settings.long_paths_offered
             && let Err(error) = app.services.components.refresh_long_paths()
         {

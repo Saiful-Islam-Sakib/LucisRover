@@ -3,7 +3,8 @@
 use crate::{
     bookmarks::Bookmarks,
     features::{
-        jobs::state::SavedTransfer, search::state::SavedSearch, search_folders::state::SearchFolder,
+        jobs::state::SavedTransfer, search::state::SavedSearch,
+        search_folders::state::SearchFolder, storage::state::LinuxMount,
     },
     services::stores::config::Configuration,
     session::Session,
@@ -136,6 +137,7 @@ configuration_owners! {
     session: Session => Session(Scheduled),
     journal: Journal => Journal(Explicit),
     queue: Vec<SavedTransfer> => Queue(Explicit),
+    linux_mounts: Vec<LinuxMount> => LinuxMounts(Explicit),
 }
 
 #[cfg(test)]

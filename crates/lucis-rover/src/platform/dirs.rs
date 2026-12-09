@@ -1,9 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-use lucis_rover_platform::fs::os_path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub(crate) struct AppDirs {
@@ -47,24 +42,6 @@ impl AppDirs {
         }
     }
 
-    pub fn read_config(&self, name: &str) -> Option<String> {
-        self.config
-            .as_ref()
-            .and_then(|dir| fs::read_to_string(os_path(&dir.join(name))).ok())
-    }
-
-    pub fn write_config(&self, name: &str, contents: &str) -> std::io::Result<()> {
-        let Some(dir) = &self.config else {
-            return Ok(());
-        };
-        let dir = os_path(dir);
-        fs::create_dir_all(&dir)?;
-        let file = dir.join(name);
-        let tmp = dir.join(format!("{name}.tmp"));
-        fs::write(&tmp, contents)?;
-        fs::rename(&tmp, &file)
-    }
-
     /// The bundled tools are beside the exe or above a versioned `app\<version>` directory.
     pub fn bundled_tools() -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
@@ -80,7 +57,9 @@ impl AppDirs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::stores::config::Configuration;
     use lucis_rover_ops::osfs;
+    use std::fs;
 
     struct ConfigFixture(PathBuf);
 
@@ -138,10 +117,15 @@ mod tests {
                 br#"{"source":"literal"}"#,
             )
             .unwrap();
-            assert_eq!(
-                fixture.dirs(name).read_config("owned.json").as_deref(),
-                Some(r#"{"source":"literal"}"#)
+            let (owner, value) = Configuration::load(
+                fixture.dirs(name).config.as_deref(),
+                "owned.json",
+                8192,
+                serde_json::Value::Null,
+                Ok,
             );
+            assert!(owner.error().is_none());
+            assert_eq!(value, serde_json::json!({"source": "literal"}));
         }
     }
 
@@ -151,14 +135,21 @@ mod tests {
         let alias = fixture.0.join("settings").join("owned.json");
         osfs::write(&alias, br#"{"source":"alias"}"#).unwrap();
         for name in ["settings.", "settings "] {
-            fixture
-                .dirs(name)
-                .write_config("owned.json", r#"{"source":"literal"}"#)
+            let (mut owner, _) = Configuration::load(
+                fixture.dirs(name).config.as_deref(),
+                "owned.json",
+                8192,
+                serde_json::Value::Null,
+                Ok,
+            );
+            owner
+                .save_confirmed(&serde_json::json!({"source": "literal"}))
                 .unwrap();
             assert_eq!(osfs::read(&alias).unwrap(), br#"{"source":"alias"}"#);
+            let saved = osfs::read(&fixture.0.join(name).join("owned.json")).unwrap();
             assert_eq!(
-                osfs::read(&fixture.0.join(name).join("owned.json")).unwrap(),
-                br#"{"source":"literal"}"#
+                serde_json::from_slice::<serde_json::Value>(&saved).unwrap(),
+                serde_json::json!({"source": "literal"})
             );
         }
     }

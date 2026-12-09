@@ -13,20 +13,6 @@ use lucis_rover_storage::{Disk, Partition, helper::HelperAction};
 use std::path::{Path, PathBuf};
 
 impl App {
-    pub(crate) fn restore_linux_mounts(&mut self) -> Result<(), String> {
-        let Some(contents) = crate::session::Session::read_config("linux-mounts.json") else {
-            return Ok(());
-        };
-        self.features.storage.restore_mounts(&contents)
-    }
-
-    pub(crate) fn save_linux_mounts(&mut self) -> Result<(), String> {
-        self.features.storage.persist_mounts_using(|contents| {
-            crate::session::Session::write_config("linux-mounts.json", contents)
-                .map_err(|error| format!("Couldn't save Linux mount state: {error}"))
-        })
-    }
-
     pub(crate) fn load_storage(&mut self) {
         let notices = self
             .features
@@ -330,7 +316,7 @@ impl App {
                     self.check_linux_mount(disk, partition, distro);
                 }
                 Action::RetrySave => {
-                    if let Err(error) = self.save_linux_mounts() {
+                    if let Err(error) = self.retry_linux_mounts() {
                         self.notify(error);
                     }
                 }

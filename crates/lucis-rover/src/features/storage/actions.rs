@@ -189,6 +189,16 @@ impl LinuxMount {
 }
 
 impl Storage {
+    pub(crate) fn from_saved(mut records: Vec<LinuxMount>) -> Self {
+        for record in &mut records {
+            record.uncertain = true;
+        }
+        Self {
+            linux_mounts: records,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn actions_running(&self) -> bool {
         self.actions.pending.is_some()
     }
@@ -217,7 +227,18 @@ impl Storage {
     }
 
     pub(crate) fn persistence_pending(&self) -> bool {
-        self.mounts_dirty
+        self.mounts_dirty || self.mounts_error.is_some()
+    }
+
+    pub(crate) fn observe_persistence(&mut self, error: Option<&str>, confirmed: bool) {
+        if confirmed {
+            self.mounts_dirty = false;
+            self.mounts_error = None;
+        } else if let Some(error) = error
+            && self.mounts_error.as_deref() != Some(error)
+        {
+            self.mounts_error = Some(error.to_owned());
+        }
     }
 
     pub(super) fn ejecting(&self, letter: char) -> bool {
@@ -235,7 +256,7 @@ impl Storage {
 
     pub(super) fn ensure_action_allowed(&self, request: &Request) -> Result<(), String> {
         self.actions.ready()?;
-        if self.mounts_dirty && !request.read_only() {
+        if self.persistence_pending() && !request.read_only() {
             return Err("Retry saving Linux mount state before another storage change.".into());
         }
         if let Request::Linux { target, .. } = request
@@ -294,31 +315,19 @@ impl Storage {
         self.actions.start_using(request, spawn)
     }
 
-    pub(super) fn restore_mounts(&mut self, contents: &str) -> Result<(), String> {
-        let mut records: Vec<LinuxMount> = serde_json::from_str(contents)
-            .map_err(|error| format!("Couldn't read saved Linux mount state: {error}"))?;
-        for record in &mut records {
-            record.uncertain = true;
-        }
-        self.linux_mounts = records;
-        Ok(())
-    }
-
-    pub(super) fn persist_mounts_using(
-        &mut self,
-        write: impl FnOnce(&str) -> Result<(), String>,
-    ) -> Result<(), String> {
-        if !self.mounts_dirty {
-            return Ok(());
-        }
-        let saved: Vec<_> = self
-            .linux_mounts
+    pub(crate) fn saved_mounts(&self) -> Vec<LinuxMount> {
+        self.linux_mounts
             .iter()
             .filter(|record| !record.disk_serial.is_empty() || record.uncertain)
-            .collect();
-        let result = serde_json::to_string_pretty(&saved)
-            .map_err(|error| format!("Couldn't serialize Linux mount state: {error}"))
-            .and_then(|json| write(&json));
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn persist_mounts_using(
+        &mut self,
+        write: impl FnOnce(&Vec<LinuxMount>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let result = write(&self.saved_mounts());
         match &result {
             Ok(()) => {
                 self.mounts_dirty = false;

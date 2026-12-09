@@ -45,6 +45,7 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
         session: model(root, "session.json", Session::default()),
         journal: model(root, "journal.json", Journal::default()),
         queue: model(root, "queue.json", Vec::new()),
+        linux_mounts: model(root, "linux-mounts.json", Vec::new()),
         last_save: Instant::now(),
         requested: true,
     };
@@ -72,11 +73,16 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
     }
     assert!(!root.join("journal.json").exists());
     assert!(!root.join("queue.json").exists());
+    assert!(!root.join("linux-mounts.json").exists());
     persistence
         .journal
         .save_confirmed(&Journal::default())
         .unwrap();
     persistence.queue.save_confirmed(&Vec::new()).unwrap();
+    persistence
+        .linux_mounts
+        .save_confirmed(&Vec::new())
+        .unwrap();
     assert!(!persistence.pending() && !persistence.failed());
     assert!(root.join("journal.json").is_file() && root.join("queue.json").is_file());
 }
