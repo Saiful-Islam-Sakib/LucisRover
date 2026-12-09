@@ -61,6 +61,7 @@ impl Tag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bookmark {
+    #[serde(with = "lucis_rover_core::path_serde")]
     pub path: PathBuf,
     pub name: String,
     /// Sidebar group, nested with `/` (e.g. `Work/Clients`); empty = top level.
@@ -165,11 +166,10 @@ impl Bookmarks {
         }
     }
 
-    pub fn to_json(&self) -> String {
+    pub fn to_json(&self) -> std::io::Result<String> {
         let mut b = self.clone();
         b.version = Self::VERSION;
-        b.items.retain(|i| i.path.to_str().is_some());
-        serde_json::to_string_pretty(&b).unwrap_or_default()
+        serde_json::to_string_pretty(&b).map_err(std::io::Error::other)
     }
 
     pub fn save_json(json: &str) -> std::io::Result<()> {
@@ -337,7 +337,7 @@ mod tests {
         let b = Bookmarks::migrate(&[r"C:\a".into(), r"C:\b\c.txt".into(), r"C:\a".into()]);
         assert_eq!(b.items.len(), 2);
         assert_eq!(b.items[1].name, "c.txt");
-        let back = Bookmarks::from_json(&b.to_json());
+        let back = Bookmarks::from_json(&b.to_json().unwrap());
         assert_eq!(back.items, b.items);
 
         let raw = r#"{"items":[

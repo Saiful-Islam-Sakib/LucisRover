@@ -119,3 +119,23 @@ pub mod vec {
             .collect()
     }
 }
+
+pub mod pairs {
+    use super::*;
+
+    pub fn serialize<S: Serializer, T: Serialize>(
+        values: &[(PathBuf, T)],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(values.iter().map(|(path, value)| (Borrowed(path), value)))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<(PathBuf, T)>, D::Error> {
+        Vec::<(Stored, T)>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(path, value)| path.into_path().map(|path| (path, value)))
+            .collect()
+    }
+}

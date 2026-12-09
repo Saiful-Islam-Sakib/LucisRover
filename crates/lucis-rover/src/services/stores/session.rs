@@ -14,6 +14,7 @@ pub const MAX_RECENT: usize = 30;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SideState {
+    #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub tabs: Vec<PathBuf>,
     pub active: usize,
     /// Per tab: the query of the saved search it shows (empty for plain folders).
@@ -29,17 +30,21 @@ pub struct Session {
     /// Left pane's share of the width in dual-pane mode (0 = default half).
     pub split_ratio: f32,
     pub active_side: usize,
+    #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub favorites: Vec<PathBuf>,
+    #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub recent: Vec<PathBuf>,
     /// Folder visit counts for the Frequent section.
     pub visits: Vec<Visit>,
     /// Kept only so older settings can be migrated; `settings.json` owns this now.
     pub show_hidden: bool,
     /// Per-folder sort, grouping and view, most recently used first.
+    #[serde(with = "lucis_rover_core::path_serde::pairs")]
     pub folder_views: Vec<(PathBuf, crate::settings::FolderView)>,
     /// Saved network locations (shares, WebDAV and FTP addresses).
     pub network_places: Vec<NetPlace>,
     /// Files and folders collected in the sidebar basket.
+    #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub basket: Vec<PathBuf>,
 }
 
@@ -77,20 +82,13 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Serializes the session. Paths that aren't valid Unicode are skipped, since JSON can't hold them.
-    pub fn to_json(&self) -> String {
+    pub fn to_json(&self) -> std::io::Result<String> {
         let mut s = self.clone();
         s.version = Self::VERSION;
-        let ok = |p: &PathBuf| p.to_str().is_some();
         for side in &mut s.sides {
-            side.tabs.retain(ok);
             side.active = side.active.min(side.tabs.len().saturating_sub(1));
         }
-        s.favorites.retain(ok);
-        s.recent.retain(ok);
-        s.visits.retain(|v| ok(&v.path));
-        s.folder_views.retain(|(p, _)| ok(p));
-        serde_json::to_string_pretty(&s).unwrap_or_default()
+        serde_json::to_string_pretty(&s).map_err(std::io::Error::other)
     }
 
     /// Saves the session JSON.
@@ -125,6 +123,7 @@ pub const MIN_FREQUENT_VISITS: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Visit {
+    #[serde(with = "lucis_rover_core::path_serde")]
     pub path: PathBuf,
     pub count: u32,
     /// Unix seconds of the last visit.
@@ -196,7 +195,7 @@ mod tests {
             favorites: vec![r"C:\fav".into()],
             ..Default::default()
         };
-        let back: Session = serde_json::from_str(&s.to_json()).unwrap();
+        let back: Session = serde_json::from_str(&s.to_json().unwrap()).unwrap();
         assert_eq!(back.sides, s.sides);
         assert_eq!(back.version, Session::VERSION);
         assert!(back.split);

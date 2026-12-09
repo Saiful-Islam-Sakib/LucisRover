@@ -553,10 +553,10 @@ impl Settings {
         self
     }
 
-    pub fn to_json(&self) -> String {
+    pub fn to_json(&self) -> std::io::Result<String> {
         let mut s = self.clone();
         s.version = Self::VERSION;
-        serde_json::to_string_pretty(&s).unwrap_or_default()
+        serde_json::to_string_pretty(&s).map_err(std::io::Error::other)
     }
 
     pub fn save_json(json: &str) -> std::io::Result<()> {
@@ -585,7 +585,7 @@ mod tests {
             columns: [9000.0, 10.0, 120.0],
             ..Settings::default()
         };
-        let back: Settings = serde_json::from_str(&s.to_json()).unwrap();
+        let back: Settings = serde_json::from_str(&s.to_json().unwrap()).unwrap();
         assert_eq!(back.theme, ThemeChoice::Dark);
         assert_eq!(back.sanitized().columns, [160.0, 130.0, 120.0]);
         // Missing fields take defaults; unknown fields are ignored.

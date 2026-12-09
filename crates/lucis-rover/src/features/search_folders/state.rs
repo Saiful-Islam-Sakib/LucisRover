@@ -8,6 +8,7 @@ pub(super) const FILE: &str = "search-folders.json";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SearchFolder {
     pub name: String,
+    #[serde(with = "lucis_rover_core::path_serde")]
     pub folder: PathBuf,
     pub query: String,
 }

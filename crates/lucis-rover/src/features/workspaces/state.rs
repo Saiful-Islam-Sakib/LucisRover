@@ -11,6 +11,7 @@ pub const SHORTCUTS: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WsTab {
+    #[serde(with = "lucis_rover_core::path_serde")]
     pub path: PathBuf,
     #[serde(default)]
     pub view: Option<ViewMode>,
@@ -77,8 +78,8 @@ impl Workspaces {
         w
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_default()
+    pub fn to_json(&self) -> std::io::Result<String> {
+        serde_json::to_string_pretty(self).map_err(std::io::Error::other)
     }
 
     pub fn save_json(json: &str) -> std::io::Result<()> {
@@ -201,7 +202,7 @@ mod tests {
         let mut w = Workspaces::default();
         w.add("Work", layout(&["C:\\a"]));
         w.previous = Some(layout(&["D:\\x"]));
-        let back: Workspaces = serde_json::from_str(&w.to_json()).unwrap();
+        let back: Workspaces = serde_json::from_str(&w.to_json().unwrap()).unwrap();
         assert_eq!(back, w);
     }
 }

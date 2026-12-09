@@ -3245,6 +3245,33 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   passive startup can list WSL. Protected stores/recovery, remaining native integrity/
   platform/provider work, documentation and final workspace/system regression remain.
 
+### Native configuration locations and encoding failures (complete)
+- Session tabs/favorites/recent/visits/folder views/basket, bookmarks, tags, workspace
+  tabs and saved-search roots now use the existing lossless Core path encoding.
+  Ordinary paths retain their existing JSON strings/tuple-array shape; native UTF-16
+  names no longer disappear or become failed/empty serialized configuration.
+  Independent active-tab clamping is preserved.
+- Tag keys preserve invalid encoded chunks without colliding with U+FFFD display aliases
+  or one another. Existing ordinary key spelling and prefix-based move propagation remain.
+  Five periodic configuration writers now reject encoding failures before publication
+  or saved-baseline advancement; initial encoding failures are reported explicitly.
+- Four new focused cases and all **31 selected store/persistence/workspace/search-folder
+  cases pass**, with formatting, strict Core/app all-target Clippy, app build and whitespace
+  checks (`native-config-path-gate`, `native-config-path-final-gate`).
+  Owned actual files distinguish two unpaired UTF-16 names and their shared display alias;
+  disk round trips, native tag exact/subtree propagation, unchanged file bytes, compatible
+  ordinary JSON and invalid-NUL rejection are asserted. No original-source red run is claimed.
+- Two final isolated native apps explicitly exit zero (PIDs 5948/6896), retain fixture
+  hashes and assert persisted dual-pane/F6 and Go-to-folder results. Go to folder is raw-zero
+  over 2,052,000 RGBA pixels; dual pane has 591 elapsed-label pixels only, bounding box
+  `[924,1110,1032,1123)`. Alpha/all other pixels match, no masks/tolerances/recapture.
+  SHA: `61E8651C8F18DCE83C862CE61BE20B1387037227ED2B07C482BC1A4E0981CDB0`.
+  Evidence: `refactor-native-config-paths/verification.json`; parent `45a2754`.
+  No live user configuration/Bin/unrelated-process/association/account/installer/registry/
+  UAC/permission/mount/disk effect was selected; passive startup can list WSL.
+  Silent read/default behavior, protected-store adoption/recovery, remaining R3/Phase 4-5
+  and the final full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

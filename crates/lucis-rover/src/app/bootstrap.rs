@@ -17,6 +17,7 @@ impl App {
     /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
         let ctx = cc.egui_ctx.clone();
+        let mut startup_notices = Vec::new();
         crate::keyhook::install(cc, &ctx);
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let mut saved = Session::load();
@@ -58,12 +59,18 @@ impl App {
         let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
         let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
         let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
-        let saved_settings = settings.to_json();
+        let saved_settings = settings.to_json().unwrap_or_else(|error| {
+            startup_notices.push(format!("Couldn't encode settings: {error}"));
+            String::new()
+        });
         let theme_poll = Instant::now();
         let fonts = crate::fonts::Fonts::install(&ctx);
         let shell = crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx));
         let snapshot = crate::snapshot::Snapshot::from_env();
-        let saved_json = saved.to_json();
+        let saved_json = saved.to_json().unwrap_or_else(|error| {
+            startup_notices.push(format!("Couldn't encode the saved tabs: {error}"));
+            String::new()
+        });
         let last_save = Instant::now();
         let ops = crate::jobs::Ops::load();
         let mut app = Self {
@@ -151,11 +158,11 @@ impl App {
             snapshot,
             ctx,
         };
-        let mut startup_notices: Vec<_> =
+        startup_notices.extend(
             [app.restore_linux_mounts(), app.restore_saved_searches()]
                 .into_iter()
-                .filter_map(Result::err)
-                .collect();
+                .filter_map(Result::err),
+        );
         if !app.preferences.settings.long_paths_offered
             && let Err(error) = app.services.components.refresh_long_paths()
         {

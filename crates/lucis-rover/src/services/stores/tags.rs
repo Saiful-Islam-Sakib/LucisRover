@@ -38,6 +38,7 @@ pub const PALETTE: [(&str, [u8; 3]); 7] = [
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tagged {
+    #[serde(with = "lucis_rover_core::path_serde")]
     pub path: PathBuf,
     pub tags: Vec<String>,
 }
@@ -72,7 +73,19 @@ impl Default for Tags {
 }
 
 fn key(p: &Path) -> String {
-    p.to_string_lossy().to_lowercase()
+    let mut key = String::new();
+    for chunk in p.as_os_str().as_encoded_bytes().utf8_chunks() {
+        key.push_str(&chunk.valid().to_lowercase());
+        if !chunk.invalid().is_empty() {
+            // NUL cannot occur in a valid path, so native units cannot alias display text.
+            key.push('\0');
+            for byte in chunk.invalid() {
+                key.push_str(&format!("{byte:02x}"));
+            }
+            key.push('\0');
+        }
+    }
+    key
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -113,8 +126,8 @@ impl Tags {
         }
     }
 
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_default()
+    pub fn to_json(&self) -> std::io::Result<String> {
+        serde_json::to_string_pretty(self).map_err(std::io::Error::other)
     }
 
     pub fn save_json(json: &str) -> std::io::Result<()> {
@@ -357,7 +370,7 @@ mod tests {
         assert_eq!(t.count("Red"), 2);
         assert!(t.edit("Red", "Urgent", Some([1, 2, 3])));
         assert!(t.has(&p(r"C:\a.txt"), "urgent"));
-        let back = Tags::from_json(&t.to_json());
+        let back = Tags::from_json(&t.to_json().unwrap());
         assert_eq!(back.of(&p(r"C:\a.txt")).len(), 2);
         t.delete("Urgent");
         assert!(t.of(&p(r"C:\B.txt")).is_empty());

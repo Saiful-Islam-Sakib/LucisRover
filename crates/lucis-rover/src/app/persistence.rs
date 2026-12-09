@@ -6,11 +6,25 @@ use crate::{
     settings::Settings,
 };
 use std::{
+    io,
     path::Path,
     time::{Duration, Instant},
 };
 
 pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+
+fn save_changed(
+    encoded: io::Result<String>,
+    saved: &mut String,
+    write: impl FnOnce(&str) -> io::Result<()>,
+) -> io::Result<()> {
+    let json = encoded?;
+    if json != *saved {
+        write(&json)?;
+        *saved = json;
+    }
+    Ok(())
+}
 
 impl App {
     // ---- session ----------------------------------------------------------------
@@ -61,62 +75,77 @@ impl App {
             return;
         }
         self.persistence.last_save = Instant::now();
-        let settings = self.preferences.settings.to_json();
-        if settings != self.persistence.saved_settings {
-            match Settings::save_json(&settings) {
-                Ok(()) => self.persistence.saved_settings = settings,
-                Err(e) if !self.persistence.save_error_shown => {
-                    self.persistence.save_error_shown = true;
-                    self.notify(format!("Couldn't save settings: {e}"));
-                }
-                Err(_) => {}
-            }
+        if let Err(e) = save_changed(
+            self.preferences.settings.to_json(),
+            &mut self.persistence.saved_settings,
+            Settings::save_json,
+        ) && !self.persistence.save_error_shown
+        {
+            self.persistence.save_error_shown = true;
+            self.notify(format!("Couldn't save settings: {e}"));
         }
-        let bm = self.features.bookmarks.to_json();
-        if bm != self.persistence.saved_bookmarks {
-            match crate::bookmarks::Bookmarks::save_json(&bm) {
-                Ok(()) => self.persistence.saved_bookmarks = bm,
-                Err(e) if !self.persistence.save_error_shown => {
-                    self.persistence.save_error_shown = true;
-                    self.notify(format!("Couldn't save bookmarks: {e}"));
-                }
-                Err(_) => {}
-            }
+        if let Err(e) = save_changed(
+            self.features.bookmarks.to_json(),
+            &mut self.persistence.saved_bookmarks,
+            crate::bookmarks::Bookmarks::save_json,
+        ) && !self.persistence.save_error_shown
+        {
+            self.persistence.save_error_shown = true;
+            self.notify(format!("Couldn't save bookmarks: {e}"));
         }
-        let tags = self.features.tags.to_json();
-        if tags != self.persistence.saved_tags {
-            match crate::tags::Tags::save_json(&tags) {
-                Ok(()) => self.persistence.saved_tags = tags,
-                Err(e) if !self.persistence.save_error_shown => {
-                    self.persistence.save_error_shown = true;
-                    self.notify(format!("Couldn't save tags: {e}"));
-                }
-                Err(_) => {}
-            }
+        if let Err(e) = save_changed(
+            self.features.tags.to_json(),
+            &mut self.persistence.saved_tags,
+            crate::tags::Tags::save_json,
+        ) && !self.persistence.save_error_shown
+        {
+            self.persistence.save_error_shown = true;
+            self.notify(format!("Couldn't save tags: {e}"));
         }
         self.autosave_workspace();
-        let ws = self.features.workspaces.to_json();
-        if ws != self.persistence.saved_workspaces {
-            match crate::workspaces::Workspaces::save_json(&ws) {
-                Ok(()) => self.persistence.saved_workspaces = ws,
-                Err(e) if !self.persistence.save_error_shown => {
-                    self.persistence.save_error_shown = true;
-                    self.notify(format!("Couldn't save workspaces: {e}"));
-                }
-                Err(_) => {}
-            }
+        if let Err(e) = save_changed(
+            self.features.workspaces.to_json(),
+            &mut self.persistence.saved_workspaces,
+            crate::workspaces::Workspaces::save_json,
+        ) && !self.persistence.save_error_shown
+        {
+            self.persistence.save_error_shown = true;
+            self.notify(format!("Couldn't save workspaces: {e}"));
         }
-        let json = self.session().to_json();
-        if json == self.persistence.saved_json {
-            return;
+        if let Err(e) = save_changed(
+            self.session().to_json(),
+            &mut self.persistence.saved_json,
+            Session::save_json,
+        ) && !self.persistence.save_error_shown
+        {
+            self.persistence.save_error_shown = true;
+            self.notify(format!("Couldn't save tabs: {e}"));
         }
-        match Session::save_json(&json) {
-            Ok(()) => self.persistence.saved_json = json,
-            Err(e) if !self.persistence.save_error_shown => {
-                self.persistence.save_error_shown = true;
-                self.notify(format!("Couldn't save tabs: {e}"));
-            }
-            Err(_) => {}
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoding_failure_never_publishes_empty_output_or_advances_the_saved_snapshot() {
+        let mut saved = "existing snapshot".to_owned();
+        let error = save_changed(
+            Err(io::Error::new(io::ErrorKind::InvalidData, "invalid path")),
+            &mut saved,
+            |_| panic!("Invalid data must not reach the configuration writer"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(saved, "existing snapshot");
+        let mut written = None;
+        save_changed(Ok("valid snapshot".to_owned()), &mut saved, |json| {
+            written = Some(json.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(written.as_deref(), Some("valid snapshot"));
+        assert_eq!(saved, "valid snapshot");
     }
 }
