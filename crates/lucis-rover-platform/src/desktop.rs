@@ -14,7 +14,7 @@ use windows::{
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
         },
         UI::{
-            Shell::ShellExecuteW,
+            Shell::{SHOpenFolderAndSelectItems, ShellExecuteW},
             WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
         },
     },
@@ -169,12 +169,23 @@ fn elevation_parameters(folder: Option<&Path>) -> std::io::Result<Vec<u16>> {
     crate::wstr::command_line(folder.into_iter().map(Path::as_os_str))
 }
 
-/// Opens Windows Explorer with the item selected — an escape hatch for features we don't have yet.
+/// Opens Explorer with the item selected. Blocking; call from a worker thread.
 pub fn reveal_in_explorer(path: &Path) -> std::io::Result<()> {
-    Command::new("explorer.exe")
-        .raw_arg(format!("/select,\"{}\"", path.display()))
-        .spawn()
-        .map(|_| ())
+    reveal_with(path, |item| {
+        // SAFETY: This fully qualified identifier stays live on the initialized caller thread.
+        // No child array selects the identifier itself in its parent, without command-line parsing.
+        unsafe { SHOpenFolderAndSelectItems(item.as_ptr(), None, 0) }
+            .map_err(crate::error::io_error)
+    })
+}
+
+fn reveal_with(
+    path: &Path,
+    select: impl FnOnce(&crate::shell_path::ItemIdList) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let _apartment = crate::com::Apartment::sta()?;
+    let item = crate::shell_path::ItemIdList::parse(path)?;
+    select(&item)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

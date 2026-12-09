@@ -1,24 +1,22 @@
 //! Native pointer sampling and synchronous OLE drag transport.
 
+use crate::shell_path::ItemIdList;
 use std::path::PathBuf;
-use windows::{
-    Win32::{
-        Foundation::{HWND, POINT},
-        Graphics::Gdi::ScreenToClient,
-        System::{
-            Com::{CoTaskMemFree, IDataObject},
-            Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
-        },
-        UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT},
-            Shell::{
-                BHID_DataObject, Common::ITEMIDLIST, IShellItemArray,
-                SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
-            },
-            WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
-        },
+use windows::Win32::{
+    Foundation::{HWND, POINT},
+    Graphics::Gdi::ScreenToClient,
+    System::{
+        Com::IDataObject,
+        Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
     },
-    core::PCWSTR,
+    UI::{
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT},
+        Shell::{
+            BHID_DataObject, Common::ITEMIDLIST, IShellItemArray,
+            SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+        },
+        WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
+    },
 };
 
 pub struct DragPointer {
@@ -61,19 +59,10 @@ pub fn window_under_cursor(hwnd: HWND) -> bool {
     }
 }
 
-struct Pidl(*mut ITEMIDLIST);
-
-impl Drop for Pidl {
-    fn drop(&mut self) {
-        // SAFETY: SHParseDisplayName transferred this task-allocated PIDL to this guard.
-        unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
-    }
-}
-
 struct DragItems {
     items: IShellItemArray,
     // Keep original allocations until the array and drag data have been released.
-    _pidls: Vec<Pidl>,
+    _pidls: Vec<ItemIdList>,
 }
 
 fn prepare_items(paths: &[PathBuf]) -> Result<DragItems, String> {
@@ -82,17 +71,11 @@ fn prepare_items(paths: &[PathBuf]) -> Result<DragItems, String> {
     unsafe {
         let mut pidls = Vec::new();
         for p in paths {
-            let wide = crate::shell_path::parsing_path(p)
+            let pidl = ItemIdList::parse(p)
                 .map_err(|error| format!("Can't drag \"{}\": {error}", p.display()))?;
-            let mut pidl = Pidl(std::ptr::null_mut());
-            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl.0, 0, None)
-                .map_err(|e| format!("Windows can't find \"{}\": {}", p.display(), e.message()))?;
-            if pidl.0.is_null() {
-                return Err("Windows returned an empty shell item for the drag.".into());
-            }
             pidls.push(pidl);
         }
-        let ptrs: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.0 as *const _).collect();
+        let ptrs: Vec<*const ITEMIDLIST> = pidls.iter().map(ItemIdList::as_ptr).collect();
         let items: IShellItemArray =
             SHCreateShellItemArrayFromIDLists(&ptrs).map_err(|e| e.message())?;
         Ok(DragItems {

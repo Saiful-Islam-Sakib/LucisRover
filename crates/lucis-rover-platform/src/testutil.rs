@@ -86,3 +86,18 @@ pub(crate) fn parse_parameters(parameters: &[u16]) -> Vec<std::ffi::OsString> {
             .collect()
     }
 }
+
+pub(crate) fn shell_item_path(item: &windows::Win32::UI::Shell::IShellItem) -> PathBuf {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::SIGDN_FILESYSPATH};
+
+    // SAFETY: The caller owns the filesystem interface on its initialized thread.
+    // GetDisplayName transfers a terminated task allocation, copied before its exact free.
+    let units = unsafe {
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).unwrap();
+        let units = name.as_wide().to_vec();
+        CoTaskMemFree(Some(name.0.cast()));
+        units
+    };
+    PathBuf::from(OsString::from_wide(&units))
+}

@@ -4138,6 +4138,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   delayed object identity. Explorer/menu paths, shell lifetime and remaining
   Phase 3-5/full workspace/system/regression gates remain unfinished.
 
+### Native Explorer selection (complete)
+- Explorer reveal now uses checked owned native item identifiers instead of lossy
+  `/select` command text. Shared PIDL ownership covers partial native failures and
+  outgoing drag; the potentially blocking selection runs through accepted launch
+  ownership rather than the UI thread.
+- Two new native cases resolve actual owned file identities for ordinary, comma,
+  extended and unpaired-UTF-16 names, distinguish the display alias, and reject
+  NUL/literal-parent aliases before selection. All **23 selected cases** pass
+  (seventeen platform/six launch-owner), with formatting, isolated strict
+  platform/app all-target Clippy, app build and whitespace checks
+  (`native-explorer-selection-final-gate`).
+- Initial test-helper placement was a compile issue, not behavioral-red evidence.
+  Selection is injected: no actual Explorer window/verb/association/clipboard/drag/
+  UAC, delayed physical-object lease, native UI or full-workspace claim.
+  Evidence: `refactor-platform/explorer-selection-verification.json`; parent
+  `7d05641`. Menu paths/targets, shell lifetime and remaining Phase 3-5/final
+  workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

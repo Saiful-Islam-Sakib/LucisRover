@@ -128,3 +128,78 @@ fn terminal_preparation_preserves_wsl_distribution_and_literal_folder() {
         assert_eq!(args[4], r"/home/a'b\; c. ");
     }
 }
+
+#[test]
+fn explorer_reveal_prepares_exact_owned_native_identifiers_without_dispatch() {
+    use crate::{fs::FileReference, testutil::Temp};
+    use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromIDList};
+
+    let temp = Temp::new();
+    let ordinary = temp.0.join("ordinary,quoted.txt");
+    let native = temp.0.join(OsString::from_wide(&[0xd800, b'x' as u16]));
+    let alias = temp.0.join(OsString::from_wide(&[0xfffd, b'x' as u16]));
+    for (path, contents) in [
+        (&ordinary, &b"ordinary"[..]),
+        (&native, &b"native"[..]),
+        (&alias, &b"alias"[..]),
+    ] {
+        std::fs::write(path, contents).unwrap();
+    }
+    let mut extended = OsString::from(r"\\?\");
+    extended.push(ordinary.as_os_str());
+    for path in [
+        &temp.0,
+        &ordinary,
+        &PathBuf::from(extended),
+        &native,
+        &alias,
+    ] {
+        reveal_with(path, |identifier| {
+            // SAFETY: The owned ID list and COM apartment remain live through this probe.
+            let item: IShellItem = unsafe { SHCreateItemFromIDList(identifier.as_ptr()) }
+                .map_err(crate::error::io_error)?;
+            let actual = crate::testutil::shell_item_path(&item);
+            assert_eq!(
+                FileReference::open(&actual)?.identity(),
+                FileReference::open(path)?.identity()
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert_eq!(std::fs::read(&native).unwrap(), b"native");
+    assert_eq!(std::fs::read(&alias).unwrap(), b"alias");
+}
+
+#[test]
+fn explorer_reveal_rejects_normalized_aliases_before_dispatch() {
+    use crate::testutil::Temp;
+
+    let temp = Temp::new();
+    let alias = temp.0.join("literal");
+    let literal = temp.0.join("literal. ");
+    std::fs::create_dir(&alias).unwrap();
+    std::fs::create_dir(lucis_rover_core::path::os_path(&literal)).unwrap();
+    let file = alias.join("sample.txt");
+    std::fs::write(&file, b"alias").unwrap();
+    std::fs::write(
+        lucis_rover_core::path::os_path(&literal.join("sample.txt")),
+        b"selected",
+    )
+    .unwrap();
+    let mut nul = file.into_os_string();
+    nul.push("\0ignored");
+    for path in [PathBuf::from(nul), literal.join("sample.txt")] {
+        let error =
+            reveal_with(&path, |_| panic!("Invalid target reached native selection")).unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+        ));
+    }
+    assert_eq!(std::fs::read(alias.join("sample.txt")).unwrap(), b"alias");
+    assert_eq!(
+        std::fs::read(lucis_rover_core::path::os_path(&literal.join("sample.txt"))).unwrap(),
+        b"selected"
+    );
+}

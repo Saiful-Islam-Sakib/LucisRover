@@ -298,10 +298,8 @@ impl App {
             .next()
             .map(|e| e.path.clone())
             .or_else(|| self.current(s));
-        if let Some(p) = target
-            && let Err(e) = win::reveal_in_explorer(&p)
-        {
-            self.notify(format!("Couldn't start Explorer: {e}"));
+        if let Some(path) = target {
+            self.launch_external(vec![Request::Reveal(path)]);
         }
     }
 

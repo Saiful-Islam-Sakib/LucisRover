@@ -43,13 +43,14 @@ fn mixed_results_preserve_native_intent_and_late_exit_failure() {
         Request::OpenWith(PathBuf::from(r"C:\owned\chooser.txt")),
         Request::Terminal(native.clone()),
         Request::Elevated(Some(native.clone())),
-        Request::Window(native),
+        Request::Window(native.clone()),
+        Request::Reveal(native),
     ];
     let original = requests.clone();
     let owner = thread::current().id();
     let wakes = AtomicUsize::new(0);
     let wake = Wake::new(move |_| {
-        if thread::current().id() != owner && wakes.fetch_add(1, Ordering::Relaxed) == 5 {
+        if thread::current().id() != owner && wakes.fetch_add(1, Ordering::Relaxed) == 6 {
             panic!("launch results retained through late wake failure");
         }
     });
@@ -71,7 +72,7 @@ fn mixed_results_preserve_native_intent_and_late_exit_failure() {
     let errors = update.notices.join("\n");
     assert!(update.failed);
     assert!(errors.contains("chooser unavailable") && errors.contains("terminal unavailable"));
-    assert!(errors.contains("5 of 5") && errors.contains("late wake failure"));
+    assert!(errors.contains("6 of 6") && errors.contains("late wake failure"));
     assert!(!errors.contains("no confirmed outcome") && !errors.contains("were not started"));
     assert!(launches.poll().notices.is_empty());
 }

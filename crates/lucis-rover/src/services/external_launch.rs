@@ -20,6 +20,7 @@ pub(crate) enum Request {
     Elevated(Option<PathBuf>),
     Window(PathBuf),
     Explorer(PathBuf),
+    Reveal(PathBuf),
     SharingSettings,
 }
 
@@ -39,6 +40,9 @@ impl Request {
                 .spawn()
                 .map(|_| ())
                 .map_err(|error| error.to_string()),
+            Self::Reveal(path) => {
+                crate::win::reveal_in_explorer(path).map_err(|error| error.to_string())
+            }
             Self::SharingSettings => std::process::Command::new("control.exe")
                 .args([
                     "/name",
@@ -60,6 +64,7 @@ impl Request {
             Self::Elevated(_) => "start the app as administrator".into(),
             Self::Window(path) => format!("open a new window for {}", path.display()),
             Self::Explorer(path) => format!("open {} in Windows Explorer", path.display()),
+            Self::Reveal(path) => format!("select {} in Windows Explorer", path.display()),
             Self::SharingSettings => "open sharing settings".into(),
         }
     }
@@ -73,6 +78,12 @@ impl Request {
             Self::Window(_) => format!("Couldn't open a new window: {error}"),
             Self::Terminal(_) | Self::Elevated(_) => error,
             Self::Explorer(path) => format!("Couldn't open {}: {error}", path.display()),
+            Self::Reveal(path) => {
+                format!(
+                    "Couldn't select {} in Windows Explorer: {error}",
+                    path.display()
+                )
+            }
             Self::SharingSettings => format!("Couldn't open sharing settings: {error}"),
         }
     }

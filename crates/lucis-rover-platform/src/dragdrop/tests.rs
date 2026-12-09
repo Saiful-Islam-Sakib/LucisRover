@@ -1,19 +1,10 @@
 use super::*;
 use crate::{com::Apartment, testutil::Temp};
 use std::{ffi::OsString, fs, os::windows::ffi::OsStringExt};
-use windows::Win32::UI::Shell::SIGDN_FILESYSPATH;
-
 fn resolved(items: &DragItems, index: u32) -> PathBuf {
     // SAFETY: The filesystem array/interface is owned on this initialized thread.
-    // GetDisplayName transfers a terminated task allocation, copied before its exact free.
-    let units = unsafe {
-        let item = items.items.GetItemAt(index).unwrap();
-        let name = item.GetDisplayName(SIGDN_FILESYSPATH).unwrap();
-        let units = name.as_wide().to_vec();
-        CoTaskMemFree(Some(name.0.cast()));
-        units
-    };
-    PathBuf::from(OsString::from_wide(&units))
+    let item = unsafe { items.items.GetItemAt(index).unwrap() };
+    crate::testutil::shell_item_path(&item)
 }
 
 #[test]
