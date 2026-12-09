@@ -9,12 +9,13 @@ use std::{
 use windows::{
     Win32::{
         Storage::FileSystem::GetLongPathNameW,
-        System::{
-            Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
-            Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
+        System::Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode,
         },
         UI::{
-            Shell::{SHOpenFolderAndSelectItems, ShellExecuteW},
+            Shell::{
+                SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, ShellExecuteExW,
+            },
             WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
         },
     },
@@ -79,29 +80,54 @@ pub fn is_mountable_image(path: &Path) -> bool {
 
 /// Runs a shell verb ("open", "mount", ...) on a file. Blocking; call from a worker thread.
 pub fn shell_verb(path: &Path, verb: &str) -> Result<(), String> {
-    let verb_w = wide(std::ffi::OsStr::new(verb));
-    let file = wide(path.as_os_str());
-    let dir = path.parent().map(|p| wide(p.as_os_str()));
-    // SAFETY: All terminated strings remain live through the synchronous dispatch;
-    // no parent window or externally owned native buffer is supplied.
-    let code = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        ShellExecuteW(
-            None,
-            PCWSTR(verb_w.as_ptr()),
-            PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
-            dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
-            SW_SHOWNORMAL,
-        )
+    if shell_execute_with(path, verb, None, native_shell_execute)? {
+        Ok(())
+    } else {
+        Err("The Windows shell command was cancelled.".into())
     }
-    .0 as isize;
-    match code {
-        c if c > 32 => Ok(()),
-        2 | 3 => Err("The file no longer exists.".into()),
-        5 => Err("Access denied.".into()),
-        31 => Err("No application is associated with this file type.".into()),
-        c => Err(format!("Windows couldn't open the file (code {c}).")),
+}
+
+fn native_shell_execute(info: &mut SHELLEXECUTEINFOW) -> windows::core::Result<()> {
+    // SAFETY: The caller retains checked strings and its COM apartment through this dispatch.
+    // No process handle is requested; NOASYNC completes file dispatch, not the launched program.
+    unsafe { ShellExecuteExW(info) }
+}
+
+fn shell_execute_with(
+    path: &Path,
+    verb: &str,
+    parameters: Option<&[u16]>,
+    dispatch: impl FnOnce(&mut SHELLEXECUTEINFOW) -> windows::core::Result<()>,
+) -> Result<bool, String> {
+    let file = crate::shell_path::parsing_path(path)
+        .map_err(|error| format!("Couldn't prepare the Windows shell target: {error}"))?;
+    let verb = crate::wstr::wide_checked(verb)
+        .map_err(|error| format!("Couldn't prepare the Windows shell verb: {error}"))?;
+    let directory = path
+        .parent()
+        .map(crate::shell_path::parsing_path)
+        .transpose()
+        .map_err(|error| format!("Couldn't prepare the Windows shell directory: {error}"))?;
+    let _apartment = crate::com::Apartment::sta()
+        .map_err(|error| format!("Couldn't initialize the Windows shell: {error}"))?;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(file.as_ptr()),
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr())),
+        lpParameters: parameters.map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    match dispatch(&mut info) {
+        Ok(()) => Ok(true),
+        Err(error) if error.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() => {
+            Ok(false)
+        }
+        Err(error) => Err(crate::error::io_error(error).to_string()),
     }
 }
 
@@ -138,31 +164,10 @@ pub fn is_elevated() -> bool {
 /// Starts the supplied executable as administrator, opened to `folder`. Shows the UAC
 /// prompt; returns `Ok(false)` if the user declines it. Blocking; call from a worker thread.
 pub fn relaunch_elevated(exe: &Path, folder: Option<&Path>) -> Result<bool, String> {
-    let exe_w = crate::shell_path::parsing_path(exe)
-        .map_err(|error| format!("Couldn't prepare administrator executable: {error}"))?;
     let params_w = elevation_parameters(folder)
         .map_err(|error| format!("Couldn't prepare administrator arguments: {error}"))?;
-    // SAFETY: Executable/parameter strings remain live through native dispatch;
-    // no borrowed window or output allocation is supplied.
-    let code = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        ShellExecuteW(
-            None,
-            windows::core::w!("runas"),
-            PCWSTR(exe_w.as_ptr()),
-            PCWSTR(params_w.as_ptr()),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    }
-    .0 as isize;
-    match code {
-        c if c > 32 => Ok(true),
-        5 => Ok(false),
-        c => Err(format!(
-            "Windows couldn't start the app as administrator (code {c})."
-        )),
-    }
+    shell_execute_with(exe, "runas", Some(&params_w), native_shell_execute)
+        .map_err(|error| format!("Windows couldn't start the app as administrator: {error}"))
 }
 
 fn elevation_parameters(folder: Option<&Path>) -> std::io::Result<Vec<u16>> {

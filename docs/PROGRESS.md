@@ -4173,6 +4173,24 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `e008055`. Native menu input/resources, COM/dialog lifetime and other Phase 3-5/
   final workspace/system/regression gates remain unfinished.
 
+### Balanced native file dispatch (complete)
+- Default-file verbs and administrator relaunch now share checked ShellExecuteExW
+  preparation, balanced STA ownership and `SEE_MASK_NOASYNC` file-dispatch completion.
+  NUL/literal-parent aliases fail before dispatch. Only native `ERROR_CANCELLED`
+  means declined elevation; access denied is an explicit error, not cancellation.
+- Three added cases/all **24 selected cases** pass (eighteen platform/six accepted
+  launches), with formatting, isolated strict platform/app all-target Clippy,
+  app build and whitespace (`desktop-dispatch-lifetime-final-gate`). Injected
+  native calls verify exact UTF-16 inputs/flags and success/error/cancel COM balance;
+  incompatible MTA initialization cannot be ignored. The initial outdated HRESULT
+  constructor was a corrected binding compile issue, not behavioral-red evidence.
+- No real association/verb/UAC/Properties/Explorer/terminal dispatch or native UI/
+  full-workspace claim. File-dispatch completion is not launched-app, URI/namespace
+  or arbitrary-extension completion. Evidence:
+  `refactor-platform/desktop-dispatch-verification.json`; parent `bcedc55`.
+  Menu native input/resources/thread lifetime, bookmark activation and remaining
+  Phase 3-5/full workspace/system/regression gates stay unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -1,4 +1,85 @@
 use super::*;
+
+#[test]
+fn shell_dispatch_retains_native_inputs_and_waits_for_file_dispatch() {
+    let mut folder = std::ffi::OsString::from(r"C:\owned\");
+    folder.push(OsString::from_wide(&[0xd800, b'x' as u16]));
+    let folder = PathBuf::from(folder);
+    let file = folder.join("sample.exe");
+    let parameters = elevation_parameters(Some(Path::new(r"C:\"))).unwrap();
+    assert!(
+        shell_execute_with(&file, "runas", Some(&parameters), |info| {
+            assert_ne!(info.fMask & SEE_MASK_NOASYNC, 0);
+            assert_eq!(info.nShow, SW_SHOWNORMAL.0);
+            // SAFETY: The injected synchronous dispatch borrows the producer's live terminated data.
+            unsafe {
+                assert_eq!(OsString::from_wide(info.lpFile.as_wide()), file.as_os_str());
+                assert_eq!(
+                    OsString::from_wide(info.lpDirectory.as_wide()),
+                    folder.as_os_str()
+                );
+                assert_eq!(
+                    info.lpVerb.as_wide(),
+                    &"runas".encode_utf16().collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    info.lpParameters.as_wide(),
+                    &parameters[..parameters.len() - 1]
+                );
+            }
+            Ok(())
+        })
+        .unwrap()
+    );
+}
+
+#[test]
+fn shell_dispatch_rejects_nul_and_literal_aliases_before_native_effects() {
+    for (path, verb) in [
+        (Path::new("C:\\owned\\file\0alias"), "open"),
+        (Path::new(r"C:\owned\literal. \file"), "open"),
+        (Path::new(r"C:\owned\file"), "open\0other"),
+    ] {
+        assert!(
+            shell_execute_with(path, verb, None, |_| {
+                panic!("Invalid shell input reached native dispatch")
+            })
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn shell_dispatch_balances_com_and_only_treats_native_cancellation_as_declined() {
+    std::thread::spawn(|| {
+        let file = Path::new(r"C:\owned\sample.exe");
+        assert!(shell_execute_with(file, "open", None, |_| Ok(())).unwrap());
+        assert!(
+            !shell_execute_with(file, "runas", None, |_| {
+                Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::ERROR_CANCELLED.to_hresult(),
+                ))
+            })
+            .unwrap()
+        );
+        let error = shell_execute_with(file, "runas", None, |_| {
+            Err(windows::core::Error::from_hresult(
+                windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult(),
+            ))
+        })
+        .unwrap_err();
+        assert!(error.contains('5'), "{error}");
+        let apartment = crate::com::Apartment::mta().unwrap();
+        let error = shell_execute_with(file, "open", None, |_| {
+            panic!("A failed COM initialization reached dispatch")
+        })
+        .unwrap_err();
+        assert!(error.contains("initialize"), "{error}");
+        drop(apartment);
+    })
+    .join()
+    .unwrap();
+}
 use crate::testutil::parse_parameters;
 use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
