@@ -1,9 +1,19 @@
 use serde::{Deserialize, Serialize};
-use std::{fs::File, fs::Metadata, io};
+use std::{fs::File, fs::Metadata, io, io::Read};
 
 mod access;
 pub use access::{open_for_update, open_snapshot};
 pub use lucis_rover_core::path::os_path;
+
+/// Reads at most `limit` bytes plus one probe byte, even when earlier metadata is stale.
+pub fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let probe_limit = limit
+        .checked_add(1)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Read limit is too large"))?;
+    let mut bytes = Vec::new();
+    reader.take(probe_limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 
 #[cfg(windows)]
 mod config;

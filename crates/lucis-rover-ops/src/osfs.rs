@@ -4,11 +4,11 @@
 //! entries) keep the caller's form, so they compare and display like every other path.
 
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub use lucis_rover_core::path::os_path;
-pub use lucis_rover_platform::fs::{open_for_update, open_snapshot};
+pub use lucis_rover_platform::fs::{open_for_update, open_snapshot, read_bounded};
 
 /// Drops a `\\?\` prefix from a drive path (as `read_link` returns for junctions).
 pub fn plain(p: PathBuf) -> PathBuf {
@@ -53,16 +53,6 @@ pub fn read_link(p: &Path) -> io::Result<PathBuf> {
 
 pub fn open(p: &Path) -> io::Result<File> {
     File::open(os_path(p))
-}
-
-/// Reads at most `limit` bytes plus one probe byte, even when earlier metadata is stale.
-pub fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let probe_limit = limit
-        .checked_add(1)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Read limit is too large"))?;
-    let mut bytes = Vec::new();
-    reader.take(probe_limit).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 pub fn create(p: &Path) -> io::Result<File> {

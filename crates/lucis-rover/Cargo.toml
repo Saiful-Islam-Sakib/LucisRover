@@ -20,6 +20,7 @@ image.workspace = true
 lucis-rover-core.workspace = true
 lucis-rover-index.workspace = true
 lucis-rover-ops.workspace = true
+lucis-rover-services.workspace = true
 lucis-rover-storage.workspace = true
 notify.workspace = true
 raw-window-handle.workspace = true

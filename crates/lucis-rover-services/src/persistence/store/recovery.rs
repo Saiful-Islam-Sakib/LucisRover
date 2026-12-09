@@ -6,17 +6,17 @@ const VERSION: u32 = 1;
 const MAX_OVERHEAD: u64 = 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Recovery<T> {
+pub struct Recovery<T> {
     version: u32,
     #[serde(with = "lucis_rover_core::path_serde")]
     source: PathBuf,
     base: Option<String>,
-    pub(crate) pending: T,
+    pub pending: T,
 }
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     /// Retains undecodable input for explicit review, never for ordinary saving.
-    pub(crate) fn review_unloaded(
+    pub fn review_unloaded(
         path: &Path,
         limit: u64,
         live: T,
@@ -39,11 +39,11 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         Ok((store, snapshot))
     }
 
-    pub(crate) fn recovery_path(&self) -> io::Result<PathBuf> {
+    pub fn recovery_path(&self) -> io::Result<PathBuf> {
         recovery_path(&self.path)
     }
 
-    pub(crate) fn recovery(&self) -> io::Result<Option<Recovery<T>>> {
+    pub fn recovery(&self) -> io::Result<Option<Recovery<T>>> {
         read_bytes(&self.recovery_path()?, self.recovery_limit()?)?
             .as_deref()
             .map(decode_recovery)
@@ -51,11 +51,11 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     }
 }
 
-pub(crate) struct RecoverySnapshot<T> {
-    pub(crate) live: T,
-    pub(crate) saved: Result<Option<T>, String>,
-    pub(crate) recovered: Result<Option<T>, String>,
-    pub(crate) origin: Option<PathBuf>,
+pub struct RecoverySnapshot<T> {
+    pub live: T,
+    pub saved: Result<Option<T>, String>,
+    pub recovered: Result<Option<T>, String>,
+    pub origin: Option<PathBuf>,
     path: PathBuf,
     revision: u64,
     primary: Option<RetainedFile>,
@@ -63,10 +63,10 @@ pub(crate) struct RecoverySnapshot<T> {
 }
 
 #[derive(Debug)]
-pub(crate) struct ResolutionFiles {
-    pub(crate) primary: Option<PathBuf>,
-    pub(crate) recovery: PathBuf,
-    pub(crate) live: PathBuf,
+pub struct ResolutionFiles {
+    pub primary: Option<PathBuf>,
+    pub recovery: PathBuf,
+    pub live: PathBuf,
 }
 
 struct RetainedFile {
@@ -94,7 +94,7 @@ impl RetainedFile {
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     /// Loads a valid recovery without claiming the primary was readable or repaired.
-    pub(crate) fn open_recovery(path: &Path, limit: u64) -> io::Result<Self> {
+    pub fn open_recovery(path: &Path, limit: u64) -> io::Result<Self> {
         let path = Self::absolute_path(path)?;
         let primary = read_bytes(&path, limit)?;
         let bytes = read_bytes(&recovery_path(&path)?, recovery_limit(limit)?)?
@@ -111,7 +111,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         })
     }
 
-    pub(crate) fn recovery_snapshot(&self, live: T) -> io::Result<RecoverySnapshot<T>> {
+    pub fn recovery_snapshot(&self, live: T) -> io::Result<RecoverySnapshot<T>> {
         encode(&live, self.limit)?;
         let primary = RetainedFile::open(&self.path, self.limit)?;
         let recovery = RetainedFile::open(&self.recovery_path()?, self.recovery_limit()?)?;
@@ -142,7 +142,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         })
     }
 
-    pub(crate) fn resolve_snapshot(
+    pub fn resolve_snapshot(
         &mut self,
         snapshot: RecoverySnapshot<T>,
         selected: T,
@@ -317,7 +317,7 @@ fn archive_name(path: &Path, kind: &str) -> io::Result<PathBuf> {
 }
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
-    pub(crate) fn export_recovery(&mut self) -> io::Result<PathBuf> {
+    pub fn export_recovery(&mut self) -> io::Result<PathBuf> {
         self.export_recovery_using(|_| {})
     }
 

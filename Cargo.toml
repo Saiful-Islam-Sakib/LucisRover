@@ -24,6 +24,7 @@ lucis-rover-launcher = { version = "0.1.0", path = "crates/lucis-rover-launcher"
 lucis-rover-ops = { version = "0.1.0", path = "crates/lucis-rover-ops" }
 lucis-rover-platform = { version = "0.1.0", path = "crates/lucis-rover-platform" }
 lucis-rover-plugins = { version = "0.1.0", path = "crates/lucis-rover-plugins" }
+lucis-rover-services = { version = "0.1.0", path = "crates/lucis-rover-services" }
 lucis-rover-storage = { version = "0.1.0", path = "crates/lucis-rover-storage" }
 lzma-rust2 = { version = "0.26", default-features = false }
 md-5 = "0.11.0"

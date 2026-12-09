@@ -3423,6 +3423,35 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   power-loss durability. Update/launcher metadata, legacy history, the other tracked
   R3/Phase 4-5 seams and full workspace/system regression remain unfinished.
 
+### Shared protected persistence service (complete)
+- The existing generic JSON store and archive-first recovery now live in the
+  headless `lucis-rover-services::persistence` library. The app keeps its existing
+  internal forwarding path; store formats, errors, revisions, locking, publication
+  and recovery ordering are unchanged. This provides one implementation for the
+  following launcher/update metadata migration, not a second store.
+- The new crate forbids unsafe code and has no egui dependency. Normal dependencies
+  are Core/platform, serde/JSON and the existing BLAKE3; Ops/Windows are test-only.
+  Windows-specific protected persistence is explicitly target-gated. The shared
+  bounded-reader primitive moves to platform; Ops retains its public forwarding API.
+  The lockfile adds only this local package/dependency edge; no versions change.
+- All five moved files exactly match the declared visibility/import/forwarding
+  transformation plus Rustfmt, including both unchanged regression files
+  (`shared-persistence-source-proof`). All **108 selected cases** pass (89 app,
+  four Ops and all fifteen moved store cases), with fmt, strict four-package
+  all-target Clippy, app build and whitespace (`shared-persistence-gate`).
+- Final native 16596 explicitly exits zero, preserves the fake mount record's
+  identity/mode/restart uncertainty and both fixture hashes, and matches the prior
+  scene with zero raw changes over 2,052,000 RGBA pixels, no masks/tolerances.
+  The initial optional NumPy probe could not import that package; the existing
+  Pillow-based method verifies alpha and raw bytes without adding dependencies.
+  SHA: `3F0CAF3F9BE8E77424EB5EFF278379978E81D86A68AEEBFBE54E9FFBE506DF8B`.
+  Evidence: `refactor-configuration-owners/{mount-record-shared-store,shared-store-pixels}.json`.
+  Parent mount checkpoint is `7254286`. No user/Bin/unrelated program/account/
+  installation/registry/UAC/permission/mount/disk effect; passive startup can list WSL.
+  The launcher does not consume the new store yet. Trust/versions corruption and
+  publication adoption, broader optional service extraction, the remaining tracked
+  R3/Phase 4-5 seams and full workspace/system regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

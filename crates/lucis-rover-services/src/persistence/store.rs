@@ -14,10 +14,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::{decode, read_bytes};
 
 mod recovery;
-pub(crate) use recovery::{RecoverySnapshot, ResolutionFiles};
+pub use recovery::{Recovery, RecoverySnapshot, ResolutionFiles};
 
 #[derive(Clone)]
-pub(crate) struct JsonStore<T> {
+pub struct JsonStore<T> {
     path: PathBuf,
     limit: u64,
     value: T,
@@ -28,7 +28,7 @@ pub(crate) struct JsonStore<T> {
 }
 
 impl<T: DeserializeOwned + Serialize> JsonStore<T> {
-    pub(crate) fn open(path: &Path, limit: u64, missing: T) -> io::Result<Self> {
+    pub fn open(path: &Path, limit: u64, missing: T) -> io::Result<Self> {
         let path = Self::absolute_path(path)?;
         let bytes = read_bytes(&path, limit)?;
         let value = bytes.as_deref().map(decode).transpose()?.unwrap_or(missing);
@@ -58,15 +58,15 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         Ok(path)
     }
 
-    pub(crate) fn value(&self) -> &T {
+    pub fn value(&self) -> &T {
         &self.value
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub(crate) fn edit(&mut self) -> io::Result<&mut T> {
+    pub fn edit(&mut self) -> io::Result<&mut T> {
         self.revision = self.revision.checked_add(1).ok_or_else(|| {
             io::Error::other(
                 "The configuration revision limit was reached; changes were not applied.",
@@ -75,11 +75,11 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         Ok(&mut self.value)
     }
 
-    pub(crate) fn is_dirty(&self) -> bool {
+    pub fn is_dirty(&self) -> bool {
         self.saved_revision != self.revision
     }
 
-    pub(crate) fn capture(&mut self, value: &T) -> io::Result<()>
+    pub fn capture(&mut self, value: &T) -> io::Result<()>
     where
         T: Clone + PartialEq,
     {
@@ -90,7 +90,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     }
 
     /// Serializes cooperating writers and rejects changed snapshots; this is not native CAS.
-    pub(crate) fn save(&mut self) -> io::Result<()> {
+    pub fn save(&mut self) -> io::Result<()> {
         self.save_with_lock_wait(Duration::from_secs(2), |_| {})
     }
 

@@ -2589,6 +2589,7 @@ dependencies = [
  "lucis-rover-ops",
  "lucis-rover-platform",
  "lucis-rover-plugins",
+ "lucis-rover-services",
  "lucis-rover-storage",
  "lzma-rust2",
  "md-5 0.11.0",
@@ -2702,6 +2703,19 @@ dependencies = [
  "lucis-rover-launcher",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "lucis-rover-services"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "lucis-rover-core",
+ "lucis-rover-ops",
+ "lucis-rover-platform",
+ "serde",
+ "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]
