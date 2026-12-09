@@ -3000,6 +3000,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Known R3 worker-family migration is complete. App composition/shared admission, remaining
   store/copy/link/read-integrity work and Phase 4-5/full workspace/system gates remain open.
 
+- Application-wide close coordination now lives in `app/shutdown`, not the jobs feature.
+  One typed owner registry supplies accepted-work, reader and persistence policy to both the
+  coordinator and global quit view. The original Request/Finish cancellation distinction,
+  persistence-before-cancellation, Keep running order, modal priority and all 77 view literals
+  are preserved. Mount state is read again after stopping; read state is recaptured after index
+  shutdown. Snapshot getters use cached state/nonblocking terminal locking, not new native I/O.
+  Three new policy cases and **644 runnable app cases pass / seven ignored**, with formatting,
+  strict app all-target Clippy, app build and whitespace (`shutdown-registry-app-gate-fixed`).
+  Initial private test-field/unused-import compilation issues were corrected, not behavioral reds.
+  Owned locked-file quit captures (PIDs 804/16436) show the same modal and shadow with **zero
+  changed pixels in `[576,456,1232,687]`**. Full images have 20,696 raw changed pixels: 20,044
+  sidebar-scroll/tooltip backdrop and 652 elapsed-listing text; every other pixel matches.
+  No masks/tolerances or whole-image equality claim. These are layout-only captures: only the
+  owned app is stopped after capture, the owned locker exits naturally zero, source bytes stay
+  unchanged/no rename, and exact fixture paths are cleaned. No RM shutdown was requested.
+  A separate normal Settings integration exits **zero (PID 15520)** and matches the accepted
+  Everything scene with **zero changed RGBA pixels over 2,052,000 pixels**, preserving both
+  fixture hashes, without an Install/update click. SHA:
+  `86759ACFFED987FD2995572D78E09E7641F691902A6EAF4C7A8359698F821C1D`.
+  Evidence: `refactor-shutdown-registry/verification.json`; parent checkpoint: `cedd464`.
+  No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation; passive startup
+  can list WSL. This centralizes shutdown status, not all cross-feature mutation admission.
+  App composition, stores/copy/links/read integrity and Phase 4-5/final workspace/system
+  regression remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

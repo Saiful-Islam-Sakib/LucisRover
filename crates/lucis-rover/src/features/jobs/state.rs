@@ -699,11 +699,19 @@ impl Ops {
         result
     }
 
-    pub(super) fn persistence_pending(&self) -> bool {
+    pub(crate) fn persistence_pending(&self) -> bool {
         self.journal_error.is_some() || self.queue_error.is_some()
     }
 
-    pub(super) fn begin_quit(&mut self) -> Result<(), String> {
+    pub(crate) fn journal_error(&self) -> Option<&str> {
+        self.journal_error.as_deref()
+    }
+
+    pub(crate) fn queue_error(&self) -> Option<&str> {
+        self.queue_error.as_deref()
+    }
+
+    pub(crate) fn begin_quit(&mut self) -> Result<(), String> {
         self.begin_quit_using(|file, json| {
             Session::write_config(file, json).map_err(|error| error.to_string())
         })
@@ -737,7 +745,7 @@ impl Ops {
         });
     }
 
-    pub(super) fn cancel_closing(&mut self) {
+    pub(crate) fn cancel_closing(&mut self) {
         if let Some(saved) = self.frozen_queue.take() {
             self.saved = saved;
         }
@@ -753,7 +761,7 @@ impl Ops {
         self.jobs_running() || self.programs.is_busy()
     }
 
-    pub(super) fn jobs_running(&self) -> bool {
+    pub(crate) fn jobs_running(&self) -> bool {
         self.jobs
             .iter()
             .any(|j| j.worker.is_some() || matches!(j.phase, Phase::Running | Phase::Planning))
@@ -797,7 +805,7 @@ impl Ops {
         }
     }
 
-    pub(super) fn gate_close(&mut self, saving: bool, unsaved: bool) -> bool {
+    pub(crate) fn gate_close(&mut self, saving: bool, unsaved: bool) -> bool {
         let blocked = self.busy() || saving || unsaved || self.persistence_pending();
         if blocked && !self.quitting {
             self.confirm_quit = true;
@@ -805,7 +813,7 @@ impl Ops {
         blocked
     }
 
-    pub(super) fn quit_ready(&self, saving: bool) -> bool {
+    pub(crate) fn quit_ready(&self, saving: bool) -> bool {
         self.quitting && !self.busy() && !saving && !self.persistence_pending()
     }
 

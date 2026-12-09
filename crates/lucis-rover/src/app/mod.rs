@@ -13,6 +13,7 @@ mod overlays;
 mod persistence;
 mod preferences;
 mod shell;
+mod shutdown;
 mod state;
 mod tabs;
 
