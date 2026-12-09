@@ -3628,6 +3628,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   completeness, optional backends, stamp freshness and all other tracked R3/
   Phase 4-5/full workspace/system/regression gates remain unfinished.
 
+### Stored content-result integrity (complete)
+- Matching-document collection now propagates stored-document read failures and
+  missing/invalid paths through segment harvest/merge. It cannot silently return
+  the readable subset as a successful complete query. Merged retained results
+  stay bounded by the requested limit, without discarding other segment errors.
+- The actual owned Tantivy red case returns only `owned.txt` despite another
+  matching document without its stored path (`content-stored-path-red`).
+  The fixed regression also covers empty/NUL paths; all **19 content cases**,
+  formatting, strict content all-target Clippy and whitespace pass
+  (`content-stored-path-gate`). Public search types/callers remain unchanged;
+  no new app/full-workspace/native UI gate is claimed for this private collector
+  fix. Parent cache checkpoint: `a739b61`.
+  Per-file maintenance/retry/completeness, optional backend fallback, precise
+  freshness and all other tracked R3/Phase 4-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

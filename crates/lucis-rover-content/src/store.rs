@@ -369,10 +369,11 @@ struct Paths {
 }
 
 struct SegPaths {
-    store: Option<StoreReader>,
+    store: StoreReader,
     path: Field,
     limit: usize,
     out: Vec<String>,
+    error: Option<tantivy::TantivyError>,
 }
 
 impl Collector for Paths {
@@ -381,10 +382,11 @@ impl Collector for Paths {
 
     fn for_segment(&self, _: u32, seg: &SegmentReader) -> tantivy::Result<SegPaths> {
         Ok(SegPaths {
-            store: Some(seg.get_store_reader(16)?),
+            store: seg.get_store_reader(16)?,
             path: self.path,
             limit: self.limit,
             out: Vec::new(),
+            error: None,
         })
     }
 
@@ -392,30 +394,53 @@ impl Collector for Paths {
         false
     }
 
-    fn merge_fruits(&self, fruits: Vec<Vec<String>>) -> tantivy::Result<Vec<String>> {
-        let mut all: Vec<String> = fruits.into_iter().flatten().collect();
-        all.truncate(self.limit);
+    fn merge_fruits(
+        &self,
+        fruits: Vec<tantivy::Result<Vec<String>>>,
+    ) -> tantivy::Result<Vec<String>> {
+        let mut all = Vec::new();
+        for fruit in fruits {
+            let paths = fruit?;
+            let remaining = self.limit.saturating_sub(all.len());
+            all.extend(paths.into_iter().take(remaining));
+        }
         Ok(all)
     }
 }
 
 impl SegmentCollector for SegPaths {
-    type Fruit = Vec<String>;
+    type Fruit = tantivy::Result<Vec<String>>;
 
     fn collect(&mut self, doc: u32, _score: f32) {
-        if self.out.len() >= self.limit {
+        if self.out.len() >= self.limit || self.error.is_some() {
             return;
         }
-        let Some(store) = &self.store else { return };
-        if let Ok(d) = store.get::<tantivy::TantivyDocument>(doc)
-            && let Some(p) = d.get_first(self.path).and_then(|v| v.as_str())
-        {
-            self.out.push(p.to_owned());
+        let path = self
+            .store
+            .get::<tantivy::TantivyDocument>(doc)
+            .and_then(|document| {
+                document
+                    .get_first(self.path)
+                    .and_then(|value| value.as_str())
+                    .filter(|path| valid_key(path))
+                    .map(str::to_owned)
+                    .ok_or_else(|| {
+                        tantivy::TantivyError::SchemaError(format!(
+                            "Content-index document {doc} has no valid stored path"
+                        ))
+                    })
+            });
+        match path {
+            Ok(path) => self.out.push(path),
+            Err(error) => self.error = Some(error),
         }
     }
 
-    fn harvest(self) -> Vec<String> {
-        self.out
+    fn harvest(self) -> Self::Fruit {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.out),
+        }
     }
 }
 
@@ -677,6 +702,33 @@ mod tests {
         store.commit().unwrap();
         store.close().unwrap();
         assert_eq!(fs::read(probe).unwrap(), b"unrelated staging collision");
+    }
+
+    #[test]
+    fn matching_documents_without_a_valid_stored_path_are_not_successful_partial_results() {
+        for invalid_path in [None, Some(""), Some("invalid\0path.txt")] {
+            let fixture = Fixture::new();
+            let mut store = Store::open(&fixture.0).unwrap();
+            store
+                .put("owned.txt", Stamp { mtime: 1, size: 6 }, Some("needle"))
+                .unwrap();
+            let mut corrupt = tantivy::TantivyDocument::default();
+            corrupt.add_text(store.body, "needle");
+            if let Some(path) = invalid_path {
+                corrupt.add_text(store.path, path);
+            }
+            store.writer().unwrap().add_document(corrupt).unwrap();
+            store.commit().unwrap();
+            let result =
+                store
+                    .reader()
+                    .search(&["needle".into()], None, 10, &AtomicBool::new(false));
+            store.close().unwrap();
+            assert!(
+                result.is_err(),
+                "A matching document with path {invalid_path:?} was silently accepted: {result:?}"
+            );
+        }
     }
 
     #[test]
