@@ -4021,6 +4021,25 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Blank captions were fixed separately in `8711431`. Other remaining
   platform/provider/identity, Phase 3-5 and final regression gates are unfinished.
 
+### Native appearance platform boundary (complete)
+- Read-only Windows accent/app-mode discovery and native DWM backdrop/frame
+  decoration now live in platform's renderer-independent `appearance` adapter.
+  The accent and chrome UI modules forbid unsafe code; they retain RGB-to-egui
+  conversion and exhaustive Settings-to-native backdrop projection.
+- All four native bodies, the unchanged chrome painter/input prefix and both
+  presentation projections match `0c59203` after the declared imports/types/
+  safety comments/RGB adaptation. Existing optional-accent, app-mode and
+  older-Windows best-effort DWM fallbacks are deliberately unchanged.
+  Seven source checks pass (`appearance-extraction-source-proof`).
+- All **seven selected theme/Settings cases pass**, with formatting, isolated
+  strict platform/app all-target Clippy, app build and whitespace
+  (`appearance-extraction-gate`). Platform declares the already-used DWM/
+  Controls binding features; no package versions or lockfile change.
+- Evidence: `refactor-platform/appearance-verification.json`; parent `0c59203`.
+  No new host registry write, native window/material activation, pixel-equivalence
+  or full-app/workspace claim. Remaining platform extraction, provider/identity,
+  Phase 3-5 and full workspace/system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

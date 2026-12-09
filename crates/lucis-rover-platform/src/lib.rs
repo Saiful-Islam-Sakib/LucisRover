@@ -2,6 +2,8 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 
 #[cfg(windows)]
+pub mod appearance;
+#[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
 pub mod credentials;

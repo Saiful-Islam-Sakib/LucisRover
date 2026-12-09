@@ -1,6 +1,7 @@
 //! Custom window chrome: the tab strip doubles as the title bar (design/ui-mockup.html), so the
 //! native caption is turned off and this draws the minimize/maximize/close buttons, lets the empty
 //! strip move the window, and resizes from the window edges.
+#![forbid(unsafe_code)]
 
 use eframe::egui::{
     self, Color32, CursorIcon, Pos2, Rect, ResizeDirection, Sense, Ui, Vec2, ViewportCommand,
@@ -138,82 +139,18 @@ pub fn apply_backdrop(
     dark: bool,
 ) -> bool {
     use crate::settings::Backdrop;
-    use windows::Win32::Graphics::Dwm::{
-        DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW,
-        DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    use lucis_rover_platform::appearance::{self, Backdrop as NativeBackdrop};
+    let backdrop = match backdrop {
+        Backdrop::None => NativeBackdrop::None,
+        Backdrop::Mica => NativeBackdrop::Mica,
+        Backdrop::MicaAlt => NativeBackdrop::MicaAlt,
+        Backdrop::Acrylic => NativeBackdrop::Acrylic,
     };
-    use windows::Win32::UI::Controls::MARGINS;
-    if hwnd.0.is_null() {
-        return false;
-    }
-    let kind: DWM_SYSTEMBACKDROP_TYPE = match backdrop {
-        Backdrop::None => DWMSBT_NONE,
-        Backdrop::Mica => DWMSBT_MAINWINDOW,
-        Backdrop::MicaAlt => DWMSBT_TABBEDWINDOW,
-        Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
-    };
-    unsafe {
-        let dark = windows::core::BOOL::from(dark);
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const dark).cast(),
-            size_of_val(&dark) as u32,
-        );
-        let ok = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&raw const kind).cast(),
-            size_of_val(&kind) as u32,
-        )
-        .is_ok();
-        let active = ok && backdrop != Backdrop::None;
-        // The material fills the extended frame: the whole window with a backdrop, otherwise
-        // just a 1 px strip that keeps the shadow.
-        let m = if active {
-            // Grown from the bottom: a full sheet (-1) makes DWM draw its own caption buttons.
-            MARGINS {
-                cxLeftWidth: 0,
-                cxRightWidth: 0,
-                cyTopHeight: 0,
-                cyBottomHeight: 20_000,
-            }
-        } else {
-            MARGINS {
-                cxLeftWidth: 0,
-                cxRightWidth: 0,
-                cyTopHeight: 1,
-                cyBottomHeight: 0,
-            }
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
-        active
-    }
+    appearance::apply_backdrop(hwnd, backdrop, dark)
 }
 
 /// Native touches for the captionless window: Windows 11 rounded corners and the drop shadow
 /// (a 1 px frame extended into the client area brings the DWM shadow back).
 pub fn style_window(hwnd: windows::Win32::Foundation::HWND) {
-    use windows::Win32::Graphics::Dwm::{
-        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
-    };
-    use windows::Win32::UI::Controls::MARGINS;
-    unsafe {
-        let pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const pref).cast(),
-            size_of_val(&pref) as u32,
-        );
-        let m = MARGINS {
-            cxLeftWidth: 0,
-            cxRightWidth: 0,
-            cyTopHeight: 1,
-            cyBottomHeight: 0,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
-    }
+    lucis_rover_platform::appearance::style_window(hwnd)
 }
