@@ -4040,6 +4040,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   or full-app/workspace claim. Remaining platform extraction, provider/identity,
   Phase 3-5 and full workspace/system/regression gates remain unfinished.
 
+### Native drag platform boundary (complete)
+- OLE drag transport/PIDL ownership and native pointer/window sampling now live
+  in platform. The drag view forbids unsafe code and retains egui coordinates/
+  modifiers, scripted-input policy, transfer/refusal behavior and painting.
+- Six source comparisons against `8a6edc8` preserve transport/cleanup, native
+  sampling conditions, modifier projection and the view/controller/painter
+  bodies (`dragdrop-extraction-source-proof`). The existing Explorer-style
+  drop-policy regression passes, with formatting, isolated strict platform/app
+  all-target Clippy, app build and whitespace (`dragdrop-extraction-gate`).
+  Existing OLE/input/Shell Common binding features only; no versions/lockfile change.
+- Evidence: `refactor-platform/dragdrop-verification.json`. No actual native
+  drag/drop, clipboard, association, pointer injection or UI-equivalence claim.
+  Existing shell path preparation is deliberately unchanged by this move;
+  checked NUL/literal-name targets are the next separately tracked fix.
+  Other native lifetime/identity, Phase 3-5 and full workspace/system gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

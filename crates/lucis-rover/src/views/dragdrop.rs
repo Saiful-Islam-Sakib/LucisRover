@@ -1,27 +1,12 @@
 //! Dragging items: inside the app onto folders, panes and sidebar places, and out to other apps
 //! (Explorer, the desktop, mail, editors) through OLE once the pointer leaves the window.
+#![forbid(unsafe_code)]
 
 use std::path::{Component, Path, PathBuf};
 
 use eframe::egui::{self, Id, Rect, Stroke, StrokeKind};
 use lucis_rover_ops::plan::{Kind, display_name};
-use windows::{
-    Win32::{
-        Foundation::POINT,
-        Graphics::Gdi::ScreenToClient,
-        System::{
-            Com::{CoTaskMemFree, IDataObject},
-            Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE},
-        },
-        UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT},
-        UI::Shell::{
-            BHID_DataObject, Common::ITEMIDLIST, IShellItemArray,
-            SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
-        },
-        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
-    },
-    core::PCWSTR,
-};
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_MOVE};
 
 use crate::{app::App, theme::Theme};
 
@@ -230,29 +215,23 @@ pub(crate) fn track_external_drag(ctx: &egui::Context, raw: &mut egui::RawInput)
     if raw.hovered_files.is_empty() && raw.dropped_files.is_empty() {
         return;
     }
-    let hwnd = crate::keyhook::main_window();
-    let mut pt = POINT::default();
-    unsafe {
-        if hwnd.0.is_null()
-            || GetCursorPos(&mut pt).is_err()
-            || !ScreenToClient(hwnd, &mut pt).as_bool()
-        {
-            return;
-        }
-        let down = |vk: u16| GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0;
-        let mut m = egui::Modifiers::NONE;
-        if down(VK_CONTROL.0) {
-            m = m.plus(egui::Modifiers::CTRL).plus(egui::Modifiers::COMMAND);
-        }
-        if down(VK_SHIFT.0) {
-            m = m.plus(egui::Modifiers::SHIFT);
-        }
-        raw.events.push(egui::Event::ModifiersChanged(m));
+    let Some(pointer) =
+        lucis_rover_platform::dragdrop::external_drag_pointer(crate::keyhook::main_window())
+    else {
+        return;
+    };
+    let mut m = egui::Modifiers::NONE;
+    if pointer.ctrl {
+        m = m.plus(egui::Modifiers::CTRL).plus(egui::Modifiers::COMMAND);
     }
+    if pointer.shift {
+        m = m.plus(egui::Modifiers::SHIFT);
+    }
+    raw.events.push(egui::Event::ModifiersChanged(m));
     let ppp = ctx.pixels_per_point();
     raw.events.push(egui::Event::PointerMoved(egui::pos2(
-        pt.x as f32 / ppp,
-        pt.y as f32 / ppp,
+        pointer.x as f32 / ppp,
+        pointer.y as f32 / ppp,
     )));
     if !raw.hovered_files.is_empty() {
         ctx.request_repaint_after(std::time::Duration::from_millis(40));
@@ -265,50 +244,13 @@ fn ours_under_cursor() -> bool {
     if crate::snapshot::scripted() {
         return true;
     }
-    unsafe {
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_err() {
-            return true;
-        }
-        let root = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-        root == crate::keyhook::main_window()
-    }
-}
-
-struct Pidl(*mut ITEMIDLIST);
-
-impl Drop for Pidl {
-    fn drop(&mut self) {
-        unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
-    }
+    lucis_rover_platform::dragdrop::window_under_cursor(crate::keyhook::main_window())
 }
 
 /// Starts a shell drag of `paths` (blocks until the drop; the shell supplies the drag image and
 /// the drop source). Returns what the target did.
 pub(crate) fn drag_out(paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
-    unsafe {
-        let mut pidls = Vec::new();
-        for p in paths {
-            let wide = crate::platform::wstr::wide(p);
-            let mut pidl = std::ptr::null_mut();
-            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None)
-                .map_err(|e| format!("Windows can't find \"{}\": {}", p.display(), e.message()))?;
-            pidls.push(Pidl(pidl));
-        }
-        let ptrs: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| p.0 as *const _).collect();
-        let items: IShellItemArray =
-            SHCreateShellItemArrayFromIDLists(&ptrs).map_err(|e| e.message())?;
-        let data: IDataObject = items
-            .BindToHandler(None, &BHID_DataObject)
-            .map_err(|e| e.message())?;
-        SHDoDragDrop(
-            Some(crate::keyhook::main_window()),
-            &data,
-            None,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
-        )
-        .map_err(|e| format!("Drag and drop failed: {}", e.message()))
-    }
+    lucis_rover_platform::dragdrop::drag_out(crate::keyhook::main_window(), paths)
 }
 
 #[cfg(test)]
