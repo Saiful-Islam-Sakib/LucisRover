@@ -536,11 +536,11 @@ impl App {
                     ui.ctx().copy_text(text);
                     term.sel = None;
                 }
-                Ok(None) => {
-                    if let Some(text) = crate::winops::clipboard_text() {
-                        term.paste(&text);
-                    }
-                }
+                Ok(None) => match crate::winops::clipboard_text() {
+                    Ok(Some(text)) => term.paste(&text),
+                    Ok(None) => {}
+                    Err(error) => term.session.report(error),
+                },
                 Err(error) => term.session.report(error),
             }
         }

@@ -62,8 +62,8 @@ mod tests {
             fs::write(file, "x").unwrap();
         }
         lucis_rover_platform::shell_menu::test_support::copy_files(files.to_vec()).unwrap();
-        let (copied, cut) = crate::winops::clipboard_files().unwrap();
-        assert!(!cut);
+        let copied = crate::winops::clipboard_files().unwrap().unwrap();
+        assert!(!copied.cut);
         let tail = |path: &PathBuf| {
             path.iter()
                 .rev()
@@ -72,7 +72,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            copied.iter().map(tail).collect::<Vec<_>>(),
+            copied.paths.iter().map(tail).collect::<Vec<_>>(),
             files.iter().map(tail).collect::<Vec<_>>()
         );
     }

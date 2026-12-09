@@ -103,7 +103,7 @@ impl App {
                 Some("") => {}
                 Some(why) => self.notify(why),
                 None => {
-                    self.start_transfer(Some(kind), drag.paths, dest, false);
+                    self.start_transfer(Some(kind), drag.paths, dest, None);
                 }
             }
             return;

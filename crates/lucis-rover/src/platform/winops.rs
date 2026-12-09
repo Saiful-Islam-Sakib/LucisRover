@@ -11,28 +11,16 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Write},
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 use windows::{
-    Win32::{
-        Foundation::{GlobalFree, HANDLE, HGLOBAL, POINT},
-        Storage::FileSystem::{
-            GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW,
-            GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-        },
-        System::{
-            DataExchange::{
-                CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable,
-                OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
-            },
-            Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock},
-            Ole::{CF_HDROP, DROPEFFECT_COPY, DROPEFFECT_MOVE},
-        },
-        UI::Shell::{DROPFILES, DragQueryFileW, HDROP},
+    Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW,
+        GetVolumePathNameW,
     },
-    core::{PCWSTR, w},
+    core::PCWSTR,
 };
 
 const DRIVE_FIXED: u32 = 3;
@@ -404,168 +392,9 @@ fn parse_info_file(data: &[u8]) -> Option<(PathBuf, i64)> {
     original.is_absolute().then_some((original, deleted))
 }
 
-fn open_clipboard() -> bool {
-    for _ in 0..10 {
-        if unsafe { OpenClipboard(None) }.is_ok() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    false
-}
-
-fn drop_effect_format() -> u32 {
-    unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) }
-}
-
-fn global_with(bytes: &[u8]) -> Option<HGLOBAL> {
-    unsafe {
-        let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len()).ok()?;
-        let ptr = GlobalLock(h) as *mut u8;
-        if ptr.is_null() {
-            let _ = GlobalFree(Some(h));
-            return None;
-        }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        let _ = GlobalUnlock(h);
-        Some(h)
-    }
-}
-
-/// Puts files on the clipboard the way Explorer does, so pasting works in either app.
-pub fn set_clipboard_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
-    let header = DROPFILES {
-        pFiles: std::mem::size_of::<DROPFILES>() as u32,
-        pt: POINT::default(),
-        fNC: false.into(),
-        fWide: true.into(),
-    };
-    let mut bytes: Vec<u8> = unsafe {
-        std::slice::from_raw_parts(
-            &header as *const DROPFILES as *const u8,
-            std::mem::size_of::<DROPFILES>(),
-        )
-    }
-    .to_vec();
-    for p in paths {
-        for unit in p.as_os_str().encode_wide().chain([0]) {
-            bytes.extend(unit.to_le_bytes());
-        }
-    }
-    bytes.extend([0, 0]);
-    let effect = if cut {
-        DROPEFFECT_MOVE.0
-    } else {
-        DROPEFFECT_COPY.0 | 4 // copy | link, like Explorer
-    };
-    let (Some(files), Some(effect)) = (global_with(&bytes), global_with(&effect.to_le_bytes()))
-    else {
-        return Err("Out of memory.".into());
-    };
-    if !open_clipboard() {
-        unsafe {
-            let _ = GlobalFree(Some(files));
-            let _ = GlobalFree(Some(effect));
-        }
-        return Err("Another program is using the clipboard.".into());
-    }
-    let ok = unsafe {
-        EmptyClipboard().is_ok()
-            && SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(files.0))).is_ok()
-            && SetClipboardData(drop_effect_format(), Some(HANDLE(effect.0))).is_ok()
-    };
-    unsafe {
-        let _ = CloseClipboard();
-    }
-    if ok {
-        Ok(())
-    } else {
-        Err("Couldn't put the files on the clipboard.".into())
-    }
-}
-
-pub fn clipboard_has_files() -> bool {
-    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok()
-}
-
-/// Files on the clipboard (from this app or Explorer) and whether they were cut.
-pub fn clipboard_files() -> Option<(Vec<PathBuf>, bool)> {
-    if !clipboard_has_files() || !open_clipboard() {
-        return None;
-    }
-    let result = unsafe {
-        GetClipboardData(CF_HDROP.0 as u32).ok().map(|h| {
-            let hdrop = HDROP(h.0);
-            let count = DragQueryFileW(hdrop, u32::MAX, None);
-            let paths: Vec<PathBuf> = (0..count)
-                .map(|i| {
-                    let len = DragQueryFileW(hdrop, i, None) as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    DragQueryFileW(hdrop, i, Some(&mut buf));
-                    PathBuf::from(OsString::from_wide(&buf[..len]))
-                })
-                .collect();
-            let mut cut = false;
-            if let Ok(h) = GetClipboardData(drop_effect_format()) {
-                let ptr = GlobalLock(HGLOBAL(h.0)) as *const u32;
-                if !ptr.is_null() {
-                    let effect = ptr.read_unaligned();
-                    cut = effect & DROPEFFECT_MOVE.0 != 0 && effect & DROPEFFECT_COPY.0 == 0;
-                    let _ = GlobalUnlock(HGLOBAL(h.0));
-                }
-            }
-            (paths, cut)
-        })
-    };
-    unsafe {
-        let _ = CloseClipboard();
-    }
-    result
-}
-
-/// Text on the clipboard; copied files come back as quoted paths (for pasting into a shell).
-pub fn clipboard_text() -> Option<String> {
-    if let Some((paths, _)) = clipboard_files() {
-        let quoted: Vec<String> = paths
-            .iter()
-            .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
-            .collect();
-        return Some(quoted.join(" "));
-    }
-    const CF_UNICODETEXT: u32 = 13;
-    if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) }.is_err() || !open_clipboard() {
-        return None;
-    }
-    let text = unsafe {
-        GetClipboardData(CF_UNICODETEXT).ok().and_then(|h| {
-            let ptr = GlobalLock(HGLOBAL(h.0)) as *const u16;
-            if ptr.is_null() {
-                return None;
-            }
-            let mut len = 0;
-            while *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
-            let _ = GlobalUnlock(HGLOBAL(h.0));
-            Some(s)
-        })
-    };
-    unsafe {
-        let _ = CloseClipboard();
-    }
-    text
-}
-
-/// Empties the clipboard (after a cut-and-paste, like Explorer).
-pub fn clear_clipboard() {
-    if open_clipboard() {
-        unsafe {
-            let _ = EmptyClipboard();
-            let _ = CloseClipboard();
-        }
-    }
-}
+pub use lucis_rover_platform::clipboard::{
+    clear_clipboard, clipboard_files, clipboard_has_files, clipboard_text, set_clipboard_files,
+};
 
 #[cfg(test)]
 mod tests {
@@ -575,6 +404,7 @@ mod tests {
         platform::{TrashError, TrashReceipt},
         step::Step,
     };
+    use std::time::Duration;
 
     #[derive(Default)]
     struct Audit {

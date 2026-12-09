@@ -63,7 +63,7 @@ impl App {
         if kind == Kind::Move {
             self.features.basket.retain(|p| !sources.contains(p));
         }
-        self.start_transfer(Some(kind), sources, dest, false);
+        self.start_transfer(Some(kind), sources, dest, None);
     }
 
     /// Sidebar section; also a drop target while files are dragged.

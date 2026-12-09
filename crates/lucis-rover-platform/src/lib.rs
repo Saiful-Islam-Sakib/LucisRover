@@ -4,6 +4,8 @@
 #[cfg(windows)]
 pub mod appearance;
 #[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
 pub mod com;
 #[cfg(windows)]
 pub mod context_menu;

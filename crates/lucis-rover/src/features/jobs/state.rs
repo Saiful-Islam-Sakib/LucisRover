@@ -127,8 +127,8 @@ pub(crate) struct Job {
     pub error: Option<(StepError, Sender<ErrorChoice>)>,
     /// "Do this for all remaining conflicts" checkbox state.
     pub apply_all: bool,
-    /// A paste after Cut: the clipboard is cleared once the move succeeds.
-    pub(super) from_cut: bool,
+    /// A Cut revision is cleared only after complete confirmed transfer, if unchanged.
+    pub(super) cut_clipboard: Option<lucis_rover_platform::clipboard::Sequence>,
     /// Copy or move as asked (`None`: decided by the drives), kept for the saved queue.
     pub(super) requested: Option<Kind>,
     /// "Start now": runs even while the queue is on hold or the drive is busy.
@@ -194,7 +194,7 @@ impl Job {
             conflict: None,
             error: None,
             apply_all: false,
-            from_cut: false,
+            cut_clipboard: None,
             requested: None,
             forced: false,
             scan_origins: ScanOrigins::default(),
@@ -858,6 +858,17 @@ impl Ops {
     }
 }
 
+pub(super) fn can_clear_cut_clipboard(report: &Report) -> bool {
+    report.done > 0
+        && report.skipped == 0
+        && !report.cancelled
+        && report.errors.is_empty()
+        && report.remaining.is_empty()
+        && report.uncertain_trash.is_empty()
+        && report.uncertain_copy.is_empty()
+        && report.uncertain_paths.is_empty()
+}
+
 pub(super) fn should_open_inline_rename(
     current: Option<&Path>,
     parent: &Path,
@@ -870,6 +881,34 @@ pub(super) fn should_open_inline_rename(
 mod tests {
     use super::should_open_inline_rename;
     use std::path::Path;
+
+    #[test]
+    fn cut_clipboard_is_retained_for_incomplete_or_uncertain_transfers() {
+        use super::*;
+        let complete = || Report {
+            done: 1,
+            ..Report::default()
+        };
+        assert!(can_clear_cut_clipboard(&complete()));
+        for variant in 0..8 {
+            let mut report = complete();
+            match variant {
+                0 => report.cancelled = true,
+                1 => report.skipped = 1,
+                2 => report.remaining.push(Step::Delete(r"C:\owned".into())),
+                3 => report.uncertain_copy.push(r"C:\owned".into()),
+                4 => report.uncertain_trash.push(r"C:\owned".into()),
+                5 => report.uncertain_paths.push(r"C:\owned".into()),
+                6 => {
+                    report = Job::new(1, What::Trash(vec![]), Phase::Running)
+                        .failed_worker("owned failure".into(), false);
+                    report.done = 1;
+                }
+                _ => report.done = 0,
+            }
+            assert!(!can_clear_cut_clipboard(&report), "{report:?}");
+        }
+    }
 
     #[test]
     fn repeated_close_waits_for_cancelled_jobs_instead_of_bypassing_the_guard() {

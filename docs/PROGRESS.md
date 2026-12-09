@@ -4343,6 +4343,38 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   extension guarantee. Remaining native adapters, clipboard integrity, provider/
   object/store work, Phase 5 and final workspace/system/regression are unfinished.
 
+### Native clipboard integrity and platform boundary (complete)
+- Clipboard publication now requires the live non-NULL main window on its creating
+  thread. Microsoft documents that the old NULL-owner/EmptyClipboard combination
+  prevents SetClipboardData from succeeding. Both native allocations are prepared
+  before clearing; each transfers ownership only after its own successful publication.
+  Same-thread open/lock guards retain explicit close/unlock diagnostics through errors
+  and unwinding. Native zero-success GlobalFree/GlobalUnlock contracts are preserved.
+- An actual old-encoder regression accepted an embedded NUL that could encode another
+  absolute filename. Checked CF_HDROP encoding now preserves native UTF-16/literal
+  paths while rejecting NUL, relative names and resource-limit violations. Bounded
+  Unicode/ANSI list, text and effect decoding reports malformed input explicitly,
+  instead of scanning outside the allocation or silently returning an empty clipboard.
+  Limits are 64 MiB per file format, 8 MiB text, 100,000 files and 32,767 path units.
+- Accepted Cut jobs retain the clipboard sequence captured under the read lock.
+  Only complete confirmed transfers can clear that same sequence under a new lock;
+  skipped/cancelled/uncertain work and newer clipboard contents are retained.
+  Restored queues have no stale clipboard token. Paste/link/terminal callers surface
+  actual read failures; clear failures warn without discarding confirmed history.
+- All **27 selected cases pass / two ignored** (ten platform/seventeen app),
+  formatting, isolated strict default/all-feature platform and app all-target Clippy,
+  app build and whitespace pass (`native-clipboard-integrity-gate`,
+  `native-clipboard-default-feature-gate`). Ten native-format/ownership cases and
+  the headless incomplete-transfer regression are new. The first platform lint
+  failures were import/chunk-iterator development issues, not behavioral-red evidence.
+  Evidence: `refactor-platform/clipboard-integrity-verification.json`; parent `fe076d2`.
+  Existing Windows binding features only; no package/version/lockfile changes.
+- Tests use private allocations, injected publication/clear callbacks and an invisible
+  owned window; none opens, reads or mutates the shared real clipboard. Real Explorer
+  clipboard/drag interoperability and native paste UI are not claimed. No new native
+  screenshot/full-workspace/final-system gate. Remaining Properties/recycle/storage
+  adapters, provider/object/store work, Phase 5 and final regression are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

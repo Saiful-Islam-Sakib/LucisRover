@@ -186,9 +186,9 @@ impl App {
         kind: Option<Kind>,
         sources: Vec<PathBuf>,
         dest: PathBuf,
-        from_cut: bool,
+        cut_clipboard: Option<lucis_rover_platform::clipboard::Sequence>,
     ) -> Option<u64> {
-        let id = self.plan_transfer(kind, sources, dest, from_cut);
+        let id = self.plan_transfer(kind, sources, dest, cut_clipboard);
         if id.is_some() {
             self.save_transfer_queue();
         }
@@ -200,7 +200,7 @@ impl App {
         kind: Option<Kind>,
         sources: Vec<PathBuf>,
         dest: PathBuf,
-        from_cut: bool,
+        cut_clipboard: Option<lucis_rover_platform::clipboard::Sequence>,
     ) -> Option<u64> {
         if !self.can_start_operation() {
             return None;
@@ -216,7 +216,7 @@ impl App {
         };
         let i = self.add_job(what, Phase::Planning);
         let job = &mut self.features.ops.jobs[i];
-        job.from_cut = from_cut;
+        job.cut_clipboard = cut_clipboard;
         job.requested = kind;
         let (id, control) = (job.id, job.control.clone());
         let launched = self.launch_job_worker(i, WorkerKind::Planning, move |_| {
@@ -381,7 +381,7 @@ impl App {
     /// was interrupted skips the files it already copied.
     pub(crate) fn resume_saved(&mut self) {
         for t in std::mem::take(&mut self.features.ops.saved) {
-            let Some(id) = self.plan_transfer(t.kind, t.sources.clone(), t.dest.clone(), false)
+            let Some(id) = self.plan_transfer(t.kind, t.sources.clone(), t.dest.clone(), None)
             else {
                 self.features.ops.saved.push(t);
                 continue;
@@ -690,8 +690,14 @@ impl App {
             undo,
             at: Instant::now(),
         });
-        if job.from_cut && report.errors.is_empty() && !report.cancelled {
-            winops::clear_clipboard();
+        if let Some(sequence) = job
+            .cut_clipboard
+            .filter(|_| can_clear_cut_clipboard(&report))
+            && let Err(error) = winops::clear_clipboard(sequence)
+        {
+            self.notify(format!(
+                "The transfer finished, but its Cut clipboard couldn't be cleared: {error}"
+            ));
         }
         self.refresh_changed_panes(&job.changes, &report.results);
         if let Some((side, path, parent)) = open_new_folder_for_rename
@@ -827,13 +833,15 @@ impl App {
     pub(crate) fn paste(&mut self, s: usize) {
         let Some(dest) = self.current(s) else { return };
         match winops::clipboard_files() {
-            Some((paths, cut)) if !paths.is_empty() => {
-                let kind = if cut { Kind::Move } else { Kind::Copy };
+            Ok(Some(files)) if !files.paths.is_empty() => {
+                let kind = if files.cut { Kind::Move } else { Kind::Copy };
+                let cut_clipboard = files.cut.then_some(files.sequence);
                 // Other apps may put 8.3 short names (C:\Users\SAIFUL~1) on the clipboard.
-                let paths = paths.into_iter().map(crate::win::long_path).collect();
-                self.start_transfer(Some(kind), paths, dest, cut);
+                let paths = files.paths.into_iter().map(crate::win::long_path).collect();
+                self.start_transfer(Some(kind), paths, dest, cut_clipboard);
             }
-            _ => self.notify("There are no files on the clipboard."),
+            Ok(_) => self.notify("There are no files on the clipboard."),
+            Err(error) => self.notify(format!("Couldn't read the clipboard: {error}")),
         }
     }
 
@@ -847,13 +855,13 @@ impl App {
             return;
         };
         let paths = self.selected_paths(s);
-        self.start_transfer(Some(kind), paths, dest, false);
+        self.start_transfer(Some(kind), paths, dest, None);
     }
 
     pub(crate) fn duplicate(&mut self, s: usize) {
         if let Some(dest) = self.current(s) {
             let paths = self.selected_paths(s);
-            self.start_transfer(Some(Kind::Copy), paths, dest, false);
+            self.start_transfer(Some(Kind::Copy), paths, dest, None);
         }
     }
 
@@ -865,11 +873,15 @@ impl App {
         };
         let targets: Vec<PathBuf> = if paste {
             match winops::clipboard_files() {
-                Some((paths, _)) if !paths.is_empty() => {
-                    paths.into_iter().map(crate::win::long_path).collect()
+                Ok(Some(files)) if !files.paths.is_empty() => {
+                    files.paths.into_iter().map(crate::win::long_path).collect()
                 }
-                _ => {
+                Ok(_) => {
                     self.notify("Copy the files or folders to link to first.");
+                    return;
+                }
+                Err(error) => {
+                    self.notify(format!("Couldn't read the clipboard: {error}"));
                     return;
                 }
             }
@@ -961,7 +973,7 @@ impl App {
                 Some("") => {}
                 Some(why) => self.notify(why),
                 None => {
-                    self.start_transfer(Some(kind), drag.paths, dest, false);
+                    self.start_transfer(Some(kind), drag.paths, dest, None);
                 }
             }
             return;
@@ -982,7 +994,7 @@ impl App {
             None
         };
         self.navigation.active = s;
-        self.start_transfer(kind, files, dest, false);
+        self.start_transfer(kind, files, dest, None);
     }
 
     pub(crate) fn new_folder(&mut self, s: usize) {
