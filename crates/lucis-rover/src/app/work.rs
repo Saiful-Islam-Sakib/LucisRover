@@ -1,4 +1,6 @@
-use crate::app::App;
+//! Cached owner status shared by close coordination and cross-feature admission.
+
+use super::App;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {

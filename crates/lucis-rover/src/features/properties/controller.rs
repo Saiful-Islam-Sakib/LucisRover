@@ -1,5 +1,5 @@
 use super::edits::Change;
-use crate::app::App;
+use crate::app::{App, Mutation};
 use std::path::PathBuf;
 
 impl App {
@@ -15,20 +15,8 @@ impl App {
     }
 
     pub(super) fn change_properties(&mut self, change: Change) {
-        let result = if let Some(reason) = self.features.ops.mutation_block_reason() {
+        let result = if let Some(reason) = self.mutation_reason(Mutation::Properties) {
             Err(reason.into())
-        } else if self.features.ops.busy()
-            || self.file_diff_saving()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
-        {
-            Err(
-                "Wait for current file operations, saves, storage/network/cloud requests, plugin actions and component installations to finish before changing Properties."
-                    .into(),
-            )
         } else {
             self.features
                 .props

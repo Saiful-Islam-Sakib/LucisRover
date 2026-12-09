@@ -787,7 +787,7 @@ impl Ops {
         }
     }
 
-    pub(super) fn history_block_reason(&self) -> Option<&'static str> {
+    pub(crate) fn history_block_reason(&self) -> Option<&'static str> {
         self.mutation_block_reason().or_else(|| {
             self.busy()
                 .then_some("Wait for the current file operations to finish before Undo or Redo.")

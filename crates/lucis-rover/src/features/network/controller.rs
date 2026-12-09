@@ -51,19 +51,8 @@ impl App {
     }
 
     fn start_network_request(&mut self, request: ConnectionRequest) -> Result<(), String> {
-        if let Some(reason) = self.features.ops.mutation_block_reason() {
+        if let Some(reason) = self.mutation_reason(crate::app::Mutation::Network) {
             return Err(reason.into());
-        }
-        if self.features.ops.busy()
-            || self.features.props.is_editing()
-            || self.file_diff_saving()
-            || self.features.storage.actions_running()
-            || self.features.archive.opening()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
-        {
-            return Err("Wait for file operations, Properties changes, saves, storage/cloud requests, archive opens, plugin actions and component installations before changing a network connection.".into());
         }
         self.features.network.start_connection(
             request,

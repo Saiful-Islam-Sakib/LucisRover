@@ -1,5 +1,6 @@
 //! Application facade for window-owned state and responsibility-based coordination.
 
+mod admission;
 mod bootstrap;
 mod components;
 mod dispatch;
@@ -16,6 +17,8 @@ mod shell;
 mod shutdown;
 mod state;
 mod tabs;
+mod work;
 
+pub(crate) use admission::Mutation;
 pub use state::App;
 pub(crate) use state::{NOTICE_TIME, Navigation, Side, Tab};

@@ -66,19 +66,8 @@ impl App {
     }
 
     pub(super) fn plugin_action_allowed(&self) -> Result<(), String> {
-        if let Some(reason) = self.features.ops.mutation_block_reason() {
+        if let Some(reason) = self.mutation_reason(crate::app::Mutation::Plugin) {
             return Err(reason.into());
-        }
-        if self.features.ops.busy()
-            || self.features.props.is_editing()
-            || self.file_diff_saving()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.archive.opening()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
-        {
-            return Err("Wait for file operations, Properties changes, saves, storage/network/cloud requests, archive opens and component installations before starting a plugin action.".into());
         }
         self.features.plugins.action_admission()
     }

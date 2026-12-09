@@ -1,5 +1,5 @@
 use super::actions::{LinuxOperation, LinuxTarget, Request};
-use crate::app::App;
+use crate::app::{App, Mutation};
 use lucis_rover_storage::{Disk, Partition, helper::HelperAction};
 use std::path::{Path, PathBuf};
 
@@ -29,19 +29,8 @@ impl App {
     }
 
     fn storage_action_allowed(&self, request: &Request) -> Result<(), String> {
-        if let Some(reason) = self.features.ops.mutation_block_reason() {
+        if let Some(reason) = self.mutation_reason(Mutation::Storage) {
             return Err(reason.into());
-        }
-        if self.features.ops.busy()
-            || self.features.props.is_editing()
-            || self.file_diff_saving()
-            || self.features.archive.opening()
-            || self.features.network.connections_running()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
-        {
-            return Err("Wait for file operations, Properties changes, saves, archive opens, network/cloud requests, plugin actions and component installations before a storage action.".into());
         }
         self.features.storage.ensure_action_allowed(request)
     }

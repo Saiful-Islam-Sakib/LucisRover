@@ -5,7 +5,6 @@ use eframe::egui;
 use std::time::Duration;
 
 mod view;
-mod work;
 
 #[derive(Clone, Copy)]
 enum CloseStage {

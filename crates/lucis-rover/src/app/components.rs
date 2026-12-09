@@ -1,24 +1,10 @@
-use super::App;
+use super::{App, Mutation};
 use crate::tools::Action;
 
 impl App {
     fn prepare_component_action(&self, action: Action) -> Result<(), String> {
-        if self.services.components.installing() {
-            return Err("Wait for the accepted component installation to finish.".into());
-        }
-        if let Some(reason) = self.features.ops.mutation_block_reason() {
+        if let Some(reason) = self.mutation_reason(Mutation::Components) {
             return Err(reason.into());
-        }
-        if self.features.ops.busy()
-            || self.features.props.is_editing()
-            || self.file_diff_saving()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.archive.opening()
-            || self.features.plugins.actions_running()
-            || self.features.cloud.configuration_running()
-        {
-            return Err("Wait for file operations, Properties changes, saves, storage/network/cloud requests, archive opens and plugin actions before installing components.".into());
         }
         let changes_cloud_tools = match action {
             Action::Install(comp) => crate::tools::Comp::CLOUD.contains(&comp),

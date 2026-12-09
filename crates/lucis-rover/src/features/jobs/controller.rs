@@ -18,7 +18,7 @@ use lucis_rover_ops::{
 };
 
 use crate::{
-    app::App,
+    app::{App, Mutation},
     services::operation_changes::Changes,
     winops::{self, WinPlatform},
 };
@@ -68,17 +68,8 @@ impl App {
             .cloud
             .ensure_programs_can_close(self.features.ops.programs.process_ids())
             .and_then(|()| {
-                if self.features.props.is_editing()
-                    || self.features.storage.actions_running()
-                    || self.features.network.connections_running()
-                    || self.features.plugins.actions_running()
-                    || self.services.components.installing()
-                    || self.features.cloud.configuration_running()
-                    || self.file_diff_saving()
-                    || self.features.drive_health.administrator_running()
-                    || self.services.updater.is_busy()
-                {
-                    Err("Wait for other accepted changes before closing Windows programs.".into())
+                if let Some(reason) = self.mutation_reason(Mutation::ProgramClose) {
+                    Err(reason.into())
                 } else {
                     Ok(())
                 }
@@ -112,32 +103,7 @@ impl App {
     }
 
     fn can_start_operation(&mut self) -> bool {
-        if let Some(reason) = self
-            .features.ops
-            .mutation_block_reason()
-            .or_else(|| {
-                self.features.props.is_editing().then_some(
-                "Wait for the Properties change to finish before starting another file operation.",
-            )
-            })
-            .or_else(|| {
-                self.features.storage.changing_storage().then_some(
-                    "Wait for the storage change to finish before starting another file operation.",
-                )
-            })
-            .or_else(|| self.features.network.connections_running().then_some(
-                "Wait for the network connection request to finish before starting another file operation."
-            ))
-            .or_else(|| self.features.plugins.actions_running().then_some(
-                "Wait for the plugin action to finish before starting another file operation."
-            ))
-            .or_else(|| self.services.components.installing().then_some(
-                "Wait for component installation to finish before starting another file operation."
-            ))
-            .or_else(|| self.features.cloud.configuration_running().then_some(
-                "Wait for the cloud configuration request to finish before starting another file operation."
-            ))
-        {
+        if let Some(reason) = self.mutation_reason(Mutation::FileOperation) {
             self.notify(reason);
             false
         } else {
@@ -146,45 +112,7 @@ impl App {
     }
 
     fn can_start_history(&mut self) -> bool {
-        if let Some(reason) = self
-            .features
-            .ops
-            .history_block_reason()
-            .or_else(|| {
-                self.features
-                    .props
-                    .is_editing()
-                    .then_some("Wait for the Properties change to finish before Undo or Redo.")
-            })
-            .or_else(|| {
-                self.features
-                    .storage
-                    .changing_storage()
-                    .then_some("Wait for the storage change to finish before Undo or Redo.")
-            })
-            .or_else(|| {
-                self.features.network.connections_running().then_some(
-                    "Wait for the network connection request to finish before Undo or Redo.",
-                )
-            })
-            .or_else(|| {
-                self.features
-                    .plugins
-                    .actions_running()
-                    .then_some("Wait for the plugin action to finish before Undo or Redo.")
-            })
-            .or_else(|| {
-                self.services
-                    .components
-                    .installing()
-                    .then_some("Wait for component installation to finish before Undo or Redo.")
-            })
-            .or_else(|| {
-                self.features.cloud.configuration_running().then_some(
-                    "Wait for the cloud configuration request to finish before Undo or Redo.",
-                )
-            })
-        {
+        if let Some(reason) = self.mutation_reason(Mutation::History) {
             self.notify(reason);
             false
         } else {
@@ -509,12 +437,10 @@ impl App {
     pub(crate) fn pump_queue(&mut self) {
         if self.features.ops.quitting
             || self.features.ops.history_busy()
-            || self.features.props.is_editing()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
+            || self
+                .work_status()
+                .conflict_reason(Mutation::FileOperation)
+                .is_some()
         {
             return;
         }

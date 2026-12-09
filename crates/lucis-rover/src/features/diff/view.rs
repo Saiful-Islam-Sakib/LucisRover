@@ -121,12 +121,8 @@ impl App {
     pub(crate) fn file_diff_window(&mut self, ctx: &egui::Context) {
         let t = Theme::get(ctx);
         let quit_modal = self.features.ops.confirm_quit;
-        let mutations_busy = self.features.props.is_editing()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running();
+        let mutation_reason = self.mutation_reason(crate::app::Mutation::ComparisonSave);
+        let mutations_busy = mutation_reason.is_some();
         let Some(d) = &mut self.features.file_diff else {
             return;
         };
@@ -224,11 +220,10 @@ impl App {
             }
         }
         let Some(act) = act else { return };
-        if mutations_busy && matches!(act, Act::Save(_) | Act::SaveAll) {
-            d.status = Some(
-                "Wait for Properties and storage changes to finish before saving this comparison."
-                    .into(),
-            );
+        if let Some(reason) = mutation_reason
+            && matches!(act, Act::Save(_) | Act::SaveAll)
+        {
+            d.status = Some(reason.into());
             return;
         }
         if d.saving() {

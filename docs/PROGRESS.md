@@ -3074,6 +3074,26 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   narrow feature environments/shared mutation admission, remaining R3 store/copy/link/read
   work, Phase 4-5 and final workspace/system regression remain unfinished.
 
+- Shared cached owner status now lives in `app/work`; `app/admission` centralizes typed
+  cross-feature mutation policies and original rejection priority/messages. File work,
+  history, comparison saves, Properties, storage/network/plugin/component/cloud requests,
+  program closing and archive handoffs consume it. Owner-local overlap/closing/lifetime
+  guards remain; storage reads and changes stay distinct, as do per-drive queue concurrency
+  and existing action-specific policies. This extraction does not make every action exclusive.
+  Four added policy cases and **651 runnable app cases pass / seven ignored**, formatting,
+  strict app all-target Clippy/build/whitespace (`shared-admission-app-gate`). All 28 observed
+  original admission/retry literals remain unchanged.
+  Three native processes explicitly exit zero (11748/14144/10580) and assert actual owned
+  empty-folder creation, Undo removal and Redo recreation after restart, with guarded
+  persisted history. Exact empty fixture paths are cleaned nonrecursively. Separate Settings
+  exits zero (13976), preserves both hashes and is **raw-zero over 2,052,000 RGBA pixels**,
+  without masks/tolerances or Install/update clicks.
+  SHA: `5C8C51AD2B40ED22F712C762315AAD964A440C774B47FAB1FEA90820792EC376`.
+  Evidence: `refactor-app-composition/admission-verification.json`; parent: `4fb4eae`.
+  No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation; passive startup
+  can list WSL. Narrow feature environments and the remaining R3/Phase 4-5/final full
+  workspace/system regression are still unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

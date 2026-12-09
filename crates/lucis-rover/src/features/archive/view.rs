@@ -32,14 +32,8 @@ impl App {
 
     /// Extracts one file to a temp folder and opens it with its default app.
     fn open_archive_file(&mut self, name: String) {
-        if self.features.network.connections_running()
-            || self.features.plugins.actions_running()
-            || self.services.components.installing()
-            || self.features.cloud.configuration_running()
-        {
-            self.notify(
-                "Wait for network/cloud requests, plugin actions and component installations to finish before opening an archive file.",
-            );
+        if let Some(reason) = self.mutation_reason(crate::app::Mutation::ArchiveOpen) {
+            self.notify(reason);
             return;
         }
         if let Err(error) = self.features.archive.open_file(name, &wake(&self.ctx)) {

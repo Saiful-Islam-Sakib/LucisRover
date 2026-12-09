@@ -900,23 +900,8 @@ impl App {
     }
 
     fn cloud_change_admission(&self) -> Result<(), String> {
-        if let Some(reason) = self.features.ops.mutation_block_reason() {
+        if let Some(reason) = self.mutation_reason(crate::app::Mutation::CloudConfiguration) {
             return Err(reason.into());
-        }
-        if self.features.ops.busy()
-            || self.features.props.is_editing()
-            || self.file_diff_saving()
-            || self.features.storage.changing_storage()
-            || self.features.network.connections_running()
-            || self.features.archive.opening()
-            || self.features.plugins.actions_running()
-        {
-            return Err("Wait for file operations, Properties changes, saves, storage/network requests, archive opens and plugin actions before changing cloud configuration.".into());
-        }
-        if self.services.components.installing() {
-            return Err(
-                "Wait for component installation before changing cloud configuration.".into(),
-            );
         }
         Ok(())
     }
