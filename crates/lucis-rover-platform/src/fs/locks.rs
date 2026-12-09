@@ -1,0 +1,509 @@
+use std::{
+    collections::HashSet,
+    path::{Component, Path, PathBuf},
+};
+
+use lucis_rover_core::{path, tasks::CancelToken};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_MORE_DATA, WIN32_ERROR},
+        System::RestartManager::{
+            CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS, RmCritical, RmEndSession,
+            RmExplorer, RmForceShutdown, RmGetList, RmRegisterResources, RmService, RmShutdown,
+            RmStartSession,
+        },
+    },
+    core::{PCWSTR, PWSTR},
+};
+
+use crate::{process::OwnedProcess, wstr};
+
+use super::FileReference;
+
+const MAX_HOLDERS: usize = 4096;
+
+struct Session {
+    id: u32,
+    ended: bool,
+}
+
+impl Session {
+    fn new() -> Result<Self, String> {
+        let mut session = 0;
+        let mut key = [0; CCH_RM_SESSION_KEY as usize + 1];
+        // SAFETY: both native outputs have their required sizes and remain writable.
+        checked(unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) })?;
+        Ok(Self {
+            id: session,
+            ended: false,
+        })
+    }
+
+    fn id(&self) -> u32 {
+        self.id
+    }
+
+    fn finish(mut self) -> Result<(), String> {
+        self.ended = true;
+        // SAFETY: this is our original session; it is ended at most once.
+        checked(unsafe { RmEndSession(self.id) })
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.ended = true;
+            // SAFETY: only the original still-owned session is ended.
+            if let Err(error) = checked(unsafe { RmEndSession(self.id) }) {
+                eprintln!("Restart Manager session cleanup failed: {error}");
+            }
+        }
+    }
+}
+
+fn checked(status: WIN32_ERROR) -> Result<(), String> {
+    if status.0 == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(status.0 as i32).to_string())
+    }
+}
+
+fn finished<T>(result: Result<T, String>, cleanup: Result<(), String>) -> Result<T, String> {
+    match (result, cleanup) {
+        (Ok(result), Ok(())) => Ok(result),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(format!("Restart Manager cleanup failed: {error}")),
+        (Err(error), Err(cleanup)) => Err(format!("{error}; Restart Manager cleanup: {cleanup}")),
+    }
+}
+
+fn resource_path(target: &Path) -> Result<Vec<u16>, String> {
+    let wide = wstr::wide_path_checked(target).map_err(|error| error.to_string())?;
+    let plain = path::plain_path(target.to_path_buf());
+    if !plain.is_absolute()
+        || plain.components().any(|component| match component {
+            Component::Normal(name) => name
+                .to_str()
+                .is_none_or(|name| path::is_special_name(name) || name.contains(':')),
+            Component::Prefix(prefix) => !matches!(
+                prefix.kind(),
+                std::path::Prefix::Disk(_) | std::path::Prefix::UNC(_, _)
+            ),
+            Component::ParentDir => true,
+            _ => false,
+        })
+    {
+        return Err(
+            "Windows program-close does not support this literal name or native namespace. Close the program directly; no display alias was inspected."
+                .into(),
+        );
+    }
+    Ok(wide)
+}
+
+fn unique(process: &RM_UNIQUE_PROCESS) -> (u32, u64) {
+    (
+        process.dwProcessId,
+        u64::from(process.ProcessStartTime.dwHighDateTime) << 32
+            | u64::from(process.ProcessStartTime.dwLowDateTime),
+    )
+}
+
+fn label(info: &RM_PROCESS_INFO) -> String {
+    format!(
+        "{} (PID {})",
+        wstr::from_wide(&info.strAppName),
+        info.Process.dwProcessId
+    )
+}
+
+fn list(session: &Session, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, String> {
+    let mut infos = vec![RM_PROCESS_INFO::default(); 8];
+    for _ in 0..8 {
+        if cancel.is_cancelled() {
+            return Err("Program review was cancelled.".into());
+        }
+        let (mut needed, mut count, mut reasons) = (0, infos.len() as u32, 0);
+        // SAFETY: the initialized array and all scalar outputs have live writable storage.
+        let status = unsafe {
+            RmGetList(
+                session.id(),
+                &mut needed,
+                &mut count,
+                Some(infos.as_mut_ptr()),
+                &mut reasons,
+            )
+        };
+        if status == ERROR_MORE_DATA {
+            let needed = needed as usize;
+            if needed > MAX_HOLDERS {
+                return Err(
+                    "Windows returned more than 4,096 lock holders; none were closed.".into(),
+                );
+            }
+            infos.resize(
+                needed.saturating_add(4).min(MAX_HOLDERS),
+                RM_PROCESS_INFO::default(),
+            );
+            continue;
+        }
+        checked(status)?;
+        if count as usize > infos.len() {
+            return Err("Windows returned an invalid program-list length.".into());
+        }
+        infos.truncate(count as usize);
+        return Ok(infos);
+    }
+    Err("The lock-holder list kept changing; review it again before closing programs.".into())
+}
+
+fn inspect(target: &Path, cancel: &CancelToken) -> Result<Vec<RM_PROCESS_INFO>, String> {
+    let wide = resource_path(target)?;
+    let session = Session::new()?;
+    let files = [PCWSTR(wide.as_ptr())];
+    // SAFETY: the single checked terminated path is retained until registration returns.
+    let result = checked(unsafe { RmRegisterResources(session.id(), Some(&files), None, None) })
+        .and_then(|()| list(&session, cancel));
+    finished(result, session.finish())
+}
+
+pub fn holders(target: &Path, cancel: &CancelToken) -> Result<Vec<String>, String> {
+    let file = FileReference::open(target).map_err(|error| error.to_string())?;
+    if file.metadata().map_err(|error| error.to_string())?.is_dir() {
+        return Ok(Vec::new());
+    }
+    let infos = inspect(target, cancel)?;
+    if !file
+        .matches_path(target)
+        .map_err(|error| error.to_string())?
+    {
+        return Err("The file changed during program lookup; no replacement was inspected.".into());
+    }
+    Ok(infos.iter().map(label).collect())
+}
+
+fn admissible(info: &RM_PROCESS_INFO) -> Result<(), String> {
+    let reason = if info.Process.dwProcessId == std::process::id() {
+        Some("this app; close its preview or viewer first")
+    } else if info.ApplicationType == RmCritical {
+        Some("part of Windows and cannot be closed")
+    } else if info.ApplicationType == RmExplorer {
+        Some("Explorer; close that window or its preview pane")
+    } else if info.ApplicationType == RmService {
+        Some("a Windows service; use Services instead of closing its possibly shared host")
+    } else {
+        None
+    };
+    match reason {
+        Some(reason) => Err(format!(
+            "{} is {reason}. No programs were closed.",
+            label(info)
+        )),
+        None => Ok(()),
+    }
+}
+
+pub struct Review {
+    target: PathBuf,
+    file: FileReference,
+    programs: Vec<(RM_PROCESS_INFO, OwnedProcess)>,
+}
+
+pub struct CloseReport {
+    pub stopped: usize,
+    pub error: Option<String>,
+}
+
+pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, String> {
+    resource_path(target)?;
+    let file = FileReference::open(target).map_err(|error| error.to_string())?;
+    if !file
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("Windows program-close only supports ordinary files.".into());
+    }
+    let mut programs = Vec::new();
+    let mut seen = HashSet::new();
+    for info in inspect(target, cancel)? {
+        if cancel.is_cancelled() {
+            return Err("Program review was cancelled.".into());
+        }
+        admissible(&info)?;
+        let identity = unique(&info.Process);
+        if seen.insert(identity) {
+            let process = OwnedProcess::observe_verified(identity.0, identity.1)
+                .map_err(|error| error.to_string())?;
+            programs.push((info, process));
+        }
+    }
+    if !file
+        .matches_path(target)
+        .map_err(|error| error.to_string())?
+    {
+        return Err("The file changed during review; no programs were closed.".into());
+    }
+    Ok(Review {
+        target: target.to_path_buf(),
+        file,
+        programs,
+    })
+}
+
+impl Review {
+    pub fn labels(&self) -> Vec<String> {
+        self.programs.iter().map(|(info, _)| label(info)).collect()
+    }
+
+    pub fn close(&self, force: bool) -> Result<CloseReport, String> {
+        self.close_using(
+            force,
+            |target| inspect(target, &CancelToken::default()),
+            |programs, force| {
+                let session = Session::new()?;
+                // Register immutable process identities, not a path whose new holders could
+                // otherwise be added by RmShutdown's automatic fresh resource lookup.
+                // SAFETY: the bounded unique-process array is retained for registration.
+                let result = checked(unsafe {
+                    RmRegisterResources(session.id(), None, Some(programs), None)
+                }).and_then(|()| {
+                    let flags = if force { RmForceShutdown.0 as u32 } else { 0 };
+                    // SAFETY: only this session's original verified processes are registered.
+                    match unsafe { RmShutdown(session.id(), flags, None) }.0 {
+                        0 => Ok(()),
+                        350 | 351 => Err(if force {
+                            "Some reviewed programs couldn't be ended.".into()
+                        } else {
+                            "Some reviewed programs didn't close; save their work or explicitly choose End programs.".into()
+                        }),
+                        1223 => Err("Windows cancelled the program-close request.".into()),
+                        status => Err(format!(
+                            "Windows couldn't close the reviewed programs: {}",
+                            std::io::Error::from_raw_os_error(status as i32)
+                        )),
+                    }
+                });
+                finished(result, session.finish())
+            },
+        )
+    }
+
+    fn close_using(
+        &self,
+        force: bool,
+        current: impl FnOnce(&Path) -> Result<Vec<RM_PROCESS_INFO>, String>,
+        dispatch: impl FnOnce(&[RM_UNIQUE_PROCESS], bool) -> Result<(), String>,
+    ) -> Result<CloseReport, String> {
+        self.check_file()?;
+        let current = current(&self.target)?;
+        self.check_file()?;
+        let reviewed: HashSet<_> = self
+            .programs
+            .iter()
+            .map(|(info, _)| unique(&info.Process))
+            .collect();
+        let mut active = HashSet::new();
+        for info in &current {
+            admissible(info)?;
+            let identity = unique(&info.Process);
+            if !reviewed.contains(&identity) {
+                return Err(
+                    "A different program now holds this file. Review again; none were closed."
+                        .into(),
+                );
+            }
+            active.insert(identity);
+        }
+        let targets: Vec<_> = self
+            .programs
+            .iter()
+            .filter(|(info, _)| active.contains(&unique(&info.Process)))
+            .collect();
+        let identities: Vec<_> = targets.iter().map(|(info, _)| info.Process).collect();
+        let mut errors = Vec::new();
+        if !identities.is_empty()
+            && let Err(error) = dispatch(&identities, force)
+        {
+            errors.push(format!(
+                "{error} Effects may be partial; the request is not replayed."
+            ));
+        }
+        let mut stopped = 0;
+        for (info, process) in targets {
+            match process.poll() {
+                Ok(Some(_)) => stopped += 1,
+                Ok(None) => errors.push(format!("{} has not actually exited.", label(info))),
+                Err(error) => errors.push(format!("{} exit is unconfirmed: {error}", label(info))),
+            }
+        }
+        if let Err(error) = self.check_file() {
+            errors.push(format!(
+                "{error} Any completed program closures remain completed."
+            ));
+        }
+        Ok(CloseReport {
+            stopped,
+            error: (!errors.is_empty()).then(|| errors.join("\n")),
+        })
+    }
+
+    fn check_file(&self) -> Result<(), String> {
+        if self
+            .file
+            .matches_path(&self.target)
+            .map_err(|error| error.to_string())?
+        {
+            Ok(())
+        } else {
+            Err("The reviewed file was replaced; no replacement program request was made.".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::windows::fs::OpenOptionsExt,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "lucis-program-review-{}-{stamp}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            for name in ["file.txt", "original.txt"] {
+                let target = self.0.join(name);
+                if let Err(error) = fs::remove_file(&target)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    eprintln!(
+                        "Owned program fixture cleanup failed at {}: {error}",
+                        target.display()
+                    );
+                }
+            }
+            if let Err(error) = fs::remove_dir(&self.0) {
+                eprintln!(
+                    "Owned program fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn native_read_only_lookup_identifies_our_own_exclusive_file_handle() {
+        let temp = Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&target)
+            .unwrap();
+        let programs = holders(&target, &CancelToken::default()).unwrap();
+        assert!(
+            programs
+                .iter()
+                .any(|program| program.ends_with(&format!("(PID {})", std::process::id()))),
+            "Restart Manager did not identify our owned file handle"
+        );
+        drop(file);
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    #[test]
+    fn replaced_file_rejects_close_before_any_program_lookup_or_dispatch() {
+        let temp = Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let reviewed = Review {
+            target: target.clone(),
+            file: FileReference::open(&target).unwrap(),
+            programs: Vec::new(),
+        };
+        fs::rename(&target, temp.0.join("original.txt")).unwrap();
+        fs::write(&target, b"replacement").unwrap();
+        assert!(
+            reviewed
+                .close_using(
+                    true,
+                    |_| panic!("a replacement must not be inspected"),
+                    |_, _| panic!("a replacement's programs must not be closed"),
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"replacement");
+        assert_eq!(fs::read(temp.0.join("original.txt")).unwrap(), b"original");
+    }
+
+    #[test]
+    fn newly_discovered_program_is_never_added_to_the_confirmed_close_request() {
+        let temp = Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let reviewed = Review {
+            target: target.clone(),
+            file: FileReference::open(&target).unwrap(),
+            programs: Vec::new(),
+        };
+        let info = RM_PROCESS_INFO {
+            Process: RM_UNIQUE_PROCESS {
+                dwProcessId: std::process::id().wrapping_add(1),
+                ProcessStartTime: windows::Win32::Foundation::FILETIME {
+                    dwLowDateTime: 1,
+                    dwHighDateTime: 0,
+                },
+            },
+            ..Default::default()
+        };
+        let error = reviewed
+            .close_using(
+                false,
+                |_| Ok(vec![info]),
+                |_, _| panic!("an unreviewed program must not be closed"),
+            )
+            .err()
+            .unwrap();
+        assert!(error.contains("different program"));
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    #[test]
+    fn nul_and_literal_aliases_fail_before_native_program_review() {
+        let temp = Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let cancel = CancelToken::default();
+        for path in [
+            PathBuf::from(format!("{}\0other", target.display())),
+            temp.0.join("file.txt. "),
+        ] {
+            assert!(review(&path, &cancel).is_err());
+        }
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+}

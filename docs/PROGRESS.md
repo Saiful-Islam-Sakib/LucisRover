@@ -2848,6 +2848,29 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   path compatibility remains Phase 4 work. Confirmed program-close, remaining Phase 3-5 seams
   and final full workspace/system/regression gates are still incomplete.
 
+- Program-close identity protection is complete as its worker prerequisite. The safe platform
+  adapter retains the original file and verified PID/creation-time process objects. Fresh file/
+  holder checks reject replacements and new programs; shutdown registers only reviewed immutable
+  process identities, not a path whose holders can change during Restart Manager's own refresh.
+  Actual original-process signals and partial native errors are preserved. Read/registration/
+  cleanup failures are explicit; list growth/retries are bounded. Graceful/force flags remain
+  0/1, with no automatic restart. Microsoft documents `RmShutdownOnlyRegistered` as requiring
+  restart registration, **not** restricting shutdown to our resource list; it is not used.
+  Explorer, critical Windows processes and this app remain protected. Windows services are now
+  explicitly excluded because a process identity cannot safely target one service in a shared
+  host; use Services instead. Literal/device/unrepresentable names are unsupported by this
+  adapter rather than inspected through aliases. Five new cases verify actual owned CMD
+  creation-time matching, preserved originals after mismatch, file replacement/new-holder guards,
+  NUL/literal rejection and real private RM lookup of our exclusively held file.
+  **31 distinct selected cases pass**: original 30-case gate, final four RM cases and the
+  fully qualified owned CMD case; fmt, strict platform/app all-target Clippy and whitespace
+  pass (`program-close-identity-gate`, `program-close-identity-final-gate`,
+  `program-close-native-read-gate`). No RM shutdown/user-program termination was executed.
+  Private RM session registration uses OS session metadata, not system/long-path setting edits.
+  Evidence: `refactor-program-close-tasks/identity-verification.json`.
+  Production callers still use their old adapter/worker at this checkpoint. Typed diagnostic
+  adoption and named accepted-work/close retention are next; remaining phases/final gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

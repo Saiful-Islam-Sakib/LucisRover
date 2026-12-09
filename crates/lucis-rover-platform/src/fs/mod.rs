@@ -22,6 +22,8 @@ mod creation_windows;
 pub mod links;
 #[cfg(windows)]
 mod links_windows;
+#[cfg(windows)]
+pub mod locks;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]

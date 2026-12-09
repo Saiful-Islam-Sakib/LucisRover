@@ -8,11 +8,12 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+            DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
             WAIT_TIMEOUT,
         },
         System::Threading::{
-            GetCurrentProcess, GetExitCodeProcess, GetProcessId, INFINITE, TerminateProcess,
+            GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessTimes, INFINITE,
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, TerminateProcess,
             WaitForSingleObject,
         },
         UI::{
@@ -66,6 +67,56 @@ impl OwnedProcess {
             ));
         }
         Ok(process)
+    }
+
+    /// Observes a fresh PID only after verifying its immutable creation time.
+    /// This handle has query/synchronization access, not termination access.
+    pub fn observe_verified(id: u32, created: u64) -> io::Result<Self> {
+        if id == 0 || created == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A nonzero process ID and verified creation time are required.",
+            ));
+        }
+        // SAFETY: Windows validates the numeric PID; no effects are dispatched through it.
+        let handle = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                false,
+                id,
+            )
+        }
+        .map_err(crate::error::io_error)?;
+        // SAFETY: successful OpenProcess transferred one new handle to this owner.
+        let process = Self(unsafe { OwnedHandle::from_raw_handle(handle.0) });
+        if process.id()? != id || process.creation_time()? != created {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "The reviewed program has exited or its process ID now identifies a different program.",
+            ));
+        }
+        Ok(process)
+    }
+
+    pub fn creation_time(&self) -> io::Result<u64> {
+        let (mut created, mut ended, mut kernel, mut user) = (
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+            FILETIME::default(),
+        );
+        // SAFETY: the original process object is retained; all four outputs are writable.
+        unsafe {
+            GetProcessTimes(
+                HANDLE(self.0.as_raw_handle()),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        }
+        .map_err(crate::error::io_error)?;
+        Ok(u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
     }
 
     pub fn poll(&self) -> io::Result<Option<u32>> {
@@ -245,6 +296,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn observed_creation_time_rejects_a_different_program_without_ending_the_original() {
+        let cmd = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("cmd.exe");
+        let mut child = OwnedChild(
+            Command::new(cmd)
+                .args(["/d", "/q"])
+                .creation_flags(crate::process::CREATE_NO_WINDOW)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let original = OwnedProcess::duplicate(child.0.as_raw_handle(), child.0.id()).unwrap();
+        let created = original.creation_time().unwrap();
+        let error = OwnedProcess::observe_verified(child.0.id(), created.wrapping_add(1))
+            .err()
+            .expect("a different immutable creation time must be rejected");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(original.is_running().unwrap());
+        let observed = OwnedProcess::observe_verified(child.0.id(), created).unwrap();
+        assert!(observed.is_running().unwrap());
+        original.terminate().unwrap();
+        child.wait();
+        assert_eq!(observed.poll().unwrap(), Some(1));
     }
 
     fn owned_child(command: &str) -> OwnedChild {
