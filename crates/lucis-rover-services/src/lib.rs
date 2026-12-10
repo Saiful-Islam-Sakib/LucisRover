@@ -2,3 +2,4 @@
 
 #[cfg(windows)]
 pub mod persistence;
+pub mod updates;

@@ -19,6 +19,7 @@ use std::{
 };
 
 use lucis_rover_platform::fs::os_path;
+pub use lucis_rover_services::updates::valid_version;
 
 mod state;
 pub use state::State;
@@ -150,15 +151,6 @@ fn executable_exists(path: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
-}
-
-pub fn valid_version(version: &str) -> bool {
-    !version.is_empty()
-        && version.len() <= 40
-        && version.chars().next().is_some_and(|c| c.is_ascii_digit())
-        && version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
 }
 
 /// The text a release key signs for an update package: the version and the package's SHA-256

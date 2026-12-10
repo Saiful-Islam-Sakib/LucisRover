@@ -4663,6 +4663,35 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Snapshot checkpoint: `de1650a`. Update package/publication/cleanup adoption and all other
   tracked Phase 3-5/final gates remain incomplete.
 
+### Headless update artifact service prerequisite (complete; app adoption pending)
+- Shared services now separate artifact metadata/guarded reads, package publication and
+  receipt-based cleanup. Creator handles record actual native identities before writes;
+  exact completed-body hashes and bounded revisioned receipts survive interruption.
+  Child creator handles close before original-handle no-replace directory publication.
+  Final producer/body/parent checks precede successful handoff. Late receipt failure keeps
+  the published folder and explicit uncertainty instead of rolling back completed data.
+- Existing version destinations, unknown download/partial names, native display aliases,
+  replaced roots/children, changed bodies and foreign contents are preserved. Cleanup
+  never recursively deletes a pathname. Lost post-publication acknowledgment cannot
+  make a completed version look like disposable staging. Invalid metadata/ZIP names/
+  CRC/expanded sizes fail explicitly, preserving existing inputs.
+- Resource bounds: 512 MiB package, 2 GiB/file, 4 GiB expanded, 4,096 output entries,
+  128 receipts/8,192 tracked entries and 4 MiB receipt JSON. The unchanged version-name
+  validator is shared with the launcher on every target; native publication remains
+  Windows-gated. Only the existing Zip dependency edge is added, without version changes.
+- Eleven new actual owned cases and **60 selected cases pass / one child entrypoint ignored**
+  (37 services/nine launcher/fourteen app updater), fmt, strict platform/services/launcher/
+  app all-target Clippy and whitespace (`update-artifact-modular-service-gate`).
+  Early read-only-parent/child-writer sharing mistakes were corrected. A development
+  fixture panic aborted its own test process; both exact retained fixture roots were
+  inspected and cleaned, and the fixture now joins owners before assertions and avoids
+  double-panic cleanup. None is claimed as original-product behavioral-red evidence.
+- This is a service prerequisite, not updater adoption or a new native UI/full-workspace/
+  final-system claim. Installed-version cleanup requires caller-held lifecycle guards;
+  live-version exclusion/retirement must be completed before production adoption.
+  Legacy app download/extraction/pruning bypasses, remaining R3/Phase 4-5 and final
+  workspace/system/regression gates are still unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

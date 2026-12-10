@@ -1,0 +1,431 @@
+use super::*;
+use super::{
+    artifacts::{MAX_FILE, RECEIPTS, State},
+    publication::publish_using,
+};
+use lucis_rover_platform::fs::{FileReference, os_path};
+use std::{
+    ffi::OsString,
+    fs,
+    io::{self, Write},
+    os::windows::ffi::OsStringExt,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+const APP: &str = "LucisRover.exe";
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Self {
+        let id = lucis_rover_platform::random::bytes::<16>().unwrap();
+        let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("lucis-update-artifacts-{id}"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("app")).unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(os_path(&self.0)) {
+            if thread::panicking() {
+                eprintln!(
+                    "Owned update fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            } else {
+                panic!(
+                    "Owned update fixture cleanup failed at {}: {error}",
+                    self.0.display()
+                );
+            }
+        } else {
+            assert!(fs::symlink_metadata(os_path(&self.0)).is_err());
+        }
+    }
+}
+
+fn package(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        zip.start_file(
+            *name,
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        )
+        .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn ordinary() -> Vec<u8> {
+    package(&[
+        (APP, b"owned application"),
+        ("sub/helper.exe", b"owned helper"),
+    ])
+}
+
+fn receipts(root: &Path) -> State {
+    serde_json::from_slice(&fs::read(os_path(&root.join(RECEIPTS))).unwrap()).unwrap()
+}
+
+#[test]
+fn publication_retains_native_roots_and_exact_created_files() {
+    let temp = Temp::new();
+    let native = OsString::from_wide(&[0xd800, b'r' as u16, b'.' as u16, b' ' as u16]);
+    let root = temp.0.join(&native);
+    fs::create_dir(os_path(&root)).unwrap();
+    fs::create_dir(os_path(&root.join("app"))).unwrap();
+    let alias = temp.0.join(native.to_string_lossy().as_ref());
+    fs::create_dir(os_path(&alias)).unwrap();
+    fs::write(os_path(&alias.join("proof")), b"display alias").unwrap();
+    publish_package(&root, "1.0", &ordinary(), APP).unwrap();
+    let version = root.join("app").join("1.0");
+    assert_eq!(
+        fs::read(os_path(&version.join(APP))).unwrap(),
+        b"owned application"
+    );
+    assert_eq!(
+        fs::read(os_path(&version.join("sub").join("helper.exe"))).unwrap(),
+        b"owned helper"
+    );
+    let state = receipts(&root);
+    assert_eq!(state.receipts.len(), 1);
+    let receipt = &state.receipts[0];
+    assert!(receipt.ready && receipt.published);
+    assert_eq!(
+        FileReference::open(&version).unwrap().identity(),
+        receipt.directory
+    );
+    for entry in &receipt.entries {
+        assert_eq!(
+            FileReference::open(&version.join(&entry.path))
+                .unwrap()
+                .identity(),
+            entry.identity
+        );
+    }
+    let cleaned = cleanup(&root, &["1.0".to_owned()]).unwrap();
+    assert_eq!(cleaned.removed, ["1.0"]);
+    assert!(cleaned.notes.is_empty(), "{:?}", cleaned.notes);
+    assert!(!os_path(&version).exists());
+    assert_eq!(
+        fs::read(os_path(&alias.join("proof"))).unwrap(),
+        b"display alias"
+    );
+}
+
+#[test]
+fn publication_uses_the_creator_root_not_a_replacement_staging_path() {
+    let temp = Temp::new();
+    let moved = temp.0.join("app").join("moved-owned-stage");
+    let mut replaced = None;
+    publish_using(&temp.0, "1.0", &ordinary(), APP, |stage| {
+        fs::rename(stage, &moved).unwrap();
+        fs::create_dir(stage).unwrap();
+        fs::write(stage.join(APP), b"foreign staging occupant").unwrap();
+        replaced = Some(stage.to_owned());
+    })
+    .unwrap();
+    assert!(!moved.exists());
+    assert_eq!(
+        fs::read(temp.0.join("app").join("1.0").join(APP)).unwrap(),
+        b"owned application"
+    );
+    let replaced = replaced.unwrap();
+    assert_eq!(
+        fs::read(replaced.join(APP)).unwrap(),
+        b"foreign staging occupant"
+    );
+    cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert_eq!(
+        fs::read(replaced.join(APP)).unwrap(),
+        b"foreign staging occupant"
+    );
+}
+
+#[test]
+fn existing_versions_and_untracked_cleanup_names_are_never_adopted() {
+    let temp = Temp::new();
+    let version = temp.0.join("app").join("1.0");
+    fs::create_dir(&version).unwrap();
+    fs::write(version.join(APP), b"existing app").unwrap();
+    let legacy = temp.0.join("app").join("2.0.partial");
+    fs::create_dir(&legacy).unwrap();
+    fs::write(legacy.join("proof"), b"foreign partial").unwrap();
+    let downloads = temp.0.join("downloads");
+    fs::create_dir(&downloads).unwrap();
+    fs::write(downloads.join("lucis-rover-1.0.zip"), b"foreign download").unwrap();
+    assert_eq!(
+        publish_package(&temp.0, "1.0", &ordinary(), APP)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert!(!temp.0.join(RECEIPTS).exists());
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert!(
+        cleaned
+            .notes
+            .iter()
+            .any(|note| note.contains("no producer receipt"))
+    );
+    assert_eq!(fs::read(version.join(APP)).unwrap(), b"existing app");
+    assert_eq!(fs::read(legacy.join("proof")).unwrap(), b"foreign partial");
+    assert_eq!(
+        fs::read(downloads.join("lucis-rover-1.0.zip")).unwrap(),
+        b"foreign download"
+    );
+    assert!(!temp.0.join(RECEIPTS).exists());
+}
+
+#[test]
+fn a_racing_destination_is_kept_and_only_the_owned_stage_is_cleaned() {
+    let temp = Temp::new();
+    let destination = temp.0.join("app").join("1.0");
+    let error = publish_using(&temp.0, "1.0", &ordinary(), APP, |_| {
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join(APP), b"racing version").unwrap();
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("Couldn't publish"), "{error}");
+    assert_eq!(fs::read(destination.join(APP)).unwrap(), b"racing version");
+    assert_eq!(fs::read_dir(temp.0.join("app")).unwrap().count(), 1);
+    assert!(receipts(&temp.0).receipts.is_empty());
+}
+
+#[test]
+fn cleanup_never_follows_a_replacement_parent_or_adopts_a_replaced_version() {
+    let temp = Temp::new();
+    for version in ["1.0", "2.0"] {
+        publish_package(&temp.0, version, &ordinary(), APP).unwrap();
+    }
+    let version = temp.0.join("app").join("1.0");
+    let target = temp.0.join("foreign-target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("helper.exe"), b"foreign target").unwrap();
+    fs::rename(version.join("sub"), version.join("retained-sub")).unwrap();
+    lucis_rover_platform::fs::links::create_junction(&target, &version.join("sub")).unwrap();
+    let moved = temp.0.join("app").join("moved-version");
+    let replaced = temp.0.join("app").join("2.0");
+    fs::rename(&replaced, &moved).unwrap();
+    fs::create_dir(&replaced).unwrap();
+    fs::write(replaced.join(APP), b"foreign version").unwrap();
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned(), "2.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert!(!cleaned.notes.is_empty());
+    assert_eq!(
+        fs::read(target.join("helper.exe")).unwrap(),
+        b"foreign target"
+    );
+    assert_eq!(
+        fs::read(version.join("retained-sub").join("helper.exe")).unwrap(),
+        b"owned helper"
+    );
+    assert_eq!(fs::read(replaced.join(APP)).unwrap(), b"foreign version");
+    assert_eq!(fs::read(moved.join(APP)).unwrap(), b"owned application");
+}
+
+#[test]
+fn cleanup_preserves_replaced_modified_and_foreign_children() {
+    let temp = Temp::new();
+    publish_package(
+        &temp.0,
+        "1.0",
+        &package(&[
+            (APP, b"owned"),
+            ("sub/edited", b"before"),
+            ("sub/removable", b"owned too"),
+        ]),
+        APP,
+    )
+    .unwrap();
+    let version = temp.0.join("app").join("1.0");
+    fs::rename(version.join(APP), version.join("moved-original")).unwrap();
+    fs::write(version.join(APP), b"foreign replacement").unwrap();
+    fs::write(version.join("sub").join("edited"), b"user modification").unwrap();
+    fs::write(version.join("sub").join("foreign"), b"foreign nested").unwrap();
+    fs::write(version.join("foreign"), b"foreign root").unwrap();
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert!(cleaned.notes.iter().any(|note| note.contains("replaced")));
+    assert!(cleaned.notes.iter().any(|note| note.contains("modified")));
+    assert!(!version.join("sub").join("removable").exists());
+    assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign replacement");
+    assert_eq!(fs::read(version.join("moved-original")).unwrap(), b"owned");
+    assert_eq!(
+        fs::read(version.join("sub").join("edited")).unwrap(),
+        b"user modification"
+    );
+    assert_eq!(
+        fs::read(version.join("sub").join("foreign")).unwrap(),
+        b"foreign nested"
+    );
+    assert_eq!(fs::read(version.join("foreign")).unwrap(), b"foreign root");
+    cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign replacement");
+    assert_eq!(
+        fs::read(version.join("sub").join("edited")).unwrap(),
+        b"user modification"
+    );
+}
+
+#[test]
+fn interrupted_staging_keeps_receipts_and_untracked_bytes_across_restart() {
+    let temp = Temp::new();
+    let mut stage = None;
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            publish_using(&temp.0, "1.0", &ordinary(), APP, |path| {
+                fs::write(path.join("foreign"), b"keep after interruption").unwrap();
+                stage = Some(path.to_owned());
+                panic!("owned injected interruption");
+            })
+        }))
+        .is_err()
+    );
+    let stage = stage.unwrap();
+    assert!(!receipts(&temp.0).receipts[0].published);
+    let cleaned = cleanup(&temp.0, &[]).unwrap();
+    assert!(!cleaned.notes.is_empty());
+    assert!(!stage.join(APP).exists());
+    assert!(!stage.join("sub").exists());
+    assert_eq!(
+        fs::read(stage.join("foreign")).unwrap(),
+        b"keep after interruption"
+    );
+    assert!(receipts(&temp.0).receipts.is_empty());
+    cleanup(&temp.0, &[]).unwrap();
+    assert_eq!(
+        fs::read(stage.join("foreign")).unwrap(),
+        b"keep after interruption"
+    );
+}
+
+#[test]
+fn post_publication_acknowledgment_loss_does_not_clean_a_completed_version() {
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let mut state = receipts(&temp.0);
+    state.receipts[0].published = false;
+    fs::write(temp.0.join(RECEIPTS), serde_json::to_vec(&state).unwrap()).unwrap();
+    cleanup(&temp.0, &[]).unwrap();
+    assert_eq!(receipts(&temp.0).receipts.len(), 1);
+    assert_eq!(
+        fs::read(temp.0.join("app").join("1.0").join(APP)).unwrap(),
+        b"owned application"
+    );
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert_eq!(cleaned.removed, ["1.0"]);
+    assert!(receipts(&temp.0).receipts.is_empty());
+}
+
+#[test]
+fn changed_children_or_receipt_inputs_block_handoff_without_data_rollback() {
+    let temp = Temp::new();
+    let error = publish_using(&temp.0, "1.0", &ordinary(), APP, |stage| {
+        fs::rename(stage.join(APP), stage.join("original-app")).unwrap();
+        fs::write(stage.join(APP), b"foreign handoff").unwrap();
+    })
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("changed before handoff"),
+        "{error}"
+    );
+    let version = temp.0.join("app").join("1.0");
+    assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign handoff");
+    assert_eq!(
+        fs::read(version.join("original-app")).unwrap(),
+        b"owned application"
+    );
+    let bytes = br#"{"version":99,"receipts":[]}"#;
+    let error = publish_using(&temp.0, "2.0", &ordinary(), APP, |_| {
+        fs::write(temp.0.join(RECEIPTS), bytes).unwrap();
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("was published"), "{error}");
+    assert_eq!(fs::read(temp.0.join(RECEIPTS)).unwrap(), bytes);
+    assert_eq!(
+        fs::read(temp.0.join("app").join("2.0").join(APP)).unwrap(),
+        b"owned application"
+    );
+    assert!(cleanup(&temp.0, &[]).is_err());
+    assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign handoff");
+}
+
+#[test]
+fn invalid_package_or_metadata_and_corrupt_payload_preserve_existing_inputs() {
+    let temp = Temp::new();
+    for bad in [
+        package(&[("../escape", b"bad"), (APP, b"app")]),
+        package(&[("C:stream", b"bad"), (APP, b"app")]),
+        package(&[("only-helper", b"no app")]),
+    ] {
+        assert!(publish_package(&temp.0, "1.0", &bad, APP).is_err());
+        assert_eq!(fs::read_dir(temp.0.join("app")).unwrap().count(), 0);
+        assert!(!temp.0.join(RECEIPTS).exists());
+    }
+    let mut oversized = ordinary();
+    let central = oversized
+        .windows(4)
+        .position(|bytes| bytes == b"PK\x01\x02")
+        .unwrap();
+    oversized[central + 24..central + 28].copy_from_slice(&((MAX_FILE + 1) as u32).to_le_bytes());
+    assert!(publish_package(&temp.0, "1.0", &oversized, APP).is_err());
+    assert_eq!(fs::read_dir(temp.0.join("app")).unwrap().count(), 0);
+    let mut corrupt = ordinary();
+    let body = corrupt
+        .windows(b"owned application".len())
+        .position(|bytes| bytes == b"owned application")
+        .unwrap();
+    corrupt[body] ^= 1;
+    assert!(publish_package(&temp.0, "1.0", &corrupt, APP).is_err());
+    assert_eq!(fs::read_dir(temp.0.join("app")).unwrap().count(), 0);
+    assert!(receipts(&temp.0).receipts.is_empty());
+    let original = b"{broken receipt";
+    fs::write(temp.0.join(RECEIPTS), original).unwrap();
+    assert!(publish_package(&temp.0, "1.0", &ordinary(), APP).is_err());
+    assert!(cleanup(&temp.0, &[]).is_err());
+    assert_eq!(fs::read(temp.0.join(RECEIPTS)).unwrap(), original);
+    assert_eq!(fs::read_dir(temp.0.join("app")).unwrap().count(), 0);
+}
+
+#[test]
+fn publication_and_cleanup_wait_for_the_actual_cooperating_writer() {
+    let temp = Temp::new();
+    let root = temp.0.clone();
+    let (arrived, wait) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let publish = thread::spawn(move || {
+        publish_using(&root, "1.0", &ordinary(), APP, |_| {
+            arrived.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        })
+    });
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    let root = temp.0.clone();
+    let (finished, result) = mpsc::channel();
+    let clean = thread::spawn(move || {
+        finished.send(cleanup(&root, &[])).unwrap();
+    });
+    assert!(result.recv_timeout(Duration::from_millis(100)).is_err());
+    release.send(()).unwrap();
+    let published = publish.join().unwrap();
+    let cleaned = result.recv_timeout(Duration::from_secs(5));
+    clean.join().unwrap();
+    published.unwrap();
+    let cleaned = cleaned.unwrap().unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert_eq!(
+        fs::read(temp.0.join("app").join("1.0").join(APP)).unwrap(),
+        b"owned application"
+    );
+}
