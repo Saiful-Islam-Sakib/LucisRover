@@ -1,5 +1,6 @@
 use super::{FileIdentity, FileReference};
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Seek},
     os::unix::fs::MetadataExt,
@@ -52,6 +53,13 @@ impl FileReference {
 
     pub fn matches_path(&self, path: &Path) -> io::Result<bool> {
         Ok(Self::open(path)?.identity == self.identity)
+    }
+
+    pub fn open_child_entry(&self, _name: &OsStr) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no-follow relative child references aren't supported by this adapter",
+        ))
     }
 
     pub fn pin_path(&self, _path: &Path) -> io::Result<Self> {

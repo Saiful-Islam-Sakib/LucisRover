@@ -1160,6 +1160,10 @@ mod tests {
                 Err(io::Error::from_raw_os_error(17))
             }
 
+            fn move_owned_no_replace(&self, _: &OwnedFile, _: &Path) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(17))
+            }
+
             fn create_link(&self, kind: LinkKind, target: &Path, link: &Path) -> io::Result<()> {
                 WinPlatform.create_link(kind, target, link)
             }

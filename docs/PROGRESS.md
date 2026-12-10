@@ -4975,6 +4975,48 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   mount/disk change; passive startup can list WSL. Directory merge/cleanup source guards,
   symbolic creation, provider/target integrity and the other Phase 3-5/final gates remain.
 
+### Directory move source ownership (complete)
+- Two owned native red regressions reproduced cleanup removing a replacement source
+  folder and merge expansion moving its replacement child. Both planned merges and
+  execution-time merges now retain the original source identities in `MoveOwned` and
+  `RemoveDirOwnedIfEmpty`; current pathname occupants are never adopted as history.
+- Shared move-source capture reads metadata from the actual reference. Enumeration
+  pins the original ordinary directory name, opens children relative to that retained
+  object and releases each child after projecting its guarded work. Live handles grow
+  with traversal depth rather than the number of siblings. Copy planning retains its
+  existing separate policy.
+- Fresh directory attempts retain a guarded continuation before work begins. Retry
+  cannot reopen a changed source as a new directory. Cross-volume fallback uses the
+  already retained source, and unreadable/missing planning input produces an explicit
+  error rather than an empty successful operation. Typed read errors retain native
+  classification and the existing protected lock-holder diagnostics.
+- The platform's shared relative-open boundary now also supports capturing a final
+  reparse entry itself, without traversing it. Existing strict `open_child` callers
+  still reject reparse children, preserving startup-health protection. The initial
+  junction probe's error 4395 established this API prerequisite; it was not a wrong-file
+  read. Existing same-volume junction handling already passed before this change and
+  remains covered, not claimed as a newly fixed traversal bug.
+- Five new Ops regressions cover source replacement, a delayed progress callback,
+  missing/replaced fallback roots with Retry, guarded partial Undo/restart/Redo with
+  native UTF-16/trailing-dot-space names, and unchanged junction-target bytes. One
+  platform case checks actual junction versus target identity and strict-open refusal.
+  The partial-history fixture initially retained a directory handle through its
+  disappearance assertion; the fixture now retains only the ID. No production
+  delete-pending bug is claimed.
+- **241 selected cases pass / four ignored** (115 Ops, thirteen platform, 64 app and
+  49 shared services), with formatting, strict four-package all-target Clippy,
+  app build and whitespace checks. The simulated cross-volume adapter also handles
+  guarded moves, so its native junction test still exercises copy/removal rather than
+  accidentally succeeding through a same-drive rename.
+  Evidence: session `refactor-directory-moves/{directory-merge-red,
+  directory-ops-native-gate,directory-final-gate}.log`; the earlier source-red log
+  includes a corrected test-helper type mismatch, not additional behavioral evidence.
+  Only owned fixtures/fake-Bin adapters are used. No real Bin/clipboard, unrelated
+  process, device/mount/registry/UAC action or new native GUI replay is exercised.
+  Symbolic creation, provider/target integrity, broader services and the remaining
+  Phase 3-5/full workspace/system/regression work remain unfinished. No Unix guarded
+  mutation, arbitrary namespace CAS or atomic-filesystem snapshot guarantee is claimed.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

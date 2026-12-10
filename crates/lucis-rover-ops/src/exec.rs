@@ -1,7 +1,7 @@
 use crate::osfs;
 use crate::{
     names::{UniqueStyle, same_path, unique_path},
-    plan::{self, Kind, display_name},
+    plan::{self, display_name},
     platform::{
         CopyError, CopyReceipt, CopyResult, Platform, TrashError, TrashResult, copy_link,
         is_dir_link, remove_all,
@@ -298,12 +298,23 @@ impl TrashState {
 
 enum Failure {
     Cancelled,
+    Read(FsError),
     Io {
         action: &'static str,
         path: PathBuf,
         error: io::Error,
     },
     Verify(PathBuf),
+}
+
+impl From<FsError> for Failure {
+    fn from(error: FsError) -> Self {
+        if error.kind == FsErrorKind::Cancelled {
+            Self::Cancelled
+        } else {
+            Self::Read(error)
+        }
+    }
 }
 
 fn fail(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> Failure {
@@ -475,37 +486,8 @@ impl Executor<'_> {
                 action,
                 path,
                 error,
-            } => {
-                let e = FsError::from_io(&path, &error);
-                let mut reason = e.reason().to_owned();
-                let holders =
-                    if matches!(e.kind, FsErrorKind::InUse | FsErrorKind::PermissionDenied) {
-                        match catch_unwind(AssertUnwindSafe(|| self.platform.lock_holders(&path))) {
-                            Ok(Ok(holders)) => holders,
-                            Ok(Err(error)) => {
-                                reason.push_str(&format!("; lock-holder lookup failed: {error}"));
-                                Vec::new()
-                            }
-                            Err(payload) => {
-                                reason.push_str(&format!(
-                                    "; lock-holder lookup failed: {}",
-                                    panic_message(payload)
-                                ));
-                                Vec::new()
-                            }
-                        }
-                    } else {
-                        Vec::new()
-                    };
-                StepError {
-                    action,
-                    kind: e.kind,
-                    reason,
-                    detail: e.detail,
-                    path,
-                    holders,
-                }
-            }
+            } => self.fs_error(action, FsError::from_io(&path, &error)),
+            Failure::Read(error) => self.fs_error("read", error),
             Failure::Verify(path) => StepError {
                 action: "verify the copy of",
                 path,
@@ -522,6 +504,39 @@ impl Executor<'_> {
                 detail: String::new(),
                 holders: Vec::new(),
             },
+        }
+    }
+
+    fn fs_error(&self, action: &'static str, error: FsError) -> StepError {
+        let mut reason = error.reason().to_owned();
+        let holders = if matches!(
+            error.kind,
+            FsErrorKind::InUse | FsErrorKind::PermissionDenied
+        ) {
+            match catch_unwind(AssertUnwindSafe(|| self.platform.lock_holders(&error.path))) {
+                Ok(Ok(holders)) => holders,
+                Ok(Err(error)) => {
+                    reason.push_str(&format!("; lock-holder lookup failed: {error}"));
+                    Vec::new()
+                }
+                Err(payload) => {
+                    reason.push_str(&format!(
+                        "; lock-holder lookup failed: {}",
+                        panic_message(payload)
+                    ));
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        StepError {
+            action,
+            kind: error.kind,
+            reason,
+            detail: error.detail,
+            path: error.path,
+            holders,
         }
     }
 
@@ -842,7 +857,7 @@ impl Executor<'_> {
                 let reference = FileReference::open(dir)?;
                 if reference.identity() != expected {
                     return Err(io::Error::other(
-                        "the created folder was replaced; the current folder was not removed",
+                        "the confirmed folder was replaced; the current folder was not removed",
                     ));
                 }
                 if !reference.metadata()?.is_dir() {
@@ -1258,44 +1273,42 @@ impl Executor<'_> {
         if src == dst {
             return Ok(Outcome::Done);
         }
-        let reference = if let Some(expected) = expected {
-            let reference =
-                FileReference::open(src).map_err(fail("move the confirmed file", src))?;
-            if reference.identity() != expected {
-                return Err(fail("move the confirmed file", src)(io::Error::other(
-                    "the source path now identifies a different file; it was not moved",
-                )));
-            }
-            Some(reference)
-        } else {
-            None
-        };
-        let src_meta = osfs::symlink_metadata(src).map_err(fail("move", src))?;
-        let real_dir = src_meta.is_dir() && !is_dir_link(&src_meta);
+        let source = plan::MoveSource::open(src).map_err(Failure::from)?;
+        if expected.is_some_and(|expected| source.reference.identity() != expected) {
+            return Err(fail("move the confirmed file", src)(io::Error::other(
+                "the source path now identifies a different file; it was not moved",
+            )));
+        }
+        let src_meta = &source.metadata;
+        let real_dir = src_meta.is_dir() && !is_dir_link(src_meta);
+        if expected.is_none() && real_dir {
+            trash.continuation = Some(Step::MoveOwned {
+                src: source.owned(),
+                dst: dst.to_path_buf(),
+                size,
+            });
+        }
         if real_dir && !same_path(src, dst) && osfs::symlink_metadata(dst).is_ok_and(|m| m.is_dir())
         {
             // Folder onto an existing folder: merge the contents.
             let mut steps = Vec::new();
-            for entry in osfs::read_dir(src).map_err(fail("move", src))? {
-                let entry = entry.map_err(fail("move", src))?;
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                steps.push(Step::Move {
-                    src: entry.path(),
-                    dst: dst.join(entry.file_name()),
-                    size,
-                });
-            }
-            steps.push(Step::RemoveDirIfEmpty(src.to_path_buf()));
+            source
+                .for_each_child(self.control, |child| {
+                    steps.push(Step::MoveOwned {
+                        src: child.owned(),
+                        dst: dst.join(child.path.file_name().expect("child has a name")),
+                        size: child.metadata.len(),
+                    });
+                })
+                .map_err(Failure::from)?;
+            steps.push(Step::RemoveDirOwnedIfEmpty(source.owned()));
             self.results.push(dst.to_path_buf());
             self.run(steps, false);
             return Ok(Outcome::Done);
         }
         self.require_known_trash(dst, trash)?;
         let mut destination = dst.to_path_buf();
-        let owned = reference.as_ref().map(|reference| OwnedFile {
-            path: src.to_path_buf(),
-            identity: reference.identity(),
-        });
+        let owned = (expected.is_some() || real_dir).then(|| source.owned());
         let move_file = |destination: &Path| match &owned {
             Some(owned) => self
                 .platform
@@ -1339,7 +1352,8 @@ impl Executor<'_> {
             // ERROR_NOT_SAME_DEVICE: different drives, so copy then delete.
             Err(e) if e.raw_os_error() == Some(17) => {
                 if real_dir {
-                    let steps = plan::walk_steps(Kind::Move, src, &dst, self.control);
+                    let steps = plan::walk_move_steps(&source, &dst, self.control)
+                        .map_err(Failure::from)?;
                     self.run(steps, false);
                     return Ok(Outcome::Done);
                 }
@@ -1624,7 +1638,7 @@ mod tests {
     use super::*;
     use crate::{
         journal::Journal,
-        plan::plan,
+        plan::{Kind, plan},
         platform::{RestoreReceipt, TrashReceipt, TrashResult},
         step::Ticket,
         testutil::TempDir,
@@ -2038,6 +2052,309 @@ mod tests {
         assert_eq!(osfs::read(&destination).unwrap(), b"native bytes");
         assert_eq!(osfs::read(&alias).unwrap(), b"foreign alias");
         assert_eq!(restart(&journal).next_undo().unwrap().id, id);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn planned_directory_merge_never_removes_a_replacement_source_folder() {
+        let (temp, platform) = setup("planned-merge-root-replacement");
+        let source = temp.path().join("src/sub");
+        let destination = temp.path().join("dst");
+        let retained = temp.path().join("retained");
+        osfs::create_dir(&destination.join("sub")).unwrap();
+        let planned = plan(
+            Kind::Move,
+            std::slice::from_ref(&source),
+            &destination,
+            &platform,
+            &Control::default(),
+        );
+        assert!(planned.problems.is_empty());
+        osfs::rename(&source, &retained).unwrap();
+        osfs::create_dir(&source).unwrap();
+        let foreign = FileReference::open(&source).unwrap();
+        let report = run(planned.steps, &platform, &mut Answers::default());
+        assert!(
+            osfs::exists(&source),
+            "merge cleanup removed a foreign source folder"
+        );
+        assert_eq!(
+            FileReference::open(&source).unwrap().identity(),
+            foreign.identity()
+        );
+        assert_eq!(osfs::read(&retained.join("b.txt")).unwrap(), b"b");
+        assert!(!osfs::exists(&destination.join("sub/b.txt")));
+        assert!(!report.errors.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn guarded_merge_children_keep_their_source_identity_across_a_progress_callback() {
+        struct ReplaceParent {
+            source: PathBuf,
+            retained: PathBuf,
+            child: PathBuf,
+            replaced: bool,
+        }
+        impl Observer for ReplaceParent {
+            fn progress(&mut self, progress: &Progress) {
+                if !self.replaced && same_path(&progress.current, &self.child) {
+                    osfs::rename(&self.source, &self.retained).unwrap();
+                    osfs::create_dir(&self.source).unwrap();
+                    osfs::write(&self.child, b"foreign child").unwrap();
+                    self.replaced = true;
+                }
+            }
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::KeepBoth, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                ErrorChoice::Skip
+            }
+        }
+        let (temp, platform) = setup("guarded-merge-child-replacement");
+        let source = temp.path().join("src/sub");
+        let destination = temp.path().join("dst");
+        let retained = temp.path().join("retained");
+        let original = FileReference::open(&source).unwrap();
+        let mut observer = ReplaceParent {
+            source: source.clone(),
+            retained: retained.clone(),
+            child: source.join("b.txt"),
+            replaced: false,
+        };
+        let report = execute(
+            vec![Step::MoveOwned {
+                src: OwnedFile {
+                    path: source.clone(),
+                    identity: original.identity(),
+                },
+                dst: destination.clone(),
+                size: 0,
+            }],
+            &platform,
+            Options {
+                policy: Policy::Ask,
+                verify: true,
+            },
+            &Control::default(),
+            &mut observer,
+        );
+        assert!(observer.replaced);
+        assert_eq!(osfs::read(&source.join("b.txt")).unwrap(), b"foreign child");
+        assert_eq!(osfs::read(&retained.join("b.txt")).unwrap(), b"b");
+        assert!(!osfs::exists(&destination.join("b.txt")));
+        assert!(!report.errors.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cross_volume_directory_fallback_keeps_the_original_source_after_root_changes() {
+        struct ChangeRoot {
+            source: PathBuf,
+            retained: PathBuf,
+            replace: bool,
+            calls: RefCell<u32>,
+        }
+        impl Platform for ChangeRoot {
+            fn move_no_replace(&self, src: &Path, _: &Path) -> io::Result<FileIdentity> {
+                if same_path(src, &self.source) {
+                    let mut calls = self.calls.borrow_mut();
+                    *calls += 1;
+                    if *calls == 2 {
+                        osfs::rename(&self.source, &self.retained)?;
+                        if self.replace {
+                            osfs::create_dir(&self.source)?;
+                            osfs::write(&self.source.join("b.txt"), b"foreign fallback child")?;
+                        }
+                    }
+                }
+                Err(io::Error::from_raw_os_error(17))
+            }
+
+            fn move_owned_no_replace(&self, src: &OwnedFile, dst: &Path) -> io::Result<()> {
+                self.move_no_replace(&src.path, dst).map(|_| ())
+            }
+        }
+        struct RetryOnce(usize);
+        impl Observer for RetryOnce {
+            fn progress(&mut self, _: &Progress) {}
+            fn conflict(&mut self, _: &Conflict) -> (Resolution, bool) {
+                (Resolution::KeepBoth, false)
+            }
+            fn error(&mut self, _: &StepError) -> ErrorChoice {
+                self.0 += 1;
+                if self.0 == 1 {
+                    ErrorChoice::Retry
+                } else {
+                    ErrorChoice::Skip
+                }
+            }
+        }
+        for replace in [false, true] {
+            let (temp, _) = setup(&format!("cross-directory-root-change-{replace}"));
+            let source = temp.path().join("src/sub");
+            let destination = temp.path().join("dst/moved");
+            let original = FileReference::open(&source).unwrap();
+            let platform = ChangeRoot {
+                source: source.clone(),
+                retained: temp.path().join("retained"),
+                replace,
+                calls: RefCell::new(0),
+            };
+            let mut observer = RetryOnce(0);
+            let report = execute(
+                vec![Step::Move {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size: 0,
+                }],
+                &platform,
+                Options::default(),
+                &Control::default(),
+                &mut observer,
+            );
+            assert!(
+                !report.errors.is_empty(),
+                "a changed fallback source became empty success"
+            );
+            assert_eq!(observer.0, 2);
+            assert_eq!(report.done, 0);
+            assert!(!osfs::exists(&destination));
+            assert_eq!(osfs::read(&platform.retained.join("b.txt")).unwrap(), b"b");
+            if replace {
+                assert_eq!(
+                    osfs::read(&source.join("b.txt")).unwrap(),
+                    b"foreign fallback child"
+                );
+            }
+            assert!(
+                matches!(report.remaining.as_slice(), [Step::MoveOwned { src, .. }] if src.identity == original.identity())
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn partial_directory_merge_history_keeps_guarded_children_and_cleanup_after_restart() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let (temp, platform) = setup("guarded-directory-partial-history");
+        let name = OsString::from_wide(&[b's'.into(), 0xd800, b'.'.into(), b' '.into()]);
+        let file_name = OsString::from_wide(&[b'f'.into(), 0xd801, b'.'.into(), b' '.into()]);
+        let source = temp.path().join("src").join(&name);
+        let destination = temp.path().join("dst").join(&name);
+        osfs::rename(&temp.path().join("src/sub"), &source).unwrap();
+        osfs::rename(&source.join("b.txt"), &source.join(&file_name)).unwrap();
+        let moved = run(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 0,
+            }],
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+        let original = FileReference::open(&destination).unwrap().identity();
+        let mut journal = Journal::default();
+        let id = journal
+            .record("Moved native folder".into(), &moved)
+            .unwrap();
+        osfs::create_dir(&source).unwrap();
+        osfs::write(
+            &source.join("foreign.txt"),
+            b"keep original destination child",
+        )
+        .unwrap();
+        let held = osfs::open_snapshot(&destination.join(&file_name)).unwrap();
+        let partial = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert_eq!(partial.errors.len(), 1, "{:?}", partial.errors);
+        assert!(
+            matches!(
+                partial.remaining.as_slice(),
+                [Step::MoveOwned { .. }, Step::RemoveDirOwnedIfEmpty(dir)]
+                    if dir.path == destination && dir.identity == original
+            ),
+            "{:?}",
+            partial.remaining
+        );
+        journal.finish_undo(id, &partial);
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        assert!(
+            journal.next_undo().is_some(),
+            "guarded partial merge was blocked as path-only history"
+        );
+        drop(held);
+        let resumed = run(
+            journal.next_undo().unwrap().undo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(resumed.errors.is_empty(), "{:?}", resumed.errors);
+        assert!(resumed.remaining.is_empty());
+        journal.finish_undo(id, &resumed);
+        assert!(!osfs::exists(&destination));
+        assert_eq!(osfs::read(&source.join(&file_name)).unwrap(), b"b");
+        assert_eq!(
+            osfs::read(&source.join("foreign.txt")).unwrap(),
+            b"keep original destination child"
+        );
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        let redo = run(
+            journal.next_redo().unwrap().redo.clone(),
+            &platform,
+            &mut Answers::default(),
+        );
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        journal.finish_redo(id, &redo);
+        assert_eq!(osfs::read(&destination.join(&file_name)).unwrap(), b"b");
+        assert!(!osfs::exists(&source.join(&file_name)));
+        assert_eq!(
+            osfs::read(&source.join("foreign.txt")).unwrap(),
+            b"keep original destination child"
+        );
+        assert!(journal.next_undo().is_some());
+        assert_eq!(osfs::read_dir(&platform.bin).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_volume_merge_planning_moves_junctions_without_traversing_their_targets() {
+        let (temp, platform) = setup("planned-junction-merge");
+        let target = temp.path().join("src/sub");
+        let source = temp.path().join("src/junction");
+        let destination = temp.path().join("dst");
+        lucis_rover_platform::fs::links::create_junction(&target, &source).unwrap();
+        osfs::create_dir(&destination.join("junction")).unwrap();
+        let planned = plan(
+            Kind::Move,
+            std::slice::from_ref(&source),
+            &destination,
+            &platform,
+            &Control::default(),
+        );
+        assert!(planned.problems.is_empty());
+        let report = run(planned.steps, &platform, &mut Answers::default());
+        assert_eq!(
+            osfs::read(&target.join("b.txt")).unwrap(),
+            b"b",
+            "planning traversed the junction target"
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(
+            report
+                .results
+                .iter()
+                .any(|path| platform.link_kind(path) == Some(LinkKind::Junction))
+        );
+        assert!(!osfs::exists(&destination.join("junction/b.txt")));
     }
 
     #[cfg(windows)]
@@ -3197,11 +3514,9 @@ mod tests {
                     .iter()
                     .any(|step| matches!(step, Step::FinishMove { .. }))
             );
-            assert!(
-                partial
-                    .remaining
-                    .contains(&Step::RemoveDirIfEmpty(source.clone()))
-            );
+            assert!(partial.remaining.iter().any(|step| matches!(
+                step, Step::RemoveDirOwnedIfEmpty(dir) if dir.path == source
+            )));
             drop(held);
             if foreign {
                 osfs::write(&source.join("foreign.txt"), b"later source file").unwrap();

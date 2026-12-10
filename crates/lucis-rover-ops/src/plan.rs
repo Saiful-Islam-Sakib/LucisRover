@@ -2,13 +2,14 @@ use crate::osfs;
 use crate::{
     exec::Control,
     names::{UniqueStyle, is_within, same_path, unique_path},
-    platform::Platform,
-    step::Step,
+    platform::{Platform, is_dir_link},
+    step::{OwnedFile, Step},
 };
 use lucis_rover_core::error::FsError;
+use lucis_rover_platform::fs::FileReference;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -88,6 +89,83 @@ impl Plan {
     }
 }
 
+pub(crate) struct MoveSource {
+    pub path: PathBuf,
+    pub reference: FileReference,
+    pub metadata: fs::Metadata,
+}
+
+impl MoveSource {
+    pub fn open(path: &Path) -> Result<Self, FsError> {
+        let reference =
+            FileReference::open(path).map_err(|error| FsError::from_io(path, &error))?;
+        Self::from_reference(path.to_path_buf(), reference)
+    }
+
+    fn from_reference(path: PathBuf, reference: FileReference) -> Result<Self, FsError> {
+        let metadata = reference
+            .metadata()
+            .map_err(|error| FsError::from_io(&path, &error))?;
+        Ok(Self {
+            path,
+            reference,
+            metadata,
+        })
+    }
+
+    pub fn owned(&self) -> OwnedFile {
+        OwnedFile {
+            path: self.path.clone(),
+            identity: self.reference.identity(),
+        }
+    }
+
+    /// Pins enumeration while retaining only traversal-depth handles, not every child's handle.
+    pub fn for_each_child(
+        &self,
+        control: &Control,
+        mut visit: impl FnMut(Self),
+    ) -> Result<(), FsError> {
+        let _lease = self
+            .reference
+            .pin_path(&self.path)
+            .map_err(|error| FsError::from_io(&self.path, &error))?;
+        let entries =
+            osfs::read_dir(&self.path).map_err(|error| FsError::from_io(&self.path, &error))?;
+        let mut names = Vec::new();
+        for entry in entries {
+            if !control.checkpoint() {
+                return Err(cancelled_move(&self.path));
+            }
+            let entry = entry.map_err(|error| FsError::from_io(&self.path, &error))?;
+            names.push(entry.file_name());
+        }
+        names.sort();
+        for name in names {
+            if !control.checkpoint() {
+                return Err(cancelled_move(&self.path));
+            }
+            let path = self.path.join(&name);
+            let reference = self
+                .reference
+                .open_child_entry(&name)
+                .map_err(|error| FsError::from_io(&path, &error))?;
+            visit(Self::from_reference(path, reference)?);
+        }
+        Ok(())
+    }
+}
+
+fn cancelled_move(path: &Path) -> FsError {
+    FsError::from_io(
+        path,
+        &io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Directory move planning was cancelled",
+        ),
+    )
+}
+
 /// Builds the plan for copying or moving `sources` into the folder `dest`.
 pub fn plan(
     kind: Kind,
@@ -97,7 +175,6 @@ pub fn plan(
     control: &Control,
 ) -> Plan {
     let mut p = Planner {
-        kind,
         control,
         plan: Plan {
             kind,
@@ -117,14 +194,27 @@ pub fn plan(
         if control.is_cancelled() {
             break;
         }
-        let meta = match osfs::symlink_metadata(src) {
-            Ok(m) => m,
-            Err(e) => {
-                p.plan
-                    .problems
-                    .push(Problem::Unreadable(FsError::from_io(src, &e)));
-                continue;
-            }
+        let move_source = match kind {
+            Kind::Copy => None,
+            Kind::Move => match MoveSource::open(src) {
+                Ok(source) => Some(source),
+                Err(error) => {
+                    p.plan.problems.push(Problem::Unreadable(error));
+                    continue;
+                }
+            },
+        };
+        let meta = match &move_source {
+            Some(source) => source.metadata.clone(),
+            None => match osfs::symlink_metadata(src) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    p.plan
+                        .problems
+                        .push(Problem::Unreadable(FsError::from_io(src, &error)));
+                    continue;
+                }
+            },
         };
         let Some(name) = src.file_name() else {
             p.plan.problems.push(Problem::DriveRoot(src.clone()));
@@ -136,16 +226,20 @@ pub fn plan(
             continue;
         }
         let in_dest = src.parent().is_some_and(|parent| same_path(parent, dest));
-        match kind {
-            Kind::Move if in_dest => p.plan.problems.push(Problem::AlreadyThere(src.clone())),
-            Kind::Copy if in_dest => {
+        match move_source {
+            Some(_) if in_dest => p.plan.problems.push(Problem::AlreadyThere(src.clone())),
+            Some(source) => {
+                if dest_volume.is_some() && platform.volume_id(src) == dest_volume {
+                    p.fast_move(&source, dest.join(name));
+                } else {
+                    p.walk_move(&source, dest.join(name), false);
+                }
+            }
+            None if in_dest => {
                 let dst = unique_path(dest, name, is_dir, UniqueStyle::Copy);
-                p.walk(src, dst, &meta, true);
+                p.walk_copy(src, dst, &meta, true);
             }
-            Kind::Move if dest_volume.is_some() && platform.volume_id(src) == dest_volume => {
-                p.fast_move(src, dest.join(name), &meta);
-            }
-            _ => p.walk(src, dest.join(name), &meta, false),
+            None => p.walk_copy(src, dest.join(name), &meta, false),
         }
     }
     if p.plan.write_bytes > 0 {
@@ -154,10 +248,14 @@ pub fn plan(
     p.plan
 }
 
-/// Steps to copy or move the tree at `src` to `dst` (used when a rename turns out to cross drives).
-pub(crate) fn walk_steps(kind: Kind, src: &Path, dst: &Path, control: &Control) -> Vec<Step> {
+/// Plans a cross-volume fallback using the already confirmed source object.
+pub(crate) fn walk_move_steps(
+    source: &MoveSource,
+    dst: &Path,
+    control: &Control,
+) -> Result<Vec<Step>, FsError> {
+    let kind = Kind::Move;
     let mut p = Planner {
-        kind,
         control,
         plan: Plan {
             kind,
@@ -172,34 +270,55 @@ pub(crate) fn walk_steps(kind: Kind, src: &Path, dst: &Path, control: &Control) 
             free_space: None,
         },
     };
-    if let Ok(meta) = osfs::symlink_metadata(src) {
-        p.walk(src, dst.to_path_buf(), &meta, false);
+    p.walk_move(source, dst.to_path_buf(), false);
+    if control.is_cancelled() {
+        return Err(cancelled_move(&source.path));
     }
-    p.plan.steps
+    match p.plan.problems.into_iter().next() {
+        None => Ok(p.plan.steps),
+        Some(Problem::Unreadable(error)) => Err(error),
+        Some(problem) => Err(FsError::from_io(
+            &source.path,
+            &io::Error::other(problem.message()),
+        )),
+    }
 }
 
 struct Planner<'a> {
-    kind: Kind,
     control: &'a Control,
     plan: Plan,
 }
 
 impl Planner<'_> {
+    fn move_error(&mut self, error: FsError) {
+        if !self.control.is_cancelled() {
+            self.plan.problems.push(Problem::Unreadable(error));
+        }
+    }
+
     /// Same-drive move: one rename per item, merging into folders that already exist.
-    fn fast_move(&mut self, src: &Path, dst: PathBuf, meta: &fs::Metadata) {
+    fn fast_move(&mut self, source: &MoveSource, dst: PathBuf) {
+        if self.control.is_cancelled() {
+            return;
+        }
         self.control.count_planned();
+        let src = &source.path;
+        let meta = &source.metadata;
         let is_dir = meta.is_dir();
         let size = if is_dir { 0 } else { meta.len() };
         match osfs::symlink_metadata(&dst) {
             Ok(existing) if !same_path(src, &dst) => {
-                if is_dir && existing.is_dir() {
-                    for (child, child_meta) in self.children(src) {
-                        let name = child.file_name().expect("child has a name").to_owned();
-                        self.fast_move(&child, dst.join(name), &child_meta);
+                if is_dir && !is_dir_link(meta) && existing.is_dir() {
+                    if let Err(error) = source.for_each_child(self.control, |child| {
+                        let name = child.path.file_name().expect("child has a name").to_owned();
+                        self.fast_move(&child, dst.join(name));
+                    }) {
+                        self.move_error(error);
+                        return;
                     }
                     self.plan
                         .steps
-                        .push(Step::RemoveDirIfEmpty(src.to_path_buf()));
+                        .push(Step::RemoveDirOwnedIfEmpty(source.owned()));
                     return;
                 }
                 self.plan.conflicts.push((src.to_path_buf(), dst.clone()));
@@ -212,16 +331,55 @@ impl Planner<'_> {
             self.plan.files += 1;
             self.plan.bytes += size;
         }
-        self.plan.steps.push(Step::Move {
-            src: src.to_path_buf(),
+        self.plan.steps.push(Step::MoveOwned {
+            src: source.owned(),
             dst,
             size,
         });
     }
 
-    /// Item-by-item copy (or cross-drive move). `dst_parent_new` means the destination folder
-    /// is being created by this plan, so nothing inside it can conflict.
-    fn walk(&mut self, src: &Path, dst: PathBuf, meta: &fs::Metadata, dst_parent_new: bool) {
+    fn walk_move(&mut self, source: &MoveSource, dst: PathBuf, dst_parent_new: bool) {
+        if self.control.is_cancelled() {
+            return;
+        }
+        self.control.count_planned();
+        let meta = &source.metadata;
+        let exists = !dst_parent_new && osfs::symlink_metadata(&dst).is_ok();
+        if meta.is_dir() && !is_dir_link(meta) {
+            self.plan.dirs += 1;
+            self.plan.steps.push(Step::MkDir(dst.clone()));
+            if let Err(error) = source.for_each_child(self.control, |child| {
+                let name = child.path.file_name().expect("child has a name").to_owned();
+                self.walk_move(&child, dst.join(name), !exists);
+            }) {
+                self.move_error(error);
+                return;
+            }
+            self.plan
+                .steps
+                .push(Step::RemoveDirOwnedIfEmpty(source.owned()));
+            return;
+        }
+        if exists {
+            self.plan.conflicts.push((source.path.clone(), dst.clone()));
+        }
+        let size = if meta.file_type().is_symlink() || is_dir_link(meta) {
+            0
+        } else {
+            meta.len()
+        };
+        self.plan.files += 1;
+        self.plan.bytes += size;
+        self.plan.write_bytes += size;
+        self.plan.steps.push(Step::MoveOwned {
+            src: source.owned(),
+            dst,
+            size,
+        });
+    }
+
+    /// Item-by-item copy. New destination parents cannot contain existing conflicts.
+    fn walk_copy(&mut self, src: &Path, dst: PathBuf, meta: &fs::Metadata, dst_parent_new: bool) {
         if self.control.is_cancelled() {
             return;
         }
@@ -232,16 +390,9 @@ impl Planner<'_> {
                 self.plan.conflicts.push((src.to_path_buf(), dst.clone()));
             }
             self.plan.files += 1;
-            self.plan.steps.push(match self.kind {
-                Kind::Copy => Step::Link {
-                    src: src.to_path_buf(),
-                    dst,
-                },
-                Kind::Move => Step::Move {
-                    src: src.to_path_buf(),
-                    dst,
-                    size: 0,
-                },
+            self.plan.steps.push(Step::Link {
+                src: src.to_path_buf(),
+                dst,
             });
             return;
         }
@@ -250,12 +401,7 @@ impl Planner<'_> {
             self.plan.steps.push(Step::MkDir(dst.clone()));
             for (child, child_meta) in self.children(src) {
                 let name = child.file_name().expect("child has a name").to_owned();
-                self.walk(&child, dst.join(name), &child_meta, !exists);
-            }
-            if self.kind == Kind::Move {
-                self.plan
-                    .steps
-                    .push(Step::RemoveDirIfEmpty(src.to_path_buf()));
+                self.walk_copy(&child, dst.join(name), &child_meta, !exists);
             }
             return;
         }
@@ -266,10 +412,10 @@ impl Planner<'_> {
         self.plan.files += 1;
         self.plan.bytes += size;
         self.plan.write_bytes += size;
-        let src = src.to_path_buf();
-        self.plan.steps.push(match self.kind {
-            Kind::Copy => Step::Copy { src, dst, size },
-            Kind::Move => Step::Move { src, dst, size },
+        self.plan.steps.push(Step::Copy {
+            src: src.to_path_buf(),
+            dst,
+            size,
         });
     }
 
@@ -385,7 +531,12 @@ mod tests {
         assert_eq!(p.steps.len(), 3);
         assert_eq!(
             p.steps.last(),
-            Some(&Step::RemoveDirIfEmpty(t.path().join("src")))
+            Some(&Step::RemoveDirOwnedIfEmpty(OwnedFile {
+                path: t.path().join("src"),
+                identity: FileReference::open(&t.path().join("src"))
+                    .unwrap()
+                    .identity(),
+            }))
         );
     }
 

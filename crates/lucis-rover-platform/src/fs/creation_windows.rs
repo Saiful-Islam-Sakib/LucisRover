@@ -19,7 +19,7 @@ use windows::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
             FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-            FILE_OPEN_FOR_BACKUP_INTENT, FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
             NTCREATEFILE_CREATE_DISPOSITION, NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
         },
     },
@@ -52,8 +52,17 @@ impl super::FileReference {
         create_child(&self.file, name, false, false)
     }
 
-    /// Opens a no-follow child for metadata/identity without resolving the parent's pathname.
+    /// Opens a non-reparse child for metadata/identity without resolving the parent's pathname.
     pub fn open_child(&self, name: &OsStr) -> io::Result<Self> {
+        self.reference_child(name, false)
+    }
+
+    /// References the final child entry itself, including a link, without following its target.
+    pub fn open_child_entry(&self, name: &OsStr) -> io::Result<Self> {
+        self.reference_child(name, true)
+    }
+
+    fn reference_child(&self, name: &OsStr, reparse_entry: bool) -> io::Result<Self> {
         ordinary_directory(&self.file)?;
         let file = open_child(
             &self.file,
@@ -62,7 +71,13 @@ impl super::FileReference {
             FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
             FILE_OPEN,
             NTCREATEFILE_CREATE_OPTIONS(
-                FILE_OPEN_FOR_BACKUP_INTENT.0 | FILE_SYNCHRONOUS_IO_NONALERT.0,
+                FILE_OPEN_FOR_BACKUP_INTENT.0
+                    | if reparse_entry {
+                        FILE_OPEN_REPARSE_POINT.0
+                    } else {
+                        0
+                    }
+                    | FILE_SYNCHRONOUS_IO_NONALERT.0,
             ),
         )?;
         Ok(Self {
@@ -383,6 +398,28 @@ mod tests {
         );
         drop(observed);
         created.discard().unwrap();
+    }
+
+    #[test]
+    fn retained_child_references_identify_junction_entries_without_following_them() {
+        let temp = Temp::new();
+        let target = temp.0.join("target");
+        let root = temp.0.join("root");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(target.join("proof"), b"target data").unwrap();
+        let link = root.join("junction");
+        let expected = super::super::links::create_junction(&target, &link).unwrap();
+        let parent = FileReference::open(&root).unwrap();
+        assert!(parent.open_child(OsStr::new("junction")).is_err());
+        let observed = parent.open_child_entry(OsStr::new("junction")).unwrap();
+        assert_eq!(observed.identity(), expected);
+        assert_ne!(
+            observed.identity(),
+            FileReference::open(&target).unwrap().identity()
+        );
+        assert!(observed.metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(target.join("proof")).unwrap(), b"target data");
     }
 
     #[test]
