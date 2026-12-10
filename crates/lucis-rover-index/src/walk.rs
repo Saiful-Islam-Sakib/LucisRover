@@ -32,26 +32,7 @@ fn secs(t: std::io::Result<SystemTime>) -> u32 {
 /// Local fixed drives worth indexing, e.g. `['C', 'D']`. `subst` drives are skipped because
 /// they mirror a folder that's already indexed.
 pub fn fixed_drives() -> Vec<char> {
-    use windows::{
-        Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, QueryDosDeviceW},
-        core::PCWSTR,
-    };
-    const DRIVE_FIXED: u32 = 3;
-    let mask = unsafe { GetLogicalDrives() };
-    (0..26u8)
-        .filter(|i| mask & (1 << i) != 0)
-        .map(|i| (b'A' + i) as char)
-        .filter(|&d| {
-            let root: Vec<u16> = format!("{d}:\\").encode_utf16().chain([0]).collect();
-            if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
-                return false;
-            }
-            let dev: Vec<u16> = format!("{d}:").encode_utf16().chain([0]).collect();
-            let mut target = [0u16; 512];
-            let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) } as usize;
-            !String::from_utf16_lossy(&target[..n.min(target.len())]).starts_with(r"\??\")
-        })
-        .collect()
+    lucis_rover_platform::fs::volume::fixed_drives()
 }
 
 /// The entries of one folder. Metadata comes from the directory listing itself (no extra I/O).
@@ -92,12 +73,7 @@ pub fn read_entries(path: &Path) -> std::io::Result<Vec<FsEntry>> {
 
 /// Lowers the calling thread's CPU and I/O priority so indexing never makes the PC sluggish.
 pub fn background_priority() {
-    use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
-    };
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-    }
+    lucis_rover_platform::process::background_priority();
 }
 
 struct Queue {

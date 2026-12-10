@@ -182,7 +182,7 @@ fn nested_failures_exit_and_report_instead_of_waiting_forever() {
             .args(["--exact", "walk::tests::owned_failure_probe", "--nocapture"])
             .env("LUCIS_ROVER_WALK_FAILURE_PROBE", mode)
             .env("LUCIS_ROVER_WALK_PROBE_ROOT", &fixture.0)
-            .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+            .creation_flags(lucis_rover_platform::process::CREATE_NO_WINDOW)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (timed_out, output) = Probe(Some(command.spawn().unwrap())).finish();

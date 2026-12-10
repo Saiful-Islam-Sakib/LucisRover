@@ -9,5 +9,5 @@ workspace = true
 [dependencies]
 chrono.workspace = true
 lucis-rover-core.workspace = true
+lucis-rover-platform.workspace = true
 regex.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading"] }

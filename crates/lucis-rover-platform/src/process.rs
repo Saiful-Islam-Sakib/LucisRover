@@ -29,6 +29,17 @@ pub use running::RunningProcess;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
+/// Lowers the calling worker's CPU and I/O priority, retaining the existing optional policy.
+pub fn background_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+    };
+    // SAFETY: the current-thread pseudo handle and documented background-mode flag are valid.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+}
+
 #[derive(Debug)]
 pub enum RunError {
     Start {

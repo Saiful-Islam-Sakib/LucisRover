@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! A clean-room instant file-name index in the spirit of Everything: every file on the local
 //! drives in a compact in-memory table, searched with Everything-style syntax in milliseconds.
 //!

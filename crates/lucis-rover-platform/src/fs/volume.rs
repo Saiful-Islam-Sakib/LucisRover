@@ -21,6 +21,29 @@ pub fn logical_drive_mask() -> u32 {
     unsafe { GetLogicalDrives() }
 }
 
+/// Local fixed drive letters, excluding `subst` aliases of already indexed folders.
+pub fn fixed_drives() -> Vec<char> {
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+
+    let mask = logical_drive_mask();
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i) as char)
+        .filter(|&d| {
+            let root: Vec<u16> = format!("{d}:\\").encode_utf16().chain([0]).collect();
+            // SAFETY: the internally constructed terminated drive root remains live.
+            if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+                return false;
+            }
+            let dev: Vec<u16> = format!("{d}:").encode_utf16().chain([0]).collect();
+            let mut target = [0u16; 512];
+            // SAFETY: the terminated device name and bounded initialized output remain live.
+            let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) } as usize;
+            !String::from_utf16_lossy(&target[..n.min(target.len())]).starts_with(r"\??\")
+        })
+        .collect()
+}
+
 /// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
 pub fn volume_root(path: &Path) -> Option<PathBuf> {
     let p = wide_path(path);

@@ -4515,6 +4515,28 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   was run by these cases. Helper/index/launcher still contain native unsafe sites;
   app prohibition is not a workspace-wide claim. Other Phase 3-5/final work remains.
 
+### Native index transport platform boundary (complete)
+- Raw NTFS batch transport, fixed-drive discovery and worker priority now live
+  in platform. Index retains its record model, decoder, hierarchy and helper
+  wire format; a synchronous batch callback returns its continuation cursor.
+  Index/library tests enforce `#![forbid(unsafe_code)]` and the direct Windows
+  dependency is replaced by the existing local platform crate.
+- Native transport, discovery and priority bodies are source-verified against
+  `03cc391` after declared consumer/import/shared-mask adaptations. Index record,
+  decoder, wire and existing tests remain unchanged. The supervised child test
+  reuses the already shared no-window constant.
+- All **37 selected cases pass** (eighteen index/nine helper/ten app), formatting,
+  isolated strict platform and selected index/helper/app all-target Clippy,
+  app/helper builds and whitespace pass (`native-index-extraction-gate`).
+  Cargo.lock changes only the index dependency edge; versions/formats are unchanged.
+  Evidence: `refactor-platform/index-extraction-verification.json`.
+  The existing index suite does execute read-only logical-drive discovery and
+  lowers owned reader-thread priority. No administrator MFT enumeration, physical
+  disk/SMART/eject/mount mutation, native UI or final workspace/system claim.
+  Native response/record completeness and optional-discovery diagnostics remain
+  separate integrity/provider work. Helper/launcher native boundaries and other
+  remaining Phase 3-5/final gates are unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

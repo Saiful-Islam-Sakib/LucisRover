@@ -2650,8 +2650,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "lucis-rover-core",
+ "lucis-rover-platform",
  "regex",
- "windows 0.101.0",
 ]
 
 [[package]]
