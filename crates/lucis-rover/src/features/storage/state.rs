@@ -101,6 +101,7 @@ pub(super) fn status(
         }
         None if part.ptype.is_system() => "System (hidden)".into(),
         None if disk.style == PartitionStyle::Raw => "Not initialized".into(),
+        None if disk.style == PartitionStyle::Unknown => "Layout unavailable".into(),
         None => "Not mounted".into(),
     }
 }

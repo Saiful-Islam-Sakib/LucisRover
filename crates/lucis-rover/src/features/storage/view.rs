@@ -368,6 +368,7 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                 PartitionStyle::Gpt => "GPT",
                 PartitionStyle::Mbr => "MBR",
                 PartitionStyle::Raw => "Not initialized",
+                PartitionStyle::Unknown => "Layout unavailable",
             };
             ui.label(
                 RichText::new(format!(
@@ -458,7 +459,10 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                             match crate::diskmgmt_ui::aligned_free(offset, length) {
                                 Some((offset, max))
                                     if managed
-                                        && disk.style != PartitionStyle::Raw
+                                        && matches!(
+                                            disk.style,
+                                            PartitionStyle::Gpt | PartitionStyle::Mbr
+                                        )
                                         && ui.small_button("New partition…").clicked() =>
                                 {
                                     actions.push(Action::DiskOp(
@@ -771,7 +775,12 @@ fn partition_bar(
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
     if segs.is_empty() {
-        ui.painter().rect_filled(rect, 3.0, FREE_COLOR);
+        let fill = if disk.style == PartitionStyle::Unknown {
+            ui.visuals().faint_bg_color
+        } else {
+            FREE_COLOR
+        };
+        ui.painter().rect_filled(rect, 3.0, fill);
         return;
     }
     let len = |s: &Segment| match *s {

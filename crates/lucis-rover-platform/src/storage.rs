@@ -17,7 +17,7 @@ use windows::{
         },
         Foundation::{
             CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA,
-            ERROR_NOT_SUPPORTED, HANDLE,
+            ERROR_NO_MORE_ITEMS, ERROR_NOT_SUPPORTED, HANDLE,
         },
         NetworkManagement::WNet::WNetGetConnectionW,
         Storage::FileSystem::{
@@ -38,13 +38,13 @@ use windows::{
             IO::DeviceIoControl,
             Ioctl::{
                 DEVICE_SEEK_PENALTY_DESCRIPTOR, DISK_EXTENT, DISK_GEOMETRY_EX,
-                DRIVE_LAYOUT_INFORMATION_EX, GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK,
-                IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX,
-                IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
-                PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT, PARTITION_STYLE_MBR,
-                PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-                STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
-                VOLUME_DISK_EXTENTS,
+                DRIVE_LAYOUT_INFORMATION_EX, DRIVE_LAYOUT_INFORMATION_GPT, GUID_DEVINTERFACE_CDROM,
+                GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
+                IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
+                IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT,
+                PARTITION_STYLE_MBR, PARTITION_STYLE_RAW, PropertyStandardQuery,
+                STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
+                StorageDeviceProperty, StorageDeviceSeekPenaltyProperty, VOLUME_DISK_EXTENTS,
             },
             Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
             Threading::{
@@ -233,9 +233,18 @@ fn property_query(id: windows::Win32::System::Ioctl::STORAGE_PROPERTY_ID) -> Vec
 
 /// (device type, number) — e.g. (FILE_DEVICE_DISK = 7, 2) for `\\.\PhysicalDrive2`.
 fn device_number(h: &Handle) -> Option<(u32, u32)> {
-    let b = ioctl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, None)?;
-    let n: STORAGE_DEVICE_NUMBER = read(&b, 0)?;
-    Some((n.DeviceType, n.DeviceNumber))
+    device_number_checked(h).ok()
+}
+
+fn device_number_checked(h: &Handle) -> Result<(u32, u32), ProbeError> {
+    let b = ioctl_checked(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, 512)?;
+    let n: STORAGE_DEVICE_NUMBER =
+        read(&b, 0).ok_or_else(|| ProbeError::invalid("The device-number reply is truncated."))?;
+    Ok((n.DeviceType, n.DeviceNumber))
+}
+
+fn note(diagnostics: &mut Vec<ReadIssue>, source: impl AsRef<str>, error: ProbeError) {
+    diagnostics.push(error.issue(source.as_ref()));
 }
 
 const FILE_DEVICE_DISK: u32 = 7;
@@ -251,18 +260,29 @@ pub struct Device {
 
 /// Disk and optical device interfaces with their PnP device instance (for eject).
 pub fn devices() -> Vec<Device> {
+    devices_checked(&mut Vec::new())
+}
+
+fn devices_checked(diagnostics: &mut Vec<ReadIssue>) -> Vec<Device> {
     let mut out = Vec::new();
-    for class in [GUID_DEVINTERFACE_DISK, GUID_DEVINTERFACE_CDROM] {
+    for (class, label) in [
+        (GUID_DEVINTERFACE_DISK, "Disk device list"),
+        (GUID_DEVINTERFACE_CDROM, "Optical device list"),
+    ] {
         // SAFETY: the GUID remains live; no enumerator or parent window is borrowed.
-        let Ok(set) = (unsafe {
+        let set = match unsafe {
             SetupDiGetClassDevsW(
                 Some(&class),
                 PCWSTR::null(),
                 None,
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
             )
-        }) else {
-            continue;
+        } {
+            Ok(set) => set,
+            Err(error) => {
+                note(diagnostics, label, ProbeError::native(error));
+                continue;
+            }
         };
         for i in 0.. {
             let mut data = SP_DEVICE_INTERFACE_DATA {
@@ -270,37 +290,53 @@ pub fn devices() -> Vec<Device> {
                 ..Default::default()
             };
             // SAFETY: the live set/GUID and initialized output record belong to this enumeration.
-            if unsafe { SetupDiEnumDeviceInterfaces(set, None, &class, i, &mut data) }.is_err() {
+            let next = unsafe { SetupDiEnumDeviceInterfaces(set, None, &class, i, &mut data) };
+            if let Err(error) = next {
+                if error.code() != ERROR_NO_MORE_ITEMS.to_hresult() {
+                    note(diagnostics, label, ProbeError::native(error));
+                }
                 break;
             }
-            if let Some((path, devinst)) = interface_detail(set, &data)
-                && let Some(h) = open_device(&path)
-                && let Some((kind, number)) = device_number(&h)
-            {
-                out.push(Device {
+            let source = format!("{label} entry {i}");
+            let found = interface_detail(set, &data).and_then(|(path, devinst)| {
+                let h = open_device_checked(&path)?;
+                let (kind, number) = device_number_checked(&h)?;
+                Ok(Device {
                     path,
                     devinst,
                     kind,
                     number,
-                });
+                })
+            });
+            match found {
+                Ok(device) => out.push(device),
+                Err(error) => note(diagnostics, source, error),
             }
         }
         // SAFETY: this releases the successful SetupDi set once, after its enumeration finishes.
-        unsafe {
-            let _ = SetupDiDestroyDeviceInfoList(set);
+        if let Err(error) = unsafe { SetupDiDestroyDeviceInfoList(set) } {
+            note(diagnostics, label, ProbeError::native(error));
         }
     }
     out
 }
 
-fn interface_detail(set: HDEVINFO, data: &SP_DEVICE_INTERFACE_DATA) -> Option<(String, u32)> {
+fn interface_detail(
+    set: HDEVINFO,
+    data: &SP_DEVICE_INTERFACE_DATA,
+) -> Result<(String, u32), ProbeError> {
     let mut need = 0u32;
     // SAFETY: set/data are borrowed from the live enumerator; only the required count is requested.
-    unsafe {
-        let _ = SetupDiGetDeviceInterfaceDetailW(set, data, None, 0, Some(&mut need), None);
-    }
-    if need == 0 {
-        return None;
+    let sized =
+        unsafe { SetupDiGetDeviceInterfaceDetailW(set, data, None, 0, Some(&mut need), None) };
+    let header = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+    if need < header || need > 1 << 20 {
+        return Err(match sized {
+            Err(error) if error.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
+                ProbeError::native(error)
+            }
+            _ => ProbeError::invalid("The device interface path size is invalid."),
+        });
     }
     let mut buf = vec![0u64; (need as usize).div_ceil(8)];
     let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
@@ -313,11 +349,11 @@ fn interface_detail(set: HDEVINFO, data: &SP_DEVICE_INTERFACE_DATA) -> Option<(S
     unsafe {
         (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
         SetupDiGetDeviceInterfaceDetailW(set, data, Some(detail), need, None, Some(&mut info))
-            .ok()?;
+            .map_err(ProbeError::native)?;
         let p = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
         let max = (need as usize - 4) / 2;
         let s = std::slice::from_raw_parts(p, max);
-        Some((from_wide(s), info.DevInst))
+        Ok((from_wide(s), info.DevInst))
     }
 }
 
@@ -349,34 +385,72 @@ fn bus_kind(t: STORAGE_BUS_TYPE) -> BusKind {
 }
 
 fn disk(dev: &Device) -> Option<Disk> {
-    let h = open_device(&dev.path)?;
-    let desc = ioctl(
+    disk_checked(dev, &mut Vec::new())
+}
+
+fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> {
+    let source = |part: &str| format!("Disk {} {part}", dev.number);
+    let h = match open_device_checked(&dev.path) {
+        Ok(handle) => handle,
+        Err(error) => {
+            note(diagnostics, source("access"), error);
+            return None;
+        }
+    };
+    let descriptor = ioctl_checked(
         &h,
         IOCTL_STORAGE_QUERY_PROPERTY,
         Some(&property_query(StorageDeviceProperty)),
-    )?;
-    let d: STORAGE_DEVICE_DESCRIPTOR = read(&desc, 0)?;
+        512,
+    )
+    .and_then(|desc| {
+        let d: STORAGE_DEVICE_DESCRIPTOR = read(&desc, 0)
+            .ok_or_else(|| ProbeError::invalid("The device descriptor is truncated."))?;
+        Ok((desc, d))
+    });
+    let (desc, d) = match descriptor {
+        Ok(descriptor) => descriptor,
+        Err(error) => {
+            note(diagnostics, source("descriptor"), error);
+            return None;
+        }
+    };
     let vendor = ascii_at(&desc, d.VendorIdOffset);
     let product = ascii_at(&desc, d.ProductIdOffset);
     let model = match (vendor.is_empty(), product.starts_with(&vendor)) {
         (false, false) => format!("{vendor} {product}"),
         _ => product,
     };
-    let media = ioctl(
+    let media = match ioctl_checked(
         &h,
         IOCTL_STORAGE_QUERY_PROPERTY,
         Some(&property_query(StorageDeviceSeekPenaltyProperty)),
+        512,
     )
-    .and_then(|b| read::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(&b, 0))
-    .map_or(MediaKind::Unknown, |s| {
-        if s.IncursSeekPenalty != 0 {
-            MediaKind::Hdd
-        } else {
-            MediaKind::Ssd
+    .and_then(|b| {
+        read::<DEVICE_SEEK_PENALTY_DESCRIPTOR>(&b, 0)
+            .ok_or_else(|| ProbeError::invalid("The seek-penalty reply is truncated."))
+    }) {
+        Ok(s) if s.IncursSeekPenalty != 0 => MediaKind::Hdd,
+        Ok(_) => MediaKind::Ssd,
+        // Many USB and virtual disks don't implement this optional probe; Unknown says so.
+        Err(error) if error.kind == ReadIssueKind::Unsupported => MediaKind::Unknown,
+        Err(error) => {
+            note(diagnostics, source("media type"), error);
+            MediaKind::Unknown
         }
+    };
+    let geo = ioctl_checked(&h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None, 512).and_then(|b| {
+        read::<DISK_GEOMETRY_EX>(&b, 0)
+            .ok_or_else(|| ProbeError::invalid("The disk geometry reply is truncated."))
     });
-    let geo = ioctl(&h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None)
-        .and_then(|b| read::<DISK_GEOMETRY_EX>(&b, 0));
+    let geo = match geo {
+        Ok(geo) => Some(geo),
+        Err(error) => {
+            note(diagnostics, source("geometry"), error);
+            None
+        }
+    };
     let size = geo.map_or(0, |g| g.DiskSize as u64);
     let sector_size = geo.map_or(512, |g| g.Geometry.BytesPerSector.max(512));
     let mut out = Disk {
@@ -388,43 +462,75 @@ fn disk(dev: &Device) -> Option<Disk> {
         removable: d.RemovableMedia != 0,
         size,
         sector_size,
-        style: PartitionStyle::Raw,
+        style: PartitionStyle::Unknown,
         usable: (0, size),
         partitions: Vec::new(),
         health: Health::Unknown,
         image: None,
     };
-    if let Some(b) = ioctl(&h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, None) {
-        layout(&b, &mut out);
+    let layout = ioctl_checked(&h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, None, 512)
+        .and_then(|b| layout(&b, &mut out));
+    if let Err(error) = layout {
+        out.style = PartitionStyle::Unknown;
+        note(diagnostics, source("partition layout"), error);
     }
     Some(out)
 }
 
-fn layout(b: &[u8], disk: &mut Disk) {
-    let Some(l) = read::<DRIVE_LAYOUT_INFORMATION_EX>(b, 0) else {
-        return;
-    };
+/// Unknown is retained on failure: a missing layout is not an uninitialized disk.
+fn layout(b: &[u8], disk: &mut Disk) -> Result<(), ProbeError> {
+    let truncated = || ProbeError::invalid("The partition layout header is truncated.");
     let entries = std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry);
-    if l.PartitionStyle == PARTITION_STYLE_GPT.0 as u32 {
-        // SAFETY: the bounded native record identifies the union's GPT member.
-        let g = unsafe { l.Anonymous.Gpt };
+    // A layout without entries may legitimately end before the first PartitionEntry.
+    if b.len() < entries {
+        return Err(truncated());
+    }
+    let style = read::<u32>(
+        b,
+        std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionStyle),
+    )
+    .ok_or_else(truncated)?;
+    let count = read::<u32>(
+        b,
+        std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionCount),
+    )
+    .ok_or_else(truncated)?;
+    if style == PARTITION_STYLE_GPT.0 as u32 {
+        let g = read::<DRIVE_LAYOUT_INFORMATION_GPT>(
+            b,
+            std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, Anonymous),
+        )
+        .ok_or_else(truncated)?;
+        let end = g.StartingUsableOffset.checked_add(g.UsableLength);
+        let (Ok(start), Some(Ok(end))) = (
+            u64::try_from(g.StartingUsableOffset),
+            end.map(u64::try_from),
+        ) else {
+            return Err(ProbeError::invalid("The GPT usable range is invalid."));
+        };
         disk.style = PartitionStyle::Gpt;
-        disk.usable = (
-            g.StartingUsableOffset as u64,
-            (g.StartingUsableOffset + g.UsableLength) as u64,
-        );
-    } else if l.PartitionStyle == PARTITION_STYLE_MBR.0 as u32 {
+        disk.usable = (start, end);
+    } else if style == PARTITION_STYLE_MBR.0 as u32 {
         disk.style = PartitionStyle::Mbr;
         disk.usable = (disk.sector_size as u64, disk.size);
+    } else if style == PARTITION_STYLE_RAW.0 as u32 {
+        disk.style = PartitionStyle::Raw;
+        return Ok(());
     } else {
-        return;
+        return Err(ProbeError::invalid(format!(
+            "Unknown partition style {style}."
+        )));
     }
-    for i in 0..l.PartitionCount as usize {
-        let Some(p) = read::<PARTITION_INFORMATION_EX>(
-            b,
-            entries + i * size_of::<PARTITION_INFORMATION_EX>(),
-        ) else {
-            break;
+    for i in 0..count as usize {
+        let Some(p) = i
+            .checked_mul(size_of::<PARTITION_INFORMATION_EX>())
+            .and_then(|offset| offset.checked_add(entries))
+            .and_then(|offset| read::<PARTITION_INFORMATION_EX>(b, offset))
+        else {
+            disk.style = PartitionStyle::Unknown;
+            return Err(ProbeError::invalid(format!(
+                "The partition layout lists {count} entries but contains only {i}."
+            )));
         };
         let (ptype, name) = if p.PartitionStyle == PARTITION_STYLE_GPT {
             // SAFETY: the bounded partition record identifies the union's GPT member.
@@ -442,15 +548,26 @@ fn layout(b: &[u8], disk: &mut Disk) {
         if p.PartitionLength <= 0 {
             continue;
         }
+        let (Ok(offset), Ok(length)) = (
+            u64::try_from(p.StartingOffset),
+            u64::try_from(p.PartitionLength),
+        ) else {
+            disk.style = PartitionStyle::Unknown;
+            return Err(ProbeError::invalid(format!(
+                "Partition {} has a negative offset.",
+                p.PartitionNumber
+            )));
+        };
         disk.partitions.push(Partition {
             number: p.PartitionNumber,
-            offset: p.StartingOffset as u64,
-            length: p.PartitionLength as u64,
+            offset,
+            length,
             ptype,
             name,
             probed: None,
         });
     }
+    Ok(())
 }
 
 fn volume_extents(volume: &str) -> Vec<Extent> {
@@ -800,10 +917,12 @@ fn property_using(
 /// Full storage snapshot. Slow-ish (WMI, device probing): call from a worker thread.
 pub fn snapshot() -> Snapshot {
     let health = wmi_disks();
-    let mut disks: Vec<Disk> = devices()
+    let mut diagnostics = health.diagnostics;
+    let devices = devices_checked(&mut diagnostics);
+    let mut disks: Vec<Disk> = devices
         .iter()
         .filter(|d| d.kind == FILE_DEVICE_DISK)
-        .filter_map(disk)
+        .filter_map(|device| disk_checked(device, &mut diagnostics))
         .collect();
     for d in &mut disks {
         if let Some(&(h, m)) = health.value.get(&d.number) {
@@ -827,7 +946,7 @@ pub fn snapshot() -> Snapshot {
         disks,
         volumes,
         mappings: mappings(),
-        diagnostics: health.diagnostics,
+        diagnostics,
     }
 }
 
@@ -998,6 +1117,81 @@ mod tests {
                 ReadIssueKind::InvalidData
             );
         }
+    }
+
+    fn layout_reply(style: u32, count: u32, entries: usize) -> Vec<u8> {
+        let first = std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry);
+        let width = size_of::<PARTITION_INFORMATION_EX>();
+        let mut reply = vec![0; first + entries * width];
+        reply[..4].copy_from_slice(&style.to_le_bytes());
+        reply[4..8].copy_from_slice(&count.to_le_bytes());
+        for i in 0..entries {
+            // SAFETY: every zero-initialized PARTITION_INFORMATION_EX field is valid POD.
+            let mut p: PARTITION_INFORMATION_EX = unsafe { std::mem::zeroed() };
+            p.PartitionStyle = windows::Win32::System::Ioctl::PARTITION_STYLE(style as i32);
+            p.StartingOffset = ((i + 1) as i64) << 20;
+            p.PartitionLength = 1 << 20;
+            p.PartitionNumber = i as u32 + 1;
+            p.Anonymous.Mbr.PartitionType = 7;
+            // SAFETY: the copied range covers this one initialized local native record.
+            let bytes =
+                unsafe { std::slice::from_raw_parts(std::ptr::addr_of!(p).cast::<u8>(), width) };
+            reply[first + i * width..first + (i + 1) * width].copy_from_slice(bytes);
+        }
+        reply
+    }
+
+    fn unread_disk() -> Disk {
+        Disk {
+            number: 3,
+            model: String::new(),
+            serial: String::new(),
+            bus: BusKind::Sata,
+            media: MediaKind::Unknown,
+            removable: false,
+            size: 8 << 20,
+            sector_size: 512,
+            style: PartitionStyle::Unknown,
+            usable: (0, 8 << 20),
+            partitions: Vec::new(),
+            health: Health::Unknown,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn partition_layouts_distinguish_raw_from_unreadable_or_truncated_layouts() {
+        let mbr = PARTITION_STYLE_MBR.0 as u32;
+        let mut disk = unread_disk();
+        // RAW and empty layouts can end at the first entry offset.
+        layout(&layout_reply(PARTITION_STYLE_RAW.0 as u32, 0, 0), &mut disk).unwrap();
+        assert_eq!(disk.style, PartitionStyle::Raw);
+        let mut disk = unread_disk();
+        layout(&layout_reply(mbr, 2, 2), &mut disk).unwrap();
+        assert_eq!(disk.style, PartitionStyle::Mbr);
+        assert_eq!(disk.partitions.len(), 2);
+        for reply in [
+            layout_reply(mbr, 3, 2),
+            layout_reply(99, 0, 0),
+            layout_reply(mbr, 0, 0)[..7].to_vec(),
+        ] {
+            let mut disk = unread_disk();
+            let error = layout(&reply, &mut disk).unwrap_err();
+            assert_eq!(error.kind, ReadIssueKind::InvalidData);
+            assert_eq!(disk.style, PartitionStyle::Unknown);
+            assert!(
+                disk.segments()
+                    .iter()
+                    .all(|s| matches!(s, lucis_rover_storage::Segment::Partition(_)))
+            );
+        }
+        let mut negative = layout_reply(mbr, 1, 1);
+        let first = std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry)
+            + std::mem::offset_of!(PARTITION_INFORMATION_EX, StartingOffset);
+        negative[first..first + 8].copy_from_slice(&(-1i64).to_le_bytes());
+        let mut disk = unread_disk();
+        assert!(layout(&negative, &mut disk).is_err());
+        assert_eq!(disk.style, PartitionStyle::Unknown);
     }
 
     #[test]

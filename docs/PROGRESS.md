@@ -5467,6 +5467,34 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   WSL operation ran. WSL distribution discovery keeps its existing conservative
   late-failure policy; native device/volume/mapping suppression remains open.
 
+### Disk enumeration and unknown partition layouts (complete)
+- Source audit found that a failed or malformed partition-layout read silently
+  stayed `Raw`. Raw is shown as "Not initialized", so a managed disk without
+  readable partitions could offer **Initialize disk…** and display its whole
+  usable range as unallocated free space. The elevated helper still rechecks
+  Windows' RAW state before `Initialize-Disk`; no destructive bypass is claimed.
+- New `PartitionStyle::Unknown` means Windows didn't return a usable layout.
+  Unknown layouts show "Layout unavailable", list confirmed partitions only,
+  derive no free gaps/unallocated bytes, and offer neither initialization nor
+  New partition. Genuine RAW, MBR and GPT layouts keep existing behavior.
+- Layout parsing now reads only the header before entries, so real RAW/empty
+  replies that end at the first entry remain Raw. Unknown style values, short
+  headers, missing advertised entries, invalid GPT ranges and negative offsets
+  are explicit InvalidData. Device-list, interface, access, number, descriptor,
+  geometry, non-optional media and layout failures now reach Snapshot
+  diagnostics instead of silently hiding disks or facts. Unsupported optional
+  seek-penalty probes remain represented by Unknown media without a warning.
+- Two new supplied-data/model cases plus related regressions: **72 selected
+  pass** (51 app, 14 platform, seven storage). Isolated strict platform and
+  storage/app/helper/launcher all-target Clippy, three binary builds, formatting
+  and whitespace pass. First strict lint caught an undocumented unsafe block
+  introduced in enumeration; it was fixed before final gates. No hardware
+  inventory or prior-code native failure was executed, so this slice relies on
+  source evidence plus focused post-fix regressions rather than a runtime red.
+  Evidence: session `refactor-storage-diagnostics/disk-layout-*`.
+- Older snapshots containing Raw still deserialize. Volume, extent and mapping
+  native suppression, WMI blocking and delayed physical identity remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

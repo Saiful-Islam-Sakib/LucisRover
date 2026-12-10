@@ -65,6 +65,8 @@ pub enum PartitionStyle {
     Gpt,
     /// Uninitialised, or a filesystem written straight onto the disk ("superfloppy").
     Raw,
+    /// Windows didn't return a usable layout. This is not evidence of an uninitialized disk.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,11 +210,16 @@ impl Disk {
         };
         for i in parts {
             let p = &self.partitions[i];
-            gap(cursor, p.offset, &mut out);
+            if self.style != PartitionStyle::Unknown {
+                gap(cursor, p.offset, &mut out);
+            }
             out.push(Segment::Partition(i));
             cursor = cursor.max(p.offset + p.length);
         }
-        gap(cursor, end, &mut out);
+        // Without a confirmed layout, unlisted space may still be allocated.
+        if self.style != PartitionStyle::Unknown {
+            gap(cursor, end, &mut out);
+        }
         out
     }
 
@@ -279,6 +286,26 @@ mod tests {
 
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn unknown_layouts_never_advertise_unconfirmed_free_space() {
+        let mut d = disk(vec![part(1, 10 * GIB, GIB, PartType::Gpt(GPT_BASIC_DATA))]);
+        assert!(d.unallocated() > 0);
+        d.style = PartitionStyle::Unknown;
+        assert_eq!(d.segments(), [Segment::Partition(0)]);
+        assert_eq!(d.unallocated(), 0);
+        d.partitions.clear();
+        assert!(d.segments().is_empty());
+        let json = serde_json::to_string(&d.style).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PartitionStyle>(&json).unwrap(),
+            PartitionStyle::Unknown
+        );
+        assert_eq!(
+            serde_json::from_str::<PartitionStyle>("\"Raw\"").unwrap(),
+            PartitionStyle::Raw
+        );
+    }
 
     #[test]
     fn inventory_diagnostics_round_trip_without_changing_legacy_empty_snapshots() {
