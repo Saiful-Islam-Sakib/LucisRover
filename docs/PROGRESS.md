@@ -4647,6 +4647,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   `63a647e`; arbitrary namespace CAS/power-loss safety, update package publication/cleanup,
   other Phase 3-5 and full workspace/final system/regression gates remain unfinished.
 
+### Creator-bound directory publication prerequisite (complete)
+- The existing platform publication seam now accepts ordinary creator-owned directories
+  only with no replacement. It renames the original creation handle, never a later occupant
+  of the staging pathname. Regular-file publication/replacement and reparse rejection retain
+  their existing policy; directory collisions and NUL destinations cannot overwrite inputs.
+- Two actual owned regressions fail against the old file-only guard and pass with the
+  change, asserting directory/child identities, bytes, native UTF-16 names/display aliases,
+  staging replacement, post-publication child creation and empty-only cleanup.
+  The first fixture compile attempt had a borrowed temporary; it is not behavioral evidence.
+  All **68 selected cases pass** (nine platform/26 services/33 app archive+persistence), fmt,
+  strict platform/services/launcher/app all-target Clippy and whitespace pass
+  (`created-directory-publication-behavioral-red`, `created-directory-publication-gate`).
+  No new native UI/full-workspace/final-system or arbitrary namespace/power-loss claim.
+  Snapshot checkpoint: `de1650a`. Update package/publication/cleanup adoption and all other
+  tracked Phase 3-5/final gates remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

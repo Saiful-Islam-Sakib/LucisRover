@@ -92,15 +92,15 @@ impl CreatedEntry {
         &mut self.file
     }
 
-    /// Publishes this actual created file, never a later occupant of its staging pathname.
-    /// Replacement is unconditional; callers must enforce their own destination policy.
+    /// Publishes this actual entry, never a later occupant of its staging pathname.
+    /// Regular-file replacement is unconditional; directories cannot replace existing entries.
     pub fn publish(&self, destination: &Path, replace: bool) -> io::Result<()> {
-        if self.directory
+        if (self.directory && replace)
             || self.file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "only a regular created file can be published",
+                "publication requires a regular file or a no-replace ordinary directory",
             ));
         }
         rename(&self.file, destination, replace)
@@ -472,6 +472,128 @@ mod tests {
         entry.publish(&destination, true).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"new configuration");
         assert!(!stage.exists());
+    }
+
+    #[test]
+    fn directory_publication_keeps_the_creator_object_after_staging_replacement() {
+        let temp = Temp::new();
+        let stage = temp.0.join("stage");
+        let moved = temp.0.join("moved");
+        let destination = temp.0.join("version");
+        let directory = CreatedEntry::create_directory(&stage).unwrap();
+        let expected = directory.identity().unwrap();
+        let mut child = directory.create_file_child(OsStr::new("payload")).unwrap();
+        let child_identity = child.identity().unwrap();
+        child.file_mut().write_all(b"owned payload").unwrap();
+        child.file_mut().sync_all().unwrap();
+        drop(child);
+        std::fs::rename(&stage, &moved).unwrap();
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("payload"), b"foreign payload").unwrap();
+
+        directory.publish(&destination, false).unwrap();
+        assert_eq!(
+            super::super::FileReference::open(&destination)
+                .unwrap()
+                .identity(),
+            expected
+        );
+        assert_eq!(
+            super::super::FileReference::open(&destination.join("payload"))
+                .unwrap()
+                .identity(),
+            child_identity
+        );
+        assert_eq!(
+            std::fs::read(destination.join("payload")).unwrap(),
+            b"owned payload"
+        );
+        assert_eq!(
+            std::fs::read(stage.join("payload")).unwrap(),
+            b"foreign payload"
+        );
+        assert!(!moved.exists());
+        assert_eq!(
+            directory.discard().unwrap_err().kind(),
+            io::ErrorKind::DirectoryNotEmpty
+        );
+        let mut later = directory.create_file_child(OsStr::new("later")).unwrap();
+        later.file_mut().write_all(b"after publication").unwrap();
+        assert_eq!(
+            std::fs::read(destination.join("later")).unwrap(),
+            b"after publication"
+        );
+        later.discard().unwrap();
+        drop(later);
+        std::fs::remove_file(destination.join("payload")).unwrap();
+        directory.discard().unwrap();
+        drop(directory);
+        assert!(!destination.exists());
+        assert_eq!(
+            std::fs::read(stage.join("payload")).unwrap(),
+            b"foreign payload"
+        );
+    }
+
+    #[test]
+    fn directory_publication_rejects_replacement_and_retains_native_names() {
+        let temp = Temp::new();
+        let stage = temp.0.join("stage");
+        let directory = CreatedEntry::create_directory(&stage).unwrap();
+        let collision = temp.0.join("occupied");
+        std::fs::create_dir(&collision).unwrap();
+        std::fs::write(collision.join("foreign"), b"existing directory").unwrap();
+        assert!(directory.publish(&collision, false).is_err());
+        let file = temp.0.join("file");
+        std::fs::write(&file, b"existing file").unwrap();
+        assert!(directory.publish(&file, false).is_err());
+        assert!(stage.is_dir());
+        assert_eq!(
+            std::fs::read(collision.join("foreign")).unwrap(),
+            b"existing directory"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"existing file");
+        assert_eq!(
+            directory
+                .publish(&temp.0.join("version\0ignored"), false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        let raw = OsString::from_wide(&[0xd800, b'v' as u16, b'.' as u16, b' ' as u16]);
+        let destination = temp.0.join(&raw);
+        let alias = temp.0.join(raw.to_string_lossy().as_ref());
+        let alias = lucis_rover_core::path::os_path(&alias);
+        std::fs::create_dir(&alias).unwrap();
+        std::fs::write(alias.join("foreign"), b"display alias").unwrap();
+        let expected = directory.identity().unwrap();
+        directory.publish(&destination, false).unwrap();
+        assert_eq!(
+            super::super::FileReference::open(&destination)
+                .unwrap()
+                .identity(),
+            expected
+        );
+        assert_eq!(
+            std::fs::read(alias.join("foreign")).unwrap(),
+            b"display alias"
+        );
+        assert_eq!(
+            directory
+                .publish(&temp.0.join("not-created"), true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(!temp.0.join("not-created").exists());
+        directory.discard().unwrap();
+        drop(directory);
+        assert!(std::fs::symlink_metadata(lucis_rover_core::path::os_path(&destination)).is_err());
+        assert_eq!(
+            std::fs::read(alias.join("foreign")).unwrap(),
+            b"display alias"
+        );
     }
 
     #[test]
