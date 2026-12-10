@@ -1,6 +1,8 @@
 //! Plugins: script actions (context menu, palette, toolbar, shortcuts) and sandboxed
 //! WebAssembly previews and list columns. See `docs/PLUGINS.md`.
 
+#![forbid(unsafe_code)]
+
 pub mod action;
 mod discovery;
 mod load;

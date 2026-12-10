@@ -3,6 +3,7 @@
 //! bad and the previous one starts instead, so a broken update can't lock the user out.
 
 #![windows_subsystem = "windows"]
+#![forbid(unsafe_code)]
 
 use std::{
     process::{Child, Command},
@@ -124,14 +125,5 @@ fn message(text: &str) {
     if std::env::var_os("LUCIS_ROVER_LAUNCHER_QUIET").is_some() {
         return;
     }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
-    }
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (t, c) = (wide(text), wide("Lucis Rover File Manager"));
-    // MB_OK | MB_ICONWARNING
-    unsafe {
-        MessageBoxW(0, t.as_ptr(), c.as_ptr(), 0x30);
-    }
+    lucis_rover_platform::desktop::show_warning("Lucis Rover File Manager", text);
 }

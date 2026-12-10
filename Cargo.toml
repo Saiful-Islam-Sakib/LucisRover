@@ -54,6 +54,7 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
+unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "warn"
 
 [workspace.lints.clippy]

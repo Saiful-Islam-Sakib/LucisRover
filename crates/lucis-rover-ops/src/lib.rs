@@ -1,6 +1,8 @@
 //! File operations: dry-run planner, executor with conflict/error handling, undo journal.
 //! Platform services (Recycle Bin, fast copy, lock holders) come through [`platform::Platform`].
 
+#![forbid(unsafe_code)]
+
 pub mod batch;
 pub mod compare;
 pub mod du;

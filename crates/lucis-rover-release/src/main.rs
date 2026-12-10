@@ -12,6 +12,8 @@
 //! release key and copies its certificate into `update.json`, which is published next to the
 //! package. Keep private keys secret and out of the repository.
 
+#![forbid(unsafe_code)]
+
 use std::{fs, path::Path, process::ExitCode};
 
 use ed25519_dalek::{Signer, SigningKey};

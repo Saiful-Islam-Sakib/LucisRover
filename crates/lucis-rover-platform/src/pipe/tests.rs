@@ -1,7 +1,5 @@
 use super::*;
 use std::{
-    fs::{File, OpenOptions},
-    os::windows::fs::OpenOptionsExt,
     sync::{Arc, mpsc},
     thread,
     time::Duration,
@@ -16,12 +14,7 @@ fn name() -> std::ffi::OsString {
 }
 
 fn client(name: &OsStr) -> File {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(0)
-        .open(name)
-        .unwrap()
+    connect_client(name).unwrap()
 }
 
 fn bounded<'a>(cancel: Option<&'a AtomicBool>) -> Control<'a> {
@@ -29,6 +22,15 @@ fn bounded<'a>(cancel: Option<&'a AtomicBool>) -> Control<'a> {
         deadline: Some(Instant::now() + Duration::from_secs(3)),
         cancel,
     }
+}
+
+#[test]
+fn client_rejects_embedded_nul_instead_of_opening_its_prefix() {
+    let name = name();
+    let _server = Server::create(&name).unwrap();
+    let mut alias = name;
+    alias.push("\0another-pipe");
+    assert!(connect_client(&alias).is_err());
 }
 
 #[test]

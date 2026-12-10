@@ -1,5 +1,5 @@
-//! Enumerates disks, partitions, volumes and drive mappings without admin rights.
-//! Disk handles are opened with zero access: the IOCTLs used here are FILE_ANY_ACCESS.
+//! Native storage inventory and administrator-helper adapters.
+//! Inventory disk handles use zero access: their IOCTLs are FILE_ANY_ACCESS.
 
 use std::{collections::HashMap, ffi::c_void, mem::size_of};
 
@@ -60,6 +60,8 @@ use windows::{
 };
 
 use crate::wstr::{from_wide, wide};
+
+pub mod admin;
 
 /// Closes the handle on drop.
 struct Handle(HANDLE);

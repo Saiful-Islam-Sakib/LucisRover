@@ -1,5 +1,6 @@
 use std::{
     ffi::OsStr,
+    fs::File,
     io::{self, Read, Write},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     pin::Pin,
@@ -13,7 +14,8 @@ use windows::Win32::{
         WAIT_TIMEOUT, WIN32_ERROR,
     },
     Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+        FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
         WriteFile,
     },
     System::{
@@ -25,6 +27,27 @@ use windows::Win32::{
         Threading::{CreateEventW, ResetEvent, WaitForSingleObject},
     },
 };
+
+pub fn connect_client(pipe_name: &OsStr) -> Result<File, String> {
+    let pipe_name = crate::wstr::wide_checked(pipe_name)
+        .map_err(|error| format!("Couldn't connect to the app: {error}"))?;
+    // SAFETY: the checked terminated name stays live; a successful synchronous
+    // read/write handle is transferred exactly once to the returned File.
+    let handle = unsafe {
+        CreateFileW(
+            windows::core::PCWSTR(pipe_name.as_ptr()),
+            0x8000_0000 | 0x4000_0000,
+            FILE_SHARE_MODE(0),
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    }
+    .map_err(|e| format!("Couldn't connect to the app: {e}"))?;
+    // SAFETY: CreateFileW succeeded and no other owner holds this returned handle.
+    Ok(unsafe { File::from_raw_handle(handle.0) })
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct Control<'a> {

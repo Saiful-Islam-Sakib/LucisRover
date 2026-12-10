@@ -16,7 +16,9 @@ use windows::{
             Shell::{
                 SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, ShellExecuteExW,
             },
-            WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
+            WindowsAndMessaging::{
+                MB_ICONERROR, MB_ICONWARNING, MB_OK, MESSAGEBOX_STYLE, MessageBoxW, SW_SHOWNORMAL,
+            },
         },
     },
     core::PCWSTR,
@@ -80,6 +82,14 @@ pub fn suppress_critical_error_dialogs() {
 }
 
 pub fn show_error(title: &str, message: &str) {
+    show_message(title, message, MB_ICONERROR);
+}
+
+pub fn show_warning(title: &str, message: &str) {
+    show_message(title, message, MB_ICONWARNING);
+}
+
+fn show_message(title: &str, message: &str, icon: MESSAGEBOX_STYLE) {
     let title = wide(std::ffi::OsStr::new(title));
     let message = wide(std::ffi::OsStr::new(message));
     // SAFETY: Both terminated strings stay live until the modal native call returns.
@@ -88,7 +98,7 @@ pub fn show_error(title: &str, message: &str) {
             None,
             PCWSTR(message.as_ptr()),
             PCWSTR(title.as_ptr()),
-            MB_OK | MB_ICONERROR,
+            MB_OK | icon,
         );
     }
 }

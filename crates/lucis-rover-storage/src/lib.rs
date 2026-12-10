@@ -1,5 +1,7 @@
 //! Platform-neutral storage model: disks, partitions, volumes, filesystem detection from
-//! raw superblocks, and partition-type names. Windows enumeration lives in the app.
+//! raw superblocks, and partition-type names. Windows enumeration lives in platform.
+
+#![forbid(unsafe_code)]
 
 pub mod detect;
 pub mod helper;

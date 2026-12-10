@@ -2641,7 +2641,6 @@ dependencies = [
  "lucis-rover-platform",
  "lucis-rover-storage",
  "serde_json",
- "windows 0.101.0",
 ]
 
 [[package]]

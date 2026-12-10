@@ -4537,6 +4537,38 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   separate integrity/provider work. Helper/launcher native boundaries and other
   remaining Phase 3-5/final gates are unfinished.
 
+### Workspace native unsafe isolation (complete)
+- Helper disk/volume validation and mount-point adapters now live in platform's
+  `storage/admin`; the helper retains its protocol, PowerShell/WSL policy and
+  dispatch. Existing storage handle/read/string primitives are reused, including
+  the system-disk guard consumed by `diskadmin`. The mount-validator case moves
+  unchanged. The production synchronous pipe client replaces the test-only client
+  in the existing private-pipe cases; its checked input also rejects NUL aliases.
+- Launcher warning presentation shares the existing platform message-box adapter,
+  preserving title, warning flags, logging and quiet mode. No real message box is
+  displayed. Twelve non-platform binary/library roots now forbid unsafe. The
+  workspace denies unsafe for auxiliary targets too, with the one explicit
+  Windows-platform exception; platform still denies undocumented unsafe blocks.
+- Ten moved native/validation bodies and 21 retained helper bodies are source-
+  verified against `83a2ec5`. Native pipe flags/handle/error behavior, launcher
+  outside-message code and the shared message body match after declared seams.
+  The existing SystemInformation feature moves to platform; Cargo.lock only drops
+  the helper's direct Windows edge. No package versions or persistence formats change.
+- Formatting, isolated strict platform and full all-target workspace Clippy, all
+  **1,127 runnable workspace cases / nine ignored**, app/helper/launcher builds
+  and whitespace pass (`workspace-native-isolation-gate`). This includes
+  **692 app cases / eight ignored**, 177 platform cases and supervised actual
+  launcher rollback/metadata cases; the targeted pipe/helper/launcher gate passes
+  22 cases / one ignored. The initial generic-borrow lint and proof-script comment
+  normalization are corrected, not original-product behavioral-red evidence.
+  Evidence: `refactor-platform/{verify-helper-boundaries.py,native-isolation-workspace.log,workspace-isolation-verification.json}`.
+- This completes R4's unsafe-boundary extraction, not storage/provider/target
+  integrity or the final system gate. Owned native/process/filesystem fixtures
+  and read-only logical-drive discovery execute; real Bin/shared clipboard,
+  account/credential, installer/UAC, mount/eject/disk/registry mutations and new
+  native UI are not exercised. Response integrity, other remaining Phase 3-5
+  work and final full system/regression checks remain tracked separately.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -1,5 +1,7 @@
 //! Platform-neutral state and filesystem logic for Lucis Rover. No UI code lives here.
 
+#![forbid(unsafe_code)]
+
 pub mod entry;
 pub mod error;
 pub mod filter;
