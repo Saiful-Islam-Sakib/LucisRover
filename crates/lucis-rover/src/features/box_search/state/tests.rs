@@ -913,3 +913,97 @@ fn walk_finds_matches_below_the_folder() {
     names.sort();
     assert_eq!(names, ["deep.txt", "top.txt"]);
 }
+
+#[cfg(windows)]
+fn native_search_tree() -> (Fixture, PathBuf, Vec<PathBuf>) {
+    use lucis_rover_core::path::os_path;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    let fixture = Fixture::new();
+    let root = fixture.0.join("selected. ");
+    let alias = fixture.0.join("selected");
+    fs::create_dir(os_path(&root)).unwrap();
+    fs::create_dir(&alias).unwrap();
+    fs::write(
+        alias.join("outside.txt"),
+        b"needle outside the selected root",
+    )
+    .unwrap();
+    let mut paths = Vec::new();
+    for (index, unit) in [0xd800, 0xd801, 0xfffd].into_iter().enumerate() {
+        let name = OsString::from_wide(&[unit, b'.' as u16, b't' as u16, b'x' as u16, b't' as u16]);
+        let path = root.join(name);
+        fs::write(
+            os_path(&path),
+            format!("needle owned native source {index}"),
+        )
+        .unwrap();
+        paths.push(path);
+    }
+    let nested = root.join("nested. ");
+    fs::create_dir(os_path(&nested)).unwrap();
+    let deep = nested.join("deep.txt");
+    fs::write(os_path(&deep), b"needle owned nested source").unwrap();
+    paths.push(deep);
+    (fixture, root, paths)
+}
+
+#[cfg(windows)]
+#[test]
+fn native_toolbar_name_walk_stays_in_the_selected_literal_tree() {
+    let (fixture, root, mut expected) = native_search_tree();
+    let mut last = None;
+    walk(
+        &root,
+        &Query::parse("*.txt").unwrap(),
+        Visibility::default(),
+        &AtomicBool::new(false),
+        Instant::now(),
+        |found| last = Some(found),
+    );
+    let found = last.unwrap();
+    assert!(!found.partial && !found.indexed);
+    assert_eq!(found.total, expected.len());
+    let mut actual = found
+        .entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect::<Vec<_>>();
+    actual.sort();
+    expected.sort();
+    assert_eq!(actual, expected);
+    let cleanup = fixture.0.clone();
+    drop(fixture);
+    assert!(!cleanup.exists(), "native fixture cleanup failed");
+}
+
+#[cfg(windows)]
+#[test]
+fn native_toolbar_content_walk_keeps_distinct_native_results() {
+    let (fixture, root, mut expected) = native_search_tree();
+    let job = ContentJob {
+        folder: root,
+        terms: vec!["needle".into()],
+        query: None,
+        vis: Visibility::default(),
+        everything: false,
+        index: None,
+    };
+    let mut last = None;
+    job.run(&AtomicBool::new(false), |found| last = Some(found))
+        .unwrap();
+    let found = last.unwrap();
+    assert!(!found.partial && !found.indexed);
+    assert_eq!(found.total, expected.len());
+    let mut actual = found
+        .entries
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect::<Vec<_>>();
+    actual.sort();
+    expected.sort();
+    assert_eq!(actual, expected);
+    let cleanup = fixture.0.clone();
+    drop(fixture);
+    assert!(!cleanup.exists(), "native fixture cleanup failed");
+}

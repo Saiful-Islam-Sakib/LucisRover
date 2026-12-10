@@ -5037,6 +5037,22 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   search roots, other location/provider consumers, symbolic ownership and remaining
   Phase 3-5/full workspace/system/regression work are still open.
 
+### Native toolbar search-root verification (complete)
+- Owned literal-root/deeper-folder fixtures distinguish trailing-dot-space folders
+  from an existing trimmed sibling. Three different UTF-16 filenames have the same
+  displayed name. Both recursive name search and authoritative content search
+  already return all four exact selected paths, not the sibling's matching file.
+- Both new cases pass against the unchanged production readers. This refutes the
+  suspected root-alias failure for these fixtures; no speculative reader rewrite
+  was made. Content-result deduplication already retains `PathBuf` identities.
+  Exact fixture cleanup is asserted.
+- All **21 toolbar-search state cases** pass, with formatting, strict app all-target
+  Clippy and whitespace checks. Evidence: session `refactor-native-location/
+  toolbar-native-{initial,gate}.log`. These are preservation regressions, not two
+  reproduced/fixed bugs, native GUI coverage or universal provider equivalence.
+  Advanced-search drafts, drag/drop metadata/volume policy, filesystem-aware case
+  handling and the other remaining Phase 3-5/final gates still require work.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
