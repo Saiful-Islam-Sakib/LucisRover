@@ -5129,6 +5129,44 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   self-holder-native.log`. No unrelated process, actual RM shutdown, real clipboard,
   account, Bin, device or admin operation was used. No pixel-equivalence claim.
 
+### External cloud native paths (complete)
+- The original three red cases reproduce stripped private-key whitespace, a cache
+  argument lacking its required literal namespace, and missed mounted-drive
+  classification when a later filename contains unpaired UTF-16.
+- Configuration, executable and cache paths now share checked native preparation.
+  Unsupported UTF-16, NUL and drive-relative paths fail before credential/backend
+  preparation. Cache validation precedes opening the encrypted configuration.
+  Native-aware discovery and bundled-tool paths no longer inspect a trimmed alias.
+- Private-key fields keep their whitespace in both the form and backend arguments.
+  Ordinary absolute and relative records retain compatible spelling; literal names
+  use the required resolved namespace. Fallible pairs propagate through preflight,
+  saves and reconciliation. An unsupported requested key records Unchanged before
+  credential access. Existing ambiguous literal records are not silently migrated.
+- Mount preparation now confirms the saved public fields against fresh backend
+  readback before starting a mount. This distinguishes a newly acknowledged literal
+  key path from an older unprefixed alias without guessing or rewriting configuration.
+  Public-field agreement does not prove credentials/account or lease a filesystem object.
+- Explicit compatibility limit: private-key tilde/dollar expressions, INI references
+  and newlines are rejected rather than expanded into a different literal target.
+  Use an explicit supported path; literal dollar/reference names are unsupported.
+  Upstream source verified at rclone `d281d507e24271e62fead16024de25dff6bfc945`:
+  `backend/sftp/sftp.go` expands KeyFile before reading it; `lib/env/env.go`
+  applies home/environment expansion; `fs/config/configfile/configfile.go`
+  checks interpolation references. No backend version or local dependency changed.
+- Mounted-drive classification now reads the native drive prefix, including verbatim
+  paths; a non-Unicode leaf cannot bypass it. UNC paths remain non-drive paths.
+- Eight added regressions include actual owned literal/alias bytes, ordinary existing
+  backend records, exact namespace acknowledgment, read-only mount preflight, rejected
+  pre-effect requests and unstarted cache commands. **161 selected cases pass** across
+  cloud, components, jobs and lock-holder owners; formatting, strict app all-target
+  Clippy, app build and whitespace pass. Evidence: session `refactor-native-location/
+  cloud-{paths-red,drive-red,paths-final-gate,paths-strict,paths-build}.log`.
+  The first builder Result placement was a corrected compile issue, not behavioral red.
+- No real rclone/account/credential/mount/installation/UAC/clipboard/Bin/device action
+  or new GUI/full-workspace/final-system result is claimed. Native case/provider,
+  symbolic producer ownership, delayed target guards, broader service/CI/docs and
+  final system/regression work remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

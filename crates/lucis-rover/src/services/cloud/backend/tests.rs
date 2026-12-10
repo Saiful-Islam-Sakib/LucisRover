@@ -152,6 +152,73 @@ impl Backend for Fake {
 }
 
 #[test]
+fn ordinary_private_key_records_remain_compatible_with_backend_preflight() {
+    for key in [r"C:\owned\key", r"owned\key", r"..\owned\key"] {
+        let mut conn = connection(Kind::Sftp);
+        conn.values.insert("key_file".into(), key.into());
+        let before = dump(&conn, &[("host", "fixture.invalid"), ("key_file", key)]);
+        let mut backend = Fake::new(conn.kind, &before, &before);
+        let receipts = RefCell::new(Vec::new());
+        backend
+            .save(&conn, Some(&conn), Remote::new(), &receipts)
+            .unwrap();
+        assert!(backend.writes[0].contains(&format!("key_file={key}")));
+        assert_eq!(*receipts.borrow(), [Receipt::Saved]);
+    }
+}
+
+#[test]
+fn private_key_literal_namespaces_require_exact_backend_acknowledgment() {
+    let mut conn = connection(Kind::Sftp);
+    conn.values
+        .insert("key_file".into(), r"C:\owned\key ".into());
+    let literal = dump(
+        &conn,
+        &[
+            ("host", "fixture.invalid"),
+            ("key_file", r"\\?\C:\owned\key "),
+        ],
+    );
+    let mut backend = Fake::new(conn.kind, "{}", &literal);
+    let receipts = RefCell::new(Vec::new());
+    backend.save(&conn, None, Remote::new(), &receipts).unwrap();
+    assert!(backend.writes[0].contains(&r"key_file=\\?\C:\owned\key ".into()));
+    assert_eq!(*receipts.borrow(), [Receipt::Saved]);
+
+    let legacy = dump(
+        &conn,
+        &[("host", "fixture.invalid"), ("key_file", r"C:\owned\key ")],
+    );
+    let mut backend = Fake::new(conn.kind, &legacy, &literal);
+    let receipts = RefCell::new(Vec::new());
+    let error = backend
+        .save(&conn, Some(&conn), Remote::new(), &receipts)
+        .unwrap_err();
+    assert!(error.contains("no longer matches"), "{error}");
+    assert!(backend.writes.is_empty());
+    assert!(receipts.borrow().is_empty());
+}
+
+#[test]
+fn mount_preflight_does_not_adopt_legacy_private_key_aliases_or_mutate_configuration() {
+    let mut conn = connection(Kind::Sftp);
+    conn.values
+        .insert("key_file".into(), r"C:\owned\key ".into());
+    for (key, matches) in [
+        (r"\\?\C:\owned\key ", true),
+        (r"C:\owned\key ", false),
+        (r"C:\owned\key", false),
+    ] {
+        let current = dump(&conn, &[("host", "fixture.invalid"), ("key_file", key)]);
+        let mut backend = Fake::new(conn.kind, &current, "{}");
+        let result = confirm_connection(&mut backend, &conn, &AtomicBool::new(false));
+        assert_eq!(result.is_ok(), matches, "{result:?}");
+        assert!(backend.writes.is_empty());
+        assert!(backend.obscured.is_empty());
+    }
+}
+
+#[test]
 fn create_collisions_and_changed_existing_remotes_stop_before_mutation() {
     let conn = connection(Kind::Sftp);
     let before = dump(&conn, &[("host", "foreign.invalid")]);

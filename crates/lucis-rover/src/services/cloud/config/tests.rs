@@ -355,3 +355,25 @@ fn native_override_targets_do_not_fall_back_to_another_configurations_key() {
     );
     assert!(backend_path(Path::new("owned\0alias")).is_err());
 }
+
+#[test]
+fn all_external_cloud_paths_reject_unrepresentable_or_ambiguous_names() {
+    let invalid = OsString::from_wide(&[b'C'.into(), b':'.into(), b'\\'.into(), 0xd800]);
+    for role in [
+        "the cloud cache path",
+        "the rclone executable path",
+        "the SFTP private-key path",
+    ] {
+        let error = external_path(Path::new(&invalid), role).unwrap_err();
+        assert!(
+            error.contains("invalid UTF-16") && error.contains(role),
+            "{error}"
+        );
+        assert!(external_path(Path::new("owned\0alias"), role).is_err());
+        assert!(
+            external_path(Path::new("Q:ambiguous"), role)
+                .unwrap_err()
+                .contains("drive-relative")
+        );
+    }
+}

@@ -162,7 +162,10 @@ pub fn bundled_dir() -> Option<PathBuf> {
 }
 
 pub fn bundled(name: &str) -> Option<PathBuf> {
-    bundled_dir().map(|d| d.join(name)).filter(|p| p.is_file())
+    bundled_dir()
+        .map(|d| d.join(name))
+        .filter(|p| lucis_rover_ops::osfs::metadata(p).is_ok_and(|metadata| metadata.is_file()))
+        .map(|p| lucis_rover_ops::osfs::os_path(&p).into_owned())
 }
 
 fn detect_all(cancel: Option<&AtomicBool>) -> HashMap<Comp, Info> {

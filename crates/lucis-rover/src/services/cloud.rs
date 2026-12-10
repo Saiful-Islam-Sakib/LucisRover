@@ -402,15 +402,53 @@ pub fn validate(
     if kind == Kind::S3 && root.trim().trim_matches('/').is_empty() {
         return Err("Enter the bucket name.".into());
     }
+    config_pairs(kind, values, false)?;
     Ok(())
 }
 
+pub(crate) fn configuration_value<'a>(key: &str, value: &'a str) -> &'a str {
+    if key == "key_file" {
+        value
+    } else {
+        value.trim()
+    }
+}
+
 /// `key=value` arguments for `rclone config create/update`.
-fn config_pairs(kind: Kind, values: &BTreeMap<String, String>, update: bool) -> Vec<String> {
+fn config_pairs(
+    kind: Kind,
+    values: &BTreeMap<String, String>,
+    update: bool,
+) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    let get = |k: &str| values.get(k).map(|s| s.trim()).unwrap_or("");
+    let get = |k: &str| {
+        values
+            .get(k)
+            .map(|s| configuration_value(k, s))
+            .unwrap_or("")
+    };
     for fd in kind.fields() {
         let v = get(fd.key);
+        let native;
+        let v = if fd.key == "key_file" && !v.is_empty() {
+            if v.starts_with('~') || v.contains('$') || v.contains("%(") || v.contains(['\r', '\n'])
+            {
+                return Err("rclone expands tilde/dollar expressions and INI references in private-key paths. Use an explicit path without those expressions or newlines; literal expression names are unsupported and no backend request was started.".into());
+            }
+            native = config::external_path(Path::new(v), "the SFTP private-key path")?;
+            // Ordinary relative records keep their existing backend spelling.
+            if Path::new(v).is_absolute()
+                || matches!(native.components().next(), Some(std::path::Component::Prefix(prefix)) if prefix.kind().is_verbatim())
+            {
+                native
+                    .to_str()
+                    .ok_or("rclone requires a Unicode private-key path.")?
+            } else {
+                v
+            }
+        } else {
+            v
+        };
         match (fd.key, fd.kind) {
             ("tls", _) if kind == Kind::Ftp => {
                 let tls = if v.is_empty() { fd.default } else { v };
@@ -428,7 +466,7 @@ fn config_pairs(kind: Kind, values: &BTreeMap<String, String>, update: bool) -> 
         Kind::S3 => out.push("env_auth=false".into()),
         _ => {}
     }
-    out
+    Ok(out)
 }
 
 /// The last meaningful line of rclone's log output, without timestamps and levels.
@@ -518,7 +556,9 @@ fn winfsp_dir_from_registry() -> Option<PathBuf> {
 /// made while the app runs isn't on this process's PATH yet).
 pub fn find_rclone() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LUCIS_ROVER_RCLONE") {
-        return Some(PathBuf::from(p)).filter(|p| p.is_file());
+        return Some(PathBuf::from(p))
+            .filter(|p| lucis_rover_ops::osfs::metadata(p).is_ok_and(|metadata| metadata.is_file()))
+            .map(|p| lucis_rover_ops::osfs::os_path(&p).into_owned());
     }
     if let Some(p) = crate::tools::bundled("rclone.exe") {
         return Some(p);
@@ -548,7 +588,10 @@ pub fn find_rclone() -> Option<PathBuf> {
     }
     cands.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin\rclone.exe"));
     cands.push(PathBuf::from(r"C:\Program Files\rclone\rclone.exe"));
-    cands.into_iter().find(|p| p.is_file())
+    cands
+        .into_iter()
+        .find(|p| lucis_rover_ops::osfs::metadata(p).is_ok_and(|metadata| metadata.is_file()))
+        .map(|p| lucis_rover_ops::osfs::os_path(&p).into_owned())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -582,7 +625,10 @@ struct Rc {
 
 impl Rc {
     fn existing() -> Result<(Self, lucis_rover_platform::credentials::StoreLock), String> {
-        let exe = find_rclone().ok_or("rclone isn't installed.")?;
+        let exe = config::external_path(
+            &find_rclone().ok_or("rclone isn't installed.")?,
+            "the rclone executable path",
+        )?;
         let dir = AppDirs::discover()
             .data
             .ok_or("There's no settings folder.")?;
@@ -594,7 +640,10 @@ impl Rc {
     /// Finds rclone, gets (or makes) the config key, and makes sure the config file exists and
     /// is encrypted.
     fn open() -> Result<Self, String> {
-        let exe = find_rclone().ok_or("rclone isn't installed.")?;
+        let exe = config::external_path(
+            &find_rclone().ok_or("rclone isn't installed.")?,
+            "the rclone executable path",
+        )?;
         let dir = AppDirs::discover()
             .data
             .ok_or("There's no settings folder.")?;
@@ -708,6 +757,12 @@ impl Cloud {
             receipt(Receipt::Unchanged)?;
             return Err("The cloud request was cancelled before starting backend work.".into());
         }
+        if let Change::Save { connection, .. } = change
+            && let Err(error) = config_pairs(connection.kind, &connection.values, false)
+        {
+            receipt(Receipt::Unchanged)?;
+            return Err(error);
+        }
         let _writer = match self.configuration_lease() {
             Ok(writer) => writer,
             Err(error) => {
@@ -749,9 +804,15 @@ pub fn drive_root(letter: char) -> PathBuf {
 
 /// Is this path on a drive one of our connections has mounted?
 pub fn letter_of(p: &Path) -> Option<char> {
-    let s = p.to_str()?;
-    let b = s.as_bytes();
-    (b.len() >= 2 && b[1] == b':').then(|| (b[0] as char).to_ascii_uppercase())
+    match p.components().next()? {
+        std::path::Component::Prefix(prefix) => match prefix.kind() {
+            std::path::Prefix::Disk(drive) | std::path::Prefix::VerbatimDisk(drive) => {
+                Some(char::from(drive).to_ascii_uppercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -836,7 +897,7 @@ mod tests {
             ("tls", "implicit"),
             ("pass", ""),
         ]);
-        let p = config_pairs(Kind::Ftp, &v, false);
+        let p = config_pairs(Kind::Ftp, &v, false).unwrap();
         assert!(p.contains(&"host=h".into()));
         assert!(p.contains(&"tls=true".into()));
         assert!(p.contains(&"explicit_tls=false".into()));
@@ -844,10 +905,101 @@ mod tests {
         assert!(!p.iter().any(|s| s.starts_with("pass=")));
         assert!(!p.iter().any(|s| s.starts_with("port=")));
         // Updates clear emptied non-secret fields but keep secrets.
-        let p = config_pairs(Kind::Ftp, &v, true);
+        let p = config_pairs(Kind::Ftp, &v, true).unwrap();
         assert!(p.contains(&"port=".into()));
         assert!(!p.iter().any(|s| s.starts_with("pass=")));
-        assert!(config_pairs(Kind::Drive, &v, false).contains(&"scope=drive".into()));
+        assert!(
+            config_pairs(Kind::Drive, &v, false)
+                .unwrap()
+                .contains(&"scope=drive".into())
+        );
+    }
+
+    #[test]
+    fn native_cloud_private_key_path_preserves_literal_spaces() {
+        let fixture = crate::archive::tests::Temp::new("cloud-native-key-path");
+        let selected = fixture.0.join("key ");
+        let alias = fixture.0.join("key");
+        lucis_rover_ops::osfs::write(&selected, b"owned selected placeholder").unwrap();
+        lucis_rover_ops::osfs::write(&alias, b"owned alias placeholder").unwrap();
+        let pairs = config_pairs(
+            Kind::Sftp,
+            &vals(&[
+                ("host", "fixture.invalid"),
+                ("key_file", selected.to_str().unwrap()),
+            ]),
+            false,
+        )
+        .unwrap();
+        let key = pairs
+            .iter()
+            .find_map(|pair| pair.strip_prefix("key_file="))
+            .unwrap();
+        assert_eq!(
+            Path::new(key),
+            lucis_rover_core::path::os_path(&selected).as_ref()
+        );
+        assert_eq!(std::fs::read(key).unwrap(), b"owned selected placeholder");
+        assert_eq!(std::fs::read(alias).unwrap(), b"owned alias placeholder");
+    }
+
+    #[test]
+    fn native_cloud_drive_classification_uses_the_prefix_not_display_text() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let mut path = OsString::from(r"Z:\owned\");
+        path.push(OsString::from_wide(&[0xd800]));
+        assert_eq!(letter_of(Path::new(&path)), Some('Z'));
+        assert_eq!(letter_of(Path::new(r"\\?\z:\owned")), Some('Z'));
+        assert_eq!(letter_of(Path::new(r"\\server\share\owned")), None);
+    }
+
+    #[test]
+    fn unsupported_private_key_path_is_rejected_before_credentials_or_backend_work() {
+        use std::cell::RefCell;
+
+        let conn = Conn {
+            id: "owned".into(),
+            name: "Owned test".into(),
+            kind: Kind::Sftp,
+            values: vals(&[("host", "fixture.invalid")]),
+            root: String::new(),
+            letter: None,
+            automount: false,
+            read_only: true,
+        };
+        for key in [
+            "Q:ambiguous",
+            "owned\0alias",
+            r"C:\owned\$key",
+            r"~\.ssh\key",
+            r"C:\owned\%(key)s",
+            "owned\nalias",
+        ] {
+            let mut connection = conn.clone();
+            connection.values.insert("key_file".into(), key.into());
+            let receipts = RefCell::new(Vec::new());
+            let error = Cloud::default()
+                .perform_change(
+                    &Change::Save {
+                        previous: None,
+                        connection,
+                    },
+                    &BTreeMap::new(),
+                    false,
+                    &AtomicBool::new(false),
+                    &|_| panic!("No credential/backend preparation should start"),
+                    &|receipt| {
+                        receipts.borrow_mut().push(receipt);
+                        Ok(())
+                    },
+                )
+                .unwrap_err();
+            assert!(
+                error.contains("path") || error.contains("character"),
+                "{error}"
+            );
+            assert_eq!(*receipts.borrow(), vec![Receipt::Unchanged]);
+        }
     }
 
     #[test]

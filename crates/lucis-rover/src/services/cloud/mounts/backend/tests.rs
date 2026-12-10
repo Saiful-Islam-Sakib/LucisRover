@@ -106,6 +106,47 @@ fn finish(task: &mut Task<Completion>) -> Completion {
 }
 
 #[test]
+fn native_cloud_cache_command_uses_the_literal_path_not_its_trimmed_alias() {
+    let rc = Rc {
+        exe: PathBuf::from(r"C:\owned\not-started.exe"),
+        conf: PathBuf::from(r"C:\owned\not-read.conf"),
+        key: String::new(),
+    };
+    let conn = Conn {
+        id: "owned".into(),
+        name: "Owned test".into(),
+        kind: super::super::super::Kind::Sftp,
+        values: Default::default(),
+        root: String::new(),
+        letter: Some('Z'),
+        automount: false,
+        read_only: true,
+    };
+    let command = mount_command(&rc, &conn, 'Z', PathBuf::from(r"C:\owned\cache. ")).unwrap();
+    let args: Vec<_> = command.get_args().collect();
+    let cache = args
+        .windows(2)
+        .find(|args| args[0] == "--cache-dir")
+        .unwrap()[1];
+    assert_eq!(cache, std::ffi::OsStr::new(r"\\?\C:\owned\cache. "));
+    assert!(args.contains(&std::ffi::OsStr::new("--read-only")));
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    for cache in [
+        PathBuf::from("Q:ambiguous"),
+        PathBuf::from("owned\0alias"),
+        PathBuf::from(OsString::from_wide(&[
+            b'C'.into(),
+            b':'.into(),
+            b'\\'.into(),
+            0xd800,
+        ])),
+    ] {
+        let error = mount_command(&rc, &conn, 'Z', cache).unwrap_err();
+        assert!(error.contains("cloud cache path"), "{error}");
+    }
+}
+
+#[test]
 fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     let state = Arc::new(State::default());
     let (control, updates, mut task) = start(

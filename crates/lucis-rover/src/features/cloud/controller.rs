@@ -455,7 +455,7 @@ impl App {
             let v = d
                 .values
                 .get(f.key)
-                .map(|s| s.trim().to_owned())
+                .map(|s| cloud::configuration_value(f.key, s).to_owned())
                 .unwrap_or_default();
             if f.kind == FieldKind::Secret {
                 if !v.is_empty() {

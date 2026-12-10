@@ -99,6 +99,7 @@ fn prepare(
     if cancelled() {
         return Ok(None);
     }
+    crate::cloud::config_pairs(conn.kind, &conn.values, false)?;
     if conn
         .letter
         .is_some_and(|letter| !letter.is_ascii_alphabetic())
@@ -133,12 +134,14 @@ fn prepare(
     };
     let letter = permit.reserve_letter(&candidates)?;
     let controller = control::Client::new(conn.remote())?;
-    let rc = Rc::open()?;
     let cache = AppDirs::discover()
         .data
         .ok_or("The cloud cache settings folder is unavailable.")?
         .join("cloud-cache");
-    let mut command = mount_command(&rc, conn, letter, cache);
+    let cache = crate::cloud::config::external_path(&cache, "the cloud cache path")?;
+    let mut rc = Rc::open()?;
+    crate::cloud::backend::confirm_connection(&mut rc, conn, cancel.flag())?;
+    let mut command = mount_command(&rc, conn, letter, cache)?;
     controller.configure(&mut command);
     if cancelled() {
         return Ok(None);
@@ -154,7 +157,13 @@ fn prepare(
     }))
 }
 
-fn mount_command(rc: &Rc, conn: &Conn, letter: char, cache: PathBuf) -> std::process::Command {
+fn mount_command(
+    rc: &Rc,
+    conn: &Conn,
+    letter: char,
+    cache: PathBuf,
+) -> Result<std::process::Command, String> {
+    let cache = crate::cloud::config::external_path(&cache, "the cloud cache path")?;
     let volume: String = conn
         .name
         .chars()
@@ -181,7 +190,7 @@ fn mount_command(rc: &Rc, conn: &Conn, letter: char, cache: PathBuf) -> std::pro
     if conn.read_only {
         command.arg("--read-only");
     }
-    command
+    Ok(command)
 }
 
 fn drive(

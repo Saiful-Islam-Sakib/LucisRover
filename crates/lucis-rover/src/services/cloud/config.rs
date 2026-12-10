@@ -12,21 +12,43 @@ use lucis_rover_platform::credentials::{self, StoreLock};
 const ENCRYPTED_HEADER: &[u8] = b"# Encrypted rclone configuration File";
 
 pub(super) fn backend_path(path: &Path) -> Result<PathBuf, String> {
-    let text = path.to_str().ok_or(
-        "rclone cannot safely use a configuration path containing invalid UTF-16. Choose a different settings folder; no key was changed.",
-    )?;
+    external_path(path, "the cloud configuration path")
+        .map_err(|error| format!("{error} No key was changed."))
+}
+
+pub(super) fn external_path(path: &Path, role: &str) -> Result<PathBuf, String> {
+    let text = path.to_str().ok_or_else(|| {
+        format!("rclone cannot safely use {role} containing invalid UTF-16. Choose a different path; no backend request was started.")
+    })?;
     if text.contains('\0') {
-        return Err("The cloud configuration path contains a null character.".into());
+        return Err(format!("{role} contains a null character."));
+    }
+    if !path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    {
+        return Err(format!(
+            "Use an absolute path for {role}; drive-relative paths are ambiguous."
+        ));
     }
     let path = if path.is_absolute() {
         path.to_owned()
     } else {
         std::env::current_dir()
-            .map_err(|error| format!("Couldn't resolve the cloud configuration folder: {error}"))?
+            .map_err(|error| format!("Couldn't resolve {role}: {error}"))?
             .join(path)
     };
     if !path.is_absolute() {
-        return Err("Use an absolute settings-folder path for cloud connections; drive-relative paths are ambiguous.".into());
+        return Err(format!(
+            "Use an absolute path for {role}; drive-relative paths are ambiguous."
+        ));
+    }
+    if path.to_str().is_none() {
+        return Err(format!(
+            "The resolved {role} contains invalid UTF-16. Choose a different path; no backend request was started."
+        ));
     }
     Ok(osfs::os_path(&path).into_owned())
 }

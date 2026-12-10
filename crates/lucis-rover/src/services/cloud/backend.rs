@@ -138,14 +138,14 @@ fn options(
     Ok(options)
 }
 
-fn pairs(conn: &Conn, values: &BTreeMap<String, String>, update: bool) -> Remote {
-    config_pairs(conn.kind, values, update)
+fn pairs(conn: &Conn, values: &BTreeMap<String, String>, update: bool) -> Result<Remote, String> {
+    Ok(config_pairs(conn.kind, values, update)?
         .into_iter()
         .filter_map(|pair| {
             pair.split_once('=')
                 .map(|(key, value)| (key.to_owned(), value.to_owned()))
         })
-        .collect()
+        .collect())
 }
 
 fn normalized(value: Option<&String>, option: &OptionSpec) -> Result<String, String> {
@@ -194,7 +194,7 @@ fn expected_remote<'a>(
         .get(&previous.id)
         .ok_or("The saved backend connection is missing. Reconcile it before changing it.")?;
     if remote.get("type").map(String::as_str) != Some(previous.kind.rclone_type())
-        || !matches_values(remote, &pairs(previous, &previous.values, true), options)?
+        || !matches_values(remote, &pairs(previous, &previous.values, true)?, options)?
     {
         return Err("The backend no longer matches the saved connection. Nothing was overwritten; reconcile it first.".into());
     }
@@ -266,7 +266,7 @@ pub(super) fn inspect(
             Some(remote)
                 if remote.get("type").map(String::as_str) == Some(conn.kind.rclone_type()) =>
             {
-                matches_values(remote, &pairs(conn, &conn.values, true), &options)
+                matches_values(remote, &pairs(conn, &conn.values, true)?, &options)
             }
             _ => Ok(false),
         }
@@ -287,6 +287,17 @@ pub(super) struct Save<'a> {
     pub secrets: &'a BTreeMap<String, String>,
     pub sign_in: bool,
     pub cancel: &'a AtomicBool,
+}
+
+pub(super) fn confirm_connection(
+    backend: &mut impl Backend,
+    conn: &Conn,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let before = configuration(backend, Some(cancel))?;
+    let options = options(backend, conn.kind, Some(cancel))?;
+    expected_remote(&before, conn, &options)?;
+    Ok(())
 }
 
 pub(super) fn save(
@@ -332,7 +343,7 @@ pub(super) fn save(
             .iter()
             .map(|(key, value)| (key.clone(), value.clone())),
     );
-    let mut expected = pairs(conn, &all, previous.is_some());
+    let mut expected = pairs(conn, &all, previous.is_some())?;
     if conn.kind.oauth() && (previous.is_none() || sign_in) {
         progress("Finish signing in in your browser, then return here.");
         let mut args = vec!["authorize", conn.kind.rclone_type()];
