@@ -5343,6 +5343,42 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   workspace/final-system result. Broader service boundaries, provider/case/target
   integrity, symbolic compatibility, CI/docs and final regression remain open.
 
+### Headless folder-size service (complete)
+- The folder-size cache and owned worker now live in shared services. The
+  app facade preserves existing state/view callers; `app/folder_sizes.rs`
+  owns pane selection, eligibility, repainting and notifications. The scheduling
+  timestamp is window presentation state, initialized to None as before.
+  Both operation and explicit-refresh invalidations still reset it after cache
+  invalidation and before blanking pane sizes.
+- Request priority, cache freshness, pending identities, stale-result rejection,
+  failure/retry policy, cancellation and actual-exit ownership remain. The same
+  300-ms interval drives UI polling and the worker's existing idle receive wait.
+  No new dependencies, versions, JSON formats or native policies change.
+- Eight exact source comparisons against `0d02d4a` verify all moved code,
+  bootstrap/module/visibility adaptations and both timestamp resets. All six
+  original lifecycle cases move unchanged. An incorrect Changes import in the
+  first app compile is corrected before final gates; it is not behavioral-red
+  evidence.
+- **706 app cases pass / eight ignored**, and **74 shared-service cases pass /
+  one ignored** (780 runnable total). Counts reflect relocation, not removed
+  coverage. Formatting, isolated strict services and strict app/launcher
+  all-target Clippy, app/launcher builds and whitespace pass. Evidence:
+  session `refactor-services-foldersize/{source-proof.json,regression-gate.log,
+  app-strict-gate.log}`.
+- Native app 7248 exits zero, preserves exact repository/tab/five file hashes
+  and displays the same 13-B folder size/main/four changes. The accepted
+  `refactor-services-git/after.png` is reused only after checking its binary hash
+  against the pre-split `0d02d4a` source binary. All **2,052,000 RGBA pixels**
+  match, with zero masks/tolerances or recapture. The owned fixture is cleaned.
+  The replay includes scripted F5; independent command acknowledgment remains
+  R4 CI work and is not inferred solely from unchanged pixels. Evidence:
+  `refactor-services-foldersize/{after.json,after.png,native-verification.json}`.
+- No shared clipboard/Bin, user-program close, association, installer, registry
+  write, account, permission, mount or disk mutation was requested. Passive
+  startup can list WSL. This is not a new whole-workspace or final-system gate.
+  The broader service audit, provider/case/target/diagnostic/symbolic work,
+  CI/docs and final regression remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

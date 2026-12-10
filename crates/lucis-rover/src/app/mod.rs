@@ -4,6 +4,7 @@ mod admission;
 mod bootstrap;
 mod components;
 mod dispatch;
+mod folder_sizes;
 mod frame;
 mod keyboard;
 mod launches;

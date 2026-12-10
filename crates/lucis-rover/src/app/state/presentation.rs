@@ -19,6 +19,8 @@ pub(crate) struct Presentation {
     pub(crate) diff_pick: Option<PathBuf>,
     pub(crate) star_rect: Rect,
     pub(crate) settings_open: bool,
+    /// Last pane scheduling pass; the folder-size cache and worker are service-owned.
+    pub(in crate::app) folder_sizes_at: Option<Instant>,
     pub(crate) notice: Option<(String, Instant)>,
     pub(crate) palette: Option<Palette>,
     pub(crate) fonts: crate::fonts::Fonts,

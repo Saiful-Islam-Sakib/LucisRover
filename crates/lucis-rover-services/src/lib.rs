@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod foldersize;
 #[cfg(windows)]
 pub mod git;
 pub mod listing_changes;

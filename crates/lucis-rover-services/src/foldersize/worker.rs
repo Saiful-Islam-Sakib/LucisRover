@@ -50,7 +50,7 @@ impl Worker {
                     return;
                 }
                 if queue.is_empty() {
-                    match input.recv_timeout(super::TICK) {
+                    match input.recv_timeout(super::POLL_INTERVAL) {
                         Ok(requests) => queue.extend(requests),
                         Err(RecvTimeoutError::Timeout) => continue,
                         Err(RecvTimeoutError::Disconnected) => return,
