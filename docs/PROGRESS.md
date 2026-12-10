@@ -5276,6 +5276,35 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   network-location paths are separately tracked as `r4-network-place-paths`;
   broader case/provider/target/service/docs and final gates remain unfinished.
 
+### Native saved network-location paths (complete)
+- Save as network location now carries the selected PathBuf, not display text.
+  Session records reuse the shared lossless path codec; ordinary UNC, WebDAV and
+  FTP addresses keep their existing JSON string fields and Session version 1.
+  New native records retain actual UTF-16. Existing Unicode/display-alias records
+  remain their configured Unicode addresses; lost original units cannot be recovered
+  or guessed.
+- Edit dialogs reuse Core PathDraft. Changing only a friendly name keeps the native
+  target; changing address text deliberately replaces it. Page/sidebar navigation
+  use the stored native UNC path, while labels/tooltips alone render text. Selected
+  literal dot/space names no longer pass through the typed-input whitespace parser.
+  Existing typed URL/quote and ordinary input resolution remain compatible.
+- Invalid selected addresses notify before insertion; NUL cannot be serialized
+  into a session or silently accepted while decoding one. Existing protected
+  configuration ownership, revision detection and corruption/recovery policy remain.
+- Two new cases exercise native name-only editing versus intentional display-alias
+  retargeting and ordinary JSON/URI compatibility. The existing actual owned-file
+  store round trip now includes three distinct Unicode/native-alias shares plus a
+  literal dot/space share; reopened navigation targets retain exact units. The NUL
+  serialization regression also covers this field. No actual share is accessed.
+- Full app regression: **731 passed / eight ignored**. Formatting, strict app
+  all-target Clippy, app build and whitespace pass. Evidence: session
+  `refactor-native-location/network-place-{app-regression,strict}.log`.
+  This is a new full app result, not a new whole-workspace or native GUI/system run.
+  No live credentials, network/mapping, shared clipboard/Bin, Linux permission or
+  device mutation was used. Case/provider identity, Properties Linux guards,
+  symbolic compatibility, other target/service/diagnostic/CI/docs and final
+  workspace/system/regression work remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

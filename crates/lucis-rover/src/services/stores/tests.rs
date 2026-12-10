@@ -1,6 +1,6 @@
 use super::{
     bookmarks::Bookmarks,
-    session::{Session, SideState, Visit},
+    session::{NetPlace, Session, SideState, Visit},
     settings::FolderView,
     tags::Tags,
 };
@@ -84,6 +84,18 @@ fn session_bookmarks_workspaces_and_searches_retain_native_locations_on_disk() {
         favorites: fixture.paths.clone(),
         recent: fixture.paths.clone(),
         basket: fixture.paths.clone(),
+        network_places: fixture
+            .paths
+            .iter()
+            .map(|path| NetPlace {
+                name: "Owned native share".into(),
+                address: Path::new(r"\\owned").join(path.file_name().unwrap()),
+            })
+            .chain(std::iter::once(NetPlace {
+                name: "Owned literal share".into(),
+                address: Path::new(r"\\owned\literal. ").to_path_buf(),
+            }))
+            .collect(),
         visits: vec![Visit {
             path: fixture.paths[1].clone(),
             count: 4,
@@ -102,6 +114,12 @@ fn session_bookmarks_workspaces_and_searches_retain_native_locations_on_disk() {
     };
     let restored: Session = fixture.round_trip("session.json", &session.to_json().unwrap());
     assert_eq!(restored, session);
+    for (restored, original) in restored.network_places.iter().zip(&session.network_places) {
+        assert_eq!(
+            crate::network_ui::place_path(restored).unwrap().as_os_str(),
+            original.address.as_os_str()
+        );
+    }
 
     let mut bookmarks = Bookmarks {
         version: Bookmarks::VERSION,
@@ -205,6 +223,14 @@ fn ordinary_location_json_stays_string_based_and_invalid_nul_is_not_encoded_as_e
         ..Default::default()
     };
     assert!(invalid.to_json().is_err());
+    let invalid_place = Session {
+        network_places: vec![NetPlace {
+            name: "Invalid address".into(),
+            address: PathBuf::from("invalid\0alias"),
+        }],
+        ..Default::default()
+    };
+    assert!(invalid_place.to_json().is_err());
     let mut bookmarks = Bookmarks::default();
     bookmarks.add(PathBuf::from("invalid\0alias"));
     assert!(bookmarks.to_json().is_err());

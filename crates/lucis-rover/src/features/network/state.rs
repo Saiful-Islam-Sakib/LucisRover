@@ -106,7 +106,7 @@ pub(super) struct MapDialog {
 pub(super) struct PlaceDialog {
     pub(super) edit: Option<usize>,
     pub(super) name: String,
-    pub(super) address: String,
+    pub(super) address: PathDraft,
     pub(super) error: Option<String>,
     pub(super) focus: bool,
 }
@@ -119,7 +119,13 @@ impl MapDialog {
 
 /// The address a saved location opens: a share or WebDAV folder, or an `ftp://` URL.
 pub(crate) fn place_path(place: &NetPlace) -> Option<PathBuf> {
-    mpath::resolve_input(&place.address, None).ok()
+    if let Some(remote) = network::remote_from_path(&place.address) {
+        return Some(remote);
+    }
+    match place.address.to_str() {
+        Some(address) => mpath::resolve_input(address, None).ok(),
+        None => Some(place.address.clone()),
+    }
 }
 
 /// A name for a new location: the last folder of the address, or its host.
@@ -135,13 +141,81 @@ pub(super) fn default_place_name(address: &str) -> String {
         .to_owned()
 }
 
-pub(super) fn valid_place(address: &str) -> bool {
-    network::remote_from_input(address).is_some() || mpath::is_ftp(Path::new(address.trim()))
+pub(super) fn valid_place(address: &Path) -> bool {
+    network::remote_from_path(address).is_some()
+        || address.to_str().is_some_and(|text| {
+            let text = text.trim().trim_matches('"');
+            !text.contains('\0')
+                && (network::remote_from_input(text).is_some() || mpath::is_ftp(Path::new(text)))
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_place_name_edits_preserve_native_targets_and_address_edits_retarget_explicitly() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let native = PathBuf::from(OsString::from_wide(
+            &r"\\?\UNC\owned\"
+                .encode_utf16()
+                .chain([0xd800, 46, 32])
+                .collect::<Vec<_>>(),
+        ));
+        let mut dialog = PlaceDialog {
+            edit: Some(0),
+            name: "Original name".into(),
+            address: native.clone().into(),
+            error: None,
+            focus: true,
+        };
+        dialog.name = "Renamed location".into();
+        let saved = NetPlace {
+            name: dialog.name.clone(),
+            address: dialog.address.value().into_owned(),
+        };
+        assert!(valid_place(&saved.address));
+        assert_eq!(place_path(&saved).unwrap().as_os_str(), native.as_os_str());
+
+        let text = dialog.address.text().to_owned();
+        let alias = PathBuf::from(&text);
+        assert_ne!(native, alias);
+        *dialog.address.text_mut() = format!("\"{text}\"");
+        dialog.address.apply_edit();
+        let edited = NetPlace {
+            name: dialog.name.clone(),
+            address: dialog.address.value().into_owned(),
+        };
+        assert!(valid_place(&edited.address));
+        assert_eq!(place_path(&edited).unwrap().as_os_str(), alias.as_os_str());
+    }
+
+    #[test]
+    fn ordinary_saved_place_json_and_entered_protocols_remain_compatible() {
+        for (address, expected) in [
+            (r"\\owned\share", r"\\owned\share"),
+            ("https://owned/dav", r"\\owned@SSL\DavWWWRoot\dav"),
+            ("ftp://owned/path", "ftp://owned/path"),
+            (r#""\\owned\share""#, r"\\owned\share"),
+        ] {
+            let json = serde_json::json!({"name": "Owned location", "address": address});
+            let place: NetPlace = serde_json::from_value(json.clone()).unwrap();
+            assert!(valid_place(&place.address), "{address}");
+            assert_eq!(place_path(&place).unwrap(), Path::new(expected));
+            assert_eq!(serde_json::to_value(place).unwrap(), json);
+        }
+        for address in ["\\\\owned\\share\0alias", "ftp://owned\0alias"] {
+            assert!(!valid_place(Path::new(address)));
+            assert!(
+                serde_json::from_value::<NetPlace>(
+                    serde_json::json!({"name": "Invalid", "address": address})
+                )
+                .is_err()
+            );
+        }
+        assert!(!valid_place(Path::new("https://owned/%00alias")));
+    }
 
     #[test]
     fn selected_map_drafts_retain_native_roots_until_a_deliberate_text_edit() {
@@ -262,10 +336,10 @@ mod tests {
             "dav.example.com"
         );
         assert_eq!(default_place_name("ftp://files.example.com/pub"), "pub");
-        assert!(valid_place(r"\\nas\media"));
-        assert!(valid_place("https://x/dav"));
-        assert!(valid_place("ftp://x"));
-        assert!(!valid_place(r"\\nas"));
-        assert!(!valid_place(r"C:\Users"));
+        assert!(valid_place(Path::new(r"\\nas\media")));
+        assert!(valid_place(Path::new("https://x/dav")));
+        assert!(valid_place(Path::new("ftp://x")));
+        assert!(!valid_place(Path::new(r"\\nas")));
+        assert!(!valid_place(Path::new(r"C:\Users")));
     }
 }

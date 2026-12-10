@@ -656,7 +656,7 @@ impl App {
                                     }
                                 },
                             )
-                            .on_hover_text(&place.address);
+                            .on_hover_text(display_path(&place.address));
                             if exp == Expand::Open {
                                 self.folder_children(
                                     ui,

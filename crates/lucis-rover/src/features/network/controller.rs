@@ -302,7 +302,7 @@ impl App {
     pub(crate) fn open_place_dialog(&mut self, edit: Option<usize>) {
         let (name, address) = edit
             .and_then(|i| self.features.network_places.get(i))
-            .map(|p| (p.name.clone(), p.address.clone()))
+            .map(|p| (p.name.clone(), p.address.clone().into()))
             .unwrap_or_default();
         self.features.network.place = Some(PlaceDialog {
             edit,
@@ -320,7 +320,11 @@ impl App {
         }
     }
 
-    fn save_place(&mut self, address: String) {
+    fn save_place(&mut self, address: PathBuf) {
+        if !valid_place(&address) {
+            self.notify("That selected location isn't a valid network address.");
+            return;
+        }
         if self
             .features
             .network_places
@@ -330,7 +334,7 @@ impl App {
             self.notify("That location is already saved.");
             return;
         }
-        let name = default_place_name(&address);
+        let name = default_place_name(&display_path(&address));
         self.notify(format!("Saved \"{name}\" to network locations."));
         self.features
             .network_places
@@ -499,7 +503,7 @@ impl App {
             Some(EditAction::Submit) => {}
             None => return,
         }
-        let address = d.address.trim().trim_matches('"').to_owned();
+        let address = d.address.value().into_owned();
         if !valid_place(&address) {
             d.error = Some(
                 r"Enter a shared folder (\\server\share), a WebDAV address (https://…) or an FTP site (ftp://…)."
@@ -508,7 +512,7 @@ impl App {
             return;
         }
         let name = match d.name.trim() {
-            "" => default_place_name(&address),
+            "" => default_place_name(&display_path(&address)),
             n => n.to_owned(),
         };
         let place = NetPlace { name, address };

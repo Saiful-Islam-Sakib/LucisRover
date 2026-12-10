@@ -51,8 +51,9 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetPlace {
     pub name: String,
-    /// What the user typed: `\\server\share`, `https://…` (WebDAV) or `ftp://…`.
-    pub address: String,
+    /// A native share path or an entered WebDAV/FTP address.
+    #[serde(with = "lucis_rover_core::path_serde")]
+    pub address: PathBuf,
 }
 
 impl Session {

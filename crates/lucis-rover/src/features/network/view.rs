@@ -31,7 +31,7 @@ pub(super) enum Act {
     Map(Option<PathBuf>),
     Disconnect(char),
     AddPlace,
-    SavePlace(String),
+    SavePlace(PathBuf),
     EditPlace(usize),
     RemovePlace(usize),
     SignIn(PathBuf),
@@ -57,7 +57,7 @@ pub(crate) fn page_glyph(p: &Path) -> Option<char> {
 }
 
 pub(crate) fn place_glyph(place: &NetPlace) -> char {
-    let a = place.address.trim().to_ascii_lowercase();
+    let a = place.address.to_string_lossy().trim().to_ascii_lowercase();
     if a.starts_with("http") || a.starts_with("ftp") {
         glyph::GLOBE
     } else {
@@ -299,7 +299,7 @@ pub(super) fn page(
                         path.clone(),
                         place_glyph(place),
                         place.name.clone(),
-                        place.address.clone(),
+                        display_path(&place.address),
                     );
                     let resp = thispc::draw_card(ui, &card, thispc::TILE, None, t);
                     clicks(&resp, &path, &mut act);
@@ -490,12 +490,11 @@ pub(super) fn server(
                             resp.context_menu(|ui| {
                                 open_menu(ui, p, &mut act);
                                 ui.separator();
-                                let unc = display_path(p).trim_end_matches('\\').to_owned();
                                 if ui.button(theme::mi("Map network drive…")).clicked() {
                                     act = Some(Act::Map(Some(p.clone())));
                                 }
                                 if ui.button(theme::mi("Save as network location")).clicked() {
-                                    act = Some(Act::SavePlace(unc));
+                                    act = Some(Act::SavePlace(p.clone()));
                                 }
                                 if ui.button(theme::mi("Copy path")).clicked() {
                                     act = Some(Act::CopyPath(p.clone()));
@@ -639,10 +638,13 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
             .show(ui, |ui| {
                 ui.label("Address");
                 let edit = ui.add(
-                    TextEdit::singleline(&mut d.address)
+                    TextEdit::singleline(d.address.text_mut())
                         .hint_text(r"\\server\share, https://server/dav or ftp://server")
                         .desired_width(340.0),
                 );
+                if edit.changed() {
+                    d.address.apply_edit();
+                }
                 if std::mem::take(&mut d.focus) {
                     edit.request_focus();
                 }
@@ -650,7 +652,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
                 ui.label("Name");
                 let name = ui.add(
                     TextEdit::singleline(&mut d.name)
-                        .hint_text(default_place_name(&d.address))
+                        .hint_text(default_place_name(d.address.text()))
                         .desired_width(340.0),
                 );
                 if (edit.lost_focus() || name.lost_focus())
@@ -676,7 +678,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
-                    !d.address.trim().is_empty(),
+                    !d.address.text().trim().is_empty(),
                     Button::new("Save").fill(t.accent_soft),
                 )
                 .clicked()
