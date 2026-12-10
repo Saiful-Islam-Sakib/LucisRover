@@ -17,9 +17,15 @@ const WATCH: Duration = Duration::from_secs(45);
 
 fn main() {
     if let Err(error) = run() {
-        message(&format!(
-            "Couldn't start Lucis Rover:\n\n{error}\n\nApp version metadata was not reset automatically."
-        ));
+        if std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new("--select-installed-version"))
+        {
+            eprintln!("Couldn't select the installed app version: {error}");
+        } else {
+            message(&format!(
+                "Couldn't start Lucis Rover:\n\n{error}\n\nApp version metadata was not reset automatically."
+            ));
+        }
         std::process::exit(1);
     }
 }
@@ -30,6 +36,24 @@ fn run() -> std::io::Result<()> {
         .parent()
         .ok_or_else(|| std::io::Error::other("The launcher has no installation folder."))?;
     let layout = Layout::new(root);
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().as_deref() == Some(std::ffi::OsStr::new("--select-installed-version")) {
+        let version = match (arguments.next(), arguments.next()) {
+            (Some(version), None) => version.into_string().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "The installed version name must be valid ASCII.",
+                )
+            })?,
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "--select-installed-version requires exactly one version name.",
+                ));
+            }
+        };
+        return layout.select_installed_version(&version);
+    }
     LOG.set(layout.root.join("launcher.log")).ok();
     let _ = std::fs::write(LOG.get().unwrap(), "");
     let mut state = layout.load()?;

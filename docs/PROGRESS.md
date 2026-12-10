@@ -4569,6 +4569,30 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   native UI are not exercised. Response integrity, other remaining Phase 3-5
   work and final full system/regression checks remain tracked separately.
 
+### Protected installer version selection (complete)
+- Inno Setup no longer overwrites `versions.json` or clears every failed version.
+  Its post-install step calls the launcher's headless
+  `--select-installed-version <version>` path and rejects startup/nonzero failures.
+  Selection uses the existing typed/revisioned store and version validator,
+  requires the app executable to exist and clears only that version's failure.
+  Normal launcher argument forwarding/rollback remain unchanged.
+- Corrupt/unsupported/recovery/locked inputs retain their bytes. Missing, extra,
+  escaping and uninstalled arguments cannot save a choice or start an app.
+  The headless path emits explicit stderr and does not create/truncate the
+  ordinary launcher log. This protects metadata; it is not transactional rollback
+  of the installer's preceding file-copy stage.
+- Two new actual-launcher cases plus existing rollback/store cases and twelve
+  updater regressions pass: **21 selected / one supervised entrypoint ignored**,
+  formatting, strict launcher/app all-target Clippy, launcher build and whitespace.
+  Gates: `installer-version-store-gate`, `installer-version-store-app-gate`.
+  The existing per-user Inno Setup compiler successfully compiles the full script
+  with two owned launcher stand-in payloads (`installer-version-store-script-gate`);
+  the generated installer is **not executed**, and exact fixture files are cleaned.
+  Evidence: `refactor-update-tasks/installer-version-store-verification.json`.
+  No host installation, optional component, registry/UAC/account/mount/disk/Bin
+  action is run. Native-isolation checkpoint is `7c71530`; final workspace/system,
+  backup/restore/publication ownership and other remaining Phase 3-5 work stay open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

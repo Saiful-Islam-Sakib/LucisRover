@@ -85,8 +85,18 @@ end;
 // Points the launcher at the version just installed (and forgets it ever failing), keeping
 // older versions that updates installed so they can still be rolled back to.
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
-    SaveStringToFile(ExpandConstant('{app}\versions.json'),
-      '{"current": "{#AppVersion}", "bad": []}', False);
+  begin
+    if not Exec(ExpandConstant('{app}\LucisRover.exe'),
+      '--select-installed-version "{#AppVersion}"', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) then
+      RaiseException('Could not start the launcher to select this app version: ' +
+        SysErrorMessage(ResultCode));
+    if ResultCode <> 0 then
+      RaiseException('Could not select this app version. Existing versions.json and ' +
+        'recovery data were not reset. Repair the app version metadata before retrying.');
+  end;
 end;

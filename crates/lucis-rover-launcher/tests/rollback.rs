@@ -38,19 +38,113 @@ impl Fixture {
     }
 
     fn run(&self) -> std::process::Output {
+        self.run_with_args([
+            "--exact",
+            "owned_app_entrypoint",
+            "--ignored",
+            "--nocapture",
+        ])
+    }
+
+    fn run_with_args(
+        &self,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> std::process::Output {
         let mut command = Command::new(self.layout.launcher());
         command
-            .args([
-                "--exact",
-                "owned_app_entrypoint",
-                "--ignored",
-                "--nocapture",
-            ])
+            .args(args)
             .env("LUCIS_ROVER_LAUNCHER_QUIET", "1")
             .env("LUCIS_ROVER_LAUNCHER_TEST_ROOT", &self.layout.root);
         let captured = capture_mutation(&mut command, 64 * 1024).unwrap();
         assert!(!captured.truncated);
         captured.output
+    }
+}
+
+#[test]
+fn installer_selection_uses_the_protected_store_without_starting_an_app() {
+    let fixture = Fixture::new();
+    assert!(
+        fixture
+            .run_with_args(["--select-installed-version", "0.2.0"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        fixture.layout.load().unwrap().state().current.as_deref(),
+        Some("0.2.0")
+    );
+    fs::write(
+        fixture.state_path(),
+        br#"{"current":"0.1.0","bad":["0.1.0","0.2.0"]}"#,
+    )
+    .unwrap();
+    assert!(
+        fixture
+            .run_with_args(["--select-installed-version", "0.2.0"])
+            .status
+            .success()
+    );
+    let state = fixture.layout.load().unwrap();
+    assert_eq!(state.state().current.as_deref(), Some("0.2.0"));
+    assert_eq!(state.state().bad, ["0.1.0"]);
+    for version in ["0.1.0", "0.2.0"] {
+        assert!(!fixture.layout.root.join(format!("ran-{version}")).exists());
+    }
+    let saved = fs::read(fixture.state_path()).unwrap();
+    for args in [
+        vec!["--select-installed-version"],
+        vec!["--select-installed-version", "0.2.0", "extra"],
+        vec!["--select-installed-version", "..\\elsewhere"],
+        vec!["--select-installed-version", "0.3.0"],
+    ] {
+        let output = fixture.run_with_args(args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(!output.stderr.is_empty());
+        assert_eq!(fs::read(fixture.state_path()).unwrap(), saved);
+    }
+    assert!(!fixture.layout.root.join("launcher.log").exists());
+}
+
+#[test]
+fn installer_selection_preserves_corrupt_locked_and_recovery_metadata() {
+    use lucis_rover_launcher::State;
+    use lucis_rover_services::persistence::JsonStore;
+
+    let fixture = Fixture::new();
+    let unsupported = br#"{"current":"0.1.0","bad":[],"future_policy":"keep"}"#;
+    fs::write(fixture.state_path(), unsupported).unwrap();
+    let output = fixture.run_with_args(["--select-installed-version", "0.2.0"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), unsupported);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not replaced or reset"));
+    let original = br#"{"current":"0.1.0","bad":[]}"#;
+    fs::write(fixture.state_path(), original).unwrap();
+    let reader = FileReference::open_snapshot(&fixture.state_path()).unwrap();
+    assert_eq!(
+        fixture
+            .run_with_args(["--select-installed-version", "0.2.0"])
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), original);
+    drop(reader);
+    let mut store = JsonStore::open(&fixture.state_path(), 1024 * 1024, State::default()).unwrap();
+    store.edit().unwrap().current = Some("0.2.0".into());
+    let recovery = store.export_recovery().unwrap();
+    let saved_recovery = fs::read(&recovery).unwrap();
+    assert_eq!(
+        fixture
+            .run_with_args(["--select-installed-version", "0.2.0"])
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), original);
+    assert_eq!(fs::read(&recovery).unwrap(), saved_recovery);
+    for version in ["0.1.0", "0.2.0"] {
+        assert!(!fixture.layout.root.join(format!("ran-{version}")).exists());
     }
 }
 

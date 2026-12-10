@@ -72,6 +72,19 @@ impl Layout {
         VersionStore::open(&self.root.join(STATE))
     }
 
+    #[cfg(windows)]
+    pub fn select_installed_version(&self, version: &str) -> io::Result<()> {
+        let mut state = self.load()?;
+        state.select(version)?;
+        if !executable_exists(&self.version_exe(version))? {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "The requested app version is not installed; its selection was not saved.",
+            ));
+        }
+        state.save()
+    }
+
     /// Installed versions, newest first.
     pub fn installed(&self) -> io::Result<Vec<String>> {
         let mut versions = Vec::new();
