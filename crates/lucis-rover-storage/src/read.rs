@@ -1,5 +1,6 @@
 //! Readable storage facts and independent source diagnostics, not mutation receipts.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -8,14 +9,14 @@ pub struct ReadReport<T> {
     pub diagnostics: Vec<ReadIssue>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ReadIssueKind {
     Unsupported,
     Unavailable,
     InvalidData,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReadIssue {
     pub source: String,
     pub kind: ReadIssueKind,

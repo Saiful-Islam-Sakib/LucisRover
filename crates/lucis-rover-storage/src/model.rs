@@ -170,6 +170,8 @@ pub struct Snapshot {
     pub disks: Vec<Disk>,
     pub volumes: Vec<Volume>,
     pub mappings: Vec<Mapping>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<crate::ReadIssue>,
 }
 
 /// A slice of a disk's partition bar.
@@ -277,6 +279,22 @@ mod tests {
 
     const MIB: u64 = 1 << 20;
     const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn inventory_diagnostics_round_trip_without_changing_legacy_empty_snapshots() {
+        let old = r#"{"disks":[],"volumes":[],"mappings":[]}"#;
+        let mut snapshot: Snapshot = serde_json::from_str(old).unwrap();
+        assert!(snapshot.diagnostics.is_empty());
+        assert_eq!(serde_json::to_string(&snapshot).unwrap(), old);
+        snapshot.diagnostics.push(crate::ReadIssue {
+            source: "WMI disk inventory".into(),
+            kind: crate::ReadIssueKind::Unavailable,
+            detail: "injected read failure".into(),
+        });
+        let restored: Snapshot =
+            serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
+        assert_eq!(snapshot, restored);
+    }
 
     fn part(number: u32, offset: u64, length: u64, ptype: PartType) -> Partition {
         Partition {
@@ -402,6 +420,7 @@ mod tests {
             disks: vec![d],
             volumes: vec![v],
             mappings: vec![],
+            diagnostics: Vec::new(),
         };
         let (d, p, _) = snap.locate('D').unwrap();
         assert_eq!(p.unwrap().number, 2);

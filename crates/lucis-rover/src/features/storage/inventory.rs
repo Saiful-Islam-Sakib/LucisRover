@@ -66,8 +66,22 @@ impl Storage {
         if let Some(result) = update.value {
             match result {
                 Ok(Some(snapshot)) => {
+                    let error = (!snapshot.diagnostics.is_empty()).then(|| {
+                        format!(
+                            "Storage inventory is incomplete:\n{}\nUse Rescan to retry.",
+                            snapshot
+                                .diagnostics
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        )
+                    });
                     self.snap = Some(snapshot);
-                    self.inventory.error = None;
+                    if let Some(error) = &error {
+                        notices.push(error.clone());
+                    }
+                    self.inventory.error = error;
                 }
                 result => {
                     let error = result.err().unwrap_or_else(|| TaskError::Incomplete {

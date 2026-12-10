@@ -5422,6 +5422,36 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Fresh `health-restart-gate.log` confirms the same 63 cases, both strict
   Clippy invocations, app/helper/launcher build, formatting and whitespace pass.
 
+### WMI inventory diagnostics and resource ownership (complete slice)
+- Reuses the existing thread-bound COM apartment guard, balancing successful
+  initialization after all WMI interfaces release. Initialization, connection,
+  query, iteration, inconsistent row-count and property-read/type failures now
+  produce source diagnostics rather than a silently empty WMI map. Successful
+  rows remain available after a later enumeration failure.
+- Property outputs have a VARIANT owner across early exits/unwinding. Normal
+  cleanup is checked and reported, including alongside a failed property read;
+  Empty/Null remain absent facts, not errors. Existing health/media mappings
+  and native disk/volume inventory remain otherwise unchanged.
+- Snapshot diagnostics reach the Storage window's persistent Rescan error while
+  usable native inventory remains visible. A clean rescan clears the error.
+  `--dump-storage` retains the same top-level disk/volume/mapping fields and
+  adds diagnostics only when present. Legacy snapshots still deserialize;
+  diagnostic-free serialization remains byte-for-byte unchanged.
+- Four new focused cases cover enumeration status/counts, supplied native
+  property values/errors/types, partial-inventory display/recovery state and
+  old/new JSON compatibility. **46 selected cases pass** (27 app, 13 platform,
+  six storage), including existing COM balance, health and storage regressions.
+  Isolated strict platform and strict storage/app/helper/launcher all-target
+  Clippy, binary builds, formatting and whitespace pass. Evidence:
+  session `refactor-storage-diagnostics/{wmi-selected-final.log,wmi-strict-build.log}`.
+  The first supplied-VARIANT test compile required explicit ManuallyDrop
+  dereferencing; this is corrected development evidence, not a behavioral red.
+- No live WMI, device/SMART, administrator helper, mount, disk or permission
+  operations were exercised. WMI calls retain the existing blocking semantics;
+  no timeout/cancellation guarantee is added. Other native device/disk/volume
+  suppression, inventory late-outcome preservation and delayed target identity
+  remain open; the storage-diagnostics aggregate is not complete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -31,6 +31,7 @@ fn sample(number: u32) -> Snapshot {
         }],
         volumes: Vec::new(),
         mappings: Vec::new(),
+        diagnostics: Vec::new(),
     }
 }
 
@@ -49,6 +50,38 @@ fn finish(storage: &mut Storage) -> Vec<String> {
         !storage.inventory_running()
     });
     notices
+}
+
+#[test]
+fn partial_inventory_facts_and_diagnostics_survive_until_a_successful_rescan() {
+    let mut storage = Storage::default();
+    let wake = Wake::new(|_| {});
+    storage.refresh_inventory_using(
+        &wake,
+        |_| {
+            let mut snapshot = sample(17);
+            snapshot.diagnostics.push(lucis_rover_storage::ReadIssue {
+                source: "WMI disk inventory".into(),
+                kind: lucis_rover_storage::ReadIssueKind::Unavailable,
+                detail: "injected WMI failure".into(),
+            });
+            Some(snapshot)
+        },
+        |_| Ok(Vec::new()),
+    );
+    let notices = finish(&mut storage);
+    assert_eq!(storage.snap.as_ref().unwrap().disks[0].number, 17);
+    assert!(
+        storage
+            .inventory_error()
+            .unwrap()
+            .contains("injected WMI failure")
+    );
+    assert_eq!(notices.len(), 1);
+    storage.refresh_inventory_using(&wake, |_| Some(sample(18)), |_| Ok(Vec::new()));
+    assert!(finish(&mut storage).is_empty());
+    assert!(storage.inventory_error().is_none());
+    assert_eq!(storage.snap.as_ref().unwrap().disks[0].number, 18);
 }
 
 struct Release(Arc<AtomicBool>);

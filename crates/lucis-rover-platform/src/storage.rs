@@ -28,8 +28,8 @@ use windows::{
         },
         System::{
             Com::{
-                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-                CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
+                RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
             },
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -627,13 +627,27 @@ fn dos_mapping_target(buffer: &[u16]) -> Option<std::path::PathBuf> {
 }
 
 /// Health and media type per disk number from `MSFT_PhysicalDisk` (Storage Management API).
-fn wmi_disks() -> HashMap<u32, (Health, MediaKind)> {
+fn wmi_disks() -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKind)>> {
     let mut out = HashMap::new();
-    let _ = (|| -> windows::core::Result<()> {
+    let mut diagnostics = Vec::new();
+    let apartment = crate::com::Apartment::mta();
+    let _apartment = match apartment {
+        Ok(apartment) => apartment,
+        Err(error) => {
+            return lucis_rover_storage::ReadReport {
+                value: out,
+                diagnostics: vec![ReadIssue {
+                    source: "WMI disk inventory".into(),
+                    kind: ReadIssueKind::Unavailable,
+                    detail: format!("Couldn't initialize COM: {error}"),
+                }],
+            };
+        }
+    };
+    let result = (|| -> windows::core::Result<()> {
         // SAFETY: all COM interfaces, BSTR arguments and initialized outputs stay on this thread
         // and remain live through each synchronous WMI call.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
             let services = locator.ConnectServer(
                 &BSTR::from(r"ROOT\Microsoft\Windows\Storage"),
@@ -663,51 +677,123 @@ fn wmi_disks() -> HashMap<u32, (Health, MediaKind)> {
             loop {
                 let mut row = [None];
                 let mut got = 0;
-                let _ = rows.Next(WBEM_INFINITE, &mut row, &mut got);
-                let Some(row) = row[0].take().filter(|_| got == 1) else {
-                    break;
+                let status = rows.Next(WBEM_INFINITE, &mut row, &mut got);
+                match wmi_row(status, got, row[0].is_some()) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => {
+                        diagnostics.push(error.issue("WMI disk inventory"));
+                        break;
+                    }
                 };
-                let id = prop(&row, w!("DeviceId")).and_then(|v| v.parse::<u32>().ok());
-                let health = match prop(&row, w!("HealthStatus")).as_deref() {
+                let Some(row) = row[0].take() else {
+                    unreachable!("WMI row validated above")
+                };
+                let mut property = |name, label: &str| match prop(&row, name) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        diagnostics.push(error.issue(&format!("WMI {label}")));
+                        None
+                    }
+                };
+                let id = property(w!("DeviceId"), "DeviceId").and_then(|v| v.parse::<u32>().ok());
+                let health = match property(w!("HealthStatus"), "HealthStatus").as_deref() {
                     Some("0") => Health::Healthy,
                     Some("1") => Health::Warning,
                     Some("2") => Health::Unhealthy,
                     _ => Health::Unknown,
                 };
-                let media = match prop(&row, w!("MediaType")).as_deref() {
+                let media = match property(w!("MediaType"), "MediaType").as_deref() {
                     Some("3") => MediaKind::Hdd,
                     Some("4") => MediaKind::Ssd,
                     _ => MediaKind::Unknown,
                 };
                 if let Some(id) = id {
                     out.insert(id, (health, media));
+                } else {
+                    diagnostics.push(
+                        ProbeError::invalid("A WMI disk row has no valid device number.")
+                            .issue("WMI DeviceId"),
+                    );
                 }
             }
         }
         Ok(())
     })();
-    out
+    if let Err(error) = result {
+        diagnostics.push(ProbeError::native(error).issue("WMI disk inventory"));
+    }
+    lucis_rover_storage::ReadReport {
+        value: out,
+        diagnostics,
+    }
+}
+
+fn wmi_row(status: windows::core::HRESULT, got: u32, has_row: bool) -> Result<bool, ProbeError> {
+    use windows::Win32::Foundation::{S_FALSE, S_OK};
+    status.ok().map_err(ProbeError::native)?;
+    match (status, got, has_row) {
+        (S_OK | S_FALSE, 1, true) => Ok(true),
+        (S_FALSE, 0, false) => Ok(false),
+        _ => Err(ProbeError::invalid(
+            "WMI returned an unexpected enumeration status or row count.",
+        )),
+    }
 }
 
 /// A WMI property as text (strings and integers only).
-fn prop(obj: &IWbemClassObject, name: PCWSTR) -> Option<String> {
-    let mut v = VARIANT::default();
+fn prop(obj: &IWbemClassObject, name: PCWSTR) -> Result<Option<String>, ProbeError> {
+    property_using(|value| {
+        // SAFETY: the live WMI object/name and initialized output remain borrowed for Get.
+        unsafe { obj.Get(name, 0, value, None, None) }
+    })
+}
+
+struct OwnedVariant(VARIANT);
+
+impl Drop for OwnedVariant {
+    fn drop(&mut self) {
+        // SAFETY: this guard exclusively owns the initialized VARIANT, including on early exits.
+        unsafe {
+            let _ = VariantClear(&mut self.0);
+        }
+    }
+}
+
+fn property_using(
+    get: impl FnOnce(&mut VARIANT) -> windows::core::Result<()>,
+) -> Result<Option<String>, ProbeError> {
+    let mut value = OwnedVariant(VARIANT::default());
+    let result = get(&mut value.0).map_err(ProbeError::native);
     // SAFETY: the caller retains the interface/name; Get fills a valid VARIANT, whose tag selects
     // the accessed native member before the allocation is cleared.
     unsafe {
-        obj.Get(name, 0, &mut v, None, None).ok()?;
-        let inner = &v.Anonymous.Anonymous;
-        let s = match inner.vt.0 {
-            8 => Some(inner.Anonymous.bstrVal.display().to_string()),
-            2 => Some(inner.Anonymous.iVal.to_string()),
-            3 => Some(inner.Anonymous.lVal.to_string()),
-            17 => Some(inner.Anonymous.bVal.to_string()),
-            18 => Some(inner.Anonymous.uiVal.to_string()),
-            19 => Some(inner.Anonymous.ulVal.to_string()),
-            _ => None,
-        };
-        let _ = VariantClear(&mut v);
-        s
+        let parsed = result.and_then(|()| {
+            let inner = &value.0.Anonymous.Anonymous;
+            match inner.vt.0 {
+                0 | 1 => Ok(None),
+                8 => Ok(Some(inner.Anonymous.bstrVal.display().to_string())),
+                2 => Ok(Some(inner.Anonymous.iVal.to_string())),
+                3 => Ok(Some(inner.Anonymous.lVal.to_string())),
+                17 => Ok(Some(inner.Anonymous.bVal.to_string())),
+                18 => Ok(Some(inner.Anonymous.uiVal.to_string())),
+                19 => Ok(Some(inner.Anonymous.ulVal.to_string())),
+                tag => Err(ProbeError::invalid(format!(
+                    "Unsupported WMI property type {tag}."
+                ))),
+            }
+        });
+        let cleanup = VariantClear(&mut value.0).map_err(ProbeError::native);
+        match (parsed, cleanup) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+            (Err(mut error), Err(cleanup)) => {
+                error
+                    .detail
+                    .push_str(&format!("; VARIANT cleanup failed: {}", cleanup.detail));
+                Err(error)
+            }
+        }
     }
 }
 
@@ -720,7 +806,7 @@ pub fn snapshot() -> Snapshot {
         .filter_map(disk)
         .collect();
     for d in &mut disks {
-        if let Some(&(h, m)) = health.get(&d.number) {
+        if let Some(&(h, m)) = health.value.get(&d.number) {
             d.health = h;
             if m != MediaKind::Unknown {
                 d.media = m;
@@ -741,6 +827,7 @@ pub fn snapshot() -> Snapshot {
         disks,
         volumes,
         mappings: mappings(),
+        diagnostics: health.diagnostics,
     }
 }
 
@@ -889,6 +976,61 @@ pub fn eject(letter: char) -> Result<(), String> {
 mod tests {
     use super::*;
     use windows::Win32::System::Ioctl::StorageDeviceTemperatureProperty;
+
+    #[test]
+    fn wmi_iteration_distinguishes_end_of_data_failure_and_inconsistent_rows() {
+        use windows::Win32::Foundation::{E_ACCESSDENIED, S_FALSE, S_OK};
+        assert!(wmi_row(S_OK, 1, true).unwrap());
+        assert!(wmi_row(S_FALSE, 1, true).unwrap());
+        assert!(!wmi_row(S_FALSE, 0, false).unwrap());
+        assert_eq!(
+            wmi_row(E_ACCESSDENIED, 0, false).unwrap_err().kind,
+            ReadIssueKind::Unavailable
+        );
+        for (status, count, present) in [
+            (S_OK, 0, false),
+            (S_FALSE, 0, true),
+            (S_OK, 1, false),
+            (S_OK, 2, true),
+        ] {
+            assert_eq!(
+                wmi_row(status, count, present).unwrap_err().kind,
+                ReadIssueKind::InvalidData
+            );
+        }
+    }
+
+    #[test]
+    fn wmi_property_reads_retain_failures_and_distinguish_absence_from_invalid_types() {
+        assert_eq!(property_using(|_| Ok(())).unwrap(), None);
+        let value = property_using(|value| {
+            // SAFETY: this test initializes the matching scalar union tag and member.
+            unsafe {
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.vt = windows::Win32::System::Variant::VT_UI4;
+                inner.Anonymous.ulVal = 17;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(value.as_deref(), Some("17"));
+        let error = property_using(|_| {
+            Err(windows::core::Error::from_hresult(
+                windows::Win32::Foundation::E_ACCESSDENIED,
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind, ReadIssueKind::Unavailable);
+        let error = property_using(|value| {
+            // SAFETY: VT_BOOL is a valid initialized scalar, but not a supported disk property.
+            unsafe {
+                (*value.Anonymous.Anonymous).vt = windows::Win32::System::Variant::VT_BOOL;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind, ReadIssueKind::InvalidData);
+    }
 
     #[test]
     fn ioctl_probes_retain_failures_and_reject_impossible_output_counts() {

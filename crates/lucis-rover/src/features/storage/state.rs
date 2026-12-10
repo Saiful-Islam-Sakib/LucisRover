@@ -154,6 +154,7 @@ mod tests {
             disks: vec![disk.clone()],
             volumes: vec![folder_mount.clone(), unmounted],
             mappings: Vec::new(),
+            diagnostics: Vec::new(),
         };
 
         assert_eq!(
