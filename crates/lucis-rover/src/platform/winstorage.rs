@@ -111,9 +111,7 @@ fn ioctl(h: &Handle, code: u32, input: Option<&[u8]>) -> Option<Vec<u8>> {
         };
         match r {
             Ok(()) => {
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, got as usize) };
-                return Some(bytes.to_vec());
+                return ioctl_output(&buf, got).map(<[u8]>::to_vec);
             }
             Err(e)
                 if (e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult()
@@ -127,25 +125,37 @@ fn ioctl(h: &Handle, code: u32, input: Option<&[u8]>) -> Option<Vec<u8>> {
     }
 }
 
+fn ioctl_output(buffer: &[u64], used: u32) -> Option<&[u8]> {
+    let length = used as usize;
+    if length > buffer.len().checked_mul(size_of::<u64>())? {
+        return None;
+    }
+    // SAFETY: u64 storage is initialized, and the checked byte range stays within its borrow.
+    Some(unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), length) })
+}
+
 /// Reads a `T` from the start of an IOCTL result (copied, so alignment doesn't matter).
 fn read<T: Copy>(b: &[u8], off: usize) -> Option<T> {
-    (b.len() >= off + size_of::<T>())
-        .then(|| unsafe { std::ptr::read_unaligned(b.as_ptr().add(off) as *const T) })
+    let bytes = b.get(off..off.checked_add(size_of::<T>())?)?;
+    // SAFETY: internal callers use numeric/native POD records; the checked slice contains all bytes.
+    Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) })
 }
 
 fn property_query(id: windows::Win32::System::Ioctl::STORAGE_PROPERTY_ID) -> Vec<u8> {
-    let q = STORAGE_PROPERTY_QUERY {
-        PropertyId: id,
-        QueryType: PropertyStandardQuery,
-        AdditionalParameters: [0],
-    };
-    unsafe {
-        std::slice::from_raw_parts(
-            &q as *const _ as *const u8,
-            size_of::<STORAGE_PROPERTY_QUERY>(),
-        )
+    let mut query = vec![0u8; size_of::<STORAGE_PROPERTY_QUERY>()];
+    for (offset, value) in [
+        (
+            std::mem::offset_of!(STORAGE_PROPERTY_QUERY, PropertyId),
+            id.0,
+        ),
+        (
+            std::mem::offset_of!(STORAGE_PROPERTY_QUERY, QueryType),
+            PropertyStandardQuery.0,
+        ),
+    ] {
+        query[offset..offset + size_of::<i32>()].copy_from_slice(&value.to_le_bytes());
     }
-    .to_vec()
+    query
 }
 
 /// (device type, number) — e.g. (FILE_DEVICE_DISK = 7, 2) for `\\.\PhysicalDrive2`.
@@ -828,10 +838,49 @@ fn nvme_health_log(disk: u32) -> Option<Vec<u8>> {
         )
         .ok()?;
     }
-    let out = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, got as usize) };
+    let out = ioctl_output(&buf, got)?;
     // STORAGE_PROTOCOL_DATA_DESCRIPTOR: Version, Size, then the protocol data header again.
     let offset: u32 = read(out, 8 + 16)?;
     let len: u32 = read(out, 8 + 20)?;
     let start = 8 + offset as usize;
     out.get(start..start + len as usize).map(<[u8]>::to_vec)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_reads_reject_overflowing_and_truncated_ranges() {
+        let bytes = [1u8, 2, 3, 4, 5];
+        assert_eq!(
+            read::<u32>(&bytes, 1),
+            Some(u32::from_ne_bytes([2, 3, 4, 5]))
+        );
+        for offset in [2, bytes.len(), usize::MAX - 1, usize::MAX] {
+            assert!(read::<u32>(&bytes, offset).is_none());
+        }
+    }
+
+    #[test]
+    fn native_output_lengths_cannot_expose_bytes_outside_the_allocation() {
+        let bytes = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let buffer = [u64::from_ne_bytes(bytes)];
+        assert_eq!(ioctl_output(&buffer, 3), Some(bytes[..3].as_ref()));
+        assert_eq!(ioctl_output(&buffer, 8), Some(bytes.as_ref()));
+        assert!(ioctl_output(&buffer, 9).is_none());
+        assert!(ioctl_output(&buffer, u32::MAX).is_none());
+        assert_eq!(ioctl_output(&[], 0), Some([].as_ref()));
+    }
+
+    #[test]
+    fn property_queries_initialize_the_complete_native_record() {
+        for id in [StorageDeviceProperty, StorageDeviceTemperatureProperty] {
+            let query = property_query(id);
+            assert_eq!(query.len(), size_of::<STORAGE_PROPERTY_QUERY>());
+            assert_eq!(&query[..4], &id.0.to_le_bytes());
+            assert_eq!(&query[4..8], &PropertyStandardQuery.0.to_le_bytes());
+            assert!(query[8..].iter().all(|byte| *byte == 0));
+        }
+    }
 }

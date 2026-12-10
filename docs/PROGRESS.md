@@ -4475,6 +4475,21 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   native UI/full-workspace/final-system claim. Storage and remaining native
   boundaries, other Phase 3-5 items and final regression remain incomplete.
 
+### Native storage buffer integrity (complete)
+- An actual supplied-buffer red reproduces checked-build overflow in the native
+  record reader. Checked slice ranges now reject overflow/truncation before
+  copying POD records. Both IOCTL response paths bound returned byte counts to
+  their initialized allocations; property-query encoding initializes the entire
+  native record, including padding, instead of exposing Rust struct padding.
+- Three added cases/all **six selected cases pass**, formatting, strict app
+  all-target Clippy/build/whitespace pass (`native-storage-range-red`,
+  `native-storage-buffer-integrity-gate`). Existing health precedence and mount
+  projection cases retain their behavior. Evidence:
+  `refactor-platform/storage-buffer-integrity-verification.json`; parent `2b2b72f`.
+  Tests use supplied bytes only; no hardware/SMART/eject/mount/admin query or
+  native UI/full-workspace/system gate. Optional native diagnostics, delayed
+  device identity and extraction remain separate unfinished work.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
