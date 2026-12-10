@@ -14,8 +14,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 **Current:** Phases 0-2 are complete. Phase 3's known production worker families now use
 the shared owned-task runtime. App composes nine root resources, and cross-feature mutation
 admission is centralized. All 25 feature-view modules now have bounded state/context
-and typed outcomes; persistence and other architectural seams
-are unfinished. Native recycle/Restore effects, protected moves and
+and typed outcomes. Typed runtime configuration adoption is complete; recovery closure
+and other architectural seams are being audited. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
 Hard-link/junction creation and junction-copy history now retain producer identities and native
@@ -121,7 +121,8 @@ Launcher choices/failed-version rollback now use protected snapshots too. Instal
 selection and exact-byte configuration snapshots are protected. App updates now use bounded
 native/raw transport and producer-owned no-replace publication; guarded retirement preserves
 running versions and unknown or edited files. Startup health acknowledgment now preserves
-foreign data and retains explicit failures. Remaining persistence closure is being audited.
+foreign data and retains explicit failures. The typed persistence adoption audit is complete;
+the separate recovery closure audit remains.
 Workspace native extraction is complete within its documented adapter
 limits. Providers, remaining target/read integrity, Phase 5 and final system/regression are pending.
 
@@ -4814,6 +4815,37 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   markers are not authenticated per-launch tokens; arbitrary namespace CAS/power-loss
   guarantees are not added. Publication checkpoint: `7526987`. Protected-store closure,
   other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
+
+### Typed runtime configuration adoption (complete)
+- Audited the managed runtime JSON paths at `0d1e474`, including serializer imports,
+  configuration filenames, explicit write entrypoints, launcher selection and the Inno
+  installer. No remaining legacy `read_config`/`write_config`, defaulted `load()` or
+  ignored `save()` callsite was found in the Rust workspace. Remaining JSON consumers
+  are bounded protocols, test fixtures, cache internals or explicitly requested
+  diagnostic/release outputs, not additional managed configuration owners.
+
+| Runtime data | Owner and publication policy |
+|---|---|
+| Session, Settings, Bookmarks, Tags, Workspaces | `app/bootstrap.rs` loads typed `Configuration<T>` owners; scheduled named tasks use shared `JsonStore<T>` publication. |
+| Saved search folders and advanced searches | The same owners preserve the existing array formats and exact native paths. |
+| Journal, saved transfers and Linux mount records | The same stores use explicit acknowledged checkpoints; accepted effects are not replayed to retry persistence. |
+| Cloud metadata and nonsecret intents/receipts | `services/cloud/metadata.rs` uses the shared revisioned store and feature-owned reconciliation. |
+| Update trust and launcher versions | `services/update/trust.rs` and launcher `state.rs` use typed stores and checked cooperating transactions; Inno calls the headless launcher selector. |
+| Update artifact receipts | Shared `updates/artifacts.rs` validates bounded producer identities, hashes and lifecycle state before publication. |
+| Version configuration snapshots and restore requests | Shared `persistence/snapshots.rs` uses typed bounded documents, exact-byte resolution and acknowledged restore checkpoints. |
+
+- All these owners share the headless services store: bounded native snapshot reads,
+  checked encoding, revision-based dirty state, unique creator-bound staging,
+  cooperating directory locks, changed-source checks and explicit readback acknowledgment.
+  Ordinary unchanged models are not repeatedly serialized. Existing schema/version
+  policies remain at their owners; plain-array files were not given a breaking envelope.
+- This closes R3.6 adoption, not every remaining architecture item. Corruption/recovery
+  closure is audited separately; legacy operation-history semantics and symbolic-link
+  producer ownership remain open. Cache rebuild formats, encrypted backend config,
+  explicit exports/release tooling and non-JSON lifecycle/health markers retain their
+  separately documented policies. Arbitrary external namespace CAS and power-loss
+  durability are not claimed. This is a source/coverage audit, with no product change
+  or new full-workspace/native-system result; the preceding item gates remain the evidence.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
