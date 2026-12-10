@@ -53,8 +53,8 @@ use windows::{
             },
             Variant::{VARIANT, VariantClear},
             Wmi::{
-                IWbemClassObject, IWbemLocator, WBEM_FLAG_FORWARD_ONLY,
-                WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE, WbemLocator,
+                IWbemClassObject, IWbemLocator, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
+                WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_S_TIMEDOUT, WbemLocator,
             },
         },
     },
@@ -93,6 +93,14 @@ impl ProbeError {
     fn invalid(detail: impl Into<String>) -> Self {
         Self {
             kind: ReadIssueKind::InvalidData,
+            detail: detail.into(),
+            code: None,
+        }
+    }
+
+    fn unavailable(detail: impl Into<String>) -> Self {
+        Self {
+            kind: ReadIssueKind::Unavailable,
             detail: detail.into(),
             code: None,
         }
@@ -807,7 +815,9 @@ fn dos_mapping_target(buffer: &[u16]) -> Option<std::path::PathBuf> {
 }
 
 /// Health and media type per disk number from `MSFT_PhysicalDisk` (Storage Management API).
-fn wmi_disks() -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKind)>> {
+fn wmi_disks(
+    stop: &dyn Fn() -> bool,
+) -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKind)>> {
     let mut out = HashMap::new();
     let mut diagnostics = Vec::new();
     let apartment = crate::com::Apartment::mta();
@@ -824,20 +834,24 @@ fn wmi_disks() -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKin
             };
         }
     };
-    let result = (|| -> windows::core::Result<()> {
+    let result = (|| -> Result<(), ProbeError> {
         // SAFETY: all COM interfaces, BSTR arguments and initialized outputs stay on this thread
         // and remain live through each synchronous WMI call.
         unsafe {
-            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
-            let services = locator.ConnectServer(
-                &BSTR::from(r"ROOT\Microsoft\Windows\Storage"),
-                &BSTR::new(),
-                &BSTR::new(),
-                &BSTR::new(),
-                0,
-                &BSTR::new(),
-                None,
-            )?;
+            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)
+                .map_err(ProbeError::native)?;
+            // Windows bounds an unresponsive connection to two minutes with this flag.
+            let services = locator
+                .ConnectServer(
+                    &BSTR::from(r"ROOT\Microsoft\Windows\Storage"),
+                    &BSTR::new(),
+                    &BSTR::new(),
+                    &BSTR::new(),
+                    WBEM_FLAG_CONNECT_USE_MAX_WAIT.0,
+                    &BSTR::new(),
+                    None,
+                )
+                .map_err(ProbeError::native)?;
             CoSetProxyBlanket(
                 &services,
                 RPC_C_AUTHN_WINNT,
@@ -847,61 +861,62 @@ fn wmi_disks() -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKin
                 RPC_C_IMP_LEVEL_IMPERSONATE,
                 None,
                 EOAC_NONE,
-            )?;
-            let rows = services.ExecQuery(
-                &BSTR::from("WQL"),
-                &BSTR::from("SELECT DeviceId, HealthStatus, MediaType FROM MSFT_PhysicalDisk"),
-                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-                None,
-            )?;
-            loop {
-                let mut row = [None];
-                let mut got = 0;
-                let status = rows.Next(WBEM_INFINITE, &mut row, &mut got);
-                match wmi_row(status, got, row[0].is_some()) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(error) => {
-                        diagnostics.push(error.issue("WMI disk inventory"));
-                        break;
+            )
+            .map_err(ProbeError::native)?;
+            let rows = services
+                .ExecQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from("SELECT DeviceId, HealthStatus, MediaType FROM MSFT_PhysicalDisk"),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                )
+                .map_err(ProbeError::native)?;
+            let deadline = std::time::Instant::now() + WMI_LIMIT;
+            drain_wmi(
+                |row, got| {
+                    let mut rows_out = [None];
+                    let status = rows.Next(WMI_WAIT_MS, &mut rows_out, got);
+                    *row = rows_out[0].take();
+                    status
+                },
+                |row: IWbemClassObject| {
+                    let mut property = |name, label: &str| match prop(&row, name) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            diagnostics.push(error.issue(&format!("WMI {label}")));
+                            None
+                        }
+                    };
+                    let id =
+                        property(w!("DeviceId"), "DeviceId").and_then(|v| v.parse::<u32>().ok());
+                    let health = match property(w!("HealthStatus"), "HealthStatus").as_deref() {
+                        Some("0") => Health::Healthy,
+                        Some("1") => Health::Warning,
+                        Some("2") => Health::Unhealthy,
+                        _ => Health::Unknown,
+                    };
+                    let media = match property(w!("MediaType"), "MediaType").as_deref() {
+                        Some("3") => MediaKind::Hdd,
+                        Some("4") => MediaKind::Ssd,
+                        _ => MediaKind::Unknown,
+                    };
+                    if let Some(id) = id {
+                        out.insert(id, (health, media));
+                    } else {
+                        diagnostics.push(
+                            ProbeError::invalid("A WMI disk row has no valid device number.")
+                                .issue("WMI DeviceId"),
+                        );
                     }
-                };
-                let Some(row) = row[0].take() else {
-                    unreachable!("WMI row validated above")
-                };
-                let mut property = |name, label: &str| match prop(&row, name) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        diagnostics.push(error.issue(&format!("WMI {label}")));
-                        None
-                    }
-                };
-                let id = property(w!("DeviceId"), "DeviceId").and_then(|v| v.parse::<u32>().ok());
-                let health = match property(w!("HealthStatus"), "HealthStatus").as_deref() {
-                    Some("0") => Health::Healthy,
-                    Some("1") => Health::Warning,
-                    Some("2") => Health::Unhealthy,
-                    _ => Health::Unknown,
-                };
-                let media = match property(w!("MediaType"), "MediaType").as_deref() {
-                    Some("3") => MediaKind::Hdd,
-                    Some("4") => MediaKind::Ssd,
-                    _ => MediaKind::Unknown,
-                };
-                if let Some(id) = id {
-                    out.insert(id, (health, media));
-                } else {
-                    diagnostics.push(
-                        ProbeError::invalid("A WMI disk row has no valid device number.")
-                            .issue("WMI DeviceId"),
-                    );
-                }
-            }
+                },
+                stop,
+                || std::time::Instant::now() >= deadline,
+            )?;
         }
         Ok(())
     })();
     if let Err(error) = result {
-        diagnostics.push(ProbeError::native(error).issue("WMI disk inventory"));
+        diagnostics.push(error.issue("WMI disk inventory"));
     }
     lucis_rover_storage::ReadReport {
         value: out,
@@ -909,15 +924,59 @@ fn wmi_disks() -> lucis_rover_storage::ReadReport<HashMap<u32, (Health, MediaKin
     }
 }
 
-fn wmi_row(status: windows::core::HRESULT, got: u32, has_row: bool) -> Result<bool, ProbeError> {
-    use windows::Win32::Foundation::{S_FALSE, S_OK};
+fn wmi_row(status: windows::core::HRESULT, got: u32, has_row: bool) -> Result<WmiStep, ProbeError> {
     status.ok().map_err(ProbeError::native)?;
-    match (status, got, has_row) {
-        (S_OK | S_FALSE, 1, true) => Ok(true),
-        (S_FALSE, 0, false) => Ok(false),
+    match (status.0, got, has_row) {
+        (0 | 1, 1, true) => Ok(WmiStep::Row),
+        (1, 0, false) => Ok(WmiStep::End),
+        (WBEM_S_TIMEDOUT_CODE, 0, false) => Ok(WmiStep::Pending),
         _ => Err(ProbeError::invalid(
             "WMI returned an unexpected enumeration status or row count.",
         )),
+    }
+}
+
+const WBEM_S_TIMEDOUT_CODE: i32 = WBEM_S_TIMEDOUT.0;
+/// Short waits keep cancellation responsive; the total limit bounds a stalled provider.
+const WMI_WAIT_MS: i32 = 250;
+const WMI_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[derive(Debug, PartialEq, Eq)]
+enum WmiStep {
+    Row,
+    End,
+    Pending,
+}
+
+/// Drains semisynchronous WMI rows. `Ok(false)` means the caller cancelled.
+fn drain_wmi<R>(
+    mut next: impl FnMut(&mut Option<R>, &mut u32) -> windows::core::HRESULT,
+    mut accept: impl FnMut(R),
+    stop: &dyn Fn() -> bool,
+    mut expired: impl FnMut() -> bool,
+) -> Result<bool, ProbeError> {
+    loop {
+        if stop() {
+            return Ok(false);
+        }
+        let mut row = None;
+        let mut got = 0;
+        let status = next(&mut row, &mut got);
+        match wmi_row(status, got, row.is_some())? {
+            WmiStep::Row => {
+                if let Some(row) = row {
+                    accept(row);
+                }
+            }
+            WmiStep::End => return Ok(true),
+            WmiStep::Pending if expired() => {
+                return Err(ProbeError::unavailable(format!(
+                    "The WMI disk query didn't finish within {} seconds.",
+                    WMI_LIMIT.as_secs()
+                )));
+            }
+            WmiStep::Pending => {}
+        }
     }
 }
 
@@ -979,7 +1038,16 @@ fn property_using(
 
 /// Full storage snapshot. Slow-ish (WMI, device probing): call from a worker thread.
 pub fn snapshot() -> Snapshot {
-    let health = wmi_disks();
+    snapshot_until(&|| false).unwrap_or_default()
+}
+
+/// Like [`snapshot`], but returns `None` once `stop` reports cancellation. WMI waits are
+/// polled in short slices and bounded overall; other native probes are checked between calls.
+pub fn snapshot_until(stop: &dyn Fn() -> bool) -> Option<Snapshot> {
+    let health = wmi_disks(stop);
+    if stop() {
+        return None;
+    }
     let mut diagnostics = health.diagnostics;
     let devices = devices_checked(&mut diagnostics);
     let mut disks: Vec<Disk> = devices
@@ -1007,13 +1075,13 @@ pub fn snapshot() -> Snapshot {
         ))
     });
     let mappings = mappings(&mut diagnostics);
-    Snapshot {
+    Some(Snapshot {
         disks,
         volumes,
         mappings,
         diagnostics,
         volume_map_incomplete,
-    }
+    })
 }
 
 fn try_eject(devinst: u32) -> Result<(), (i32, String)> {
@@ -1165,9 +1233,11 @@ mod tests {
     #[test]
     fn wmi_iteration_distinguishes_end_of_data_failure_and_inconsistent_rows() {
         use windows::Win32::Foundation::{E_ACCESSDENIED, S_FALSE, S_OK};
-        assert!(wmi_row(S_OK, 1, true).unwrap());
-        assert!(wmi_row(S_FALSE, 1, true).unwrap());
-        assert!(!wmi_row(S_FALSE, 0, false).unwrap());
+        let timed_out = windows::core::HRESULT(WBEM_S_TIMEDOUT.0);
+        assert_eq!(wmi_row(S_OK, 1, true).unwrap(), WmiStep::Row);
+        assert_eq!(wmi_row(S_FALSE, 1, true).unwrap(), WmiStep::Row);
+        assert_eq!(wmi_row(S_FALSE, 0, false).unwrap(), WmiStep::End);
+        assert_eq!(wmi_row(timed_out, 0, false).unwrap(), WmiStep::Pending);
         assert_eq!(
             wmi_row(E_ACCESSDENIED, 0, false).unwrap_err().kind,
             ReadIssueKind::Unavailable
@@ -1177,12 +1247,75 @@ mod tests {
             (S_FALSE, 0, true),
             (S_OK, 1, false),
             (S_OK, 2, true),
+            (timed_out, 1, true),
         ] {
             assert_eq!(
                 wmi_row(status, count, present).unwrap_err().kind,
                 ReadIssueKind::InvalidData
             );
         }
+    }
+
+    #[test]
+    fn wmi_waits_are_sliced_cancellable_and_bounded() {
+        use std::cell::Cell;
+        use windows::Win32::Foundation::{S_FALSE, S_OK};
+        let timed_out = windows::core::HRESULT(WBEM_S_TIMEDOUT.0);
+        let replies = |script: Vec<(windows::core::HRESULT, Option<u8>)>| {
+            let mut script = script.into_iter();
+            move |row: &mut Option<u8>, got: &mut u32| {
+                let (status, value) = script.next().expect("unexpected WMI wait");
+                *got = u32::from(value.is_some());
+                *row = value;
+                status
+            }
+        };
+
+        // Slow providers keep their rows across timed-out slices.
+        let mut rows = Vec::new();
+        let done = drain_wmi(
+            replies(vec![
+                (timed_out, None),
+                (S_OK, Some(1)),
+                (timed_out, None),
+                (S_OK, Some(2)),
+                (S_FALSE, None),
+            ]),
+            |row| rows.push(row),
+            &|| false,
+            || false,
+        );
+        assert!(done.unwrap());
+        assert_eq!(rows, [1, 2]);
+
+        // Cancellation is observed between slices, retaining rows already returned.
+        let calls = Cell::new(0);
+        let mut rows = Vec::new();
+        let mut next = replies(vec![(S_OK, Some(7)), (timed_out, None)]);
+        let done = drain_wmi(
+            |row, got| {
+                calls.set(calls.get() + 1);
+                next(row, got)
+            },
+            |row| rows.push(row),
+            &|| calls.get() >= 2,
+            || false,
+        );
+        assert!(!done.unwrap());
+        assert_eq!((calls.get(), rows.as_slice()), (2, &[7][..]));
+
+        // A provider that never finishes becomes an explicit diagnostic, not an endless wait.
+        let mut rows = Vec::new();
+        let error = drain_wmi(
+            replies(vec![(S_OK, Some(3)), (timed_out, None)]),
+            |row| rows.push(row),
+            &|| false,
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ReadIssueKind::Unavailable);
+        assert!(error.detail.contains("20 seconds"), "{}", error.detail);
+        assert_eq!(rows, [3]);
     }
 
     fn layout_reply(style: u32, count: u32, entries: usize) -> Vec<u8> {

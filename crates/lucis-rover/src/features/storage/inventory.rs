@@ -16,10 +16,7 @@ impl Storage {
         self.refresh_inventory_using(
             wake,
             |cancel| {
-                if cancel.is_cancelled() {
-                    return None;
-                }
-                let snapshot = crate::winstorage::snapshot();
+                let snapshot = crate::winstorage::snapshot_until(&|| cancel.is_cancelled())?;
                 (!cancel.is_cancelled()).then_some(snapshot)
             },
             |cancel| crate::wsl::distributions(cancel.flag()),

@@ -5522,6 +5522,25 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   the UI; helper-side native checks remain. No live storage reads or disk/WSL
   mutations ran. WMI blocking/cancellation and delayed physical identity remain.
 
+### Bounded WMI inventory waits (complete)
+- WMI disk health/media enumeration used `WBEM_INFINITE`, so a stalled provider
+  could keep a cancelled or closing inventory read alive indefinitely.
+- `ConnectServer` now uses `WBEM_FLAG_CONNECT_USE_MAX_WAIT` (Windows' two-minute
+  connection bound). Row enumeration waits in 250 ms slices, accepts
+  `WBEM_S_TIMEDOUT` only as an empty pending slice, checks cancellation between
+  slices and stops after 20 seconds with an explicit Unavailable diagnostic,
+  retaining rows already returned.
+- `snapshot_until(stop)` feeds the inventory task's cancellation token through the
+  platform facade; cancelled reads return no snapshot. `snapshot()` keeps its
+  original non-cancelled behavior for the dump command.
+- Scripted slow/cancelled/stalled enumeration and timed-out status regressions
+  pass: 15 platform and 19 app storage cases, strict platform/app all-target
+  Clippy, formatting, app build and whitespace (session
+  `refactor-storage-diagnostics/wmi-bounded-gate.log`). No live WMI query was run.
+  An individual native COM call already in progress, including connection setup,
+  is not forcibly interrupted. `r4-storage-diagnostics` is complete; delayed
+  physical target identity remains `r4-storage-target-identity`.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

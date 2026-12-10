@@ -2,4 +2,4 @@
 
 #![forbid(unsafe_code)]
 
-pub use lucis_rover_platform::storage::{drive_health, eject, snapshot};
+pub use lucis_rover_platform::storage::{drive_health, eject, snapshot, snapshot_until};
