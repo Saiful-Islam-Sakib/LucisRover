@@ -46,6 +46,38 @@ pub struct Entry {
     partial: Option<Direction>,
 }
 
+impl Entry {
+    fn steps(&self, direction: Direction) -> &[Step] {
+        match direction {
+            Direction::Undo => &self.undo,
+            Direction::Redo => &self.redo,
+        }
+    }
+
+    /// Path-only destructive history cannot establish ownership of today's pathname occupants.
+    pub fn replay_block_reason(&self, direction: Direction) -> Option<&'static str> {
+        self.steps(direction)
+            .iter()
+            .any(|step| {
+                !matches!(
+                    step,
+                    Step::MkDir(_)
+                        | Step::MoveOwned { .. }
+                        | Step::FinishMove { .. }
+                        | Step::RemoveDirOwnedIfEmpty(_)
+                        | Step::TrashOwned(_)
+                        | Step::Restore(_)
+                        | Step::MakeLink { .. }
+                        | Step::UnlinkOwned(_)
+                        | Step::RestoreLink { .. }
+                )
+            })
+            .then_some(
+                "Undo/Redo is blocked for unverified path-only targets. History is retained; use a new file operation.",
+            )
+    }
+}
+
 /// An owned history snapshot retained while its filesystem operation is running.
 pub struct Pending {
     entry: Entry,
@@ -62,10 +94,7 @@ impl Pending {
     }
 
     pub fn steps(&self) -> &[Step] {
-        match self.direction {
-            Direction::Undo => &self.entry.undo,
-            Direction::Redo => &self.entry.redo,
-        }
+        self.entry.steps(self.direction)
     }
 }
 
@@ -182,18 +211,33 @@ impl Journal {
 
     /// The most recent entry that hasn't been undone, if it can be undone.
     pub fn next_undo(&self) -> Option<&Entry> {
-        if self
-            .entries
-            .iter()
-            .any(|e| e.partial == Some(Direction::Redo))
-        {
-            return None;
+        self.candidate(Direction::Undo)
+            .filter(|entry| entry.undoable && entry.replay_block_reason(Direction::Undo).is_none())
+    }
+
+    fn candidate(&self, direction: Direction) -> Option<&Entry> {
+        match direction {
+            Direction::Undo => {
+                if self
+                    .entries
+                    .iter()
+                    .any(|entry| entry.partial == Some(Direction::Redo))
+                {
+                    return None;
+                }
+                self.entries.iter().rev().find(|entry| !entry.undone)
+            }
+            Direction::Redo => {
+                let live = self.entries.iter().rposition(|entry| !entry.undone);
+                self.entries.get(live.map_or(0, |index| index + 1))
+            }
         }
-        self.entries
-            .iter()
-            .rev()
-            .find(|e| !e.undone)
-            .filter(|e| e.undoable)
+    }
+
+    pub fn replay_block_reason(&self, direction: Direction) -> Option<&'static str> {
+        self.candidate(direction)
+            .filter(|entry| entry.undoable)?
+            .replay_block_reason(direction)
     }
 
     pub fn get(&self, id: u64) -> Option<&Entry> {
@@ -225,11 +269,11 @@ impl Journal {
 
     /// The oldest undone entry right after the last live one, if it can be redone.
     pub fn next_redo(&self) -> Option<&Entry> {
-        let live = self.entries.iter().rposition(|e| !e.undone);
-        let next = live.map_or(0, |i| i + 1);
-        self.entries
-            .get(next)
-            .filter(|e| e.undoable && !e.redo.is_empty())
+        self.candidate(Direction::Redo).filter(|entry| {
+            entry.undoable
+                && !entry.redo.is_empty()
+                && entry.replay_block_reason(Direction::Redo).is_none()
+        })
     }
 
     /// Marks a redone entry live again; `undo` reverses the redo run.
@@ -266,6 +310,142 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_only_history_cannot_be_automatically_replayed_after_restart() {
+        let unsafe_steps = [
+            Step::Move {
+                src: "current".into(),
+                dst: "previous".into(),
+                size: 3,
+            },
+            Step::Trash(vec!["current".into()]),
+            Step::RemoveDirIfEmpty("current".into()),
+            Step::Unlink("current".into()),
+            Step::Delete("current".into()),
+            Step::Copy {
+                src: "current".into(),
+                dst: "previous".into(),
+                size: 3,
+            },
+            Step::Link {
+                src: "current".into(),
+                dst: "previous".into(),
+            },
+        ];
+        for step in unsafe_steps {
+            for redo in [false, true] {
+                let steps = vec![Step::MkDir("unstarted first step".into()), step.clone()];
+                let legacy = serde_json::json!({
+                    "entries": [{
+                        "id": 1,
+                        "time": 0,
+                        "label": "Legacy operation",
+                        "undo": if redo { Vec::new() } else { steps.clone() },
+                        "undoable": true,
+                        "undone": redo,
+                        "redo": if redo { steps.clone() } else { Vec::new() }
+                    }],
+                    "next_id": 1
+                });
+                let journal: Journal = serde_json::from_value(legacy).unwrap();
+                let journal = journal
+                    .validated()
+                    .expect("legacy history must remain readable");
+                let original = journal.clone();
+                let pending = if redo {
+                    journal.prepare_redo()
+                } else {
+                    journal.prepare_undo(1)
+                };
+                assert!(
+                    pending.is_none(),
+                    "unverified history became an executable request: {step:?}, redo={redo}"
+                );
+                let direction = if redo {
+                    Direction::Redo
+                } else {
+                    Direction::Undo
+                };
+                assert!(journal.replay_block_reason(direction).is_some());
+                assert!(journal.next_undo().is_none() && journal.next_redo().is_none());
+                let restarted: Journal =
+                    serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+                assert_eq!(
+                    restarted, original,
+                    "the legacy record was changed or discarded"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn newer_guarded_history_remains_available_above_an_unverified_replay_barrier() {
+        let mut journal = Journal::default();
+        let legacy = journal
+            .record(
+                "Legacy copy".into(),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::Trash(vec!["old output".into()])],
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        let original = journal.get(legacy).unwrap().clone();
+        let current = journal
+            .record(
+                "Created guarded folder".into(),
+                &Report {
+                    done: 1,
+                    undoable: true,
+                    undo: vec![Step::RemoveDirOwnedIfEmpty(crate::step::OwnedFile {
+                        path: "new folder".into(),
+                        identity: lucis_rover_platform::fs::FileIdentity {
+                            volume: 7,
+                            file: [3; 16],
+                        },
+                    })],
+                    ..Report::default()
+                },
+            )
+            .unwrap();
+        let current_inverse = journal.get(current).unwrap().undo.clone();
+        assert!(journal.replay_block_reason(Direction::Undo).is_none());
+        assert!(journal.prepare_undo(legacy).is_none());
+        let pending = journal.prepare_undo(current).unwrap();
+        journal.finish(
+            pending,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: vec![Step::MkDir("new folder".into())],
+                ..Report::default()
+            },
+        );
+        let mut journal: Journal =
+            serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        assert!(
+            journal.next_undo().is_none(),
+            "older history became reachable"
+        );
+        assert!(journal.replay_block_reason(Direction::Undo).is_some());
+        assert!(journal.replay_block_reason(Direction::Redo).is_none());
+        let pending = journal.prepare_redo().unwrap();
+        assert_eq!(pending.entry().id, current);
+        journal.finish(
+            pending,
+            &Report {
+                done: 1,
+                undoable: true,
+                undo: current_inverse,
+                ..Report::default()
+            },
+        );
+        assert_eq!(journal.next_undo().unwrap().id, current);
+        assert_eq!(journal.get(legacy).unwrap(), &original);
+    }
 
     #[test]
     fn restored_identifiers_must_not_reuse_live_ids_or_start_already_exhausted() {

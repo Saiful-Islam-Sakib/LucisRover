@@ -1121,7 +1121,13 @@ impl App {
             return;
         }
         let Some(pending) = self.features.ops.journal.prepare_undo(id) else {
-            self.notify("Undo the newer operations first.");
+            let reason = self
+                .features
+                .ops
+                .journal
+                .replay_block_reason(Direction::Undo)
+                .unwrap_or("Undo the newer operations first.");
+            self.notify(reason);
             return;
         };
         self.start_history(pending);
@@ -1133,7 +1139,13 @@ impl App {
             return;
         }
         let Some(pending) = self.features.ops.journal.prepare_redo() else {
-            self.notify("Nothing to redo.");
+            let reason = self
+                .features
+                .ops
+                .journal
+                .replay_block_reason(Direction::Redo)
+                .unwrap_or("Nothing to redo.");
+            self.notify(reason);
             return;
         };
         self.start_history(pending);

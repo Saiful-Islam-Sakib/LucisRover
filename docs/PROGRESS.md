@@ -4940,6 +4940,41 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   producer-owned symbolic creation, all directory-merge source guards or the remaining
   Phase 3-5/full workspace/system/regression work.
 
+### Path-only history replay protection (complete)
+- An actual old-format regression proved path-only history became an executable Undo
+  request after restart. Journal preparation now checks the entire requested direction
+  before returning work. Generic path-only move/copy/link/removal steps cannot acquire
+  historical ownership by reopening current pathnames; owned steps, create-only intents
+  and adapter-validated Bin tickets retain their existing handling.
+- Original records stay readable and unchanged rather than being marked corrupt,
+  silently migrated to current occupants, discarded or skipped to expose older work.
+  Newer guarded work remains usable above a blocked entry, and an independent valid
+  Redo is not disabled by an older blocked Undo. Existing history size/redo-chain
+  retention policy is unchanged.
+- The transfer panel retains a visible explanation without blocking unrelated file
+  operations, persistence or normal close. Keyboard/toast requests report the same
+  reason. This deliberate safety gate applies to any unverified inverse, including
+  those from the separately tracked symbolic/partial directory-merge paths; it is not
+  a claim those producers now have identities. Bin source/metadata validation remains
+  adapter policy, not newly authenticated or upgraded object provenance.
+- Two Core cases cover seven unsafe step kinds, mixed safe/unsafe requests, both
+  directions, JSON restart and newer guarded history. One app case loads actual legacy
+  bytes through the protected store, verifies visible refusal and confirms unchanged
+  persistence/normal close. Final gate: **174 selected passing / three ignored**
+  (110 Ops/64 app), formatting, strict Ops/app all-target Clippy, app build/whitespace.
+- Final native apps **8704/17328 exit zero**, display the Ctrl+Z/Ctrl+Y refusal and
+  persistent notice, preserve exact legacy JSON/current/original hashes and leave
+  even the prefix creation unstarted. The initial overly long notification was
+  shortened after actual clipping; initial captures are retained, not counted as
+  the final presentation. No pixel-equivalence/full-system claim.
+  SHA: `CB8BECDF75ECA84C50CDA693F6094877DE7CC94C0702BCE521559C0579E83A7A`.
+  Evidence: session `refactor-move-history/{legacy-history-final-gate.log,
+  native-legacy-final-verification.json,native-legacy-final-{undo,redo}.png}`.
+  Owned temporary source files/empty roots are cleaned exactly; configuration/evidence
+  stays for final regression. No real Bin/clipboard/account/installer/registry/UAC/
+  mount/disk change; passive startup can list WSL. Directory merge/cleanup source guards,
+  symbolic creation, provider/target integrity and the other Phase 3-5/final gates remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

@@ -9,7 +9,7 @@ use lucis_rover_ops::{
     exec::{
         Conflict, Control, ErrorChoice, Options, Policy, Progress, Report, Resolution, StepError,
     },
-    journal::{Journal, Pending},
+    journal::{Direction, Journal, Pending},
     names::same_path,
     plan::{Kind, Plan, display_name},
     step::{LinkKind, Step},
@@ -631,6 +631,13 @@ impl Ops {
             || self.programs.is_busy()
             || self.programs.error().is_some()
             || self.programs.report().is_some()
+            || self.history_notice().is_some()
+    }
+
+    pub(super) fn history_notice(&self) -> Option<&'static str> {
+        self.journal
+            .replay_block_reason(Direction::Undo)
+            .or_else(|| self.journal.replay_block_reason(Direction::Redo))
     }
 
     pub fn queued(&self) -> usize {

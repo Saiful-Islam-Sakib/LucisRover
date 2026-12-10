@@ -6,12 +6,13 @@ use super::super::{
 };
 use crate::app::App;
 use egui::Ui;
-use lucis_rover_ops::exec::ErrorChoice;
+use lucis_rover_ops::{exec::ErrorChoice, journal::Direction};
 
 impl App {
     // ---- transfer panel -------------------------------------------------------------
 
     pub(crate) fn transfers_panel(&mut self, ui: &mut Ui) {
+        view::history_notice(ui, self.features.ops.history_notice());
         self.saved_transfers(ui);
         if view::program_banner(ui, &self.features.ops.programs)
             && let Err(error) = self.features.ops.programs.reopen()
@@ -186,7 +187,14 @@ impl App {
             return;
         }
 
-        match view::toast(ctx, t, self.features.ops.history_block_reason()) {
+        let block_reason = self.features.ops.history_block_reason().or_else(|| {
+            self.features
+                .ops
+                .journal
+                .get(t.undo?)
+                .and_then(|entry| entry.replay_block_reason(Direction::Undo))
+        });
+        match view::toast(ctx, t, block_reason) {
             Some(ToastAction::Undo(id)) => self.undo_entry(id),
             Some(ToastAction::Close) => self.features.ops.toast = None,
             None => {}

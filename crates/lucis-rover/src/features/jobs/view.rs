@@ -61,6 +61,12 @@ pub(super) fn program_banner(
     reopen
 }
 
+pub(super) fn history_notice(ui: &mut Ui, reason: Option<&str>) {
+    if let Some(reason) = reason {
+        ui.label(RichText::new(reason).color(ui.visuals().warn_fg_color));
+    }
+}
+
 pub(super) fn queue_header(ui: &mut Ui, ops: &Ops, queued: usize) -> Option<bool> {
     let mut change = None;
 

@@ -99,6 +99,59 @@ fn transfer(source: &Path, destination: &Path) -> Job {
     )
 }
 
+#[test]
+fn legacy_history_is_visible_and_blocks_replay_without_blocking_unchanged_persistence_or_close() {
+    use crate::services::stores::config::Configuration;
+
+    for redo in [false, true] {
+        let temp = Temp::new();
+        let current = temp.0.join("current.txt");
+        let previous = temp.0.join("previous.txt");
+        let unstarted = temp.0.join("unstarted");
+        fs::write(&current, b"foreign current occupant").unwrap();
+        let steps = vec![
+            Step::MkDir(unstarted.clone()),
+            Step::Move {
+                src: current.clone(),
+                dst: previous.clone(),
+                size: 24,
+            },
+        ];
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "entries": [{
+                "id": 1,
+                "time": 0,
+                "label": "Legacy move",
+                "undo": if redo { Vec::new() } else { steps.clone() },
+                "undoable": true,
+                "undone": redo,
+                "redo": if redo { steps } else { Vec::new() }
+            }],
+            "next_id": 1
+        }))
+        .unwrap();
+        fs::write(temp.0.join(JOURNAL_FILE), &bytes).unwrap();
+        let (mut store, journal) = Configuration::load(
+            Some(&temp.0),
+            JOURNAL_FILE,
+            8192,
+            Journal::default(),
+            Journal::validated,
+        );
+        assert!(store.error().is_none());
+        let mut ops = Ops::from_saved(journal, Vec::new());
+        assert!(ops.panel_visible() && ops.history_notice().is_some());
+        assert!(ops.journal.prepare_undo(1).is_none() && ops.journal.prepare_redo().is_none());
+        assert!(ops.mutation_block_reason().is_none() && ops.history_block_reason().is_none());
+        ops.begin_quit(|journal| store.save_confirmed(journal), |_| Ok(()))
+            .unwrap();
+        assert!(ops.quit_ready(false));
+        assert_eq!(fs::read(temp.0.join(JOURNAL_FILE)).unwrap(), bytes);
+        assert_eq!(fs::read(&current).unwrap(), b"foreign current occupant");
+        assert!(!previous.exists() && !unstarted.exists());
+    }
+}
+
 struct Release(Arc<AtomicBool>);
 
 impl Drop for Release {
