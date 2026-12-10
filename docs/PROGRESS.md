@@ -5495,6 +5495,33 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - Older snapshots containing Raw still deserialize. Volume, extent and mapping
   native suppression, WMI blocking and delayed physical identity remain open.
 
+### Volume-map and drive-mapping diagnostics (complete)
+- Source audit found volume enumeration, mount-point and disk-extent failures
+  silently returned empty data. A mounted data partition could therefore look
+  "Not mounted", while Format/Delete/Resize and Linux mounting stayed available.
+  Mounted-disk WSL attachment and boot/system disks still have native helper
+  checks; Format-Volume has no equivalent "is this a mounted data volume" check.
+- Volume list, enumeration continuation, mount-point and extent failures now
+  produce diagnostics and set `Snapshot::volume_map_incomplete`. Disk changes
+  and Linux mounts are then disabled with a Rescan explanation; existing mount
+  actions on known volumes remain available. Optical/RAM/media-less volumes
+  that report unsupported or not-ready extents are still treated as having no
+  physical extents, avoiding false incomplete maps.
+- Extent replies now reject truncated advertised entries and negative offsets/
+  lengths. Drive-letter lookup and network-target failures are diagnosed; a
+  disconnected persistent share keeps its remembered target. Label, filesystem
+  and free-space failures remain optional unknown display facts.
+- Pure Storage action policies moved from rendering into `features/storage/state.rs`.
+  New supplied-extent and policy/serialization regressions bring the selected gate
+  to **74 passing cases** (52 app, 15 platform, seven storage). Strict isolated
+  platform and storage/app/helper/launcher Clippy, three builds, formatting and
+  whitespace pass. First strict lint caught the obsolete Option IOCTL wrapper;
+  it was removed. Evidence: session `refactor-storage-diagnostics/volume-map-gate.log`.
+- Legacy snapshots default to a complete map, and complete maps serialize as
+  before. Dialogs opened before a later incomplete Rescan are not revalidated by
+  the UI; helper-side native checks remain. No live storage reads or disk/WSL
+  mutations ran. WMI blocking/cancellation and delayed physical identity remain.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

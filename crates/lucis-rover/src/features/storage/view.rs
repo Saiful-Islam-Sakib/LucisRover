@@ -418,13 +418,10 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
         if let Some(img) = &disk.image {
             ui.label(RichText::new(format!("Image file: {img}")).small().weak());
         }
-        let managed = st.manage && !crate::diskmgmt_ui::is_windows_disk(snap, disk);
-        if st.manage && !managed {
-            ui.label(
-                RichText::new("Windows runs from this disk, so it can't be changed here.")
-                    .small()
-                    .weak(),
-            );
+        let blocked = st.manage.then(|| disk_change_block(snap, disk)).flatten();
+        let managed = st.manage && blocked.is_none();
+        if let Some(reason) = blocked {
+            ui.label(RichText::new(reason).small().weak());
         }
         if managed
             && disk.style == PartitionStyle::Raw
@@ -676,8 +673,7 @@ fn partition_row(
                 }
             }
         }
-        if st.manage && !part.ptype.is_system() && !crate::diskmgmt_ui::is_windows_disk(snap, disk)
-        {
+        if st.manage && !part.ptype.is_system() && disk_change_block(snap, disk).is_none() {
             use crate::diskmgmt_ui::{DiskOpKind, free_after, part_ref};
             let pr = part_ref(disk, part);
             if ui.small_button("Format…").clicked() {
@@ -736,32 +732,6 @@ fn partition_row(
             }
         }
     });
-}
-
-fn linux_mount_block(snap: &Snapshot, disk: &Disk, partition: &Partition) -> Option<&'static str> {
-    if partition
-        .probed
-        .as_ref()
-        .is_some_and(|fs| !fs.kind.mountable_in_wsl())
-    {
-        return Some("This Linux partition is a container, swap, or unsupported filesystem.");
-    }
-    if disk.removable || matches!(disk.bus, BusKind::Usb | BusKind::Sd | BusKind::Mmc) {
-        return Some("WSL disk mounting does not support USB/SD removable devices.");
-    }
-    if disk.partitions.iter().any(|part| part.ptype.is_system()) {
-        return Some("A disk containing a Windows system partition is protected.");
-    }
-    if snap.volumes.iter().any(|volume| {
-        !volume.mount_points.is_empty()
-            && volume
-                .extents
-                .iter()
-                .any(|extent| extent.disk == disk.number)
-    }) {
-        return Some("This disk has a Windows-mounted volume. Unmount it in Windows first.");
-    }
-    None
 }
 
 fn partition_bar(

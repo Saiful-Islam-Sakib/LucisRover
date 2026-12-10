@@ -174,6 +174,10 @@ pub struct Snapshot {
     pub mappings: Vec<Mapping>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<crate::ReadIssue>,
+    /// Some volume locations or mount points couldn't be read. Absent volumes are then not
+    /// evidence that a partition is unused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volume_map_incomplete: bool,
 }
 
 /// A slice of a disk's partition bar.
@@ -311,8 +315,9 @@ mod tests {
     fn inventory_diagnostics_round_trip_without_changing_legacy_empty_snapshots() {
         let old = r#"{"disks":[],"volumes":[],"mappings":[]}"#;
         let mut snapshot: Snapshot = serde_json::from_str(old).unwrap();
-        assert!(snapshot.diagnostics.is_empty());
+        assert!(snapshot.diagnostics.is_empty() && !snapshot.volume_map_incomplete);
         assert_eq!(serde_json::to_string(&snapshot).unwrap(), old);
+        snapshot.volume_map_incomplete = true;
         snapshot.diagnostics.push(crate::ReadIssue {
             source: "WMI disk inventory".into(),
             kind: crate::ReadIssueKind::Unavailable,
@@ -448,6 +453,7 @@ mod tests {
             volumes: vec![v],
             mappings: vec![],
             diagnostics: Vec::new(),
+            volume_map_incomplete: false,
         };
         let (d, p, _) = snap.locate('D').unwrap();
         assert_eq!(p.unwrap().number, 2);

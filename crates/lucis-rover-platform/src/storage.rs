@@ -17,7 +17,7 @@ use windows::{
         },
         Foundation::{
             CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA,
-            ERROR_NO_MORE_ITEMS, ERROR_NOT_SUPPORTED, HANDLE,
+            ERROR_NO_MORE_FILES, ERROR_NO_MORE_ITEMS, ERROR_NOT_READY, ERROR_NOT_SUPPORTED, HANDLE,
         },
         NetworkManagement::WNet::WNetGetConnectionW,
         Storage::FileSystem::{
@@ -71,6 +71,7 @@ pub use health::drive_health;
 struct ProbeError {
     kind: ReadIssueKind,
     detail: String,
+    code: Option<windows::core::HRESULT>,
 }
 
 impl ProbeError {
@@ -85,6 +86,7 @@ impl ProbeError {
         Self {
             kind,
             detail: error.to_string(),
+            code: Some(error.code()),
         }
     }
 
@@ -92,6 +94,7 @@ impl ProbeError {
         Self {
             kind: ReadIssueKind::InvalidData,
             detail: detail.into(),
+            code: None,
         }
     }
 
@@ -140,10 +143,6 @@ fn open_device_checked(path: &str) -> Result<Handle, ProbeError> {
 }
 
 /// Runs an IOCTL, growing the output buffer until the result fits.
-fn ioctl(h: &Handle, code: u32, input: Option<&[u8]>) -> Option<Vec<u8>> {
-    ioctl_checked(h, code, input, 512).ok()
-}
-
 fn ioctl_checked(
     h: &Handle,
     code: u32,
@@ -570,23 +569,50 @@ fn layout(b: &[u8], disk: &mut Disk) -> Result<(), ProbeError> {
     Ok(())
 }
 
-fn volume_extents(volume: &str) -> Vec<Extent> {
-    let Some(h) = open_device(volume.trim_end_matches('\\')) else {
-        return Vec::new();
+fn volume_extents(volume: &str) -> Result<Vec<Extent>, ProbeError> {
+    let no_media = |error: &ProbeError| {
+        error.kind == ReadIssueKind::Unsupported || error.code == Some(ERROR_NOT_READY.to_hresult())
     };
-    let Some(b) = ioctl(&h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None) else {
-        return Vec::new();
+    let h = match open_device_checked(volume.trim_end_matches('\\')) {
+        Ok(handle) => handle,
+        Err(error) if no_media(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let Some(n) = read::<u32>(&b, 0) else {
-        return Vec::new();
-    };
+    match ioctl_checked(&h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, 512) {
+        Ok(reply) => extents_from(&reply),
+        // Optical, RAM and media-less volumes have no physical disk extents to report.
+        Err(error) if no_media(&error) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn extents_from(b: &[u8]) -> Result<Vec<Extent>, ProbeError> {
+    let n = read::<u32>(b, 0)
+        .ok_or_else(|| ProbeError::invalid("The volume-extent reply is truncated."))?;
     let first = std::mem::offset_of!(VOLUME_DISK_EXTENTS, Extents);
     (0..n as usize)
-        .filter_map(|i| read::<DISK_EXTENT>(&b, first + i * size_of::<DISK_EXTENT>()))
-        .map(|e| Extent {
-            disk: e.DiskNumber,
-            offset: e.StartingOffset as u64,
-            length: e.ExtentLength as u64,
+        .map(|i| {
+            i.checked_mul(size_of::<DISK_EXTENT>())
+                .and_then(|offset| offset.checked_add(first))
+                .and_then(|offset| read::<DISK_EXTENT>(b, offset))
+                .ok_or_else(|| {
+                    ProbeError::invalid(format!(
+                        "The volume lists {n} disk extents but contains only {i}."
+                    ))
+                })
+                .and_then(|e| {
+                    let (Ok(offset), Ok(length)) = (
+                        u64::try_from(e.StartingOffset),
+                        u64::try_from(e.ExtentLength),
+                    ) else {
+                        return Err(ProbeError::invalid("A volume extent is negative."));
+                    };
+                    Ok(Extent {
+                        disk: e.DiskNumber,
+                        offset,
+                        length,
+                    })
+                })
         })
         .collect()
 }
@@ -603,7 +629,9 @@ fn drive_type(root: PCWSTR) -> DriveType {
     }
 }
 
-fn volume(name: &str) -> Volume {
+/// Volume mount points and disk extents decide whether a partition looks unused. Failures there
+/// mark the whole map incomplete; label, filesystem and free space stay optional display facts.
+fn volume(name: &str, diagnostics: &mut Vec<ReadIssue>, incomplete: &mut bool) -> Volume {
     let w = wide(name);
     let root = PCWSTR(w.as_ptr());
     let mut paths = vec![0u16; 1024];
@@ -625,7 +653,15 @@ fn volume(name: &str) -> Volume {
             {
                 paths.resize(len as usize, 0);
             }
-            Err(_) => break Vec::new(),
+            Err(error) => {
+                *incomplete = true;
+                note(
+                    diagnostics,
+                    format!("Volume {name} mount points"),
+                    ProbeError::native(error),
+                );
+                break Vec::new();
+            }
         }
     };
     let mut label = [0u16; 261];
@@ -649,34 +685,52 @@ fn volume(name: &str) -> Volume {
             None
         },
         space,
-        extents: volume_extents(name),
+        extents: match volume_extents(name) {
+            Ok(extents) => extents,
+            Err(error) => {
+                *incomplete = true;
+                note(diagnostics, format!("Volume {name} disk extents"), error);
+                Vec::new()
+            }
+        },
         drive_type: drive_type(root),
     }
 }
 
-fn volumes() -> Vec<Volume> {
+fn volumes(diagnostics: &mut Vec<ReadIssue>, incomplete: &mut bool) -> Vec<Volume> {
     let mut buf = [0u16; 64];
     // SAFETY: the native slice bounds the initialized output; success owns the enumeration handle.
-    let Ok(find) = (unsafe { FindFirstVolumeW(&mut buf) }) else {
-        return Vec::new();
+    let find = match unsafe { FindFirstVolumeW(&mut buf) } {
+        Ok(find) => find,
+        Err(error) => {
+            *incomplete = true;
+            note(diagnostics, "Volume list", ProbeError::native(error));
+            return Vec::new();
+        }
     };
     let mut out = Vec::new();
     loop {
-        out.push(volume(&from_wide(&buf)));
+        out.push(volume(&from_wide(&buf), diagnostics, incomplete));
         // SAFETY: the enumeration is live and the output slice remains correctly bounded.
-        if unsafe { FindNextVolumeW(find, &mut buf) }.is_err() {
+        if let Err(error) = unsafe { FindNextVolumeW(find, &mut buf) } {
+            if error.code() != ERROR_NO_MORE_FILES.to_hresult() {
+                *incomplete = true;
+                note(diagnostics, "Volume list", ProbeError::native(error));
+            }
             break;
         }
     }
     // SAFETY: this enumeration handle is closed exactly once, after its final query.
-    unsafe {
-        let _ = FindVolumeClose(find);
+    if let Err(error) = unsafe { FindVolumeClose(find) } {
+        note(diagnostics, "Volume list", ProbeError::native(error));
     }
     out
 }
 
 /// Drive letters that point at folders (`subst`) or network shares.
-fn mappings() -> Vec<Mapping> {
+fn mappings(diagnostics: &mut Vec<ReadIssue>) -> Vec<Mapping> {
+    // A disconnected persistent share still reports its remembered remote name.
+    const ERROR_CONNECTION_UNAVAIL: u32 = 1201;
     let mask = crate::fs::volume::logical_drive_mask();
     let mut out = Vec::new();
     for i in 0..26u8 {
@@ -688,9 +742,13 @@ fn mappings() -> Vec<Mapping> {
         let mut target = [0u16; 1024];
         // SAFETY: the terminated device name and initialized output slice remain live.
         let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) };
-        if n > 0
-            && let Some(target) = dos_mapping_target(&target)
-        {
+        if n == 0 {
+            note(
+                diagnostics,
+                format!("Drive {letter}: mapping"),
+                ProbeError::native(windows::core::Error::from_thread()),
+            );
+        } else if let Some(target) = dos_mapping_target(&target) {
             out.push(Mapping {
                 letter,
                 target,
@@ -710,9 +768,14 @@ fn mappings() -> Vec<Mapping> {
                     &mut len,
                 )
             };
-            let target = if r.0 == 0 {
+            let target = if r.0 == 0 || r.0 == ERROR_CONNECTION_UNAVAIL {
                 from_wide_os(&remote).into()
             } else {
+                note(
+                    diagnostics,
+                    format!("Drive {letter}: network target"),
+                    ProbeError::native(windows::core::Error::from_hresult(r.to_hresult())),
+                );
                 std::path::PathBuf::new()
             };
             out.push(Mapping {
@@ -934,7 +997,8 @@ pub fn snapshot() -> Snapshot {
     }
     disks.sort_by_key(|d| d.number);
     disks.dedup_by_key(|d| d.number);
-    let mut volumes = volumes();
+    let mut volume_map_incomplete = false;
+    let mut volumes = volumes(&mut diagnostics, &mut volume_map_incomplete);
     volumes.sort_by(|a, b| {
         (a.letter().is_none(), a.letter(), &a.path).cmp(&(
             b.letter().is_none(),
@@ -942,11 +1006,13 @@ pub fn snapshot() -> Snapshot {
             &b.path,
         ))
     });
+    let mappings = mappings(&mut diagnostics);
     Snapshot {
         disks,
         volumes,
-        mappings: mappings(),
+        mappings,
         diagnostics,
+        volume_map_incomplete,
     }
 }
 
@@ -1192,6 +1258,54 @@ mod tests {
         let mut disk = unread_disk();
         assert!(layout(&negative, &mut disk).is_err());
         assert_eq!(disk.style, PartitionStyle::Unknown);
+    }
+
+    #[test]
+    fn volume_extents_reject_truncated_or_negative_native_locations() {
+        let width = size_of::<DISK_EXTENT>();
+        let first = std::mem::offset_of!(VOLUME_DISK_EXTENTS, Extents);
+        let reply = |count: u32, entries: &[(u32, i64, i64)]| {
+            let mut bytes = vec![0; first + entries.len() * width];
+            bytes[..4].copy_from_slice(&count.to_le_bytes());
+            for (i, &(disk, offset, length)) in entries.iter().enumerate() {
+                let at = first + i * width;
+                bytes[at..at + 4].copy_from_slice(&disk.to_le_bytes());
+                let field = at + std::mem::offset_of!(DISK_EXTENT, StartingOffset);
+                bytes[field..field + 8].copy_from_slice(&offset.to_le_bytes());
+                let field = at + std::mem::offset_of!(DISK_EXTENT, ExtentLength);
+                bytes[field..field + 8].copy_from_slice(&length.to_le_bytes());
+            }
+            bytes
+        };
+        let extents = extents_from(&reply(2, &[(1, 1 << 20, 4096), (2, 0, 512)])).unwrap();
+        assert_eq!(
+            extents,
+            [
+                Extent {
+                    disk: 1,
+                    offset: 1 << 20,
+                    length: 4096
+                },
+                Extent {
+                    disk: 2,
+                    offset: 0,
+                    length: 512
+                }
+            ]
+        );
+        assert!(extents_from(&reply(0, &[])).unwrap().is_empty());
+        for bytes in [
+            reply(2, &[(1, 0, 512)]),
+            reply(u32::MAX, &[]),
+            reply(1, &[(1, -1, 512)]),
+            reply(1, &[(1, 0, -1)]),
+            vec![1, 0],
+        ] {
+            assert_eq!(
+                extents_from(&bytes).unwrap_err().kind,
+                ReadIssueKind::InvalidData
+            );
+        }
     }
 
     #[test]

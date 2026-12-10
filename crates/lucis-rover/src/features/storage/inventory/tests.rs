@@ -32,6 +32,7 @@ fn sample(number: u32) -> Snapshot {
         volumes: Vec::new(),
         mappings: Vec::new(),
         diagnostics: Vec::new(),
+        volume_map_incomplete: false,
     }
 }
 
