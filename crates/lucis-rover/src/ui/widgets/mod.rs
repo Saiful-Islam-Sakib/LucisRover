@@ -4,6 +4,7 @@ mod cards;
 mod chips;
 mod commands;
 mod fields;
+mod git;
 mod rows;
 mod sections;
 mod sidebar;
@@ -19,6 +20,7 @@ pub(crate) use commands::{
     GlassSlot, command_button, group_break, icon_button, icon_button_sized, vsep,
 };
 pub(crate) use fields::{field, secret_field};
+pub(crate) use git::git_badge;
 pub(crate) use rows::{grid_row, setting_row};
 pub(crate) use sections::{heading, section, section_with};
 pub(crate) use sidebar::{capacity_bar, side_heading, side_item};

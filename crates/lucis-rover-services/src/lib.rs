@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
 #[cfg(windows)]
+pub mod git;
+pub mod listing_changes;
+pub mod operation_changes;
+#[cfg(windows)]
 pub mod persistence;
 pub mod updates;

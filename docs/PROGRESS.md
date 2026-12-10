@@ -5305,6 +5305,44 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   symbolic compatibility, other target/service/diagnostic/CI/docs and final
   workspace/system/regression work remain unfinished.
 
+### Headless Git and shared refresh services (complete)
+- Git parsing, native-aware ancestor discovery and actual-exit query ownership
+  now live in `lucis-rover-services`, with the app's original service facade.
+  Shared listing revisions and conservative operation refresh scopes move with
+  them, retaining the existing app aliases. Refresh scopes remain invalidation
+  hints, not filesystem identities or evidence of deletion.
+- Git badge painting and theme colors now live in `ui/widgets`; all three file-list
+  calls use that widget. Shared service code imports no renderer or App types.
+  Existing two-live-request bounds, cancellation, backoff, executable retry,
+  failure presentation, native process limits and refresh/selection policy remain.
+- Services now normally depends on Ops for shared report/path refresh scope
+  consumption; that local edge was previously test-only. No package versions or
+  lockfile change. Its normal graph has no egui, eframe, epaint or winit dependency.
+  The existing unsafe prohibition remains. The native Git adapter remains
+  Windows-gated; this does not add a Unix process implementation.
+- Fifteen exact source comparisons against `3a6ab0a` cover every moved body/test,
+  required public visibility/imports, widget, module/facade and caller adaptation
+  after Rustfmt. The nineteen Git/scope tests move unchanged; the Windows-specific
+  native-name test gains its necessary platform guard. No bug fix is claimed.
+- All **68 runnable shared-service cases / one ignored** and **17 selected app
+  cache cases** pass (85 distinct runnable cases). Formatting, isolated strict
+  services and strict app/launcher all-target Clippy, app/launcher builds,
+  dependency-graph and whitespace checks pass.
+- Native before/after apps 3876/9740 explicitly exit zero, show main/four changes,
+  retain the exact intended tab and preserve all five owned file hashes. The
+  exclusively created repository is cleaned exactly. Seven pixels differ by one
+  green-channel unit only in the native blank-file icon fold, exclusive bbox
+  `[422,415,430,423)`; alpha and all other pixels in the 2,052,000-pixel images
+  match. No masks/tolerances, recapture
+  or raw-zero claim. Evidence: session `refactor-services-git/{source-proof.json,
+  selected-gate.log,strict-gate.log,normal-dependencies.log,before.json,after.json,
+  pixels.json}` and both original images.
+- No real Bin/clipboard, user-program close, association, installer, registry
+  write, account, permission, mount or disk mutation was requested. Passive app
+  startup can list WSL. This is a bounded service extraction, not a new whole-app/
+  workspace/final-system result. Broader service boundaries, provider/case/target
+  integrity, symbolic compatibility, CI/docs and final regression remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

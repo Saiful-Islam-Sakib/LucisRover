@@ -47,7 +47,7 @@ pub(super) fn paint(ui: &Ui, env: &mut ListEnv<'_>, item: &ItemPaint<'_>) -> Nam
     paint_icon(ui, icon_rect, e, t, icons);
     x += 24.0 + 11.0;
     let mut name_right = rect.left() + ROW_PAD + name_w - 8.0;
-    name_right -= crate::git::badge(ui, name_right, rect.center().y, gs, e.is_dir, t);
+    name_right -= crate::ui::widgets::git_badge(ui, name_right, rect.center().y, gs, e.is_dir, t);
     name_right -= crate::compare_ui::badge(ui, name_right, rect.center().y, cs, e.is_dir, t);
     name_right -= crate::tags_ui::dots(ui, name_right, rect.center().y, tagged, t);
     name_right = name_right.max(x + 20.0);

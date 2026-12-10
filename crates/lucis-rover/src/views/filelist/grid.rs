@@ -48,7 +48,7 @@ pub(super) fn line(ui: &Ui, env: &ListEnv<'_>, item: &ItemPaint<'_>) -> NameLayo
     } else {
         rect.right() - 8.0
     };
-    let right = right - crate::git::badge(ui, right, rect.center().y, gs, e.is_dir, t);
+    let right = right - crate::ui::widgets::git_badge(ui, right, rect.center().y, gs, e.is_dir, t);
     let right = right - crate::compare_ui::badge(ui, right, rect.center().y, cs, e.is_dir, t);
     let right =
         (right - crate::tags_ui::dots(ui, right, rect.center().y, tagged, t)).max(x + icon + 29.0);
@@ -89,7 +89,7 @@ pub(super) fn tile(ui: &Ui, env: &ListEnv<'_>, item: &ItemPaint<'_>) -> NameLayo
         Vec2::splat(icon),
     );
     paint_icon(ui, icon_rect, e, t, icons);
-    crate::git::badge(ui, rect.left() + 22.0, rect.top() + 12.0, gs, e.is_dir, t);
+    crate::ui::widgets::git_badge(ui, rect.left() + 22.0, rect.top() + 12.0, gs, e.is_dir, t);
     crate::tags_ui::dots(ui, rect.right() - 6.0, rect.top() + 10.0, tagged, t);
     crate::compare_ui::badge(
         ui,
