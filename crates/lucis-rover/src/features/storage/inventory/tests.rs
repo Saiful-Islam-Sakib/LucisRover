@@ -221,7 +221,7 @@ fn native_and_distribution_failures_are_explicit_and_refresh_can_recover() {
 }
 
 #[test]
-fn current_and_retired_late_failures_cannot_be_hidden_by_returned_snapshots() {
+fn current_late_failures_keep_returned_inventory_but_retired_snapshots_stay_rejected() {
     for retire in [false, true] {
         let mut storage = Storage {
             snap: Some(sample(9)),
@@ -246,7 +246,10 @@ fn current_and_retired_late_failures_cannot_be_hidden_by_returned_snapshots() {
         assert!(notices[0].contains("late inventory wake failed"));
         assert_eq!(notices[0].contains("retired"), retire);
         assert_eq!(storage.inventory_error().is_none(), retire);
-        assert_eq!(storage.snap.as_ref().unwrap().disks[0].number, 9);
+        assert_eq!(
+            storage.snap.as_ref().unwrap().disks[0].number,
+            if retire { 9 } else { 1 }
+        );
         assert!(storage.poll_inventory().is_empty());
     }
 }

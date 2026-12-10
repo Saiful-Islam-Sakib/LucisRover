@@ -5452,6 +5452,21 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   suppression, inventory late-outcome preservation and delayed target identity
   remain open; the storage-diagnostics aggregate is not complete.
 
+### Current inventory data survives late worker failure (complete)
+- A red owned-worker case reproduced the current Storage inventory request
+  discarding its returned disk snapshot when the worker's wake later failed.
+  Current returned data now replaces the displayed inventory while the late
+  failure becomes a persistent "incomplete; use Rescan" error and notice. Snapshot
+  diagnostics share the same message. Retired requests still cannot replace newer
+  data and still report both result and exit failures. A missing/cancelled current
+  result remains an explicit inventory failure.
+- **17 storage/shutdown cases pass**; strict app all-target Clippy, formatting
+  and whitespace pass. Evidence: session
+  `refactor-storage-diagnostics/{inventory-late-red.log,inventory-late-gate.log}`.
+- Injected worker outcomes only; no native inventory, WMI, helper, mount, disk or
+  WSL operation ran. WSL distribution discovery keeps its existing conservative
+  late-failure policy; native device/volume/mapping suppression remains open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

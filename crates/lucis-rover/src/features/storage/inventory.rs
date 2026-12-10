@@ -57,24 +57,31 @@ impl Storage {
 
     pub(crate) fn poll_inventory(&mut self) -> Vec<String> {
         let mut notices = Vec::new();
-        let update = self.inventory.snapshot.poll();
-        if let Some(error) = update.retired_error {
-            notices.push(format!(
-                "A retired storage inventory request failed: {error}"
-            ));
+        let update = self.inventory.snapshot.poll_outcomes();
+        if let Some(outcome) = update.retired {
+            notices.extend(
+                [outcome.result.err(), outcome.exit_error]
+                    .into_iter()
+                    .flatten()
+                    .map(|error| format!("A retired storage inventory request failed: {error}")),
+            );
         }
-        if let Some(result) = update.value {
-            match result {
+        if let Some(outcome) = update.current {
+            match outcome.result {
                 Ok(Some(snapshot)) => {
-                    let error = (!snapshot.diagnostics.is_empty()).then(|| {
+                    // Data returned before a late worker failure is current, but incomplete.
+                    let problems: Vec<_> = snapshot
+                        .diagnostics
+                        .iter()
+                        .map(ToString::to_string)
+                        .chain(outcome.exit_error.map(|error| {
+                            format!("The inventory worker failed after returning data: {error}")
+                        }))
+                        .collect();
+                    let error = (!problems.is_empty()).then(|| {
                         format!(
                             "Storage inventory is incomplete:\n{}\nUse Rescan to retry.",
-                            snapshot
-                                .diagnostics
-                                .iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join("\n")
+                            problems.join("\n")
                         )
                     });
                     self.snap = Some(snapshot);
@@ -88,6 +95,11 @@ impl Storage {
                         name: "storage-inventory".into(),
                     });
                     notices.push(self.inventory_failed(error));
+                    if let Some(error) = outcome.exit_error {
+                        notices.push(format!(
+                            "The storage inventory worker also failed while exiting: {error}"
+                        ));
+                    }
                 }
             }
         }
