@@ -341,7 +341,7 @@ pub(super) fn dialog(
 }
 
 pub(super) fn available_letters(snap: &Snapshot) -> Option<Vec<char>> {
-    let occupied = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+    let occupied = lucis_rover_platform::fs::volume::logical_drive_mask();
     if occupied == 0 {
         return None;
     }

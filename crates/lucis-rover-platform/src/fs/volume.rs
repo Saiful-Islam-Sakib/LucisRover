@@ -7,13 +7,19 @@ use std::{
 };
 use windows::{
     Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLongPathNameW, GetVolumeNameForVolumeMountPointW,
-        GetVolumePathNameW,
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetLongPathNameW,
+        GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
     },
     core::PCWSTR,
 };
 
 const DRIVE_FIXED: u32 = 3;
+
+/// Native logical-drive mask; zero indicates failure, preserving Windows' last-error diagnostic.
+pub fn logical_drive_mask() -> u32 {
+    // SAFETY: this scalar read has no pointers, handles or borrowed state.
+    unsafe { GetLogicalDrives() }
+}
 
 /// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
 pub fn volume_root(path: &Path) -> Option<PathBuf> {

@@ -24,7 +24,7 @@ use windows::{
                 WNetAddConnection3W, WNetCancelConnection2W, WNetGetLastErrorW,
             },
         },
-        Storage::FileSystem::{GetLogicalDrives, NetShareEnum, SHARE_INFO_1, STYPE_SPECIAL},
+        Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_SPECIAL},
         System::Com::CoTaskMemFree,
         UI::Shell::{
             BHID_EnumItems, FOLDERID_NetworkFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
@@ -639,8 +639,7 @@ fn message(code: u32) -> String {
 
 /// Drive letters not in use, Z first (like Explorer's Map Network Drive).
 pub fn free_letters() -> Vec<char> {
-    // SAFETY: This process-wide read accepts no caller-owned pointers.
-    let used = unsafe { GetLogicalDrives() };
+    let used = crate::fs::volume::logical_drive_mask();
     (b'D'..=b'Z')
         .rev()
         .filter(|&b| used & (1 << (b - b'A')) == 0)

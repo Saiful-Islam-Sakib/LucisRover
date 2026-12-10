@@ -12,4 +12,3 @@ pub(crate) mod winhelper;
 pub(crate) mod winops;
 pub(crate) mod winsearch;
 pub(crate) mod winstorage;
-pub(crate) mod wstr;

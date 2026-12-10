@@ -41,6 +41,8 @@ pub mod shell_path;
 #[cfg(windows)]
 pub mod shell_thread;
 #[cfg(windows)]
+pub mod storage;
+#[cfg(windows)]
 pub mod sync;
 #[cfg(windows)]
 pub mod tcp;

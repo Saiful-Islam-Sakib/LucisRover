@@ -511,28 +511,7 @@ pub fn winfsp_dll() -> Option<PathBuf> {
 }
 
 fn winfsp_dir_from_registry() -> Option<PathBuf> {
-    use windows::{
-        Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
-        core::w,
-    };
-    let mut buf = [0u16; 512];
-    let mut size = (buf.len() * 2) as u32;
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!(r"SOFTWARE\WOW6432Node\WinFsp"),
-            w!("InstallDir"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    if r.is_err() {
-        return None;
-    }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+    lucis_rover_platform::desktop::winfsp_dir_from_registry()
 }
 
 /// Finds rclone.exe: `LUCIS_ROVER_RCLONE`, the copy shipped in the app's `tools` folder, PATH, then where winget/scoop/choco put it (an install

@@ -4490,6 +4490,31 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   native UI/full-workspace/system gate. Optional native diagnostics, delayed
   device identity and extraction remain separate unfinished work.
 
+### Native storage extraction and app unsafe prohibition (complete)
+- Inventory, WMI, device/volume/mapping, SMART and eject adapters now live in
+  `platform::storage`, with an unsafe-free app facade. App-wide
+  `#![forbid(unsafe_code)]` is enforced, including its tests. That gate exposed
+  two remaining real native sites: storage drive-mask rendering and cloud's
+  WinFsp registry lookup. Both are now platform-owned too, not dismissed as
+  comment/string matches. The unused final app string facade is removed.
+- One shared native drive-mask primitive retains all four consumers' existing
+  zero/error/order policies. Whole storage production/all three test bodies,
+  WinFsp lookup, storage letter projection and both other mask consumers match
+  `d3a91a9` after declared imports/forwarding/safety comments and Rustfmt.
+  Existing optional/error/lossy-native-name policies and WMI lifetime limitations
+  are intentionally unchanged; diagnostics/device-identity fixes remain open.
+- All **35 selected cases pass** (eleven platform/24 app), formatting, isolated
+  strict platform and app all-target Clippy/build/whitespace pass
+  (`native-storage-extraction-verified-gate`,
+  `native-storage-extraction-strict-gate`). The source-proof UTF-8 setting and one
+  multiline safety-comment placement were corrected before the final gate.
+  One acyclic platform-to-pure-storage dependency and three existing Windows
+  binding features are added; Cargo.lock changes only that local dependency edge.
+  Evidence: `refactor-platform/storage-extraction-verification.json`.
+  No live device/WMI/SMART/eject/mount/registry query or new native UI/system gate
+  was run by these cases. Helper/index/launcher still contain native unsafe sites;
+  app prohibition is not a workspace-wide claim. Other Phase 3-5/final work remains.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

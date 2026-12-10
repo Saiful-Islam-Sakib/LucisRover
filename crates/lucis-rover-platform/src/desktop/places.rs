@@ -13,9 +13,7 @@ use windows::{
             ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_FILE_NOT_FOUND, ERROR_NO_MEDIA_IN_DRIVE,
             ERROR_NOT_READY, ERROR_PATH_NOT_FOUND,
         },
-        Storage::FileSystem::{
-            GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
-        },
+        Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW},
     },
     core::PCWSTR,
 };
@@ -67,8 +65,7 @@ struct NativeDrives;
 
 impl DriveSource for NativeDrives {
     fn mask(&mut self) -> io::Result<u32> {
-        // SAFETY: This scalar query has no pointers or borrowed state.
-        let mask = unsafe { GetLogicalDrives() };
+        let mask = crate::fs::volume::logical_drive_mask();
         if mask == 0 {
             let error = io::Error::last_os_error();
             return Err(if error.raw_os_error() == Some(0) {

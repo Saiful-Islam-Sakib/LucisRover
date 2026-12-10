@@ -27,6 +27,33 @@ use crate::wstr::wide;
 mod places;
 pub use places::{Discovery, drives, wsl_distros};
 
+/// WinFsp's registered installation directory, retaining the existing optional lookup policy.
+pub fn winfsp_dir_from_registry() -> Option<PathBuf> {
+    use windows::{
+        Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+        core::w,
+    };
+    let mut buf = [0u16; 512];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: predefined key/static names and the bounded initialized UTF-16 output remain live.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SOFTWARE\WOW6432Node\WinFsp"),
+            w!("InstallDir"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if r.is_err() {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+}
+
 /// Expands 8.3 short names (`SAIFUL~1`) to long names. Returns the input if it can't.
 pub fn long_path(path: PathBuf) -> PathBuf {
     let input = wide(path.as_os_str());
