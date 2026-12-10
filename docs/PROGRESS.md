@@ -5167,6 +5167,42 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   symbolic producer ownership, delayed target guards, broader service/CI/docs and
   final system/regression work remain unfinished.
 
+### Native Properties target guards (complete; Linux guards remain separate)
+- Two actual owned regressions reproduce a stale dialog changing a replacement
+  file's Read-only flag and an accepted delayed Unblock deleting a replacement's
+  Zone stream. Both previously reported success.
+- Native facts now retain the actual no-follow file object. Basic metadata, displayed
+  file identity and allocation/link facts use that reference. A missing identity
+  keeps readable metadata but explicitly disables native edits; it is not adopted
+  later by reopening a pathname.
+- Accepted requests retain the reviewed reference through close/reopen and actual
+  task exit. Attribute changes open and verify the intended object, then use
+  SetFileInformationByHandle rather than a checked-path-then-write sequence.
+  Zone removal similarly retains/verifies the actual named-stream handle and
+  deletes by that handle. Literal-path preparation occurs before adding the ADS
+  suffix, preserving raw UTF-16 and trailing-dot/space names.
+- Replacement errors remain visible, invalidate related caches and require explicit
+  Properties refresh before retry. Normal attribute/Unblock success, late-error
+  accounting, close protection and existing single-item editing remain.
+  Immediate native adapter callers also use the verified handle boundary.
+- Three added cases include both red application sequences and a real native
+  between-open-and-write replacement using an unpaired UTF-16/dot/space filename.
+  Actual original/replacement bytes, stream contents, attribute targets, unchanged
+  attribute-only creation/modification times and exact cleanup are asserted.
+  **19 selected cases pass** (eighteen app/one platform), with formatting, isolated
+  strict platform and app all-target Clippy, app build and whitespace.
+  Evidence: session `refactor-native-location/properties-target-{red,final-gate,
+  strict,build}.log`. The initial time assertion included an intervening ADS mutation;
+  its baseline was corrected to isolate attribute writes. That is a fixture issue,
+  not another product bug; its exact owned leftover was inspected and removed.
+- This protects native object identity, not an atomic snapshot of all auxiliary facts
+  or a compare-and-swap against other attribute writers. No new GUI/full-workspace,
+  external Windows Properties dialog, Linux permission or arbitrary remote-server
+  guarantee is claimed. WSL permission/owner identity (including recursive/link
+  behavior) remains `r4-properties-wsl-identity`; the aggregate Properties task stays
+  open. Native case/providers, symbolic ownership, other target/service/CI/docs and
+  final system/regression work remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

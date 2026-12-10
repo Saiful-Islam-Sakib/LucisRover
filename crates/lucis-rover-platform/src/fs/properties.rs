@@ -1,22 +1,33 @@
 //! Native file facts and attribute adapters; callers own discovery and edit lifetimes.
 
-use crate::wstr::wide_path as wide;
-use std::{os::windows::fs::MetadataExt, path::Path};
+use super::{
+    FileReference,
+    windows::{identity, mark_removed, open},
+};
+use crate::{error::io_error, wstr::wide_path as wide};
+use std::{
+    fs::File,
+    io,
+    os::windows::{fs::MetadataExt, io::AsRawHandle},
+    path::Path,
+};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HLOCAL, LocalFree},
+        Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
         Security::{
             Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT},
             LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
             SID_NAME_USE,
         },
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_STANDARD_INFO, FileStandardInfo, FindClose, FindFirstFileW, FindFirstStreamW,
-            FindNextStreamW, FindStreamInfoStandard, GetCompressedFileSizeW, GetDiskFreeSpaceW,
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL,
+            FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_WRITE_ATTRIBUTES, FileBasicInfo,
+            FileStandardInfo, FindClose, FindFirstFileW, FindFirstStreamW, FindNextStreamW,
+            FindStreamInfoStandard, GetCompressedFileSizeW, GetDiskFreeSpaceW,
             GetFileInformationByHandle, GetFileInformationByHandleEx, OPEN_EXISTING,
-            WIN32_FIND_DATAW, WIN32_FIND_STREAM_DATA,
+            SetFileInformationByHandle, WIN32_FIND_DATAW, WIN32_FIND_STREAM_DATA,
         },
     },
     core::{PCWSTR, PWSTR},
@@ -60,29 +71,43 @@ pub fn file_facts(path: &Path, is_dir: bool) -> FileFacts {
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
             None,
         ) {
-            let mut std_info = FILE_STANDARD_INFO::default();
-            if GetFileInformationByHandleEx(
-                h,
-                FileStandardInfo,
-                (&raw mut std_info).cast(),
-                size_of::<FILE_STANDARD_INFO>() as u32,
-            )
-            .is_ok()
-            {
-                it.links = Some(std_info.NumberOfLinks);
-                if !is_dir {
-                    it.on_disk = Some(std_info.AllocationSize.max(0) as u64);
-                }
-            }
-            let mut info = BY_HANDLE_FILE_INFORMATION::default();
-            if GetFileInformationByHandle(h, &mut info).is_ok() {
-                let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-                it.file_id = Some(format!(
-                    "{id:#018x} on volume {:08X}",
-                    info.dwVolumeSerialNumber
-                ));
-            }
+            it = file_facts_handle(h, is_dir);
             let _ = CloseHandle(h);
+        }
+    }
+    it
+}
+
+pub fn file_facts_reference(target: &FileReference, is_dir: bool) -> FileFacts {
+    file_facts_handle(HANDLE(target.file.as_raw_handle()), is_dir)
+}
+
+fn file_facts_handle(handle: HANDLE, is_dir: bool) -> FileFacts {
+    let mut it = FileFacts::default();
+    let mut std_info = FILE_STANDARD_INFO::default();
+    // SAFETY: Callers retain the borrowed file handle through both synchronous queries.
+    // Each initialized writable native output has its documented layout and size.
+    unsafe {
+        if GetFileInformationByHandleEx(
+            handle,
+            FileStandardInfo,
+            (&raw mut std_info).cast(),
+            size_of::<FILE_STANDARD_INFO>() as u32,
+        )
+        .is_ok()
+        {
+            it.links = Some(std_info.NumberOfLinks);
+            if !is_dir {
+                it.on_disk = Some(std_info.AllocationSize.max(0) as u64);
+            }
+        }
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if GetFileInformationByHandle(handle, &mut info).is_ok() {
+            let id = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+            it.file_id = Some(format!(
+                "{id:#018x} on volume {:08X}",
+                info.dwVolumeSerialNumber
+            ));
         }
     }
     it
@@ -244,18 +269,143 @@ pub fn on_disk(path: &Path, size: u64, attrs: u32, cluster: u64) -> u64 {
 
 /// Sets or clears read-only / hidden.
 pub fn set_attr(path: &Path, flag: u32, on: bool) -> std::io::Result<()> {
-    use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, SetFileAttributesW};
-    let attrs = super::osfs::symlink_metadata(path)?.file_attributes();
-    let new = if on { attrs | flag } else { attrs & !flag };
-    let w = wide(path);
-    // SAFETY: The terminated path remains live; the flags are passed by value.
-    unsafe { SetFileAttributesW(PCWSTR(w.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(new)) }
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+    set_attr_guarded(&FileReference::open(path)?, path, flag, on)
+}
+
+fn open_guarded(target: &FileReference, path: &Path, access: u32) -> io::Result<File> {
+    let file = open(
+        path,
+        access | FILE_READ_ATTRIBUTES.0,
+        FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
+    )?;
+    if identity(&file)? != target.identity() {
+        return Err(io::Error::other(
+            "The Properties target was replaced. Refresh and inspect it before changing it; the replacement was not modified.",
+        ));
+    }
+    Ok(file)
+}
+
+/// Changes only the reviewed object, not a replacement at its former pathname.
+pub fn set_attr_guarded(
+    target: &FileReference,
+    path: &Path,
+    flag: u32,
+    on: bool,
+) -> io::Result<()> {
+    if !matches!(flag, READONLY | HIDDEN) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Only Read-only and Hidden attributes can be changed here.",
+        ));
+    }
+    let file = open_guarded(target, path, FILE_WRITE_ATTRIBUTES.0)?;
+    set_attr_file(&file, flag, on)
+}
+
+fn set_attr_file(file: &File, flag: u32, on: bool) -> io::Result<()> {
+    let attrs = file.metadata()?.file_attributes();
+    let attrs = (if on { attrs | flag } else { attrs & !flag }) & !FILE_ATTRIBUTE_NORMAL.0;
+    let info = FILE_BASIC_INFO {
+        FileAttributes: if attrs == 0 {
+            FILE_ATTRIBUTE_NORMAL.0
+        } else {
+            attrs
+        },
+        ..Default::default()
+    };
+    // SAFETY: The owned no-follow handle identifies the reviewed object and has write-attribute
+    // access. The live buffer has its documented layout; zero times preserve existing timestamps.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    }
+    .map_err(io_error)
 }
 
 /// Removes the "came from the internet" mark (the `Zone.Identifier` stream).
 pub fn unblock(path: &Path) -> std::io::Result<()> {
-    let mut s = path.as_os_str().to_owned();
+    unblock_guarded(&FileReference::open(path)?, path)
+}
+
+/// Deletes only the reviewed file's Zone stream, retaining its exact stream handle.
+pub fn unblock_guarded(target: &FileReference, path: &Path) -> io::Result<()> {
+    let prepared = super::os_path(path);
+    let mut s = prepared.as_os_str().to_owned();
     s.push(":Zone.Identifier");
-    super::osfs::remove_file(Path::new(&s))
+    let stream = open_guarded(target, Path::new(&s), DELETE.0)?;
+    mark_removed(&stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{ffi::OsString, fs, os::windows::ffi::OsStringExt};
+
+    #[test]
+    fn reviewed_native_handles_cannot_retarget_attributes_or_zone_streams_after_opening() {
+        let root = std::env::temp_dir().join(format!(
+            "lucis-properties-handles-{:032x}",
+            windows::core::GUID::new().unwrap().to_u128()
+        ));
+        fs::create_dir(&root).unwrap();
+        eprintln!("Owned native Properties fixture: {}", root.display());
+        let name = OsString::from_wide(&[0xd800, b'.'.into(), b' '.into()]);
+        let original = root.join(name);
+        let moved = root.join("moved");
+        super::super::osfs::write(&original, b"owned original").unwrap();
+        let zone_path = |path: &Path| {
+            let mut value = super::super::os_path(path).as_os_str().to_owned();
+            value.push(":Zone.Identifier");
+            std::path::PathBuf::from(value)
+        };
+        fs::write(zone_path(&original), b"owned original zone").unwrap();
+        let target = FileReference::open(&original).unwrap();
+        let attributes = open_guarded(&target, &original, FILE_WRITE_ATTRIBUTES.0).unwrap();
+        let zone = open_guarded(&target, &zone_path(&original), DELETE.0).unwrap();
+        super::super::osfs::rename(&original, &moved).unwrap();
+        super::super::osfs::write(&original, b"owned replacement").unwrap();
+        fs::write(zone_path(&original), b"owned replacement zone").unwrap();
+
+        mark_removed(&zone).unwrap();
+        drop(zone);
+        let before = fs::metadata(&moved).unwrap();
+        let times = (before.created().unwrap(), before.modified().unwrap());
+        set_attr_file(&attributes, READONLY, true).unwrap();
+        drop(attributes);
+        assert!(fs::metadata(&moved).unwrap().permissions().readonly());
+        let after = fs::metadata(&moved).unwrap();
+        assert_eq!((after.created().unwrap(), after.modified().unwrap()), times);
+        assert!(
+            !super::super::osfs::metadata(&original)
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        assert_eq!(
+            fs::metadata(zone_path(&moved)).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            fs::read(zone_path(&original)).unwrap(),
+            b"owned replacement zone"
+        );
+        assert_eq!(fs::read(&moved).unwrap(), b"owned original");
+        assert_eq!(
+            super::super::osfs::read(&original).unwrap(),
+            b"owned replacement"
+        );
+        assert!(set_attr_guarded(&target, &original, HIDDEN, true).is_err());
+        assert!(unblock_guarded(&target, &original).is_err());
+        set_attr_guarded(&target, &moved, READONLY, false).unwrap();
+        drop(target);
+        super::super::osfs::remove_file(&original).unwrap();
+        fs::remove_file(&moved).unwrap();
+        fs::remove_dir(&root).unwrap();
+        assert!(!root.exists());
+    }
 }

@@ -6,7 +6,7 @@ use crate::{
         tasks::{self, CancelToken, Task, Wake},
     },
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 pub(super) enum Change {
     Attr(u32, bool),
@@ -17,6 +17,7 @@ pub(super) enum Change {
 pub(super) struct Request {
     pub(super) path: PathBuf,
     pub(super) action: Action,
+    target: Option<Arc<lucis_rover_platform::fs::FileReference>>,
 }
 
 pub(super) enum Action {
@@ -35,10 +36,22 @@ pub(super) enum Action {
 impl Request {
     pub(super) fn run(self) -> Result<(), String> {
         match self.action {
-            Action::Attr(flag, on) => props::set_attr(&self.path, flag, on)
-                .map_err(|error| format!("Couldn't change the attributes: {error}")),
-            Action::Unblock => props::unblock(&self.path)
-                .map_err(|error| format!("Couldn't unblock the file: {error}")),
+            Action::Attr(flag, on) => props::set_attr_guarded(
+                self.target
+                    .as_ref()
+                    .ok_or("Refresh Properties to retain the edit target before changing it.")?,
+                &self.path,
+                flag,
+                on,
+            )
+            .map_err(|error| format!("Couldn't change the attributes: {error}")),
+            Action::Unblock => props::unblock_guarded(
+                self.target
+                    .as_ref()
+                    .ok_or("Refresh Properties to retain the edit target before changing it.")?,
+                &self.path,
+            )
+            .map_err(|error| format!("Couldn't unblock the file: {error}")),
             Action::Linux {
                 distro,
                 path,
@@ -80,10 +93,14 @@ impl Properties {
     pub(super) fn accepts_edits(&self) -> bool {
         !self.closing
             && !self.is_editing()
-            && self
-                .window
-                .as_ref()
-                .is_some_and(|window| !window.edit_blocked && window.facts.item.is_some())
+            && self.window.as_ref().is_some_and(|window| {
+                !window.edit_blocked
+                    && window
+                        .facts
+                        .item
+                        .as_ref()
+                        .is_some_and(|item| item.linux.is_some() || item.edit_target.is_some())
+            })
     }
 
     pub(crate) fn block_edits(&mut self) {
@@ -126,6 +143,11 @@ impl Properties {
             .item
             .as_ref()
             .ok_or("Wait for the item's properties to load.")?;
+        if !matches!(change, Change::Linux) && item.edit_target.is_none() {
+            return Err(item.edit_target_error.clone().unwrap_or_else(|| {
+                "Refresh Properties to retain the edit target before changing it.".into()
+            }));
+        }
         let action = match change {
             Change::Attr(flag, on)
                 if item.linux.is_none() && matches!(flag, props::READONLY | props::HIDDEN) =>
@@ -170,6 +192,7 @@ impl Properties {
         let request = Request {
             path: path.clone(),
             action,
+            target: item.edit_target.clone(),
         };
         let origin = request.path.clone();
         let task = tasks::spawn("properties-edit", wake, CancelToken::default(), move || {

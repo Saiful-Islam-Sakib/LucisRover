@@ -335,6 +335,77 @@ fn owned_native_attribute_and_unblock_changes_refresh_facts_without_changing_fil
 }
 
 #[test]
+fn properties_replaced_target_does_not_receive_a_stale_attribute_edit() {
+    let fixture = Fixture::new();
+    let wake = Wake::new(|_| {});
+    let mut state = Properties::default();
+    state.open(vec![fixture.file()], &wake).unwrap();
+    assert!(finish(&mut state).is_empty());
+    let original = fixture.0.join("original.txt");
+    fs::rename(fixture.file(), &original).unwrap();
+    fs::write(fixture.file(), b"owned replacement").unwrap();
+    state
+        .submit(Change::Attr(props::READONLY, true), &wake)
+        .unwrap();
+    let completion = finish_edit(&mut state);
+    let replacement_readonly = fs::metadata(fixture.file())
+        .unwrap()
+        .permissions()
+        .readonly();
+    if replacement_readonly {
+        props::set_attr(&fixture.file(), props::READONLY, false).unwrap();
+    }
+    assert!(
+        completion.failed,
+        "A stale Properties edit reported success"
+    );
+    assert!(completion.notice.as_ref().unwrap().contains("replaced"));
+    assert!(state.window.as_ref().unwrap().edit_blocked);
+    assert!(
+        !replacement_readonly,
+        "The replacement's attributes were changed"
+    );
+    assert!(!fs::metadata(&original).unwrap().permissions().readonly());
+    assert_eq!(fs::read(original).unwrap(), [b'a'; 17]);
+    assert_eq!(fs::read(fixture.file()).unwrap(), b"owned replacement");
+}
+
+#[test]
+fn properties_replaced_target_keeps_its_zone_stream_after_accepted_edit() {
+    let fixture = Fixture::new();
+    let wake = Wake::new(|_| {});
+    let mut stream = fixture.file().into_os_string();
+    stream.push(":Zone.Identifier");
+    fs::write(&stream, b"owned original zone").unwrap();
+    let mut state = Properties::default();
+    state.open(vec![fixture.file()], &wake).unwrap();
+    assert!(finish(&mut state).is_empty());
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    state
+        .submit_with(Change::Unblock, &wake, move |request| {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(TIMEOUT).unwrap();
+            request.run()
+        })
+        .unwrap();
+    started_rx.recv_timeout(TIMEOUT).unwrap();
+    let original = fixture.0.join("original.txt");
+    fs::rename(fixture.file(), &original).unwrap();
+    fs::write(fixture.file(), b"owned replacement").unwrap();
+    fs::write(&stream, b"owned replacement zone").unwrap();
+    release_tx.send(()).unwrap();
+    let completion = finish_edit(&mut state);
+    let mut original_stream = original.into_os_string();
+    original_stream.push(":Zone.Identifier");
+    assert!(completion.failed, "A stale Unblock edit reported success");
+    assert!(completion.notice.as_ref().unwrap().contains("replaced"));
+    assert_eq!(fs::read(stream).unwrap(), b"owned replacement zone");
+    assert_eq!(fs::read(original_stream).unwrap(), b"owned original zone");
+    assert_eq!(fs::read(fixture.file()).unwrap(), b"owned replacement");
+}
+
+#[test]
 fn close_reopen_and_quit_guards_retain_an_accepted_edit_until_actual_exit() {
     let fixture = Fixture::new();
     let wake = Wake::new(|_| {});

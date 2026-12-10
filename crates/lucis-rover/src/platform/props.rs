@@ -7,10 +7,14 @@
 use lucis_rover_ops::{osfs, platform::Platform, step::LinkKind};
 use lucis_rover_platform::fs::properties::{
     ARCHIVE, COMPRESSED, ENCRYPTED, INTEGRITY, NOT_INDEXED, OFFLINE, PINNED, RECALL_ON_DATA_ACCESS,
-    RECALL_ON_OPEN, REPARSE, SPARSE, SYSTEM, UNPINNED, cluster, file_facts, on_disk, owner,
-    reparse_tag,
+    RECALL_ON_OPEN, REPARSE, SPARSE, SYSTEM, UNPINNED, cluster, file_facts, file_facts_reference,
+    on_disk, owner, reparse_tag,
 };
-pub use lucis_rover_platform::fs::properties::{HIDDEN, READONLY, set_attr, streams, unblock};
+pub use lucis_rover_platform::fs::properties::{
+    HIDDEN, READONLY, set_attr_guarded, streams, unblock_guarded,
+};
+#[cfg(test)]
+pub use lucis_rover_platform::fs::properties::{set_attr, unblock};
 use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -80,6 +84,8 @@ pub struct Item {
     pub owner: Option<String>,
     pub holders: Vec<String>,
     pub holder_error: Option<String>,
+    pub edit_target: Option<std::sync::Arc<lucis_rover_platform::fs::FileReference>>,
+    pub edit_target_error: Option<String>,
     /// Mode bits, owner and so on for files inside WSL (`\\wsl.localhost\…`).
     pub linux: Option<Result<crate::wsl::LinuxMeta, String>>,
 }
@@ -135,6 +141,9 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
                 if let Some(error) = &item.holder_error {
                     record_diagnostic(&mut state.totals, one, error);
                 }
+                if let Some(error) = &item.edit_target_error {
+                    record_diagnostic(&mut state.totals, one, error);
+                }
                 state.item = Some(item);
             }
             Err(error) => {
@@ -178,21 +187,42 @@ pub fn gather(paths: &[PathBuf], stop: &AtomicBool, mut publish: impl FnMut(&Sta
 /// Everything about one item (not following links).
 pub fn item(path: &Path, stop: &AtomicBool) -> std::io::Result<Item> {
     let mut it = Item::default();
-    let md = osfs::symlink_metadata(path)?;
+    let linux = crate::wsl::linux_location(path);
+    let target = if linux.is_none() {
+        match lucis_rover_platform::fs::FileReference::open(path) {
+            Ok(target) => Some(std::sync::Arc::new(target)),
+            Err(error) => {
+                it.edit_target_error = Some(format!(
+                    "Properties edits are unavailable because the target identity couldn't be retained: {error}"
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let md = match &target {
+        Some(target) => target.metadata()?,
+        None => osfs::symlink_metadata(path)?,
+    };
+    it.edit_target = target;
     it.is_dir = md.is_dir() || lucis_rover_ops::platform::is_dir_link(&md);
     it.size = if md.is_dir() { 0 } else { md.len() };
     it.created = md.created().ok();
     it.modified = md.modified().ok();
     it.accessed = md.accessed().ok();
     it.attrs = md.file_attributes();
-    let native = file_facts(path, it.is_dir);
+    let native = match &it.edit_target {
+        Some(target) => file_facts_reference(target, it.is_dir),
+        None => file_facts(path, it.is_dir),
+    };
     it.links = native.links;
     it.on_disk = native.on_disk;
     it.file_id = native.file_id;
     if it.attrs & REPARSE != 0 {
         it.reparse = Some(reparse(path));
     }
-    if let Some((distro, p)) = crate::wsl::linux_location(path) {
+    if let Some((distro, p)) = linux {
         it.linux = Some(crate::wsl::linux_meta(&distro, &p, stop));
         return Ok(it);
     }
