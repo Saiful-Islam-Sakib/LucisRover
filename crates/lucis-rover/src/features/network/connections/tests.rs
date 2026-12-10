@@ -67,17 +67,17 @@ fn accepted_requests_freeze_native_targets_flags_and_disconnect_intent() {
     let requests = [
         ConnectionRequest::SignIn {
             path: remote.join("folder"),
-            remote,
+            remote: remote.clone(),
         },
         ConnectionRequest::Map {
             letter: 'Z',
-            remote: r"\\owned\original".into(),
+            remote: remote.clone(),
             reconnect: true,
             other_credentials: true,
         },
         ConnectionRequest::Disconnect {
             letter: 'Z',
-            remote: PathBuf::from(OsString::from_wide(&units)),
+            remote,
             force: true,
         },
     ];

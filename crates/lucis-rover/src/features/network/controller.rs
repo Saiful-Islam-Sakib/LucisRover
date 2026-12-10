@@ -90,7 +90,7 @@ impl App {
     pub(super) fn map_network_drive(
         &mut self,
         letter: char,
-        remote: String,
+        remote: PathBuf,
         reconnect: bool,
         other_credentials: bool,
     ) {
@@ -191,7 +191,10 @@ impl App {
             }
             (ConnectionRequest::Map { letter, remote, .. }, Ok(())) => {
                 self.features.network.map = None;
-                notices.push(format!("{letter}: is now connected to {remote}"));
+                notices.push(format!(
+                    "{letter}: is now connected to {}",
+                    display_path(&remote)
+                ));
                 self.load_places();
                 if !self.features.ops.quitting && !self.features.ops.confirm_quit {
                     self.navigate(
@@ -273,7 +276,7 @@ impl App {
         true
     }
 
-    pub(crate) fn open_map_dialog(&mut self, folder: Option<String>) {
+    pub(crate) fn open_map_dialog(&mut self, folder: Option<PathBuf>) {
         if self.features.network.connections_running() {
             self.notify(
                 "Wait for the current network request before opening another connection dialog.",
@@ -288,7 +291,7 @@ impl App {
         self.features.network.map = Some(MapDialog {
             letter,
             letters,
-            folder: folder.unwrap_or_default(),
+            folder: folder.unwrap_or_default().into(),
             reconnect: true,
             other_credentials: false,
             error: None,
@@ -475,7 +478,7 @@ impl App {
             Some(EditAction::Submit) => {}
             None => return,
         }
-        let Some(remote) = network::remote_from_input(&d.folder) else {
+        let Some(remote) = d.remote() else {
             d.error = Some(r"Enter a shared folder such as \\server\share.".into());
             return;
         };

@@ -470,7 +470,7 @@ pub fn sign_in(owner: DialogParent, remote: &Path) -> Result<(), NetError> {
 pub fn map_drive(
     owner: DialogParent,
     letter: char,
-    remote: &str,
+    remote: &Path,
     reconnect: bool,
     other_credentials: bool,
 ) -> Result<(), NetError> {
@@ -484,13 +484,7 @@ pub fn map_drive(
     if other_credentials {
         flags |= CONNECT_PROMPT;
     }
-    connect(
-        owner,
-        Some(&local),
-        Path::new(remote),
-        RESOURCETYPE_DISK,
-        flags,
-    )
+    connect(owner, Some(&local), remote, RESOURCETYPE_DISK, flags)
 }
 
 #[derive(Debug)]
@@ -764,21 +758,32 @@ pub fn free_letters() -> Vec<char> {
 /// What the user typed as a share address, as a path Windows' networking understands:
 /// `\\server\share`, `//server/share` or an http(s) WebDAV address.
 pub fn remote_from_input(input: &str) -> Option<String> {
-    let s = input.trim().trim_matches('"');
-    if s.contains('\0') {
-        return None;
+    remote_from_path(Path::new(input.trim().trim_matches('"')))?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
+
+/// Selected paths are literal; only editable text callers should trim quotes/whitespace.
+pub fn remote_from_path(path: &Path) -> Option<PathBuf> {
+    let mut units = wide_checked(path.as_os_str()).ok()?;
+    if let Some(text) = path.to_str()
+        && let Some(dav) = lucis_rover_core::path::webdav_unc(text)
+    {
+        wide_checked(dav.as_os_str()).ok()?;
+        return Some(dav);
     }
-    if let Some(dav) = lucis_rover_core::path::webdav_unc(s) {
-        return Some(dav.to_string_lossy().into_owned());
-    }
-    let s = s.replace('/', "\\");
-    let p = Path::new(&s);
-    match p.components().next() {
-        Some(Component::Prefix(pre)) if matches!(pre.kind(), Prefix::UNC(..)) => {
-            Some(s.trim_end_matches('\\').to_owned())
+    units.pop();
+    for unit in &mut units {
+        if *unit == b'/' as u16 {
+            *unit = b'\\' as u16;
         }
-        _ => None,
     }
+    while units.last() == Some(&(b'\\' as u16)) {
+        units.pop();
+    }
+    let remote = PathBuf::from(OsString::from_wide(&units));
+    unc_mapping(&remote).then_some(remote)
 }
 
 #[cfg(test)]
@@ -1182,6 +1187,44 @@ mod tests {
         let error = extended_error(WIN32_ERROR(0), 5, &text);
         assert!(error.needs_sign_in());
         assert_eq!(error.message, "Acc\u{e8}s refus\u{e9}");
+    }
+
+    #[test]
+    fn selected_mapping_roots_retain_native_units_and_literal_spaces_in_native_arguments() {
+        let native = PathBuf::from(OsString::from_wide(
+            &r"\\?\UNC\owned\"
+                .encode_utf16()
+                .chain([0xd800, 46, 32])
+                .collect::<Vec<_>>(),
+        ));
+        for selected in [native, PathBuf::from(r"\\owned\literal. ")] {
+            let remote = remote_from_path(&selected).unwrap();
+            assert_eq!(remote.as_os_str(), selected.as_os_str());
+            let names = ConnectionNames::new(Some("Z:"), &remote).unwrap();
+            assert_eq!(names.remote, wide(selected.as_os_str()));
+            assert_eq!(names.local.unwrap(), wide("Z:"));
+        }
+    }
+
+    #[test]
+    fn mapping_root_parsing_keeps_typed_compatibility_and_rejects_nul_aliases() {
+        assert_eq!(
+            remote_from_input(r#"  "//owned/share/folder/"  "#).as_deref(),
+            Some(r"\\owned\share\folder")
+        );
+        assert_eq!(
+            remote_from_input(r"\\?\UNC\owned\share").as_deref(),
+            Some(r"\\?\UNC\owned\share")
+        );
+        for input in [
+            "\\\\owned\\share\0alias",
+            "https://owned/folder\0alias",
+            r"\\owned",
+            r"C:\folder",
+            "ftp://owned/share",
+        ] {
+            assert!(remote_from_path(Path::new(input)).is_none(), "{input:?}");
+        }
     }
 
     #[test]

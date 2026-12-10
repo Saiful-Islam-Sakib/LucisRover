@@ -13,7 +13,7 @@ use lucis_rover_core::path::{self as mpath, display_path};
 use crate::{
     commands::Cmd,
     fonts,
-    network::{self, Computer, Share},
+    network::{Computer, Share},
     session::NetPlace,
     theme::{self, Theme, glyph},
     thispc::{self, Card},
@@ -28,7 +28,7 @@ pub(super) enum Act {
     Open(PathBuf),
     NewTab(PathBuf),
     OtherSide(PathBuf),
-    Map(Option<String>),
+    Map(Option<PathBuf>),
     Disconnect(char),
     AddPlace,
     SavePlace(String),
@@ -244,7 +244,7 @@ pub(super) fn page(
                         open_menu(ui, &c.path, &mut act);
                         ui.separator();
                         if ui.button(theme::mi("Map network drive…")).clicked() {
-                            act = Some(Act::Map(Some(format!("{}\\", display_path(&c.path)))));
+                            act = Some(Act::Map(Some(c.path.join(""))));
                         }
                         if ui.button(theme::mi("Sign in…")).clicked() {
                             act = Some(Act::SignIn(c.path.clone()));
@@ -428,7 +428,7 @@ pub(super) fn server(
                     )
                     .clicked()
                     {
-                        act = Some(Act::Map(Some(format!(r"\\{server}\"))));
+                        act = Some(Act::Map(Some(PathBuf::from(format!(r"\\{server}\")))));
                     }
                     if theme::command_button(
                         ui,
@@ -492,7 +492,7 @@ pub(super) fn server(
                                 ui.separator();
                                 let unc = display_path(p).trim_end_matches('\\').to_owned();
                                 if ui.button(theme::mi("Map network drive…")).clicked() {
-                                    act = Some(Act::Map(Some(unc.clone())));
+                                    act = Some(Act::Map(Some(p.clone())));
                                 }
                                 if ui.button(theme::mi("Save as network location")).clicked() {
                                     act = Some(Act::SavePlace(unc));
@@ -555,10 +555,13 @@ pub(super) fn map_dialog(
                 ui.end_row();
                 ui.label("Folder");
                 let edit = ui.add(
-                    TextEdit::singleline(&mut d.folder)
+                    TextEdit::singleline(d.folder.text_mut())
                         .hint_text(r"\\server\share  or  https://server/folder")
                         .desired_width(320.0),
                 );
+                if edit.changed() {
+                    d.folder.apply_edit();
+                }
                 if std::mem::take(&mut d.focus) {
                     edit.request_focus();
                 }
@@ -585,7 +588,7 @@ pub(super) fn map_dialog(
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            let ok = network::remote_from_input(&d.folder).is_some() && busy.is_none();
+            let ok = d.remote().is_some() && busy.is_none();
             if ui
                 .add_enabled(ok, Button::new("Connect").fill(t.accent_soft))
                 .clicked()

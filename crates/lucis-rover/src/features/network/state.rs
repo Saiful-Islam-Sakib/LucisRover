@@ -3,6 +3,7 @@
 use crate::network::{self, Computer, NetError, ReadReport, Share};
 use crate::session::NetPlace;
 use lucis_rover_core::path as mpath;
+use lucis_rover_core::path_draft::PathDraft;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -95,7 +96,7 @@ impl NetworkState {
 pub(super) struct MapDialog {
     pub(super) letter: char,
     pub(super) letters: Vec<char>,
-    pub(super) folder: String,
+    pub(super) folder: PathDraft,
     pub(super) reconnect: bool,
     pub(super) other_credentials: bool,
     pub(super) error: Option<String>,
@@ -108,6 +109,12 @@ pub(super) struct PlaceDialog {
     pub(super) address: String,
     pub(super) error: Option<String>,
     pub(super) focus: bool,
+}
+
+impl MapDialog {
+    pub(super) fn remote(&self) -> Option<PathBuf> {
+        network::remote_from_path(self.folder.value().as_ref())
+    }
 }
 
 /// The address a saved location opens: a share or WebDAV folder, or an `ftp://` URL.
@@ -135,6 +142,45 @@ pub(super) fn valid_place(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_map_drafts_retain_native_roots_until_a_deliberate_text_edit() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let native = PathBuf::from(OsString::from_wide(
+            &r"\\?\UNC\owned\"
+                .encode_utf16()
+                .chain([0xd800, 46, 32])
+                .collect::<Vec<_>>(),
+        ));
+        let mut dialog = MapDialog {
+            letter: 'Z',
+            letters: vec!['Z'],
+            folder: native.clone().into(),
+            reconnect: true,
+            other_credentials: false,
+            error: None,
+            focus: true,
+        };
+        assert_eq!(dialog.remote().unwrap().as_os_str(), native.as_os_str());
+        let displayed = dialog.folder.text().to_owned();
+        let alias = PathBuf::from(&displayed);
+        assert_ne!(native, alias);
+        *dialog.folder.text_mut() = format!("\"{displayed}\"");
+        dialog.folder.apply_edit();
+        assert_eq!(dialog.remote().unwrap().as_os_str(), alias.as_os_str());
+
+        dialog.folder = PathBuf::from(r"\\owned\literal. ").into();
+        assert_eq!(dialog.remote().unwrap(), Path::new(r"\\owned\literal. "));
+        *dialog.folder.text_mut() = r#"  "https://owned/dav"  "#.into();
+        dialog.folder.apply_edit();
+        assert_eq!(
+            dialog.remote().unwrap(),
+            Path::new(r"\\owned@SSL\DavWWWRoot\dav")
+        );
+        *dialog.folder.text_mut() = "\\\\owned\\share\0alias".into();
+        dialog.folder.apply_edit();
+        assert!(dialog.remote().is_none());
+    }
 
     #[test]
     fn partial_reads_retain_rows_and_never_report_failures_as_empty_success() {

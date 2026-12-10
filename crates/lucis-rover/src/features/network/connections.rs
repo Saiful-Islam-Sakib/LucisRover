@@ -14,7 +14,7 @@ pub(super) enum ConnectionRequest {
     },
     Map {
         letter: char,
-        remote: String,
+        remote: PathBuf,
         reconnect: bool,
         other_credentials: bool,
     },
@@ -37,7 +37,9 @@ impl ConnectionRequest {
     fn label(&self) -> String {
         match self {
             Self::SignIn { path, .. } => format!("Signing in to {}\u{2026}", display_path(path)),
-            Self::Map { letter, remote, .. } => format!("Connecting {letter}: to {remote}\u{2026}"),
+            Self::Map { letter, remote, .. } => {
+                format!("Connecting {letter}: to {}\u{2026}", display_path(remote))
+            }
             Self::Disconnect { letter, .. } => format!("Disconnecting {letter}:\u{2026}"),
         }
     }

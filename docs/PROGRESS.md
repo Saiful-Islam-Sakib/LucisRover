@@ -5252,6 +5252,30 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   claimed. Properties Linux guards, case/providers, symbolic compatibility, other
   target/service/diagnostic/CI/docs and final gates remain unfinished.
 
+### Selected native Map Network Drive roots (complete)
+- Confirmed another display-to-target conversion: share/computer menu actions
+  supplied rendered strings to a String form and String accepted request. They
+  now retain PathBuf selections, reuse Core PathDraft for the editable form and
+  keep native paths through accepted work and checked WNet argument preparation.
+  Labels alone render display text.
+- Shared remote parsing preserves native UTF-16/literal dot-space names, recognizes
+  ordinary/verbatim UNC and retains typed slash, quote and WebDAV behavior.
+  The existing string parser forwards through this checked path parser. Selected
+  values are not trimmed; an explicit text edit deliberately replaces the selection.
+  NUL, incomplete host-only and non-network targets remain invalid.
+- Three added cases and strengthened immutable Map intent cover native Windows
+  argument units, selected literal spaces, explicit Unicode-alias retargeting,
+  quoted typed paths, WebDAV and NUL refusal. **32 selected cases pass** (thirteen
+  platform/nineteen app), with formatting, isolated strict platform/app all-target
+  Clippy, app build and whitespace checks. A now-unused import was removed before
+  the strict gate. Evidence: session `refactor-native-location/
+  network-map-draft-{gate,strict}.log`.
+- No actual WNet/mapping/credential/association/clipboard/device action or native
+  GUI/full-workspace/final-system result is claimed. This does not lease a remote
+  server/account or bypass a provider's own native-name limits. Selected saved
+  network-location paths are separately tracked as `r4-network-place-paths`;
+  broader case/provider/target/service/docs and final gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
