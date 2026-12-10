@@ -155,6 +155,13 @@ pub(in crate::features::settings) fn updates_page(
                 } else if let Some(Err(e)) = &message {
                     ui.label(RichText::new(e).size(t.small()).color(t.danger));
                 }
+                if !up.state.cleanup_notes.is_empty() {
+                    ui.collapsing("Version cleanup details", |ui| {
+                        for note in &up.state.cleanup_notes {
+                            ui.label(RichText::new(note).size(t.small()).color(t.muted));
+                        }
+                    });
+                }
             });
     }
 
@@ -220,8 +227,8 @@ pub(in crate::features::settings) fn updates_page(
         ui,
         t,
         "Previous versions to keep",
-        "Older versions stay installed so you can roll back. Extra ones are removed at the next \
-         start.",
+        "Extra receipted versions are retired at the next start. Running, selected, legacy \
+         and modified versions or files are kept.",
         |ui| {
             ui.add(egui::Slider::new(&mut s.keep_versions, 1..=10));
         },

@@ -117,10 +117,12 @@ configuration owners. Operation history and transfer queues use explicit acknowl
 checkpoints through the same recovery registry. Linux mount records now share that
 protection while retaining restart uncertainty and read-only rechecks. Update-key trust
 now uses acknowledged protected snapshots and cooperating transaction ownership.
-Launcher choices/failed-version rollback now use protected snapshots too. Installer/
-backup publication and the other tracked persistence work remain.
-The Phase 4 safe-platform foundation has started early as a copy-ownership prerequisite.
-Remaining platform/provider extraction, Phase 5 and the final system/regression gate are pending.
+Launcher choices/failed-version rollback now use protected snapshots too. Installer version
+selection and exact-byte configuration snapshots are protected. App updates now use bounded
+native/raw transport and producer-owned no-replace publication; guarded retirement preserves
+running versions and unknown or edited files. Startup health acknowledgment and other tracked
+persistence work remain. Workspace native extraction is complete within its documented adapter
+limits. Providers, remaining target/read integrity, Phase 5 and final system/regression are pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
   lint policy from the root manifest. Per-crate Windows features and archive feature sets are
@@ -4735,6 +4737,45 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   CAS, power-loss, legacy-cleaner or external-descendant guarantees. Artifact checkpoint:
   `dbaf916`. Production download/extraction adoption, other R3/Phase 4-5 and full
   workspace/final system/regression gates remain unfinished.
+
+### Bounded producer-owned update delivery (complete)
+- Production manifest/package reads now adopt native bounded snapshots and raw in-memory
+  curl capture. Curl configuration, URL globbing, writable downloads and non-HTTP(S)
+  redirects are disabled. Up to three fresh captures share the original deadline, avoiding
+  partial-stdout concatenation; unconfirmed capture errors are not replayed. Limits are
+  16 MiB per manifest/API response and 512 MiB per compressed package.
+- Signature/key-retirement policy remains. Verified packages now use the shared creator-
+  bound staged publication/receipt service, never deterministic extraction, recursive
+  replacement or download deletion. Existing version entries are rejected before package
+  reads. Backup/selection failures retain published bytes, report the actual stage and
+  refresh installed rows; returned errors retain failed inventory diagnostics too.
+  Cleanup notes remain visible in Updates after later checks instead of only a toast.
+- Two actual owned behavioral reds reproduced old-code foreign-version replacement and
+  download destruction. Five signed publication, three transport and two owner regressions
+  cover competing destinations, backup/selection failure, native aliases, bounded input,
+  binary retries and retained diagnostics. All **81 selected cases pass / two supervised
+  entrypoints ignored** (24 app updater, 44 services, thirteen launcher). The final
+  24 app cases, formatting, strict three-package all-target Clippy, app build and whitespace
+  pass `update-publication-adoption-strict-gate`. The obsolete text-runner forwarding import
+  is removed. An initial malformed test insertion is corrected, not behavioral-red evidence.
+- Four actual installed-layout apps **17524/17328/8536/12760 exit zero**. Both baseline
+  runs assert exact configuration restoration and restored Settings. Signed automatic
+  publication selects 0.2.0, preserves all three exact payloads, acknowledges producer/
+  lifecycle receipts and backs up configuration. The competing existing-version run
+  preserves all foreign data and exact version selection, with a persistent visible error.
+  Both retain seeded download/partial probes, trust/lifecycle/source/fixture hashes and
+  create no backend configuration. Stand-in app/helper bytes are never executed and no
+  Restart action is submitted. The intended Updates states are visually verified, without
+  pixel-equivalence or native backup-failure/pending-quit claims. App SHA:
+  `3AB313E4EDA609CF99EB64F62C9BD422397B0C802E2824CD2D79F558A2032CDE`.
+- Evidence: `refactor-update-tasks/publication-adoption-{red,gate,strict-gate}.log`,
+  `capture-publication.ps1` and `native-publication-{success,existing}.{json,png}`.
+  Only owned files/processes, injected outcomes and an exclusive loopback curl source;
+  no external download, user signing key, installer/UAC, credential/account, shared
+  clipboard/Bin, registry/mount/disk mutation. Passive startup can list WSL.
+  No new dependencies/versions or namespace-CAS/power-loss/tampering guarantee.
+  Parent lifecycle checkpoint: `fcb7953`. Startup health-marker protection is next;
+  other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to

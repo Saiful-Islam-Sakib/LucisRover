@@ -35,9 +35,11 @@ enum Event {
     Installed(Vec<Installed>),
     Ready(String),
     Notice(String),
+    Cleanup(Vec<String>),
     RestoreResolved(bool),
 }
 
+#[derive(Debug)]
 enum Done {
     Checked(String),
     Housekept,
@@ -64,6 +66,7 @@ pub struct State {
     pub installed: Vec<Installed>,
     pub requests_blocked: bool,
     pub restore_issue: Option<String>,
+    pub cleanup_notes: Vec<String>,
 }
 
 pub struct Updater {
@@ -194,6 +197,10 @@ impl Updater {
                 Event::Installed(installed) => self.state.installed = installed,
                 Event::Ready(version) => self.state.ready = Some(version),
                 Event::Notice(notice) => update.notices.push(notice),
+                Event::Cleanup(notes) => {
+                    update.notices.extend(notes.iter().cloned());
+                    self.state.cleanup_notes = notes;
+                }
                 Event::RestoreResolved(restart) => {
                     self.state.restore_issue = None;
                     if restart {
@@ -291,12 +298,9 @@ fn spawn(
     tasks::spawn("app-update", wake, CancelToken::default(), move || {
         let result = match work {
             Work::Check(request) => check(request, &sender, &worker_wake),
-            Work::Housekeeping(keep) => {
-                for note in super::housekeeping(keep)? {
-                    emit(&sender, &worker_wake, Event::Notice(note))?;
-                }
-                Ok(Done::Housekept)
-            }
+            Work::Housekeeping(keep) => super::housekeeping(keep).and_then(|notes| {
+                emit(&sender, &worker_wake, Event::Cleanup(notes)).map(|()| Done::Housekept)
+            }),
             Work::Switch(version, restore) => {
                 super::switch_to(&version, restore).map(|()| Done::Switched)
             }
@@ -308,17 +312,32 @@ fn spawn(
                 }
             }),
         };
-        let done = result?;
-        if matches!(done, Done::RestoreRearmed | Done::RestoreCancelled) {
+        if let Ok(done @ (Done::RestoreRearmed | Done::RestoreCancelled)) = &result {
             emit(
                 &sender,
                 &worker_wake,
                 Event::RestoreResolved(matches!(done, Done::RestoreRearmed)),
             )?;
         }
-        emit(&sender, &worker_wake, Event::Installed(super::installed()?))?;
-        Ok(done)
+        complete_with_inventory(result, super::installed(), &sender, &worker_wake)
     })
+}
+
+fn complete_with_inventory(
+    result: Completion,
+    inventory: Result<Vec<Installed>, String>,
+    sender: &SyncSender<Event>,
+    wake: &Wake,
+) -> Completion {
+    let refreshed = inventory.and_then(|rows| emit(sender, wake, Event::Installed(rows)));
+    match (result, refreshed) {
+        (Ok(done), Ok(())) => Ok(done),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(format!("Couldn't refresh installed versions: {error}")),
+        (Err(error), Err(refresh)) => Err(format!(
+            "{error}\nCouldn't refresh installed versions: {refresh}"
+        )),
+    }
 }
 
 fn check(request: Request, sender: &SyncSender<Event>, wake: &Wake) -> Completion {

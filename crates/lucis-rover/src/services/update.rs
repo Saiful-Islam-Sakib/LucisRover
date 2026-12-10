@@ -17,7 +17,9 @@ use std::{
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use lucis_rover_launcher::{APP_EXE, Layout, cmp_versions, valid_version};
+use lucis_rover_platform::fs::os_path;
 use lucis_rover_services::persistence::{lock_directory_writes, snapshots};
+use lucis_rover_services::updates::{MAX_PACKAGE_BYTES, publish_package};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -26,8 +28,10 @@ use crate::{
     settings::{Settings, UpdateSource},
 };
 
+mod delivery;
 mod owner;
 mod trust;
+use delivery::{MANIFEST_LIMIT, download, read_local};
 pub use owner::{Request, Updater};
 use trust::TrustStore;
 
@@ -323,6 +327,7 @@ impl Source {
 }
 
 /// Where the package named by a manifest is found.
+#[derive(Debug)]
 enum Base {
     Assets(Vec<(String, String)>),
     Url(String),
@@ -337,11 +342,12 @@ enum Package {
 fn fetch_manifest(src: &Source) -> Result<(Manifest, Base), String> {
     let (text, base) = match src {
         Source::GitHub(repo) => {
-            let json = curl(
+            let json = download(
                 &format!("https://api.github.com/repos/{repo}/releases/latest"),
-                None,
                 60,
+                MANIFEST_LIMIT,
             )
+            .and_then(manifest_text)
             .map_err(|e| format!("Couldn't get the latest release of {repo}: {e}"))?;
             let v: serde_json::Value =
                 serde_json::from_str(&json).map_err(|_| "GitHub sent an unexpected reply.")?;
@@ -361,12 +367,17 @@ fn fetch_manifest(src: &Source) -> Result<(Manifest, Base), String> {
                 .find(|(n, _)| n == MANIFEST)
                 .map(|(_, u)| u.clone())
                 .ok_or_else(|| format!("The latest release of {repo} has no {MANIFEST}."))?;
-            (curl(&url, None, 60)?, Base::Assets(assets))
+            (
+                manifest_text(download(&url, 60, MANIFEST_LIMIT)?)?,
+                Base::Assets(assets),
+            )
         }
-        Source::Url(url) => (curl(url, None, 60)?, Base::Url(url.clone())),
+        Source::Url(url) => (
+            manifest_text(download(url, 60, MANIFEST_LIMIT)?)?,
+            Base::Url(url.clone()),
+        ),
         Source::Folder(dir) => (
-            fs::read_to_string(dir.join(MANIFEST))
-                .map_err(|e| format!("Couldn't read {}: {e}", dir.join(MANIFEST).display()))?,
+            manifest_text(read_local(&dir.join(MANIFEST), MANIFEST_LIMIT)?)?,
             Base::Folder(dir.clone()),
         ),
     };
@@ -406,19 +417,9 @@ fn package(m: &Manifest, base: &Base) -> Result<Package, String> {
     })
 }
 
-/// Fetches with Windows' own curl.exe: no TLS stack to ship, and proxies work as in Windows.
-fn curl(url: &str, out: Option<&Path>, secs: u64) -> Result<String, String> {
-    let mut c = Command::new("curl.exe");
-    c.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-A"])
-        .arg(format!("LucisRover/{VERSION}"));
-    if url.starts_with("https://api.github.com/") {
-        c.args(["-H", "Accept: application/vnd.github+json"]);
-    }
-    if let Some(o) = out {
-        c.arg("-o").arg(o);
-    }
-    c.arg(url);
-    crate::tools::output(&mut c, secs)
+fn manifest_text(bytes: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(bytes)
+        .map_err(|error| format!("The update information is not valid UTF-8: {error}"))
 }
 
 // ---- verification and install ---------------------------------------------------------
@@ -516,52 +517,60 @@ fn install(
     base: &Base,
     progress: &dyn Fn(String) -> Result<(), String>,
 ) -> Result<(), String> {
+    install_using(l, m, base, &public_key(), progress, backup_config)
+}
+
+fn install_using(
+    l: &Layout,
+    m: &Manifest,
+    base: &Base,
+    root_key: &str,
+    progress: &dyn Fn(String) -> Result<(), String>,
+    backup: impl FnOnce(&Layout) -> Result<(), String>,
+) -> Result<(), String> {
+    if !valid_version(&m.version) {
+        return Err("The requested update version is invalid; no files were changed.".into());
+    }
     let mut trust = TrustStore::open(l)?;
     let v = &m.version;
     let mut st = l.load().map_err(|error| error.to_string())?;
-    if st.state().current.as_deref() == Some(v.as_str()) && l.version_exe(v).is_file() {
-        return Ok(());
+    match fs::symlink_metadata(os_path(&l.version_dir(v))) {
+        Ok(_) => {
+            return Err(format!(
+                "Version {v} already has an installation entry. Its contents were kept; use Restart and switch for an installed version."
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "Couldn't inspect the version destination: {error}. Installation was stopped."
+            ));
+        }
     }
     // Refuse a retired or uncertified key before downloading anything.
-    signing_key(m, &public_key(), trust.minimum())?;
-    let downloads = l.root.join("downloads");
-    fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
-    let zip = downloads.join(format!("lucis-rover-{v}.zip"));
+    signing_key(m, root_key, trust.minimum())?;
     progress(format!("Downloading Lucis Rover {v}…"))?;
-    match package(m, base)? {
-        Package::Url(u) => {
-            curl(&u, Some(&zip), 1800).map_err(|e| format!("Download failed: {e}"))?;
-        }
-        Package::File(p) => {
-            fs::copy(&p, &zip).map_err(|e| format!("Couldn't copy {}: {e}", p.display()))?;
-        }
-    }
-    let bytes = fs::read(&zip).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&zip);
+    let bytes = match package(m, base)? {
+        Package::Url(url) => download(&url, 1800, MAX_PACKAGE_BYTES)?,
+        Package::File(path) => read_local(&path, MAX_PACKAGE_BYTES)?,
+    };
     progress("Verifying the signature…".to_owned())?;
-    let serial = verify(m, &bytes, &public_key(), trust.minimum())?;
+    let serial = verify(m, &bytes, root_key, trust.minimum())?;
     trust.raise(serial)?;
     progress(format!("Installing Lucis Rover {v}…"))?;
-    let tmp = l.app_dir().join(format!("{v}.partial"));
-    let _ = fs::remove_dir_all(&tmp);
-    zip::ZipArchive::new(io::Cursor::new(bytes))
-        .and_then(|mut z| z.extract(&tmp))
-        .map_err(|e| format!("Couldn't unpack the update: {e}"))?;
-    if !tmp.join(APP_EXE).is_file() {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(format!("The update package has no {APP_EXE}."));
-    }
-    let dest = l.version_dir(v);
-    if dest.exists() {
-        fs::remove_dir_all(&dest)
-            .map_err(|e| format!("Couldn't replace {}: {e}", dest.display()))?;
-    }
-    fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    backup_config(l)?;
-    st.select(v).map_err(|error| error.to_string())?;
-    st.save()
-        .map_err(|e| format!("Couldn't save the version choice: {e}"))
+    publish_package(&l.root, v, &bytes, APP_EXE)
+        .map_err(|error| format!("Couldn't publish the update: {error}"))?;
+    drop(bytes);
+    backup(l).map_err(|error| format!(
+        "Version {v} was published but not selected: {error}. Its files were retained; resolve the backup error and use Restart and switch."
+    ))?;
+    st.select(v).and_then(|()| st.save()).map_err(|error| format!(
+        "Version {v} was published, but its selection could not be confirmed: {error}. Its files were retained; inspect installed versions before retrying the choice."
+    ))
 }
+
+#[cfg(test)]
+mod publication_tests;
 
 #[cfg(test)]
 mod tests {

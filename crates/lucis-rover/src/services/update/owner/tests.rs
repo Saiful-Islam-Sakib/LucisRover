@@ -21,6 +21,73 @@ fn request() -> Request {
     }
 }
 
+#[test]
+fn failed_work_retains_a_fresh_inventory_and_original_diagnostics() {
+    let (sender, events) = mpsc::sync_channel(8);
+    let rows = vec![Installed {
+        version: "2.0.0".into(),
+        running: false,
+        selected: false,
+        started_ok: false,
+        failed: false,
+        has_backup: false,
+    }];
+    assert_eq!(
+        complete_with_inventory(
+            Err("owned selection failure after publication".into()),
+            Ok(rows.clone()),
+            &sender,
+            &wake()
+        )
+        .unwrap_err(),
+        "owned selection failure after publication"
+    );
+    let Event::Installed(actual) = events.try_recv().unwrap() else {
+        panic!("fresh installed snapshot was lost")
+    };
+    assert_eq!(actual, rows);
+    let error = complete_with_inventory(
+        Err("owned publication receipt failure".into()),
+        Err("owned inventory failure".into()),
+        &sender,
+        &wake(),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("owned publication receipt failure")
+            && error.contains("owned inventory failure")
+    );
+}
+
+#[test]
+fn cleanup_diagnostics_remain_visible_after_later_checks() {
+    let mut updater = Updater::new(&wake());
+    updater
+        .start_using(Work::Housekeeping(3), |_, sender, wake| {
+            tasks::spawn("app-update", wake, CancelToken::default(), move || {
+                sender
+                    .send(Event::Cleanup(vec!["owned legacy version was kept".into()]))
+                    .unwrap();
+                Ok(Done::Housekept)
+            })
+        })
+        .unwrap();
+    let update = finish(&mut updater);
+    assert_eq!(update.notices, ["owned legacy version was kept"]);
+    assert_eq!(
+        updater.state.cleanup_notes,
+        ["owned legacy version was kept"]
+    );
+    updater
+        .check(Err("owned later check failed".into()), false, false)
+        .unwrap();
+    assert!(finish(&mut updater).failed);
+    assert_eq!(
+        updater.state.cleanup_notes,
+        ["owned legacy version was kept"]
+    );
+}
+
 fn finish(updater: &mut Updater) -> Update {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut all = Update::default();

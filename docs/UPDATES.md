@@ -133,10 +133,25 @@ Settings > Updates > Source:
 ## Updating
 
 The startup check modes are Manual, "Check at startup and tell me" (default), and
-"Install automatically". Install downloads the package with curl, checks the SHA-256 and the
-signature, and extracts it into `app\<v>.partial`, which is then renamed to `app\<v>`. The
-current settings are backed up into the old version's `config-backup\`, `current` is
-switched, and the app restarts through the launcher.
+"Install automatically". Installation reads the package into bounded memory, verifies its
+SHA-256 and signature, then creates a uniquely named, producer-owned staging directory.
+Its exact file identities and body hashes are receipted before no-replace publication at
+`app\<v>`. Existing version entries are never overwritten; use **Restart and switch** for an
+already installed version. Unknown legacy downloads and `<v>.partial` folders are left alone.
+
+Local manifests and packages use native snapshot readers. Remote reads use Windows curl's
+raw stdout, with user curl configuration and writable output paths disabled. Up to three
+fresh attempts share each request's deadline; partial response bytes never carry into the
+next attempt. Unconfirmed capture, timeout and output-limit failures stop explicitly.
+Manifests/API responses are limited to 16 MiB and compressed packages to 512 MiB. These
+are update resource limits, not file-manager path-length limits.
+
+Only after publication succeeds are the current settings backed up into the old version's
+`config-backup\` and `current` switched. Backup failure leaves selection unchanged;
+unconfirmed selection is reported explicitly. Published files remain available for review,
+and installed-version rows refresh even when the returned operation failed. Automatic
+installation opens the new version on the next start; **Restart now** starts it through the
+launcher. Cleanup explanations remain available under **Version cleanup details**.
 
 ## Rollback
 

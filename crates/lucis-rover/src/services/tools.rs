@@ -7,8 +7,6 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub(crate) use crate::platform::process::output;
-
 mod everything;
 mod install;
 mod management;
