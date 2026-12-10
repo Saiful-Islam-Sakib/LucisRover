@@ -224,7 +224,9 @@ pub fn holders(target: &Path, cancel: &CancelToken) -> Result<Vec<String>, Strin
 
 fn admissible(info: &RM_PROCESS_INFO) -> Result<(), String> {
     let reason = if info.Process.dwProcessId == std::process::id() {
-        Some("this app; close its preview or viewer first")
+        Some(
+            "this app; close any preview/viewer or the other holding programs directly, then retry. Windows may also report the safety handle retained for this review even when no preview is open",
+        )
     } else if info.ApplicationType == RmCritical {
         Some("part of Windows and cannot be closed")
     } else if info.ApplicationType == RmExplorer {
@@ -488,6 +490,149 @@ mod tests {
     }
 
     #[test]
+    fn owned_exclusive_lock_probe_entry() {
+        let Some(root) = std::env::var_os("LUCIS_OWNED_LOCK_PROBE") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let _file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(root.join("file.txt"))
+            .unwrap();
+        fs::write(root.join("ready.tmp"), std::process::id().to_string()).unwrap();
+        fs::rename(root.join("ready.tmp"), root.join("ready")).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !root.join("release").exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Missing owned locker release"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn external_exclusive_locker_keeps_identity_guards_and_explains_protected_self() {
+        use std::{
+            os::windows::process::CommandExt,
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+
+        struct Locker {
+            process: OwnedProcess,
+            release: PathBuf,
+        }
+        impl Drop for Locker {
+            fn drop(&mut self) {
+                if let Err(error) = fs::write(&self.release, b"release") {
+                    eprintln!("Owned locker release failed: {error}");
+                }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while matches!(self.process.poll(), Ok(None)) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                match self.process.poll() {
+                    Ok(Some(_)) => {}
+                    result => {
+                        eprintln!("Owned locker cleanup did not confirm exit: {result:?}");
+                        self.process.terminate().unwrap();
+                        self.process.wait().unwrap();
+                    }
+                }
+            }
+        }
+
+        let temp = crate::testutil::Temp::new();
+        let target = temp.0.join("file.txt");
+        fs::write(&target, b"original").unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "fs::locks::tests::owned_exclusive_lock_probe_entry",
+                "--nocapture",
+            ])
+            .env("LUCIS_OWNED_LOCK_PROBE", &temp.0)
+            .creation_flags(crate::process::CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let child_id = child.id();
+        let locker = Locker {
+            process: OwnedProcess::from_child(child),
+            release: temp.0.join("release"),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !temp.0.join("ready").exists() {
+            assert!(
+                locker.process.is_running().unwrap(),
+                "Owned locker exited before ready"
+            );
+            assert!(
+                Instant::now() < deadline,
+                "Owned locker did not become ready"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fs::read_to_string(temp.0.join("ready")).unwrap(),
+            child_id.to_string()
+        );
+        let cancel = CancelToken::default();
+        let reference = FileReference::open(&target).unwrap();
+        assert_eq!(
+            reference
+                .move_at_no_replace(&target, &temp.0.join("moved.txt"))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(32)
+        );
+        drop(reference);
+        let programs = holders(&target, &cancel).unwrap();
+        assert!(
+            programs
+                .iter()
+                .any(|label| label.ends_with(&format!("(PID {child_id})"))),
+            "{programs:?}"
+        );
+        match review(&target, &cancel) {
+            Ok(reviewed) => {
+                assert!(reviewed.process_ids().contains(&child_id));
+                assert!(!reviewed.process_ids().contains(&std::process::id()));
+            }
+            Err(LookupError::Failed(error)) => {
+                assert!(
+                    error.contains(&format!("(PID {})", std::process::id())),
+                    "{error}"
+                );
+                assert!(
+                    error.contains("safety handle") && error.contains("no preview is open"),
+                    "{error}"
+                );
+                assert!(error.contains("No programs were closed"), "{error}");
+            }
+            Err(error) => panic!("Unexpected review failure: {error}"),
+        }
+        assert!(!temp.0.join("moved.txt").exists());
+        assert!(locker.process.is_running().unwrap());
+        fs::write(&locker.release, b"release").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while locker.process.poll().unwrap().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "Owned locker did not exit naturally"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(locker.process.wait().unwrap(), 0);
+        assert_eq!(fs::read(target).unwrap(), b"original");
+    }
+
+    #[test]
     fn native_read_only_lookup_identifies_our_own_exclusive_file_handle() {
         let temp = Temp::new();
         let target = temp.0.join("file.txt");
@@ -503,6 +648,14 @@ mod tests {
                 .iter()
                 .any(|program| program.ends_with(&format!("(PID {})", std::process::id()))),
             "Restart Manager did not identify our owned file handle"
+        );
+        let error = review(&target, &CancelToken::default())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("safety handle") && error.contains("No programs were closed"),
+            "{error}"
         );
         drop(file);
         assert_eq!(fs::read(target).unwrap(), b"original");

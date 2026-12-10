@@ -5094,6 +5094,41 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   validation remains authoritative; provider/case seams and other Phase 3-5/final
   gates remain open.
 
+### Restart recovery workspace regression (complete; not the final system gate)
+- After native search-root and drag/drop commits `01e89f8`/`faace64`, a fresh
+  locked/offline workspace run passes **1,209 runnable tests / ten ignored**, including
+  all 718 runnable app cases, 115 Ops, 183 platform and 49 shared-service cases.
+  Evidence: session `refactor-native-location/restart-workspace-regression.log`.
+  This verifies the recovered state, not completion of remaining implementation,
+  ignored hardware/interactive cases or the final system/regression milestone.
+
+### Native self-holder compatibility diagnosis (complete)
+- An exclusively owned external locker reproduces the previously unexplained native
+  review failure. Without a local reference, Restart Manager lists only the locker;
+  retaining our metadata identity reference adds this app; releasing it removes it.
+  A zero-access retained handle also adds this app, so reducing rights is not a fix.
+  The earlier standalone metadata test remains valid but did not cover this interaction.
+- Retained identity and protected-self refusal are unchanged. Dropping the identity
+  guard or filtering this app out would risk confusing a genuine local holder or a
+  replacement file. The refusal now explicitly explains that Windows may report the
+  safety handle even with no preview open, and directs users to close programs
+  directly and retry. Automatic program-close remains unavailable in this condition;
+  no successful closure or removed native limitation is claimed.
+- A supervised child regression checks actual exclusive locking, failed guarded
+  rename, holder lookup, guarded review and natural release/zero exit without
+  dispatching any program-close request. The existing actual self-lock case also
+  verifies the explanation. **28 selected cases pass** (eight platform/twenty app),
+  with formatting, strict platform/app all-target Clippy, build and whitespace.
+  Evidence: session `refactor-native-location/self-holder-{probe,stages,zero-access,
+  final-gate}.log`; the initial no-self hypothesis failed and was rejected.
+- Native review **PID 7528 exits zero**, visibly renders the complete explanation and
+  disabled close actions, preserves the original 46-byte hash and never renames or
+  closes the locker. Owned locker **PID 13364** remains alive after app exit and then
+  exits naturally with zero. Evidence: session `refactor-program-close-tasks/
+  review-final{.png,-verification.json}` and `refactor-native-location/
+  self-holder-native.log`. No unrelated process, actual RM shutdown, real clipboard,
+  account, Bin, device or admin operation was used. No pixel-equivalence claim.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
