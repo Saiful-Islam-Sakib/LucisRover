@@ -88,6 +88,30 @@ fn cleanup_diagnostics_remain_visible_after_later_checks() {
     );
 }
 
+#[test]
+fn startup_health_diagnostics_survive_later_checks_and_keep_running() {
+    let mut updater = Updater::new(&wake());
+    updater.startup_notice = Some("owned restore warning".into());
+    updater.report_health_issue("owned startup acknowledgment failure".into());
+    let update = updater.poll();
+    assert!(update.failed);
+    assert_eq!(
+        update.notices,
+        ["owned restore warning\nowned startup acknowledgment failure"]
+    );
+    updater
+        .check(Err("owned later update failure".into()), false, false)
+        .unwrap();
+    assert!(finish(&mut updater).failed);
+    updater.begin_shutdown();
+    updater.keep_running();
+    assert_eq!(
+        updater.state.health_issue.as_deref(),
+        Some("owned startup acknowledgment failure")
+    );
+    assert!(updater.poll().notices.is_empty());
+}
+
 fn finish(updater: &mut Updater) -> Update {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut all = Update::default();

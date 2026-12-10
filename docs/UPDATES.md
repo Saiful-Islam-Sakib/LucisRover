@@ -161,6 +161,25 @@ start, through the `.restore-config` marker. "Versions to keep" (1–10, default
 pruning at startup. Only producer-receipted outputs are eligible for automatic cleanup;
 unknown downloads, partial folders, edited files and untracked data are retained.
 
+### Startup health acknowledgment
+
+After its initial frames, an installed app creates `.started-ok` only when that name is
+absent. Child lookup and no-replace creation use retained ordinary directory handles;
+reparse points are not followed. Existing ordinary empty markers remain compatible and
+need no write access. Nonempty files, hard-linked foreign data and nonordinary entries
+are never truncated or replaced.
+
+Health inspection is fallible. Before launch, an invalid/unreadable acknowledgment stops
+with an explicit error, without starting an app, changing failure history or choosing a
+fallback. Inspection/child-status uncertainty after dispatch also stops automatic fallback;
+the original app may still be running. A directly started app retains acknowledgment
+failures in **Settings > Updates**, independently of later check results.
+
+Confirmed early exits without an acknowledgment still use the existing rollback policy;
+the 45-second still-running allowance is unchanged. The marker is historical startup
+bookkeeping, not an authenticated or per-launch health token. This does not provide
+arbitrary namespace compare-and-swap or power-loss durability.
+
 ### Running versions and retirement
 
 New packages include an exact UTF-8/no-BOM `version-lifecycle.txt` contract. The launcher

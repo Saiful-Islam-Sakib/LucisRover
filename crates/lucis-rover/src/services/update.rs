@@ -85,14 +85,16 @@ pub fn launch_exe() -> io::Result<PathBuf> {
 }
 
 /// Called every frame; after the second one, tells the launcher this version starts fine.
-pub fn frame_drawn() {
+pub fn frame_drawn() -> Result<(), String> {
     static FRAMES: AtomicU32 = AtomicU32::new(0);
     if FRAMES.fetch_add(1, AtomicOrdering::Relaxed) == 2
         && let Some(l) = layout()
-        && !l.is_healthy(VERSION)
     {
-        let _ = l.mark_healthy(VERSION);
+        l.mark_healthy(VERSION).map_err(|error| {
+            format!("Startup health acknowledgment failed: {error}. Existing files were kept; the launcher may not recognize this version as having started.")
+        })?;
     }
+    Ok(())
 }
 
 pub fn retain_running_version() -> io::Result<()> {
@@ -182,14 +184,16 @@ pub fn installed() -> Result<Vec<Installed>, String> {
             Ok(Installed {
                 running: v == VERSION,
                 selected: selected.as_deref() == Some(v.as_str()),
-                started_ok: l.is_healthy(&v),
+                started_ok: l.is_healthy(&v)?,
                 failed: st.state().bad.contains(&v),
                 has_backup: snapshots::has_backup(&l.version_dir(&v).join(BACKUP))?,
                 version: v,
             })
         })
         .collect::<io::Result<Vec<_>>>()
-        .map_err(|error| format!("Couldn't inspect version configuration backups: {error}"))
+        .map_err(|error| {
+            format!("Couldn't inspect installed-version health or configuration backups: {error}")
+        })
 }
 
 /// Makes `version` the one that starts next time (a rollback, or going forward again).

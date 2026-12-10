@@ -172,7 +172,7 @@ fn confirmed_failed_version_falls_back_and_survives_launcher_restart() {
     let versions = fixture.layout.load().unwrap();
     assert_eq!(versions.state().current, None);
     assert_eq!(versions.state().bad, ["0.2.0"]);
-    assert!(fixture.layout.is_healthy("0.1.0"));
+    assert!(fixture.layout.is_healthy("0.1.0").unwrap());
     let confirmed = fs::read(fixture.state_path()).unwrap();
     fs::remove_file(fixture.layout.root.join("ran-0.2.0")).unwrap();
     assert!(fixture.run().status.success());
@@ -350,6 +350,70 @@ fn pruning_keeps_current_selection_live_versions_and_untracked_files() {
         fs::read(fixture.layout.version_exe("0.3.0")).unwrap(),
         b"owned app"
     );
+}
+
+#[test]
+fn health_acknowledgment_preserves_foreign_file_and_hard_link_bytes() {
+    let fixture = Fixture::new();
+    let ordinary = fixture.layout.version_dir("0.1.0").join(".started-ok");
+    let target = fixture.layout.root.join("foreign-health-data");
+    let linked = fixture.layout.version_dir("0.2.0").join(".started-ok");
+    fs::write(&ordinary, b"foreign marker data").unwrap();
+    fs::write(&target, b"foreign hard-linked data").unwrap();
+    fs::hard_link(&target, &linked).unwrap();
+    let ordinary_result = fixture.layout.mark_healthy("0.1.0");
+    let linked_result = fixture.layout.mark_healthy("0.2.0");
+    assert_eq!(
+        fs::read(&ordinary).unwrap(),
+        b"foreign marker data",
+        "Startup acknowledgment replaced foreign bytes: {ordinary_result:?}"
+    );
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"foreign hard-linked data",
+        "Startup acknowledgment changed a different hard-link name: {linked_result:?}"
+    );
+    assert!(ordinary_result.is_err() && linked_result.is_err());
+}
+
+#[test]
+fn health_acknowledgment_retains_literal_parent_identity() {
+    use lucis_rover_platform::fs::os_path;
+
+    let fixture = Fixture::new();
+    let native = Layout::new(fixture.layout.root.join("native. "));
+    let alias = Layout::new(fixture.layout.root.join("native"));
+    for layout in [&native, &alias] {
+        fs::create_dir_all(os_path(&layout.version_dir("0.1.0"))).unwrap();
+    }
+    let alias_marker = alias.version_dir("0.1.0").join(".started-ok");
+    fs::write(&alias_marker, b"foreign display-alias data").unwrap();
+    let result = native.mark_healthy("0.1.0");
+    let alias_bytes = fs::read(&alias_marker).unwrap();
+    let native_bytes = fs::read(os_path(&native.version_dir("0.1.0").join(".started-ok")));
+    fs::remove_dir_all(os_path(&native.root)).unwrap();
+    assert_eq!(
+        alias_bytes, b"foreign display-alias data",
+        "Startup acknowledgment wrote to a different display alias: {result:?}"
+    );
+    result.unwrap();
+    assert!(native_bytes.unwrap().is_empty());
+}
+
+#[test]
+fn health_inspection_errors_never_launch_or_mark_a_version_failed() {
+    let fixture = Fixture::new();
+    let original = br#"{"current":"0.2.0","bad":[]}"#;
+    fs::write(fixture.state_path(), original).unwrap();
+    let marker = fixture.layout.version_dir("0.2.0").join(".started-ok");
+    fs::write(&marker, b"foreign startup marker").unwrap();
+    let output = fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), original);
+    assert_eq!(fs::read(&marker).unwrap(), b"foreign startup marker");
+    for version in ["0.1.0", "0.2.0"] {
+        assert!(!fixture.layout.root.join(format!("ran-{version}")).exists());
+    }
 }
 
 #[test]

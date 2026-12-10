@@ -120,8 +120,9 @@ now uses acknowledged protected snapshots and cooperating transaction ownership.
 Launcher choices/failed-version rollback now use protected snapshots too. Installer version
 selection and exact-byte configuration snapshots are protected. App updates now use bounded
 native/raw transport and producer-owned no-replace publication; guarded retirement preserves
-running versions and unknown or edited files. Startup health acknowledgment and other tracked
-persistence work remain. Workspace native extraction is complete within its documented adapter
+running versions and unknown or edited files. Startup health acknowledgment now preserves
+foreign data and retains explicit failures. Remaining persistence closure is being audited.
+Workspace native extraction is complete within its documented adapter
 limits. Providers, remaining target/read integrity, Phase 5 and final system/regression are pending.
 
 - R1.1 complete: all ten workspace crates inherit dependency versions and the existing default
@@ -4775,6 +4776,43 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   clipboard/Bin, registry/mount/disk mutation. Passive startup can list WSL.
   No new dependencies/versions or namespace-CAS/power-loss/tampering guarantee.
   Parent lifecycle checkpoint: `fcb7953`. Startup health-marker protection is next;
+  other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
+
+### Protected startup health acknowledgment (complete)
+- The shared update service now owns `.started-ok` validation and no-replace creation.
+  Safe platform child metadata/create APIs operate relative to actual retained ordinary
+  directories, with checked single components and no reparse traversal. Empty legacy
+  markers remain valid without a write; foreign/nonempty/hard-linked data stays untouched.
+  Actual creator handles are never synthesized from a later pathname lookup.
+- Launcher health reads are explicit Results. Invalid markers stop before dispatch,
+  failure bookkeeping or fallback. Late inspection/original-process polling uncertainty
+  retains the original app and does not mark its version failed. Confirmed early-exit
+  rollback, healthy-marker handoff and the 45-second slow-start allowance remain.
+  The app routes third-frame acknowledgment failure into persistent Updates state and
+  its notice path; later check/Keep running cannot erase it.
+- Two actual owned behavioral reds reproduced data truncation (ordinary and hard-linked
+  targets) and acceptance/dispatch with a nonempty health file. The native-parent test
+  already passed unchanged code and remains a guard, not a bug-fix claim.
+  Eight added cases cover original-directory replacement, live creator metadata,
+  native names, legacy read-only leases, reparse markers/version roots, concurrent
+  windows, launcher refusal and retained diagnostics. All **154 selected cases pass /
+  two supervised entrypoints ignored** (49 platform filesystem, 47 services, sixteen
+  launcher, 42 app update/archive), formatting, strict four-package all-target Clippy,
+  app/launcher builds and whitespace (`update-health-marker-gate`).
+- Three actual installed apps **14644/18008/2800 exit zero**. Initial startup asserts
+  exact configuration restoration and creates an empty acknowledgment. Foreign marker
+  bytes remain exact with the persistent error visibly rendered. A legacy empty marker
+  held deny-write/delete throughout the last app is accepted without errors or rewriting.
+  Trust/version/lifecycle/proof/two-file hashes survive and no backend config is created.
+  No pixel-equivalence, pending-quit, live UAC/helper/hardware or corruption-repair claim.
+  App SHA: `2B9B178A43B9DC80187C44BA2FC56496C66E7432E8E2294353F54CC0660A226D`.
+  Evidence: `refactor-update-tasks/health-marker-{red,gate}.log`,
+  `capture-health-marker.ps1` and `native-health-marker-{foreign,legacy-empty}.{json,png}`.
+- Only owned files/processes/junctions and injected outcomes; no user credential/account,
+  external download, installer/UAC, shared clipboard/Bin, registry/mount/disk mutation.
+  Passive startup can list WSL. No dependencies/versions changed. Empty historical
+  markers are not authenticated per-launch tokens; arbitrary namespace CAS/power-loss
+  guarantees are not added. Publication checkpoint: `7526987`. Protected-store closure,
   other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)

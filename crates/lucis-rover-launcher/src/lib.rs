@@ -30,7 +30,6 @@ pub const LAUNCHER: &str = "LucisRover.exe";
 pub const APP_EXE: &str = "LucisRover.exe";
 #[cfg(windows)]
 const STATE: &str = "versions.json";
-const HEALTHY: &str = ".started-ok";
 
 #[cfg(windows)]
 fn executable_lease(exe: &Path) -> io::Result<Option<lucis_rover_services::updates::VersionUse>> {
@@ -150,12 +149,14 @@ impl Layout {
     }
 
     /// Written by the app once its first window has drawn.
+    #[cfg(windows)]
     pub fn mark_healthy(&self, v: &str) -> io::Result<()> {
-        fs::write(self.version_dir(v).join(HEALTHY), b"")
+        lucis_rover_services::updates::acknowledge_startup(&self.root, v)
     }
 
-    pub fn is_healthy(&self, v: &str) -> bool {
-        self.version_dir(v).join(HEALTHY).is_file()
+    #[cfg(windows)]
+    pub fn is_healthy(&self, v: &str) -> io::Result<bool> {
+        lucis_rover_services::updates::startup_acknowledged(&self.root, v)
     }
 
     /// Retires receipted old versions while preserving running, selected, legacy and edited data.

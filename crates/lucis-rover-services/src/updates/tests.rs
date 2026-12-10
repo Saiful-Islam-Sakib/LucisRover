@@ -84,6 +84,85 @@ fn ordinary() -> Vec<u8> {
     ])
 }
 
+#[test]
+fn startup_health_preserves_legacy_empty_markers_without_writing() {
+    let temp = Temp::new();
+    let version = temp.0.join("app").join("1.0");
+    fs::create_dir(&version).unwrap();
+    assert!(!startup_acknowledged(&temp.0, "1.0").unwrap());
+    let marker = version.join(".started-ok");
+    fs::write(&marker, b"").unwrap();
+    let reader = FileReference::open_snapshot(&marker).unwrap();
+    let identity = reader.identity();
+    acknowledge_startup(&temp.0, "1.0").unwrap();
+    assert!(startup_acknowledged(&temp.0, "1.0").unwrap());
+    assert_eq!(FileReference::open(&marker).unwrap().identity(), identity);
+    drop(reader);
+    fs::remove_file(&marker).unwrap();
+    acknowledge_startup(&temp.0, "1.0").unwrap();
+    assert!(startup_acknowledged(&temp.0, "1.0").unwrap());
+    assert!(fs::read(&marker).unwrap().is_empty());
+}
+
+#[test]
+fn startup_health_rejects_reparse_markers_roots_and_invalid_versions() {
+    use lucis_rover_platform::fs::links::{create_junction, remove_link};
+
+    let temp = Temp::new();
+    let version = temp.0.join("app").join("1.0");
+    let foreign = temp.0.join("foreign");
+    fs::create_dir(&version).unwrap();
+    fs::create_dir(&foreign).unwrap();
+    fs::write(foreign.join("proof"), b"foreign contents").unwrap();
+    let marker = version.join(".started-ok");
+    let identity = create_junction(&foreign, &marker).unwrap();
+    assert!(startup_acknowledged(&temp.0, "1.0").is_err());
+    assert!(acknowledge_startup(&temp.0, "1.0").is_err());
+    remove_link(&marker, identity).unwrap();
+    fs::rename(&version, temp.0.join("original-version")).unwrap();
+    create_junction(&foreign, &version).unwrap();
+    assert!(startup_acknowledged(&temp.0, "1.0").is_err());
+    assert!(acknowledge_startup(&temp.0, "1.0").is_err());
+    assert_eq!(
+        fs::read(foreign.join("proof")).unwrap(),
+        b"foreign contents"
+    );
+    assert!(!foreign.join(".started-ok").exists());
+    for version in ["..", "1.0\\child", "1.0\0"] {
+        assert!(startup_acknowledged(&temp.0, version).is_err());
+        assert!(acknowledge_startup(&temp.0, version).is_err());
+    }
+}
+
+#[test]
+fn startup_health_concurrent_windows_share_one_empty_acknowledgment() {
+    use std::sync::{Arc, Barrier};
+
+    let temp = Temp::new();
+    fs::create_dir(temp.0.join("app").join("1.0")).unwrap();
+    let barrier = Arc::new(Barrier::new(8));
+    let results = thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let barrier = barrier.clone();
+                let root = &temp.0;
+                scope.spawn(move || {
+                    barrier.wait();
+                    acknowledge_startup(root, "1.0")
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    for result in results {
+        assert!(result.is_ok(), "{result:?}");
+    }
+    assert!(startup_acknowledged(&temp.0, "1.0").unwrap());
+}
+
 fn receipts(root: &Path) -> State {
     serde_json::from_slice(&fs::read(os_path(&root.join(RECEIPTS))).unwrap()).unwrap()
 }

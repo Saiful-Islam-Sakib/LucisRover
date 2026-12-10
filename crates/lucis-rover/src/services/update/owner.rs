@@ -66,6 +66,7 @@ pub struct State {
     pub installed: Vec<Installed>,
     pub requests_blocked: bool,
     pub restore_issue: Option<String>,
+    pub health_issue: Option<String>,
     pub cleanup_notes: Vec<String>,
 }
 
@@ -103,6 +104,16 @@ impl Updater {
 
     pub fn is_busy(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn report_health_issue(&mut self, issue: String) {
+        if let Some(notice) = &mut self.startup_notice {
+            notice.push('\n');
+            notice.push_str(&issue);
+        } else {
+            self.startup_notice = Some(issue.clone());
+        }
+        self.state.health_issue = Some(issue);
     }
 
     pub fn startup(&mut self, keep: usize, request: Option<Request>) -> Result<(), String> {

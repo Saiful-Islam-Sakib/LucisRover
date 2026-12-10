@@ -78,9 +78,15 @@ fn run() -> std::io::Result<()> {
         let usage = for_launch(&layout.root, &v).map_err(|error| {
             std::io::Error::new(error.kind(), format!("Version {v} is in use by retirement or its startup lease is unavailable: {error}. No application was started or marked failed."))
         })?;
+        let healthy = layout.is_healthy(&v).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("Couldn't inspect startup health for {v}: {error}. No application was started or marked failed."),
+            )
+        })?;
         log(&format!("starting {v}"));
         let ok = match start(&layout, &v, usage.as_ref()) {
-            Ok(child) => layout.is_healthy(&v) || started_ok(&layout, &v, child),
+            Ok(child) => healthy || started_ok(&layout, &v, child)?,
             Err(e) => {
                 log(&format!("couldn't start {v}: {e}"));
                 false
@@ -122,19 +128,32 @@ fn start(layout: &Layout, v: &str, usage: Option<&VersionUse>) -> std::io::Resul
 }
 
 /// Waits for the app's "drew a window" marker. Returns false if the app exited without it.
-fn started_ok(layout: &Layout, v: &str, mut child: Child) -> bool {
+fn started_ok(layout: &Layout, v: &str, mut child: Child) -> std::io::Result<bool> {
+    let acknowledged = || {
+        layout.is_healthy(v).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("Couldn't confirm startup health for {v}: {error}. The original app may still be running; it was not marked failed."),
+            )
+        })
+    };
     let started = Instant::now();
     while started.elapsed() < WATCH {
-        if layout.is_healthy(v) {
-            return true;
+        if acknowledged()? {
+            return Ok(true);
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            return layout.is_healthy(v);
+        if child.try_wait().map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("Couldn't confirm the original app's exit: {error}. Version {v} was not marked failed."),
+            )
+        })?.is_some() {
+            return acknowledged();
         }
         thread::sleep(Duration::from_millis(200));
     }
     // Still running but slow to draw (a very busy PC): don't second-guess it.
-    true
+    Ok(true)
 }
 
 static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

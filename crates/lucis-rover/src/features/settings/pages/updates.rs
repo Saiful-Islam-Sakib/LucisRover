@@ -147,6 +147,9 @@ pub(in crate::features::settings) fn updates_page(
                         },
                     );
                 });
+                if let Some(issue) = &up.state.health_issue {
+                    ui.label(RichText::new(issue).size(t.small()).color(t.danger));
+                }
                 if let Some(b) = &busy {
                     ui.horizontal(|ui| {
                         ui.spinner();

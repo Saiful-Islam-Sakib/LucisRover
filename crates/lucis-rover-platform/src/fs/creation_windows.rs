@@ -17,8 +17,9 @@ use windows::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
-            FILE_SYNCHRONOUS_IO_NONALERT, NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
+            FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+            FILE_OPEN_FOR_BACKUP_INTENT, FILE_SYNCHRONOUS_IO_NONALERT,
+            NTCREATEFILE_CREATE_DISPOSITION, NTCREATEFILE_CREATE_OPTIONS, NtCreateFile,
         },
     },
     Win32::{
@@ -41,6 +42,33 @@ use windows::{
 pub struct CreatedEntry {
     file: File,
     directory: bool,
+}
+
+impl super::FileReference {
+    /// Creates only a new file, relative to this retained ordinary directory object.
+    pub fn create_file_child(&self, name: &OsStr) -> io::Result<CreatedEntry> {
+        ordinary_directory(&self.file)?;
+        create_child(&self.file, name, false, false)
+    }
+
+    /// Opens a no-follow child for metadata/identity without resolving the parent's pathname.
+    pub fn open_child(&self, name: &OsStr) -> io::Result<Self> {
+        ordinary_directory(&self.file)?;
+        let file = open_child(
+            &self.file,
+            name,
+            FILE_ACCESS_RIGHTS(FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0),
+            FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
+            FILE_OPEN,
+            NTCREATEFILE_CREATE_OPTIONS(
+                FILE_OPEN_FOR_BACKUP_INTENT.0 | FILE_SYNCHRONOUS_IO_NONALERT.0,
+            ),
+        )?;
+        Ok(Self {
+            identity: identity(&file)?,
+            file,
+        })
+    }
 }
 
 impl CreatedEntry {
@@ -123,6 +151,11 @@ pub(super) fn open_parent(path: &Path) -> io::Result<(File, &OsStr)> {
         FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0,
         FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0),
     )?;
+    ordinary_directory(&parent)?;
+    Ok((parent, name))
+}
+
+fn ordinary_directory(parent: &File) -> io::Result<()> {
     let meta = parent.metadata()?;
     if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         return Err(io::Error::new(
@@ -130,7 +163,7 @@ pub(super) fn open_parent(path: &Path) -> io::Result<(File, &OsStr)> {
             "the destination parent must be an ordinary directory",
         ));
     }
-    Ok((parent, name))
+    Ok(())
 }
 
 pub(super) fn child_name(name: &OsStr) -> io::Result<Vec<u16>> {
@@ -165,6 +198,43 @@ fn create_child(
     directory: bool,
     reparse: bool,
 ) -> io::Result<CreatedEntry> {
+    let access = if directory && !reparse {
+        FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0 | SYNCHRONIZE.0
+    } else {
+        FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0
+    };
+    let options = if directory {
+        FILE_DIRECTORY_FILE.0 | FILE_OPEN_FOR_BACKUP_INTENT.0
+    } else {
+        FILE_NON_DIRECTORY_FILE.0
+    };
+    let file = open_child(
+        parent,
+        name,
+        FILE_ACCESS_RIGHTS(access | DELETE.0),
+        FILE_SHARE_MODE(
+            FILE_SHARE_READ.0
+                | FILE_SHARE_DELETE.0
+                | if directory && !reparse {
+                    FILE_SHARE_WRITE.0
+                } else {
+                    0
+                },
+        ),
+        FILE_CREATE,
+        NTCREATEFILE_CREATE_OPTIONS(options | FILE_SYNCHRONOUS_IO_NONALERT.0),
+    )?;
+    Ok(CreatedEntry { file, directory })
+}
+
+fn open_child(
+    parent: &File,
+    name: &OsStr,
+    access: FILE_ACCESS_RIGHTS,
+    share: FILE_SHARE_MODE,
+    disposition: NTCREATEFILE_CREATE_DISPOSITION,
+    options: NTCREATEFILE_CREATE_OPTIONS,
+) -> io::Result<File> {
     let mut name = child_name(name)?;
     let bytes = ((name.len() - 1) * 2) as u16;
     let name = UNICODE_STRING {
@@ -179,39 +249,21 @@ fn create_child(
         Attributes: OBJECT_ATTRIBUTE_FLAGS(OBJ_CASE_INSENSITIVE.0 | OBJ_DONT_REPARSE.0),
         ..OBJECT_ATTRIBUTES::default()
     };
-    let access = if directory && !reparse {
-        FILE_TRAVERSE.0 | FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0 | SYNCHRONIZE.0
-    } else {
-        FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0
-    };
-    let options = if directory {
-        FILE_DIRECTORY_FILE.0 | FILE_OPEN_FOR_BACKUP_INTENT.0
-    } else {
-        FILE_NON_DIRECTORY_FILE.0
-    };
     let mut opened = HANDLE::default();
     let mut status_block = IO_STATUS_BLOCK::default();
-    // SAFETY: live root handle and counted single-component buffers; FILE_CREATE never opens
-    // existing entries. Synchronous completion keeps all output/input buffers live until return.
+    // SAFETY: the live directory and counted single component remain valid through synchronous
+    // completion. Creation is no-replace; existing metadata opens never follow reparse points.
     let status = unsafe {
         NtCreateFile(
             &mut opened,
-            FILE_ACCESS_RIGHTS(access | DELETE.0),
+            access,
             &attributes,
             &mut status_block,
             None,
             FILE_ATTRIBUTE_NORMAL,
-            FILE_SHARE_MODE(
-                FILE_SHARE_READ.0
-                    | FILE_SHARE_DELETE.0
-                    | if directory && !reparse {
-                        FILE_SHARE_WRITE.0
-                    } else {
-                        0
-                    },
-            ),
-            FILE_CREATE,
-            NTCREATEFILE_CREATE_OPTIONS(options | FILE_SYNCHRONOUS_IO_NONALERT.0),
+            share,
+            disposition,
+            options,
             None,
             0,
         )
@@ -222,9 +274,8 @@ fn create_child(
             unsafe { RtlNtStatusToDosError(status) } as i32,
         ));
     }
-    // SAFETY: successful synchronous creation returns one owned handle, closed by File.
-    let file = unsafe { File::from_raw_handle(opened.0) };
-    Ok(CreatedEntry { file, directory })
+    // SAFETY: successful synchronous opening returns one owned handle, closed by File.
+    Ok(unsafe { File::from_raw_handle(opened.0) })
 }
 
 #[cfg(test)]
@@ -267,6 +318,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn retained_directory_child_io_never_uses_its_replacement_path() {
+        let temp = Temp::new();
+        let path = temp.0.join("root");
+        let moved = temp.0.join("moved");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("proof"), b"original").unwrap();
+        let reference = super::super::FileReference::open(&path).unwrap();
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("proof"), b"foreign").unwrap();
+        let original = reference.open_child(OsStr::new("proof")).unwrap();
+        assert_eq!(
+            original.identity(),
+            super::super::FileReference::open(&moved.join("proof"))
+                .unwrap()
+                .identity()
+        );
+        let native = OsString::from_wide(&[0xd800, b'.'.into(), b' '.into()]);
+        let mut created = reference.create_file_child(&native).unwrap();
+        let observed = reference.open_child(&native).unwrap();
+        assert_eq!(observed.identity(), created.identity().unwrap());
+        created.file_mut().write_all(b"owned native child").unwrap();
+        assert_eq!(
+            std::fs::read(super::super::os_path(&moved.join(&native))).unwrap(),
+            b"owned native child"
+        );
+        assert_eq!(std::fs::read(path.join("proof")).unwrap(), b"foreign");
+        assert!(
+            !super::super::os_path(&path.join(&native))
+                .try_exists()
+                .unwrap()
+        );
+        drop(observed);
+        created.discard().unwrap();
     }
 
     #[test]
