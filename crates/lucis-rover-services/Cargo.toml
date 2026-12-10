@@ -8,6 +8,7 @@ description = "Reusable headless Lucis Rover services"
 workspace = true
 
 [dependencies]
+base64.workspace = true
 blake3.workspace = true
 lucis-rover-core.workspace = true
 lucis-rover-platform.workspace = true

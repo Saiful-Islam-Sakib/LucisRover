@@ -6,6 +6,7 @@ pub(crate) enum UpdateAction {
     Restart,
     /// Make this version the one that starts (and restore its settings?), then restart.
     Switch(String, bool),
+    ResolveRestore(bool),
     /// The newest app plus every component update.
     Everything,
 }

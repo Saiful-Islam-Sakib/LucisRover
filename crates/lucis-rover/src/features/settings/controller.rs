@@ -15,7 +15,9 @@ impl App {
             UpdateAction::Install => self.services.updater.check(source, true, false),
             UpdateAction::Everything => {
                 let result = self.services.updater.check(source, installed, false);
-                self.component_action(crate::tools::Action::UpdateAll);
+                if self.services.updater.state.restore_issue.is_none() {
+                    self.component_action(crate::tools::Action::UpdateAll);
+                }
                 result
             }
             UpdateAction::Restart => {
@@ -25,6 +27,7 @@ impl App {
             UpdateAction::Switch(version, restore) => {
                 self.services.updater.switch(version, restore)
             }
+            UpdateAction::ResolveRestore(retry) => self.services.updater.resolve_restore(retry),
         };
         if let Err(error) = result {
             self.notify(error);

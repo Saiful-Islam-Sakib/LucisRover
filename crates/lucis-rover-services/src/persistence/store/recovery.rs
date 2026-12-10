@@ -329,7 +329,7 @@ fn publish_confirmed(path: &Path, bytes: &[u8], limit: u64) -> io::Result<Retain
     Ok(file)
 }
 
-fn archive_name(path: &Path, kind: &str) -> io::Result<PathBuf> {
+pub(in crate::persistence) fn archive_name(path: &Path, kind: &str) -> io::Result<PathBuf> {
     let mut name = path
         .file_name()
         .ok_or_else(|| io::Error::other("The configuration archive has no filename."))?

@@ -234,3 +234,84 @@ fn owned_folder_manifest_produces_a_real_snapshot_without_installing_or_networki
     fs::remove_file(manifest).unwrap();
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn paused_restore_blocks_startup_and_retains_an_accepted_retry_until_actual_exit() {
+    let release = Arc::new(Barrier::new(2));
+    let worker_release = release.clone();
+    let (ready, wait) = mpsc::channel();
+    let wake = Wake::new(move |_| {
+        if thread::current()
+            .name()
+            .is_some_and(|name| name.starts_with("lucis-app-update-"))
+        {
+            ready.send(()).unwrap();
+            worker_release.wait();
+        }
+    });
+    let mut updater = Updater::new(&wake);
+    updater.state.restore_issue = Some("owned interrupted restore".into());
+    updater.startup_notice = updater.state.restore_issue.clone();
+    assert!(updater.startup(3, Some(request())).is_err());
+    assert!(!updater.is_busy());
+    assert!(
+        updater
+            .poll()
+            .notices
+            .iter()
+            .any(|notice| notice.contains("owned interrupted"))
+    );
+    assert!(
+        updater
+            .check(Err("must not start".into()), true, true)
+            .is_err()
+    );
+    updater
+        .start_using(Work::Restore(true), |_, sender, wake| {
+            tasks::spawn("app-update", wake, CancelToken::default(), move || {
+                sender.send(Event::RestoreResolved(true)).unwrap();
+                Ok(Done::RestoreRearmed)
+            })
+        })
+        .unwrap();
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    let release = Release(release);
+    assert!(!updater.poll().switched);
+    assert!(updater.state.restore_issue.is_none());
+    assert_eq!(updater.state.ready.as_deref(), Some(VERSION));
+    assert!(updater.is_busy());
+    updater.begin_shutdown();
+    assert!(updater.resolve_restore(false).is_err());
+    updater.keep_running();
+    assert!(updater.resolve_restore(false).is_err());
+    drop(release);
+    let update = finish(&mut updater);
+    assert!(!update.failed);
+    assert!(update.switched);
+}
+
+#[test]
+fn confirmed_restore_cancellation_survives_a_later_inventory_failure() {
+    let mut updater = Updater::new(&wake());
+    updater.state.restore_issue = Some("owned interrupted restore".into());
+    updater
+        .start_using(Work::Restore(false), |_, sender, wake| {
+            tasks::spawn("app-update", wake, CancelToken::default(), move || {
+                sender.send(Event::RestoreResolved(false)).unwrap();
+                Err("owned installed-version inventory failed".into())
+            })
+        })
+        .unwrap();
+    let update = finish(&mut updater);
+    assert!(update.failed);
+    assert!(!update.switched);
+    assert!(updater.state.restore_issue.is_none());
+    assert!(updater.state.ready.is_none());
+    assert!(
+        update
+            .notices
+            .iter()
+            .any(|notice| notice.contains("owned installed-version"))
+    );
+    assert!(updater.poll().notices.is_empty());
+}

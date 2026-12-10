@@ -145,6 +145,31 @@ and switch" makes the chosen version current. Its saved settings are restored on
 start, through the `.restore-config` marker. "Versions to keep" (1–10, default 3) controls
 pruning at startup. Leftover downloads and `*.partial` folders are cleaned up at the same time.
 
+### Configuration snapshots and interrupted restores
+
+New backups use `config-backup\configuration-snapshot.json`. Top-level JSON configuration
+files and pending recovery markers retain their exact bytes and native filenames; managed
+recovery archives are not copied recursively into new snapshots. Bytes are base64-encoded,
+not encrypted. Existing loose-file backups and empty legacy restore markers remain readable.
+Previous snapshot files and overwritten current inputs are archived rather than deleted.
+
+The restore request contains the selected snapshot, so a later backup cannot silently change
+what it will restore. Every selected JSON file is checked before any current configuration is
+changed. Restoration records its started state first; an interrupted request never
+automatically replays. Completed files can form a partial prefix, and a crash can leave its
+confirmed count unknown. This is not a multi-file atomic transaction or a power-loss guarantee.
+
+**Settings > Updates** keeps an interrupted restore visible. **Retry restore and restart**
+re-arms the original snapshot and preserves current inputs again before restoring.
+**Keep current settings** archives the request without changing configuration; it does not
+undo a prefix already restored. Normal close waits for the accepted choice's actual task exit.
+App update checks, installation and switching pause until this choice is resolved.
+
+Snapshots are bounded to 128 JSON files, 65 MiB per file and 256 MiB total raw data, with a
+4,096-entry directory inspection cap. Unreadable/oversized inputs, linked entries, invalid
+native names and unsupported snapshot/recovery formats stop explicitly without replacing
+existing backups. These are configuration resource limits, not file-manager path-length limits.
+
 ## Run as administrator
 
 Use the pane's `…` menu or the command palette ("Open a new window as administrator"). This

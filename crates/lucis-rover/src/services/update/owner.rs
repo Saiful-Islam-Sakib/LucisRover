@@ -18,6 +18,7 @@ enum Work {
     Check(Request),
     Housekeeping(usize),
     Switch(String, bool),
+    Restore(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -25,6 +26,7 @@ enum Kind {
     Check,
     Housekeeping,
     Switch,
+    Restore,
 }
 
 enum Event {
@@ -33,12 +35,15 @@ enum Event {
     Installed(Vec<Installed>),
     Ready(String),
     Notice(String),
+    RestoreResolved(bool),
 }
 
 enum Done {
     Checked(String),
     Housekept,
     Switched,
+    RestoreRearmed,
+    RestoreCancelled,
 }
 
 type Completion = Result<Done, String>;
@@ -58,6 +63,7 @@ pub struct State {
     pub ready: Option<String>,
     pub installed: Vec<Installed>,
     pub requests_blocked: bool,
+    pub restore_issue: Option<String>,
 }
 
 pub struct Updater {
@@ -66,6 +72,7 @@ pub struct Updater {
     startup: Option<Request>,
     wake: Wake,
     closing: bool,
+    startup_notice: Option<String>,
 }
 
 #[derive(Default)]
@@ -77,12 +84,17 @@ pub struct Update {
 
 impl Updater {
     pub fn new(wake: &Wake) -> Self {
+        let restore_issue = super::restore_error().cloned();
         Self {
-            state: State::default(),
+            state: State {
+                restore_issue: restore_issue.clone(),
+                ..State::default()
+            },
             pending: None,
             startup: None,
             wake: wake.clone(),
             closing: false,
+            startup_notice: restore_issue,
         }
     }
 
@@ -113,6 +125,10 @@ impl Updater {
         self.start(Work::Switch(version, restore))
     }
 
+    pub fn resolve_restore(&mut self, retry: bool) -> Result<(), String> {
+        self.start(Work::Restore(retry))
+    }
+
     fn start(&mut self, work: Work) -> Result<(), String> {
         self.start_using(work, spawn)
     }
@@ -128,10 +144,20 @@ impl Updater {
         if self.is_busy() {
             return Err("Wait for the accepted app update request to finish.".into());
         }
+        if self.state.restore_issue.is_some() && !matches!(work, Work::Restore(_)) {
+            return Err(
+                "Resolve the paused configuration restore in Settings > Updates before starting another app update request.".into(),
+            );
+        }
         let (kind, label) = match &work {
             Work::Check(_) => (Kind::Check, "Checking for updates…"),
             Work::Housekeeping(_) => (Kind::Housekeeping, "Cleaning old app versions…"),
             Work::Switch(_, _) => (Kind::Switch, "Saving the app version choice…"),
+            Work::Restore(true) => (
+                Kind::Restore,
+                "Preparing the retained configuration restore…",
+            ),
+            Work::Restore(false) => (Kind::Restore, "Preserving the cancelled restore request…"),
         };
         let (sender, events) = mpsc::sync_channel(8);
         let task = match spawn(work, sender, &self.wake) {
@@ -168,6 +194,12 @@ impl Updater {
                 Event::Installed(installed) => self.state.installed = installed,
                 Event::Ready(version) => self.state.ready = Some(version),
                 Event::Notice(notice) => update.notices.push(notice),
+                Event::RestoreResolved(restart) => {
+                    self.state.restore_issue = None;
+                    if restart {
+                        self.state.ready = Some(VERSION.into());
+                    }
+                }
             }
         }
     }
@@ -181,6 +213,10 @@ impl Updater {
         spawn: impl FnOnce(Work, SyncSender<Event>, &Wake) -> Result<Task<Completion>, TaskError>,
     ) -> Update {
         let mut update = Update::default();
+        if let Some(notice) = self.startup_notice.take() {
+            update.notices.push(notice);
+            update.failed = true;
+        }
         self.drain(&mut update);
         let outcome = self.pending.as_mut().and_then(|pending| {
             pending
@@ -197,7 +233,18 @@ impl Updater {
             match outcome.result {
                 Ok(Ok(Done::Checked(message))) => self.state.message = Some(Ok(message)),
                 Ok(Ok(Done::Housekept)) => {}
-                Ok(Ok(Done::Switched)) => update.switched = true,
+                Ok(Ok(Done::Switched | Done::RestoreRearmed)) => {
+                    update.switched = true;
+                    if matches!(kind, Kind::Restore) {
+                        self.state.restore_issue = None;
+                    }
+                }
+                Ok(Ok(Done::RestoreCancelled)) => {
+                    self.state.restore_issue = None;
+                    self.state.message = Some(Ok(
+                        "Current settings were kept. The cancelled restore request and prior archives were preserved.".into(),
+                    ));
+                }
                 Ok(Err(error)) => errors.push(error),
                 Err(error) => errors.push(format!(
                     "{error}. App update effects are unconfirmed; inspect installed versions before retrying. The request was not replayed."
@@ -248,8 +295,22 @@ fn spawn(
             Work::Switch(version, restore) => {
                 super::switch_to(&version, restore).map(|()| Done::Switched)
             }
+            Work::Restore(retry) => super::resolve_restore(retry).map(|restart| {
+                if restart {
+                    Done::RestoreRearmed
+                } else {
+                    Done::RestoreCancelled
+                }
+            }),
         };
         let done = result?;
+        if matches!(done, Done::RestoreRearmed | Done::RestoreCancelled) {
+            emit(
+                &sender,
+                &worker_wake,
+                Event::RestoreResolved(matches!(done, Done::RestoreRearmed)),
+            )?;
+        }
         emit(&sender, &worker_wake, Event::Installed(super::installed()?))?;
         Ok(done)
     })

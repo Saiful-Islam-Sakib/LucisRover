@@ -17,6 +17,7 @@ use std::{
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use lucis_rover_launcher::{APP_EXE, Layout, cmp_versions, valid_version};
+use lucis_rover_services::persistence::{lock_directory_writes, snapshots};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -56,6 +57,7 @@ const MANIFEST: &str = "update.json";
 const BACKUP: &str = "config-backup";
 /// Asks a version to restore its settings backup on its next start.
 const RESTORE: &str = ".restore-config";
+static RESTORE_ERROR: OnceLock<Option<String>> = OnceLock::new();
 
 /// The install layout when running from an installed copy (`<root>\app\<version>\`); `None`
 /// for a development build or a portable copy.
@@ -89,16 +91,27 @@ pub fn frame_drawn() {
     }
 }
 
-/// Runs before the settings are read: after switching back to this version with "restore its
-/// settings", copies that version's settings backup into place.
+/// Runs before configuration is read. Interrupted restoration requires an explicit UI decision.
 pub fn before_start() {
-    let Some(l) = layout() else { return };
-    let dir = l.version_dir(VERSION);
-    if fs::remove_file(dir.join(RESTORE)).is_ok()
-        && let Some(cfg) = Session::dir()
-    {
-        let _ = copy_json(&dir.join(BACKUP), &cfg);
-    }
+    RESTORE_ERROR.get_or_init(|| {
+        let l = layout()?;
+        let dir = l.version_dir(VERSION);
+        snapshots::restore_requested(
+            &dir.join(BACKUP),
+            &dir.join(RESTORE),
+            Session::dir().as_deref(),
+        )
+        .err()
+        .map(|error| {
+            format!(
+                "Configuration restore paused: {error} Open Settings > Updates to retry the retained snapshot or keep current settings."
+            )
+        })
+    });
+}
+
+fn restore_error() -> Option<&'static String> {
+    RESTORE_ERROR.get().and_then(Option::as_ref)
 }
 
 /// Background cleanup at startup: drops versions beyond `keep`, leftover downloads and
@@ -132,28 +145,15 @@ fn housekeeping(keep: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_json(from: &Path, to: &Path) -> io::Result<usize> {
-    fs::create_dir_all(to)?;
-    let mut n = 0;
-    for e in fs::read_dir(from)?.flatten() {
-        let p = e.path();
-        if p.is_file()
-            && p.extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
-        {
-            fs::copy(&p, to.join(e.file_name()))?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
-
 /// Saves the current settings into this version's folder, so switching back to it later can
 /// bring them back.
-fn backup_config(l: &Layout) {
-    if let Some(cfg) = Session::dir() {
-        let _ = copy_json(&cfg, &l.version_dir(VERSION).join(BACKUP));
-    }
+fn backup_config(l: &Layout) -> Result<(), String> {
+    let cfg = Session::dir()
+        .ok_or("The configuration folder is unavailable; version selection was stopped.")?;
+    let destination = l.version_dir(VERSION).join(BACKUP);
+    snapshots::backup(&cfg, &destination).map_err(|error| {
+        format!("Couldn't preserve the current version's configuration at {}: {error}. Its version choice was not changed.", destination.display())
+    })
 }
 
 // ---- versions on disk -----------------------------------------------------------------
@@ -177,23 +177,27 @@ pub fn installed() -> Result<Vec<Installed>, String> {
     };
     let st = l.load().map_err(|error| error.to_string())?;
     let selected = l.choose(st.state()).map_err(|error| error.to_string())?;
-    Ok(l.installed()
+    l.installed()
         .map_err(|error| format!("Couldn't inspect installed app versions: {error}"))?
         .into_iter()
-        .map(|v| Installed {
-            running: v == VERSION,
-            selected: selected.as_deref() == Some(v.as_str()),
-            started_ok: l.is_healthy(&v),
-            failed: st.state().bad.contains(&v),
-            has_backup: l.version_dir(&v).join(BACKUP).is_dir(),
-            version: v,
+        .map(|v| {
+            Ok(Installed {
+                running: v == VERSION,
+                selected: selected.as_deref() == Some(v.as_str()),
+                started_ok: l.is_healthy(&v),
+                failed: st.state().bad.contains(&v),
+                has_backup: snapshots::has_backup(&l.version_dir(&v).join(BACKUP))?,
+                version: v,
+            })
         })
-        .collect())
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|error| format!("Couldn't inspect version configuration backups: {error}"))
 }
 
 /// Makes `version` the one that starts next time (a rollback, or going forward again).
 pub fn switch_to(version: &str, restore_settings: bool) -> Result<(), String> {
     let l = layout().ok_or("Only an installed copy can switch versions.")?;
+    let _writes = lock_directory_writes(&l.root).map_err(|error| error.to_string())?;
     let mut st = l.load().map_err(|error| error.to_string())?;
     if !valid_version(version) {
         return Err("The requested app version name is invalid.".to_owned());
@@ -201,16 +205,33 @@ pub fn switch_to(version: &str, restore_settings: bool) -> Result<(), String> {
     if !l.version_exe(version).is_file() {
         return Err(format!("Version {version} isn't installed any more."));
     }
-    backup_config(l);
+    backup_config(l)?;
     let dir = l.version_dir(version);
-    if restore_settings && dir.join(BACKUP).is_dir() {
-        fs::write(dir.join(RESTORE), b"").map_err(|e| e.to_string())?;
-    } else {
-        let _ = fs::remove_file(dir.join(RESTORE));
-    }
+    snapshots::request_restore(&dir.join(BACKUP), &dir.join(RESTORE), restore_settings)
+        .map_err(|error| format!("Couldn't prepare the configuration choice: {error}"))?;
     st.select(version).map_err(|error| error.to_string())?;
     st.save()
         .map_err(|e| format!("Couldn't save the version choice: {e}"))
+}
+
+fn resolve_restore(retry: bool) -> Result<bool, String> {
+    let l = layout().ok_or("Only an installed copy has version configuration restoration.")?;
+    let dir = l.version_dir(VERSION);
+    if !retry {
+        snapshots::cancel_restore(&dir.join(RESTORE)).map_err(|error| error.to_string())?;
+        return Ok(false);
+    }
+    let _writes = lock_directory_writes(&l.root).map_err(|error| error.to_string())?;
+    let mut state = l.load().map_err(|error| error.to_string())?;
+    state.select(VERSION).map_err(|error| error.to_string())?;
+    snapshots::retry_restore(&dir.join(BACKUP), &dir.join(RESTORE))
+        .map_err(|error| error.to_string())?;
+    state.save().map_err(|error| {
+        format!(
+            "The retained restore request was re-armed, but its version selection could not be confirmed: {error}. It was not replayed in this window."
+        )
+    })?;
+    Ok(true)
 }
 
 /// Starts the launcher (the current version) for a restart; `on_exit` calls it after saving.
@@ -540,7 +561,7 @@ fn install(
             .map_err(|e| format!("Couldn't replace {}: {e}", dest.display()))?;
     }
     fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    backup_config(l);
+    backup_config(l)?;
     st.select(v).map_err(|error| error.to_string())?;
     st.save()
         .map_err(|e| format!("Couldn't save the version choice: {e}"))

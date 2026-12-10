@@ -14,6 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::{decode, read_bytes};
 
 mod recovery;
+pub(super) use recovery::archive_name;
 pub use recovery::{Recovery, RecoverySnapshot, ResolutionFiles};
 
 #[derive(Clone)]

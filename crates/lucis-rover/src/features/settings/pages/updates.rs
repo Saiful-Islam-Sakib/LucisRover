@@ -19,6 +19,36 @@ pub(in crate::features::settings) fn updates_page(
     };
     let mut action = None;
     let installed = update::layout().is_some();
+    if let Some(issue) = &up.state.restore_issue
+        && shown(
+            ui,
+            t,
+            "updates restore configuration settings recovery retry paused",
+        )
+    {
+        ui.label(RichText::new(issue).size(t.small()).color(t.danger));
+        ui.label(
+            RichText::new(
+                "Retry restores the originally selected snapshot after restart and archives current inputs first. Keep current settings cancels only the request; it does not undo a completed restore prefix.",
+            )
+            .size(t.small())
+            .color(t.muted),
+        );
+        ui.add_enabled_ui(
+            up.state.busy.is_none() && !up.state.requests_blocked,
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Retry restore and restart").clicked() {
+                        action = Some(UpdateAction::ResolveRestore(true));
+                    }
+                    if ui.button("Keep current settings").clicked() {
+                        action = Some(UpdateAction::ResolveRestore(false));
+                    }
+                });
+            },
+        );
+        ui.add_space(12.0);
+    }
     let (busy, message, available, ready, checked) = {
         let st = &up.state;
         (
@@ -70,41 +100,52 @@ pub(in crate::features::settings) fn updates_page(
                 }
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_enabled_ui(busy.is_none() && !up.state.requests_blocked, |ui| {
-                        use crate::ui::widgets::ghost_button;
-                        if ready.is_some() {
-                            if ghost_button(ui, t, Some(glyph::REFRESH), "Restart now", false)
+                    ui.add_enabled_ui(
+                        busy.is_none()
+                            && !up.state.requests_blocked
+                            && up.state.restore_issue.is_none(),
+                        |ui| {
+                            use crate::ui::widgets::ghost_button;
+                            if ready.is_some() {
+                                if ghost_button(ui, t, Some(glyph::REFRESH), "Restart now", false)
+                                    .clicked()
+                                {
+                                    action = Some(UpdateAction::Restart);
+                                }
+                            } else if let Some(m) = available.as_ref().filter(|_| installed)
+                                && ghost_button(
+                                    ui,
+                                    t,
+                                    Some(glyph::DOWNLOAD),
+                                    &format!("Install {}", m.version),
+                                    false,
+                                )
                                 .clicked()
                             {
-                                action = Some(UpdateAction::Restart);
+                                action = Some(UpdateAction::Install);
                             }
-                        } else if let Some(m) = available.as_ref().filter(|_| installed)
-                            && ghost_button(
+                            if ghost_button(ui, t, Some(glyph::SYNC), "Check for updates", false)
+                                .clicked()
+                            {
+                                action = Some(UpdateAction::Check);
+                            }
+                            if ghost_button(
                                 ui,
                                 t,
                                 Some(glyph::DOWNLOAD),
-                                &format!("Install {}", m.version),
+                                "Update everything",
                                 false,
                             )
-                            .clicked()
-                        {
-                            action = Some(UpdateAction::Install);
-                        }
-                        if ghost_button(ui, t, Some(glyph::SYNC), "Check for updates", false)
-                            .clicked()
-                        {
-                            action = Some(UpdateAction::Check);
-                        }
-                        if ghost_button(ui, t, Some(glyph::DOWNLOAD), "Update everything", false)
                             .on_hover_text(
                                 "Install the newest Lucis Rover and update every component \
                                  listed in Settings › Components",
                             )
                             .clicked()
-                        {
-                            action = Some(UpdateAction::Everything);
-                        }
-                    });
+                            {
+                                action = Some(UpdateAction::Everything);
+                            }
+                        },
+                    );
                 });
                 if let Some(b) = &busy {
                     ui.horizontal(|ui| {

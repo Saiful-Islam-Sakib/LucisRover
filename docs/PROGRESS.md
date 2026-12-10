@@ -4609,6 +4609,44 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Installer selection is committed as `5829c15`. Backup/restore, update publication
   and the remaining Phase 3-5/final workspace/system gates stay open.
 
+### Protected version configuration snapshots (complete)
+- A reusable headless service now owns bounded exact-byte/native-name snapshots,
+  archived replacement, cooperating configuration locks and durable restore requests.
+  Legacy loose JSON backups/empty markers remain supported. Existing backups/current
+  inputs are preserved; recovery archives are not recursively backed up, and pending
+  recovery bytes retain their whitespace-sensitive source hashes.
+- The selected snapshot lives in its request, independently of later backups. All
+  selected JSON is checked before current configuration changes. Started state
+  precedes effects; ordinary partial failures checkpoint confirmed counts, while
+  unwinding/crashes retain a conservative started barrier. No automatic data replay.
+  Counts checkpoint once per outcome instead of rewriting the full embedded payload
+  after each restored file. Bounds/format/partial-effect limits are in `UPDATES.md`.
+- Startup failures remain persistent in Updates, with accepted **Retry restore and
+  restart** / **Keep current settings** choices. Cancellation archives exact requests,
+  never reverses confirmed configuration data. Known choices survive later inventory/
+  task errors, normal close waits for actual exit, and app update/startup housekeeping
+  requests pause until resolution. Update Everything cannot bypass that pause.
+- Nine new service/two owner cases cover exact native/recovery bytes/object archives,
+  legacy inputs, changed-backup retry, invalid/oversized inputs, directory-lock waiting,
+  partial errors/unwinding, cancellation and actual-exit/late-failure ownership.
+  All **40 distinct selected cases pass** (26 services/14 app updater), formatting,
+  strict services/launcher/app all-target Clippy, app/launcher builds and whitespace.
+  Final affected 23-case gate: `configuration-snapshot-final-ui-gate`; full services:
+  `configuration-snapshot-final-build-gate`. The initial visibility/import and archive-
+  category test assertions were development corrections, not original-product red cases.
+- Final native apps **10788/3228/17092 exit zero** and assert actual legacy startup
+  restoration, restored Settings loading, exact old/current proof bytes, paused-request
+  non-replay and actual **Keep current settings** cancellation with exact request archival.
+  Protected trust/version/backup/two-file hashes survive. Controls are visually verified;
+  no pixel-equivalence or native Retry/restart/pending-choice quit claim.
+  SHA: `F8A1D6D42AFD3797AF6D69CE81A10E20C92A73C6B5C1288EEE71AA850846623E`.
+  Evidence: `refactor-update-tasks/native-config-restore-{success-final,paused-filtered-final,cancel-final}.{json,png}`.
+  All effects use owned files/injected outcomes; no real clipboard/Bin/account/credential/
+  installer/UAC/registry/mount/disk mutation. Passive startup can request read-only WSL list.
+  One existing base64 dependency edge, no version changes. Exact-byte prerequisite is
+  `63a647e`; arbitrary namespace CAS/power-loss safety, update package publication/cleanup,
+  other Phase 3-5 and full workspace/final system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
