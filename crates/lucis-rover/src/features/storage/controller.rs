@@ -211,10 +211,12 @@ impl App {
             match m.kind {
                 MappingKind::Subst => {
                     look.icon = "↪";
-                    look.alias_of = Some(m.target.clone());
+                    look.alias_of = Some(m.target.to_string_lossy().into_owned());
                     look.ejectable = false;
                 }
-                MappingKind::Network => look.network = Some(m.target.clone()),
+                MappingKind::Network => {
+                    look.network = Some(m.target.to_string_lossy().into_owned())
+                }
             }
             return look;
         }

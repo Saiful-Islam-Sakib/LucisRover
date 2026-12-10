@@ -59,7 +59,7 @@ use windows::{
     core::{BSTR, PCWSTR, PWSTR, w},
 };
 
-use crate::wstr::{from_wide, wide};
+use crate::wstr::{from_wide, from_wide_os, wide};
 
 pub mod admin;
 
@@ -503,19 +503,12 @@ fn mappings() -> Vec<Mapping> {
         let mut target = [0u16; 1024];
         // SAFETY: the terminated device name and initialized output slice remain live.
         let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) };
-        let target = if n > 0 {
-            from_wide(&target)
-        } else {
-            String::new()
-        };
-        if let Some(t) = target.strip_prefix(r"\??\") {
-            let t = match t.strip_prefix(r"UNC\") {
-                Some(unc) => format!(r"\\{unc}"),
-                None => t.to_string(),
-            };
+        if n > 0
+            && let Some(target) = dos_mapping_target(&target)
+        {
             out.push(Mapping {
                 letter,
-                target: t,
+                target,
                 kind: MappingKind::Subst,
             });
             continue;
@@ -533,9 +526,9 @@ fn mappings() -> Vec<Mapping> {
                 )
             };
             let target = if r.0 == 0 {
-                from_wide(&remote)
+                from_wide_os(&remote).into()
             } else {
-                String::new()
+                std::path::PathBuf::new()
             };
             out.push(Mapping {
                 letter,
@@ -545,6 +538,24 @@ fn mappings() -> Vec<Mapping> {
         }
     }
     out
+}
+
+fn dos_mapping_target(buffer: &[u16]) -> Option<std::path::PathBuf> {
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    let prefix = wide(r"\??\");
+    let target = buffer[..end].strip_prefix(&prefix[..prefix.len() - 1])?;
+    let prefix = wide(r"UNC\");
+    let target = if let Some(unc) = target.strip_prefix(&prefix[..prefix.len() - 1]) {
+        let mut path = std::ffi::OsString::from(r"\\");
+        path.push(from_wide_os(unc));
+        path
+    } else {
+        from_wide_os(target)
+    };
+    Some(target.into())
 }
 
 /// Health and media type per disk number from `MSFT_PhysicalDisk` (Storage Management API).
@@ -884,6 +895,28 @@ fn nvme_health_log(disk: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dos_mapping_names_preserve_native_units_and_only_the_current_target() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf};
+        for (prefix, expected) in [
+            (r"\??\C:\owned\", r"C:\owned\"),
+            (r"\??\UNC\owned\", r"\\owned\"),
+        ] {
+            let source: Vec<_> = prefix
+                .encode_utf16()
+                .chain([0xd800, 46, 32, 0])
+                .chain("old mapping\0".encode_utf16())
+                .collect();
+            let expected: Vec<_> = expected.encode_utf16().chain([0xd800, 46, 32]).collect();
+            let expected = PathBuf::from(OsString::from_wide(&expected));
+            let target = dos_mapping_target(&source).unwrap();
+            assert_eq!(target, expected);
+            assert_ne!(target, PathBuf::from(target.to_string_lossy().as_ref()));
+        }
+        assert!(dos_mapping_target(&wide(r"\Device\HarddiskVolume1")).is_none());
+        assert!(dos_mapping_target(&[]).is_none());
+    }
 
     #[test]
     fn native_reads_reject_overflowing_and_truncated_ranges() {

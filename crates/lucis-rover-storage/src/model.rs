@@ -2,6 +2,7 @@
 //! volumes and drive-letter mappings.
 
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 use crate::{FsInfo, FsKind, parttype::PartType};
 
@@ -159,7 +160,8 @@ pub enum MappingKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mapping {
     pub letter: char,
-    pub target: String,
+    #[serde(with = "lucis_rover_core::path_serde")]
+    pub target: PathBuf,
     pub kind: MappingKind,
 }
 
@@ -340,6 +342,42 @@ mod tests {
         d.usable = (512, 30 * GIB + MIB);
         let s = d.segments();
         assert_eq!(s, vec![Segment::Partition(0), Segment::Partition(2)]);
+    }
+
+    #[test]
+    fn mapping_paths_keep_the_existing_json_shape() {
+        let legacy = serde_json::json!({
+            "letter": "Z",
+            "target": r"\\owned\share",
+            "kind": "Network"
+        });
+        let mapping: Mapping = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(mapping.target, PathBuf::from(r"\\owned\share"));
+        assert_eq!(serde_json::to_value(mapping).unwrap(), legacy);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mapping_snapshots_round_trip_native_targets_without_display_aliases() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+        let units: Vec<_> = r"\\owned\".encode_utf16().chain([0xd800, 46, 32]).collect();
+        let target = PathBuf::from(OsString::from_wide(&units));
+        let alias = PathBuf::from(target.to_string_lossy().as_ref());
+        for kind in [MappingKind::Network, MappingKind::Subst] {
+            let snapshot = Snapshot {
+                mappings: vec![Mapping {
+                    letter: 'Z',
+                    target: target.clone(),
+                    kind,
+                }],
+                ..Default::default()
+            };
+            let bytes = serde_json::to_vec(&snapshot).unwrap();
+            let restored: Snapshot = serde_json::from_slice(&bytes).unwrap();
+            let restored = &restored.mapping('Z').unwrap().target;
+            assert_eq!(restored, &target);
+            assert_ne!(restored, &alias);
+        }
     }
 
     #[test]

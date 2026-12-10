@@ -12,6 +12,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 fn request() -> ConnectionRequest {
     ConnectionRequest::Disconnect {
         letter: 'Z',
+        remote: r"\\owned\original".into(),
         force: false,
     }
 }
@@ -76,6 +77,7 @@ fn accepted_requests_freeze_native_targets_flags_and_disconnect_intent() {
         },
         ConnectionRequest::Disconnect {
             letter: 'Z',
+            remote: PathBuf::from(OsString::from_wide(&units)),
             force: true,
         },
     ];
@@ -90,7 +92,7 @@ fn accepted_requests_freeze_native_targets_flags_and_disconnect_intent() {
         });
         ready.recv_timeout(TIMEOUT).unwrap();
         draft = request();
-        state.force = Some(('Y', "later draft".into()));
+        state.force = Some(('Y', r"\\owned\replacement".into(), "later draft".into()));
         assert_eq!(seen_rx.recv_timeout(TIMEOUT).unwrap(), original);
         assert!(state.connection_label().is_some() && state.poll_connections().is_none());
         release.send(()).unwrap();

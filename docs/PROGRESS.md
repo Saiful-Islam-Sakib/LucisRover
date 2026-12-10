@@ -5203,6 +5203,55 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   open. Native case/providers, symbolic ownership, other target/service/CI/docs and
   final system/regression work remain unfinished.
 
+### Reviewed network disconnect targets (complete within WNet limits)
+- The old accepted request and Force confirmation retained only a letter; native
+  cancellation did not query its current mapping. Both requests now retain the
+  original native remote path. Force displays that original target and never
+  recaptures a newer mapping from the inventory.
+- Mapping targets now remain PathBuf values from native discovery through the
+  storage snapshot, Open target and accepted network work. Native UNC/subst names
+  retain unpaired UTF-16 and literal dot/space units. Shared path serialization
+  preserves ordinary JSON strings and uses the existing native encoding only
+  when needed. One local storage-to-Core dependency was added; versions did not change.
+- A fresh checked WNetGetConnectionW read precedes cancellation. Changed/missing
+  targets, read failures, malformed/oversized replies, NUL and non-UNC targets
+  fail before cancellation. Reads retain native units, cap allocation at 32,768
+  UTF-16 units and permit four size attempts; this does not bound a native call's
+  execution time. Remembered-but-unavailable connections are not guessed or removed.
+- Cancellation still names only the local device and retains CONNECT_UPDATE_PROFILE.
+  Using the remote name instead would affect deviceless connections and would not
+  forget a persistent drive. Successful cancellation requires a fresh absent-mapping
+  readback; remapping or unreadable results remain explicit uncertainty, without
+  automatic replay or escalation to Force. Map/disconnect outcomes refresh inventory
+  through the existing owned reads, unless closing.
+- Explicit backend limit: WNet offers no atomic compare-and-disconnect or mapping
+  lease. An external remap between the fresh read and cancellation can still race;
+  same-name reconnection/server/account changes are not proven by name equality.
+  The dialogs warn against concurrent remapping. These are named-target checks,
+  not physical-server/account authentication or an arbitrary namespace guarantee.
+- Reviewed the borrowed credential-dialog parent contract against the existing
+  accepted-work registry and close gate: normal quit/restart retains the main
+  window until the synchronous connection task actually exits. Interactive flags
+  and Windows-owned credential UI remain unchanged. No native-window lease,
+  emergency-teardown or arbitrary provider/background-dialog guarantee is claimed.
+  Authoritative API references:
+  [GetConnection](https://learn.microsoft.com/en-us/windows/win32/api/winnetwk/nf-winnetwk-wnetgetconnectionw),
+  [CancelConnection2](https://learn.microsoft.com/en-us/windows/win32/api/winnetwk/nf-winnetwk-wnetcancelconnection2w),
+  [AddConnection3](https://learn.microsoft.com/en-us/windows/win32/api/winnetwk/nf-winnetwk-wnetaddconnection3w).
+- Eight added cases and the strengthened immutable-intent case cover changed,
+  missing, failed, malformed, native/display-alias and post-cancel states; native
+  snapshot JSON compatibility and subst current-target decoding are also covered.
+  **66 selected cases pass** (17 storage, fifteen platform, 34 app), along with
+  formatting, isolated strict platform and full all-target workspace Clippy, app
+  build and whitespace checks. Evidence: session `refactor-native-location/
+  network-target-{final-gate,strict}.log`. The preliminary wrong binary-selector
+  command was corrected; it is not behavioral-red evidence.
+- Native effects are injected or supplied buffers only: no actual WNet discovery,
+  credentials, mapping/disconnect, hardware, permission, Bin or clipboard action.
+  No new native GUI, full-workspace test run or final system/regression result is
+  claimed. Properties Linux guards, case/providers, symbolic compatibility, other
+  target/service/diagnostic/CI/docs and final gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

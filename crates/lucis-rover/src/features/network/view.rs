@@ -712,6 +712,7 @@ pub(super) fn disconnect_dialog(
     let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading("Disconnect network drive");
+        ui.small("Windows cannot lock a mapping during disconnect. Don't remap this drive in another program while disconnecting.");
         if let Some(label) = &busy {
             ui.label(RichText::new(label).color(t.muted));
         }
@@ -756,13 +757,22 @@ pub(super) fn disconnect_dialog(
     }
 }
 
-pub(super) fn force_dialog(ctx: &egui::Context, letter: char, msg: String) -> Option<bool> {
+pub(super) fn force_dialog(
+    ctx: &egui::Context,
+    letter: char,
+    remote: &Path,
+    msg: String,
+) -> Option<bool> {
     let mut choice = None;
     let r = Modal::new(Id::unique("force-disconnect")).show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.heading(format!("Disconnect {letter}: anyway?"));
+        let target = display_path(remote);
+        ui.add(egui::Label::new(format!("Original target: {target}")).truncate())
+            .on_hover_text(target);
         ui.label(msg);
         ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");
+        ui.small("Windows cannot lock this mapping. Don't remap this drive in another program while disconnecting.");
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui

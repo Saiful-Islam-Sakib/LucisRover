@@ -28,7 +28,7 @@ pub(crate) struct NetworkState {
     pub(super) map: Option<MapDialog>,
     pub(super) place: Option<PlaceDialog>,
     pub(crate) disconnect_open: bool,
-    pub(super) force: Option<(char, String)>,
+    pub(super) force: Option<(char, PathBuf, String)>,
 }
 
 impl NetworkState {

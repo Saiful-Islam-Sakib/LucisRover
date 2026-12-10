@@ -20,6 +20,7 @@ pub(super) enum ConnectionRequest {
     },
     Disconnect {
         letter: char,
+        remote: PathBuf,
         force: bool,
     },
 }
@@ -58,7 +59,11 @@ impl ConnectionRequest {
                 reconnect,
                 other_credentials,
             } => network::map_drive(parent, *letter, remote, *reconnect, *other_credentials),
-            Self::Disconnect { letter, force } => network::disconnect(*letter, *force),
+            Self::Disconnect {
+                letter,
+                remote,
+                force,
+            } => network::disconnect(*letter, remote, *force),
         }
     }
 }

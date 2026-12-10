@@ -272,7 +272,7 @@ impl App {
                 self.navigate(1 - s, p);
             }
             Some(Act::Eject(letter)) => self.eject_drive(letter),
-            Some(Act::Disconnect(letter)) => self.disconnect_drive(letter, false),
+            Some(Act::Disconnect(letter)) => self.disconnect_drive(letter),
             Some(Act::Storage) => self.open_storage(),
             Some(Act::DiskUsage(p)) => self.disk_usage_for(p),
             Some(Act::Properties(p)) => self.send_shell(Request::Verb {

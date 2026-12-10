@@ -941,14 +941,14 @@ fn aliases(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<Action>) {
                     MappingKind::Network => ("🌐", "Network drive"),
                 };
                 ui.label(format!("{icon} {}:", m.letter));
-                ui.label(if m.target.is_empty() {
-                    "(disconnected)"
+                ui.label(if m.target.as_os_str().is_empty() {
+                    "(disconnected)".into()
                 } else {
-                    m.target.as_str()
+                    m.target.to_string_lossy()
                 });
                 ui.label(RichText::new(kind).weak());
-                if !m.target.is_empty() && ui.small_button("Open target").clicked() {
-                    actions.push(Action::Open(PathBuf::from(&m.target)));
+                if !m.target.as_os_str().is_empty() && ui.small_button("Open target").clicked() {
+                    actions.push(Action::Open(m.target.clone()));
                 }
                 ui.end_row();
             }

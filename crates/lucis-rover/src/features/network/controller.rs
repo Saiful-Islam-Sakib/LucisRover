@@ -109,10 +109,32 @@ impl App {
         }
     }
 
-    pub(crate) fn disconnect_drive(&mut self, letter: char, force: bool) {
-        if let Err(error) =
-            self.start_network_request(ConnectionRequest::Disconnect { letter, force })
-        {
+    pub(crate) fn disconnect_drive(&mut self, letter: char) {
+        let remote = self
+            .features
+            .storage
+            .snap
+            .as_ref()
+            .and_then(|snapshot| snapshot.mapping(letter))
+            .filter(|mapping| matches!(mapping.kind, lucis_rover_storage::MappingKind::Network))
+            .filter(|mapping| !mapping.target.as_os_str().is_empty())
+            .map(|mapping| mapping.target.clone());
+        let Some(remote) = remote else {
+            if let Some(reason) = self.mutation_reason(crate::app::Mutation::Network) {
+                self.notify(reason);
+            } else {
+                self.notify(
+                    "The network target isn't available yet. Refresh drives before disconnecting.",
+                );
+                self.rescan_devices();
+            }
+            return;
+        };
+        if let Err(error) = self.start_network_request(ConnectionRequest::Disconnect {
+            letter,
+            remote,
+            force: false,
+        }) {
             self.notify(error);
         } else if let Some(label) = self.features.network.connection_label() {
             self.notify(label);
@@ -129,11 +151,15 @@ impl App {
                 "Closing paused because a network request failed. Inspect its outcome before retrying or closing.".into()
             );
         }
+        let mapping_request = !matches!(&update.request, ConnectionRequest::SignIn { .. });
         if let Some(result) = update.result {
             self.connection_finished(update.request, result, &mut update.notices);
         } else {
             self.features.network.force = None;
             self.load_places();
+        }
+        if mapping_request && !self.features.ops.quitting && !self.features.ops.confirm_quit {
+            self.rescan_devices();
         }
         update.notices
     }
@@ -190,10 +216,10 @@ impl App {
                     dialog.error = Some(message);
                 }
             }
-            (ConnectionRequest::Disconnect { letter, .. }, Err(error))
+            (ConnectionRequest::Disconnect { letter, remote, .. }, Err(error))
                 if network::files_open(&error) =>
             {
-                self.features.network.force = Some((letter, error.message));
+                self.features.network.force = Some((letter, remote, error.message));
             }
             (request, Err(error)) => {
                 self.features.network.force = None;
@@ -392,7 +418,7 @@ impl App {
                 self.navigate(1 - s, p);
             }
             Some(Act::Map(folder)) => self.open_map_dialog(folder),
-            Some(Act::Disconnect(l)) => self.disconnect_drive(l, false),
+            Some(Act::Disconnect(l)) => self.disconnect_drive(l),
             Some(Act::AddPlace) => self.open_place_dialog(None),
             Some(Act::SavePlace(a)) => self.save_place(a),
             Some(Act::EditPlace(i)) => self.open_place_dialog(Some(i)),
@@ -498,7 +524,7 @@ impl App {
         let view::DisconnectOutcome { pick, close } =
             view::disconnect_dialog(ctx, mapped, busy, self.features.network.connection_error());
         if let Some(l) = pick {
-            self.disconnect_drive(l, false);
+            self.disconnect_drive(l);
         }
         if close {
             self.features.network.disconnect_open = false;
@@ -506,15 +532,21 @@ impl App {
     }
 
     fn force_dialog(&mut self, ctx: &egui::Context) {
-        let Some((letter, msg)) = self.features.network.force.clone() else {
+        let Some((letter, remote, msg)) = self.features.network.force.clone() else {
             return;
         };
 
-        let choice = view::force_dialog(ctx, letter, msg);
+        let choice = view::force_dialog(ctx, letter, &remote, msg);
         match choice {
             Some(true) => {
                 self.features.network.force = None;
-                self.disconnect_drive(letter, true);
+                if let Err(error) = self.start_network_request(ConnectionRequest::Disconnect {
+                    letter,
+                    remote,
+                    force: true,
+                }) {
+                    self.notify(error);
+                }
             }
             Some(false) => self.features.network.force = None,
             None => {}

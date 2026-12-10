@@ -2733,6 +2733,7 @@ dependencies = [
 name = "lucis-rover-storage"
 version = "0.1.0"
 dependencies = [
+ "lucis-rover-core",
  "serde",
  "serde_json",
 ]

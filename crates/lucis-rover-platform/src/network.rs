@@ -4,6 +4,7 @@
 
 use std::{
     ffi::OsString,
+    os::windows::ffi::OsStringExt,
     path::{Component, Path, PathBuf, Prefix},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -21,7 +22,7 @@ use windows::{
             WNet::{
                 CONNECT_INTERACTIVE, CONNECT_PROMPT, CONNECT_TEMPORARY, CONNECT_UPDATE_PROFILE,
                 NET_CONNECT_FLAGS, NETRESOURCEW, RESOURCETYPE_ANY, RESOURCETYPE_DISK,
-                WNetAddConnection3W, WNetCancelConnection2W, WNetGetLastErrorW,
+                WNetAddConnection3W, WNetCancelConnection2W, WNetGetConnectionW, WNetGetLastErrorW,
             },
         },
         Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_SPECIAL},
@@ -42,6 +43,7 @@ const ERROR_OPEN_FILES: u32 = 2401;
 const ERROR_DEVICE_IN_USE: u32 = 2404;
 const ERROR_ALREADY_ASSIGNED: u32 = 85;
 const ERROR_BAD_NET_NAME: u32 = 67;
+const ERROR_NOT_CONNECTED: u32 = 2250;
 const STYPE_MASK: u32 = 0xFF;
 const STYPE_DISKTREE: u32 = 0;
 
@@ -561,12 +563,124 @@ fn connect(
     check(r)
 }
 
-/// Disconnects a mapped drive and forgets it at sign-in. With `force`, open files are closed.
-pub fn disconnect(letter: char, force: bool) -> Result<(), NetError> {
+/// Checks the reviewed remote before disconnecting only this local device.
+/// WNet has no compare-and-disconnect operation: external remapping can still race the call.
+pub fn disconnect(letter: char, remote: &Path, force: bool) -> Result<(), NetError> {
+    disconnect_using(letter, remote, force, mapped_remote, |letter, force| {
+        let name = wide(drive_name(letter)?);
+        // SAFETY: The terminated local name remains valid throughout the synchronous call.
+        let r =
+            unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, force) };
+        check(r)
+    })
+}
+
+fn disconnect_using(
+    letter: char,
+    remote: &Path,
+    force: bool,
+    mut read: impl FnMut(char) -> Result<Option<PathBuf>, NetError>,
+    cancel: impl FnOnce(char, bool) -> Result<(), NetError>,
+) -> Result<(), NetError> {
+    drive_name(letter)?;
+    ConnectionNames::new(None, remote)?;
+    let remote = lucis_rover_core::path::plain_path(remote.to_path_buf());
+    if !unc_mapping(&remote) {
+        return Err(NetError {
+            code: 87,
+            message: "The selected drive has no verified network target. Refresh drives before disconnecting.".into(),
+        });
+    }
+    let current = read(letter)?.map(lucis_rover_core::path::plain_path);
+    if current.as_ref() != Some(&remote) {
+        return Err(NetError {
+            code: 0,
+            message: "The drive mapping changed or its exact native target doesn't match the selected target. Nothing was disconnected. Refresh drives; display aliases cannot authorize disconnection.".into(),
+        });
+    }
+    cancel(letter, force)?;
+    match read(letter) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(NetError {
+            code: 0,
+            message: "Windows accepted the disconnect, but the drive is still mapped or was remapped. Its final state is unconfirmed; inspect current connections before retrying.".into(),
+        }),
+        Err(error) => Err(NetError {
+            code: 0,
+            message: format!(
+                "Windows accepted the disconnect, but its final state couldn't be checked: {}. Inspect current connections before retrying.",
+                error.message
+            ),
+        }),
+    }
+}
+
+fn unc_mapping(remote: &Path) -> bool {
+    matches!(
+        remote.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share)
+                if !server.is_empty() && !share.is_empty())
+    )
+}
+
+fn mapped_remote(letter: char) -> Result<Option<PathBuf>, NetError> {
+    mapped_remote_using(letter, |name, remote, length| {
+        // SAFETY: The terminated input and initialized output/count storage remain live;
+        // length is the actual writable slice capacity in UTF-16 units.
+        unsafe {
+            WNetGetConnectionW(
+                PCWSTR(name.as_ptr()),
+                Some(PWSTR(remote.as_mut_ptr())),
+                length,
+            )
+        }
+    })
+}
+
+fn mapped_remote_using(
+    letter: char,
+    mut query: impl FnMut(&[u16], &mut [u16], &mut u32) -> WIN32_ERROR,
+) -> Result<Option<PathBuf>, NetError> {
     let name = wide(drive_name(letter)?);
-    // SAFETY: The terminated local name remains valid throughout the synchronous call.
-    let r = unsafe { WNetCancelConnection2W(PCWSTR(name.as_ptr()), CONNECT_UPDATE_PROFILE, force) };
-    check(r)
+    let invalid = || {
+        NetError {
+        code: 0,
+        message: "Windows returned an invalid, oversized or unstable network mapping. Its target cannot be verified.".into(),
+    }
+    };
+    let mut buffer = vec![u16::MAX; 256];
+    for _ in 0..4 {
+        buffer.fill(u16::MAX);
+        let mut length = buffer.len() as u32;
+        let status = query(&name, &mut buffer, &mut length);
+        match status.0 {
+            ERROR_NOT_CONNECTED => return Ok(None),
+            ERROR_MORE_DATA => {
+                let required = length as usize;
+                if required <= buffer.len() || required > 32_768 {
+                    return Err(invalid());
+                }
+                buffer.resize(required, u16::MAX);
+            }
+            0 => {
+                if length == 0 || length as usize > buffer.len() {
+                    return Err(invalid());
+                }
+                let end = buffer
+                    .iter()
+                    .position(|&unit| unit == 0)
+                    .ok_or_else(invalid)?;
+                let remote = PathBuf::from(OsString::from_wide(&buffer[..end]));
+                if !unc_mapping(&remote) {
+                    return Err(invalid());
+                }
+                return Ok(Some(remote));
+            }
+            _ => check(status)?,
+        }
+    }
+    Err(invalid())
 }
 
 pub fn files_open(e: &NetError) -> bool {
@@ -838,6 +952,222 @@ mod tests {
         assert!(ConnectionNames::new(Some("Z:\0alias"), Path::new(r"\\owned\share")).is_err());
         assert!(remote_from_input(nul.to_str().unwrap()).is_none());
         assert!(drive_name('\0').is_err() && drive_name('\\').is_err());
+    }
+
+    #[test]
+    fn disconnect_rejects_changed_missing_failed_and_lossy_alias_targets_before_cancelling() {
+        let native = PathBuf::from(OsString::from_wide(
+            &r"\\owned\"
+                .encode_utf16()
+                .chain([0xd800])
+                .collect::<Vec<_>>(),
+        ));
+        let alias = PathBuf::from(r"\\owned\".to_owned() + "\u{fffd}");
+        for force in [false, true] {
+            for (reviewed, current) in [
+                (
+                    PathBuf::from(r"\\owned\original"),
+                    Ok(Some(r"\\owned\other".into())),
+                ),
+                (PathBuf::from(r"\\owned\original"), Ok(None)),
+                (PathBuf::from(r"\\owned\original"), Err(NetError::new(5))),
+                (alias.clone(), Ok(Some(native.clone()))),
+            ] {
+                let mut reads = 0;
+                let error = disconnect_using(
+                    'Z',
+                    &reviewed,
+                    force,
+                    |_| {
+                        reads += 1;
+                        current.clone()
+                    },
+                    |_, _| panic!("A different, missing or unverified mapping was disconnected"),
+                )
+                .unwrap_err();
+                assert_eq!(reads, 1);
+                assert!(!files_open(&error));
+            }
+        }
+        for remote in [r"C:\alias", "\\\\owned\\share\0alias"] {
+            assert!(
+                disconnect_using(
+                    'Z',
+                    Path::new(remote),
+                    true,
+                    |_| panic!("Invalid reviewed target reached WNet"),
+                    |_, _| panic!("Invalid reviewed target was disconnected"),
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn disconnect_preserves_native_targets_flags_and_device_only_dispatch_order() {
+        use std::{cell::RefCell, os::windows::ffi::OsStrExt};
+        let suffix: Vec<_> = [0xd800, 46, 32].into_iter().collect();
+        let native = PathBuf::from(OsString::from_wide(
+            &r"\\owned\"
+                .encode_utf16()
+                .chain(suffix.iter().copied())
+                .collect::<Vec<_>>(),
+        ));
+        let reviewed = PathBuf::from(OsString::from_wide(
+            &r"\\?\UNC\owned\"
+                .encode_utf16()
+                .chain(suffix)
+                .collect::<Vec<_>>(),
+        ));
+        assert!(native.as_os_str().encode_wide().any(|unit| unit == 0xd800));
+        for force in [false, true] {
+            let events = RefCell::new(Vec::new());
+            let mut reads = 0;
+            disconnect_using(
+                'Z',
+                &reviewed,
+                force,
+                |letter| {
+                    assert_eq!(letter, 'Z');
+                    reads += 1;
+                    events.borrow_mut().push("read");
+                    Ok((reads == 1).then(|| native.clone()))
+                },
+                |letter, requested_force| {
+                    assert_eq!(letter, 'Z');
+                    assert_eq!(requested_force, force);
+                    events.borrow_mut().push("cancel");
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(reads, 2);
+            assert_eq!(*events.borrow(), ["read", "cancel", "read"]);
+        }
+    }
+
+    #[test]
+    fn disconnect_requires_confirmed_absence_without_cancelling_a_remapped_target() {
+        for after in [
+            Ok(Some(PathBuf::from(r"\\owned\other"))),
+            Ok(Some(PathBuf::from(r"\\owned\original"))),
+            Err(NetError::new(ERROR_OPEN_FILES)),
+        ] {
+            let mut reads = 0;
+            let mut cancellations = 0;
+            let error = disconnect_using(
+                'Z',
+                Path::new(r"\\owned\original"),
+                true,
+                |_| {
+                    reads += 1;
+                    if reads == 1 {
+                        Ok(Some(r"\\owned\original".into()))
+                    } else {
+                        after.clone()
+                    }
+                },
+                |_, _| {
+                    cancellations += 1;
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+            assert_eq!((reads, cancellations), (2, 1));
+            assert!(error.message.contains("Windows accepted the disconnect"));
+            assert!(!files_open(&error));
+        }
+
+        let mut reads = 0;
+        let error = disconnect_using(
+            'Z',
+            Path::new(r"\\owned\original"),
+            false,
+            |_| {
+                reads += 1;
+                Ok(Some(r"\\owned\original".into()))
+            },
+            |_, force| {
+                assert!(!force, "Force was enabled without a separate confirmation");
+                Err(NetError::new(ERROR_OPEN_FILES))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(reads, 1);
+        assert!(files_open(&error));
+    }
+
+    #[test]
+    fn mapping_reads_grow_within_bounds_and_preserve_native_remote_units() {
+        let units: Vec<_> = r"\\owned\share\"
+            .encode_utf16()
+            .chain(std::iter::repeat_n(b'x' as u16, 300))
+            .chain([0xd800, 46, 32, 0])
+            .collect();
+        let mut calls = 0;
+        let remote = mapped_remote_using('z', |name, buffer, length| {
+            assert_eq!(name, wide("Z:"));
+            assert_eq!(*length as usize, buffer.len());
+            calls += 1;
+            if calls == 1 {
+                *length = units.len() as u32;
+                WIN32_ERROR(ERROR_MORE_DATA)
+            } else {
+                assert_eq!(buffer.len(), units.len());
+                buffer.copy_from_slice(&units);
+                WIN32_ERROR(0)
+            }
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(
+            remote.as_os_str(),
+            OsString::from_wide(&units[..units.len() - 1])
+        );
+    }
+
+    #[test]
+    fn mapping_reads_reject_malformed_oversized_and_unstable_provider_replies() {
+        for case in 0..6 {
+            let mut calls = 0;
+            let error = mapped_remote_using('Z', |_, buffer, length| {
+                calls += 1;
+                match case {
+                    0 => WIN32_ERROR(0),
+                    1 => {
+                        buffer[0] = 0;
+                        WIN32_ERROR(0)
+                    }
+                    2 => {
+                        *length = 0;
+                        WIN32_ERROR(0)
+                    }
+                    3 => {
+                        *length = 32_769;
+                        WIN32_ERROR(ERROR_MORE_DATA)
+                    }
+                    4 => WIN32_ERROR(ERROR_MORE_DATA),
+                    _ => {
+                        *length += 1;
+                        WIN32_ERROR(ERROR_MORE_DATA)
+                    }
+                }
+            })
+            .unwrap_err();
+            assert_eq!(calls, if case == 5 { 4 } else { 1 });
+            assert!(error.message.contains("cannot be verified"));
+        }
+        assert!(mapped_remote_using('?', |_, _, _| panic!("Invalid device reached WNet")).is_err());
+        assert!(
+            mapped_remote_using('Z', |_, _, _| WIN32_ERROR(ERROR_NOT_CONNECTED))
+                .unwrap()
+                .is_none()
+        );
+        for code in [1201, 5] {
+            let error = mapped_remote_using('Z', |_, _, _| WIN32_ERROR(code)).unwrap_err();
+            assert_eq!(error.code, code);
+        }
     }
 
     #[test]
