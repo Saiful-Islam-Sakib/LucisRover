@@ -14,8 +14,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 **Current:** Phases 0-2 are complete. Phase 3's known production worker families now use
 the shared owned-task runtime. App composes nine root resources, and cross-feature mutation
 admission is centralized. All 25 feature-view modules now have bounded state/context
-and typed outcomes. Typed runtime configuration adoption is complete; recovery closure
-and other architectural seams are being audited. Native recycle/Restore effects, protected moves and
+and typed outcomes. Typed runtime configuration adoption and corruption/recovery protection
+are complete; other architectural seams remain. Native recycle/Restore effects, protected moves and
 partial operation history are complete. Regular-file copies now have producer-owned
 verification/cleanup, guarded Undo/Redo and cross-volume source-removal continuation.
 Hard-link/junction creation and junction-copy history now retain producer identities and native
@@ -121,8 +121,8 @@ Launcher choices/failed-version rollback now use protected snapshots too. Instal
 selection and exact-byte configuration snapshots are protected. App updates now use bounded
 native/raw transport and producer-owned no-replace publication; guarded retirement preserves
 running versions and unknown or edited files. Startup health acknowledgment now preserves
-foreign data and retains explicit failures. The typed persistence adoption audit is complete;
-the separate recovery closure audit remains.
+foreign data and retains explicit failures. Typed persistence and recovery closure audits
+are complete, including bounded retained-object publication retries.
 Workspace native extraction is complete within its documented adapter
 limits. Providers, remaining target/read integrity, Phase 5 and final system/regression are pending.
 
@@ -4881,6 +4881,41 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   replay. This handles bounded publication interference, not all native I/O failures,
   hostile namespace changes, power loss or guaranteed external-process behavior.
   Overall Phase 3-5/final workspace/system regression remain incomplete.
+
+### Configuration corruption/recovery closure (complete)
+- Audited the production load, save, review, resolution and close paths after typed-store
+  adoption (`75d9646`) and retained-object publication protection (`7cbec4d`).
+  Malformed/unreadable/oversized inputs and unsupported owner schema versions remain
+  explicit errors. Ordinary App fallback models are in-memory only: blocked owners cannot
+  publish defaults over the original file. Genuine absence retains compatible initial state.
+- Ordinary configuration Review/Preserve requires a current live revision and retained
+  primary/recovery objects. It archives exact original inputs and the chosen live state,
+  then uses create-only publication. Changed reviews, competing destinations, encoding/
+  readback failures and late task errors retain explicit failure/dirty state. Existing
+  recovery data is not bypassed by unchanged models, Retry or metadata-rename backoff.
+  Recovery is deliberate review, not the original plan's automatic rename-and-reset.
+- Session/settings/organizer/search stores share asynchronous ordinary publication and
+  persistent modeless recovery. Journal/queue/Linux records retain explicit acknowledged
+  checkpoints; their save-only Retry never replays accepted effects. Normal-close/restart
+  ownership preserves pending live changes, and Keep running does not abandon them.
+  Cloud keeps its nonsecret intent/receipt reconciliation and known-versus-unconfirmed
+  outcome rules; conflicting or recovered input cannot silently reconnect accounts.
+- Trust, launcher selection and artifact metadata reject corrupt/recovery input without
+  resetting retirement, choosing defaults or deleting unknown files. Trust requires
+  repair from known trusted metadata rather than a dangerous default-reset action.
+  Exact configuration restore embeds its selected snapshot; a started request never
+  automatically replays after failure/restart. Explicit Retry/Cancel retain original
+  inputs and acknowledged checkpoints. Non-JSON startup/lifecycle markers have their
+  separately documented preservation policy.
+- Current combined evidence is the **215-passing/two-ignored** retained-publication gate,
+  including the 99-case app configuration/recovery/shutdown selection, plus all twelve
+  49-case shared-service repeat rounds. Prior documented native Review/Preserve, Journal
+  restart, Linux-record and version-restore replays remain the UI integration evidence;
+  they were not repeated or misreported as a new pixel/full-system pass here.
+  This closes the configuration corruption/recovery item, not legacy operation-history
+  provenance, symbolic-link creation, providers/target integrity or the remaining
+  Phase 3-5/full workspace/system/regression work. Arbitrary namespace CAS, power-loss
+  transactions and unsupported native filesystem guarantees remain explicitly excluded.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
