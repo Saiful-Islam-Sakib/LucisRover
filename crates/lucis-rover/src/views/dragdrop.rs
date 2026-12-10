@@ -5,7 +5,11 @@
 use std::path::{Component, Path, PathBuf};
 
 use eframe::egui::{self, Id, Rect, Stroke, StrokeKind};
-use lucis_rover_ops::plan::{Kind, display_name};
+use lucis_rover_ops::{
+    names::path_key,
+    osfs,
+    plan::{Kind, display_name},
+};
 use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_MOVE};
 
 use crate::{app::App, theme::Theme};
@@ -32,15 +36,22 @@ pub(crate) fn target(ui: &egui::Ui, rect: Rect, path: &Path, hover: &mut Option<
 /// Whether items can be dropped into p: a real folder, not a page (This PC, Network, a
 /// server) or an FTP location.
 pub(crate) fn droppable(p: &Path) -> bool {
-    !lucis_rover_core::path::is_page(p) && !lucis_rover_core::path::is_ftp(p) && p.is_dir()
+    !lucis_rover_core::path::is_page(p)
+        && !lucis_rover_core::path::is_ftp(p)
+        && osfs::metadata(p).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// How long a dragged item has to rest on a tab before the tab opens.
 pub(crate) const SPRING_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
-fn volume(p: &Path) -> Option<String> {
-    match p.components().next()? {
-        Component::Prefix(prefix) => Some(prefix.as_os_str().to_string_lossy().to_lowercase()),
+// Advisory drive/share grouping, not a resolved mounted-volume identity.
+fn volume(p: &Path) -> Option<Vec<u8>> {
+    if !p.is_absolute() {
+        return None;
+    }
+    let plain = lucis_rover_core::path::plain_path(p.to_path_buf());
+    match plain.components().next()? {
+        Component::Prefix(prefix) => Some(path_key(Path::new(prefix.as_os_str()))),
         _ => None,
     }
 }
@@ -50,7 +61,12 @@ fn volume(p: &Path) -> Option<String> {
 pub(crate) fn effect(paths: &[PathBuf], dest: &Path, m: egui::Modifiers) -> Kind {
     if m.ctrl {
         Kind::Copy
-    } else if m.shift || paths.first().and_then(|p| volume(p)) == volume(dest) {
+    } else if m.shift
+        || paths
+            .first()
+            .and_then(|p| volume(p))
+            .is_some_and(|source| Some(source) == volume(dest))
+    {
         Kind::Move
     } else {
         Kind::Copy
@@ -280,5 +296,85 @@ mod tests {
         assert_eq!(refuse(&drag, Path::new(r"C:\a"), Kind::Move), Some(""));
         assert_eq!(refuse(&drag, Path::new(r"C:\a"), Kind::Copy), None);
         assert_eq!(refuse(&drag, Path::new(r"C:\other"), Kind::Move), None);
+    }
+
+    #[test]
+    fn default_drop_effect_recognizes_extended_drive_and_share_aliases() {
+        for (source, destination) in [
+            (r"\\?\C:\a\x.txt", r"c:\b"),
+            (r"C:\a\x.txt", r"\\?\c:\b"),
+            (r"\\?\UNC\server\share\a\x.txt", r"\\SERVER\share\b"),
+            (r"\\server\share\a\x.txt", r"\\?\UNC\SERVER\share\b"),
+        ] {
+            assert_eq!(
+                effect(
+                    &[PathBuf::from(source)],
+                    Path::new(destination),
+                    egui::Modifiers::NONE
+                ),
+                Kind::Move,
+                "{source} -> {destination}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_drop_effect_keeps_native_share_names_distinct_and_unknown_roots_copy() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let share = |unit| {
+            let mut root = OsString::from(r"\\server\");
+            root.push(OsString::from_wide(&[unit]));
+            PathBuf::from(root)
+        };
+        let source = [share(0xd800).join("item.txt")];
+        for destination in [share(0xd801), share(0xfffd), PathBuf::from("unknown")] {
+            assert_eq!(
+                effect(&source, &destination, egui::Modifiers::NONE),
+                Kind::Copy
+            );
+            assert_eq!(
+                effect(&source, &destination, egui::Modifiers::SHIFT),
+                Kind::Move
+            );
+            assert_eq!(
+                effect(&source, &destination, egui::Modifiers::CTRL),
+                Kind::Copy
+            );
+        }
+        assert_eq!(
+            effect(
+                &[PathBuf::from("relative")],
+                Path::new("unknown"),
+                egui::Modifiers::NONE
+            ),
+            Kind::Copy
+        );
+        assert_eq!(
+            effect(&[], Path::new("unknown"), egui::Modifiers::NONE),
+            Kind::Copy
+        );
+    }
+
+    #[test]
+    fn drop_target_metadata_preserves_literal_native_folders() {
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                lucis_rover_ops::platform::remove_all(&self.0).unwrap();
+            }
+        }
+        let root = Fixture(std::env::temp_dir().join(format!(
+            "lucis-native-drop-{:032x}",
+            windows::core::GUID::new().unwrap().to_u128()
+        )));
+        std::fs::create_dir(&root.0).unwrap();
+        let selected = root.0.join("target. ");
+        lucis_rover_ops::osfs::create_dir(&selected).unwrap();
+        std::fs::write(root.0.join("target"), b"not a folder").unwrap();
+        assert!(droppable(&selected));
+        assert!(!droppable(&root.0.join("target")));
+        assert!(!droppable(&lucis_rover_core::path::this_pc()));
+        assert!(!droppable(Path::new("ftp://fixture.invalid")));
     }
 }

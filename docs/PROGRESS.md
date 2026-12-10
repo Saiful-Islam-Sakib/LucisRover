@@ -5077,6 +5077,23 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Other native location/provider/case consumers, symbolic ownership, delayed target
   guards and remaining Phase 3-5/final system/regression work remain open.
 
+### Native drag/drop roots and folder targets (complete)
+- Three owned regressions reproduced default Copy for equivalent extended/plain
+  roots, default Move for distinct native UNC shares with identical display text,
+  and rejection of an actual literal folder whose trimmed sibling was a file.
+- Advisory drive/share grouping now reuses the lossless lexical path helper and
+  common extended-prefix normalization. Missing/relative roots default to Copy
+  rather than equating two unknown volumes; Ctrl/Shift overrides remain intact.
+  Drop-target metadata uses the existing native-aware filesystem boundary.
+- **18 selected cases pass** (four drag/drop and fourteen job cases), with formatting,
+  strict app all-target Clippy, app build and whitespace. Evidence: session
+  `refactor-native-location/drag-native-{red,gate}.log`. Fixtures are exclusively
+  owned and cleaned; no actual OLE drag, real clipboard or device action is used.
+- This preserves the existing advisory same-drive/share policy, not resolved
+  mounted-volume, filesystem-case or transfer-target ownership. Existing execution
+  validation remains authoritative; provider/case seams and other Phase 3-5/final
+  gates remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
