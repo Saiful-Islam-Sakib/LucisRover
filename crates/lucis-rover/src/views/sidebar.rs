@@ -39,7 +39,7 @@ enum PlaceAction {
     Run(Cmd),
     EditPlace(usize),
     RemovePlace(usize),
-    Toggle(String, PathBuf),
+    Toggle(navtree::ExpansionKey, PathBuf),
     Tag(crate::tags_ui::TagSide),
     Workspace(crate::workspaces::WsAction),
     Cloud(crate::cloud_ui::CloudAction),
@@ -71,7 +71,7 @@ struct Row<'a> {
     badge: Option<&'a str>,
     expand: Expand,
     /// Tree key toggled by the chevron.
-    key: Option<String>,
+    key: Option<navtree::ExpansionKey>,
     folder: bool,
 }
 
@@ -94,7 +94,7 @@ impl<'a> Row<'a> {
         self
     }
 
-    fn expand(mut self, key: String, expand: Expand) -> Self {
+    fn expand(mut self, key: navtree::ExpansionKey, expand: Expand) -> Self {
         self.key = Some(key);
         self.expand = expand;
         self

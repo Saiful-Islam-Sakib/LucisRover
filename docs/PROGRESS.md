@@ -5017,6 +5017,26 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Phase 3-5/full workspace/system/regression work remain unfinished. No Unix guarded
   mutation, arbitrary namespace CAS or atomic-filesystem snapshot guarantee is claimed.
 
+### Native navigation-tree expansion keys (complete)
+- Two state regressions reproduced different unpaired UTF-16 names and their U+FFFD
+  display alias sharing expansion state, and verbatim local navigation failing to
+  reveal its ordinary drive ancestors. Display text is no longer an identity key.
+- Expansion uses a typed section/native-path value. Shared lossless drive/UNC prefix
+  removal makes ordinary and extended spellings share expansion without folding
+  filename case or resolving links. Sidebar actions carry that value end to end.
+  Local reveal recognizes extended drive paths; network roots retain their existing
+  non-auto-reveal policy. Row painting and child-task/cache ownership are unchanged.
+- Both added regressions and all nine dependent tree-cache cases pass: **eleven
+  selected cases**, formatting, strict app all-target Clippy, app build and whitespace.
+  Evidence: session `refactor-native-location/tree-keys-{red,gate}.log`. The initial
+  test-module placement error was corrected before the actual two-failure red run.
+  These are headless state/owned-filesystem cases, not a new native GUI, pixel,
+  full-workspace or resolved filesystem/case-policy guarantee.
+- Current toolbar content-search warm/final deduplication already uses native
+  `PathBuf` values; the older lossy-dedup observation is obsolete. Native recursive
+  search roots, other location/provider consumers, symbolic ownership and remaining
+  Phase 3-5/full workspace/system/regression work are still open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

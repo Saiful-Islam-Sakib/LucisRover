@@ -7,6 +7,7 @@ use std::{
 };
 
 use eframe::egui::{FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use lucis_rover_core::path::plain_path;
 
 use crate::{
     app::App,
@@ -26,7 +27,7 @@ const MAX_INDENT_LEVELS: usize = 8;
 #[derive(Default)]
 pub(crate) struct NavTree {
     /// Expanded rows, keyed by section + path (a folder can be in Favorites and under its drive).
-    open: HashSet<String>,
+    open: HashSet<ExpansionKey>,
     children: ChildCache,
     /// Folders found expanded without cached children while drawing; loaded after the frame.
     wanted: std::cell::RefCell<Vec<PathBuf>>,
@@ -43,8 +44,17 @@ pub(crate) enum Expand {
     Open,
 }
 
-pub(crate) fn key(section: &str, path: &Path) -> String {
-    format!("{section}|{}", path.display())
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ExpansionKey {
+    section: String,
+    path: PathBuf,
+}
+
+pub(crate) fn key(section: &str, path: &Path) -> ExpansionKey {
+    ExpansionKey {
+        section: section.to_owned(),
+        path: plain_path(path.to_path_buf()),
+    }
 }
 
 impl NavTree {
@@ -66,12 +76,12 @@ impl NavTree {
         std::mem::take(&mut *self.wanted.borrow_mut())
     }
 
-    pub(crate) fn is_open(&self, key: &str) -> bool {
+    pub(crate) fn is_open(&self, key: &ExpansionKey) -> bool {
         self.open.contains(key)
     }
 
     /// Expansion state for a folder row: a leaf once we know it has no subfolders.
-    pub(crate) fn folder_state(&self, key: &str, path: &Path) -> Expand {
+    pub(crate) fn folder_state(&self, key: &ExpansionKey, path: &Path) -> Expand {
         match self.children.children(path) {
             Some(c) if c.is_empty() && self.children.error(path).is_none() => Expand::Leaf,
             _ if self.is_open(key) => Expand::Open,
@@ -111,9 +121,9 @@ impl NavTree {
             .begin_frame(panes, show_hidden, show_protected, wake)
     }
 
-    pub(crate) fn set_open(&mut self, key: &str, open: bool) {
+    pub(crate) fn set_open(&mut self, key: &ExpansionKey, open: bool) {
         if open {
-            self.open.insert(key.to_owned());
+            self.open.insert(key.clone());
         } else {
             self.open.remove(key);
         }
@@ -128,8 +138,10 @@ impl NavTree {
         self.revealed = current.map(Path::to_path_buf);
         self.scroll_pending.set(false);
         let Some(cur) = current else { return };
-        let s = cur.to_string_lossy();
-        if s.starts_with(r"\\") || lucis_rover_core::path::is_page(cur) {
+        let cur = plain_path(cur.to_path_buf());
+        if cur.as_os_str().as_encoded_bytes().starts_with(b"\\\\")
+            || lucis_rover_core::path::is_page(&cur)
+        {
             return;
         }
         self.set_open(&key("pc", &lucis_rover_core::path::this_pc()), true);
@@ -269,7 +281,7 @@ pub(crate) fn label_indent(depth: usize) -> f32 {
 
 impl App {
     /// Expands or collapses a row; expanding a folder (re)loads its subfolders.
-    pub(crate) fn toggle_tree(&mut self, key: String, path: Option<PathBuf>) {
+    pub(crate) fn toggle_tree(&mut self, key: ExpansionKey, path: Option<PathBuf>) {
         let open = !self.services.tree.is_open(&key);
         self.services.tree.set_open(&key, open);
         if open && let Some(p) = path {
@@ -293,5 +305,61 @@ impl App {
         if !errors.is_empty() {
             self.notify(errors.join("\n"));
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_tree_expansion_keys_do_not_merge_display_aliases() {
+        use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+        let paths = [0xd800, 0xd801, 0xfffd]
+            .map(|unit| Path::new(r"C:\tree").join(OsString::from_wide(&[unit])));
+        assert_eq!(paths[0].to_string_lossy(), paths[2].to_string_lossy());
+        let mut tree = NavTree::new();
+        let first = key("pc", &paths[0]);
+        tree.set_open(&first, true);
+        assert!(matches!(tree.folder_state(&first, &paths[0]), Expand::Open));
+        for path in &paths[1..] {
+            assert!(
+                matches!(tree.folder_state(&key("pc", path), path), Expand::Closed),
+                "a different native folder inherited the first folder's expansion"
+            );
+        }
+        let favorite = key("fav", &paths[0]);
+        tree.set_open(&favorite, true);
+        tree.set_open(&first, false);
+        assert!(matches!(
+            tree.folder_state(&first, &paths[0]),
+            Expand::Closed
+        ));
+        assert!(matches!(
+            tree.folder_state(&favorite, &paths[0]),
+            Expand::Open
+        ));
+    }
+
+    #[test]
+    fn verbatim_local_navigation_reveals_its_plain_tree_ancestors() {
+        let folder = Path::new(r"C:\tree\parent\current");
+        let extended = Path::new(r"\\?\C:\tree\parent\current");
+        let mut tree = NavTree::new();
+        tree.reveal(Some(extended));
+        assert!(tree.scroll_pending.get());
+        for (parent, extended_parent) in
+            folder.ancestors().skip(1).zip(extended.ancestors().skip(1))
+        {
+            assert!(
+                tree.is_open(&key("pc", parent)),
+                "missing {}",
+                parent.display()
+            );
+            assert!(tree.is_open(&key("pc", extended_parent)));
+        }
+        tree.reveal(Some(Path::new(r"\\server\share\current")));
+        assert!(!tree.scroll_pending.get());
     }
 }
