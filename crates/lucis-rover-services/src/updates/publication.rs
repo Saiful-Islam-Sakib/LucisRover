@@ -1,13 +1,14 @@
 use super::{
     MAX_PACKAGE_BYTES,
     artifacts::{
-        Artifacts, Entry, MAX_ENTRIES, MAX_EXPANDED, MAX_FILE, MAX_RECEIPTS, Receipt, invalid,
-        relative, verify_tree,
+        Artifacts, Entry, MAX_ENTRIES, MAX_EXPANDED, MAX_FILE, MAX_RECEIPTS, Receipt, UseContract,
+        invalid, relative, verify_tree,
     },
     cleanup::{Cleanup, clean_tree},
+    lifecycle::{LIFECYCLE_DOCUMENT, LIFECYCLE_FILE},
     valid_version,
 };
-use lucis_rover_platform::fs::{CreatedEntry, os_path};
+use lucis_rover_platform::fs::{CreatedEntry, os_path, read_bounded};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -108,7 +109,10 @@ struct Part {
     size: u64,
 }
 
-fn catalog(zip: &mut zip::ZipArchive<io::Cursor<&[u8]>>, required: &str) -> io::Result<Vec<Part>> {
+fn catalog(
+    zip: &mut zip::ZipArchive<io::Cursor<&[u8]>>,
+    required: &str,
+) -> io::Result<(Vec<Part>, bool)> {
     if zip.len() > MAX_ENTRIES
         || !relative(Path::new(required))
         || Path::new(required).components().count() != 1
@@ -120,8 +124,9 @@ fn catalog(zip: &mut zip::ZipArchive<io::Cursor<&[u8]>>, required: &str) -> io::
     let mut parts = Vec::with_capacity(zip.len());
     let mut seen = HashSet::new();
     let mut total = 0u64;
+    let mut lifecycle = false;
     for index in 0..zip.len() {
-        let entry = zip.by_index(index)?;
+        let mut entry = zip.by_index(index)?;
         let name = std::str::from_utf8(entry.name_raw())
             .map_err(|_| invalid("Update entry names must be valid UTF-8."))?;
         let name = name.strip_suffix('/').unwrap_or(name);
@@ -145,6 +150,17 @@ fn catalog(zip: &mut zip::ZipArchive<io::Cursor<&[u8]>>, required: &str) -> io::
         if entry.size() > MAX_FILE || total > MAX_EXPANDED {
             return Err(invalid("The update exceeds its expanded-size limit."));
         }
+        if path.as_os_str().eq_ignore_ascii_case(LIFECYCLE_FILE) {
+            if path != Path::new(LIFECYCLE_FILE)
+                || entry.is_dir()
+                || read_bounded(&mut entry, LIFECYCLE_DOCUMENT.len() as u64)? != LIFECYCLE_DOCUMENT
+            {
+                return Err(invalid(
+                    "The update requires an unsupported version-use lifecycle; use its installer.",
+                ));
+            }
+            lifecycle = true;
+        }
         parts.push(Part {
             path,
             directory: entry.is_dir(),
@@ -157,7 +173,7 @@ fn catalog(zip: &mut zip::ZipArchive<io::Cursor<&[u8]>>, required: &str) -> io::
     {
         return Err(invalid(format!("The update package has no {required}.")));
     }
-    Ok(parts)
+    Ok((parts, lifecycle))
 }
 
 /// Publishes one verified package without replacing an existing version or adopting staging paths.
@@ -199,7 +215,7 @@ pub(super) fn publish_using(
         ));
     }
     let mut zip = zip::ZipArchive::new(io::Cursor::new(package))?;
-    let parts = catalog(&mut zip, required)?;
+    let (parts, lifecycle) = catalog(&mut zip, required)?;
     let random = lucis_rover_platform::random::bytes::<16>()?;
     let stage = format!(
         ".update-{}.partial",
@@ -226,6 +242,8 @@ pub(super) fn publish_using(
             entries: Vec::new(),
             ready: false,
             published: false,
+            usage: None,
+            retiring: false,
         });
         artifacts.save()?;
         let mut buffer = vec![0u8; 64 * 1024];
@@ -260,6 +278,25 @@ pub(super) fn publish_using(
                 Some(hash.finalize().to_hex().to_string());
             artifacts.save()?;
         }
+        let usage = if lifecycle {
+            let entries = &artifacts.store.value().receipts[index].entries;
+            let resource = entries
+                .iter()
+                .find(|entry| entry.path == Path::new(LIFECYCLE_FILE))
+                .ok_or_else(|| invalid("The lifecycle resource receipt is missing."))?;
+            let application = entries
+                .iter()
+                .find(|entry| entry.path.as_os_str().eq_ignore_ascii_case(required))
+                .ok_or_else(|| invalid("The application receipt is missing."))?
+                .clone();
+            Some(UseContract {
+                resource: resource.identity,
+                application,
+            })
+        } else {
+            None
+        };
+        artifacts.store.edit()?.receipts[index].usage = usage;
         artifacts.store.edit()?.receipts[index].ready = true;
         artifacts.save()?;
         tree.entries.clear();

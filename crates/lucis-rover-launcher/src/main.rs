@@ -12,6 +12,7 @@ use std::{
 };
 
 use lucis_rover_launcher::Layout;
+use lucis_rover_services::updates::{VersionUse, for_launch};
 
 const WATCH: Duration = Duration::from_secs(45);
 
@@ -74,8 +75,11 @@ fn run() -> std::io::Result<()> {
             message(&msg);
             std::process::exit(1);
         };
+        let usage = for_launch(&layout.root, &v).map_err(|error| {
+            std::io::Error::new(error.kind(), format!("Version {v} is in use by retirement or its startup lease is unavailable: {error}. No application was started or marked failed."))
+        })?;
         log(&format!("starting {v}"));
-        let ok = match start(&layout, &v) {
+        let ok = match start(&layout, &v, usage.as_ref()) {
             Ok(child) => layout.is_healthy(&v) || started_ok(&layout, &v, child),
             Err(e) => {
                 log(&format!("couldn't start {v}: {e}"));
@@ -106,11 +110,15 @@ fn run() -> std::io::Result<()> {
     }
 }
 
-fn start(layout: &Layout, v: &str) -> std::io::Result<Child> {
-    Command::new(layout.version_exe(v))
+fn start(layout: &Layout, v: &str, usage: Option<&VersionUse>) -> std::io::Result<Child> {
+    let mut command = Command::new(layout.version_exe(v));
+    command
         .args(std::env::args_os().skip(1))
-        .env("LUCIS_ROVER_LAUNCHER", layout.launcher())
-        .spawn()
+        .env("LUCIS_ROVER_LAUNCHER", layout.launcher());
+    match usage {
+        Some(usage) => usage.start(&mut command),
+        None => command.spawn(),
+    }
 }
 
 /// Waits for the app's "drew a window" marker. Returns false if the app exited without it.

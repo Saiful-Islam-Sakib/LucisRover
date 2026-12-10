@@ -32,6 +32,35 @@ pub const APP_EXE: &str = "LucisRover.exe";
 const STATE: &str = "versions.json";
 const HEALTHY: &str = ".started-ok";
 
+#[cfg(windows)]
+fn executable_lease(exe: &Path) -> io::Result<Option<lucis_rover_services::updates::VersionUse>> {
+    let Some(layout) = Layout::of_app_exe(exe) else {
+        return Ok(None);
+    };
+    let version = exe
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .filter(|name| valid_version(name))
+        .ok_or_else(|| {
+            io::Error::other("The installed executable is outside a valid version folder.")
+        })?;
+    lucis_rover_services::updates::use_version(&layout.root, version).map(Some)
+}
+
+/// Used by both installed entrypoints before configuration, pipe connection or other work.
+#[cfg(windows)]
+pub fn retain_running_version() -> io::Result<()> {
+    static USE: std::sync::OnceLock<
+        Result<Option<lucis_rover_services::updates::VersionUse>, String>,
+    > = std::sync::OnceLock::new();
+    USE.get_or_init(|| {
+        std::env::current_exe().and_then(|exe| executable_lease(&exe)).map_err(|error| {
+            format!("The running version could not be protected from retirement: {error}. Startup was stopped before application or helper work began.")
+        })
+    }).as_ref().map(|_| ()).map_err(|error| io::Error::other(error.clone()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     pub root: PathBuf,
@@ -75,6 +104,7 @@ impl Layout {
 
     #[cfg(windows)]
     pub fn select_installed_version(&self, version: &str) -> io::Result<()> {
+        let _writes = lucis_rover_services::persistence::lock_directory_writes(&self.root)?;
         let mut state = self.load()?;
         state.select(version)?;
         if !executable_exists(&self.version_exe(version))? {
@@ -83,6 +113,7 @@ impl Layout {
                 "The requested app version is not installed; its selection was not saved.",
             ));
         }
+        let _usage = lucis_rover_services::updates::for_launch(&self.root, version)?;
         state.save()
     }
 
@@ -127,21 +158,31 @@ impl Layout {
         self.version_dir(v).join(HEALTHY).is_file()
     }
 
-    /// Deletes the oldest versions so at most `keep` remain besides the current one. Folders
-    /// still in use (a window of that version is open) are skipped and retried next time.
-    pub fn prune(&self, current: &str, keep: usize) -> io::Result<Vec<String>> {
-        let mut removed = Vec::new();
-        let others: Vec<String> = self
+    /// Retires receipted old versions while preserving running, selected, legacy and edited data.
+    #[cfg(windows)]
+    pub fn prune(
+        &self,
+        current: &str,
+        keep: usize,
+    ) -> io::Result<lucis_rover_services::updates::Cleanup> {
+        let _writes = lucis_rover_services::persistence::lock_directory_writes(&self.root)?;
+        let state = self.load()?;
+        let selected = self.choose(state.state())?;
+        let mut others: Vec<String> = self
             .installed()?
             .into_iter()
-            .filter(|v| v != current)
+            .filter(|v| v != current && selected.as_ref() != Some(v))
+            .skip(keep)
             .collect();
-        for v in others.into_iter().skip(keep) {
-            if fs::remove_dir_all(os_path(&self.version_dir(&v))).is_ok() {
-                removed.push(v);
+        for version in lucis_rover_services::updates::retiring_versions(&self.root)? {
+            if version != current
+                && selected.as_ref() != Some(&version)
+                && !others.contains(&version)
+            {
+                others.push(version);
             }
         }
-        Ok(removed)
+        lucis_rover_services::updates::cleanup(&self.root, &others)
     }
 }
 
@@ -238,8 +279,49 @@ mod tests {
         s.current = Some("9.9.9".into());
         assert_eq!(l.choose(&s).unwrap().as_deref(), Some("0.10.0"));
 
-        assert_eq!(l.prune("0.10.0", 1).unwrap(), ["0.1.0"]);
-        assert_eq!(l.installed().unwrap(), ["0.10.0", "0.2.0"]);
+        let cleaned = l.prune("0.10.0", 1).unwrap();
+        assert!(cleaned.removed.is_empty());
+        assert!(
+            cleaned
+                .notes
+                .iter()
+                .any(|note| note.contains("no producer receipt"))
+        );
+        assert_eq!(l.installed().unwrap(), ["0.10.0", "0.2.0", "0.1.0"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn app_and_helper_entrypoints_protect_the_actual_folder_not_the_build_version() {
+        use lucis_rover_services::updates::{LIFECYCLE_DOCUMENT, LIFECYCLE_FILE};
+        let suffix = lucis_rover_platform::random::bytes::<16>().unwrap();
+        let suffix: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("lucis-launch-entry-{suffix}"));
+        fs::create_dir(&dir).unwrap();
+        let layout = fake(&dir, &["2.3.4"]);
+        fs::write(layout.launcher(), b"owned launcher").unwrap();
+        let resource = layout.version_dir("2.3.4").join(LIFECYCLE_FILE);
+        fs::write(&resource, LIFECYCLE_DOCUMENT).unwrap();
+        let helper = layout.version_dir("2.3.4").join("lucis-rover-helper.exe");
+        fs::write(&helper, b"owned helper").unwrap();
+        let app = executable_lease(&layout.version_exe("2.3.4"))
+            .unwrap()
+            .unwrap();
+        let service = executable_lease(&helper).unwrap().unwrap();
+        assert!(lucis_rover_platform::fs::open_for_update(&resource).is_err());
+        drop(app);
+        assert!(lucis_rover_platform::fs::open_for_update(&resource).is_err());
+        drop(service);
+        drop(lucis_rover_platform::fs::open_for_update(&resource).unwrap());
+        fs::remove_file(&resource).unwrap();
+        assert!(executable_lease(&helper).is_err());
+        assert!(
+            executable_lease(&dir.join("portable.exe"))
+                .unwrap()
+                .is_none()
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir.exists());
     }
 }

@@ -41,6 +41,10 @@ use eframe::egui;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
+    if let Err(error) = update::retain_running_version() {
+        win::show_error("Lucis Rover startup paused", &error.to_string());
+        return Err(error.into());
+    }
     update::before_start();
     let mut arguments = std::env::args_os().skip(1);
     let first = arguments.next();

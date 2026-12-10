@@ -29,6 +29,13 @@ impl Fixture {
                 layout.version_exe(version),
             )
             .unwrap();
+            fs::write(
+                layout
+                    .version_dir(version)
+                    .join(lucis_rover_services::updates::LIFECYCLE_FILE),
+                lucis_rover_services::updates::LIFECYCLE_DOCUMENT,
+            )
+            .unwrap();
         }
         Self { layout }
     }
@@ -197,6 +204,155 @@ fn metadata_errors_stop_launch_or_fallback_without_resetting_the_primary() {
 }
 
 #[test]
+fn unsupported_lifecycle_stops_before_launch_or_failure_bookkeeping() {
+    let fixture = Fixture::new();
+    let original = br#"{"current":"0.2.0","bad":[]}"#;
+    fs::write(fixture.state_path(), original).unwrap();
+    let resource = fixture
+        .layout
+        .version_dir("0.2.0")
+        .join(lucis_rover_services::updates::LIFECYCLE_FILE);
+    fs::write(&resource, b"future lifecycle").unwrap();
+    assert_eq!(fixture.run().status.code(), Some(1));
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), original);
+    assert_eq!(fs::read(&resource).unwrap(), b"future lifecycle");
+    for version in ["0.1.0", "0.2.0"] {
+        assert!(!fixture.layout.root.join(format!("ran-{version}")).exists());
+    }
+}
+
+#[test]
+fn actual_launcher_handoff_survives_early_parent_exit_without_app_cooperation() {
+    use lucis_rover_platform::{fs::open_for_update, process::RunningProcess};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let fixture = Fixture::new();
+    fs::write(fixture.state_path(), br#"{"current":"0.1.0","bad":[]}"#).unwrap();
+    fixture.layout.mark_healthy("0.1.0").unwrap();
+    let mut command = Command::new(fixture.layout.launcher());
+    command
+        .args([
+            "--exact",
+            "owned_app_entrypoint",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("LUCIS_ROVER_LAUNCHER_QUIET", "1")
+        .env("LUCIS_ROVER_LAUNCHER_TEST_ROOT", &fixture.layout.root)
+        .env("LUCIS_ROVER_LAUNCHER_TEST_PAUSE", "1");
+    let mut launcher = RunningProcess::start(&mut command, 4096).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while launcher.primary_status().is_none() || !fixture.layout.root.join("ran-0.1.0").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "owned launcher did not hand off its child"
+        );
+        assert!(launcher.poll().unwrap().is_none());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(launcher.primary_status().unwrap().success());
+    let resource = fixture
+        .layout
+        .version_dir("0.1.0")
+        .join(lucis_rover_services::updates::LIFECYCLE_FILE);
+    assert!(open_for_update(&resource).is_err());
+    fs::write(fixture.layout.root.join("release-app"), b"release").unwrap();
+    loop {
+        if let Some(status) = launcher.poll().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "owned app did not exit");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(open_for_update(&resource).unwrap());
+}
+
+#[test]
+fn pruning_keeps_current_selection_live_versions_and_untracked_files() {
+    use lucis_rover_services::updates::{
+        LIFECYCLE_DOCUMENT, LIFECYCLE_FILE, publish_package, use_version,
+    };
+    use std::io::{Cursor, Write};
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let fixture = Fixture::new();
+    for version in ["0.1.0", "0.2.0"] {
+        fs::remove_dir_all(fixture.layout.version_dir(version)).unwrap();
+    }
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in [
+        (APP_EXE, b"owned app".as_slice()),
+        ("helper.exe", b"owned helper".as_slice()),
+        (LIFECYCLE_FILE, LIFECYCLE_DOCUMENT),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(body).unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+    for version in ["0.1.0", "0.2.0", "0.3.0", "0.4.0"] {
+        publish_package(&fixture.layout.root, version, &bytes, APP_EXE)
+            .unwrap_or_else(|error| panic!("Owned version {version} publication failed: {error}"));
+    }
+    let mut state = fixture.layout.load().unwrap();
+    state.select("0.3.0").unwrap();
+    state.save().unwrap();
+    let selected = fs::read(fixture.state_path()).unwrap();
+    let live = use_version(&fixture.layout.root, "0.2.0").unwrap();
+    let downloads = fixture.layout.root.join("downloads");
+    let partial = fixture.layout.app_dir().join("foreign.partial");
+    fs::create_dir(&downloads).unwrap();
+    fs::create_dir(&partial).unwrap();
+    fs::write(downloads.join("proof.zip"), b"untracked download").unwrap();
+    fs::write(partial.join("proof"), b"untracked partial").unwrap();
+    let cleaned = fixture.layout.prune("0.1.0", 0).unwrap();
+    assert_eq!(cleaned.removed, ["0.4.0"]);
+    assert!(
+        cleaned
+            .notes
+            .iter()
+            .any(|note| note.contains("0.2.0") && note.contains("in use"))
+    );
+    for version in ["0.1.0", "0.2.0", "0.3.0"] {
+        assert_eq!(
+            fs::read(fixture.layout.version_dir(version).join("helper.exe")).unwrap(),
+            b"owned helper"
+        );
+    }
+    drop(live);
+    let helper =
+        FileReference::open_snapshot(&fixture.layout.version_dir("0.2.0").join("helper.exe"))
+            .unwrap();
+    assert!(fixture.layout.prune("0.1.0", 0).unwrap().removed.is_empty());
+    assert!(!fixture.layout.version_exe("0.2.0").exists());
+    drop(helper);
+    assert_eq!(
+        fixture.layout.prune("0.1.0", 10).unwrap().removed,
+        ["0.2.0"]
+    );
+    assert_eq!(
+        fs::read(downloads.join("proof.zip")).unwrap(),
+        b"untracked download"
+    );
+    assert_eq!(
+        fs::read(partial.join("proof")).unwrap(),
+        b"untracked partial"
+    );
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), selected);
+    let corrupt = b"{retained invalid versions";
+    fs::write(fixture.state_path(), corrupt).unwrap();
+    assert!(fixture.layout.prune("0.1.0", 0).is_err());
+    assert_eq!(fs::read(fixture.state_path()).unwrap(), corrupt);
+    assert_eq!(
+        fs::read(fixture.layout.version_exe("0.3.0")).unwrap(),
+        b"owned app"
+    );
+}
+
+#[test]
 #[ignore = "supervised entrypoint; only the owned launcher fixture invokes this"]
 fn owned_app_entrypoint() {
     let root = PathBuf::from(
@@ -217,6 +373,16 @@ fn owned_app_entrypoint() {
     let version = exe.parent().unwrap().file_name().unwrap().to_str().unwrap();
     assert!(matches!(version, "0.1.0" | "0.2.0"));
     fs::write(root.join(format!("ran-{version}")), b"owned test program").unwrap();
+    if std::env::var_os("LUCIS_ROVER_LAUNCHER_TEST_PAUSE").is_some() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !root.join("release-app").exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "owned parent did not release its app"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     if version == "0.1.0" {
         layout.mark_healthy(version).unwrap();
     }

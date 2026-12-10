@@ -35,6 +35,17 @@ pub(super) struct Receipt {
     pub(super) entries: Vec<Entry>,
     pub(super) ready: bool,
     pub(super) published: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) usage: Option<UseContract>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) retiring: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UseContract {
+    pub(super) resource: FileIdentity,
+    pub(super) application: Entry,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +56,19 @@ pub(super) struct Entry {
     pub(super) identity: FileIdentity,
     pub(super) directory: bool,
     pub(super) digest: Option<String>,
+}
+
+impl Entry {
+    fn valid(&self) -> bool {
+        relative(&self.path)
+            && if self.directory {
+                self.digest.is_none()
+            } else {
+                self.digest.as_ref().is_some_and(|digest| {
+                    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            }
+    }
 }
 
 pub(super) fn invalid(message: impl Into<String>) -> io::Error {
@@ -80,6 +104,14 @@ impl State {
                 })
                 || !stages.insert(&receipt.stage)
                 || (receipt.published && !receipt.ready)
+                || receipt.retiring && (!receipt.ready || receipt.usage.is_none())
+                || receipt.usage.as_ref().is_some_and(|usage| {
+                    !receipt.ready
+                        || !usage.application.valid()
+                        || usage.application.directory
+                        || usage.application.path.components().count() != 1
+                        || usage.resource == usage.application.identity
+                })
                 || receipt.entries.len() > MAX_ENTRIES
             {
                 return Err(invalid(
@@ -91,17 +123,7 @@ impl State {
                 .ok_or_else(|| invalid("Update artifact counts overflowed."))?;
             let mut paths = HashSet::new();
             for entry in &receipt.entries {
-                if !relative(&entry.path)
-                    || !paths.insert(&entry.path)
-                    || if entry.directory {
-                        entry.digest.is_some()
-                    } else {
-                        !entry.digest.as_ref().is_some_and(|digest| {
-                            digest.len() == 64
-                                && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-                        })
-                    }
-                {
+                if !entry.valid() || !paths.insert(&entry.path) {
                     return Err(invalid(
                         "Update artifact metadata contains an invalid file receipt.",
                     ));

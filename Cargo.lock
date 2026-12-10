@@ -2638,6 +2638,7 @@ version = "0.1.0"
 dependencies = [
  "embed-manifest",
  "lucis-rover-index",
+ "lucis-rover-launcher",
  "lucis-rover-platform",
  "lucis-rover-storage",
  "serde_json",
@@ -2662,6 +2663,7 @@ dependencies = [
  "lucis-rover-services",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

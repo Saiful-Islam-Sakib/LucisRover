@@ -8,7 +8,7 @@ The Inno Setup installer (`installer/lucis-rover.iss`) installs per user to
 ```
 LucisRover.exe            launcher (crates/lucis-rover-launcher)
 versions.json            {"current": "0.1.0", "bad": []}
-app\<version>\           LucisRover.exe, lucis-rover-helper.exe, config-backup\
+app\<version>\           LucisRover.exe, lucis-rover-helper.exe, version-lifecycle.txt, config-backup\
 tools\rclone.exe         bundled
 ```
 
@@ -73,8 +73,8 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 
 Output in `dist\`:
 - `LucisRover-<v>-setup.exe`: the installer.
-- `lucis-rover-<v>.zip`: the update package. Its root contains `LucisRover.exe` and
-  `lucis-rover-helper.exe`.
+- `lucis-rover-<v>.zip`: the update package. Its root contains `LucisRover.exe`,
+  `lucis-rover-helper.exe` and `version-lifecycle.txt`.
 - `update.json`: `{version, notes, url, sha256, signature, release_key}`. The signature is
   Ed25519 over `"Lucis Rover update\n<version>\n<sha256>"`, made with the release key.
   `release_key` is copied from `release\release-cert.json`.
@@ -143,7 +143,32 @@ switched, and the app restarts through the launcher.
 Settings > Updates lists the installed versions, marked current or failed to start. "Restart
 and switch" makes the chosen version current. Its saved settings are restored on the next
 start, through the `.restore-config` marker. "Versions to keep" (1–10, default 3) controls
-pruning at startup. Leftover downloads and `*.partial` folders are cleaned up at the same time.
+pruning at startup. Only producer-receipted outputs are eligible for automatic cleanup;
+unknown downloads, partial folders, edited files and untracked data are retained.
+
+### Running versions and retirement
+
+New packages include an exact UTF-8/no-BOM `version-lifecycle.txt` contract. The launcher
+acquires a shared read lease and transfers actual lease handles into its suspended child
+before allowing entry execution. The child retains those copies through its actual exit,
+even when the launcher exits early. Installed app and helper entrypoints also retain their
+own process-lifetime leases before configuration restoration, pipe connection or other work.
+Startup requires no writes to the installation.
+
+Pruning excludes the running and selected versions. Before removing any payload from
+another version, cleanup verifies its producer receipt, lifecycle object and original app
+identity/body, then acquires exclusive retirement access. An in-use or changed version is
+preserved whole. Retirement intent is saved before the contract is durably marked retired;
+late cooperating startup then fails explicitly instead of running with missing helpers.
+Interrupted retirement is resumable even after the app executable has been removed.
+
+The small retired marker and its directory remain, alongside any edited or untracked data.
+Legacy/unreceipted versions without the verified protocol are never automatically pruned.
+A new app/helper manually copied into an installed version folder needs its matching
+contract; copying just its executable is not a supported package upgrade.
+These guarantees require cooperating current clients. They do not authenticate deliberately
+forged local receipts, constrain older destructive cleaners or provide crash-atomic process
+creation, arbitrary namespace compare-and-swap or power-loss transactions.
 
 ### Configuration snapshots and interrupted restores
 

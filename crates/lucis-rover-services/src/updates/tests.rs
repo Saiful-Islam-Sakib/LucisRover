@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
@@ -53,6 +53,10 @@ impl Drop for Temp {
 }
 
 fn package(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    package_with_lifecycle(entries, Some(LIFECYCLE_DOCUMENT))
+}
+
+fn package_with_lifecycle(entries: &[(&str, &[u8])], document: Option<&[u8]>) -> Vec<u8> {
     let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
     for (name, bytes) in entries {
         zip.start_file(
@@ -61,6 +65,14 @@ fn package(entries: &[(&str, &[u8])]) -> Vec<u8> {
         )
         .unwrap();
         zip.write_all(bytes).unwrap();
+    }
+    if let Some(document) = document {
+        zip.start_file(
+            LIFECYCLE_FILE,
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        )
+        .unwrap();
+        zip.write_all(document).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
@@ -114,8 +126,17 @@ fn publication_retains_native_roots_and_exact_created_files() {
     }
     let cleaned = cleanup(&root, &["1.0".to_owned()]).unwrap();
     assert_eq!(cleaned.removed, ["1.0"]);
-    assert!(cleaned.notes.is_empty(), "{:?}", cleaned.notes);
-    assert!(!os_path(&version).exists());
+    assert!(
+        cleaned
+            .notes
+            .iter()
+            .any(|note| note.contains("lifecycle marker"))
+    );
+    assert!(!os_path(&version.join(APP)).exists());
+    assert_eq!(
+        fs::read(os_path(&version.join(LIFECYCLE_FILE))).unwrap(),
+        lifecycle::RETIRED_DOCUMENT
+    );
     assert_eq!(
         fs::read(os_path(&alias.join("proof"))).unwrap(),
         b"display alias"
@@ -257,8 +278,10 @@ fn cleanup_preserves_replaced_modified_and_foreign_children() {
     let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
     assert!(cleaned.removed.is_empty());
     assert!(cleaned.notes.iter().any(|note| note.contains("replaced")));
-    assert!(cleaned.notes.iter().any(|note| note.contains("modified")));
-    assert!(!version.join("sub").join("removable").exists());
+    assert_eq!(
+        fs::read(version.join("sub").join("removable")).unwrap(),
+        b"owned too"
+    );
     assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign replacement");
     assert_eq!(fs::read(version.join("moved-original")).unwrap(), b"owned");
     assert_eq!(
@@ -270,8 +293,13 @@ fn cleanup_preserves_replaced_modified_and_foreign_children() {
         b"foreign nested"
     );
     assert_eq!(fs::read(version.join("foreign")).unwrap(), b"foreign root");
+    fs::remove_file(version.join(APP)).unwrap();
+    fs::rename(version.join("moved-original"), version.join(APP)).unwrap();
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.notes.iter().any(|note| note.contains("modified")));
+    assert!(!version.join("sub").join("removable").exists());
+    assert!(!version.join(APP).exists());
     cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
-    assert_eq!(fs::read(version.join(APP)).unwrap(), b"foreign replacement");
     assert_eq!(
         fs::read(version.join("sub").join("edited")).unwrap(),
         b"user modification"
@@ -428,4 +456,309 @@ fn publication_and_cleanup_wait_for_the_actual_cooperating_writer() {
         fs::read(temp.0.join("app").join("1.0").join(APP)).unwrap(),
         b"owned application"
     );
+}
+
+#[test]
+fn all_live_windows_exclude_retirement_before_any_helper_is_removed() {
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let first = use_version(&temp.0, "1.0").unwrap();
+    let second = use_version(&temp.0, "1.0").unwrap();
+    let version = temp.0.join("app").join("1.0");
+    let versions = ["1.0".to_owned()];
+    let assert_kept = || {
+        let cleaned = cleanup(&temp.0, &versions).unwrap();
+        assert!(cleaned.removed.is_empty());
+        assert!(cleaned.notes.iter().any(|note| note.contains("in use")));
+        assert_eq!(fs::read(version.join(APP)).unwrap(), b"owned application");
+        assert_eq!(
+            fs::read(version.join("sub").join("helper.exe")).unwrap(),
+            b"owned helper"
+        );
+    };
+    assert_kept();
+    drop(first);
+    assert_kept();
+    drop(second);
+    assert_eq!(cleanup(&temp.0, &versions).unwrap().removed, ["1.0"]);
+}
+
+#[test]
+fn retirement_rejects_new_startup_and_changed_resource_identity_or_bytes() {
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let receipt = receipts(&temp.0).receipts[0].clone();
+    let exclusive = lifecycle::exclusive(&temp.0, &receipt).unwrap();
+    assert!(use_version(&temp.0, "1.0").is_err());
+    drop(exclusive);
+    let resource = temp.0.join("app").join("1.0").join(LIFECYCLE_FILE);
+    fs::write(&resource, b"foreign resource").unwrap();
+    assert!(use_version(&temp.0, "1.0").is_err());
+    assert!(
+        cleanup(&temp.0, &["1.0".to_owned()])
+            .unwrap()
+            .removed
+            .is_empty()
+    );
+    assert_eq!(fs::read(&resource).unwrap(), b"foreign resource");
+    fs::rename(&resource, temp.0.join("retained-resource")).unwrap();
+    fs::write(&resource, LIFECYCLE_DOCUMENT).unwrap();
+    let reader = use_version(&temp.0, "1.0").unwrap();
+    drop(reader);
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert!(cleaned.notes.iter().any(|note| note.contains("replaced")));
+    assert_eq!(
+        fs::read(
+            temp.0
+                .join("app")
+                .join("1.0")
+                .join("sub")
+                .join("helper.exe")
+        )
+        .unwrap(),
+        b"owned helper"
+    );
+}
+
+#[test]
+fn legacy_packages_are_not_assumed_to_have_a_live_use_protocol() {
+    let temp = Temp::new();
+    let legacy = package_with_lifecycle(&[(APP, b"legacy app")], None);
+    publish_package(&temp.0, "1.0", &legacy, APP).unwrap();
+    assert!(receipts(&temp.0).receipts[0].usage.is_none());
+    assert!(for_launch(&temp.0, "1.0").unwrap().is_none());
+    assert!(use_version(&temp.0, "1.0").is_err());
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert!(
+        cleaned
+            .notes
+            .iter()
+            .any(|note| note.contains("no verified live-use"))
+    );
+    assert_eq!(
+        fs::read(temp.0.join("app").join("1.0").join(APP)).unwrap(),
+        b"legacy app"
+    );
+    let future = package_with_lifecycle(&[(APP, b"future app")], Some(b"future protocol"));
+    assert!(publish_package(&temp.0, "2.0", &future, APP).is_err());
+    assert!(!temp.0.join("app").join("2.0").exists());
+}
+
+#[test]
+fn another_owned_process_keeps_its_version_whole_until_actual_exit() {
+    use lucis_rover_platform::process::RunningProcess;
+    use std::process::Command;
+
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args([
+        "--exact",
+        "updates::tests::owned_usage_child",
+        "--ignored",
+        "--nocapture",
+    ]);
+    command
+        .env("LUCIS_ROVER_USAGE_TEST_ROOT", &temp.0)
+        .env("LUCIS_ROVER_USAGE_TEST_MODE", "direct");
+    let mut child = RunningProcess::start(&mut command, 4096).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !temp.0.join("usage-ready").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "owned child did not acquire its lease"
+        );
+        assert!(
+            child.poll().unwrap().is_none(),
+            "{:?}",
+            String::from_utf8_lossy(child.recent_stderr())
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert_eq!(
+        fs::read(
+            temp.0
+                .join("app")
+                .join("1.0")
+                .join("sub")
+                .join("helper.exe")
+        )
+        .unwrap(),
+        b"owned helper"
+    );
+    fs::write(temp.0.join("usage-release"), b"release").unwrap();
+    let status = loop {
+        if let Some(status) = child.poll().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "owned child did not exit");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(
+        status.success(),
+        "{:?}",
+        String::from_utf8_lossy(child.recent_stderr())
+    );
+    assert_eq!(
+        cleanup(&temp.0, &["1.0".to_owned()]).unwrap().removed,
+        ["1.0"]
+    );
+}
+
+#[test]
+#[ignore = "supervised owned child entrypoint; invoked by the parent lease regression"]
+fn owned_usage_child() {
+    use std::process::{Command, Stdio};
+
+    let root =
+        PathBuf::from(std::env::var_os("LUCIS_ROVER_USAGE_TEST_ROOT").expect("owned child root"));
+    let mode = std::env::var("LUCIS_ROVER_USAGE_TEST_MODE").expect("owned child mode");
+    let _usage = match mode.as_str() {
+        "launcher" => {
+            let usage = use_version(&root, "1.0").unwrap();
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "updates::tests::owned_usage_child",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("LUCIS_ROVER_USAGE_TEST_MODE", "retained")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            drop(usage.start(&mut command).unwrap());
+            return;
+        }
+        "direct" => Some(use_version(&root, "1.0").unwrap()),
+        "retained" => None,
+        _ => panic!("unsupported owned child mode"),
+    };
+    fs::write(root.join("usage-ready"), b"ready").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("usage-release").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "parent did not release its owned child"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn transferred_leases_outlive_the_launcher_before_application_initialization() {
+    use lucis_rover_platform::process::RunningProcess;
+    use std::process::Command;
+
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "updates::tests::owned_usage_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("LUCIS_ROVER_USAGE_TEST_ROOT", &temp.0)
+        .env("LUCIS_ROVER_USAGE_TEST_MODE", "launcher");
+    let mut process = RunningProcess::start(&mut command, 4096).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !temp.0.join("usage-ready").exists() || process.primary_status().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "owned launcher/child did not finish handoff"
+        );
+        assert!(
+            process.poll().unwrap().is_none(),
+            "{:?}",
+            String::from_utf8_lossy(process.recent_stderr())
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(process.primary_status().unwrap().success());
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert_eq!(
+        fs::read(
+            temp.0
+                .join("app")
+                .join("1.0")
+                .join("sub")
+                .join("helper.exe")
+        )
+        .unwrap(),
+        b"owned helper"
+    );
+    fs::write(temp.0.join("usage-release"), b"release").unwrap();
+    loop {
+        if let Some(status) = process.poll().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "owned descendant did not exit");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        cleanup(&temp.0, &["1.0".to_owned()]).unwrap().removed,
+        ["1.0"]
+    );
+}
+
+#[test]
+fn partial_retirement_blocks_late_direct_startup_and_resumes_without_replay() {
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let directory = temp.0.join("app").join("1.0");
+    let late_start = FileReference::open_snapshot(&directory.join(APP)).unwrap();
+    let cleaned = cleanup(&temp.0, &["1.0".to_owned()]).unwrap();
+    assert!(cleaned.removed.is_empty());
+    assert_eq!(fs::read(directory.join(APP)).unwrap(), b"owned application");
+    assert!(!directory.join("sub").join("helper.exe").exists());
+    assert!(use_version(&temp.0, "1.0").is_err());
+    assert!(for_launch(&temp.0, "1.0").is_err());
+    assert_eq!(retiring_versions(&temp.0).unwrap(), ["1.0"]);
+    drop(late_start);
+    assert_eq!(
+        cleanup(&temp.0, &["1.0".to_owned()]).unwrap().removed,
+        ["1.0"]
+    );
+    assert!(retiring_versions(&temp.0).unwrap().is_empty());
+    assert!(use_version(&temp.0, "1.0").is_err());
+    assert_eq!(
+        fs::read(directory.join(LIFECYCLE_FILE)).unwrap(),
+        lifecycle::RETIRED_DOCUMENT
+    );
+}
+
+#[test]
+fn startup_leases_need_no_writes() {
+    let temp = Temp::new();
+    publish_package(&temp.0, "1.0", &ordinary(), APP).unwrap();
+    let resource = temp.0.join("app").join("1.0").join(LIFECYCLE_FILE);
+    let original = fs::metadata(&resource).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&resource, permissions).unwrap();
+    let mut before: Vec<_> = fs::read_dir(&temp.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let usage = use_version(&temp.0, "1.0").unwrap();
+    assert!(for_launch(&temp.0, "1.0").unwrap().is_some());
+    let mut after: Vec<_> = fs::read_dir(&temp.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    before.sort();
+    after.sort();
+    assert_eq!(before, after);
+    assert_eq!(fs::read(&resource).unwrap(), LIFECYCLE_DOCUMENT);
+    drop(usage);
+    fs::set_permissions(&resource, original).unwrap();
 }

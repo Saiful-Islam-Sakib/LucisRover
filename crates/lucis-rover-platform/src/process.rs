@@ -29,6 +29,31 @@ pub use running::RunningProcess;
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
+/// Starts an independent application with process-lifetime copies of the supplied file
+/// leases. Its original thread cannot run before the handoff; no PID is reopened.
+pub fn spawn_retaining_files(
+    cmd: &mut Command,
+    files: &[&crate::fs::FileReference],
+) -> io::Result<Child> {
+    let mut child = cmd.creation_flags(CREATE_SUSPENDED.0).spawn()?;
+    let protected = (|| {
+        let primary = startup::primary_thread(&mut child)?;
+        for file in files {
+            file.retain_in_child(&child)?;
+        }
+        startup::resume(&primary)
+    })();
+    if let Err(error) = protected {
+        return Err(match child.kill().and_then(|()| child.wait()) {
+            Ok(_) => error,
+            Err(cleanup) => io::Error::other(format!(
+                "{error}; couldn't confirm cleanup of the newly created application: {cleanup}"
+            )),
+        });
+    }
+    Ok(child)
+}
+
 /// Lowers the calling worker's CPU and I/O priority, retaining the existing optional policy.
 pub fn background_priority() {
     use windows::Win32::System::Threading::{

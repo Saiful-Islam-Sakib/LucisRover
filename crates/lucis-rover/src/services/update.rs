@@ -91,6 +91,10 @@ pub fn frame_drawn() {
     }
 }
 
+pub fn retain_running_version() -> io::Result<()> {
+    lucis_rover_launcher::retain_running_version()
+}
+
 /// Runs before configuration is read. Interrupted restoration requires an explicit UI decision.
 pub fn before_start() {
     RESTORE_ERROR.get_or_init(|| {
@@ -114,25 +118,15 @@ fn restore_error() -> Option<&'static String> {
     RESTORE_ERROR.get().and_then(Option::as_ref)
 }
 
-/// Background cleanup at startup: drops versions beyond `keep`, leftover downloads and
-/// half-unpacked folders, and forgets failures of versions that are gone.
-fn housekeeping(keep: usize) -> Result<(), String> {
-    let Some(l) = layout() else { return Ok(()) };
+/// Cleans only producer-receipted outputs; unknown downloads and partial folders are retained.
+fn housekeeping(keep: usize) -> Result<Vec<String>, String> {
+    let Some(l) = layout() else {
+        return Ok(Vec::new());
+    };
+    let _writes = lock_directory_writes(&l.root).map_err(|error| error.to_string())?;
     let mut st = l.load().map_err(|error| error.to_string())?;
-    let downloads = l.root.join("downloads");
-    match fs::remove_dir_all(&downloads) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("Couldn't clean old update downloads: {error}")),
-    }
-    for entry in fs::read_dir(l.app_dir()).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        if entry.file_name().to_string_lossy().ends_with(".partial") {
-            fs::remove_dir_all(entry.path())
-                .map_err(|error| format!("Couldn't clean an incomplete update: {error}"))?;
-        }
-    }
-    l.prune(VERSION, keep)
+    let cleaned = l
+        .prune(VERSION, keep)
         .map_err(|error| format!("Couldn't inspect old app versions: {error}"))?;
     let installed = l.installed().map_err(|error| error.to_string())?;
     if st
@@ -142,7 +136,7 @@ fn housekeeping(keep: usize) -> Result<(), String> {
         st.save()
             .map_err(|error| format!("Couldn't save update housekeeping: {error}"))?;
     }
-    Ok(())
+    Ok(cleaned.notes)
 }
 
 /// Saves the current settings into this version's folder, so switching back to it later can
@@ -205,6 +199,8 @@ pub fn switch_to(version: &str, restore_settings: bool) -> Result<(), String> {
     if !l.version_exe(version).is_file() {
         return Err(format!("Version {version} isn't installed any more."));
     }
+    let _usage = lucis_rover_services::updates::for_launch(&l.root, version)
+        .map_err(|error| error.to_string())?;
     backup_config(l)?;
     let dir = l.version_dir(version);
     snapshots::request_restore(&dir.join(BACKUP), &dir.join(RESTORE), restore_settings)

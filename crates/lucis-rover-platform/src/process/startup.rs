@@ -75,7 +75,7 @@ pub(super) fn primary_thread(child: &mut Child) -> io::Result<OwnedHandle> {
 
 pub(super) fn resume(thread: &OwnedHandle) -> io::Result<()> {
     // SAFETY: the caller holds the sole original thread, validated against its still-live
-    // owned child after job assignment. Retaining this handle prevents thread-ID reuse.
+    // owned child after required ownership setup. Retaining it prevents thread-ID reuse.
     let suspended = unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) };
     match suspended {
         1 => Ok(()),

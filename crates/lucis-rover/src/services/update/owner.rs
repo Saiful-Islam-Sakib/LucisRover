@@ -291,7 +291,12 @@ fn spawn(
     tasks::spawn("app-update", wake, CancelToken::default(), move || {
         let result = match work {
             Work::Check(request) => check(request, &sender, &worker_wake),
-            Work::Housekeeping(keep) => super::housekeeping(keep).map(|()| Done::Housekept),
+            Work::Housekeeping(keep) => {
+                for note in super::housekeeping(keep)? {
+                    emit(&sender, &worker_wake, Event::Notice(note))?;
+                }
+                Ok(Done::Housekept)
+            }
             Work::Switch(version, restore) => {
                 super::switch_to(&version, restore).map(|()| Done::Switched)
             }

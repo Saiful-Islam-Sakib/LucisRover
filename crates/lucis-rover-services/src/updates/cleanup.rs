@@ -1,6 +1,6 @@
 use super::{
     artifacts::{Artifacts, Receipt, file_digest, invalid, pin_directory, pin_parents},
-    valid_version,
+    lifecycle, valid_version,
 };
 use lucis_rover_platform::fs::FileReference;
 use std::{io, path::Path};
@@ -47,6 +47,14 @@ pub(super) fn clean_tree(
         .collect();
     let mut remaining = Vec::new();
     for entry in entries.iter().rev() {
+        if receipt.retiring
+            && receipt
+                .usage
+                .as_ref()
+                .is_some_and(|usage| usage.resource == entry.identity)
+        {
+            continue;
+        }
         let path = root.join(&entry.path);
         let removed = (|| {
             let _parents = pin_parents(root, entry, &directories)?;
@@ -81,6 +89,10 @@ pub(super) fn clean_tree(
     if !receipt.entries.is_empty() {
         return Ok(false);
     }
+    if receipt.retiring {
+        result.note(format!("Retired application files in {}; its small lifecycle marker and any untracked data were kept.", root.display()));
+        return Ok(true);
+    }
     match directory.remove_at(root) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
@@ -95,24 +107,45 @@ pub(super) fn clean_tree(
 }
 
 /// Cleans only producer-receipted staging and requested versions. Unknown/edited data stays.
-/// The caller must retain exclusive lifecycle guards for requested installed versions.
+/// Older packages without a verified version-use contract are retained.
 pub fn cleanup(root: &Path, versions: &[String]) -> io::Result<Cleanup> {
     let mut artifacts = Artifacts::open(root)?;
     let mut result = Cleanup::default();
+    let mut eligible = Vec::new();
+    let mut usage = Vec::new();
     for version in versions {
         if !valid_version(version) {
             return Err(invalid("An update cleanup version is invalid."));
         }
-        if !artifacts
+        let receipt = artifacts
             .store
             .value()
             .receipts
             .iter()
-            .any(|receipt| receipt.version == *version && receipt.ready)
-        {
+            .find(|receipt| receipt.version == *version && receipt.ready);
+        let Some(receipt) = receipt else {
             result.note(format!(
                 "Version {version} has no producer receipt; its legacy or foreign files were kept."
             ));
+            continue;
+        };
+        if receipt.usage.is_none() {
+            result.note(format!(
+                "Version {version} has no verified live-use protocol; its files were kept."
+            ));
+            continue;
+        }
+        if eligible.contains(&version) {
+            continue;
+        }
+        match lifecycle::exclusive(root, receipt) {
+            Ok(lease) => {
+                eligible.push(version);
+                usage.push((version, lease));
+            }
+            Err(error) => {
+                result.note(format!("Version {version} is in use or its retirement could not be verified; all its files were kept: {error}"));
+            }
         }
     }
     for index in (0..artifacts.store.value().receipts.len()).rev() {
@@ -123,7 +156,7 @@ pub fn cleanup(root: &Path, versions: &[String]) -> io::Result<Cleanup> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
             Err(error) => return Err(error),
         };
-        let retiring = at_destination && versions.contains(&receipt.version) && receipt.ready;
+        let retiring = at_destination && eligible.contains(&&receipt.version) && receipt.ready;
         if at_destination && !retiring {
             continue;
         }
@@ -133,6 +166,16 @@ pub fn cleanup(root: &Path, versions: &[String]) -> io::Result<Cleanup> {
                 receipt.version
             ));
             continue;
+        }
+        if retiring {
+            receipt.retiring = true;
+            artifacts.store.edit()?.receipts[index] = receipt.clone();
+            artifacts.save()?;
+            let guard = usage
+                .iter_mut()
+                .find(|(version, _)| **version == receipt.version)
+                .ok_or_else(|| invalid("The exclusive version retirement guard is missing."))?;
+            guard.1.mark()?;
         }
         let path = if retiring {
             destination
@@ -150,4 +193,16 @@ pub fn cleanup(root: &Path, versions: &[String]) -> io::Result<Cleanup> {
         }
     }
     Ok(result)
+}
+
+pub fn retiring_versions(root: &Path) -> io::Result<Vec<String>> {
+    let artifacts = Artifacts::open(root)?;
+    Ok(artifacts
+        .store
+        .value()
+        .receipts
+        .iter()
+        .filter(|receipt| receipt.retiring)
+        .map(|receipt| receipt.version.clone())
+        .collect())
 }

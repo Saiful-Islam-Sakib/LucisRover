@@ -31,6 +31,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn serve() -> Result<(), String> {
+    lucis_rover_launcher::retain_running_version().map_err(|error| error.to_string())?;
     let mut args = std::env::args_os().skip(1);
     let drives = match args.next().as_deref() {
         Some(a) if a == OsStr::new("--pipe") => None,

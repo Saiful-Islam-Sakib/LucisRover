@@ -18,6 +18,7 @@ serde.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+zip.workspace = true
 
 [build-dependencies]
 embed-manifest.workspace = true

@@ -16,9 +16,13 @@ mod artifacts;
 #[cfg(windows)]
 mod cleanup;
 #[cfg(windows)]
+mod lifecycle;
+#[cfg(windows)]
 mod publication;
 #[cfg(windows)]
-pub use cleanup::{Cleanup, cleanup};
+pub use cleanup::{Cleanup, cleanup, retiring_versions};
+#[cfg(windows)]
+pub use lifecycle::{LIFECYCLE_DOCUMENT, LIFECYCLE_FILE, VersionUse, for_launch, use_version};
 #[cfg(windows)]
 pub use publication::publish_package;
 

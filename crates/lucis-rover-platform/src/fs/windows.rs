@@ -10,10 +10,11 @@ use std::{
         io::{AsRawHandle, FromRawHandle},
     },
     path::Path,
+    process::Child,
 };
 use windows::{
     Win32::{
-        Foundation::{GENERIC_READ, HANDLE},
+        Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, GENERIC_READ, HANDLE},
         Storage::FileSystem::{
             CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
             FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
@@ -26,6 +27,7 @@ use windows::{
             GetFinalPathNameByHandleW, MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile,
             SetFileInformationByHandle, VOLUME_NAME_GUID,
         },
+        System::Threading::GetCurrentProcess,
     },
     core::PCWSTR,
 };
@@ -191,6 +193,25 @@ pub fn link_count(file: &File) -> io::Result<u64> {
 }
 
 impl FileReference {
+    pub(crate) fn retain_in_child(&self, child: &Child) -> io::Result<()> {
+        let mut retained = HANDLE::default();
+        // SAFETY: both original handles remain borrowed for the synchronous duplication.
+        // The new, non-inheritable handle belongs to the owned child's handle table, not
+        // this process. Windows closes it at that child's exit; it is never a parent HANDLE.
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                handle(&self.file),
+                HANDLE(child.as_raw_handle()),
+                &mut retained,
+                0,
+                false,
+                DUPLICATE_SAME_ACCESS,
+            )
+        }
+        .map_err(io_error)
+    }
+
     pub fn from_file(file: &File) -> io::Result<Self> {
         reference(reopen(file, FILE_READ_ATTRIBUTES.0, SHARE_ALL)?)
     }

@@ -4692,6 +4692,50 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   Legacy app download/extraction/pruning bypasses, remaining R3/Phase 4-5 and final
   workspace/system/regression gates are still unfinished.
 
+### Live installed-version retirement protection (complete)
+- The signed package's lifecycle document supplies a no-write shared runtime lease.
+  App and helper retain the same installed-layout policy and process-lifetime guard,
+  before configuration or pipe work. The launcher duplicates actual file/directory
+  leases into its original suspended child before entry execution; launcher exit or
+  an old healthy marker cannot release the child's protection early.
+- Guarded pruning excludes running/selected versions and preserves legacy/unreceipted
+  packages. Exclusive retirement verifies the original directory, lifecycle identity
+  and original app body before touching helpers. Durable receipt intent precedes the
+  retired marker; synced marker bytes precede payload cleanup. Late direct startup
+  refuses retirement, and interrupted cleanup resumes even with no remaining EXE.
+  Small retired marker directories, foreign downloads/partial folders and edited or
+  untracked contents remain. Cleanup diagnostics reach the existing owned updater FIFO.
+- Seven new runnable service cases, three launcher integration cases and one shared
+  entrypoint case cover multiple readers, changed inputs, legacy packages, actual
+  owned child exit/handoff, partial retirement and no-write startup. The strengthened
+  pruning case holds a helper across EXE removal, then resumes independently of the
+  installed-version enumeration/retention count.
+  All **104 selected cases pass / two supervised entrypoints ignored** (44 services,
+  thirteen launcher, fourteen app updater, 25 platform process, eight helper), formatting,
+  strict five-package all-target Clippy, app/helper/launcher builds and whitespace
+  (`update-retirement-entrypoints-verified-gate`).
+- Initial nested test placement, intentional child-discard lint, read-only fixture
+  teardown and ZIP-name ordering were corrected before the final gate. One earlier
+  pruning fixture failed during receipt publication with Windows error 5; the isolated
+  case and full final gate pass, but its original blocker is unestablished. A version-
+  specific failure diagnostic is retained for final regression; no transient-access
+  fix is claimed. Release staging's actual lifecycle expression and three-entry ZIP
+  contract are checked without release signing, download or installer execution.
+- Native installed app **3424 exits zero**, with actual exact-byte startup restoration,
+  restored Settings loading and unchanged lifecycle/trust/version/backup/fixture hashes.
+  The intended Updates presentation is visually verified, without pixel-equivalence,
+  real helper/UAC or pending-retirement native UI claims. App SHA:
+  `B233A3E0DB3D6C47EC75FE641B849764DFDDDC7D6157B646F49DCAC5206733B4`.
+  Evidence: `refactor-update-tasks/retirement-entrypoints-final-gate.log` and
+  `native-config-restore-success-retirement.{json,png}`. Only owned processes/files or
+  injected effects; no shared clipboard/Bin/account/credential/installer/registry/
+  mount/disk mutation. Passive startup can request read-only WSL list.
+  Existing local launcher/Zip dependency edges only, unchanged versions.
+  This is cooperating-client lifecycle safety, not arbitrary local tampering/namespace
+  CAS, power-loss, legacy-cleaner or external-descendant guarantees. Artifact checkpoint:
+  `dbaf916`. Production download/extraction adoption, other R3/Phase 4-5 and full
+  workspace/final system/regression gates remain unfinished.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
