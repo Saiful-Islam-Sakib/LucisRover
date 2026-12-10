@@ -2,6 +2,7 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    thread,
     time::Duration,
 };
 
@@ -92,18 +93,19 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
 
     /// Serializes cooperating writers and rejects changed snapshots; this is not native CAS.
     pub fn save(&mut self) -> io::Result<()> {
-        self.save_with_lock_wait(Duration::from_secs(2), |_| {})
+        self.save_with_lock_wait(Duration::from_secs(2), |_| {}, thread::sleep)
     }
 
     #[cfg(test)]
     fn save_using(&mut self, after_publish: impl FnOnce(&Path)) -> io::Result<()> {
-        self.save_with_lock_wait(Duration::ZERO, after_publish)
+        self.save_with_lock_wait(Duration::ZERO, after_publish, thread::sleep)
     }
 
     fn save_with_lock_wait(
         &mut self,
         wait: Duration,
         after_publish: impl FnOnce(&Path),
+        pause: impl FnMut(Duration),
     ) -> io::Result<()> {
         if !self.is_dirty() {
             return Ok(());
@@ -139,10 +141,35 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
                 "The configuration changed outside this loaded snapshot. The newer file was kept; reload or recover it before saving.",
             ));
         }
+        let recovery = self.recovery_path()?;
+        let path = &self.path;
+        let expected = self.base;
+        let limit = self.limit;
         let unconfirmed = &mut self.unconfirmed;
-        publish_bytes(&self.path, &bytes, self.base.is_some(), || {
-            *unconfirmed = Some(wanted);
-        })?;
+        publish_bytes(
+            path,
+            &bytes,
+            expected.is_some(),
+            || *unconfirmed = Some(wanted),
+            || {
+                match FileReference::open(&recovery) {
+                    Ok(_) => {
+                        return Err(io::Error::other(
+                            "A configuration recovery entry appeared during publication. Both files were kept; review recovery before saving.",
+                        ));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+                if read_bytes(path, limit)?.as_deref().map(blake3::hash) != expected {
+                    return Err(io::Error::other(
+                        "The configuration changed while publication was blocked. The newer file was kept; reload or recover it before saving.",
+                    ));
+                }
+                Ok(())
+            },
+            pause,
+        )?;
         after_publish(&self.path);
         let confirmed = read_bytes(&self.path, self.limit)
             .map_err(|error| {
@@ -186,21 +213,53 @@ fn publish_bytes(
     bytes: &[u8],
     replace: bool,
     before_publish: impl FnOnce(),
+    mut before_retry: impl FnMut() -> io::Result<()>,
+    mut pause: impl FnMut(Duration),
 ) -> io::Result<()> {
-    let (mut created, staging) = stage(path)?;
+    let (mut created, staging) = stage(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Couldn't create configuration staging for {}: {error}",
+                path.display()
+            ),
+        )
+    })?;
     if let Err(error) = created
         .file_mut()
         .write_all(bytes)
         .and_then(|()| created.file_mut().sync_all())
     {
-        return Err(cleanup_error(error, created.discard()));
+        return Err(cleanup_error(
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Couldn't write and flush configuration staging {}: {error}",
+                    staging.display()
+                ),
+            ),
+            created.discard(),
+        ));
     }
     let reference = match FileReference::from_file(created.file_mut()) {
         Ok(reference) => reference,
         Err(error) => return Err(cleanup_error(error, created.discard())),
     };
     before_publish();
-    let published = created.publish(path, replace);
+    let published = created.publish_with_retry(path, replace, |delay| {
+        pause(delay);
+        before_retry()
+    });
+    let published = published.map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Couldn't publish configuration staging {} at {}: {error}",
+                staging.display(),
+                path.display()
+            ),
+        )
+    });
     drop(created);
     if let Err(error) = published {
         // Only remove the still-matching staging entry, never the published name.

@@ -158,13 +158,110 @@ fn conflicting_writers_and_native_delete_sharing_fail_before_losing_existing_dat
     drop(lock);
     {
         let _reader = osfs::open_snapshot(&fixture.path()).unwrap();
-        assert!(store.save().is_err());
+        let error = store.save().unwrap_err().to_string();
+        assert!(error.contains("Couldn't publish configuration staging"));
+        assert!(error.contains(&fixture.path().display().to_string()));
         assert_eq!(osfs::read(&fixture.path()).unwrap(), old);
         assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
     }
     store.save().unwrap();
     assert_eq!(fixture.open().value().text, "after");
     assert!(!store.is_dirty());
+}
+
+#[test]
+fn temporary_delete_sharing_retries_only_the_same_created_configuration() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "before".into();
+    store.save().unwrap();
+    let original = osfs::read(&fixture.path()).unwrap();
+    let mut reader = Some(osfs::open_snapshot(&fixture.path()).unwrap());
+    store.edit().unwrap().text = "after".into();
+    let mut staged = None;
+    let mut pauses = 0;
+    store
+        .save_with_lock_wait(
+            Duration::ZERO,
+            |_| {},
+            |_| {
+                assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+                let entries: Vec<_> = fs::read_dir(&fixture.0)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| path != &fixture.path())
+                    .collect();
+                assert_eq!(entries.len(), 1);
+                let reference = FileReference::open(&entries[0]).unwrap();
+                if let Some(staged) = &staged {
+                    assert_eq!(reference.identity(), *staged);
+                }
+                staged = Some(reference.identity());
+                pauses += 1;
+                if pauses == 2 {
+                    drop(reader.take());
+                }
+            },
+        )
+        .unwrap();
+    assert!(pauses >= 2);
+    assert_eq!(
+        FileReference::open(&fixture.path()).unwrap().identity(),
+        staged.unwrap()
+    );
+    assert_eq!(fixture.open().value().text, "after");
+    assert!(!store.is_dirty());
+    assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
+}
+
+#[test]
+fn publication_retry_rechecks_changed_primary_and_new_recovery_without_replacing_either() {
+    for recovery in [false, true] {
+        let fixture = Fixture::new();
+        let mut store = fixture.open();
+        store.edit().unwrap().text = "before".into();
+        store.save().unwrap();
+        let original = osfs::read(&fixture.path()).unwrap();
+        let mut reader = Some(osfs::open_snapshot(&fixture.path()).unwrap());
+        store.edit().unwrap().text = "pending".into();
+        let changed = if recovery {
+            store.recovery_path().unwrap()
+        } else {
+            fixture.path()
+        };
+        let mut pauses = 0;
+        let error = store
+            .save_with_lock_wait(
+                Duration::ZERO,
+                |_| {},
+                |_| {
+                    pauses += 1;
+                    drop(reader.take());
+                    osfs::write(&changed, b"external input must survive").unwrap();
+                },
+            )
+            .unwrap_err()
+            .to_string();
+        assert_eq!(pauses, 1);
+        assert!(error.contains(if recovery {
+            "recovery entry appeared"
+        } else {
+            "configuration changed"
+        }));
+        assert_eq!(
+            osfs::read(&changed).unwrap(),
+            b"external input must survive"
+        );
+        if recovery {
+            assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+        }
+        assert_eq!(
+            fs::read_dir(&fixture.0).unwrap().count(),
+            1 + usize::from(recovery)
+        );
+        assert!(store.is_dirty());
+        assert_eq!(store.value().text, "pending");
+    }
 }
 
 #[test]

@@ -161,6 +161,15 @@ start, through the `.restore-config` marker. "Versions to keep" (1–10, default
 pruning at startup. Only producer-receipted outputs are eligible for automatic cleanup;
 unknown downloads, partial folders, edited files and untracked data are retained.
 
+### Publication retries
+
+Blocked native publication retries only the retained creator object's rename, never package
+extraction or a user operation. Access/sharing/lock denials receive at most four requested
+backoffs (10/20/40/80 ms); permanent failures remain explicit. Configuration replacements
+recheck the loaded source hash and absence of recovery input before every retry. Version
+directories and new recovery files still never replace existing destinations. This is not
+an overall native-I/O deadline or arbitrary namespace compare-and-swap guarantee.
+
 ### Startup health acknowledgment
 
 After its initial frames, an installed app creates `.started-ok` only when that name is

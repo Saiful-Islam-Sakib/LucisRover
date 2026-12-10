@@ -318,7 +318,7 @@ fn unchanged(expected: Option<&RetainedFile>, path: &Path) -> io::Result<()> {
 }
 
 fn publish_confirmed(path: &Path, bytes: &[u8], limit: u64) -> io::Result<RetainedFile> {
-    publish_bytes(path, bytes, false, || {})?;
+    publish_bytes(path, bytes, false, || {}, || Ok(()), std::thread::sleep)?;
     let (file, _) = RetainedFile::open(path, limit)?
         .ok_or_else(|| io::Error::other("The published recovery file disappeared."))?;
     if file.hash != blake3::hash(bytes) || !file.reference.matches_path(path)? {
@@ -380,7 +380,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
                 ));
             }
             None => {
-                publish_bytes(&path, &bytes, false, || {})?;
+                publish_bytes(&path, &bytes, false, || {}, || Ok(()), std::thread::sleep)?;
                 after_publish(&path);
                 let confirmed = read_bytes(&path, limit).map_err(|error| {
                     io::Error::new(

@@ -12,6 +12,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle},
     },
     path::Path,
+    time::Duration,
 };
 use windows::{
     Wdk::{
@@ -132,6 +133,32 @@ impl CreatedEntry {
             ));
         }
         rename(&self.file, destination, replace)
+    }
+
+    /// Retries only a blocked native rename of this creator's object.
+    /// The callback waits/revalidates before each retry; an error stops publication.
+    pub fn publish_with_retry(
+        &self,
+        destination: &Path,
+        replace: bool,
+        mut before_retry: impl FnMut(Duration) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut retries = 0;
+        loop {
+            match self.publish(destination, replace) {
+                Err(error) if matches!(error.raw_os_error(), Some(5 | 32 | 33)) && retries < 4 => {
+                    if retries == 0 {
+                        eprintln!(
+                            "Publication at {} was blocked; retrying only the created object's rename: {error}",
+                            destination.display()
+                        );
+                    }
+                    before_retry(Duration::from_millis(10 << retries))?;
+                    retries += 1;
+                }
+                result => return result,
+            }
+        }
     }
 }
 
@@ -280,6 +307,7 @@ fn open_child(
 
 #[cfg(test)]
 mod tests {
+    use super::super::FileReference;
     use super::*;
     use std::{
         ffi::OsString,
@@ -383,6 +411,93 @@ mod tests {
         drop(directory);
         assert!(!moved.exists());
         assert_eq!(std::fs::read(path.join("item")).unwrap(), b"foreign");
+    }
+
+    #[test]
+    fn directory_publication_retry_retains_the_creator_after_staging_path_replacement() {
+        let temp = Temp::new();
+        let stage = temp.0.join("stage");
+        let moved = temp.0.join("moved");
+        let destination = temp.0.join("published");
+        let directory = CreatedEntry::create_directory(&stage).unwrap();
+        let expected = directory.identity().unwrap();
+        let mut child = directory.create_file_child(OsStr::new("item")).unwrap();
+        child.file_mut().write_all(b"owned output").unwrap();
+        drop(child);
+        let mut reader = Some(FileReference::open_snapshot(&stage.join("item")).unwrap());
+        assert!(directory.publish(&destination, false).is_err());
+        let mut retries = 0;
+        directory
+            .publish_with_retry(&destination, false, |_| {
+                retries += 1;
+                if retries == 1 {
+                    drop(reader.take());
+                    std::fs::rename(&stage, &moved)?;
+                    std::fs::create_dir(&stage)?;
+                    std::fs::write(stage.join("proof"), b"foreign staging")?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(retries > 0);
+        assert_eq!(
+            FileReference::open(&destination).unwrap().identity(),
+            expected
+        );
+        assert_eq!(
+            std::fs::read(destination.join("item")).unwrap(),
+            b"owned output"
+        );
+        assert_eq!(
+            std::fs::read(stage.join("proof")).unwrap(),
+            b"foreign staging"
+        );
+        assert!(!moved.exists());
+    }
+
+    #[test]
+    fn directory_publication_retry_preserves_racing_destinations_and_explicit_abort() {
+        for abort in [false, true] {
+            let temp = Temp::new();
+            let stage = temp.0.join("stage");
+            let destination = temp.0.join("published");
+            let directory = CreatedEntry::create_directory(&stage).unwrap();
+            let mut child = directory.create_file_child(OsStr::new("item")).unwrap();
+            child.file_mut().write_all(b"owned output").unwrap();
+            drop(child);
+            let mut reader = Some(FileReference::open_snapshot(&stage.join("item")).unwrap());
+            let mut retries = 0;
+            let error = directory
+                .publish_with_retry(&destination, false, |_| {
+                    retries += 1;
+                    if retries == 1 {
+                        drop(reader.take());
+                        std::fs::create_dir(&destination)?;
+                        std::fs::write(destination.join("proof"), b"foreign destination")?;
+                    }
+                    if abort {
+                        Err(io::Error::other("owned explicit publication abort"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap_err();
+            assert!(retries > 0);
+            if abort {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("owned explicit publication abort")
+                );
+            } else {
+                assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            }
+            assert_eq!(std::fs::read(stage.join("item")).unwrap(), b"owned output");
+            assert_eq!(
+                std::fs::read(destination.join("proof")).unwrap(),
+                b"foreign destination"
+            );
+        }
     }
 
     #[test]

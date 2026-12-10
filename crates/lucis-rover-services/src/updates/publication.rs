@@ -303,12 +303,17 @@ pub(super) fn publish_using(
         tree.directories.clear();
         released = true;
         before_publish(&stage_path);
-        tree.root.publish(&destination, false).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("Couldn't publish the actual created update directory: {error}"),
-            )
-        })?;
+        tree.root
+            .publish_with_retry(&destination, false, |delay| {
+                std::thread::sleep(delay);
+                Ok(())
+            })
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Couldn't publish the actual created update directory: {error}"),
+                )
+            })?;
         published = true;
         artifacts.store.edit()?.receipts[index].published = true;
         artifacts.save()

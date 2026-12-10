@@ -4847,6 +4847,41 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   durability are not claimed. This is a source/coverage audit, with no product change
   or new full-workspace/native-system result; the preceding item gates remain the evidence.
 
+### Retained-object publication retries (complete)
+- The recovery closure gate reproduced the earlier native receipt-save error 5.
+  Precise creation/write/publication diagnostics narrowed it to atomic rename; bounded
+  repetition reproduced a second receipt-save failure and an actual version-directory
+  publication failure. The actor causing the denial remains unidentified. No antivirus,
+  permissions repair or serialization-bug explanation is claimed.
+- One safe platform `CreatedEntry::publish_with_retry` now serves both typed metadata
+  and update-directory publication. It retains the original creator and retries only
+  native rename for access/sharing/lock denials, with four requested 10/20/40/80 ms
+  backoffs and explicit first-denial diagnostics. It never re-encodes, re-extracts,
+  re-creates outputs, repeats injected hooks or replays file/backend operations.
+  Permanent/other failures remain explicit, with exact owned-only staging cleanup.
+  Configuration retries freshly reject changed primary bytes or any newly appearing
+  recovery entry. Directory/recovery publication remains atomic no-replace.
+- Four new owned regressions exercise real native sharing denials, release of the
+  blocker, unchanged staging identity, changed primary/recovery inputs, directory
+  pathname replacement, a racing destination and explicit retry cancellation.
+  The existing permanent-denial case retains its old bytes/dirty state and now checks
+  actionable publication-path diagnostics. No new dependency/version/unsafe site.
+- Final selected gate: **215 passed / two supervised entrypoints ignored**
+  (51 platform filesystem, 49 services, sixteen launcher, 99 app persistence/recovery/
+  shutdown/dependent cases), formatting, strict four-package all-target Clippy,
+  app/launcher builds and whitespace (`retained-publication-final-gate`).
+  All **twelve repeated 49-case shared-service rounds pass** after both publication
+  callers adopt the retained-object boundary. Those are repeated invocations, not
+  588 different regressions. Earlier failed probes remain recorded, not discarded.
+  Evidence: `refactor-update-tasks/{persistence-closure-gate.log,
+  persistence-publication-diagnosis.log,persistence-rename-repeated-gate.log,
+  retained-publication-{repeated,final}-gate.log}`.
+- Only owned fixtures/readers/processes were used; no shared clipboard/Bin, user data,
+  installer/UAC, credential/account, registry/mount/disk mutation or new native app
+  replay. This handles bounded publication interference, not all native I/O failures,
+  hostile namespace changes, power loss or guaranteed external-process behavior.
+  Overall Phase 3-5/final workspace/system regression remain incomplete.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
