@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn exact_json_resolution_preserves_selected_bytes_native_names_and_recovery_hashes() {
+    let fixture = Fixture::new();
+    let name = OsString::from_wide(&[
+        b's' as u16,
+        0xd800,
+        b'.' as u16,
+        b'j' as u16,
+        b's' as u16,
+        b'o' as u16,
+        b'n' as u16,
+    ]);
+    let path = fixture.0.join(name);
+    let alias = fixture.0.join("s\u{fffd}.json");
+    let original = b"corrupt original configuration";
+    let selected = b" \r\n{ \"text\": \"restored\", \"version\": 1 }\n\t";
+    osfs::write(&path, original).unwrap();
+    osfs::write(&alias, b"unrelated display alias").unwrap();
+    let reference = FileReference::open(&path).unwrap();
+    let (mut store, review) =
+        JsonStore::<Document>::review_unloaded(&path, 4096, Document::default()).unwrap();
+    let files = store.resolve_bytes(review, selected).unwrap();
+    let archived = files.primary.unwrap();
+    assert_eq!(osfs::read(&archived).unwrap(), original);
+    assert!(reference.matches_path(&archived).unwrap());
+    assert_eq!(osfs::read(&path).unwrap(), selected);
+    assert_eq!(osfs::read(&alias).unwrap(), b"unrelated display alias");
+    assert_eq!(store.value().text, "restored");
+    assert!(!store.is_dirty());
+    let restarted = JsonStore::open(&path, 4096, Document::default()).unwrap();
+    assert_eq!(restarted.value(), store.value());
+    assert!(!restarted.is_dirty());
+    store.edit().unwrap().text = "later pending state".into();
+    let recovery = store.export_recovery().unwrap();
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&osfs::read(&recovery).unwrap()).unwrap();
+    assert_eq!(
+        metadata["base"].as_str().unwrap(),
+        blake3::hash(selected).to_hex().as_str()
+    );
+    assert_eq!(osfs::read(&path).unwrap(), selected);
+}
+
+#[test]
+fn invalid_or_oversized_exact_json_cannot_archive_or_replace_reviewed_inputs() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    store.edit().unwrap().text = "original configuration".into();
+    store.save().unwrap();
+    let original = osfs::read(&fixture.path()).unwrap();
+    let oversized = vec![b' '; 4097];
+    for selected in [b"{]".as_slice(), oversized.as_slice()] {
+        let review = store.recovery_snapshot(store.value().clone()).unwrap();
+        assert!(store.resolve_bytes(review, selected).is_err());
+        assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
+        assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
+        assert!(!store.is_dirty());
+    }
+}
+
+#[test]
 fn failed_marker_archival_retains_published_output_and_restart_protection_until_explicit_retry() {
     let fixture = Fixture::new();
     let mut store = fixture.open();

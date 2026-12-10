@@ -150,10 +150,36 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         self.resolve_snapshot_using(snapshot, selected, |_| {})
     }
 
+    /// Preserves the selected JSON bytes exactly, including formatting used by recovery hashes.
+    pub fn resolve_bytes(
+        &mut self,
+        snapshot: RecoverySnapshot<T>,
+        selected: &[u8],
+    ) -> io::Result<ResolutionFiles> {
+        if selected.len() as u64 > self.limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The selected configuration exceeds its byte limit; no input was archived.",
+            ));
+        }
+        let value = decode(selected)?;
+        self.resolve_encoded_snapshot(snapshot, value, |_, _| Ok(selected.to_vec()), |_| {})
+    }
+
     pub(super) fn resolve_snapshot_using(
         &mut self,
         snapshot: RecoverySnapshot<T>,
         selected: T,
+        after_archive: impl FnOnce(&Path),
+    ) -> io::Result<ResolutionFiles> {
+        self.resolve_encoded_snapshot(snapshot, selected, encode, after_archive)
+    }
+
+    fn resolve_encoded_snapshot(
+        &mut self,
+        snapshot: RecoverySnapshot<T>,
+        selected: T,
+        encode_selected: impl FnOnce(&T, u64) -> io::Result<Vec<u8>>,
         after_archive: impl FnOnce(&Path),
     ) -> io::Result<ResolutionFiles> {
         if snapshot.path != self.path || snapshot.revision != self.revision {
@@ -165,7 +191,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             .revision
             .checked_add(1)
             .ok_or_else(|| io::Error::other("The configuration revision limit was reached."))?;
-        let selected_bytes = encode(&selected, self.limit)?;
+        let selected_bytes = encode_selected(&selected, self.limit)?;
         let retained_bytes = encode(
             &Recovery {
                 version: VERSION,

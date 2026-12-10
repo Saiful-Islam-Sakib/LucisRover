@@ -4593,6 +4593,22 @@ Remaining platform/provider extraction, Phase 5 and the final system/regression 
   action is run. Native-isolation checkpoint is `7c71530`; final workspace/system,
   backup/restore/publication ownership and other remaining Phase 3-5 work stay open.
 
+### Exact-byte protected JSON resolution (complete)
+- Shared recovery now accepts bounded, validated JSON bytes without reserialization.
+  The existing archive/revision/object guards and typed-resolution behavior remain;
+  formatting-sensitive source hashes survive configuration snapshot restoration.
+- Two focused owned-file regressions cover exact original-object archival, native
+  UTF-16 names/display-alias preservation, selected bytes, reopen/baseline compatibility
+  and subsequent recovery hashes. Invalid/oversized selections leave reviewed inputs
+  and the directory unchanged.
+- All **26 selected cases pass / one supervised entrypoint ignored** (seventeen
+  shared-store/nine launcher cases), formatting, strict services/launcher/app all-target
+  Clippy and whitespace pass (`exact-json-resolution-gate`). The added reopen assertion
+  also passes the focused services gate. No production restore caller adopts the API
+  yet; this is the prerequisite for protected version configuration snapshots.
+  Installer selection is committed as `5829c15`. Backup/restore, update publication
+  and the remaining Phase 3-5/final workspace/system gates stay open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
