@@ -94,8 +94,9 @@ pub trait Platform {
     }
 
     /// Atomically moves without replacing another item. Cross-volume failure leaves the source
-    /// intact; the executor handles copy/delete separately. Same-item case-only renames may succeed.
-    fn move_no_replace(&self, _src: &Path, _dst: &Path) -> io::Result<()> {
+    /// intact; the executor handles copy/delete separately. The returned identity belongs to the
+    /// actual moved object, not a later destination lookup. Same-item case-only renames may succeed.
+    fn move_no_replace(&self, _src: &Path, _dst: &Path) -> io::Result<FileIdentity> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "atomic no-replace moves aren't supported by this platform",

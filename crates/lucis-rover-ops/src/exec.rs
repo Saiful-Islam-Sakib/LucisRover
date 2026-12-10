@@ -1297,7 +1297,10 @@ impl Executor<'_> {
             identity: reference.identity(),
         });
         let move_file = |destination: &Path| match &owned {
-            Some(owned) => self.platform.move_owned_no_replace(owned, destination),
+            Some(owned) => self
+                .platform
+                .move_owned_no_replace(owned, destination)
+                .map(|()| owned.identity),
             None => self.platform.move_no_replace(src, destination),
         };
         let result = move_file(&destination);
@@ -1321,15 +1324,18 @@ impl Executor<'_> {
                 };
                 destination = resolved;
                 match &owned {
-                    Some(owned) => self.platform.move_owned_no_replace(owned, &destination),
+                    Some(owned) => self
+                        .platform
+                        .move_owned_no_replace(owned, &destination)
+                        .map(|()| owned.identity),
                     None => self.platform.move_no_replace(src, &destination),
                 }
             }
             result => result,
         };
         let dst = destination;
-        match result {
-            Ok(()) => {}
+        let identity = match result {
+            Ok(identity) => identity,
             // ERROR_NOT_SAME_DEVICE: different drives, so copy then delete.
             Err(e) if e.raw_os_error() == Some(17) => {
                 if real_dir {
@@ -1372,21 +1378,14 @@ impl Executor<'_> {
                 return self.finish_move(&source, &destination, size, trash);
             }
             Err(e) => return Err(fail("move", src)(e)),
-        }
-        self.undo.push(match expected {
-            Some(identity) => Step::MoveOwned {
-                src: OwnedFile {
-                    path: dst.clone(),
-                    identity,
-                },
-                dst: src.to_path_buf(),
-                size,
+        };
+        self.undo.push(Step::MoveOwned {
+            src: OwnedFile {
+                path: dst.clone(),
+                identity,
             },
-            None => Step::Move {
-                src: dst.clone(),
-                dst: src.to_path_buf(),
-                size,
-            },
+            dst: src.to_path_buf(),
+            size,
         });
         self.results.push(dst);
         Ok(Outcome::Done)
@@ -1645,7 +1644,7 @@ mod tests {
     }
 
     impl Platform for CrossDevice {
-        fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+        fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<FileIdentity> {
             Err(io::Error::from_raw_os_error(17))
         }
 
@@ -1670,12 +1669,18 @@ mod tests {
     }
 
     impl Platform for BinPlatform {
-        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
+            let reference = FileReference::open(src)?;
             match osfs::symlink_metadata(dst) {
-                Ok(_) if !same_path(src, dst) => Err(io::ErrorKind::AlreadyExists.into()),
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => osfs::rename(src, dst),
+                Ok(_) if !same_path(src, dst) => return Err(io::ErrorKind::AlreadyExists.into()),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
             }
+            #[cfg(windows)]
+            reference.move_at_no_replace(src, dst)?;
+            #[cfg(not(windows))]
+            osfs::rename(src, dst)?;
+            Ok(reference.identity())
         }
         fn can_trash(&self, _: &Path) -> bool {
             true
@@ -1799,7 +1804,7 @@ mod tests {
     }
 
     impl Platform for FaultBin<'_> {
-        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
             self.bin.move_no_replace(src, dst)
         }
 
@@ -2902,7 +2907,7 @@ mod tests {
     fn unsupported_cross_volume_link_kinds_fail_before_conflict_questions() {
         struct UnsupportedLink;
         impl Platform for UnsupportedLink {
-            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<FileIdentity> {
                 Err(io::Error::from_raw_os_error(17))
             }
 

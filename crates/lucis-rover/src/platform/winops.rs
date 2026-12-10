@@ -8,11 +8,11 @@ use lucis_rover_ops::{
     platform::{CopyResult, Platform, RestoreReceipt, TrashError, TrashReceipt, TrashResult},
     step::{LinkKind, OwnedFile, Ticket},
 };
-use lucis_rover_platform::fs::FileReference;
 pub(super) use lucis_rover_platform::fs::recycle::record::{info_file_bytes, read_info_file};
 #[cfg(test)]
 pub(super) use lucis_rover_platform::fs::volume::long_path;
 pub use lucis_rover_platform::fs::volume::volume_root;
+use lucis_rover_platform::fs::{FileIdentity, FileReference};
 use std::{
     ffi::OsString,
     fs,
@@ -28,8 +28,10 @@ pub(super) fn move_no_replace(source: &Path, destination: &Path) -> io::Result<(
 pub struct WinPlatform;
 
 impl Platform for WinPlatform {
-    fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
-        move_no_replace(src, dst)
+    fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
+        let reference = FileReference::open(src)?;
+        reference.move_at_no_replace(src, dst)?;
+        Ok(reference.identity())
     }
 
     fn volume_id(&self, path: &Path) -> Option<String> {
@@ -395,6 +397,172 @@ mod tests {
     }
 
     #[test]
+    fn same_volume_move_history_preserves_replacements_through_undo_redo_and_restart() {
+        use lucis_rover_ops::journal::Journal;
+
+        for directory in [false, true] {
+            for redo in [false, true] {
+                let temp = crate::archive::tests::Temp::new("same-volume-history");
+                let source = temp.0.join(OsString::from_wide(&[
+                    b's'.into(),
+                    0xd800,
+                    b'.'.into(),
+                    b' '.into(),
+                ]));
+                let destination = temp.0.join("destination. ");
+                let retained = temp.0.join("retained");
+                let foreign = temp.0.join("foreign");
+                let contents = |path: &Path| {
+                    if directory {
+                        path.join("inside.txt")
+                    } else {
+                        path.to_path_buf()
+                    }
+                };
+                let create = |path: &Path, bytes: &[u8]| {
+                    if directory {
+                        osfs::create_dir(path).unwrap();
+                    }
+                    osfs::write(&contents(path), bytes).unwrap();
+                };
+                let run = |steps| {
+                    exec::execute(
+                        steps,
+                        &WinPlatform,
+                        Options::default(),
+                        &exec::Control::default(),
+                        &mut Audit::default(),
+                    )
+                };
+                create(&source, b"original moved data");
+                let original = FileReference::open(&source).unwrap();
+                let moved = run(vec![Step::Move {
+                    src: source.clone(),
+                    dst: destination.clone(),
+                    size: 19,
+                }]);
+                assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+                let mut journal = Journal::default();
+                let id = journal.record("Moved owned data".into(), &moved).unwrap();
+                if redo {
+                    let pending = journal.prepare_undo(id).unwrap();
+                    let undone = run(pending.steps().to_vec());
+                    assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+                    journal.finish(pending, &undone);
+                }
+                let mut journal: Journal =
+                    serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+                let prepare = |journal: &Journal| {
+                    if redo {
+                        journal.prepare_redo().unwrap()
+                    } else {
+                        journal.prepare_undo(id).unwrap()
+                    }
+                };
+                let pending = prepare(&journal);
+                let (active, absent) = if redo {
+                    (&source, &destination)
+                } else {
+                    (&destination, &source)
+                };
+                osfs::rename(active, &retained).unwrap();
+                create(active, b"foreign replacement");
+                let failed = run(pending.steps().to_vec());
+                assert!(
+                    osfs::exists(active),
+                    "history moved a foreign replacement: directory={directory}, redo={redo}"
+                );
+                assert_eq!(
+                    osfs::read(&contents(active)).unwrap(),
+                    b"foreign replacement"
+                );
+                assert_eq!(
+                    osfs::read(&contents(&retained)).unwrap(),
+                    b"original moved data"
+                );
+                assert!(!osfs::exists(absent));
+                assert_eq!(failed.done, 0);
+                assert_eq!(failed.errors.len(), 1);
+                assert_eq!(failed.remaining, pending.steps());
+                journal.finish(pending, &failed);
+                let journal: Journal =
+                    serde_json::from_slice(&serde_json::to_vec(&journal).unwrap()).unwrap();
+                osfs::rename(active, &foreign).unwrap();
+                osfs::rename(&retained, active).unwrap();
+                let retried = run(prepare(&journal).steps().to_vec());
+                assert!(retried.errors.is_empty(), "{:?}", retried.errors);
+                assert_eq!(
+                    osfs::read(&contents(absent)).unwrap(),
+                    b"original moved data"
+                );
+                assert_eq!(
+                    osfs::read(&contents(&foreign)).unwrap(),
+                    b"foreign replacement"
+                );
+                assert_eq!(
+                    FileReference::open(absent).unwrap().identity(),
+                    original.identity()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn move_history_uses_the_producer_receipt_not_a_later_destination_lookup() {
+        struct ReplacedAfterMove(PathBuf);
+        impl Platform for ReplacedAfterMove {
+            fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
+                let identity = WinPlatform.move_no_replace(src, dst)?;
+                osfs::rename(dst, &self.0)?;
+                osfs::write(dst, b"foreign destination")?;
+                Ok(identity)
+            }
+        }
+
+        let temp = crate::archive::tests::Temp::new("move-producer-receipt");
+        let source = temp.0.join("source");
+        let destination = temp.0.join("destination");
+        let retained = temp.0.join("retained");
+        osfs::write(&source, b"original data").unwrap();
+        let original = FileReference::open(&source).unwrap();
+        let moved = exec::execute(
+            vec![Step::Move {
+                src: source.clone(),
+                dst: destination.clone(),
+                size: 13,
+            }],
+            &ReplacedAfterMove(retained.clone()),
+            Options::default(),
+            &exec::Control::default(),
+            &mut Audit::default(),
+        );
+        assert!(moved.errors.is_empty(), "{:?}", moved.errors);
+        assert_eq!(
+            moved.undo,
+            vec![Step::MoveOwned {
+                src: OwnedFile {
+                    path: destination.clone(),
+                    identity: original.identity(),
+                },
+                dst: source.clone(),
+                size: 13,
+            }]
+        );
+        let undone = exec::execute(
+            moved.undo,
+            &WinPlatform,
+            Options::default(),
+            &exec::Control::default(),
+            &mut Audit::default(),
+        );
+        assert_eq!(undone.done, 0);
+        assert_eq!(undone.errors.len(), 1);
+        assert_eq!(osfs::read(&destination).unwrap(), b"foreign destination");
+        assert_eq!(osfs::read(&retained).unwrap(), b"original data");
+        assert!(!osfs::exists(&source));
+    }
+
+    #[test]
     fn owned_native_moves_reject_null_paths_without_moving_their_prefix_aliases() {
         let temp = crate::archive::tests::Temp::new("owned-native-move-null");
         let source = temp.0.join("source.txt");
@@ -424,7 +592,7 @@ mod tests {
             bin: PathBuf,
         }
         impl Platform for RecreatedDestination {
-            fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<()> {
+            fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
                 WinPlatform.move_no_replace(src, dst)
             }
 
@@ -988,7 +1156,7 @@ mod tests {
                 None
             }
 
-            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<()> {
+            fn move_no_replace(&self, _: &Path, _: &Path) -> io::Result<FileIdentity> {
                 Err(io::Error::from_raw_os_error(17))
             }
 

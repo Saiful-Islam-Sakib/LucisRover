@@ -4917,6 +4917,29 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Phase 3-5/full workspace/system/regression work. Arbitrary namespace CAS, power-loss
   transactions and unsupported native filesystem guarantees remain explicitly excluded.
 
+### Same-volume move history ownership (complete)
+- The legacy-history audit found that current same-volume moves still emitted path-only
+  inverse moves. An owned native red case actually moved a foreign replacement during
+  Undo; it did not demonstrate overwritten or deleted bytes.
+- The move adapter now returns the actual moved object's identity, captured before and
+  retained through identity-checked no-replace native rename. The executor always records
+  `MoveOwned` for a successful rename, including ordinary fresh moves; it never adopts a
+  destination occupant after publication. Existing cross-volume continuation, conflict,
+  case-only rename and Keep Both policies remain.
+- Two new native regressions cover file/directory replacement during Undo and Redo,
+  JSON restart, preserved original/foreign bytes and successful retry after returning the
+  original object. A producer-return seam replaces the destination before receipt delivery
+  and proves history keeps the producer identity rather than a later pathname lookup.
+  Existing operation/native cases retain collision, cancellation and cross-volume coverage.
+- **147 selected cases pass / three ignored** (108 Ops and 39 app/native/jobs/shutdown),
+  with formatting, strict Ops/app all-target Clippy, app build and whitespace checks.
+  Evidence: session `refactor-move-history/same-volume-{red,gate,build}.log`.
+  Tests use exclusively owned files and fake-Bin adapters; no real Bin/clipboard,
+  unrelated process, device or native GUI replay is exercised.
+  This fixes newly produced rename history, not safe replay of old path-only records,
+  producer-owned symbolic creation, all directory-merge source guards or the remaining
+  Phase 3-5/full workspace/system/regression work.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
