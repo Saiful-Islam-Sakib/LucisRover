@@ -13,7 +13,8 @@ use windows::{
             CM_Get_Parent, CM_Request_Device_EjectW, CR_SUCCESS, DIGCF_DEVICEINTERFACE,
             DIGCF_PRESENT, HDEVINFO, PNP_VETO_TYPE, SP_DEVICE_INTERFACE_DATA,
             SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList,
-            SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+            SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+            SetupDiGetDeviceInterfaceDetailW,
         },
         Foundation::{
             CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA,
@@ -261,8 +262,16 @@ const FILE_DEVICE_CDROM: u32 = 2;
 pub struct Device {
     pub path: String,
     pub devinst: u32,
+    pub instance_id: String,
     pub kind: u32,
     pub number: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EjectTarget {
+    pub letter: char,
+    pub number: u32,
+    pub device_id: String,
 }
 
 /// Disk and optical device interfaces with their PnP device instance (for eject).
@@ -305,12 +314,13 @@ fn devices_checked(diagnostics: &mut Vec<ReadIssue>) -> Vec<Device> {
                 break;
             }
             let source = format!("{label} entry {i}");
-            let found = interface_detail(set, &data).and_then(|(path, devinst)| {
+            let found = interface_detail(set, &data).and_then(|(path, devinst, instance_id)| {
                 let h = open_device_checked(&path)?;
                 let (kind, number) = device_number_checked(&h)?;
                 Ok(Device {
                     path,
                     devinst,
+                    instance_id,
                     kind,
                     number,
                 })
@@ -331,7 +341,7 @@ fn devices_checked(diagnostics: &mut Vec<ReadIssue>) -> Vec<Device> {
 fn interface_detail(
     set: HDEVINFO,
     data: &SP_DEVICE_INTERFACE_DATA,
-) -> Result<(String, u32), ProbeError> {
+) -> Result<(String, u32, String), ProbeError> {
     let mut need = 0u32;
     // SAFETY: set/data are borrowed from the live enumerator; only the required count is requested.
     let sized =
@@ -360,7 +370,11 @@ fn interface_detail(
         let p = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
         let max = (need as usize - 4) / 2;
         let s = std::slice::from_raw_parts(p, max);
-        Ok((from_wide(s), info.DevInst))
+        let mut instance_id = vec![0u16; 32_768];
+        // SAFETY: the live device-info record and initialized bounded output stay valid.
+        SetupDiGetDeviceInstanceIdW(set, &info, Some(&mut instance_id), None)
+            .map_err(ProbeError::native)?;
+        Ok((from_wide(s), info.DevInst, from_wide(&instance_id)))
     }
 }
 
@@ -462,6 +476,7 @@ fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> 
     let sector_size = geo.map_or(512, |g| g.Geometry.BytesPerSector.max(512));
     let mut out = Disk {
         number: dev.number,
+        device_id: dev.instance_id.clone(),
         model,
         serial: ascii_at(&desc, d.SerialNumberOffset),
         bus: bus_kind(d.BusType),
@@ -1159,9 +1174,8 @@ pub fn programs_on_drive(letter: char) -> Vec<(u32, String)> {
     out
 }
 
-/// Safely removes the device behind a drive letter (USB stick, card, mounted disc image) or
-/// opens an optical drive's tray. Returns a user-facing explanation on failure.
-pub fn eject(letter: char) -> Result<(), String> {
+/// Captures the present physical device behind a drive letter before an asynchronous eject.
+pub fn eject_target(letter: char) -> Result<EjectTarget, String> {
     let h = open_device(&format!(r"\\.\{letter}:"))
         .ok_or_else(|| format!("{letter}: is no longer available."))?;
     let (kind, number) =
@@ -1171,6 +1185,43 @@ pub fn eject(letter: char) -> Result<(), String> {
         .into_iter()
         .find(|d| d.kind == kind && d.number == number)
         .ok_or_else(|| format!("Couldn't find the device behind {letter}:."))?;
+    if dev.instance_id.is_empty() {
+        return Err(format!(
+            "Windows couldn't identify the physical device behind {letter}:; eject was not started."
+        ));
+    }
+    Ok(EjectTarget {
+        letter,
+        number,
+        device_id: dev.instance_id,
+    })
+}
+
+fn eject_target_matches(current: &EjectTarget, expected: &EjectTarget) -> bool {
+    current.letter.eq_ignore_ascii_case(&expected.letter)
+        && current.number == expected.number
+        && !expected.device_id.is_empty()
+        && current.device_id.eq_ignore_ascii_case(&expected.device_id)
+}
+
+/// Safely removes the captured device behind a drive letter or opens an optical drive's tray.
+/// The current mapping and PnP identity must still match the pre-dispatch target.
+pub fn eject(expected: &EjectTarget) -> Result<(), String> {
+    let letter = expected.letter;
+    let current = eject_target(letter)?;
+    if !eject_target_matches(&current, expected) {
+        return Err(format!(
+            "The device behind {letter}: changed since eject was requested. Rescan and try again."
+        ));
+    }
+    let dev = devices()
+        .into_iter()
+        .find(|d| {
+            matches!(d.kind, FILE_DEVICE_DISK | FILE_DEVICE_CDROM)
+                && d.number == expected.number
+                && d.instance_id.eq_ignore_ascii_case(&expected.device_id)
+        })
+        .ok_or_else(|| format!("The device behind {letter}: is no longer present."))?;
     let ejectable = if dev.kind == FILE_DEVICE_DISK {
         disk(&dev).is_some_and(|d| {
             d.removable
@@ -1228,6 +1279,39 @@ pub fn eject(letter: char) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_eject_requires_the_same_letter_disk_and_pnp_identity() {
+        let expected = EjectTarget {
+            letter: 'E',
+            number: 4,
+            device_id: r"USB\DISK&VEN_TEST".into(),
+        };
+        assert!(eject_target_matches(
+            &EjectTarget {
+                letter: 'e',
+                number: 4,
+                device_id: r"usb\disk&ven_test".into(),
+            },
+            &expected
+        ));
+        assert!(!eject_target_matches(
+            &EjectTarget {
+                letter: 'E',
+                number: 4,
+                device_id: r"USB\DISK&VEN_OTHER".into(),
+            },
+            &expected
+        ));
+        assert!(!eject_target_matches(
+            &EjectTarget {
+                letter: 'E',
+                number: 5,
+                device_id: r"USB\DISK&VEN_TEST".into(),
+            },
+            &expected
+        ));
+    }
     use windows::Win32::System::Ioctl::StorageDeviceTemperatureProperty;
 
     #[test]
@@ -1343,6 +1427,7 @@ mod tests {
     fn unread_disk() -> Disk {
         Disk {
             number: 3,
+            device_id: String::new(),
             model: String::new(),
             serial: String::new(),
             bus: BusKind::Sata,

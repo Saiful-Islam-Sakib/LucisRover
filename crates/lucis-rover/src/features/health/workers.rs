@@ -2,7 +2,7 @@ use super::state::HealthView;
 use crate::services::tasks::{self, CancelToken, LatestQuery, Task, TaskOutcome, Wake};
 use lucis_rover_storage::{
     ReadIssueKind, ReadReport,
-    helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
+    helper::{DiskRef, HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
     smart::SmartReport,
 };
 
@@ -22,6 +22,7 @@ struct AdministratorRead {
 #[derive(Default)]
 pub(crate) struct Health {
     pub(super) window: Option<HealthView>,
+    target: Option<DiskRef>,
     query: LatestQuery<NativeReport>,
     administrator: Option<AdministratorRead>,
     generation: u64,
@@ -36,8 +37,16 @@ pub(super) struct Update {
 }
 
 impl Health {
-    pub(crate) fn open(&mut self, disk: u32, title: String, wake: &Wake) -> Result<(), String> {
-        self.open_report_using(disk, title, wake, native_report)
+    pub(crate) fn open(
+        &mut self,
+        target: DiskRef,
+        title: String,
+        wake: &Wake,
+    ) -> Result<(), String> {
+        self.target = Some(target.clone());
+        self.open_report_using(target.number, title, wake, move |disk, cancel| {
+            native_report(&target, disk, cancel)
+        })
     }
 
     #[cfg(test)]
@@ -86,8 +95,14 @@ impl Health {
 
     pub(super) fn refresh(&mut self, wake: &Wake) -> Result<(), String> {
         let window = self.window.as_ref().ok_or("Open drive health first.")?;
-        let (disk, title, administrator) = (window.disk, window.title.clone(), window.admin_done);
-        self.open(disk, title, wake)?;
+        let (target, title, administrator) = (
+            self.target
+                .clone()
+                .ok_or("The selected physical disk identity is unavailable.")?,
+            window.title.clone(),
+            window.admin_done,
+        );
+        self.open(target, title, wake)?;
         if administrator {
             self.read_administrator(wake)?;
         }
@@ -95,7 +110,13 @@ impl Health {
     }
 
     pub(crate) fn reload_native(&mut self, wake: &Wake) -> Result<(), String> {
-        self.reload_native_using(wake, native_report)
+        let target = self
+            .target
+            .clone()
+            .ok_or("The selected physical disk identity is unavailable.")?;
+        self.reload_native_using(wake, move |disk, cancel| {
+            native_report(&target, disk, cancel)
+        })
     }
 
     fn reload_native_using(
@@ -125,7 +146,11 @@ impl Health {
     }
 
     pub(super) fn read_administrator(&mut self, wake: &Wake) -> Result<(), String> {
-        self.start_administrator_using(wake, administrator_report)
+        let target = self
+            .target
+            .clone()
+            .ok_or("The selected physical disk identity is unavailable.")?;
+        self.start_administrator_using(wake, move |_| administrator_report(target))
     }
 
     #[cfg(test)]
@@ -327,14 +352,25 @@ impl Health {
     }
 }
 
-fn native_report(disk: u32, _: &CancelToken) -> Result<ReadReport<SmartReport>, String> {
-    Ok(crate::winstorage::drive_health(disk))
+fn native_report(
+    target: &DiskRef,
+    disk: u32,
+    _: &CancelToken,
+) -> Result<ReadReport<SmartReport>, String> {
+    if target.number != disk {
+        return Err("The selected physical disk number changed.".into());
+    }
+    Ok(crate::winstorage::drive_health(
+        disk,
+        target.size,
+        &target.device_id,
+    ))
 }
 
-fn administrator_report(disk: u32) -> crate::winhelper::Completion<SmartReport> {
+fn administrator_report(disk: DiskRef) -> crate::winhelper::Completion<SmartReport> {
     let completion = crate::winhelper::perform_detailed(HelperRequest {
         version: HELPER_PROTOCOL_VERSION,
-        action: HelperAction::ReadDriveHealth { disk_number: disk },
+        action: HelperAction::ReadDriveHealth { disk },
     });
     let result = completion.result.and_then(|json| {
         serde_json::from_str(&json)

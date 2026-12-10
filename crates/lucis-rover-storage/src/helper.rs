@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const HELPER_PROTOCOL_VERSION: u32 = 4;
+pub const HELPER_PROTOCOL_VERSION: u32 = 5;
 pub const MAX_REQUEST_BYTES: usize = 8192;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
@@ -20,18 +20,19 @@ pub enum HelperAction {
         mount_point: String,
     },
     RemoveMountPoint {
+        volume_path: String,
         mount_point: String,
     },
     AttachLinuxDisk {
-        disk_number: u32,
+        disk: DiskRef,
     },
     DetachLinuxDisk {
-        disk_number: u32,
+        disk: DiskRef,
     },
     /// Read-only: Windows' storage reliability counters for one disk. The response message is a
     /// JSON [crate::smart::SmartReport].
     ReadDriveHealth {
-        disk_number: u32,
+        disk: DiskRef,
     },
     /// Disk management (off unless the user enables it). The helper re-checks every reference
     /// against the live disk and refuses the disk Windows runs from.
@@ -61,15 +62,16 @@ pub enum HelperAction {
     },
 }
 
-/// A disk as the app saw it. The size guards against acting on another disk after renumbering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A disk as the app saw it. The PnP identity and size guard against disk-number reuse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskRef {
     pub number: u32,
     pub size: u64,
+    pub device_id: String,
 }
 
-/// A partition as the app saw it; offset and length must still match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A partition as the app saw it; number, offset and length must still match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartRef {
     pub disk: DiskRef,
     pub number: u32,
@@ -168,14 +170,33 @@ mod tests {
             .is_err()
         );
         for action in [
-            HelperAction::AttachLinuxDisk { disk_number: 4 },
-            HelperAction::DetachLinuxDisk { disk_number: 4 },
-            HelperAction::ReadDriveHealth { disk_number: 1 },
+            HelperAction::AttachLinuxDisk {
+                disk: DiskRef {
+                    number: 4,
+                    size: 1 << 40,
+                    device_id: "SCSI\\DISK&VEN_TEST".into(),
+                },
+            },
+            HelperAction::DetachLinuxDisk {
+                disk: DiskRef {
+                    number: 4,
+                    size: 1 << 40,
+                    device_id: "SCSI\\DISK&VEN_TEST".into(),
+                },
+            },
+            HelperAction::ReadDriveHealth {
+                disk: DiskRef {
+                    number: 1,
+                    size: 1 << 40,
+                    device_id: "SCSI\\DISK&VEN_TEST".into(),
+                },
+            },
             HelperAction::FormatPartition {
                 part: PartRef {
                     disk: DiskRef {
                         number: 2,
                         size: 1 << 40,
+                        device_id: "SCSI\\DISK&VEN_TEST".into(),
                     },
                     number: 1,
                     offset: 1 << 20,
@@ -189,6 +210,7 @@ mod tests {
                 disk: DiskRef {
                     number: 3,
                     size: 1 << 34,
+                    device_id: "SCSI\\DISK&VEN_TEST".into(),
                 },
             },
         ] {

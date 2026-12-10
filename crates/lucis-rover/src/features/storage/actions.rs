@@ -1,4 +1,5 @@
 use super::state::{LinuxMount, Storage};
+use crate::winstorage::EjectTarget;
 use crate::{
     services::tasks::{self, CancelToken, Task, TaskError, TaskOutcome, Wake},
     wsl::MountOutcome,
@@ -26,7 +27,7 @@ pub(super) enum LinuxOperation {
 
 #[derive(Clone)]
 pub(super) enum Request {
-    Eject(char),
+    Eject(EjectTarget),
     Image(PathBuf),
     Helper(HelperAction),
     Linux {
@@ -167,12 +168,19 @@ impl Actions {
 impl LinuxMount {
     fn on_disk(&self, disk: &Disk) -> bool {
         self.disk_number == disk.number
-            && self.disk_size == disk.size
-            && self.disk_serial == disk.serial
+            && if self.disk_device_id.is_empty() {
+                self.disk_size == disk.size && self.disk_serial == disk.serial
+            } else {
+                self.disk_device_id.eq_ignore_ascii_case(&disk.device_id)
+            }
     }
 
     fn matches(&self, target: &LinuxTarget) -> bool {
-        self.on_disk(&target.disk) && self.partition_number == target.partition.number
+        self.on_disk(&target.disk)
+            && self.partition_number == target.partition.number
+            && (self.partition_length == 0
+                || (self.partition_offset == target.partition.offset
+                    && self.partition_length == target.partition.length))
     }
 
     fn at(target: &LinuxTarget, writable: bool, uncertain: bool) -> Self {
@@ -180,7 +188,10 @@ impl LinuxMount {
             disk_number: target.disk.number,
             disk_size: target.disk.size,
             disk_serial: target.disk.serial.clone(),
+            disk_device_id: target.disk.device_id.clone(),
             partition_number: target.partition.number,
+            partition_offset: target.partition.offset,
+            partition_length: target.partition.length,
             distro: target.distro.clone(),
             writable,
             uncertain,
@@ -243,7 +254,7 @@ impl Storage {
 
     pub(super) fn ejecting(&self, letter: char) -> bool {
         self.actions.pending.as_ref().is_some_and(
-            |pending| matches!(pending.request, Request::Eject(current) if current == letter),
+            |pending| matches!(&pending.request, Request::Eject(current) if current.letter.eq_ignore_ascii_case(&letter)),
         )
     }
 
@@ -283,6 +294,16 @@ impl Storage {
                 record.partition_number
             ));
         }
+        if let Some(record) = self
+            .linux_mounts
+            .iter()
+            .find(|record| affects_mount_record(request, record))
+        {
+            return Err(format!(
+                "Check and unmount Linux partitions on disk {} before changing or ejecting this disk.",
+                record.disk_number
+            ));
+        }
         if let Some(snapshot) = &self.snap
             && let Some(disk) = snapshot.disks.iter().find(|disk| {
                 affects_disk(request, disk, snapshot)
@@ -318,7 +339,11 @@ impl Storage {
     pub(crate) fn saved_mounts(&self) -> Vec<LinuxMount> {
         self.linux_mounts
             .iter()
-            .filter(|record| !record.disk_serial.is_empty() || record.uncertain)
+            .filter(|record| {
+                !record.disk_device_id.is_empty()
+                    || !record.disk_serial.is_empty()
+                    || record.uncertain
+            })
             .cloned()
             .collect()
     }
@@ -464,23 +489,73 @@ impl Storage {
     }
 }
 
-fn affects_disk(request: &Request, disk: &Disk, snapshot: &Snapshot) -> bool {
+fn affects_mount_record(request: &Request, record: &LinuxMount) -> bool {
+    let matches_target = |number: u32, size: u64, device_id: &str| {
+        record.disk_number == number
+            && if record.disk_device_id.is_empty() {
+                record.disk_size == size
+            } else {
+                record.disk_device_id.eq_ignore_ascii_case(device_id)
+            }
+    };
     match request {
-        Request::Eject(letter) => snapshot
-            .locate(*letter)
-            .is_some_and(|(mapped, _, _)| mapped.number == disk.number),
+        Request::Eject(target) => {
+            record.disk_number == target.number
+                && (record.disk_device_id.is_empty()
+                    || record
+                        .disk_device_id
+                        .eq_ignore_ascii_case(&target.device_id))
+        }
         Request::Helper(action) => match action {
             HelperAction::FormatPartition { part, .. }
             | HelperAction::DeletePartition { part }
             | HelperAction::ResizePartition { part, .. } => {
-                part.disk.number == disk.number && part.disk.size == disk.size
+                matches_target(part.disk.number, part.disk.size, &part.disk.device_id)
+            }
+            HelperAction::CreatePartition { disk, .. }
+            | HelperAction::InitializeDisk { disk }
+            | HelperAction::AttachLinuxDisk { disk }
+            | HelperAction::DetachLinuxDisk { disk } => {
+                matches_target(disk.number, disk.size, &disk.device_id)
+            }
+            HelperAction::ReadDriveHealth { .. }
+            | HelperAction::SetMountPoint { .. }
+            | HelperAction::RemoveMountPoint { .. } => false,
+        },
+        Request::Image(_) | Request::Linux { .. } => false,
+    }
+}
+
+fn affects_disk(request: &Request, disk: &Disk, snapshot: &Snapshot) -> bool {
+    match request {
+        Request::Eject(target) => {
+            target.number == disk.number && target.device_id.eq_ignore_ascii_case(&disk.device_id)
+        }
+        Request::Helper(action) => match action {
+            HelperAction::FormatPartition { part, .. }
+            | HelperAction::DeletePartition { part }
+            | HelperAction::ResizePartition { part, .. } => {
+                part.disk.number == disk.number
+                    && part.disk.size == disk.size
+                    && part.disk.device_id.eq_ignore_ascii_case(&disk.device_id)
+                    && disk.partitions.iter().any(|partition| {
+                        partition.number == part.number
+                            && partition.offset == part.offset
+                            && partition.length == part.length
+                    })
             }
             HelperAction::CreatePartition { disk: target, .. }
             | HelperAction::InitializeDisk { disk: target } => {
-                target.number == disk.number && target.size == disk.size
+                target.number == disk.number
+                    && target.size == disk.size
+                    && target.device_id.eq_ignore_ascii_case(&disk.device_id)
             }
-            HelperAction::AttachLinuxDisk { disk_number }
-            | HelperAction::DetachLinuxDisk { disk_number } => *disk_number == disk.number,
+            HelperAction::AttachLinuxDisk { disk: target }
+            | HelperAction::DetachLinuxDisk { disk: target } => {
+                target.number == disk.number
+                    && target.size == disk.size
+                    && target.device_id.eq_ignore_ascii_case(&disk.device_id)
+            }
             HelperAction::SetMountPoint { volume_path, .. } => {
                 snapshot.volumes.iter().any(|volume| {
                     volume.path == *volume_path
@@ -490,15 +565,17 @@ fn affects_disk(request: &Request, disk: &Disk, snapshot: &Snapshot) -> bool {
                             .any(|extent| extent.disk == disk.number)
                 })
             }
-            HelperAction::RemoveMountPoint { mount_point } => {
-                snapshot.volumes.iter().any(|volume| {
-                    volume.mount_points.contains(mount_point)
-                        && volume
-                            .extents
-                            .iter()
-                            .any(|extent| extent.disk == disk.number)
-                })
-            }
+            HelperAction::RemoveMountPoint {
+                volume_path,
+                mount_point,
+            } => snapshot.volumes.iter().any(|volume| {
+                volume.path == *volume_path
+                    && volume.mount_points.contains(mount_point)
+                    && volume
+                        .extents
+                        .iter()
+                        .any(|extent| extent.disk == disk.number)
+            }),
             HelperAction::ReadDriveHealth { .. } => false,
         },
         _ => false,
@@ -507,9 +584,9 @@ fn affects_disk(request: &Request, disk: &Disk, snapshot: &Snapshot) -> bool {
 
 fn perform(request: &Request) -> Report {
     match request {
-        Request::Eject(letter) => Report::simple(
-            crate::winstorage::eject(*letter)
-                .map(|()| Effect::Done(format!("{letter}: can be safely removed."))),
+        Request::Eject(target) => Report::simple(
+            crate::winstorage::eject(target)
+                .map(|()| Effect::Done(format!("{}: can be safely removed.", target.letter))),
         ),
         Request::Image(path) => Report::image(path, |path| crate::win::shell_verb(path, "mount")),
         Request::Helper(action) => {

@@ -24,6 +24,8 @@ struct BlockDevice {
     #[serde(rename = "type")]
     kind: String,
     size: Option<u64>,
+    serial: Option<String>,
+    start: Option<u64>,
     partn: Option<u32>,
     fstype: Option<String>,
     mountpoints: Option<Vec<Option<String>>>,
@@ -107,18 +109,26 @@ fn is_wsl2_kernel(release: &str) -> bool {
     release.contains("microsoft-standard") || release.contains("wsl2")
 }
 
-fn find_partition(disk: &BlockDevice, number: u32, size: u64) -> Result<&BlockDevice, String> {
+fn find_partition(
+    disk: &BlockDevice,
+    number: u32,
+    offset: u64,
+    size: u64,
+) -> Result<&BlockDevice, String> {
     let mut matches = disk
         .children
         .as_deref()
         .unwrap_or_default()
         .iter()
         .filter(|child| {
-            child.kind == "part" && child.partn == Some(number) && child.size == Some(size)
+            child.kind == "part"
+                && child.partn == Some(number)
+                && child.start.and_then(|start| start.checked_mul(512)) == Some(offset)
+                && child.size == Some(size)
         });
     let Some(partition) = matches.next() else {
         return Err(format!(
-            "WSL couldn't match Windows partition {number} by number and exact size."
+            "WSL couldn't match Windows partition {number} by exact offset, number and size."
         ));
     };
     if matches.next().is_some() {
@@ -129,16 +139,33 @@ fn find_partition(disk: &BlockDevice, number: u32, size: u64) -> Result<&BlockDe
     Ok(partition)
 }
 
-fn find_disk(devices: &[BlockDevice], disk_size: u64) -> Result<Option<&BlockDevice>, String> {
-    let mut matches = devices
-        .iter()
-        .filter(|device| device.kind == "disk" && device.size == Some(disk_size));
+fn find_disk<'a>(
+    devices: &'a [BlockDevice],
+    disk_size: u64,
+    expected_serial: &str,
+) -> Result<Option<&'a BlockDevice>, String> {
+    let expected_serial = expected_serial.trim();
+    if expected_serial.is_empty() {
+        return Err(
+            "Windows didn't report a stable disk serial, so WSL cannot verify the attached disk."
+                .into(),
+        );
+    }
+    let mut matches = devices.iter().filter(|device| {
+        device.kind == "disk"
+            && device.size == Some(disk_size)
+            && device
+                .serial
+                .as_deref()
+                .is_some_and(|serial| serial.trim().eq_ignore_ascii_case(expected_serial))
+    });
     let Some(device) = matches.next() else {
         return Ok(None);
     };
     if matches.next().is_some() {
         return Err(
-            "More than one WSL disk has the expected size; refusing an ambiguous match.".into(),
+            "More than one WSL disk has the expected serial and size; refusing an ambiguous match."
+                .into(),
         );
     }
     Ok(Some(device))
@@ -729,7 +756,7 @@ mod tests {
 
     #[test]
     fn parses_lsblk_and_requires_exact_disk_and_partition_match() {
-        let data = r#"{"blockdevices":[{"name":"sdc","type":"disk","size":1000,"children":[{"name":"sdc1","type":"part","size":900,"partn":1,"fstype":"ext4","mountpoints":[null]}]}]}"#;
+        let data = r#"{"blockdevices":[{"name":"sdc","type":"disk","size":1000,"serial":"fake-serial","children":[{"name":"sdc1","type":"part","size":900,"start":0,"partn":1,"fstype":"ext4","mountpoints":[null]}]}]}"#;
         #[derive(Deserialize)]
         struct TestOutput {
             blockdevices: Vec<BlockDevice>,
@@ -737,14 +764,17 @@ mod tests {
         let devices = serde_json::from_str::<TestOutput>(data)
             .unwrap()
             .blockdevices;
-        let disk = find_disk(&devices, 1000).unwrap().unwrap();
-        let part = find_partition(disk, 1, 900).unwrap();
+        let disk = find_disk(&devices, 1000, "fake-serial").unwrap().unwrap();
+        let part = find_partition(disk, 1, 0, 900).unwrap();
         assert_eq!(safe_device_name(&part.name), Ok("sdc1"));
-        assert!(find_partition(disk, 1, 901).is_err());
-        assert!(find_disk(&devices, 999).unwrap().is_none());
+        assert!(find_partition(disk, 1, 512, 900).is_err());
+        assert!(find_partition(disk, 1, 0, 901).is_err());
+        assert!(find_disk(&devices, 999, "fake-serial").unwrap().is_none());
+        assert!(find_disk(&devices, 1000, "other-serial").unwrap().is_none());
+        assert!(find_disk(&devices, 1000, "").is_err());
         let mut ambiguous = devices.clone();
         ambiguous.push(devices[0].clone());
-        assert!(find_disk(&ambiguous, 1000).is_err());
+        assert!(find_disk(&ambiguous, 1000, "fake-serial").is_err());
         assert_eq!(mount_options("ext4", false), Ok("ro,noload"));
         assert_eq!(mount_options("btrfs", false), Ok("ro,nologreplay"));
         assert_eq!(mount_options("xfs", false), Ok("ro,norecovery"));

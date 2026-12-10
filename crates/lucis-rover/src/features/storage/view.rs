@@ -18,11 +18,14 @@ pub(super) enum Action {
     Eject(char),
     Rescan,
     Select(u32, usize),
-    /// Open the drive-health window: disk number and title.
-    Health(u32, String),
+    /// Open the drive-health window with the selected physical disk identity.
+    Health(Disk, String),
     DiskOp(crate::diskmgmt_ui::DiskOpKind),
     AddMountPoint(String),
-    RemoveMountPoint(String),
+    RemoveMountPoint {
+        volume_path: String,
+        mount_point: String,
+    },
     /// The last field: read-write.
     MountLinux(Disk, Partition, String, bool),
     RemountLinux(Disk, Partition, String, bool),
@@ -217,7 +220,7 @@ pub(super) fn dialog(
     let mut linux_write = None;
     let title = match dialog {
         StorageDialog::AddMountPoint { .. } => "Add mount point",
-        StorageDialog::RemoveMountPoint(_) => "Remove mount point",
+        StorageDialog::RemoveMountPoint { .. } => "Remove mount point",
         StorageDialog::LinuxWritable { .. } => "Write to a Linux partition?",
     };
     egui::Window::new(title)
@@ -314,13 +317,17 @@ pub(super) fn dialog(
                     }
                 });
             }
-            StorageDialog::RemoveMountPoint(path) => {
+            StorageDialog::RemoveMountPoint {
+                volume_path,
+                mount_point: path,
+            } => {
                 ui.label(format!(
                     "Remove {path}? This does not delete the volume's data."
                 ));
                 ui.horizontal(|ui| {
                     if ui.button("Remove mount point").clicked() {
                         request = Some(HelperAction::RemoveMountPoint {
+                            volume_path: volume_path.clone(),
                             mount_point: path.clone(),
                         });
                         cancel = true;
@@ -388,7 +395,7 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                     .on_hover_text("Temperature, wear, power-on time and error counters (SMART)")
                     .clicked()
             {
-                actions.push(Action::Health(disk.number, disk.title()));
+                actions.push(Action::Health(disk.clone(), disk.title()));
             }
             if ejectable_disk(disk)
                 && let Some(l) = disk
@@ -678,13 +685,13 @@ fn partition_row(
             let pr = part_ref(disk, part);
             if ui.small_button("Format…").clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Format {
-                    part: pr,
+                    part: pr.clone(),
                     name: name.clone(),
                 }));
             }
             if ui.small_button("Resize…").clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Resize {
-                    part: pr,
+                    part: pr.clone(),
                     name: name.clone(),
                     used: vol.and_then(|v| v.space).map(|(free, total)| total - free),
                     max: part.length + free_after(disk, i),
@@ -723,11 +730,17 @@ fn partition_row(
                         .small_button(format!("Remove {}:", mount_point.chars().next().unwrap()))
                         .clicked()
                     {
-                        actions.push(Action::RemoveMountPoint(mount_point.clone()));
+                        actions.push(Action::RemoveMountPoint {
+                            volume_path: v.path.clone(),
+                            mount_point: mount_point.clone(),
+                        });
                     }
                 } else if mount_point.len() > 3 && ui.small_button("Remove folder mount").clicked()
                 {
-                    actions.push(Action::RemoveMountPoint(mount_point.clone()));
+                    actions.push(Action::RemoveMountPoint {
+                        volume_path: v.path.clone(),
+                        mount_point: mount_point.clone(),
+                    });
                 }
             }
         }

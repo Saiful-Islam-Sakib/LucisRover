@@ -2,4 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-pub use lucis_rover_platform::storage::{drive_health, eject, snapshot, snapshot_until};
+pub use lucis_rover_platform::storage::admin::{validate_disk_identity, validate_linux_disk};
+pub use lucis_rover_platform::storage::{
+    EjectTarget, drive_health, eject, eject_target, snapshot, snapshot_until,
+};

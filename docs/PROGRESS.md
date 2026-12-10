@@ -5541,6 +5541,34 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   is not forcibly interrupted. `r4-storage-diagnostics` is complete; delayed
   physical target identity remains `r4-storage-target-identity`.
 
+### Delayed storage target identity (complete)
+- Storage snapshots now retain each disk's present PnP instance ID. Helper protocol
+  v5 carries that identity and disk size with delayed disk operations; disk
+  management rechecks the ID, size, and partition number/offset/length inside
+  the helper process immediately before invoking Windows Storage cmdlets. Missing
+  physical IDs fail closed, and older serialized disk/mount records remain
+  readable; legacy Linux mount records stay uncertain until checked.
+- WSL mount/remount/unmount/check requests revalidate the host disk identity and
+  size at execution. Mount and remount additionally recheck Windows system and
+  mounted-volume protections. WSL disk lookup requires matching serial and size,
+  while partition lookup requires exact number, start offset (Linux `START`
+  sectors converted to bytes), and size. WSL disk identity cannot be locked
+  atomically across `wsl.exe --mount`'s physical-disk-number interface; a narrow
+  hotplug race between the native check and WSL dispatch remains explicit.
+- Native health reads open the matching PnP device interface and recheck disk
+  number and size; administrator health reads recheck PnP ID and size in the
+  helper. Eject requests capture the device behind the drive letter, then verify
+  the same number and PnP ID again before requesting removal. Removing a volume
+  mount point now carries its volume GUID and verifies the GUID currently mounted
+  at that path before deletion.
+- Targeted regressions cover PnP/size mismatches, reused disk and partition
+  numbers, stale eject/volume targets, WSL offset/serial mismatches, missing
+  identities, and legacy serialization. Gate: **714 app, 9 helper, 208 platform,
+  and 20 storage tests passed** (8 app tests ignored); strict all-target Clippy,
+  formatting, and whitespace checks passed. No live hardware, WMI, elevation,
+  eject, mount-point mutation, or WSL disk command was exercised. WSL matching
+  fails closed when Windows or WSL does not expose a usable disk serial.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

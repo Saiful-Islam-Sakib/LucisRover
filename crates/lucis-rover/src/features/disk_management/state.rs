@@ -92,6 +92,7 @@ pub(crate) fn disk_ref(d: &Disk) -> DiskRef {
     DiskRef {
         number: d.number,
         size: d.size,
+        device_id: d.device_id.clone(),
     }
 }
 
@@ -148,7 +149,7 @@ pub(super) fn request(op: &DiskOp) -> Result<HelperAction, String> {
         DiskOpKind::Format { part, .. } => {
             check_label()?;
             HelperAction::FormatPartition {
-                part: *part,
+                part: part.clone(),
                 fs: op.fs,
                 label,
                 quick: op.quick,
@@ -166,14 +167,14 @@ pub(super) fn request(op: &DiskOp) -> Result<HelperAction, String> {
                 return Err("Windows formats FAT32 only up to 32 GB. Choose exFAT or NTFS.".into());
             }
             HelperAction::CreatePartition {
-                disk: *disk,
+                disk: disk.clone(),
                 offset: *offset,
                 size,
                 fs: op.fs,
                 label,
             }
         }
-        DiskOpKind::Delete { part, .. } => HelperAction::DeletePartition { part: *part },
+        DiskOpKind::Delete { part, .. } => HelperAction::DeletePartition { part: part.clone() },
         DiskOpKind::Resize {
             part, used, max, ..
         } => {
@@ -188,11 +189,11 @@ pub(super) fn request(op: &DiskOp) -> Result<HelperAction, String> {
                 return Err("That's its current size.".into());
             }
             HelperAction::ResizePartition {
-                part: *part,
+                part: part.clone(),
                 new_length,
             }
         }
-        DiskOpKind::Initialize { disk, .. } => HelperAction::InitializeDisk { disk: *disk },
+        DiskOpKind::Initialize { disk, .. } => HelperAction::InitializeDisk { disk: disk.clone() },
     })
 }
 
@@ -205,6 +206,7 @@ mod tests {
             disk: DiskRef {
                 number: 1,
                 size: 1 << 40,
+                device_id: "TEST\\DISK1".into(),
             },
             number: 1,
             offset: MIB,

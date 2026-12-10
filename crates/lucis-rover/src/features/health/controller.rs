@@ -1,12 +1,18 @@
 use super::view::{self, Action};
 use crate::app::App;
+use lucis_rover_storage::{Disk, helper::DiskRef};
 
 impl App {
-    pub(crate) fn open_drive_health(&mut self, disk: u32, title: String) {
+    pub(crate) fn open_drive_health(&mut self, disk: Disk, title: String) {
+        let target = DiskRef {
+            number: disk.number,
+            size: disk.size,
+            device_id: disk.device_id.clone(),
+        };
         if let Err(error) =
             self.features
                 .drive_health
-                .open(disk, title, &crate::ui::repaint::wake(&self.ctx))
+                .open(target, title, &crate::ui::repaint::wake(&self.ctx))
         {
             self.notify(error);
         }

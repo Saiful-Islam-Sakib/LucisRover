@@ -13,6 +13,8 @@ const DISK_CHECK: &str = r#"
 $ErrorActionPreference = 'Stop'
 $d = Get-Disk -Number ([uint32]$env:LR_DISK)
 if ($d.Size -ne [uint64]$env:LR_DISK_SIZE) { throw 'The disk changed since the list was read. Rescan and try again.' }
+$w = @(Get-CimInstance -ClassName Win32_DiskDrive | Where-Object { $_.Index -eq $d.Number })
+if ($w.Count -ne 1 -or -not $env:LR_DEVICE_ID -or $w[0].PNPDeviceID -ine $env:LR_DEVICE_ID) { throw 'The physical disk identity changed since the list was read. Rescan and try again.' }
 if ($d.IsBoot -or $d.IsSystem) { throw 'This disk holds Windows and is protected.' }
 if ($d.IsReadOnly) { throw 'The disk is read-only.' }
 "#;
@@ -55,18 +57,24 @@ type Plan = (String, Vec<(&'static str, String)>, String);
 
 /// What to run for `action`.
 fn plan(action: &HelperAction) -> Result<Plan, String> {
-    let disk_env = |d: &DiskRef| {
-        vec![
+    let disk_env = |d: &DiskRef| -> Result<Vec<(&'static str, String)>, String> {
+        if d.device_id.trim().is_empty() {
+            return Err(
+                "The physical disk identity is unavailable. Rescan before changing storage.".into(),
+            );
+        }
+        Ok(vec![
             ("LR_DISK", d.number.to_string()),
             ("LR_DISK_SIZE", d.size.to_string()),
-        ]
+            ("LR_DEVICE_ID", d.device_id.clone()),
+        ])
     };
-    let part_env = |p: &PartRef| {
-        let mut env = disk_env(&p.disk);
+    let part_env = |p: &PartRef| -> Result<Vec<(&'static str, String)>, String> {
+        let mut env = disk_env(&p.disk)?;
         env.push(("LR_PART", p.number.to_string()));
         env.push(("LR_OFFSET", p.offset.to_string()));
         env.push(("LR_LENGTH", p.length.to_string()));
-        env
+        Ok(env)
     };
     let check_label = |fs: FsChoice, label: &str| match label_problem(fs, label) {
         Some(p) => Err(p),
@@ -83,7 +91,7 @@ fn plan(action: &HelperAction) -> Result<Plan, String> {
             if fs.max_size().is_some_and(|max| part.length > max) {
                 return Err("Windows formats FAT32 only up to 32 GB. Choose exFAT or NTFS.".into());
             }
-            let mut env = part_env(part);
+            let mut env = part_env(part)?;
             env.push(("LR_FS", fs.name().into()));
             env.push(("LR_LABEL", label.clone()));
             env.push(("LR_QUICK", if *quick { "1" } else { "0" }.into()));
@@ -107,7 +115,7 @@ fn plan(action: &HelperAction) -> Result<Plan, String> {
             if fs.max_size().is_some_and(|max| *size > max) {
                 return Err("Windows formats FAT32 only up to 32 GB. Choose exFAT or NTFS.".into());
             }
-            let mut env = disk_env(disk);
+            let mut env = disk_env(disk)?;
             env.push(("LR_OFFSET", offset.to_string()));
             env.push(("LR_SIZE", size.to_string()));
             env.push(("LR_FS", fs.name().into()));
@@ -120,11 +128,11 @@ fn plan(action: &HelperAction) -> Result<Plan, String> {
         }
         HelperAction::DeletePartition { part } => (
             format!("{DISK_CHECK}{PART_CHECK}{DELETE}"),
-            part_env(part),
+            part_env(part)?,
             "Partition deleted.".into(),
         ),
         HelperAction::ResizePartition { part, new_length } => {
-            let mut env = part_env(part);
+            let mut env = part_env(part)?;
             env.push(("LR_NEW", new_length.to_string()));
             (
                 format!("{DISK_CHECK}{PART_CHECK}{RESIZE}"),
@@ -134,7 +142,7 @@ fn plan(action: &HelperAction) -> Result<Plan, String> {
         }
         HelperAction::InitializeDisk { disk } => (
             format!("{DISK_CHECK}{INITIALIZE}"),
-            disk_env(disk),
+            disk_env(disk)?,
             "Disk initialized (GPT).".into(),
         ),
         _ => return Err("Not a disk-management request.".into()),
@@ -196,6 +204,7 @@ mod tests {
             disk: DiskRef {
                 number: 3,
                 size: 1 << 40,
+                device_id: r"SCSI\DISK&VEN_TEST".into(),
             },
             number: 2,
             offset: MIB,
@@ -225,6 +234,8 @@ mod tests {
         assert!(env.contains(&("LR_LABEL", "Backup".into())));
         assert!(env.contains(&("LR_OFFSET", MIB.to_string())));
         assert!(env.contains(&("LR_DISK_SIZE", (1u64 << 40).to_string())));
+        assert!(env.contains(&("LR_DEVICE_ID", r"SCSI\DISK&VEN_TEST".into())));
+        assert!(script.contains("$w[0].PNPDeviceID -ine $env:LR_DEVICE_ID"));
     }
 
     #[test]
@@ -244,6 +255,27 @@ mod tests {
             label: String::new(),
         };
         assert!(plan(&tiny).is_err());
-        assert!(plan(&HelperAction::ReadDriveHealth { disk_number: 0 }).is_err());
+        assert!(
+            plan(&HelperAction::ReadDriveHealth {
+                disk: DiskRef {
+                    number: 0,
+                    size: 0,
+                    device_id: String::new(),
+                },
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn disk_management_refuses_targets_without_a_pnp_identity() {
+        let mut target = part();
+        target.disk.device_id.clear();
+        let action = HelperAction::DeletePartition { part: target };
+        assert!(
+            plan(&action)
+                .unwrap_err()
+                .contains("physical disk identity is unavailable")
+        );
     }
 }

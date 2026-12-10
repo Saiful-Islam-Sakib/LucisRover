@@ -1,6 +1,6 @@
 use super::*;
 use crate::platform::process::{MutationOutput, capture_mutation};
-use lucis_rover_storage::helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest};
+use lucis_rover_storage::helper::{DiskRef, HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest};
 
 #[derive(Debug)]
 pub(crate) struct MountOutcome<T> {
@@ -14,6 +14,7 @@ pub(super) trait Bridge {
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError>;
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError>;
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String>;
+    fn verify_disk(&mut self, disk: &DiskRef, prevent_windows_mount: bool) -> Result<(), String>;
 }
 
 pub(super) struct Native;
@@ -37,6 +38,14 @@ impl Bridge for Native {
             version: HELPER_PROTOCOL_VERSION,
             action,
         })
+    }
+
+    fn verify_disk(&mut self, disk: &DiskRef, prevent_windows_mount: bool) -> Result<(), String> {
+        if prevent_windows_mount {
+            crate::winstorage::validate_linux_disk(disk.number, disk.size, &disk.device_id)
+        } else {
+            crate::winstorage::validate_disk_identity(disk.number, disk.size, &disk.device_id)
+        }
     }
 }
 
@@ -91,6 +100,17 @@ fn transaction<T, B: Bridge>(
 }
 
 impl<B: Bridge> Session<'_, B> {
+    fn verify_disk(&mut self, disk: &Disk, prevent_windows_mount: bool) -> Result<(), Problem> {
+        let target = DiskRef {
+            number: disk.number,
+            size: disk.size,
+            device_id: disk.device_id.clone(),
+        };
+        self.bridge
+            .verify_disk(&target, prevent_windows_mount)
+            .map_err(Problem::from)
+    }
+
     fn verify(&mut self) -> Result<(), Problem> {
         validate_distro(self.distro)?;
         let release = self.text(&["uname", "-r"])?;
@@ -150,14 +170,15 @@ impl<B: Bridge> Session<'_, B> {
     }
 
     fn helper(&mut self, disk: &Disk, attach: bool) -> Result<(), Problem> {
+        let target = DiskRef {
+            number: disk.number,
+            size: disk.size,
+            device_id: disk.device_id.clone(),
+        };
         let action = if attach {
-            HelperAction::AttachLinuxDisk {
-                disk_number: disk.number,
-            }
+            HelperAction::AttachLinuxDisk { disk: target }
         } else {
-            HelperAction::DetachLinuxDisk {
-                disk_number: disk.number,
-            }
+            HelperAction::DetachLinuxDisk { disk: target }
         };
         let completion = self.bridge.helper(action);
         self.errors.extend(completion.exit_error);
@@ -179,7 +200,7 @@ impl<B: Bridge> Session<'_, B> {
             "--json",
             "--bytes",
             "--output",
-            "NAME,TYPE,SIZE,PARTN,FSTYPE,MOUNTPOINTS",
+            "NAME,TYPE,SIZE,SERIAL,PARTN,FSTYPE,MOUNTPOINTS,START",
         ])?;
         #[derive(Deserialize)]
         struct Devices {
@@ -196,10 +217,10 @@ impl<B: Bridge> Session<'_, B> {
         partition: &Partition,
     ) -> Result<(String, String), Problem> {
         let devices = self.devices()?;
-        let root = find_disk(&devices, disk.size)?.ok_or_else(|| {
+        let root = find_disk(&devices, disk.size, &disk.serial)?.ok_or_else(|| {
             "The selected physical disk isn't attached to this WSL distribution.".to_owned()
         })?;
-        let part = find_partition(root, partition.number, partition.length)?;
+        let part = find_partition(root, partition.number, partition.offset, partition.length)?;
         let fs = part
             .fstype
             .as_deref()
@@ -269,7 +290,7 @@ impl<B: Bridge> Session<'_, B> {
 
     fn detach_unused(&mut self, disk: &Disk) -> Result<bool, Problem> {
         let devices = self.devices()?;
-        let root = find_disk(&devices, disk.size)?.ok_or_else(|| {
+        let root = find_disk(&devices, disk.size, &disk.serial)?.ok_or_else(|| {
             "The disk disappeared from WSL; detachment wasn't attempted.".to_owned()
         })?;
         if has_mounts(root) {
@@ -288,8 +309,9 @@ pub(super) fn mount(
     bridge: &mut impl Bridge,
 ) -> MountOutcome<(PathBuf, bool)> {
     transaction(distro, bridge, |session| {
+        session.verify_disk(disk, true)?;
         let devices = session.devices()?;
-        let attached_here = if find_disk(&devices, disk.size)?.is_none() {
+        let attached_here = if find_disk(&devices, disk.size, &disk.serial)?.is_none() {
             session.helper(disk, true)?;
             true
         } else {
@@ -349,6 +371,7 @@ pub(super) fn unmount(
     bridge: &mut impl Bridge,
 ) -> MountOutcome<String> {
     transaction(distro, bridge, |session| {
+        session.verify_disk(disk, false)?;
         let (device, _) = session.partition(disk, partition)?;
         let point = mount_point(disk.number, partition.number);
         if session.mounted(&device, &point)? {
@@ -374,6 +397,7 @@ pub(super) fn remount(
     bridge: &mut impl Bridge,
 ) -> MountOutcome<(PathBuf, bool)> {
     transaction(distro, bridge, |session| {
+        session.verify_disk(disk, true)?;
         let (device, fs) = session.partition(disk, partition)?;
         let point = mount_point(disk.number, partition.number);
         if !session.mounted(&device, &point)? {
@@ -437,9 +461,10 @@ pub(super) fn check(
     bridge: &mut impl Bridge,
 ) -> MountOutcome<Option<bool>> {
     transaction(distro, bridge, |session| {
+        session.verify_disk(disk, false)?;
         let point = mount_point(disk.number, partition.number);
         let devices = session.devices()?;
-        let Some(root) = find_disk(&devices, disk.size)? else {
+        let Some(root) = find_disk(&devices, disk.size, &disk.serial)? else {
             return if session.source(&point)?.is_none() {
                 Ok(None)
             } else {
@@ -450,7 +475,7 @@ pub(super) fn check(
                 )
             };
         };
-        let part = find_partition(root, partition.number, partition.length)?;
+        let part = find_partition(root, partition.number, partition.offset, partition.length)?;
         let device = format!("/dev/{}", safe_device_name(&part.name)?);
         if session.mounted(&device, &point)? {
             Ok(Some(session.writable(&point)?))

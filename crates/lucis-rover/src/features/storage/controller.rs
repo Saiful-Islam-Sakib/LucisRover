@@ -87,16 +87,23 @@ impl App {
 
     /// Releases our folder watchers before dispatching an accepted eject.
     pub(crate) fn eject_drive(&mut self, letter: char) {
-        let request = Request::Eject(letter);
-        if let Err(error) = self.storage_action_allowed(&request) {
-            self.notify(error);
-            return;
-        }
         if !self
             .drive_look(letter, crate::win::DriveKind::Unknown)
             .ejectable
         {
             self.notify(format!("{letter}: is not a removable or ejectable device."));
+            return;
+        }
+        let target = match crate::winstorage::eject_target(letter) {
+            Ok(target) => target,
+            Err(error) => {
+                self.notify(error);
+                return;
+            }
+        };
+        let request = Request::Eject(target);
+        if let Err(error) = self.storage_action_allowed(&request) {
+            self.notify(error);
             return;
         }
         let on_drive = |path: &Path| {
@@ -274,7 +281,7 @@ impl App {
                 Action::Eject(l) => self.eject_drive(l),
                 Action::Rescan => self.rescan_devices(),
                 Action::Select(d, i) => self.features.storage.selected = Some((d, i)),
-                Action::Health(d, title) => self.open_drive_health(d, title),
+                Action::Health(disk, title) => self.open_drive_health(disk, title),
                 Action::DiskOp(kind) => {
                     self.features.storage.disk_op = Some(crate::diskmgmt_ui::DiskOp::new(kind));
                 }
@@ -294,8 +301,14 @@ impl App {
                         use_folder: false,
                     });
                 }
-                Action::RemoveMountPoint(path) => {
-                    self.features.storage.dialog = Some(StorageDialog::RemoveMountPoint(path));
+                Action::RemoveMountPoint {
+                    volume_path,
+                    mount_point,
+                } => {
+                    self.features.storage.dialog = Some(StorageDialog::RemoveMountPoint {
+                        volume_path,
+                        mount_point,
+                    });
                 }
                 Action::MountLinux(disk, partition, distro, writable) => {
                     self.start_linux_mount(disk, partition, distro, writable, false);

@@ -16,6 +16,7 @@ fn sample(number: u32) -> Snapshot {
     Snapshot {
         disks: vec![Disk {
             number,
+            device_id: format!("TEST\\DISK{number}"),
             model: String::new(),
             serial: String::new(),
             bus: BusKind::Nvme,

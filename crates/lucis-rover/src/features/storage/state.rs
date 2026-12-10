@@ -30,7 +30,13 @@ pub(crate) struct LinuxMount {
     pub(super) disk_number: u32,
     pub(super) disk_size: u64,
     pub(super) disk_serial: String,
+    #[serde(default)]
+    pub(super) disk_device_id: String,
     pub(super) partition_number: u32,
+    #[serde(default)]
+    pub(super) partition_offset: u64,
+    #[serde(default)]
+    pub(super) partition_length: u64,
     pub(super) distro: String,
     #[serde(default)]
     pub(super) writable: bool,
@@ -46,7 +52,10 @@ pub(super) enum StorageDialog {
         folder: String,
         use_folder: bool,
     },
-    RemoveMountPoint(String),
+    RemoveMountPoint {
+        volume_path: String,
+        mount_point: String,
+    },
     LinuxWritable {
         disk: Box<Disk>,
         partition: Box<Partition>,
@@ -68,6 +77,8 @@ pub(super) fn disk_change_block(snap: &Snapshot, disk: &Disk) -> Option<&'static
         Some(
             "Disk changes are paused because Windows didn't report every volume's location. Rescan to retry.",
         )
+    } else if disk.device_id.is_empty() {
+        Some("Windows couldn't identify this physical disk. Rescan before changing storage.")
     } else if crate::diskmgmt_ui::is_windows_disk(snap, disk) {
         Some("Windows runs from this disk, so it can't be changed here.")
     } else {
@@ -82,6 +93,9 @@ pub(super) fn linux_mount_block(
 ) -> Option<&'static str> {
     if snap.volume_map_incomplete {
         return Some("Windows didn't report every volume's location. Rescan before mounting.");
+    }
+    if disk.device_id.is_empty() {
+        return Some("Windows couldn't identify this physical disk. Rescan before mounting.");
     }
     if partition
         .probed
@@ -160,6 +174,7 @@ mod tests {
     fn folder_mounts_do_not_look_like_duplicate_drive_letters() {
         let disk = Disk {
             number: 0,
+            device_id: "TEST\\DISK0".into(),
             model: String::new(),
             serial: String::new(),
             bus: BusKind::Nvme,
@@ -222,6 +237,7 @@ mod tests {
         };
         let disk = Disk {
             number: 4,
+            device_id: "TEST\\DISK4".into(),
             model: String::new(),
             serial: String::new(),
             bus: BusKind::Sata,
@@ -248,5 +264,38 @@ mod tests {
                 .unwrap()
                 .contains("Rescan")
         );
+    }
+
+    #[test]
+    fn missing_physical_identity_blocks_disk_changes_and_linux_mounts() {
+        let mut disk = Disk {
+            number: 4,
+            device_id: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            bus: BusKind::Sata,
+            media: MediaKind::Ssd,
+            removable: false,
+            size: 2 << 30,
+            sector_size: 512,
+            style: PartitionStyle::Gpt,
+            usable: (1 << 20, 2 << 30),
+            partitions: Vec::new(),
+            health: Health::Unknown,
+            image: None,
+        };
+        let snapshot = Snapshot::default();
+        let partition = Partition {
+            number: 1,
+            offset: 1 << 20,
+            length: 1 << 30,
+            ptype: PartType::Gpt(lucis_rover_storage::parttype::GPT_LINUX_FS),
+            name: String::new(),
+            probed: None,
+        };
+        assert!(disk_change_block(&snapshot, &disk).is_some());
+        assert!(linux_mount_block(&snapshot, &disk, &partition).is_some());
+        disk.device_id = "TEST\\DISK4".into();
+        assert!(disk_change_block(&snapshot, &disk).is_none());
     }
 }

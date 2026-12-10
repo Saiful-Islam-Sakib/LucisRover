@@ -59,9 +59,17 @@ impl Bridge for Fake {
     }
 
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String> {
-        let attach = match action {
-            HelperAction::AttachLinuxDisk { disk_number: 3 } => true,
-            HelperAction::DetachLinuxDisk { disk_number: 3 } => false,
+        let attach = match &action {
+            HelperAction::AttachLinuxDisk { disk } => {
+                assert_eq!(disk.number, 3);
+                assert_eq!(disk.device_id, r"TEST\DISK3");
+                true
+            }
+            HelperAction::DetachLinuxDisk { disk } => {
+                assert_eq!(disk.number, 3);
+                assert_eq!(disk.device_id, r"TEST\DISK3");
+                false
+            }
             action => panic!("Unexpected helper action: {action:?}"),
         };
         let Some(Step::Helper(expected, completion)) = self.steps.pop_front() else {
@@ -69,6 +77,14 @@ impl Bridge for Fake {
         };
         assert_eq!(attach, expected);
         completion
+    }
+
+    fn verify_disk(&mut self, disk: &DiskRef, _prevent_windows_mount: bool) -> Result<(), String> {
+        if disk.number == 3 && disk.size == 1000 && disk.device_id == r"TEST\DISK3" {
+            Ok(())
+        } else {
+            Err("The physical disk identity changed.".into())
+        }
     }
 }
 
@@ -130,10 +146,10 @@ fn helper(attach: bool, late_error: bool) -> Step {
 fn devices(fs: &str, other_mounted: bool) -> Step {
     read("lsblk", &serde_json::json!({
         "blockdevices": [{
-            "name": "sdc", "type": "disk", "size": 1000,
+            "name": "sdc", "type": "disk", "size": 1000, "serial": "fake-serial",
             "children": [
-                {"name": "sdc1", "type": "part", "partn": 1, "size": 900, "fstype": fs, "mountpoints": [null]},
-                {"name": "sdc2", "type": "part", "partn": 2, "size": 100, "fstype": "ext4",
+                {"name": "sdc1", "type": "part", "partn": 1, "start": 0, "size": 900, "fstype": fs, "mountpoints": [null]},
+                {"name": "sdc2", "type": "part", "partn": 2, "start": 2, "size": 100, "fstype": "ext4",
                     "mountpoints": if other_mounted { vec![Some("/other")] } else { vec![None] }}
             ]
         }]
@@ -153,6 +169,7 @@ fn disk() -> (Disk, Partition) {
     (
         Disk {
             number: 3,
+            device_id: "TEST\\DISK3".into(),
             model: "owned fake".into(),
             serial: "fake-serial".into(),
             bus: BusKind::Usb,
@@ -168,6 +185,22 @@ fn disk() -> (Disk, Partition) {
         },
         partition,
     )
+}
+
+#[test]
+fn stale_host_disk_identity_stops_before_wsl_disk_or_partition_work() {
+    let (mut disk, part) = disk();
+    disk.device_id = r"TEST\REPLACED".into();
+    let mut fake = Fake::new(vec![kernel()]);
+    let outcome = mount("Ubuntu", &disk, &part, false, &mut fake);
+    assert!(
+        outcome
+            .result
+            .unwrap_err()
+            .contains("physical disk identity changed")
+    );
+    fake.done();
+    assert!(fake.writes.is_empty());
 }
 
 #[test]

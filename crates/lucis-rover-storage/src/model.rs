@@ -85,6 +85,9 @@ pub struct Partition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Disk {
     pub number: u32,
+    /// Present-device PnP instance identifier, used to reject stale disk numbers.
+    #[serde(default)]
+    pub device_id: String,
     pub model: String,
     pub serial: String,
     pub bus: BusKind,
@@ -328,6 +331,14 @@ mod tests {
         assert_eq!(snapshot, restored);
     }
 
+    #[test]
+    fn older_disk_snapshots_default_the_new_device_identity() {
+        let mut value = serde_json::to_value(disk(Vec::new())).unwrap();
+        value.as_object_mut().unwrap().remove("device_id").unwrap();
+        let restored: Disk = serde_json::from_value(value).unwrap();
+        assert!(restored.device_id.is_empty());
+    }
+
     fn part(number: u32, offset: u64, length: u64, ptype: PartType) -> Partition {
         Partition {
             number,
@@ -342,6 +353,7 @@ mod tests {
     fn disk(parts: Vec<Partition>) -> Disk {
         Disk {
             number: 1,
+            device_id: String::new(),
             model: "Test SSD".into(),
             serial: String::new(),
             bus: BusKind::Nvme,

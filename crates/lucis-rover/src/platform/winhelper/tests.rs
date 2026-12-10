@@ -161,8 +161,9 @@ fn unexpected_pipe_client_cannot_receive_a_request() {
 #[test]
 fn oversized_requests_and_unframed_json_are_rejected_before_dispatch() {
     let error = request_frame(&HelperRequest {
-        version: 4,
+        version: lucis_rover_storage::helper::HELPER_PROTOCOL_VERSION,
         action: HelperAction::RemoveMountPoint {
+            volume_path: r"\\?\Volume{00000000-0000-0000-0000-000000000001}\".into(),
             mount_point: "x".repeat(MAX_REQUEST_BYTES),
         },
     })

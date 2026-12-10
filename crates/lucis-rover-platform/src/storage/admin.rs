@@ -24,7 +24,12 @@ use windows::{
 use super::{Handle as OwnedHandle, read};
 use crate::wstr::wide;
 
-pub fn validate_linux_disk(disk_number: u32) -> Result<(), String> {
+pub fn validate_linux_disk(
+    disk_number: u32,
+    expected_size: u64,
+    expected_device_id: &str,
+) -> Result<(), String> {
+    validate_disk_identity(disk_number, expected_size, expected_device_id)?;
     let path = wide(format!(r"\\.\PHYSICALDRIVE{disk_number}"));
     // SAFETY: the terminated device path stays live and any returned handle has one owner.
     let handle = unsafe {
@@ -50,6 +55,38 @@ pub fn validate_linux_disk(disk_number: u32) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+pub fn validate_disk_identity(
+    disk_number: u32,
+    expected_size: u64,
+    expected_device_id: &str,
+) -> Result<(), String> {
+    if expected_device_id.is_empty() {
+        return Err("The physical disk identity is unavailable. Rescan before using WSL.".into());
+    }
+    let device = super::devices()
+        .into_iter()
+        .find(|device| device.kind == super::FILE_DEVICE_DISK && device.number == disk_number)
+        .ok_or_else(|| format!("Physical disk {disk_number} is no longer available."))?;
+    if !device_identity_matches(&device.instance_id, expected_device_id) {
+        return Err(
+            "The physical disk identity changed since it was selected. Rescan before using WSL."
+                .into(),
+        );
+    }
+    let current = super::disk(&device)
+        .ok_or_else(|| format!("Couldn't verify the identity of physical disk {disk_number}."))?;
+    if current.size != expected_size {
+        return Err(
+            "The physical disk size changed since it was selected. Rescan before using WSL.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn device_identity_matches(actual: &str, expected: &str) -> bool {
+    !expected.is_empty() && actual.eq_ignore_ascii_case(expected)
 }
 
 fn windows_mounted_disks() -> Result<Vec<u32>, String> {
@@ -255,17 +292,46 @@ pub fn set_mount_point(volume: &str, mount_point: &str) -> Result<(), String> {
         .map_err(|e| format!("Couldn't assign {mount_point}: {e}"))
 }
 
-pub fn remove_mount_point(mount_point: &str) -> Result<(), String> {
+pub fn remove_mount_point(volume: &str, mount_point: &str) -> Result<(), String> {
+    if !valid_volume_path(volume) {
+        return Err("The selected volume identifier is invalid.".into());
+    }
     if !valid_mount_point(mount_point) {
         return Err("The selected mount point is invalid.".into());
     }
     if is_windows_root(mount_point)? {
         return Err("Removing the Windows system drive mount point is blocked.".into());
     }
+    let current_volume = volume_at_mount_point(mount_point)?;
+    if !volume_identity_matches(&current_volume, volume) {
+        return Err(
+            "The volume at this mount point changed since it was selected. Rescan and try again."
+                .into(),
+        );
+    }
     let mount_w = wide(mount_point);
     // SAFETY: validation excludes NUL/invalid inputs and the terminated value stays live.
     unsafe { DeleteVolumeMountPointW(PCWSTR(mount_w.as_ptr())) }
         .map_err(|e| format!("Couldn't remove {mount_point}: {e}"))
+}
+
+fn volume_at_mount_point(mount_point: &str) -> Result<String, String> {
+    let mount_w = wide(mount_point);
+    let mut volume = vec![0u16; 128];
+    // SAFETY: the terminated mount point and initialized bounded output stay live.
+    unsafe { GetVolumeNameForVolumeMountPointW(PCWSTR(mount_w.as_ptr()), &mut volume) }
+        .map_err(|error| format!("Couldn't verify the volume at {mount_point}: {error}"))?;
+    let end = volume
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(volume.len());
+    Ok(String::from_utf16_lossy(&volume[..end]))
+}
+
+fn volume_identity_matches(actual: &str, expected: &str) -> bool {
+    actual
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(expected.trim_end_matches('\\'))
 }
 
 fn valid_volume_path(path: &str) -> bool {
@@ -318,6 +384,31 @@ fn is_windows_root(mount_point: &str) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_identity_comparison_requires_a_nonempty_exact_pnp_identifier() {
+        assert!(device_identity_matches(
+            r"SCSI\Disk&Ven_Test",
+            r"scsi\disk&ven_test"
+        ));
+        assert!(!device_identity_matches(
+            r"SCSI\Disk&Ven_Other",
+            r"SCSI\Disk&Ven_Test"
+        ));
+        assert!(!device_identity_matches(r"SCSI\Disk&Ven_Test", ""));
+    }
+
+    #[test]
+    fn delayed_volume_removal_requires_the_same_volume_guid() {
+        assert!(volume_identity_matches(
+            r"\\?\Volume{00000000-0000-0000-0000-000000000001}\",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000001}"
+        ));
+        assert!(!volume_identity_matches(
+            r"\\?\Volume{00000000-0000-0000-0000-000000000002}\",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000001}\"
+        ));
+    }
 
     #[test]
     fn validates_only_volume_guids_and_local_mount_points() {

@@ -14,6 +14,66 @@ use std::{
 
 const WAIT: Duration = Duration::from_secs(10);
 
+fn eject_request(letter: char) -> Request {
+    Request::Eject(crate::winstorage::EjectTarget {
+        letter,
+        number: 7,
+        device_id: "TEST\\DISK7".into(),
+    })
+}
+
+#[test]
+fn saved_linux_mounts_do_not_follow_reused_disk_or_partition_numbers() {
+    let target = target();
+    let record = LinuxMount::at(&target, false, false);
+
+    let mut replacement_disk = target.disk.clone();
+    replacement_disk.device_id = r"TEST\REPLACED".into();
+    assert!(!record.on_disk(&replacement_disk));
+
+    let mut replacement_partition = target.clone();
+    replacement_partition.partition.offset += 512;
+    assert!(!record.matches(&replacement_partition));
+    replacement_partition = target;
+    replacement_partition.partition.length += 512;
+    assert!(!record.matches(&replacement_partition));
+}
+
+#[test]
+fn delayed_disk_changes_and_ejects_are_blocked_by_saved_physical_identity_without_a_snapshot() {
+    let target = target();
+    let storage = Storage {
+        linux_mounts: vec![LinuxMount::at(&target, false, false)],
+        ..Storage::default()
+    };
+    let same_disk = Request::Helper(HelperAction::InitializeDisk {
+        disk: lucis_rover_storage::helper::DiskRef {
+            number: target.disk.number,
+            size: target.disk.size,
+            device_id: target.disk.device_id.clone(),
+        },
+    });
+    assert!(storage.ensure_action_allowed(&same_disk).is_err());
+    assert!(
+        storage
+            .ensure_action_allowed(&Request::Eject(crate::winstorage::EjectTarget {
+                letter: 'E',
+                number: target.disk.number,
+                device_id: target.disk.device_id.clone(),
+            }))
+            .is_err()
+    );
+
+    let reused_number = Request::Helper(HelperAction::InitializeDisk {
+        disk: lucis_rover_storage::helper::DiskRef {
+            number: target.disk.number,
+            size: target.disk.size,
+            device_id: r"TEST\REPLACED".into(),
+        },
+    });
+    assert!(storage.ensure_action_allowed(&reused_number).is_ok());
+}
+
 #[test]
 fn unconfirmed_disks_without_serials_are_not_silently_dropped_from_restart_state() {
     let mut target = target();
@@ -75,6 +135,7 @@ fn disk_changes_cannot_bypass_an_unresolved_linux_partition_on_the_same_disk() {
             disk: lucis_rover_storage::helper::DiskRef {
                 number: target.disk.number,
                 size: target.disk.size,
+                device_id: target.disk.device_id.clone(),
             },
         });
         assert!(
@@ -103,6 +164,7 @@ fn target() -> LinuxTarget {
     LinuxTarget {
         disk: Disk {
             number: 3,
+            device_id: "TEST\\DISK3".into(),
             model: "owned fake".into(),
             serial: "fake-serial".into(),
             bus: BusKind::Sata,
@@ -206,12 +268,9 @@ fn confirmed_mount_and_helper_diagnostics_survive_window_close_and_distinct_late
     assert!(storage.actions_running() && storage.linux_busy(3, 1));
     assert!(storage.poll_actions().is_none() && storage.linux_mounts.is_empty());
     assert!(
-        start(
-            &mut storage,
-            Request::Eject('Q'),
-            &Wake::new(|_| {}),
-            || { panic!("Closing accepted a new request") }
-        )
+        start(&mut storage, eject_request('Q'), &Wake::new(|_| {}), || {
+            panic!("Closing accepted a new request")
+        })
         .unwrap_err()
         .contains("Keep running")
     );
@@ -261,12 +320,9 @@ fn failed_spawn_leaves_the_intent_unaccepted_without_busy_state_or_possible_effe
     assert!(error.contains("injected startup failure"));
     assert!(!storage.actions_running() && !storage.persistence_pending());
     assert!(storage.linux_mounts.is_empty() && storage.poll_actions().is_none());
-    start(
-        &mut storage,
-        Request::Eject('Q'),
-        &Wake::new(|_| {}),
-        || Report::simple(Ok(Effect::Done("injected eject receipt".into()))),
-    )
+    start(&mut storage, eject_request('Q'), &Wake::new(|_| {}), || {
+        Report::simple(Ok(Effect::Done("injected eject receipt".into())))
+    })
     .unwrap();
     assert!(!finish(&mut storage).failed);
 }
@@ -489,7 +545,7 @@ fn corrupt_mount_inputs_are_retained_without_blocking_read_only_checks() {
         let (mut owner, mut storage) = fixture.load();
         assert!(storage.linux_mounts.is_empty() && storage.persistence_pending());
         assert!(storage.persistence_error().is_some());
-        assert!(storage.ensure_action_allowed(&Request::Eject('Q')).is_err());
+        assert!(storage.ensure_action_allowed(&eject_request('Q')).is_err());
         assert!(
             storage
                 .ensure_action_allowed(&linux(LinuxOperation::Check))
@@ -586,8 +642,9 @@ fn accepted_mount_receipts_survive_write_conflicts_recovery_and_restart_uncertai
 #[test]
 fn eject_helper_and_image_dispatch_keep_receipts_without_claiming_an_image_is_mounted() {
     for request in [
-        Request::Eject('Q'),
+        eject_request('Q'),
         Request::Helper(HelperAction::RemoveMountPoint {
+            volume_path: r"\\?\Volume{00000000-0000-0000-0000-000000000001}\".into(),
             mount_point: "owned fake".into(),
         }),
         Request::Image(r"C:\owned fake\owned fake image.iso".into()),

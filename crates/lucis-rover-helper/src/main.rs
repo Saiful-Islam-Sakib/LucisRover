@@ -141,13 +141,9 @@ fn process_request(request: HelperRequest) -> HelperResponse {
         };
     }
     let answer = match &request.action {
-        HelperAction::ReadDriveHealth { disk_number } => Some(read_drive_health(*disk_number)),
-        HelperAction::AttachLinuxDisk { disk_number } => {
-            Some(change_linux_disk(*disk_number, true))
-        }
-        HelperAction::DetachLinuxDisk { disk_number } => {
-            Some(change_linux_disk(*disk_number, false))
-        }
+        HelperAction::ReadDriveHealth { disk } => Some(read_drive_health(disk)),
+        HelperAction::AttachLinuxDisk { disk } => Some(change_linux_disk(disk, true)),
+        HelperAction::DetachLinuxDisk { disk } => Some(change_linux_disk(disk, false)),
         HelperAction::FormatPartition { .. }
         | HelperAction::CreatePartition { .. }
         | HelperAction::DeletePartition { .. }
@@ -166,7 +162,10 @@ fn process_request(request: HelperRequest) -> HelperResponse {
             volume_path,
             mount_point,
         } => set_mount_point(&volume_path, &mount_point),
-        HelperAction::RemoveMountPoint { mount_point } => remove_mount_point(&mount_point),
+        HelperAction::RemoveMountPoint {
+            volume_path,
+            mount_point,
+        } => remove_mount_point(&volume_path, &mount_point),
         _ => unreachable!("answered above"),
     };
     match result {
@@ -180,26 +179,32 @@ fn process_request(request: HelperRequest) -> HelperResponse {
 
 /// Reads Windows' reliability counters for one disk (needs admin) and returns them as a JSON
 /// `SmartReport`. Read-only.
-fn read_drive_health(disk_number: u32) -> Result<String, String> {
-    read_drive_health_using(disk_number, |command, timeout, limit| {
+fn read_drive_health(disk: &lucis_rover_storage::helper::DiskRef) -> Result<String, String> {
+    read_drive_health_using(disk, |command, timeout, limit| {
         process::capture_bytes(command, timeout, None, limit)
     })
 }
 
 fn read_drive_health_using(
-    disk_number: u32,
+    disk: &lucis_rover_storage::helper::DiskRef,
     run: impl FnOnce(&mut Command, Duration, usize) -> Result<Output, RunError>,
 ) -> Result<String, String> {
-    let script = format!(
-        "$d = Get-PhysicalDisk | Where-Object {{ $_.DeviceId -eq '{disk_number}' }}; \
-         if (-not $d) {{ exit 2 }}; \
+    let script = "$d = Get-Disk -Number ([uint32]$env:LR_DISK); \
+         if ($d.Size -ne [uint64]$env:LR_DISK_SIZE) { throw 'The physical disk changed since it was selected.' }; \
+         $w = @(Get-CimInstance -ClassName Win32_DiskDrive | Where-Object { $_.Index -eq $d.Number }); \
+         if ($w.Count -ne 1 -or -not $env:LR_DEVICE_ID -or $w[0].PNPDeviceID -ine $env:LR_DEVICE_ID) { throw 'The physical disk identity changed since it was selected.' }; \
+         $d = Get-PhysicalDisk | Where-Object { $_.DeviceId -eq $env:LR_DISK }; \
+         if (-not $d) { exit 2 }; \
          $d | Get-StorageReliabilityCounter | Select-Object Temperature, TemperatureMax, \
          Wear, PowerOnHours, ReadErrorsTotal, ReadErrorsUncorrected, WriteErrorsTotal, \
          WriteErrorsUncorrected, StartStopCycleCount, LoadUnloadCycleCount | \
-         ConvertTo-Json -Compress"
-    );
+         ConvertTo-Json -Compress";
     let mut command = Command::new("powershell.exe");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("LR_DISK", disk.number.to_string())
+        .env("LR_DISK_SIZE", disk.size.to_string())
+        .env("LR_DEVICE_ID", &disk.device_id);
     let output = run(&mut command, Duration::from_secs(30), MAX_OUTPUT)
         .map_err(|error| format!("Couldn't read the drive's health counters: {error}"))?;
     if !output.status.success() {
@@ -252,11 +257,14 @@ fn linux_disk_command(disk_number: u32, attach: bool) -> Command {
     command
 }
 
-fn change_linux_disk(disk_number: u32, attach: bool) -> Result<String, String> {
-    validate_linux_disk(disk_number)?;
-    let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
+fn change_linux_disk(
+    disk: &lucis_rover_storage::helper::DiskRef,
+    attach: bool,
+) -> Result<String, String> {
+    validate_linux_disk(disk.number, disk.size, &disk.device_id)?;
+    let path = format!(r"\\.\PHYSICALDRIVE{}", disk.number);
     let captured =
-        run_mutating_command(&mut linux_disk_command(disk_number, attach)).map_err(|error| {
+        run_mutating_command(&mut linux_disk_command(disk.number, attach)).map_err(|error| {
             format!(
                 "{error} Stopping a Windows WSL client does not prove a Linux-side action stopped."
             )
@@ -349,7 +357,13 @@ mod tests {
     fn only_a_complete_bounded_request_frame_can_be_dispatched() {
         let request = HelperRequest {
             version: HELPER_PROTOCOL_VERSION,
-            action: HelperAction::ReadDriveHealth { disk_number: 7 },
+            action: HelperAction::ReadDriveHealth {
+                disk: lucis_rover_storage::helper::DiskRef {
+                    number: 7,
+                    size: 1 << 40,
+                    device_id: r"SCSI\DISK&VEN_TEST".into(),
+                },
+            },
         };
         let mut bytes = serde_json::to_vec(&request).unwrap();
         assert!(
@@ -379,12 +393,27 @@ mod tests {
 
     #[test]
     fn health_commands_use_private_job_capture_with_time_and_output_bounds() {
-        let json = read_drive_health_using(7, |command, timeout, limit| {
+        let disk = lucis_rover_storage::helper::DiskRef {
+            number: 7,
+            size: 1 << 40,
+            device_id: r"SCSI\DISK&VEN_TEST".into(),
+        };
+        let json = read_drive_health_using(&disk, |command, timeout, limit| {
             assert_eq!(command.get_program(), "powershell.exe");
             let args: Vec<_> = command.get_args().collect();
             assert_eq!(&args[..3], ["-NoProfile", "-NonInteractive", "-Command"]);
             let script = args[3].to_str().unwrap();
-            assert!(script.contains("$_.DeviceId -eq '7'"));
+            assert!(script.contains("$_.DeviceId -eq $env:LR_DISK"));
+            assert!(script.contains("$w[0].PNPDeviceID -ine $env:LR_DEVICE_ID"));
+            assert_eq!(
+                command
+                    .get_envs()
+                    .find(|(key, _)| *key == "LR_DEVICE_ID")
+                    .unwrap()
+                    .1
+                    .unwrap(),
+                r"SCSI\DISK&VEN_TEST"
+            );
             assert!(script.contains("Get-StorageReliabilityCounter"));
             assert_eq!(timeout, Duration::from_secs(30));
             assert_eq!(limit, MAX_OUTPUT);
@@ -402,15 +431,20 @@ mod tests {
 
     #[test]
     fn health_capture_and_native_failures_are_explicit() {
+        let disk = lucis_rover_storage::helper::DiskRef {
+            number: 7,
+            size: 1 << 40,
+            device_id: r"SCSI\DISK&VEN_TEST".into(),
+        };
         for error in [
             RunError::TimedOut,
             RunError::OutputLimit { limit: MAX_OUTPUT },
         ] {
             let expected = error.to_string();
-            let message = read_drive_health_using(7, |_, _, _| Err(error)).unwrap_err();
+            let message = read_drive_health_using(&disk, |_, _, _| Err(error)).unwrap_err();
             assert!(message.contains(&expected));
         }
-        let error = read_drive_health_using(7, |_, _, _| {
+        let error = read_drive_health_using(&disk, |_, _, _| {
             Ok(Output {
                 status: std::process::ExitStatus::from_raw(2),
                 stdout: vec![],
@@ -427,6 +461,7 @@ mod tests {
         let response = process_request(HelperRequest {
             version: HELPER_PROTOCOL_VERSION + 1,
             action: HelperAction::RemoveMountPoint {
+                volume_path: r"\\?\Volume{00000000-0000-0000-0000-000000000001}\".into(),
                 mount_point: r"C:\".into(),
             },
         });

@@ -4,8 +4,9 @@ use std::mem::{offset_of, size_of};
 
 use lucis_rover_storage::{ReadReport, smart::SmartReport};
 use windows::Win32::System::Ioctl::{
-    IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR,
-    STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_TEMPERATURE_DATA_DESCRIPTOR, STORAGE_TEMPERATURE_INFO,
+    DISK_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_QUERY_PROPERTY,
+    STORAGE_PROPERTY_QUERY, STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
+    STORAGE_TEMPERATURE_DATA_DESCRIPTOR, STORAGE_TEMPERATURE_INFO,
     StorageDeviceProtocolSpecificProperty, StorageDeviceTemperatureProperty,
 };
 
@@ -33,8 +34,26 @@ impl Source {
 }
 
 /// Native health facts and explicit partial-source diagnostics, without administrator access.
-pub fn drive_health(disk: u32) -> ReadReport<SmartReport> {
-    let handle = match open_device_checked(&format!(r"\\.\PhysicalDrive{disk}")) {
+pub fn drive_health(
+    disk: u32,
+    expected_size: u64,
+    expected_device_id: &str,
+) -> ReadReport<SmartReport> {
+    let unavailable = |detail: &str| ReadReport {
+        value: SmartReport::default(),
+        diagnostics: vec![ProbeError::unavailable(detail).issue("Drive identity")],
+    };
+    if expected_device_id.is_empty() {
+        return unavailable("The selected physical disk identity is unavailable.");
+    }
+    let Some(device) = super::devices().into_iter().find(|device| {
+        device.kind == super::FILE_DEVICE_DISK
+            && device.number == disk
+            && device_identity_matches(&device.instance_id, expected_device_id)
+    }) else {
+        return unavailable("The selected physical disk is no longer present at this identity.");
+    };
+    let handle = match open_device_checked(&device.path) {
         Ok(handle) => handle,
         Err(error) => {
             return ReadReport {
@@ -43,6 +62,35 @@ pub fn drive_health(disk: u32) -> ReadReport<SmartReport> {
             };
         }
     };
+    match super::device_number_checked(&handle) {
+        Ok((kind, number)) if kind == super::FILE_DEVICE_DISK && number == disk => {}
+        Ok(_) => return unavailable("The selected physical disk number changed."),
+        Err(error) => {
+            return ReadReport {
+                value: SmartReport::default(),
+                diagnostics: vec![error.issue("Drive identity")],
+            };
+        }
+    }
+    let geometry = match ioctl_checked(&handle, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None, 512)
+        .and_then(|bytes| {
+            read::<DISK_GEOMETRY_EX>(&bytes, 0)
+                .ok_or_else(|| ProbeError::invalid("The disk geometry reply is truncated."))
+        }) {
+        Ok(geometry) => geometry,
+        Err(error) => {
+            return ReadReport {
+                value: SmartReport::default(),
+                diagnostics: vec![error.issue("Drive identity")],
+            };
+        }
+    };
+    let Ok(actual_size) = u64::try_from(geometry.DiskSize) else {
+        return unavailable("The selected physical disk reported an invalid size.");
+    };
+    if actual_size != expected_size {
+        return unavailable("The physical disk size changed since it was selected.");
+    }
     health_using(|source| {
         let (query, output_size) = match source {
             Source::Nvme => (nvme_query(), 1024),
@@ -55,6 +103,10 @@ pub fn drive_health(disk: u32) -> ReadReport<SmartReport> {
             output_size,
         )
     })
+}
+
+fn device_identity_matches(actual: &str, expected: &str) -> bool {
+    !expected.is_empty() && actual.eq_ignore_ascii_case(expected)
 }
 
 fn health_using(
@@ -205,6 +257,19 @@ mod tests {
     use windows::Win32::Foundation::{
         ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED,
     };
+
+    #[test]
+    fn delayed_health_reads_require_the_same_physical_device_identity() {
+        assert!(device_identity_matches(
+            r"SCSI\Disk&Ven_Test",
+            r"scsi\disk&ven_test"
+        ));
+        assert!(!device_identity_matches(
+            r"SCSI\Disk&Ven_Other",
+            r"SCSI\Disk&Ven_Test"
+        ));
+        assert!(!device_identity_matches(r"SCSI\Disk&Ven_Test", ""));
+    }
 
     fn nvme_reply() -> Vec<u8> {
         let mut reply = vec![0; 48 + 512];
