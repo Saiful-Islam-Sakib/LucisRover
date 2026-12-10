@@ -34,7 +34,7 @@ pub(super) enum Action {
     CopyPath(PathBuf),
 }
 
-pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: String) -> Vec<Action> {
+pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> Vec<Action> {
     let t = Theme::get(ui.ctx());
     let mut actions = Vec::new();
     let full = ui.max_rect();
@@ -90,7 +90,7 @@ fn form_ui(
     ui: &mut Ui,
     t: &Theme,
     search: &mut SearchState,
-    current: String,
+    current: PathBuf,
     actions: &mut Vec<Action>,
 ) {
     let enabled = !search.running();
@@ -116,16 +116,19 @@ fn form_ui(
                     ui,
                     t,
                     "root",
-                    &mut f.root,
+                    f.root.text_mut(),
                     "Folder path",
                     Some(glyph::FOLDER),
                     w,
                 );
+                if r.changed() {
+                    f.root.apply_edit();
+                }
                 submit |= entered(ui, &r);
                 let here = theme::icon_button_sized(ui, glyph::HOME, true, 34.0, 14.0)
                     .on_hover_text("Use the current folder");
                 if here.clicked() {
-                    f.root = current.clone();
+                    f.root = current.clone().into();
                 }
             });
 

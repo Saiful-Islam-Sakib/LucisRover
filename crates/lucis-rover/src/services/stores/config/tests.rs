@@ -421,6 +421,68 @@ fn advanced_saved_search_arrays_keep_flattened_filters_and_block_unsupported_inp
 }
 
 #[test]
+fn advanced_native_search_roots_survive_configuration_publication_and_reject_invalid_paths() {
+    use crate::features::search::state::SavedSearch;
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::{OsStrExt, OsStringExt},
+    };
+
+    let fixture = Fixture::new();
+    let native = fixture.0.join(OsString::from_wide(&[0xd800]));
+    osfs::write(&native, b"owned native search target").unwrap();
+    let original: Vec<SavedSearch> = serde_json::from_value(serde_json::json!([{
+        "label": "Native root",
+        "root": { "windows_utf16": native.as_os_str().encode_wide().collect::<Vec<_>>() },
+        "name_pattern": "*.rs"
+    }]))
+    .unwrap();
+    osfs::write(&fixture.path(), serde_json::to_vec(&original).unwrap()).unwrap();
+    let (mut owner, mut live) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        8192,
+        Vec::<SavedSearch>::new(),
+        Ok,
+    );
+    assert!(owner.error().is_none() && !owner.pending());
+    assert!(live == original);
+    live.push(
+        serde_json::from_value(serde_json::json!({
+            "label": "Other native filter",
+            "root": { "windows_utf16": native.as_os_str().encode_wide().collect::<Vec<_>>() },
+            "content_pattern": "needle"
+        }))
+        .unwrap(),
+    );
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(!owner.pending() && owner.error().is_none());
+    let restored: Vec<SavedSearch> =
+        serde_json::from_slice(&osfs::read(&fixture.path()).unwrap()).unwrap();
+    assert!(restored == live);
+    assert_eq!(osfs::read(&native).unwrap(), b"owned native search target");
+    drop(owner);
+
+    let invalid = br#"[{"label":"Invalid","root":{"windows_utf16":[67,58,92,0]}}]"#;
+    osfs::write(&fixture.path(), invalid).unwrap();
+    let (mut owner, fallback) = Configuration::load(
+        Some(&fixture.0),
+        "model.json",
+        8192,
+        Vec::<SavedSearch>::new(),
+        Ok,
+    );
+    assert!(fallback.is_empty() && owner.error().is_some());
+    owner.capture(&live);
+    owner.retry();
+    owner.save(&wake());
+    assert!(owner.pending() && !owner.busy());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), invalid);
+}
+
+#[test]
 fn confirmed_writes_retain_errors_until_retry_and_do_not_republish_unchanged_models() {
     let fixture = Fixture::new();
     let (mut owner, mut live) = fixture.load();

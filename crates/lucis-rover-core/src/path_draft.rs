@@ -1,5 +1,7 @@
 //! Editable path text that retains an exact native selection until the text is edited.
+//! Equality and persistence use the selected target, not its display text.
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
@@ -9,6 +11,26 @@ use std::{
 pub struct PathDraft {
     native: PathBuf,
     text: String,
+}
+
+impl PartialEq for PathDraft {
+    fn eq(&self, other: &Self) -> bool {
+        self.value() == other.value()
+    }
+}
+
+impl Eq for PathDraft {}
+
+impl Serialize for PathDraft {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        crate::path_serde::serialize(self.value().as_ref(), serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for PathDraft {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::path_serde::deserialize(deserializer).map(Self::from)
+    }
 }
 
 impl From<PathBuf> for PathDraft {

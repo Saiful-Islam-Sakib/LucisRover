@@ -4,6 +4,7 @@ use crate::{
     search::{self, Engines, FileKind, SearchOptions, SearchReport, SearchRequest},
     services::tasks::{self, CancelToken, Task, Wake},
 };
+use lucis_rover_core::path_draft::PathDraft;
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
@@ -60,7 +61,7 @@ impl SizePreset {
 #[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Form {
-    pub(super) root: String,
+    pub(super) root: PathDraft,
     pub(super) name_pattern: String,
     pub(super) content_pattern: String,
     pub(super) regex: bool,
@@ -96,13 +97,13 @@ struct Running {
 }
 
 impl SearchState {
-    pub(super) fn toggle(&mut self, root: String) {
+    pub(super) fn toggle(&mut self, root: PathBuf) {
         if self.open && !self.running() {
             self.open = false;
             return;
         }
-        if !self.running() && (self.form.root.is_empty() || self.report.is_none()) {
-            self.form.root = root;
+        if !self.running() && (self.form.root.text().is_empty() || self.report.is_none()) {
+            self.form.root = root.into();
         }
         self.open = true;
         self.focus = true;
@@ -246,7 +247,7 @@ pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
         SizePreset::Custom => (parse_size(&f.size_min)?, parse_size(&f.size_max)?),
     };
     Ok(SearchOptions {
-        root: PathBuf::from(f.root.trim()),
+        root: f.root.value().into_owned(),
         name_pattern: f.name_pattern.clone(),
         content_pattern: f.content_pattern.clone(),
         regex: f.regex,

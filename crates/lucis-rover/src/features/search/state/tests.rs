@@ -70,7 +70,7 @@ fn finish(state: &mut SearchState) -> Vec<String> {
 #[test]
 fn reopening_an_active_drawer_preserves_its_root() {
     let fixture = Fixture::new();
-    let root = fixture.0.display().to_string();
+    let root = fixture.0.clone();
     let (started_tx, started_rx) = mpsc::channel();
     let (queued_tx, queued_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -103,7 +103,7 @@ fn reopening_an_active_drawer_preserves_its_root() {
     state.toggle(r"C:\different".into());
     queued_rx.recv_timeout(TIMEOUT).unwrap();
     assert!(state.open && state.running() && state.stopping());
-    assert_eq!(state.form.root, root);
+    assert_eq!(state.form.root.value().as_ref(), root);
     assert!(state.poll().is_none() && state.report.is_none());
     assert!(
         state
@@ -115,7 +115,7 @@ fn reopening_an_active_drawer_preserves_its_root() {
     release_tx.send(()).unwrap();
     assert!(finish(&mut state).is_empty());
     assert!(state.open && !state.stopping());
-    assert_eq!(state.form.root, root);
+    assert_eq!(state.form.root.value().as_ref(), root);
     let report = state.report.as_ref().unwrap();
     assert!(report.cancelled && !report.indexed);
     assert_eq!(report.results.len(), 1);
@@ -136,7 +136,7 @@ fn closing_before_a_read_cancels_the_real_backend_and_polls_while_hidden() {
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let mut state = SearchState::default();
-    state.toggle(fixture.0.display().to_string());
+    state.toggle(fixture.0.clone());
     let query = request(&fixture.0);
     state
         .start_worker(&Wake::new(|_| {}), move |cancel| {
@@ -277,7 +277,7 @@ fn hidden_search_drives_owned_scope_reads_and_preserves_failed_source_walk_resul
 #[test]
 fn custom_dates_include_the_whole_end_day() {
     let f = Form {
-        root: "C:\\".into(),
+        root: PathBuf::from("C:\\").into(),
         date: DatePreset::Custom,
         date_from: "2024-01-01".into(),
         date_to: "2024-01-01".into(),
@@ -301,4 +301,104 @@ fn old_saved_searches_still_load() {
     assert_eq!(saved[0].form.name_pattern, "*.rs");
     assert!(saved[0].form.include_hidden);
     assert_eq!(saved[0].form.kind, FileKind::Any);
+    assert_eq!(saved[0].form.root.value().as_ref(), Path::new(r"C:\src"));
+    assert_eq!(serde_json::to_value(&saved).unwrap()[0]["root"], r"C:\src");
+}
+
+#[cfg(windows)]
+#[test]
+fn saved_literal_search_root_does_not_read_its_trimmed_sibling() {
+    use lucis_rover_core::path::os_path;
+
+    let fixture = Fixture::new();
+    let root = fixture.0.join("selected ");
+    let sibling = fixture.0.join("selected");
+    fs::create_dir(os_path(&root)).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    let selected = root.join("match.rs");
+    let foreign = sibling.join("match.rs");
+    fs::write(os_path(&selected), b"selected friend\n").unwrap();
+    fs::write(&foreign, b"foreign friend\n").unwrap();
+    let saved = fixture.0.join("saved-form.json");
+    fs::write(
+        &saved,
+        serde_json::to_vec(&serde_json::json!({
+            "root": root.to_str().unwrap(),
+            "name_pattern": "*.rs",
+            "content_pattern": "friend"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut state = SearchState {
+        form: serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap(),
+        ..SearchState::default()
+    };
+    state
+        .start(
+            SearchRequest::new(options(&state.form).unwrap()).unwrap(),
+            Engines::default(),
+            &Wake::new(|_| {}),
+        )
+        .unwrap();
+    assert!(finish(&mut state).is_empty());
+    let report = state.report.as_ref().unwrap();
+    assert_eq!(report.error_count, 0, "{:?}", report.errors);
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(report.results[0].path, selected);
+    assert_eq!(fs::read(os_path(&selected)).unwrap(), b"selected friend\n");
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign friend\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn selected_native_search_root_survives_restart_until_explicitly_edited() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    let fixture = Fixture::new();
+    let root = fixture.0.join(OsString::from_wide(&[0xd800]));
+    let alias = PathBuf::from(root.to_string_lossy().as_ref());
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&alias).unwrap();
+    let selected = root.join("match.rs");
+    let foreign = alias.join("match.rs");
+    fs::write(&selected, b"selected friend\n").unwrap();
+    fs::write(&foreign, b"foreign friend\n").unwrap();
+    let mut state = SearchState::default();
+    state.toggle(root.clone());
+    state.form.name_pattern = "*.rs".into();
+    state.form.content_pattern = "friend".into();
+    let original = SavedSearch {
+        label: "Owned native search".into(),
+        form: state.form.clone(),
+    };
+    let saved = fixture.0.join("saved-native.json");
+    fs::write(&saved, serde_json::to_vec(&vec![original.clone()]).unwrap()).unwrap();
+    let restored: Vec<SavedSearch> = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+    assert!(restored[0] == original);
+    state.form = restored.into_iter().next().unwrap().form;
+    for (edited, expected) in [(false, &selected), (true, &foreign)] {
+        if edited {
+            state.form.root.apply_edit();
+            assert!(state.form != original.form);
+            assert_eq!(
+                serde_json::to_value(&state.form).unwrap()["root"],
+                alias.to_str().unwrap()
+            );
+        }
+        state
+            .start(
+                SearchRequest::new(options(&state.form).unwrap()).unwrap(),
+                Engines::default(),
+                &Wake::new(|_| {}),
+            )
+            .unwrap();
+        assert!(finish(&mut state).is_empty());
+        let report = state.report.as_ref().unwrap();
+        assert_eq!(report.error_count, 0, "{:?}", report.errors);
+        assert_eq!(report.results.len(), 1);
+        assert_eq!(&report.results[0].path, expected);
+    }
+    assert_eq!(fs::read(&selected).unwrap(), b"selected friend\n");
+    assert_eq!(fs::read(&foreign).unwrap(), b"foreign friend\n");
 }

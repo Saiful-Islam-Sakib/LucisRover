@@ -5053,6 +5053,30 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Advanced-search drafts, drag/drop metadata/volume policy, filesystem-aware case
   handling and the other remaining Phase 3-5/final gates still require work.
 
+### Native advanced-search roots (complete)
+- Restart recovery confirmed commits through `d70df37`, all five interrupted edits,
+  the SQL task prerequisites and the original backup at `5d982ce` were intact.
+  The saved red regression proves a root ending in a space searched its trimmed
+  sibling instead. The recovered changes were not treated as already verified.
+- The drawer now carries native paths into Core's existing `PathDraft`. Selecting
+  the current folder preserves its exact name; an explicit text edit retargets it.
+  Options no longer trim a selected native root. Reset, active-request ownership,
+  cancellation and existing rendering remain unchanged.
+- Draft equality and persistence use the selected path. Shared lossless path serde
+  keeps ordinary saved roots as strings and encodes native UTF-16 when necessary,
+  without silently replacing invalid names with display text. Existing flattened
+  saved forms remain readable; malformed/NUL roots retain protected-store refusal.
+- Three added cases cover a literal root versus its trimmed sibling, selected native
+  root/save/restart versus an explicit display-alias edit, and actual protected
+  configuration publication/reload/refusal. Original/foreign file bytes stay intact.
+  **43 selected cases pass** (two Core and 41 app search/diff/configuration/persistence),
+  with formatting, strict Core/app all-target Clippy, app build and whitespace.
+  Evidence: session `refactor-native-location/{search-root-red,
+  search-root-recovery-gate,search-root-recovery-strict}.log`.
+- No new native GUI replay, whole-workspace or full-system completion is claimed.
+  Other native location/provider/case consumers, symbolic ownership, delayed target
+  guards and remaining Phase 3-5/final system/regression work remain open.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

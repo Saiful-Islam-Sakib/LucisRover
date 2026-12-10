@@ -29,10 +29,11 @@ impl App {
                 Some("Enter something to search for before saving.".into());
             return;
         };
-        let root_name = PathBuf::from(f.root.trim())
+        let root = f.root.value();
+        let root_name = root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| f.root.clone());
+            .unwrap_or_else(|| f.root.text().to_owned());
         let saved = SavedSearch {
             label: format!("{query} · {root_name}"),
             form: f.clone(),
@@ -52,10 +53,10 @@ impl App {
         self.features.search.toggle(self.default_search_root());
     }
 
-    fn default_search_root(&self) -> String {
+    fn default_search_root(&self) -> PathBuf {
         self.current(self.navigation.active)
             .or_else(dirs::home_dir)
-            .map(|path| crate::win::long_path(path).to_string_lossy().into_owned())
+            .map(crate::win::long_path)
             .unwrap_or_default()
     }
 
