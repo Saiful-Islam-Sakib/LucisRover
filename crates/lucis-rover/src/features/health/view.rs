@@ -4,7 +4,7 @@
 //! reliability counters, which cover SATA and SAS drives too.
 
 use eframe::egui::{self, Color32, RichText};
-use lucis_rover_storage::smart::Level;
+use lucis_rover_storage::{ReadIssueKind, smart::Level};
 
 pub(crate) use super::workers::Health;
 
@@ -47,11 +47,7 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                 return;
             }
             if v.report.is_empty() {
-                ui.label(if v.error.is_some() {
-                    "No drive-health details were returned."
-                } else {
-                    "This drive doesn't share health details without administrator rights."
-                });
+                ui.label("No drive-health metrics were returned.");
             } else {
                 let (text, level) = v.report.verdict();
                 ui.label(
@@ -73,6 +69,15 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                             ui.end_row();
                         }
                     });
+            }
+            for issue in &v.diagnostics {
+                ui.add_space(4.0);
+                let text = RichText::new(issue.to_string());
+                ui.label(if issue.kind == ReadIssueKind::Unsupported {
+                    text.weak()
+                } else {
+                    text.color(ui.visuals().error_fg_color)
+                });
             }
             if let Some(e) = &v.error {
                 ui.add_space(4.0);

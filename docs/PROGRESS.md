@@ -5379,6 +5379,49 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   The broader service audit, provider/case/target/diagnostic/symbolic work,
   CI/docs and final regression remain open.
 
+### Native drive-health fact integrity (complete; inventory diagnostics remain open)
+- Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
+  descriptors and loss of returned native metrics after a late wake failure.
+  The new portable `ReadReport<T>` keeps readable facts separate from typed
+  Unsupported, Unavailable and InvalidData source diagnostics. SMART/helper
+  serialization, administrator precedence and request-generation guards remain.
+- Native health probes share one retained device handle, validate returned byte
+  counts, descriptor versions/protocols, complete log ranges and all advertised
+  temperature-sensor bytes. Valid NVMe metrics still win over the fallback
+  temperature; independent fallback metrics/limits survive a failed source.
+  An invalid NVMe descriptor cannot manufacture a zero critical-warning value.
+  This handle does not establish identity against a previously reviewed UI disk.
+- Unsupported native-function/not-supported results are informational; access
+  denial and ambiguous errors remain unavailable, not guessed unsupported.
+  The health window retains source diagnostics beside usable metrics; late task
+  failure cannot erase those metrics. Retired results cannot update a new window.
+  Pre-dispatch cancellation is explicit, not successful empty data.
+- The native IOCTL helper keeps the existing bounded growth policy and aligned,
+  initialized buffers; existing inventory optional wrappers are not yet migrated.
+  The normal-close fixture now returns an obsolete successful native snapshot
+  after observing cancellation, matching boundary-only native cancellation and
+  asserting rejection before the resumed 35-C snapshot. Its initial expectation
+  failure and the unused test-import warning are corrected development evidence.
+- Seven added regressions plus related cases: **63 selected pass** (51 app,
+  nine platform, three storage). Formatting, isolated strict platform and strict
+  storage/app/helper/launcher all-target Clippy and all three binary builds pass.
+  The final focused gate also covers malformed-source fallback without invented
+  health flags. Evidence: session `refactor-storage-diagnostics/health-*`.
+- Descriptor validation follows Microsoft's [NVMe query examples](https://learn.microsoft.com/en-us/windows/win32/fileio/working-with-nvme-devices),
+  [protocol descriptor](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-storage_protocol_data_descriptor)
+  and [temperature descriptor](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-storage_temperature_data_descriptor).
+  Both the sample's fixed protocol-header size and documented total-size form
+  are accepted with complete returned-range checks.
+- Validation uses supplied buffers, injected query outcomes and managed test
+  workers only: no physical-device/WMI/SMART query, UAC, actual helper, WSL,
+  disk/mount/permission mutation or native Health UI/system test is claimed.
+  Inventory/WMI diagnostics and resource lifetime, delayed device identity,
+  other service/provider/case/symbolic/CI/docs and final regression remain open.
+- Restart recovery (2026-12-10): all nine expected changed/new files survived.
+  The interrupted final log had completed tests/Clippy but not the final build.
+  Fresh `health-restart-gate.log` confirms the same 63 cases, both strict
+  Clippy invocations, app/helper/launcher build, formatting and whitespace pass.
+
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
 - Before Phase 0, copied the entire clean repository at `5d982ce` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and

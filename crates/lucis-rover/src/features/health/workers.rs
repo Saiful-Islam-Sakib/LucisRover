@@ -1,13 +1,15 @@
 use super::state::HealthView;
-use crate::services::tasks::{self, CancelToken, LatestQuery, Task, Wake};
+use crate::services::tasks::{self, CancelToken, LatestQuery, Task, TaskOutcome, Wake};
 use lucis_rover_storage::{
+    ReadIssueKind, ReadReport,
     helper::{HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest},
     smart::SmartReport,
 };
 
 struct NativeReport {
     generation: u64,
-    result: Result<SmartReport, String>,
+    // None is cancellation before native dispatch, not a successful empty read.
+    result: Option<Result<ReadReport<SmartReport>, String>>,
 }
 
 struct AdministratorRead {
@@ -35,15 +37,31 @@ pub(super) struct Update {
 
 impl Health {
     pub(crate) fn open(&mut self, disk: u32, title: String, wake: &Wake) -> Result<(), String> {
-        self.open_using(disk, title, wake, native_report)
+        self.open_report_using(disk, title, wake, native_report)
     }
 
+    #[cfg(test)]
     fn open_using(
         &mut self,
         disk: u32,
         title: String,
         wake: &Wake,
         work: impl FnOnce(u32, &CancelToken) -> Result<SmartReport, String> + Send + 'static,
+    ) -> Result<(), String> {
+        self.open_report_using(disk, title, wake, move |disk, cancel| {
+            work(disk, cancel).map(|value| ReadReport {
+                value,
+                diagnostics: Vec::new(),
+            })
+        })
+    }
+
+    fn open_report_using(
+        &mut self,
+        disk: u32,
+        title: String,
+        wake: &Wake,
+        work: impl FnOnce(u32, &CancelToken) -> Result<ReadReport<SmartReport>, String> + Send + 'static,
     ) -> Result<(), String> {
         if self.closing {
             return Err("Choose Keep running before opening another drive-health request.".into());
@@ -57,6 +75,7 @@ impl Health {
             disk,
             title,
             report: SmartReport::default(),
+            diagnostics: Vec::new(),
             loading: true,
             admin_loading: false,
             admin_done: false,
@@ -82,7 +101,7 @@ impl Health {
     fn reload_native_using(
         &mut self,
         wake: &Wake,
-        work: impl FnOnce(u32, &CancelToken) -> Result<SmartReport, String> + Send + 'static,
+        work: impl FnOnce(u32, &CancelToken) -> Result<ReadReport<SmartReport>, String> + Send + 'static,
     ) -> Result<(), String> {
         if self.closing {
             return Err("Choose Keep running before refreshing drive health.".into());
@@ -92,9 +111,9 @@ impl Health {
         window.loading = true;
         if let Err(error) = self.query.request("drive-health", wake, move |cancel| {
             let result = if cancel.is_cancelled() {
-                Err("Drive-health discovery was cancelled.".into())
+                None
             } else {
-                work(disk, cancel)
+                Some(work(disk, cancel))
             };
             NativeReport { generation, result }
         }) {
@@ -190,35 +209,73 @@ impl Health {
 
     pub(super) fn poll(&mut self) -> Update {
         let mut update = Update::default();
-        let native = self.query.poll();
-        if let Some(error) = native.retired_error {
-            update
-                .notices
-                .push(format!("A retired drive-health request failed: {error}"));
+        let native = self.query.poll_outcomes();
+        if let Some(outcome) = native.retired {
+            self.apply_native_outcome(outcome, true, &mut update);
         }
-        if let Some(result) = native.value {
-            match result {
-                Ok(report) => {
-                    if let Some(window) = &mut self.window
-                        && window.generation == report.generation
-                    {
-                        if let Err(error) = &report.result {
-                            update.notices.push(format!("{}: {error}", window.title));
-                        }
-                        window.loaded(window.disk, report.result, false);
-                    }
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    if let Some(window) = &mut self.window {
-                        window.loaded(window.disk, Err(message.clone()), false);
-                    }
-                    update.notices.push(message);
-                }
-            }
+        if let Some(outcome) = native.current {
+            self.apply_native_outcome(outcome, false, &mut update);
         }
         self.poll_administrator(&mut update);
         update
+    }
+
+    fn apply_native_outcome(
+        &mut self,
+        outcome: TaskOutcome<NativeReport>,
+        retired: bool,
+        update: &mut Update,
+    ) {
+        let accepted = !retired
+            && self
+                .window
+                .as_ref()
+                .is_some_and(|window| match &outcome.result {
+                    Ok(report) => window.generation == report.generation,
+                    Err(_) => true,
+                });
+        let mut errors = Vec::new();
+        let result = match outcome.result {
+            Ok(report) => report.result,
+            Err(error) => Some(Err(error.to_string())),
+        };
+        match result {
+            Some(Ok(report)) => {
+                errors.extend(
+                    report
+                        .diagnostics
+                        .iter()
+                        .filter(|issue| issue.kind != ReadIssueKind::Unsupported)
+                        .map(ToString::to_string),
+                );
+                if accepted && let Some(window) = &mut self.window {
+                    window.diagnostics = report.diagnostics;
+                    window.loaded(window.disk, Ok(report.value), false);
+                }
+            }
+            Some(Err(error)) => {
+                if accepted && let Some(window) = &mut self.window {
+                    window.loaded(window.disk, Err(error.clone()), false);
+                }
+                errors.push(error);
+            }
+            None => {}
+        }
+        if let Some(error) = outcome.exit_error {
+            let message = error.to_string();
+            if accepted && let Some(window) = &mut self.window {
+                window.record_error(message.clone());
+            }
+            errors.push(message);
+        }
+        let scope = if accepted {
+            "Drive-health request"
+        } else {
+            "A retired drive-health request failed"
+        };
+        update
+            .notices
+            .extend(errors.into_iter().map(|error| format!("{scope}: {error}")));
     }
 
     fn poll_administrator(&mut self, update: &mut Update) {
@@ -270,7 +327,7 @@ impl Health {
     }
 }
 
-fn native_report(disk: u32, _: &CancelToken) -> Result<SmartReport, String> {
+fn native_report(disk: u32, _: &CancelToken) -> Result<ReadReport<SmartReport>, String> {
     Ok(crate::winstorage::drive_health(disk))
 }
 

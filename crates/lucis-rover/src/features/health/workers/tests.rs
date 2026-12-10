@@ -61,6 +61,85 @@ fn held_wake(fail: bool) -> (Wake, mpsc::Receiver<()>, Release) {
 }
 
 #[test]
+fn returned_native_facts_survive_a_late_wake_failure() {
+    let mut health = Health::default();
+    let (wake, returned, release) = held_wake(true);
+    health
+        .open_using(1, "current".into(), &wake, |_, _| Ok(report(35)))
+        .unwrap();
+    returned.recv_timeout(WAIT).unwrap();
+    drop(release);
+    let update = finish(&mut health);
+    let window = health.window.as_ref().unwrap();
+    assert_eq!(window.report.temperature_c, Some(35));
+    assert!(!window.loading);
+    assert!(
+        window
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("late health wake failed")
+    );
+    assert!(
+        update
+            .notices
+            .iter()
+            .any(|message| message.contains("late health wake failed"))
+    );
+}
+
+#[test]
+fn native_source_diagnostics_survive_administrator_enrichment_and_reset_on_reopen() {
+    use lucis_rover_storage::ReadIssue;
+    for kind in [
+        ReadIssueKind::Unsupported,
+        ReadIssueKind::Unavailable,
+        ReadIssueKind::InvalidData,
+    ] {
+        let mut health = Health::default();
+        let issue = ReadIssue {
+            source: "NVMe health log".into(),
+            kind,
+            detail: "supplied source outcome".into(),
+        };
+        let expected = issue.clone();
+        let wake = Wake::new(|_| {});
+        health
+            .open_report_using(1, "current".into(), &wake, move |_, _| {
+                Ok(ReadReport {
+                    value: report(35),
+                    diagnostics: vec![issue],
+                })
+            })
+            .unwrap();
+        let update = finish(&mut health);
+        assert_eq!(
+            update.notices.is_empty(),
+            kind == ReadIssueKind::Unsupported
+        );
+        health
+            .read_administrator_using(&wake, |_| {
+                Ok(SmartReport {
+                    read_errors_total: Some(19),
+                    ..report(80)
+                })
+            })
+            .unwrap();
+        assert!(finish(&mut health).notices.is_empty());
+        let window = health.window.as_ref().unwrap();
+        assert_eq!(window.report.temperature_c, Some(35));
+        assert_eq!(window.report.read_errors_total, Some(19));
+        assert_eq!(window.diagnostics, [expected]);
+        health.close_window();
+        health
+            .open_using(1, "fresh".into(), &wake, |_, _| Ok(report(36)))
+            .unwrap();
+        assert!(finish(&mut health).notices.is_empty());
+        assert!(health.window.as_ref().unwrap().diagnostics.is_empty());
+    }
+}
+
+#[test]
 fn confirmed_admin_counters_survive_helper_exit_errors_and_distinct_worker_exit_errors() {
     let mut health = Health::default();
     health
@@ -223,7 +302,7 @@ fn normal_close_cancels_native_reads_but_keep_running_retains_the_accepted_admin
         .open_using(1, "current".into(), &wake, move |_, cancel| {
             started.send(()).unwrap();
             until(|| cancel.is_cancelled());
-            Err("cancelled native read".into())
+            Ok(report(80))
         })
         .unwrap();
     read.recv_timeout(WAIT).unwrap();
@@ -256,7 +335,12 @@ fn normal_close_cancels_native_reads_but_keep_running_retains_the_accepted_admin
     assert!(health.resume_reads());
     assert!(!health.resume_reads());
     health
-        .reload_native_using(&wake, |_, _| Ok(report(35)))
+        .reload_native_using(&wake, |_, _| {
+            Ok(ReadReport {
+                value: report(35),
+                diagnostics: Vec::new(),
+            })
+        })
         .unwrap();
     drop(release);
     let update = finish(&mut health);

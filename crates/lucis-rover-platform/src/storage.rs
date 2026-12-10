@@ -5,7 +5,7 @@ use std::{collections::HashMap, ffi::c_void, mem::size_of};
 
 use lucis_rover_storage::{
     BusKind, Disk, DriveType, Extent, FsKind, Health, Mapping, MappingKind, MediaKind, Partition,
-    PartitionStyle, Snapshot, Volume, parttype::PartType,
+    PartitionStyle, ReadIssue, ReadIssueKind, Snapshot, Volume, parttype::PartType,
 };
 use windows::{
     Win32::{
@@ -15,7 +15,10 @@ use windows::{
             SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList,
             SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
         },
-        Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, HANDLE},
+        Foundation::{
+            CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA,
+            ERROR_NOT_SUPPORTED, HANDLE,
+        },
         NetworkManagement::WNet::WNetGetConnectionW,
         Storage::FileSystem::{
             CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -40,9 +43,8 @@ use windows::{
                 IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
                 PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT, PARTITION_STYLE_MBR,
                 PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-                STORAGE_PROPERTY_QUERY, STORAGE_TEMPERATURE_DATA_DESCRIPTOR, StorageDeviceProperty,
-                StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
-                StorageDeviceTemperatureProperty, VOLUME_DISK_EXTENTS,
+                STORAGE_PROPERTY_QUERY, StorageDeviceProperty, StorageDeviceSeekPenaltyProperty,
+                VOLUME_DISK_EXTENTS,
             },
             Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
             Threading::{
@@ -62,6 +64,45 @@ use windows::{
 use crate::wstr::{from_wide, from_wide_os, wide};
 
 pub mod admin;
+mod health;
+pub use health::drive_health;
+
+#[derive(Clone, Debug)]
+struct ProbeError {
+    kind: ReadIssueKind,
+    detail: String,
+}
+
+impl ProbeError {
+    fn native(error: windows::core::Error) -> Self {
+        let kind = if error.code() == ERROR_INVALID_FUNCTION.to_hresult()
+            || error.code() == ERROR_NOT_SUPPORTED.to_hresult()
+        {
+            ReadIssueKind::Unsupported
+        } else {
+            ReadIssueKind::Unavailable
+        };
+        Self {
+            kind,
+            detail: error.to_string(),
+        }
+    }
+
+    fn invalid(detail: impl Into<String>) -> Self {
+        Self {
+            kind: ReadIssueKind::InvalidData,
+            detail: detail.into(),
+        }
+    }
+
+    fn issue(self, source: &str) -> ReadIssue {
+        ReadIssue {
+            source: source.into(),
+            kind: self.kind,
+            detail: self.detail,
+        }
+    }
+}
 
 /// Closes the handle on drop.
 struct Handle(HANDLE);
@@ -77,6 +118,10 @@ impl Drop for Handle {
 
 /// Opens a device for IOCTLs only (no read/write access, so no admin needed).
 fn open_device(path: &str) -> Option<Handle> {
+    open_device_checked(path).ok()
+}
+
+fn open_device_checked(path: &str) -> Result<Handle, ProbeError> {
     let p = wide(path);
     // SAFETY: the terminated name remains live; a successful handle transfers to its sole guard.
     unsafe {
@@ -90,33 +135,56 @@ fn open_device(path: &str) -> Option<Handle> {
             None,
         )
     }
-    .ok()
     .map(Handle)
+    .map_err(ProbeError::native)
 }
 
 /// Runs an IOCTL, growing the output buffer until the result fits.
 fn ioctl(h: &Handle, code: u32, input: Option<&[u8]>) -> Option<Vec<u8>> {
-    let mut size = 512usize;
-    loop {
-        // u64 storage keeps the buffer 8-byte aligned for the structs we cast it to.
-        let mut buf = vec![0u64; size.div_ceil(8)];
-        let mut got = 0u32;
+    ioctl_checked(h, code, input, 512).ok()
+}
+
+fn ioctl_checked(
+    h: &Handle,
+    code: u32,
+    input: Option<&[u8]>,
+    size: usize,
+) -> Result<Vec<u8>, ProbeError> {
+    let input_len = u32::try_from(input.map_or(0, <[u8]>::len))
+        .map_err(|_| ProbeError::invalid("The storage query exceeds the native input limit."))?;
+    ioctl_using(size, |buf, got| {
         // SAFETY: the live device and input/output buffers cover the exact supplied byte counts.
-        let r = unsafe {
+        unsafe {
             DeviceIoControl(
                 h.0,
                 code,
                 input.map(|i| i.as_ptr() as *const c_void),
-                input.map_or(0, |i| i.len() as u32),
+                input_len,
                 Some(buf.as_mut_ptr() as *mut c_void),
-                (buf.len() * 8) as u32,
-                Some(&mut got),
+                std::mem::size_of_val(buf) as u32,
+                Some(got),
                 None,
             )
-        };
-        match r {
+        }
+    })
+}
+
+fn ioctl_using(
+    mut size: usize,
+    mut call: impl FnMut(&mut [u64], &mut u32) -> windows::core::Result<()>,
+) -> Result<Vec<u8>, ProbeError> {
+    loop {
+        // u64 storage keeps the buffer 8-byte aligned for the structs we cast it to.
+        let mut buf = vec![0u64; size.div_ceil(8)];
+        let mut got = 0u32;
+        match call(&mut buf, &mut got) {
             Ok(()) => {
-                return ioctl_output(&buf, got).map(<[u8]>::to_vec);
+                return ioctl_output(&buf, got).map(<[u8]>::to_vec).ok_or_else(|| {
+                    ProbeError::invalid(format!(
+                        "The storage query returned {got} bytes beyond its {}-byte output buffer.",
+                        std::mem::size_of_val(buf.as_slice())
+                    ))
+                });
             }
             Err(e)
                 if (e.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult()
@@ -125,7 +193,7 @@ fn ioctl(h: &Handle, code: u32, input: Option<&[u8]>) -> Option<Vec<u8>> {
             {
                 size *= 4;
             }
-            Err(_) => return None,
+            Err(error) => return Err(ProbeError::native(error)),
         }
     }
 }
@@ -817,84 +885,45 @@ pub fn eject(letter: char) -> Result<(), String> {
     Err(msg)
 }
 
-/// Drive health readable without admin rights: the NVMe health log, plus the temperature and its
-/// limits from the storage stack (most SATA and USB drives report at least that).
-pub fn drive_health(disk: u32) -> lucis_rover_storage::smart::SmartReport {
-    use lucis_rover_storage::smart::SmartReport;
-    let mut report = nvme_health_log(disk)
-        .and_then(|log| SmartReport::from_nvme_log(&log))
-        .unwrap_or_default();
-    if let Some(h) = open_device(&format!(r"\\.\PhysicalDrive{disk}"))
-        && let Some(out) = ioctl(
-            &h,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            Some(&property_query(StorageDeviceTemperatureProperty)),
-        )
-        && let Some(d) = read::<STORAGE_TEMPERATURE_DATA_DESCRIPTOR>(&out, 0)
-    {
-        let sane = |t: i16| (t > 0 && t < 200).then_some(i32::from(t));
-        if d.InfoCount > 0 {
-            report.temperature_c = report
-                .temperature_c
-                .or_else(|| sane(d.TemperatureInfo[0].Temperature));
-        }
-        report.temperature_warning_c = sane(d.WarningTemperature);
-        report.temperature_critical_c = sane(d.CriticalTemperature);
-    }
-    report
-}
-
-/// The NVMe SMART / health log (log page 2), read through the storage stack without admin rights.
-fn nvme_health_log(disk: u32) -> Option<Vec<u8>> {
-    const PROTOCOL_TYPE_NVME: u32 = 3;
-    const NVME_DATA_TYPE_LOG_PAGE: u32 = 2;
-    const HEALTH_LOG: u32 = 2;
-    const DATA_OFFSET: u32 = 40; // size of STORAGE_PROTOCOL_SPECIFIC_DATA
-    const LEN: u32 = 512;
-    let h = open_device(&format!(r"\\.\PhysicalDrive{disk}"))?;
-    // STORAGE_PROPERTY_QUERY whose AdditionalParameters hold STORAGE_PROTOCOL_SPECIFIC_DATA.
-    let mut q = vec![0u8; 8 + DATA_OFFSET as usize + LEN as usize];
-    let fields = [
-        StorageDeviceProtocolSpecificProperty.0 as u32,
-        PropertyStandardQuery.0 as u32,
-        PROTOCOL_TYPE_NVME,
-        NVME_DATA_TYPE_LOG_PAGE,
-        HEALTH_LOG,
-        0,
-        DATA_OFFSET,
-        LEN,
-    ];
-    for (i, v) in fields.iter().enumerate() {
-        q[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    // The output must be at least as large as the request, or the driver says "invalid parameter".
-    let mut buf = vec![0u64; 1024 / 8];
-    let mut got = 0u32;
-    // SAFETY: the device, initialized request and aligned output cover the supplied byte counts.
-    unsafe {
-        DeviceIoControl(
-            h.0,
-            IOCTL_STORAGE_QUERY_PROPERTY,
-            Some(q.as_ptr() as *const c_void),
-            q.len() as u32,
-            Some(buf.as_mut_ptr() as *mut c_void),
-            (buf.len() * 8) as u32,
-            Some(&mut got),
-            None,
-        )
-        .ok()?;
-    }
-    let out = ioctl_output(&buf, got)?;
-    // STORAGE_PROTOCOL_DATA_DESCRIPTOR: Version, Size, then the protocol data header again.
-    let offset: u32 = read(out, 8 + 16)?;
-    let len: u32 = read(out, 8 + 20)?;
-    let start = 8 + offset as usize;
-    out.get(start..start + len as usize).map(<[u8]>::to_vec)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::Ioctl::StorageDeviceTemperatureProperty;
+
+    #[test]
+    fn ioctl_probes_retain_failures_and_reject_impossible_output_counts() {
+        let error = ioctl_using(512, |_, got| {
+            *got = u32::MAX;
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind, ReadIssueKind::InvalidData);
+        let mut calls = 0;
+        let bytes = ioctl_using(512, |buffer, got| {
+            calls += 1;
+            if calls == 1 {
+                return Err(windows::core::Error::from_hresult(
+                    ERROR_MORE_DATA.to_hresult(),
+                ));
+            }
+            buffer[0] = u64::from_ne_bytes([1, 2, 3, 0, 0, 0, 0, 0]);
+            *got = 3;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(bytes, [1, 2, 3]);
+        assert_eq!(calls, 2);
+        let mut calls = 0;
+        let error = ioctl_using(512, |_, _| {
+            calls += 1;
+            assert!(calls <= 8, "storage output growth didn't stop");
+            Err(windows::core::Error::from_hresult(
+                ERROR_MORE_DATA.to_hresult(),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(error.kind, ReadIssueKind::Unavailable);
+    }
 
     #[test]
     fn dos_mapping_names_preserve_native_units_and_only_the_current_target() {

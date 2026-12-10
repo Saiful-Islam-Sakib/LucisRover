@@ -1,12 +1,13 @@
 //! Feature state and non-rendering logic.
 
-use lucis_rover_storage::smart::SmartReport;
+use lucis_rover_storage::{ReadIssue, smart::SmartReport};
 
 pub(crate) struct HealthView {
     pub(super) generation: u64,
     pub(super) disk: u32,
     pub(super) title: String,
     pub(super) report: SmartReport,
+    pub(super) diagnostics: Vec<ReadIssue>,
     pub(super) loading: bool,
     pub(super) admin_loading: bool,
     pub(super) admin_done: bool,
@@ -61,6 +62,7 @@ mod tests {
             disk: 1,
             title: "Fixture".into(),
             report: SmartReport::default(),
+            diagnostics: Vec::new(),
             loading: true,
             admin_loading: true,
             admin_done: false,
@@ -95,6 +97,7 @@ mod tests {
                 disk: 1,
                 title: "Fixture".into(),
                 report: SmartReport::default(),
+                diagnostics: Vec::new(),
                 loading: true,
                 admin_loading: true,
                 admin_done: false,
