@@ -175,8 +175,9 @@ fn native_tags_do_not_replace_display_aliases_or_each_other_across_restart() {
     for (path, tag) in fixture.paths.iter().zip(["Red", "Green", "Blue"]) {
         tags.set(std::slice::from_ref(path), tag, true);
     }
-    let restored: Tags = fixture.round_trip("tags.json", &tags.to_json().unwrap());
-    let mut restored = Tags::from_json(&restored.to_json().unwrap()).unwrap();
+    let restored: Tags =
+        fixture.round_trip("tags.json", &serde_json::to_string_pretty(&tags).unwrap());
+    let mut restored = Tags::normalized(restored).unwrap();
     for (path, expected) in fixture.paths.iter().zip(["Red", "Green", "Blue"]) {
         let labels: Vec<_> = restored
             .of(path)

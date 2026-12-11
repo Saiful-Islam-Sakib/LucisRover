@@ -7,5 +7,6 @@ pub mod listing_changes;
 pub mod operation_changes;
 #[cfg(windows)]
 pub mod persistence;
+pub mod tags;
 pub mod updates;
 pub mod watch;

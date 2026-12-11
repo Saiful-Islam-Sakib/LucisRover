@@ -5397,6 +5397,20 @@ run had 12 content/index condition timeouts; the affected suites passed
 serially, followed by the full serial app/services gate. No native UI,
 workspace-wide or final system regression is claimed.
 
+### Headless tag model and query service (complete)
+- `TagDef`, `Tagged`, `Tags`, their serialized model/normalization, mutation
+and move behavior, palette and `tag:` parser now live in shared services.
+The app retains the store facade and tag-color conversion in the view, so
+services has no egui dependency. JSON v1 shape and existing query/UI policy
+are preserved; the three model/query tests moved with the implementation.
+- The final serial app/services gate passes **711 app tests / eight ignored**
+and **80 services tests / one ignored**. Strict selected-package all-target
+Clippy, formatting and whitespace checks pass; the services normal dependency
+tree has no egui/eframe/epaint/winit.
+- The model's existing lower-cased lexical path keys are intentionally unchanged.
+Filesystem case-sensitive identity remains part of `r4-native-location-identity`.
+No new native UI/pixel, workspace-wide or final-system regression is claimed.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

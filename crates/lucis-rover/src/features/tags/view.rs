@@ -1,7 +1,7 @@
 //! Tag UI: the dots drawn next to names, the "Tags" submenu, the new/edit tag dialog and the
 //! sidebar section.
 
-use egui::{FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
+use egui::{Color32, FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
 
 use crate::tags::{self, PALETTE, TagDef};
 use crate::theme::{self, Theme, glyph};
@@ -15,7 +15,7 @@ const DOT_STEP: f32 = 7.0;
 
 /// Paints one tag dot: filled with its colour, or a ring for colourless tags.
 pub(crate) fn dot(ui: &Ui, center: Pos2, r: f32, def: &TagDef, t: &Theme) {
-    match def.color32() {
+    match def.color.map(|[r, g, b]| Color32::from_rgb(r, g, b)) {
         Some(c) => {
             ui.painter().circle_filled(center, r + 1.0, t.surface);
             ui.painter().circle_filled(center, r, c);
