@@ -7,8 +7,8 @@
 |  app (unelevated, UI)   | <-------------------------------------------------> |  storage-helper (elevated) |
 |  eframe/egui front end  |                                                     |  started on demand via UAC |
 +-------------------------+                                                     +----------------------------+
-  core: state, commands, history,                                     disk/volume enumeration, mount,
-  providers, operations, index                                        wsl --mount, format/partition
+  services, features, operations,                                     disk/volume enumeration, mount,
+  index, platform adapters                                            wsl --mount, MFT reads
 ```
 
 - **UI never elevates.** The helper starts only when a privileged action is requested and exits when idle.
@@ -17,33 +17,66 @@
 
 ## Workspace layout
 
-Crates are added as milestones need them. Current crates are marked **(exists)**; the rest are planned.
+Dependencies point one way: the UI binary depends on services, feature-neutral crates and
+`platform`; nothing depends on the UI. Only `lucis-rover-platform` may contain `unsafe`
+(every other crate and the app use `#![forbid(unsafe_code)]`; every unsafe block in platform has
+a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 
-| Crate | Responsibility |
-|---|---|
-| `lucis-rover` **(exists)** | UI binary (eframe/egui + glow): panes, tabs, command palette, rendering; `win.rs` holds Win32 helpers until `winshell` is split out |
-| `lucis-rover-core` **(exists)** | Listing, panes (navigation, history, selection, sorting, filtering), path parsing, errors; no UI or Win32 code |
-| `providers` | `LocationProvider` trait + implementations |
-| `lucis-rover-ops` **(exists)** | Operation planner (dry run), transfer queue, verification, undo journal |
-| `index` | MFT/USN indexer and search |
-| `lucis-rover-storage` **(exists)** | Disk/partition/volume model, filesystem detection, helper protocol |
-| `lucis-rover-helper` **(exists)** | Elevated binary for validated Windows mount-point and WSL physical-disk attach/detach requests |
-| `winshell` | Win32/COM adapters: shell menus, icons, Recycle Bin, Restart Manager, clipboard, drag & drop |
+| Crate | Responsibility | Depends on |
+|---|---|---|
+| `lucis-rover` | UI binary (eframe/egui): app orchestration, views, features | everything below |
+| `lucis-rover-services` | Headless services: protected JSON persistence, Git status, folder sizes, folder watching, tags, update artifacts, listing/operation change scopes | core, ops, platform |
+| `lucis-rover-ops` | Operation planner (dry run), executor, undo journal, verification, diff, duplicates, disk usage; the `Platform` trait | core, platform |
+| `lucis-rover-index` | Name index (MFT reader + directory walk), queries, cache | core, platform |
+| `lucis-rover-content` | Document decoding and the Tantivy content index | core, platform |
+| `lucis-rover-plugins` | Wasm (wasmi) preview/column plugins and script plugins | platform |
+| `lucis-rover-storage` | Disk/partition/volume model, filesystem detection, helper protocol | core |
+| `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin, shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |
+| `lucis-rover-core` | Panes, tabs, history, sort/filter, path parsing, location providers, tasks; no UI or Win32 | — |
+| `lucis-rover-helper` | Elevated binary for validated mount-point, WSL disk and MFT requests | index, launcher, platform, storage |
+| `lucis-rover-launcher` | Version selection, rollback and lifecycle leases for installed updates | platform, services |
+| `lucis-rover-release` | Release packaging and signing tool | launcher |
+
+### Inside the app crate
+
+```
+app/        App root (nine composed fields), frame pipeline, command dispatch, overlays,
+            shared admission, shutdown, persistence owners
+  state/    Navigation, Services, Features, Preferences, Presentation, Persistence
+ui/         widgets/ (reusable controls), theme/, fonts, accessibility, icons, images
+views/      file list, columns, details, navigation tree, sidebar, top bar, palette, terminal
+features/   one folder per feature: state.rs (renderer-free), view.rs (egui), controller.rs
+            (App integration). Views receive bounded state and return typed outcomes.
+services/   app-side services and adapters (index, content, cloud, places, launches, ...)
+platform/   thin unsafe-free facades over lucis-rover-platform
+```
+
+- **Commands** are one typed table (`commands.rs`): every `Cmd` has its label, shortcuts,
+  handler and enabled predicate. Palette, menus, toolbar and shortcuts read the same table.
+- **Overlays and keyboard ownership** use a typed registration table (`app/overlays.rs`) with a
+  fixed priority: dialog/shortcut capture, palette, focused terminal, then file-list keys.
+- **Admission** (`app/admission.rs`) is the single place deciding whether a mutation may start
+  while other accepted work (operations, cloud, storage, Properties edits) is running.
+- **Shutdown** (`app/shutdown`) projects every accepted owner; normal close waits for actual
+  exit and pauses with an explicit reason instead of abandoning work.
 
 ## Location providers
 
-```rust
-trait LocationProvider {
-    fn list(&self, dir: &Location, cancel: &CancelToken) -> EntryStream;
-    fn metadata(&self, path: &Location) -> Result<Metadata>; // optional unix mode/uid/gid/symlink target
-    fn capabilities(&self) -> Capabilities;                     // read, write, symlinks, perms, xattr, trash
-    // mutations: create_dir, rename, copy, remove, set_permissions, ...
-}
-```
+`lucis_rover_core::provider::classify(path)` maps every address, losslessly, to a provider:
+`LocalFs`, `Wsl`, `RemoteShare` (UNC/WebDAV), `ThisPc`, `NetworkPage`, `ServerPage` or `Ftp`.
+`Provider::capabilities()` reports `filesystem`, `app_page`, `explorer_only` and a
+`case_sensitive_hint`. The lister refuses non-filesystem providers with an explicit reason, and
+UI features (drop targets, folder sizes, bookmarks) share `provider::is_filesystem`.
 
-Implementations: `WindowsFs` (Win32, `\\?\` long paths), `LinuxMount` (Linux volume through a backend), `Archive` (read first; current ZIP browser is a separate read-only window, not yet a general location provider), later `Sftp`, `Smb`, `WebDav`.
-`Location` = provider id + lossless path, so Linux names illegal on Windows are never converted.
+Not providers by design: mounted cloud drives are ordinary volumes; archives and search results
+are opened by their own features. New remote backends (SFTP, archive browsing as a location)
+should add a provider kind and route listing through it rather than special-casing views.
 
+**Identity.** Lexical keys (`ops::names::path_key`, `same_path`) serve traversal, caches and
+display grouping. Mutation decisions use `ops::names::same_entry`, which lets the native file
+identity (volume serial + file ID, or dev/inode) veto a lexical match, so case-only renames and
+hard links are handled correctly. Paths stay `PathBuf`/`OsString` end to end; persistence uses
+`core::path_serde`, which keeps non-Unicode names exact.
 ## Linux partition backends
 
 Windows has no in-box ext4/Btrfs driver, so access goes through pluggable backends that each report capabilities:
@@ -64,18 +97,37 @@ Write access is enabled per backend only after randomized operation runs on disp
 
 ## Concurrency
 
-- Worker pool for listing/metadata; per-device I/O queues for transfers.
-- Every job carries a `CancelToken` and request ID; UI receives results over channels and drops stale ones.
-- Folder watching via `ReadDirectoryChangesW`; USN journal for indexed volumes.
+- Background work runs on **named tasks** (`core::tasks`): each has a cancel token, a unique
+  generation, explicit spawn/panic results and actual-exit polling. There is no global pool.
+- Read-only requests use `LatestQuery` (one live task plus one pending replacement; obsolete
+  output is rejected). Mutations use feature-owned accepted tasks with bounded FIFO outcomes.
+- Results flow back over bounded channels; the UI drops results whose generation is stale and
+  repaints through a shared wake callback.
+- Listing changes are tracked as revisions (`services::listing_changes`) and operation effects as
+  scopes (`services::operation_changes`), so caches invalidate only related paths.
+- Folder watching uses `ReadDirectoryChangesW` (`services::watch`); the index uses the USN journal.
 
+## Persistence
+
+All configuration is JSON in `%APPDATA%\LucisRover` (or beside the executable in portable mode),
+written through the typed, revisioned store in `lucis-rover-services::persistence`:
+bounded reads, creator-bound atomic publication, cooperating-process locks and explicit
+recovery. A corrupt or newer file is never overwritten; the app shows a recovery choice and
+keeps the original bytes. Saves run off the UI thread; normal close waits for them.
+Indexes and caches live in the cache directory and can always be rebuilt.
+
+## Testing and regression
+
+- `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo fmt --check` gate every push (`.github/workflows/ci.yml`).
+- `scripts/ui-smoke.ps1` runs scripted UI scenes through the self-snapshot harness with asserted
+  readiness; `scripts/perf-gate.ps1` enforces coarse index budgets. Both run in
+  `.github/workflows/regression.yml`. See `docs/PERF.md`.
+- Architecture decisions are recorded in `docs/adr/`.
 ## Rendering
 
 - eframe with the **glow (OpenGL)** renderer by default. With wgpu/Direct3D 12 the GPU driver alone committed ~290 MB of private memory; glow runs at ~40 MB. `LUCIS_ROVER_RENDERER=wgpu` switches back (forced to DX12 + low-power GPU because an Intel Vulkan driver crashes during device creation).
 - Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
-
-## Persistence
-
-Settings, workspaces, tags, undo journal, transfer queue: SQLite in `%APPDATA%\LucisRover` (or beside the exe in portable mode).
 
 ## Milestones
 
