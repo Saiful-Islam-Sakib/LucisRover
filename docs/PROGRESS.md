@@ -5411,6 +5411,31 @@ tree has no egui/eframe/epaint/winit.
 Filesystem case-sensitive identity remains part of `r4-native-location-identity`.
 No new native UI/pixel, workspace-wide or final-system regression is claimed.
 
+### Filesystem-aware entry identity and case-only rename (complete)
+- Inline rename silently cancelled case-only changes (`a.txt` -> `A.txt`): it
+compared the destination with the case-insensitive lexical `same_path`. It now
+compares exact native units, so a case-only change becomes a real rename.
+- New `lucis_rover_platform::fs::entry_identity` returns the no-follow native
+object identity (Windows volume serial + 128-bit file ID; Unix dev/inode from
+`symlink_metadata`). `ops::names::same_entry` requires the lexical key to match
+and, when both entries can be inspected, the same object. Case-sensitive
+directories (WSL, per-directory NTFS) holding `a` and `A` are therefore distinct
+for conflict resolution, folder merging, "already in this folder" and same-item
+moves. Hard links/junction aliases keep their previous "different entry" result;
+uninspectable entries keep the lexical answer.
+- **Identity policy:** lexical keys (`path_key`/`same_path`/`is_within`) remain
+for traversal, display, cache invalidation and refresh scopes, where over-matching
+only causes extra refresh or a conservative refusal (on case-sensitive filesystems
+`is_within` may over-report containment, which only blocks a recursive operation;
+link/junction aliases are not resolved by these lexical keys). Mutation decisions about a selected entry use
+`same_entry`. Backend/provider routing is owned by `r4-providers`.
+- Tests: injected identity veto matrix, a real case-insensitive folder, and an
+owned executor case-only `Step::Move` that renames in place without a conflict
+question or Bin use. Ops 118 / platform 208 / app jobs 21 pass; strict platform/
+ops/app all-target Clippy, formatting and whitespace pass. Enabling per-directory
+case sensitivity needs host features/administration, so a real case-sensitive
+directory was not exercised; that branch is covered by the injected veto.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

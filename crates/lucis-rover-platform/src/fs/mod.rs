@@ -57,6 +57,25 @@ pub struct FileIdentity {
     pub file: [u8; 16],
 }
 
+/// Identity of the directory entry itself, without following a final link or junction.
+#[cfg(windows)]
+pub fn entry_identity(path: &std::path::Path) -> io::Result<FileIdentity> {
+    Ok(FileReference::open(path)?.identity())
+}
+
+/// Identity of the directory entry itself, without following a final symbolic link.
+#[cfg(unix)]
+pub fn entry_identity(path: &std::path::Path) -> io::Result<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(path)?;
+    let mut file = [0; 16];
+    file[..8].copy_from_slice(&metadata.ino().to_le_bytes());
+    Ok(FileIdentity {
+        volume: metadata.dev(),
+        file,
+    })
+}
+
 #[derive(Debug)]
 pub struct CreationError {
     pub error: io::Error,

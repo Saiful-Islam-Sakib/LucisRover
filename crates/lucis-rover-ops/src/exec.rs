@@ -1,6 +1,6 @@
 use crate::osfs;
 use crate::{
-    names::{UniqueStyle, same_path, unique_path},
+    names::{UniqueStyle, same_entry, unique_path},
     plan::{self, display_name},
     platform::{
         CopyError, CopyReceipt, CopyResult, Platform, TrashError, TrashResult, copy_link,
@@ -913,7 +913,7 @@ impl Executor<'_> {
                 "the destination was recreated after recycling; it was not replaced again",
             )));
         }
-        if same_path(src, dst) {
+        if same_entry(src, dst) {
             return Ok(Some(dst.to_path_buf()));
         }
         let src_meta = osfs::symlink_metadata(src).map_err(fail("read", src))?;
@@ -1288,7 +1288,9 @@ impl Executor<'_> {
                 size,
             });
         }
-        if real_dir && !same_path(src, dst) && osfs::symlink_metadata(dst).is_ok_and(|m| m.is_dir())
+        if real_dir
+            && !same_entry(src, dst)
+            && osfs::symlink_metadata(dst).is_ok_and(|m| m.is_dir())
         {
             // Folder onto an existing folder: merge the contents.
             let mut steps = Vec::new();
@@ -1638,6 +1640,7 @@ mod tests {
     use super::*;
     use crate::{
         journal::Journal,
+        names::same_path,
         plan::{Kind, plan},
         platform::{RestoreReceipt, TrashReceipt, TrashResult},
         step::Ticket,
@@ -1686,7 +1689,7 @@ mod tests {
         fn move_no_replace(&self, src: &Path, dst: &Path) -> io::Result<FileIdentity> {
             let reference = FileReference::open(src)?;
             match osfs::symlink_metadata(dst) {
-                Ok(_) if !same_path(src, dst) => return Err(io::ErrorKind::AlreadyExists.into()),
+                Ok(_) if !same_entry(src, dst) => return Err(io::ErrorKind::AlreadyExists.into()),
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
@@ -1920,6 +1923,42 @@ mod tests {
             verify: true,
         };
         execute(steps, platform, options, &Control::default(), obs)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn case_only_move_renames_the_same_entry_without_a_conflict() {
+        let (temp, platform) = setup("case-only-move");
+        let source = temp.path().join("src/a.txt");
+        let destination = temp.path().join("src/A.txt");
+        // A conflict question would skip, leaving the old spelling in place.
+        let mut answers = Answers {
+            conflict: Resolution::Skip,
+            ..Answers::default()
+        };
+        let report = run(
+            vec![Step::Move {
+                src: source,
+                dst: destination.clone(),
+                size: 0,
+            }],
+            &platform,
+            &mut answers,
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let names: Vec<_> = fs::read_dir(temp.path().join("src"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.iter().any(|name| name == "A.txt"), "{names:?}");
+        assert!(!names.iter().any(|name| name == "a.txt"), "{names:?}");
+        assert_eq!(fs::read(&destination).unwrap(), b"new a");
+        assert!(
+            fs::read_dir(temp.path().join("bin"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
     }
 
     #[derive(PartialEq)]

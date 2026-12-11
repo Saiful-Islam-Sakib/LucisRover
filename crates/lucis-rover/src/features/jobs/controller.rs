@@ -13,7 +13,7 @@ use eframe::egui;
 use lucis_rover_ops::{
     exec::{self, Observer, Policy, Report, StepError},
     journal::{Direction, Pending},
-    names::{UniqueStyle, invalid_name_reason, same_path, special_name_warning, unique_path},
+    names::{UniqueStyle, invalid_name_reason, special_name_warning, unique_path},
     plan::{self, Kind, display_name},
     platform::Platform,
     step::{LinkKind, Step},
@@ -1078,7 +1078,8 @@ impl App {
             return true;
         };
         let dst = parent.join(&new);
-        if same_path(&dst, &r.path) {
+        // Exact native comparison: a case-only change ("a.txt" -> "A.txt") is a real rename.
+        if dst.as_os_str() == r.path.as_os_str() {
             return true;
         }
         self.start_steps(

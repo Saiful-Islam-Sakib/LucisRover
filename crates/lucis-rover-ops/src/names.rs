@@ -92,7 +92,38 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
 
+/// Whether two paths name the same directory entry, for mutation decisions.
+///
+/// The case-insensitive lexical key must match (so hard links and junction aliases stay
+/// distinct entries, as before). When both entries can be inspected, their native object
+/// identities must also match: case-sensitive directories (WSL, per-directory NTFS) can hold
+/// `a` and `A` as different objects, which the lexical key alone would merge. When either
+/// side can't be inspected, the lexical answer is kept.
+pub fn same_entry(a: &Path, b: &Path) -> bool {
+    same_entry_with(a, b, lucis_rover_platform::fs::entry_identity)
+}
+
+fn same_entry_with<I: PartialEq>(
+    a: &Path,
+    b: &Path,
+    identity: impl Fn(&Path) -> std::io::Result<I>,
+) -> bool {
+    if !same_path(a, b) {
+        return false;
+    }
+    if a.as_os_str() == b.as_os_str() {
+        return true;
+    }
+    match (identity(a), identity(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => true,
+    }
+}
+
 /// True when `inner` is `outer` or lies inside it (case-insensitive).
+///
+/// Lexical: on case-sensitive filesystems it may report containment for differently cased
+/// siblings (blocking a recursive operation), and it does not resolve link/junction aliases.
 pub fn is_within(inner: &Path, outer: &Path) -> bool {
     let inner = path_key(inner);
     let mut outer = path_key(outer);
@@ -155,6 +186,44 @@ mod tests {
         std::fs::write(&p, "").unwrap();
         let p = unique_path(dir.path(), "a.txt", false, UniqueStyle::Copy);
         assert_eq!(p.file_name().unwrap(), "a - Copy (2).txt");
+    }
+
+    #[test]
+    fn filesystem_identity_vetoes_case_insensitive_matches_only() {
+        let fixed = |left: u8, right: u8| {
+            move |path: &Path| -> std::io::Result<u8> {
+                Ok(if path.ends_with("a") { left } else { right })
+            }
+        };
+        let lower = Path::new(r"C:\case\a");
+        let upper = Path::new(r"C:\case\A");
+        // Case-insensitive directory: both spellings open one object.
+        assert!(same_entry_with(lower, upper, fixed(1, 1)));
+        // Case-sensitive directory: distinct objects share the lexical key.
+        assert!(!same_entry_with(lower, upper, fixed(1, 2)));
+        // Uninspectable entries keep the lexical answer.
+        assert!(same_entry_with(
+            lower,
+            upper,
+            |_: &Path| -> std::io::Result<u8> { Err(std::io::ErrorKind::NotFound.into()) }
+        ));
+        // Hard links/aliases with different keys remain different entries.
+        assert!(!same_entry_with(
+            lower,
+            Path::new(r"C:\case\b"),
+            fixed(1, 1)
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_case_insensitive_folder_spellings_are_one_entry() {
+        let dir = crate::testutil::TempDir::new("same-entry-case");
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "").unwrap();
+        assert!(same_entry(&file, &dir.path().join("A.TXT")));
+        assert!(!same_entry(&file, &dir.path().join("b.txt")));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::osfs;
 use crate::{
     exec::Control,
-    names::{UniqueStyle, is_within, same_path, unique_path},
+    names::{UniqueStyle, is_within, same_entry, unique_path},
     platform::{Platform, is_dir_link},
     step::{OwnedFile, Step},
 };
@@ -225,7 +225,7 @@ pub fn plan(
             p.plan.problems.push(Problem::IntoItself(src.clone()));
             continue;
         }
-        let in_dest = src.parent().is_some_and(|parent| same_path(parent, dest));
+        let in_dest = src.parent().is_some_and(|parent| same_entry(parent, dest));
         match move_source {
             Some(_) if in_dest => p.plan.problems.push(Problem::AlreadyThere(src.clone())),
             Some(source) => {
@@ -307,7 +307,7 @@ impl Planner<'_> {
         let is_dir = meta.is_dir();
         let size = if is_dir { 0 } else { meta.len() };
         match osfs::symlink_metadata(&dst) {
-            Ok(existing) if !same_path(src, &dst) => {
+            Ok(existing) if !same_entry(src, &dst) => {
                 if is_dir && !is_dir_link(meta) && existing.is_dir() {
                     if let Err(error) = source.for_each_child(self.control, |child| {
                         let name = child.path.file_name().expect("child has a name").to_owned();
