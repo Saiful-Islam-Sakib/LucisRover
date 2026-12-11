@@ -5505,6 +5505,29 @@ the Linux command stopped.
     exited 90. The fixture was removed.
   - No real WSL command or Linux permission change was run.
 
+### Service boundary audit (complete)
+- **Audit:** every non-test module under the app's `services/` is renderer- and
+view-independent, with one exception: `watch.rs`, the documented adapter that turns
+headless watcher wake-ups into egui repaints. (Earlier `Settings` matches were the
+font file `seguisb.ttf`, not egui.)
+- **Shared crate:** `lucis-rover-services` contains no unsafe code and has no egui
+dependency. It owns:
+  - protected stores, recovery and update artifacts/lifecycle;
+  - Git and refresh scopes;
+  - the folder-size cache/worker;
+  - the folder watcher;
+  - the tag model and query parser.
+- **Kept in the app crate on purpose:** the remaining app services depend on app
+platform facades, the shared `Wake`/task types and feature-owned lifetimes (accepted
+work, close/Keep running). Moving them gives no build or test isolation beyond what
+the guard below enforces, and moving feature lifetime orchestration into disposable
+objects would break the shutdown contracts. This is a declared boundary, not
+unfinished work.
+- **Guard:** `services::boundary_tests` fails if any non-test service module mentions
+`egui::`, eframe, epaint, winit, `crate::ui`, `crate::views`, `crate::features` or
+`crate::app`. A negative control with a temporary `egui::` probe failed as expected,
+and the probe was removed. Strict app Clippy and formatting pass.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.
