@@ -104,6 +104,46 @@ impl LinkSnapshot {
     pub(super) fn data(&self) -> &[u8] {
         &self.data
     }
+
+    /// The target text to give CreateSymbolicLinkW so it rebuilds this symbolic link.
+    /// Prefers the print name; otherwise converts the NT substitute name.
+    #[cfg(windows)]
+    pub(super) fn symbolic_target(&self) -> io::Result<std::ffi::OsString> {
+        use std::os::windows::ffi::OsStringExt;
+        if self.kind() != LinkKind::Symbolic {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the link data isn't a symbolic link",
+            ));
+        }
+        let word = |at: usize| u16::from_le_bytes([self.data[at], self.data[at + 1]]) as usize;
+        let units = |offset: usize, length: usize| -> Vec<u16> {
+            self.data[20 + offset..20 + offset + length]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect()
+        };
+        let print = units(word(12), word(14));
+        if !print.is_empty() {
+            return Ok(std::ffi::OsString::from_wide(&print));
+        }
+        let substitute = units(word(8), word(10));
+        let nt: Vec<u16> = r"\??\".encode_utf16().collect();
+        let unc: Vec<u16> = r"\??\UNC\".encode_utf16().collect();
+        let target = if substitute.starts_with(&unc) {
+            r"\\"
+                .encode_utf16()
+                .chain(substitute[unc.len()..].iter().copied())
+                .collect()
+        } else if let Some(rest) = substitute.strip_prefix(nt.as_slice()) {
+            rest.to_vec()
+        } else {
+            substitute
+        };
+        Ok(std::ffi::OsString::from_wide(&target))
+    }
 }
 
 fn bounded_data<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
@@ -132,9 +172,22 @@ fn bounded_data<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D
 
 #[cfg(windows)]
 pub use super::links_windows::{
-    copy_junction, create_hard_link, create_junction, link_kind, read_link, remove_link,
-    restore_link,
+    copy_junction, copy_link, create_hard_link, create_junction, create_symbolic_link, link_kind,
+    read_link, remove_link, restore_link,
 };
+
+#[cfg(not(windows))]
+pub fn create_symbolic_link(_: &Path, _: &Path, _: bool) -> Result<FileIdentity, CreationError> {
+    Err(CreationError {
+        error: unsupported(),
+        uncertain: false,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn copy_link(_: &Path, _: &Path) -> CopyResult {
+    Err(super::copy::CopyError::before_copy(unsupported()))
+}
 
 #[cfg(not(windows))]
 pub fn create_hard_link(_: &Path, _: &Path) -> Result<FileIdentity, CreationError> {

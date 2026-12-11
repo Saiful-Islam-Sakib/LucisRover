@@ -5436,6 +5436,45 @@ ops/app all-target Clippy, formatting and whitespace pass. Enabling per-director
 case sensitivity needs host features/administration, so a real case-sensitive
 directory was not exercised; that branch is covered by the injected veto.
 
+### Producer-owned symbolic links (complete within documented limits)
+- Symbolic creation and copies previously recorded path-only inverses (`Unlink`,
+`Trash`), which `5850289` correctly refused to replay. They now record guarded
+`UnlinkOwned` history, and Redo/restore rebuilds the exact original reparse data.
+- **Developer Mode compatibility is preserved.** `CreateSymbolicLinkW` (the only
+documented unprivileged producer) returns no handle, and `FSCTL_SET_REPARSE_POINT`
+needs the symbolic-link privilege, so the platform now:
+  1. creates a creator-handle-owned staging folder with a random name in the link's
+     parent;
+  2. calls `CreateSymbolicLinkW` inside it;
+  3. opens the entry relative to the staging folder's handle and verifies its kind,
+     file/directory flag and, for restore/copy, byte-identical reparse data;
+  4. moves that exact handle into place without replacing anything;
+  5. removes the empty staging folder.
+- The resulting identity comes from the moved object, never a later lookup of the
+public path. Results:
+  - Occupied destinations are refused.
+  - Mismatched rebuilt data is discarded.
+  - Foreign or unopenable staged objects are left alone and reported as uncertain,
+    which blocks replay.
+  - Adapters without owned symbolic support (non-Windows) keep the legacy producer,
+    whose path-only inverse stays refused by history guards.
+- **Residual limit:** a same-user process that discovers the random staging name
+during the brief creation window could substitute an equivalent symbolic link.
+Junctions and hard links keep their direct creator-handle producers.
+- Tests:
+  - Owned, `Unsupported` legacy and uncertain injected executor outcomes.
+  - The real symbolic copy route, generalized platform copy, verification and
+    guarded Undo, using an unprivileged junction source reported as symbolic.
+  - Parsing of print and substitute targets (NT, UNC, relative).
+  - A native test asserting that refused creation leaves no link and no staging
+    folder.
+- Ops 120 / platform 210 / app jobs+link 31 tests pass. Strict platform, ops and app
+  all-target Clippy, formatting and whitespace checks pass.
+- **Not exercised here:** this account lacks the symbolic-link privilege and Developer
+Mode (`CreateSymbolicLinkW` returns error 1314). The privileged and Developer Mode
+round trips are written but skip on this machine, so real symbolic creation, Undo
+and Redo remain unexercised.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

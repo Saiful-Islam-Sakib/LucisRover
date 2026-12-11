@@ -1,9 +1,9 @@
 use super::{
     CreatedEntry, CreationError, FileIdentity, FileReference,
     copy::{CopyError, CopyReceipt, CopyResult},
-    creation_windows::{child_name, open_parent},
+    creation_windows::{child_name, open_child, open_parent},
     links::{JUNCTION, LinkSnapshot, MAX_REPARSE_BYTES},
-    windows::{identity, mark_removed, open},
+    windows::{identity, mark_removed, open, rename},
 };
 use crate::{error::io_error, wstr::wide_path_checked};
 use lucis_rover_core::{
@@ -11,19 +11,25 @@ use lucis_rover_core::{
     path::{os_path, plain_path},
 };
 use std::{
+    ffi::OsStr,
     fs::{self, File},
     io,
     os::windows::{ffi::OsStrExt, fs::MetadataExt, io::AsRawHandle},
     path::{Component, Path, Prefix},
 };
 use windows::{
-    Wdk::Storage::FileSystem::{FILE_LINK_INFORMATION, FileLinkInformation, NtSetInformationFile},
+    Wdk::Storage::FileSystem::{
+        FILE_LINK_INFORMATION, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, FileLinkInformation, NTCREATEFILE_CREATE_OPTIONS,
+        NtSetInformationFile,
+    },
     Win32::{
         Foundation::{HANDLE, RtlNtStatusToDosError},
         Storage::FileSystem::{
-            DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
             FILE_ATTRIBUTE_TAG_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE,
             FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GetFileInformationByHandleEx,
+            SYNCHRONIZE,
         },
         System::{
             IO::{DeviceIoControl, IO_STATUS_BLOCK},
@@ -149,9 +155,178 @@ pub fn restore_link(link: &Path, snapshot: &LinkSnapshot) -> Result<FileIdentity
 }
 
 fn produce_link(link: &Path, snapshot: &LinkSnapshot) -> Result<FileReference, CreationError> {
+    if snapshot.kind() == LinkKind::Symbolic {
+        // Setting symbolic reparse data needs the privilege; Developer Mode only covers
+        // CreateSymbolicLinkW. The rebuilt link must match the original data exactly.
+        let target = snapshot.symbolic_target().map_err(before_creation)?;
+        let directory = snapshot.directory();
+        return stage_symbolic(link, directory, Some(snapshot), |staged| {
+            symbolic(Path::new(&target), staged, directory)
+        });
+    }
     let created =
         CreatedEntry::create_reparse(link, snapshot.directory()).map_err(before_creation)?;
     complete_link(created, link, snapshot)
+}
+
+/// Creates a symbolic link owned by this producer, preserving Developer Mode support.
+///
+/// CreateSymbolicLinkW returns no handle, so the link is created inside a fresh
+/// creator-owned staging folder with a random name, opened relative to that folder's
+/// handle, verified and moved into place by handle without replacing any entry.
+/// The returned identity therefore comes from the moved object, not a later lookup of
+/// `link`. A same-user process that discovers the random staging name during the brief
+/// creation window could still substitute an equivalent symbolic link there.
+pub fn create_symbolic_link(
+    target: &Path,
+    link: &Path,
+    directory: bool,
+) -> Result<FileIdentity, CreationError> {
+    Ok(stage_symbolic(link, directory, None, |staged| {
+        symbolic(target, staged, directory)
+    })?
+    .identity())
+}
+
+fn symbolic(target: &Path, staged: &Path, directory: bool) -> io::Result<()> {
+    let staged = os_path(staged);
+    if directory {
+        std::os::windows::fs::symlink_dir(target, staged)
+    } else {
+        std::os::windows::fs::symlink_file(target, staged)
+    }
+    .map_err(|error| {
+        if error.raw_os_error() == Some(1314) {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "creating symbolic links needs Developer Mode or administrator rights (a junction or hard link doesn't)",
+            )
+        } else {
+            error
+        }
+    })
+}
+
+const STAGED: &str = "link";
+
+fn stage_symbolic(
+    link: &Path,
+    directory: bool,
+    expected: Option<&LinkSnapshot>,
+    create: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<FileReference, CreationError> {
+    child_name(link.file_name().unwrap_or_default()).map_err(before_creation)?;
+    let parent = link
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let suffix: String = crate::random::bytes::<8>()
+        .map_err(before_creation)?
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let staging_path = parent.join(format!(".lucis-link-{suffix}.tmp"));
+    let mut staging = CreatedEntry::create_directory(&staging_path).map_err(before_creation)?;
+    let uncertain = |error: String| CreationError {
+        error: io::Error::other(error),
+        uncertain: true,
+    };
+    let result = (|| {
+        create(&staging_path.join(STAGED)).map_err(before_creation)?;
+        let entry = open_child(
+            staging.file_mut(),
+            OsStr::new(STAGED),
+            FILE_ACCESS_RIGHTS(DELETE.0 | FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0),
+            SHARE_ALL,
+            FILE_OPEN,
+            NTCREATEFILE_CREATE_OPTIONS(
+                FILE_OPEN_FOR_BACKUP_INTENT.0
+                    | FILE_OPEN_REPARSE_POINT.0
+                    | FILE_SYNCHRONOUS_IO_NONALERT.0,
+            ),
+        )
+        .map_err(|error| {
+            uncertain(format!(
+                "the new symbolic link couldn't be opened in its staging folder {}: {error}",
+                staging_path.display()
+            ))
+        })?;
+        let checked = snapshot(&entry).and_then(|data| {
+            let expected_data = expected.is_none_or(|expected| *expected == data);
+            if data.kind() == LinkKind::Symbolic && data.directory() == directory && expected_data {
+                Ok(())
+            } else if expected_data {
+                Err(io::Error::other(
+                    "the staged entry isn't the expected symbolic link",
+                ))
+            } else {
+                Err(io::Error::other(
+                    "the rebuilt symbolic link doesn't match the original link data",
+                ))
+            }
+        });
+        if let Err(error) = checked {
+            // Discard only our own verified-kind link whose data differs; leave anything else.
+            let ours = expected.is_some() && link_kind_of(&entry) == Some(LinkKind::Symbolic);
+            return Err(if ours && mark_removed(&entry).is_ok() {
+                before_creation(error)
+            } else {
+                uncertain(format!(
+                    "{error}; it was left in the staging folder {}",
+                    staging_path.display()
+                ))
+            });
+        }
+        let reference = FileReference {
+            identity: identity(&entry).map_err(|error| {
+                uncertain(format!(
+                    "the new symbolic link's identity couldn't be read in {}: {error}",
+                    staging_path.display()
+                ))
+            })?,
+            file: entry,
+        };
+        if let Err(error) = rename(&reference.file, link, false) {
+            return Err(match mark_removed(&reference.file) {
+                Ok(()) => before_creation(error),
+                Err(cleanup) => uncertain(format!(
+                    "{error}; removing the unpublished link in {} failed: {cleanup}",
+                    staging_path.display()
+                )),
+            });
+        }
+        Ok(reference)
+    })();
+    // The link has been moved out, or marked removed and closed, unless it was left behind.
+    let cleanup = staging.discard();
+    match result {
+        Ok(reference) => {
+            if let Err(error) = cleanup {
+                eprintln!(
+                    "Created a symbolic link, but its empty staging folder {} remains: {error}",
+                    staging_path.display()
+                );
+            }
+            Ok(reference)
+        }
+        Err(mut error) => {
+            if let Err(cleanup) = cleanup {
+                error.error = io::Error::new(
+                    error.error.kind(),
+                    format!(
+                        "{}; the staging folder {} remains: {cleanup}",
+                        error.error,
+                        staging_path.display()
+                    ),
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
+fn link_kind_of(file: &File) -> Option<LinkKind> {
+    snapshot(file).ok().map(|data| data.kind())
 }
 
 fn complete_link(
@@ -201,9 +376,18 @@ fn complete_link(
 }
 
 pub fn copy_junction(source: &Path, destination: &Path) -> CopyResult {
+    copy_reparse(source, destination, Some(LinkKind::Junction))
+}
+
+/// Recreates a junction or symbolic link (not its target) with producer-owned identity.
+pub fn copy_link(source: &Path, destination: &Path) -> CopyResult {
+    copy_reparse(source, destination, None)
+}
+
+fn copy_reparse(source: &Path, destination: &Path, kind: Option<LinkKind>) -> CopyResult {
     let source = FileReference::open_source(source).map_err(CopyError::before_copy)?;
     let snapshot = snapshot(&source.file).map_err(CopyError::before_copy)?;
-    if snapshot.kind() != LinkKind::Junction {
+    if kind.is_some_and(|kind| snapshot.kind() != kind) {
         return Err(CopyError::before_copy(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the selected source is no longer a junction",

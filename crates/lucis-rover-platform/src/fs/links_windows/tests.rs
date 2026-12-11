@@ -178,3 +178,92 @@ fn malformed_link_data_and_nul_aliases_fail_before_creation() {
     assert!(fs::symlink_metadata(&alias).is_err());
     assert_eq!(fs::read(target.join("inside")).unwrap(), b"target bytes");
 }
+
+fn symbolic_data(substitute: &str, print: &str, relative: bool) -> LinkSnapshot {
+    let substitute: Vec<u16> = substitute.encode_utf16().collect();
+    let print: Vec<u16> = print.encode_utf16().collect();
+    let path_bytes = (substitute.len() + print.len()) * 2;
+    let mut data = Vec::new();
+    data.extend(super::super::links::SYMBOLIC.to_le_bytes());
+    data.extend(((12 + path_bytes) as u16).to_le_bytes());
+    data.extend(0u16.to_le_bytes());
+    data.extend(0u16.to_le_bytes());
+    data.extend(((substitute.len() * 2) as u16).to_le_bytes());
+    data.extend(((substitute.len() * 2) as u16).to_le_bytes());
+    data.extend(((print.len() * 2) as u16).to_le_bytes());
+    data.extend(u32::from(relative).to_le_bytes());
+    for unit in substitute.iter().chain(&print) {
+        data.extend(unit.to_le_bytes());
+    }
+    LinkSnapshot::new(false, data).unwrap()
+}
+
+#[test]
+fn symbolic_targets_rebuild_from_print_or_substitute_names() {
+    let target = |data: LinkSnapshot| data.symbolic_target().unwrap();
+    assert_eq!(target(symbolic_data(r"\??\C:\x", r"C:\x", false)), r"C:\x");
+    assert_eq!(target(symbolic_data("t.txt", "t.txt", true)), "t.txt");
+    assert_eq!(target(symbolic_data(r"\??\C:\y", "", false)), r"C:\y");
+    assert_eq!(
+        target(symbolic_data(r"\??\UNC\server\share", "", false)),
+        r"\\server\share"
+    );
+}
+
+fn staging_leftovers(dir: &Path) -> Vec<OsString> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with(".lucis-link-"))
+        .collect()
+}
+
+/// Runs everywhere: without the privilege it proves failure leaves no staging/link entries;
+/// with Developer Mode or the privilege it exercises owned creation, Undo and Redo.
+#[test]
+fn symbolic_links_are_producer_owned_or_fail_without_leftovers() {
+    let temp = Temp::new();
+    let target = temp.0.join("target.txt");
+    fs::write(&target, b"target bytes").unwrap();
+    let link = temp.0.join(OsString::from_wide(&[b'l'.into(), 0xd800]));
+    let created = match create_symbolic_link(&target, &link, false) {
+        Err(error) if error.error.kind() == io::ErrorKind::PermissionDenied => {
+            assert!(!error.uncertain);
+            assert!(error.error.to_string().contains("Developer Mode"));
+            assert!(fs::symlink_metadata(&link).is_err());
+            assert!(staging_leftovers(&temp.0).is_empty());
+            eprintln!(
+                "skipped owned symbolic round trip: this account can't create symbolic links"
+            );
+            return;
+        }
+        result => result.unwrap(),
+    };
+    assert!(staging_leftovers(&temp.0).is_empty());
+    assert_eq!(FileReference::open(&link).unwrap().identity(), created);
+    assert_eq!(link_kind(&link).unwrap(), LinkKind::Symbolic);
+    assert_eq!(fs::read(&link).unwrap(), b"target bytes");
+
+    let occupied = temp.0.join("occupied");
+    fs::write(&occupied, b"keep").unwrap();
+    let refused = create_symbolic_link(&target, &occupied, false).unwrap_err();
+    assert!(!refused.uncertain);
+    assert_eq!(fs::read(&occupied).unwrap(), b"keep");
+    assert!(staging_leftovers(&temp.0).is_empty());
+
+    let copy = temp.0.join("copy");
+    let receipt = copy_link(&link, &copy).unwrap();
+    assert!(
+        receipt
+            .source
+            .same_link_as(&FileReference::open(&copy).unwrap())
+            .unwrap()
+    );
+
+    let removed = remove_link(&link, created).unwrap();
+    assert!(fs::symlink_metadata(&link).is_err());
+    let restored = restore_link(&link, &removed).unwrap();
+    assert_eq!(FileReference::open(&link).unwrap().identity(), restored);
+    assert_eq!(read_link(&link).unwrap(), removed);
+    assert!(staging_leftovers(&temp.0).is_empty());
+}

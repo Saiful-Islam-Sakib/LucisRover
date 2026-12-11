@@ -168,18 +168,21 @@ pub trait Platform {
         match kind {
             LinkKind::Hard => lucis_rover_platform::fs::links::create_hard_link(target, link),
             LinkKind::Junction => lucis_rover_platform::fs::links::create_junction(target, link),
-            LinkKind::Symbolic => Err(CreationError {
-                error: io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "producer-owned symbolic link creation isn't supported by this adapter",
-                ),
-                uncertain: false,
-            }),
+            LinkKind::Symbolic => lucis_rover_platform::fs::links::create_symbolic_link(
+                target,
+                link,
+                osfs::metadata(target).is_ok_and(|m| m.is_dir()),
+            ),
         }
     }
 
     fn copy_junction_owned(&self, source: &Path, destination: &Path) -> CopyResult {
         lucis_rover_platform::fs::links::copy_junction(source, destination)
+    }
+
+    /// Recreates a symbolic link (not its target) with producer-owned identity.
+    fn copy_symbolic_owned(&self, source: &Path, destination: &Path) -> CopyResult {
+        lucis_rover_platform::fs::links::copy_link(source, destination)
     }
 
     fn unlink_owned(

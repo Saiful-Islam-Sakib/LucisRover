@@ -269,7 +269,7 @@ fn create_child(
     Ok(CreatedEntry { file, directory })
 }
 
-fn open_child(
+pub(super) fn open_child(
     parent: &File,
     name: &OsStr,
     access: FILE_ACCESS_RIGHTS,

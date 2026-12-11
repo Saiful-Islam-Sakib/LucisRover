@@ -564,8 +564,32 @@ impl Executor<'_> {
                 let Some(dst) = self.resolve(src, dst, trash)? else {
                     return Ok(Outcome::Skipped);
                 };
-                if self.platform.link_kind(src) == Some(LinkKind::Junction) {
-                    let receipt = self.copy_junction(src, &dst, trash)?;
+                let kind = self.platform.link_kind(src);
+                let owned = match kind {
+                    Some(LinkKind::Junction) => Some(self.platform.copy_junction_owned(src, &dst)),
+                    Some(LinkKind::Symbolic) => {
+                        match self.platform.copy_symbolic_owned(src, &dst) {
+                            // Adapters without owned symbolic copies keep the legacy copy;
+                            // its path-only inverse is refused by history replay guards.
+                            Err(error)
+                                if !error.uncertain
+                                    && error.destination.is_none()
+                                    && error.error.kind() == io::ErrorKind::Unsupported =>
+                            {
+                                None
+                            }
+                            result => Some(result),
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(result) = owned {
+                    let noun = if kind == Some(LinkKind::Junction) {
+                        "junction"
+                    } else {
+                        "symbolic link"
+                    };
+                    let receipt = self.copy_owned_link(src, &dst, trash, result, noun)?;
                     self.undo.push(Step::UnlinkOwned(OwnedFile {
                         path: dst.clone(),
                         identity: receipt.destination.identity(),
@@ -587,23 +611,26 @@ impl Executor<'_> {
                         io::ErrorKind::AlreadyExists,
                     )));
                 }
-                if *kind == LinkKind::Symbolic {
+                let owned = self.platform.create_link_owned(*kind, target, link);
+                // Adapters without owned symbolic creation keep the legacy producer; its
+                // path-only inverse is refused by history replay guards.
+                let legacy = *kind == LinkKind::Symbolic
+                    && matches!(&owned, Err(error) if !error.uncertain
+                        && error.error.kind() == io::ErrorKind::Unsupported);
+                if legacy {
                     self.platform
                         .create_link(*kind, target, link)
                         .map_err(fail("create a link at", link))?;
                     self.undo.push(Step::Unlink(link.clone()));
                 } else {
-                    let identity = self
-                        .platform
-                        .create_link_owned(*kind, target, link)
-                        .map_err(|error| {
-                            if error.uncertain {
-                                self.undoable = false;
-                                self.control.cancel();
-                                self.report.uncertain_paths.push(link.clone());
-                            }
-                            fail("create a link at", link)(error.error)
-                        })?;
+                    let identity = owned.map_err(|error| {
+                        if error.uncertain {
+                            self.undoable = false;
+                            self.control.cancel();
+                            self.report.uncertain_paths.push(link.clone());
+                        }
+                        fail("create a link at", link)(error.error)
+                    })?;
                     let created = OwnedFile {
                         path: link.clone(),
                         identity,
@@ -1226,27 +1253,32 @@ impl Executor<'_> {
         }
     }
 
-    fn copy_junction(
+    fn copy_owned_link(
         &mut self,
         src: &Path,
         dst: &Path,
         trash: &mut TrashState,
+        result: CopyResult,
+        noun: &'static str,
     ) -> Result<CopyReceipt, Failure> {
-        let result = self.platform.copy_junction_owned(src, dst);
         let receipt = self.copy_result(src, dst, trash, result, true)?;
+        let action = if noun == "junction" {
+            "verify the copied junction"
+        } else {
+            "verify the copied symbolic link"
+        };
         let verification = (|| {
-            let destination = FileReference::open_snapshot(dst)
-                .map_err(fail("verify the copied junction", dst))?;
+            let destination = FileReference::open_snapshot(dst).map_err(fail(action, dst))?;
             if destination.identity() != receipt.destination.identity() {
                 trash.copy_replaced.insert(dst.to_path_buf());
-                return Err(fail("verify the copied junction", dst)(io::Error::other(
-                    "the copied junction was replaced; the replacement was not removed",
-                )));
+                return Err(fail(action, dst)(io::Error::other(format!(
+                    "the copied {noun} was replaced; the replacement was not removed"
+                ))));
             }
             if !receipt
                 .source
                 .same_link_as(&destination)
-                .map_err(fail("verify the copied junction", dst))?
+                .map_err(fail(action, dst))?
             {
                 return Err(Failure::Verify(src.to_path_buf()));
             }
@@ -1361,7 +1393,8 @@ impl Executor<'_> {
                 }
                 let link = src_meta.file_type().is_symlink();
                 let receipt = if link {
-                    self.copy_junction(src, &dst, trash)?
+                    let result = self.platform.copy_junction_owned(src, &dst);
+                    self.copy_owned_link(src, &dst, trash, result, "junction")?
                 } else {
                     self.copy(src, &dst, trash, false)?
                 };
@@ -4193,6 +4226,131 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn symbolic_creation_records_guarded_owned_or_legacy_inverses() {
+        use lucis_rover_platform::fs::CreationError;
+        struct Injected {
+            outcome: fn(&Path) -> Result<FileIdentity, CreationError>,
+            legacy: RefCell<u32>,
+        }
+        impl Platform for Injected {
+            fn create_link(&self, _: LinkKind, _: &Path, link: &Path) -> io::Result<()> {
+                *self.legacy.borrow_mut() += 1;
+                fs::write(link, b"legacy")
+            }
+            fn create_link_owned(
+                &self,
+                _: LinkKind,
+                _: &Path,
+                link: &Path,
+            ) -> Result<FileIdentity, CreationError> {
+                (self.outcome)(link)
+            }
+        }
+        let (temp, _) = setup("exec-symbolic-owned-routing");
+        let make = |name: &str| {
+            vec![Step::MakeLink {
+                target: temp.path().join("src/a.txt"),
+                link: temp.path().join("dst").join(name),
+                kind: LinkKind::Symbolic,
+            }]
+        };
+        let owned = Injected {
+            outcome: |link| {
+                fs::write(link, b"owned stand-in").unwrap();
+                Ok(FileReference::open(link).unwrap().identity())
+            },
+            legacy: RefCell::new(0),
+        };
+        let report = run(make("owned"), &owned, &mut Answers::default());
+        let link = temp.path().join("dst/owned");
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            report.undo,
+            vec![Step::UnlinkOwned(OwnedFile {
+                path: link.clone(),
+                identity: FileReference::open(&link).unwrap().identity(),
+            })]
+        );
+        assert_eq!(*owned.legacy.borrow(), 0);
+
+        let unsupported = Injected {
+            outcome: |_| {
+                Err(CreationError {
+                    error: io::ErrorKind::Unsupported.into(),
+                    uncertain: false,
+                })
+            },
+            legacy: RefCell::new(0),
+        };
+        let report = run(make("legacy"), &unsupported, &mut Answers::default());
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            report.undo,
+            vec![Step::Unlink(temp.path().join("dst/legacy"))]
+        );
+        assert_eq!(*unsupported.legacy.borrow(), 1);
+
+        let uncertain = Injected {
+            outcome: |_| {
+                Err(CreationError {
+                    error: io::Error::other("left in staging"),
+                    uncertain: true,
+                })
+            },
+            legacy: RefCell::new(0),
+        };
+        let report = run(make("uncertain"), &uncertain, &mut Answers::default());
+        assert_eq!(report.errors.len(), 1);
+        assert!(!report.undoable);
+        assert_eq!(
+            report.uncertain_paths,
+            vec![temp.path().join("dst/uncertain")]
+        );
+        assert_eq!(*uncertain.legacy.borrow(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn symbolic_copies_use_owned_verified_links_and_guarded_undo() {
+        // A junction needs no privilege; the adapter reports it as a symbolic link so the
+        // symbolic route, generalized platform copy and verification all run for real.
+        struct ReportsSymbolic;
+        impl Platform for ReportsSymbolic {
+            fn link_kind(&self, _: &Path) -> Option<LinkKind> {
+                Some(LinkKind::Symbolic)
+            }
+        }
+        let (temp, _) = setup("exec-symbolic-copy-route");
+        let source = temp.path().join("src/link");
+        let destination = temp.path().join("dst/link");
+        lucis_rover_platform::fs::links::create_junction(&temp.path().join("src/sub"), &source)
+            .unwrap();
+        let report = run(
+            vec![Step::Link {
+                src: source.clone(),
+                dst: destination.clone(),
+            }],
+            &ReportsSymbolic,
+            &mut Answers::default(),
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let identity = FileReference::open(&destination).unwrap().identity();
+        assert_eq!(
+            report.undo,
+            vec![Step::UnlinkOwned(OwnedFile {
+                path: destination.clone(),
+                identity,
+            })]
+        );
+        assert_eq!(fs::read(destination.join("b.txt")).unwrap(), b"b");
+        let undone = run(report.undo, &ReportsSymbolic, &mut Answers::default());
+        assert!(undone.errors.is_empty(), "{:?}", undone.errors);
+        assert!(fs::symlink_metadata(&destination).is_err());
+        assert_eq!(fs::read(temp.path().join("src/sub/b.txt")).unwrap(), b"b");
+    }
+
     #[test]
     fn symbolic_links_undo_and_redo_without_touching_the_target() {
         let (t, platform) = setup("exec-symlink");
@@ -4214,12 +4372,27 @@ mod tests {
         }
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(fs::read_to_string(link.join("b.txt")).unwrap(), "b");
-        assert_eq!(report.undo, vec![Step::Unlink(link.clone())]);
+        let created = FileReference::open(&link).unwrap().identity();
+        assert_eq!(
+            report.undo,
+            vec![Step::UnlinkOwned(OwnedFile {
+                path: link.clone(),
+                identity: created,
+            })]
+        );
         let undo = run(report.undo, &platform, &mut Answers::default());
-        assert!(undo.errors.is_empty());
+        assert!(undo.errors.is_empty(), "{:?}", undo.errors);
         assert!(fs::symlink_metadata(&link).is_err());
         assert!(target.join("b.txt").exists());
-        assert_eq!(undo.undo, make);
+        let redo = run(undo.undo, &platform, &mut Answers::default());
+        assert!(redo.errors.is_empty(), "{:?}", redo.errors);
+        assert_eq!(fs::read_to_string(link.join("b.txt")).unwrap(), "b");
+        let legacy = run(make.clone(), &platform, &mut Answers::default());
+        assert_eq!(
+            legacy.errors.len(),
+            1,
+            "an occupied link name is never replaced"
+        );
         // Unlink refuses real folders.
         let refuse = run(
             vec![Step::Unlink(target.clone())],
