@@ -22,8 +22,10 @@ cargo build -p lucis-rover
 ./scripts/perf-gate.ps1                   # coarse index performance budgets
 ```
 
-Use `-Reference <dir>` with `ui-smoke.ps1` to compare against images you captured earlier on
-the same machine (`scripts/screenshot-diff.ps1` does a single comparison).
+Use `-Renderer wgpu` to exercise the other renderer; the report verifies which renderer
+actually initialized. `-Reference <dir>` enables strict image comparisons, but fixture paths,
+host diagnostics and DPI must also match (`scripts/screenshot-diff.ps1` does a single comparison).
+See `docs/BUILDING.md` before running any ignored native integration test.
 
 ## Rules
 

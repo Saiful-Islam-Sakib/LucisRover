@@ -207,6 +207,25 @@ impl eframe::App for App {
         }
         self.save_session(false);
         let busy = loading || self.services.icons.busy();
+        let scene = if self.presentation.settings_open {
+            crate::snapshot::Scene::Settings
+        } else if let Some(palette) = &self.presentation.palette {
+            match palette.mode() {
+                crate::palette::PaletteMode::Commands => crate::snapshot::Scene::Palette,
+                crate::palette::PaletteMode::GoTo => crate::snapshot::Scene::GoTo,
+            }
+        } else if self.navigation.split {
+            crate::snapshot::Scene::Dual
+        } else {
+            crate::snapshot::Scene::Main
+        };
+        let entries = self.visible_sides().try_fold(0, |total, side| {
+            let pane = self.pane(side);
+            matches!(pane.state(), LoadState::Ready { .. }).then(|| total + pane.total())
+        });
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.observe(scene, entries);
+        }
         if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx, busy)) {
             if self.file_diff_dirty() {
                 self.features.ops.confirm_quit = true;

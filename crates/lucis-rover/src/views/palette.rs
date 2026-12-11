@@ -31,6 +31,10 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    pub(crate) fn mode(&self) -> PaletteMode {
+        self.mode
+    }
+
     pub fn new(mode: PaletteMode) -> Self {
         Self {
             mode,

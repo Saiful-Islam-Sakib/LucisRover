@@ -95,9 +95,17 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
 - `scripts/ui-smoke.ps1` runs five scripted scenes (main, command palette, Settings, dual pane,
   Go to folder) against an owned fixture and fresh configuration per scene. It asserts a zero
   exit code, that every scripted step parsed and was injected, that listing and icon work
-  finished, and that two consecutive frames were identical. `-Reference <dir>` adds strict
-  pixel comparison for same-machine references. Locally, palette and Go to folder repeat with
-  zero changed pixels; main/Settings can differ when the host's WSL listing intermittently fails
-  (the app shows that diagnostic), and the dual-pane scene shows the user's home folder.
+  finished, that the resulting scene and entry count are correct, that the requested renderer
+  actually initialized, and that two consecutive frames were identical. Both panes use owned
+  fixture data; child environment overrides never modify the caller. Fixture/cache directories
+  are unique per invocation rather than deleting a previous run's directory.
+- `-Reference <dir>` adds strict pixel comparison, not portable golden-image coverage.
+  Unique fixture paths, host WSL diagnostics, native icons, DPI and theme can change pixels
+  between runs. Settings readiness is asserted in app state; its separate native viewport is
+  not part of the root-window screenshot.
+- **Evidence correction:** the original smoke script had no declared `Renderer` parameter,
+  so earlier runs with `-Renderer wgpu` did not prove that wgpu was used. Current reports obtain
+  the renderer from eframe's actual creation context rather than the environment or CLI request.
 - Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
-  yet part of the release-gating Checks workflow, and no CI run has been observed from here.
+  yet part of the release-gating Checks workflow. This checkout has no Git remote; no hosted CI
+  result has been observed from here.

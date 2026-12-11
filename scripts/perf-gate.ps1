@@ -2,38 +2,39 @@
 # benchmark (walk, cache write/read, query + sort) and fails when a stage exceeds its budget.
 # Budgets are deliberately ~10-25x the local baselines in docs/PERF.md, so only order-of-
 # magnitude regressions fail on slower CI machines; they are not performance guarantees.
+[CmdletBinding()]
 param(
+    [ValidateRange(1, 1000000)]
     [int]$Files = 100000,
+    [ValidateRange(0, 3600000)]
     [double]$WalkMs = 5000,
+    [ValidateRange(0, 3600000)]
     [double]$CacheWriteMs = 1500,
+    [ValidateRange(0, 3600000)]
     [double]$CacheReadMs = 1500,
+    [ValidateRange(0, 3600000)]
     [double]$QueryMs = 2000,
     [switch]$Release
 )
 
 $ErrorActionPreference = "Stop"
 $manifest = Join-Path $PSScriptRoot "..\Cargo.toml"
-$root = Join-Path $env:TEMP "lucis-rover-perf-fixture"
-$marker = Join-Path $root ".lucis-perf-owned"
-if (Test-Path -LiteralPath $root) {
-    if (-not (Test-Path -LiteralPath $marker)) { throw "$root exists and is not an owned perf fixture" }
-    Remove-Item -LiteralPath $root -Recurse -Force
-}
+$root = Join-Path $env:TEMP ("lucis-rover-perf-fixture-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $root | Out-Null
 $fixture = Join-Path $root "files"
-New-Item -ItemType Directory -Force $fixture | Out-Null
-[IO.File]::WriteAllText($marker, "")
-for ($i = 0; $i -lt $Files; $i++) {
-    [IO.File]::Create((Join-Path $fixture ("file-{0:D6}.txt" -f $i))).Dispose()
-}
 
 function Get-Ms([string]$text) {
     $m = [regex]::Match($text, "([\d.]+)(ns|µs|us|ms|s)\b")
     if (-not $m.Success) { throw "No duration in: $text" }
-    $v = [double]$m.Groups[1].Value
+    $v = [double]::Parse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
     switch ($m.Groups[2].Value) { "ns" { $v / 1e6 } { $_ -in "µs", "us" } { $v / 1e3 } "ms" { $v } "s" { $v * 1e3 } }
 }
 
 try {
+    New-Item -ItemType Directory -Path $fixture | Out-Null
+    for ($i = 0; $i -lt $Files; $i++) {
+        [IO.File]::Create((Join-Path $fixture ("file-{0:D6}.txt" -f $i))).Dispose()
+    }
     $cargo = @("run", "--quiet", "--manifest-path", $manifest, "-p", "lucis-rover-index", "--example", "bench")
     if ($Release) { $cargo += "--release" }
     $output = & cargo @cargo -- "$fixture\" "ext:txt" 2>&1 | ForEach-Object { "$_" }
@@ -61,7 +62,7 @@ try {
     }
 }
 finally {
-    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $root -Recurse -Force
 }
 if ($failures) {
     $failures | ForEach-Object { Write-Output "FAIL $_" }

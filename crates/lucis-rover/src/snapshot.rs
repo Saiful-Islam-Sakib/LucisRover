@@ -16,7 +16,8 @@
 //!   accepted only when two consecutive idle frames are pixel-identical, up to a bounded number
 //!   of attempts.
 //!
-//! `<out>.report.txt` records `steps`, `injected`, `attempts`, `idle`, `stable` and any `error`.
+//! `LUCIS_ROVER_TEST_SCENE` and `LUCIS_ROVER_TEST_ENTRIES` optionally assert the resulting UI.
+//! `<out>.report.txt` records the actual renderer, scene, listing count and capture readiness.
 
 use std::{
     io::{self, Write},
@@ -40,6 +41,38 @@ const BUSY_LIMIT: Duration = Duration::from_secs(20);
 /// Input is scripted: the real mouse isn't over the window, so item drags stay inside the app.
 pub fn scripted() -> bool {
     std::env::var_os("LUCIS_ROVER_TEST_KEYS").is_some()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scene {
+    Main,
+    Palette,
+    Settings,
+    Dual,
+    GoTo,
+}
+
+impl Scene {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Palette => "palette",
+            Self::Settings => "settings",
+            Self::Dual => "dual",
+            Self::GoTo => "goto",
+        }
+    }
+
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "main" => Ok(Self::Main),
+            "palette" => Ok(Self::Palette),
+            "settings" => Ok(Self::Settings),
+            "dual" => Ok(Self::Dual),
+            "goto" => Ok(Self::GoTo),
+            _ => Err(format!("unknown expected scene {value:?}")),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -103,10 +136,15 @@ pub struct Snapshot {
     /// The app was still busy at `BUSY_LIMIT`; the capture went ahead anyway.
     busy_timeout: bool,
     done: bool,
+    renderer: &'static str,
+    expected_scene: Option<Scene>,
+    expected_entries: Option<usize>,
+    scene: Option<Scene>,
+    entries: Option<usize>,
 }
 
 impl Snapshot {
-    pub fn from_env() -> Option<Self> {
+    pub fn from_env(cc: &eframe::CreationContext<'_>) -> Option<Self> {
         let out: PathBuf = std::env::var_os("LUCIS_ROVER_SNAPSHOT")?.into();
         let script = std::env::var("LUCIS_ROVER_TEST_KEYS").unwrap_or_default();
         let delay = std::env::var("LUCIS_ROVER_SNAPSHOT_DELAY")
@@ -114,7 +152,46 @@ impl Snapshot {
             .and_then(|v| v.parse().ok())
             .map(Duration::from_millis)
             .unwrap_or(Duration::from_secs(3));
-        Some(Self::new(out, &script, delay))
+        let mut snapshot = Self::new(out, &script, delay);
+        snapshot.renderer = if cc.gl.is_some() {
+            "glow"
+        } else if cc.wgpu_render_state.is_some() {
+            "wgpu"
+        } else {
+            snapshot.error = Some("no native renderer was initialized".into());
+            "none"
+        };
+        let expected = || {
+            let scene = std::env::var("LUCIS_ROVER_TEST_SCENE")
+                .map(Some)
+                .or_else(|error| match error {
+                    std::env::VarError::NotPresent => Ok(None),
+                    error => Err(error.to_string()),
+                })?
+                .map(|value| Scene::parse(&value))
+                .transpose()?;
+            let entries = std::env::var("LUCIS_ROVER_TEST_ENTRIES")
+                .map(Some)
+                .or_else(|error| match error {
+                    std::env::VarError::NotPresent => Ok(None),
+                    error => Err(error.to_string()),
+                })?
+                .map(|value| {
+                    value
+                        .parse::<usize>()
+                        .map_err(|error| format!("invalid expected entry count {value:?}: {error}"))
+                })
+                .transpose()?;
+            Ok::<_, String>((scene, entries))
+        };
+        match expected() {
+            Ok((scene, entries)) => {
+                snapshot.expected_scene = scene;
+                snapshot.expected_entries = entries;
+            }
+            Err(error) => snapshot.error = Some(error),
+        }
+        Some(snapshot)
     }
 
     fn new(out: PathBuf, script: &str, delay: Duration) -> Self {
@@ -139,7 +216,38 @@ impl Snapshot {
             ready_since: None,
             busy_timeout: false,
             done: false,
+            renderer: "headless",
+            expected_scene: None,
+            expected_entries: None,
+            scene: None,
+            entries: None,
         }
+    }
+
+    pub(crate) fn observe(&mut self, scene: Scene, entries: Option<usize>) {
+        self.scene = Some(scene);
+        self.entries = entries;
+    }
+
+    fn verify_scene(&self) -> Result<(), String> {
+        if let Some(expected) = self.expected_scene
+            && self.scene != Some(expected)
+        {
+            return Err(format!(
+                "expected scene {}, observed {}",
+                expected.name(),
+                self.scene.map_or("unobserved", Scene::name)
+            ));
+        }
+        if let Some(expected) = self.expected_entries
+            && self.entries != Some(expected)
+        {
+            return Err(format!(
+                "expected {expected} listed entries, observed {:?}",
+                self.entries
+            ));
+        }
+        Ok(())
     }
 
     /// Adds the next scripted step to this frame's raw input.
@@ -203,6 +311,13 @@ impl Snapshot {
             self.busy_timeout = true;
         }
         let waiting = busy && !self.busy_timeout;
+        if ready
+            && !waiting
+            && let Err(error) = self.verify_scene()
+        {
+            self.error = Some(error);
+            return self.finish(None, false);
+        }
         if waiting {
             // Frames drawn while work is in flight never count towards stability.
             self.previous = None;
@@ -244,11 +359,15 @@ impl Snapshot {
             self.error = Some(format!("snapshot write failed: {e}"));
         }
         let mut report = format!(
-            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\n",
+            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\nrenderer={}\nscene={}\nentries={}\n",
             self.steps.len(),
             self.next_step,
             self.attempts,
-            !self.busy_timeout
+            !self.busy_timeout,
+            self.renderer,
+            self.scene.map_or("unobserved", Scene::name),
+            self.entries
+                .map_or_else(|| "unavailable".into(), |count| count.to_string()),
         );
         if let Some(error) = &self.error {
             eprintln!("LUCIS_ROVER_TEST_KEYS: {error}");
@@ -496,6 +615,32 @@ mod tests {
         }
         let (closed, output) = frame(&ctx, &mut snapshot);
         assert!(!closed && requested(&output).is_some());
+    }
+
+    #[test]
+    fn valid_keys_cannot_pass_with_the_wrong_scene_or_a_failed_listing() {
+        let root = Root::new("assertions");
+        let out = root.0.join("owned.bmp");
+        let mut snapshot = Snapshot::new(out.clone(), "", Duration::ZERO);
+        snapshot.expected_scene = Some(Scene::Settings);
+        snapshot.observe(Scene::Main, Some(3));
+        let ctx = egui::Context::default();
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(closed && requested(&output).is_none() && !out.exists());
+        let report = std::fs::read_to_string(out.with_extension("report.txt")).unwrap();
+        assert!(report.contains("error=expected scene settings, observed main"));
+
+        let mut snapshot = Snapshot::new(out.clone(), "", Duration::ZERO);
+        snapshot.expected_scene = Some(Scene::Main);
+        snapshot.expected_entries = Some(3);
+        snapshot.observe(Scene::Main, None);
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(closed && requested(&output).is_none() && !out.exists());
+        snapshot.observe(Scene::Main, Some(2));
+        assert!(snapshot.verify_scene().is_err());
+        snapshot.observe(Scene::Main, Some(3));
+        assert!(snapshot.verify_scene().is_ok());
+        assert!(Scene::parse("unknown").is_err());
     }
 
     #[test]

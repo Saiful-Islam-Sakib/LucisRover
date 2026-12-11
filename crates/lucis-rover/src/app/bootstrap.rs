@@ -120,7 +120,7 @@ impl App {
         let theme_poll = Instant::now();
         let fonts = crate::fonts::Fonts::install(&ctx);
         let shell = crate::shellmenu::ShellHost::start(&crate::ui::repaint::wake(&ctx));
-        let snapshot = crate::snapshot::Snapshot::from_env();
+        let snapshot = crate::snapshot::Snapshot::from_env(cc);
         let last_save = Instant::now();
         let (journal_store, journal) = Configuration::load(
             config_root.as_deref(),
