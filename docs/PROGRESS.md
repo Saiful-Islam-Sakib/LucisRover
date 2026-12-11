@@ -5475,6 +5475,36 @@ Mode (`CreateSymbolicLinkW` returns error 1314). The privileged and Developer Mo
 round trips are written but skip on this machine, so real symbolic creation, Undo
 and Redo remain unexercised.
 
+### WSL Properties edits bound to the reviewed Linux object (complete)
+- Linux permission/owner edits ran separate path-based `chmod` and `chown`
+processes against whatever the path named at that time. `chmod` on a symbolic
+link also silently changed the link's *target*.
+- Linux metadata now includes the device number and file-type bits. One `sh`
+script per edit:
+  - checks device, inode and type before each change;
+  - prints a marker after each completed step;
+  - exits 90 (a replaced, retargeted or missing item is refused with no change),
+    or 91/92 (chmod/chown failed).
+- The app reports these outcomes precisely, keeping the "earlier step completed" and
+partial-effect wording. Symbolic links refuse permission edits before starting any
+command; owner edits use `chown -h` (plus `-P` when recursive), so neither the
+link target nor links met during recursion are followed. Read-root and requested-user
+policies, the five-minute deadline and the output bounds are unchanged.
+- **Limits (explicit):** coreutils has no handle-based chmod/chown, so a Linux
+process could still swap the path between the in-script check and the change.
+Recursive edits apply to the folder's contents at run time; those children
+were not individually reviewed. Termination of the Windows client is not proof
+the Linux command stopped.
+- Tests:
+  - Injected tests cover the exact single-script arguments (native path
+    injection-safe), refusal, partial chown after chmod, timeout, symbolic-link
+    refusal/owner handling and nine-field parsing. Properties/WSL 41 pass; strict
+    app Clippy, formatting and whitespace pass.
+  - The real script ran under Git's POSIX `sh` on an owned temporary file:
+    matching identity ran the step; a wrong inode, wrong type and missing path all
+    exited 90. The fixture was removed.
+  - No real WSL command or Linux permission change was run.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

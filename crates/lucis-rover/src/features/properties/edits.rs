@@ -26,6 +26,7 @@ pub(super) enum Action {
     Linux {
         distro: String,
         path: String,
+        reviewed: Box<crate::wsl::LinuxMeta>,
         mode: Option<u32>,
         owner: Option<(String, String)>,
         recursive: bool,
@@ -55,6 +56,7 @@ impl Request {
             Action::Linux {
                 distro,
                 path,
+                reviewed,
                 mode,
                 owner,
                 recursive,
@@ -62,6 +64,7 @@ impl Request {
             } => crate::wsl::set_linux_meta(
                 &distro,
                 &path,
+                &reviewed,
                 mode,
                 owner
                     .as_ref()
@@ -177,6 +180,7 @@ impl Properties {
                 Action::Linux {
                     distro,
                     path,
+                    reviewed: Box::new(edit.base.clone()),
                     mode,
                     owner,
                     recursive: edit.recursive,

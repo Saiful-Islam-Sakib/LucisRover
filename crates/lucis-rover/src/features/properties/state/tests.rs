@@ -516,6 +516,7 @@ fn linux_edits_capture_immutable_intent_and_preserve_domain_and_late_exit_errors
     let Action::Linux {
         distro,
         path,
+        reviewed,
         mode,
         owner,
         recursive,
@@ -526,6 +527,7 @@ fn linux_edits_capture_immutable_intent_and_preserve_domain_and_late_exit_errors
     };
     assert_eq!(distro, "Ubuntu");
     assert_eq!(path, "/home/me/a b");
+    assert_eq!((reviewed.inode, reviewed.mode), (1234, 0o644));
     assert_eq!(mode, Some(0o700));
     assert_eq!(owner, Some(("other".into(), "me".into())));
     assert!(recursive && as_root);

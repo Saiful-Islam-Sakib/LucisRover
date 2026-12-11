@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
     process::{Command, Output},
     sync::atomic::AtomicBool,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use lucis_rover_storage::{Disk, Partition};
@@ -268,6 +268,10 @@ pub struct LinuxMeta {
     pub gid: u32,
     pub group: String,
     pub inode: u64,
+    /// Device number (stat %d); with inode and ile_type it identifies the reviewed object.
+    pub dev: u64,
+    /// File-type bits of the raw mode (S_IFMT, e.g.  o120000 for a symbolic link).
+    pub file_type: u32,
     pub links: u64,
     pub fs: String,
     pub target: Option<String>,
@@ -297,7 +301,7 @@ pub fn linux_location(path: &std::path::Path) -> Option<(String, String)> {
     ))
 }
 
-const META_SCRIPT: &str = r#"stat -c '%f|%F|%u|%U|%g|%G|%i|%h' -- "$1" || exit 1
+const META_SCRIPT: &str = r#"stat -c '%f|%F|%u|%U|%g|%G|%i|%h|%d' -- "$1" || exit 1
 echo '--fs'; stat -f -c %T -- "$1"
 echo '--link'; [ -L "$1" ] && readlink -- "$1"
 echo '--xattr'; command -v getfattr >/dev/null 2>&1 && getfattr --absolute-names -d -m - -- "$1" 2>/dev/null
@@ -345,11 +349,14 @@ fn property_command(distro: &str, as_root: bool, args: &[&str]) -> Command {
 fn parse_meta(out: &str) -> Option<LinuxMeta> {
     let mut lines = out.lines();
     let f: Vec<&str> = lines.next()?.split('|').collect();
-    if f.len() != 8 {
+    if f.len() != 9 {
         return None;
     }
+    let raw = u32::from_str_radix(f[0], 16).ok()?;
     let mut m = LinuxMeta {
-        mode: u32::from_str_radix(f[0], 16).ok()? & 0o7777,
+        mode: raw & 0o7777,
+        file_type: raw & 0o170000,
+        dev: f[8].parse().ok()?,
         kind: f[1].to_owned(),
         uid: f[2].parse().ok()?,
         user: f[3].to_owned(),
@@ -415,26 +422,62 @@ pub fn valid_account(name: &str) -> bool {
                 })))
 }
 
-/// Runs `chmod` and/or `chown` on a Linux path, as the distribution's default user or as root.
+const SYMLINK: u32 = 0o120000;
+
+/// One shell process checks that the path still names the reviewed object (device, inode and
+/// file type) immediately before each change and reports each completed step on stdout.
+/// Exit 90 means the item no longer matches; 91/92 mean chmod/chown failed.
+const EDIT_SCRIPT: &str = r#"p=$1 dev=$2 ino=$3 type=$4 mode=$5 owner=$6 rec=$7
+check() {
+  cur=$(stat -c '%d %i %f' -- "$p") || { echo 'the reviewed Linux item no longer exists; it was not changed' >&2; exit 90; }
+  set -- $cur
+  [ "$1" = "$dev" ] && [ "$2" = "$ino" ] && [ $(( 0x$3 & 61440 )) -eq "$type" ] || { echo 'the path now names a different Linux item; it was not changed' >&2; exit 90; }
+}
+r=; [ "$rec" = 1 ] && r=-R
+check
+if [ -n "$mode" ]; then chmod $r "$mode" -- "$p" || exit 91; echo lucis-step-chmod; check; fi
+if [ -n "$owner" ]; then chown -h $r ${r:+-P} -- "$owner" "$p" || exit 92; echo lucis-step-chown; fi
+exit 0"#;
+
+/// Changes permissions and/or owner of the reviewed Linux item, as the default user or root.
+///
+/// The edit is bound to `reviewed`'s device, inode and type: a replaced or retargeted path
+/// is refused. The check and each change run in one Linux shell, but coreutils has no
+/// handle-based chmod/chown, so a Linux process could still swap the path in between.
+/// Symbolic links keep their own owner (`chown -h`, `-P` when recursive) and refuse
+/// permission changes, which Linux would apply to the link's target. Recursive changes
+/// follow the folder's contents at the time they run; those children were not reviewed.
 pub fn set_linux_meta(
     distro: &str,
     path: &str,
+    reviewed: &LinuxMeta,
     mode: Option<u32>,
     owner: Option<(&str, &str)>,
     recursive: bool,
     as_root: bool,
 ) -> Result<(), String> {
-    set_linux_meta_with(distro, path, mode, owner, recursive, as_root, capture_bytes)
+    set_linux_meta_with(
+        distro,
+        path,
+        reviewed,
+        mode,
+        owner,
+        recursive,
+        as_root,
+        capture_bytes,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn set_linux_meta_with(
     distro: &str,
     path: &str,
+    reviewed: &LinuxMeta,
     mode: Option<u32>,
     owner: Option<(&str, &str)>,
     recursive: bool,
     as_root: bool,
-    mut run: impl FnMut(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
+    run: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
 ) -> Result<(), String> {
     validate_property_target(distro, path)?;
     if let Some((user, group)) = owner
@@ -442,64 +485,84 @@ fn set_linux_meta_with(
     {
         return Err("Owner and group must be Linux names or numbers.".to_owned());
     }
-    let started = Instant::now();
-    let mut completed = false;
-    let mut execute = |args: &[&str]| -> Result<(), String> {
-        let earlier = if completed {
-            " An earlier metadata command completed."
+    if mode.is_some() && reviewed.file_type == SYMLINK {
+        return Err(
+            "Linux applies permission changes to a symbolic link's target, not the link; open the target to change its permissions. No command was started."
+                .to_owned(),
+        );
+    }
+    let (dev, ino, kind) = (
+        reviewed.dev.to_string(),
+        reviewed.inode.to_string(),
+        reviewed.file_type.to_string(),
+    );
+    let mode = mode
+        .map(|mode| format!("{:o}", mode & 0o7777))
+        .unwrap_or_default();
+    let owner = owner
+        .map(|(user, group)| format!("{user}:{group}"))
+        .unwrap_or_default();
+    let mut command = property_command(
+        distro,
+        as_root,
+        &[
+            "sh",
+            "-c",
+            EDIT_SCRIPT,
+            "sh",
+            path,
+            &dev,
+            &ino,
+            &kind,
+            &mode,
+            &owner,
+            if recursive { "1" } else { "0" },
+        ],
+    );
+    let output = run(&mut command, EDIT_TIMEOUT, None, MAX_OUTPUT).map_err(|error| {
+        if matches!(&error, RunError::Start { .. }) {
+            format!("WSL couldn't start the permission change: {error} No permission or owner command was started.")
         } else {
-            ""
-        };
-        let mut command = property_command(distro, as_root, args);
-        let output = run(
-            &mut command,
-            EDIT_TIMEOUT.saturating_sub(started.elapsed()),
-            None,
-            MAX_OUTPUT,
-        )
-        .map_err(|error| {
-            let uncertainty = if matches!(&error, RunError::Start { .. }) && !completed {
-                " No permission or owner command was started."
-            } else {
-                " Changes may have been partly applied. A Linux command may still be running \
-                 after its Windows client stops; inspect it before retrying."
-            };
             format!(
-                "WSL {} couldn't complete: {error}{earlier}{uncertainty}",
-                args[0]
+                "WSL permission change couldn't complete: {error} Changes may have been partly applied. A Linux command may still be running after its Windows client stops; inspect it before retrying."
             )
-        })?;
-        if !output.status.success() {
-            return Err(format!(
-                "WSL {} failed: {}{earlier}\nChanges may have been partly applied; refresh \
-                 and inspect the file or folder before retrying.",
-                args[0],
-                process_message(&output)
-            ));
         }
-        completed = true;
-        Ok(())
+    })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let steps = decode_output(&output.stdout);
+    let earlier = if steps.contains("lucis-step-") {
+        " An earlier metadata command completed."
+    } else {
+        ""
     };
-    let r = if recursive { Some("-R") } else { None };
-    if let Some(mode) = mode {
-        let m = format!("{:o}", mode & 0o7777);
-        let args: Vec<&str> = ["chmod"]
-            .into_iter()
-            .chain(r)
-            .chain([m.as_str(), "--", path])
-            .collect();
-        execute(&args)?;
-    }
-    if let Some((user, group)) = owner {
-        let spec = format!("{user}:{group}");
-        let args: Vec<&str> = ["chown"]
-            .into_iter()
-            .chain(r)
-            .chain([spec.as_str(), "--", path])
-            .collect();
-        execute(&args)?;
-    }
-    Ok(())
+    let (what, consequence) = match output.status.code() {
+        Some(90) if earlier.is_empty() => (
+            "change was refused",
+            "\nRefresh Properties to review the current item.",
+        ),
+        Some(90) => (
+            "change stopped",
+            "\nThe item changed after the permission step; refresh and inspect it before retrying.",
+        ),
+        Some(91) => (
+            "chmod failed",
+            "\nChanges may have been partly applied; refresh and inspect the file or folder before retrying.",
+        ),
+        Some(92) => (
+            "chown failed",
+            "\nChanges may have been partly applied; refresh and inspect the file or folder before retrying.",
+        ),
+        _ => (
+            "permission change failed",
+            "\nChanges may have been partly applied; refresh and inspect the file or folder before retrying.",
+        ),
+    };
+    Err(format!(
+        "WSL {what}: {}{earlier}{consequence}",
+        process_message(&output)
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -623,13 +686,14 @@ mod tests {
             Ok(reply(
                 0,
                 utf16(
-                    "41ed|directory|1000|me|1000|me|1234|3\n--fs\next4\n--link\n--xattr\nuser.note=\"\u{6c49}\"\n",
+                    "41ed|directory|1000|me|1000|me|1234|3|2049\n--fs\next4\n--link\n--xattr\nuser.note=\"\u{6c49}\"\n",
                 ),
                 Vec::new(),
             ))
         })
         .unwrap();
         assert_eq!(metadata.mode, 0o755);
+        assert_eq!((metadata.dev, metadata.file_type), (2049, 0o040000));
         assert_eq!(
             metadata.xattrs,
             [("user.note".to_owned(), "\u{6c49}".to_owned())]
@@ -647,86 +711,78 @@ mod tests {
         assert!(error.contains("too long"));
     }
 
+    fn reviewed(file_type: u32) -> LinuxMeta {
+        LinuxMeta {
+            dev: 2049,
+            inode: 1234,
+            file_type,
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn invalid_owner_is_rejected_before_an_earlier_chmod_can_run() {
+    fn invalid_owner_is_rejected_before_any_command_starts() {
         let error = set_linux_meta_with(
             "Ubuntu",
             "/owned",
+            &reviewed(0o040000),
             Some(0o755),
             Some(("me", "-invalid")),
             true,
             false,
-            |_, _, _, _| panic!("Invalid owner was validated only after applying chmod"),
+            |_, _, _, _| panic!("Invalid owner was validated only after starting WSL"),
         )
         .unwrap_err();
         assert!(error.contains("Owner and group"));
     }
 
     #[test]
-    fn permission_commands_share_a_deadline_and_report_partial_or_unknown_effects() {
-        let mut calls = Vec::new();
+    fn permission_edits_are_bound_to_the_reviewed_linux_object_in_one_script() {
         let path = "/owned/a b;$(not-a-command)";
-        let error = set_linux_meta_with(
+        set_linux_meta_with(
             "Ubuntu",
             path,
+            &reviewed(0o040000),
             Some(0o755),
             Some(("me", "1000")),
             true,
             false,
             |cmd, timeout, cancel, limit| {
                 assert!(cancel.is_none());
-                assert!(timeout > Duration::ZERO && timeout <= EDIT_TIMEOUT);
-                assert_eq!(limit, MAX_OUTPUT);
-                calls.push((
-                    cmd.get_args()
-                        .map(|arg| arg.to_str().unwrap().to_owned())
-                        .collect::<Vec<_>>(),
-                    timeout,
-                ));
-                if calls.len() == 1 {
-                    std::thread::sleep(Duration::from_millis(2));
-                    Ok(reply(0, Vec::new(), Vec::new()))
-                } else {
-                    Ok(reply(1, Vec::new(), utf16("permission denied: \u{6c49}")))
-                }
+                assert_eq!((timeout, limit), (EDIT_TIMEOUT, MAX_OUTPUT));
+                let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+                assert_eq!(
+                    args,
+                    [
+                        "--distribution",
+                        "Ubuntu",
+                        "--exec",
+                        "sh",
+                        "-c",
+                        EDIT_SCRIPT,
+                        "sh",
+                        path,
+                        "2049",
+                        "1234",
+                        "16384",
+                        "755",
+                        "me:1000",
+                        "1"
+                    ]
+                );
+                Ok(reply(
+                    0,
+                    b"lucis-step-chmod\nlucis-step-chown\n".to_vec(),
+                    Vec::new(),
+                ))
             },
         )
-        .unwrap_err();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[0].0,
-            [
-                "--distribution",
-                "Ubuntu",
-                "--exec",
-                "chmod",
-                "-R",
-                "755",
-                "--",
-                path
-            ]
-        );
-        assert_eq!(
-            calls[1].0,
-            [
-                "--distribution",
-                "Ubuntu",
-                "--exec",
-                "chown",
-                "-R",
-                "me:1000",
-                "--",
-                path
-            ]
-        );
-        assert!(calls[1].1 < calls[0].1);
-        assert!(error.contains("permission denied: \u{6c49}"));
-        assert!(error.contains("earlier metadata command completed"));
-        assert!(error.contains("partly applied"));
+        .unwrap();
 
-        let error = set_linux_meta_with(
+        let refused = set_linux_meta_with(
             "Ubuntu",
             path,
+            &reviewed(0o100000),
             None,
             Some(("1000", "2000")),
             false,
@@ -734,26 +790,85 @@ mod tests {
             |cmd, _, _, _| {
                 let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
                 assert_eq!(
-                    args,
-                    [
-                        "--distribution",
-                        "Ubuntu",
-                        "--user",
-                        "root",
-                        "--exec",
-                        "chown",
-                        "1000:2000",
-                        "--",
-                        path
-                    ]
+                    &args[..5],
+                    ["--distribution", "Ubuntu", "--user", "root", "--exec"]
                 );
-                Err(RunError::TimedOut)
+                assert_eq!(&args[13..], ["", "1000:2000", "0"]);
+                Ok(reply(
+                    90,
+                    Vec::new(),
+                    utf16("the path now names a different Linux item; it was not changed"),
+                ))
             },
         )
         .unwrap_err();
-        assert!(error.contains("still be running") && error.contains("before retrying"));
+        assert!(refused.contains("refused") && refused.contains("different Linux item"));
+        assert!(!refused.contains("earlier metadata command completed"));
+
+        let partial = set_linux_meta_with(
+            "Ubuntu",
+            path,
+            &reviewed(0o100000),
+            Some(0o600),
+            Some(("me", "me")),
+            false,
+            false,
+            |_, _, _, _| {
+                Ok(reply(
+                    92,
+                    b"lucis-step-chmod\n".to_vec(),
+                    utf16("permission denied: \u{6c49}"),
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(
+            partial.contains("chown failed") && partial.contains("permission denied: \u{6c49}")
+        );
+        assert!(partial.contains("earlier metadata command completed"));
+        assert!(partial.contains("partly applied"));
+
+        let unknown = set_linux_meta_with(
+            "Ubuntu",
+            path,
+            &reviewed(0o100000),
+            Some(0o600),
+            None,
+            false,
+            false,
+            |_, _, _, _| Err(RunError::TimedOut),
+        )
+        .unwrap_err();
+        assert!(unknown.contains("still be running") && unknown.contains("before retrying"));
     }
 
+    #[test]
+    fn symbolic_links_keep_their_own_owner_and_never_retarget_permissions() {
+        let error = set_linux_meta_with(
+            "Ubuntu",
+            "/owned/link",
+            &reviewed(SYMLINK),
+            Some(0o600),
+            None,
+            false,
+            false,
+            |_, _, _, _| panic!("a symbolic-link permission change must not start"),
+        )
+        .unwrap_err();
+        assert!(error.contains("target") && error.contains("No command was started"));
+        set_linux_meta_with(
+            "Ubuntu",
+            "/owned/link",
+            &reviewed(SYMLINK),
+            None,
+            Some(("me", "me")),
+            true,
+            false,
+            |_, _, _, _| Ok(reply(0, b"lucis-step-chown\n".to_vec(), Vec::new())),
+        )
+        .unwrap();
+        assert!(EDIT_SCRIPT.contains("chown -h $r ${r:+-P}"));
+    }
     #[test]
     fn parses_lsblk_and_requires_exact_disk_and_partition_match() {
         let data = r#"{"blockdevices":[{"name":"sdc","type":"disk","size":1000,"serial":"fake-serial","children":[{"name":"sdc1","type":"part","size":900,"start":0,"partn":1,"fstype":"ext4","mountpoints":[null]}]}]}"#;
@@ -809,7 +924,7 @@ mod tests {
             Some(("Debian".to_owned(), "/".to_owned()))
         );
         assert_eq!(linux_location(Path::new(r"C:\Users")), None);
-        let out = "41ed|directory|1000|me|1000|me|1234|3\n--fs\next2/ext3\n--link\n--xattr\n# file: /x\nuser.note=\"hi\"\n";
+        let out = "41ed|directory|1000|me|1000|me|1234|3|2049\n--fs\next2/ext3\n--link\n--xattr\n# file: /x\nuser.note=\"hi\"\n";
         let m = parse_meta(out).unwrap();
         assert_eq!(
             (m.mode, m.kind.as_str(), m.uid, m.links),
@@ -819,10 +934,12 @@ mod tests {
         assert_eq!(m.target, None);
         assert_eq!(m.xattrs, vec![("user.note".to_owned(), "hi".to_owned())]);
         let link = parse_meta(
-            "a1ff|symbolic link|0|root|0|root|9|1\n--fs\nbtrfs\n--link\n../t\n--xattr\n",
+            "a1ff|symbolic link|0|root|0|root|9|1|38\n--fs\nbtrfs\n--link\n../t\n--xattr\n",
         )
         .unwrap();
         assert_eq!(link.target.as_deref(), Some("../t"));
+        assert_eq!((link.dev, link.inode, link.file_type), (38, 9, SYMLINK));
+        assert!(parse_meta("41ed|directory|1000|me|1000|me|1234|3").is_none());
         assert_eq!(mode_text(0o755), "rwxr-xr-x");
         assert_eq!(mode_text(0o4755), "rwsr-xr-x");
         assert_eq!(mode_text(0o1777), "rwxrwxrwt");
