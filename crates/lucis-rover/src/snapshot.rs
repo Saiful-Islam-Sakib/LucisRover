@@ -1,5 +1,5 @@
-//! Self-screenshot for smoke tests: `LUCIS_ROVER_SNAPSHOT=out.bmp` captures the rendered frame a few
-//! seconds after startup and exits. Needed because PrintWindow can't capture OpenGL surfaces.
+//! Self-screenshot for smoke tests: `LUCIS_ROVER_SNAPSHOT=out.bmp` captures the rendered frame
+//! after startup and exits. Needed because PrintWindow can't capture OpenGL surfaces.
 //!
 //! `LUCIS_ROVER_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
 //! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330`, `dclick:400,300` or
@@ -7,14 +7,21 @@
 //! imitate files dragged in from Explorer. Events are injected
 //! straight into egui, so this works even when the window can't take OS focus (CI,
 //! background sessions).
+//!
+//! For deterministic CI runs the harness asserts its own readiness:
+//! - every step is parsed before the first frame; an unknown step aborts without a capture;
+//! - clicks first move the pointer in a separate frame, so hover state settles before the press;
+//! - the capture waits until every step was injected and the UI had time to react;
+//! - captures wait until the app reports no listing or icon work in flight (bounded), and one is
+//!   accepted only when two consecutive idle frames are pixel-identical, up to a bounded number
+//!   of attempts.
+//!
+//! `<out>.report.txt` records `steps`, `injected`, `attempts`, `idle`, `stable` and any `error`.
 
 use std::{
     io::{self, Write},
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -22,58 +29,117 @@ use eframe::egui::{self, ColorImage, Event, Key, Modifiers, ScreenshotCallback, 
 
 const FIRST_STEP: Duration = Duration::from_millis(1500);
 const STEP_GAP: Duration = Duration::from_millis(350);
+/// Time the UI gets after the last step before the first capture.
+const SETTLE: Duration = Duration::from_millis(700);
+/// Spacing between stability captures.
+const RECAPTURE: Duration = Duration::from_millis(300);
+const MAX_ATTEMPTS: u32 = 12;
+/// How long the harness waits for listings and icons to finish once the script is done.
+const BUSY_LIMIT: Duration = Duration::from_secs(20);
 
 /// Input is scripted: the real mouse isn't over the window, so item drags stay inside the app.
 pub fn scripted() -> bool {
     std::env::var_os("LUCIS_ROVER_TEST_KEYS").is_some()
 }
 
+#[derive(Debug)]
+enum Step {
+    Events(Vec<Event>),
+    HoverFiles(Vec<PathBuf>),
+    DropFiles,
+}
+
+/// Parses a script; clicks expand to move, press and release in separate frames.
+fn parse_script(script: &str) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
+    for raw in script.split('|').filter(|s| !s.is_empty()) {
+        let expanded = match raw.split_once(':') {
+            Some((k @ ("click" | "rclick"), xy)) => {
+                vec![
+                    format!("move:{xy}"),
+                    format!("{k}-down:{xy}"),
+                    format!("{k}-up:{xy}"),
+                ]
+            }
+            Some(("dclick", xy)) => vec![format!("move:{xy}"), raw.to_owned()],
+            _ => vec![raw.to_owned()],
+        };
+        for step in expanded {
+            if let Some(list) = step.strip_prefix("hover-file:") {
+                steps.push(Step::HoverFiles(
+                    list.split(';').map(PathBuf::from).collect(),
+                ));
+            } else if step == "drop-file" {
+                steps.push(Step::DropFiles);
+            } else {
+                let events = parse_step(&step);
+                if events.is_empty() {
+                    return Err(format!("can't parse step {step:?}"));
+                }
+                steps.push(Step::Events(events));
+            }
+        }
+    }
+    Ok(steps)
+}
+
 pub struct Snapshot {
     out: PathBuf,
     started: Instant,
-    requested: bool,
-    captured: Arc<AtomicBool>,
     delay: Duration,
-    steps: Vec<String>,
+    steps: Vec<Step>,
     next_step: usize,
     last_step: Instant,
     /// Files "dragged in from Explorer" by a `hover-file:` step.
     hovered: Vec<PathBuf>,
+    error: Option<String>,
+    /// When the next capture may be requested; `None` while one is in flight.
+    next_capture: Option<Instant>,
+    arrived: Arc<Mutex<Option<Arc<ColorImage>>>>,
+    previous: Option<Arc<ColorImage>>,
+    attempts: u32,
+    /// When the script finished and the app first could have been captured.
+    ready_since: Option<Instant>,
+    /// The app was still busy at `BUSY_LIMIT`; the capture went ahead anyway.
+    busy_timeout: bool,
+    done: bool,
 }
 
 impl Snapshot {
     pub fn from_env() -> Option<Self> {
-        let steps: Vec<String> = std::env::var("LUCIS_ROVER_TEST_KEYS")
-            .unwrap_or_default()
-            .split('|')
-            .filter(|s| !s.is_empty())
-            // A click is a press and a release in separate frames, as egui expects.
-            .flat_map(|s| match s.split_once(':') {
-                Some((k @ ("click" | "rclick"), xy)) => {
-                    vec![format!("{k}-down:{xy}"), format!("{k}-up:{xy}")]
-                }
-                _ => vec![s.to_owned()],
-            })
-            .collect();
-        let default_delay =
-            FIRST_STEP + STEP_GAP * steps.len() as u32 + Duration::from_millis(1500);
-        std::env::var_os("LUCIS_ROVER_SNAPSHOT").map(|out| Self {
-            out: out.into(),
-            started: Instant::now(),
-            requested: false,
-            captured: Arc::new(AtomicBool::new(false)),
-            delay: std::env::var("LUCIS_ROVER_SNAPSHOT_DELAY")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .map_or(
-                    default_delay.max(Duration::from_secs(3)),
-                    Duration::from_millis,
-                ),
+        let out: PathBuf = std::env::var_os("LUCIS_ROVER_SNAPSHOT")?.into();
+        let script = std::env::var("LUCIS_ROVER_TEST_KEYS").unwrap_or_default();
+        let delay = std::env::var("LUCIS_ROVER_SNAPSHOT_DELAY")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(3));
+        Some(Self::new(out, &script, delay))
+    }
+
+    fn new(out: PathBuf, script: &str, delay: Duration) -> Self {
+        let (steps, error) = match parse_script(script) {
+            Ok(steps) => (steps, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
+        let now = Instant::now();
+        Self {
+            out,
+            started: now,
+            delay,
             steps,
             next_step: 0,
-            last_step: Instant::now(),
+            last_step: now,
             hovered: Vec::new(),
-        })
+            error,
+            next_capture: Some(now),
+            arrived: Arc::default(),
+            previous: None,
+            attempts: 0,
+            ready_since: None,
+            busy_timeout: false,
+            done: false,
+        }
     }
 
     /// Adds the next scripted step to this frame's raw input.
@@ -91,48 +157,109 @@ impl Snapshot {
         }
         self.next_step += 1;
         self.last_step = Instant::now();
-        if let Some(list) = step.strip_prefix("hover-file:") {
-            self.hovered = list.split(';').map(PathBuf::from).collect();
-            return;
+        match step {
+            Step::HoverFiles(files) => self.hovered = files.clone(),
+            Step::DropFiles => {
+                raw.hovered_files.clear();
+                raw.dropped_files = std::mem::take(&mut self.hovered)
+                    .into_iter()
+                    .map(|p| Arc::new(ScriptFile(p)) as egui::DroppedFileHandle)
+                    .collect();
+            }
+            Step::Events(events) => raw.events.extend(events.iter().cloned()),
         }
-        if step == "drop-file" {
-            raw.hovered_files.clear();
-            raw.dropped_files = std::mem::take(&mut self.hovered)
-                .into_iter()
-                .map(|p| std::sync::Arc::new(ScriptFile(p)) as egui::DroppedFileHandle)
-                .collect();
-            return;
-        }
-        let events = parse_step(step);
-        if events.is_empty() {
-            eprintln!("LUCIS_ROVER_TEST_KEYS: can't parse step {step:?}");
-        }
-        raw.events.extend(events);
     }
 
-    /// Signals one managed close after the image callback; never bypasses live app owners.
-    pub fn tick(&mut self, ctx: &egui::Context) -> bool {
-        if self.captured.swap(false, Ordering::AcqRel) {
-            return true;
+    fn ready(&self) -> bool {
+        self.next_step == self.steps.len()
+            && self.started.elapsed() >= self.delay
+            && (self.steps.is_empty() || self.last_step.elapsed() >= SETTLE)
+    }
+
+    /// Signals one managed close after the accepted image; never bypasses live app owners.
+    pub fn tick(&mut self, ctx: &egui::Context, busy: bool) -> bool {
+        if self.done {
+            return false;
         }
-        if !self.requested && self.started.elapsed() >= self.delay {
-            self.requested = true;
-            let (out, ctx2) = (self.out.clone(), ctx.clone());
-            let captured = self.captured.clone();
+        if self.error.is_some() {
+            return self.finish(None, false);
+        }
+        // A blinking caret would make otherwise identical scenes differ between runs.
+        ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+        let arrived = self
+            .arrived
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let ready = self.ready();
+        if ready && self.ready_since.is_none() {
+            self.ready_since = Some(Instant::now());
+        }
+        if busy
+            && self
+                .ready_since
+                .is_some_and(|at| at.elapsed() >= BUSY_LIMIT)
+        {
+            self.busy_timeout = true;
+        }
+        let waiting = busy && !self.busy_timeout;
+        if waiting {
+            // Frames drawn while work is in flight never count towards stability.
+            self.previous = None;
+        }
+        if let Some(image) = arrived.filter(|_| !waiting) {
+            let stable = self.previous.as_ref().is_some_and(|prev| **prev == *image);
+            if stable || self.attempts >= MAX_ATTEMPTS {
+                return self.finish(Some(&image), stable);
+            }
+            self.previous = Some(image);
+            self.next_capture = Some(Instant::now() + RECAPTURE);
+        }
+        if waiting && self.next_capture.is_none() && self.attempts > 0 {
+            self.next_capture = Some(Instant::now() + RECAPTURE);
+        }
+        if ready
+            && !waiting
+            && let Some(at) = self.next_capture
+            && Instant::now() >= at
+        {
+            self.next_capture = None;
+            self.attempts += 1;
+            let (slot, ctx2) = (self.arrived.clone(), ctx.clone());
             let cb = ScreenshotCallback::new(move |image: Arc<ColorImage>| {
-                if let Err(e) = write_bmp(&out, &image) {
-                    eprintln!("snapshot failed: {e}");
-                }
-                captured.store(true, Ordering::Release);
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(image);
                 ctx2.request_repaint();
             });
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(cb));
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
+        ctx.request_repaint_after(Duration::from_millis(50));
         false
     }
-}
 
+    fn finish(&mut self, image: Option<&ColorImage>, stable: bool) -> bool {
+        self.done = true;
+        if let Some(image) = image
+            && let Err(e) = write_bmp(&self.out, image)
+        {
+            self.error = Some(format!("snapshot write failed: {e}"));
+        }
+        let mut report = format!(
+            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\n",
+            self.steps.len(),
+            self.next_step,
+            self.attempts,
+            !self.busy_timeout
+        );
+        if let Some(error) = &self.error {
+            eprintln!("LUCIS_ROVER_TEST_KEYS: {error}");
+            report.push_str(&format!("error={error}\n"));
+        }
+        if let Err(e) = std::fs::write(self.out.with_extension("report.txt"), report) {
+            eprintln!("snapshot report failed: {e}");
+        }
+        true
+    }
+}
 /// A file "dropped" by a `drop-file` step.
 #[derive(Debug)]
 struct ScriptFile(PathBuf);
@@ -271,74 +398,139 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn completed_capture_requests_one_managed_close_without_a_direct_viewport_exit() {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "lucis-managed-snapshot-{}-{stamp}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        let out = root.join("owned.bmp");
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let path = self.0.join("owned.bmp");
-                if let Err(error) = std::fs::remove_file(path)
+    struct Root(PathBuf);
+    impl Root {
+        fn new(tag: &str) -> Self {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "lucis-snapshot-{tag}-{}-{stamp}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+    impl Drop for Root {
+        fn drop(&mut self) {
+            for name in ["owned.bmp", "owned.report.txt"] {
+                if let Err(error) = std::fs::remove_file(self.0.join(name))
                     && error.kind() != io::ErrorKind::NotFound
                 {
                     eprintln!("Owned snapshot cleanup failed: {error}");
                 }
-                if let Err(error) = std::fs::remove_dir(&self.0) {
-                    eprintln!("Owned snapshot directory cleanup failed: {error}");
-                }
+            }
+            if let Err(error) = std::fs::remove_dir(&self.0) {
+                eprintln!("Owned snapshot directory cleanup failed: {error}");
             }
         }
-        let _cleanup = Cleanup(root);
-        let ctx = egui::Context::default();
-        let mut snapshot = Snapshot {
-            out: out.clone(),
-            started: Instant::now(),
-            requested: false,
-            captured: Arc::new(AtomicBool::new(false)),
-            delay: Duration::ZERO,
-            steps: Vec::new(),
-            next_step: 0,
-            last_step: Instant::now(),
-            hovered: Vec::new(),
-        };
-        let mut output = ctx.run_ui(Default::default(), |ui| assert!(!snapshot.tick(ui.ctx())));
-        let callback = output.viewport_output[&egui::ViewportId::ROOT]
+    }
+
+    fn requested(output: &egui::FullOutput) -> Option<ScreenshotCallback> {
+        output.viewport_output[&egui::ViewportId::ROOT]
             .commands
             .iter()
-            .find_map(|command| {
-                if let ViewportCommand::Screenshot(callback) = command {
-                    Some(callback.clone())
-                } else {
-                    None
-                }
+            .find_map(|command| match command {
+                ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+                _ => None,
             })
-            .expect("Capture was not requested");
+    }
+
+    fn frame(ctx: &egui::Context, snapshot: &mut Snapshot) -> (bool, egui::FullOutput) {
+        let mut closed = false;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            closed = snapshot.tick(ui.ctx(), false)
+        });
         output.textures_delta.clear();
-        callback.complete(Arc::new(ColorImage::filled([2, 2], egui::Color32::GREEN)));
-        assert!(out.is_file());
-        let mut output = ctx.run_ui(Default::default(), |ui| assert!(snapshot.tick(ui.ctx())));
+        (closed, output)
+    }
+
+    #[test]
+    fn clicks_settle_the_pointer_first_and_bad_steps_are_rejected() {
+        let steps = parse_script("click:10,20|ctrl+p|text:x").unwrap();
+        assert_eq!(steps.len(), 5);
+        let Step::Events(first) = &steps[0] else {
+            panic!("expected events")
+        };
+        assert!(matches!(first[..], [Event::PointerMoved(_)]));
+        let Step::Events(press) = &steps[1] else {
+            panic!("expected events")
+        };
+        assert!(
+            press
+                .iter()
+                .any(|e| matches!(e, Event::PointerButton { pressed: true, .. }))
+        );
+        assert!(parse_script("ctrl+nokey").is_err());
+        assert!(parse_script("click:1").is_err());
+    }
+
+    #[test]
+    fn a_bad_script_closes_without_capturing_and_reports_the_error() {
+        let root = Root::new("bad");
+        let out = root.0.join("owned.bmp");
+        let mut snapshot = Snapshot::new(out.clone(), "bogus+key", Duration::ZERO);
+        let ctx = egui::Context::default();
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(closed && requested(&output).is_none() && !out.exists());
+        let report = std::fs::read_to_string(root.0.join("owned.report.txt")).unwrap();
+        assert!(report.contains("error=can't parse step"), "{report}");
+    }
+
+    #[test]
+    fn captures_wait_while_the_app_reports_listing_or_icon_work() {
+        let root = Root::new("busy");
+        let mut snapshot = Snapshot::new(root.0.join("owned.bmp"), "", Duration::ZERO);
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                assert!(!snapshot.tick(ui.ctx(), true));
+            });
+            output.textures_delta.clear();
+            assert!(
+                requested(&output).is_none(),
+                "captured while work was in flight"
+            );
+        }
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(!closed && requested(&output).is_some());
+    }
+
+    #[test]
+    fn a_capture_is_accepted_only_after_two_identical_frames_and_closes_once() {
+        let root = Root::new("stable");
+        let out = root.0.join("owned.bmp");
+        let mut snapshot = Snapshot::new(out.clone(), "", Duration::ZERO);
+        let ctx = egui::Context::default();
+        let deliver = |snapshot: &mut Snapshot, color| loop {
+            let (closed, output) = frame(&ctx, snapshot);
+            assert!(!closed);
+            if let Some(callback) = requested(&output) {
+                callback.complete(Arc::new(ColorImage::filled([2, 2], color)));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        deliver(&mut snapshot, egui::Color32::RED);
+        deliver(&mut snapshot, egui::Color32::GREEN);
+        assert!(!out.exists(), "an unstable frame was accepted");
+        deliver(&mut snapshot, egui::Color32::GREEN);
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(closed && out.is_file());
         assert!(
             !output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
                 .iter()
                 .any(|command| matches!(command, ViewportCommand::Close))
         );
-        output.textures_delta.clear();
-        let mut output = ctx.run_ui(Default::default(), |ui| assert!(!snapshot.tick(ui.ctx())));
+        let report = std::fs::read_to_string(root.0.join("owned.report.txt")).unwrap();
         assert!(
-            output.viewport_output[&egui::ViewportId::ROOT]
-                .commands
-                .is_empty()
+            report.contains("attempts=3") && report.contains("stable=true"),
+            "{report}"
         );
-        output.textures_delta.clear();
+        let (closed, output) = frame(&ctx, &mut snapshot);
+        assert!(!closed && requested(&output).is_none());
     }
 }

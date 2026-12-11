@@ -5546,6 +5546,28 @@ and the probe was removed. Strict app Clippy and formatting pass.
   and a listing regression for refused pages. Core 51 passed; app drag/navigation/places
   subsets pass; strict core/app Clippy, fmt and whitespace pass.
 
+### Deterministic UI smoke and performance gates (complete; CI run not yet observed)
+
+- The self-snapshot harness now asserts its own readiness: every scripted step is parsed up
+  front (an unknown step aborts with no image), clicks move the pointer in a separate frame
+  before pressing, the capture waits for all steps plus a settle period, for the app's listing
+  and icon work to finish (bounded at 20 s, reported as `idle=false`), and for two identical
+  consecutive frames. The caret does not blink while capturing. `<out>.report.txt` records it.
+- `scripts/ui-smoke.ps1`: five scenes on an owned fixed fixture with fresh config per scene,
+  failing on exit code, harness errors, missing steps, busy timeout or unstable frames;
+  optional strict reference comparison. `scripts/screenshot-diff.ps1` now exits 0 on success
+  (a stale exit code previously leaked into callers).
+- `scripts/perf-gate.ps1`: 100k-file index walk/cache/query budgets with count assertions.
+- `.github/workflows/regression.yml` runs both (wgpu renderer). It is separate from the
+  release-gating Checks workflow until a runner result is observed.
+- Evidence: four snapshot unit tests; local glow and wgpu smoke runs pass; a bad script
+  produces no image and a report error; repeated runs match raw-zero for palette and Go to
+  folder after icon readiness and caret pinning. Main/Settings vary only by the host's
+  intermittent WSL-list failure (os error 64), shown by the app as a diagnostic. Perf gate
+  passes locally and fails as expected with an impossible budget.
+- Phase 0 candidate lints (`unwrap_used`, `expect_used`, `too_many_lines`) are not promoted:
+  their counts are not zero, and CI uses `-D warnings`.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

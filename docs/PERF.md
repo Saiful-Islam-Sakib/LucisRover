@@ -84,3 +84,20 @@ exclusively and removed afterwards; no fixed-drive discovery/default scan was us
 The corpus remains for the final regression. This single warm-filesystem sample is not a
 paired statistical comparison, improvement claim, end-to-end UI measurement or CI threshold.
 Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
+
+## Regression gates
+
+- `scripts/perf-gate.ps1` builds an owned 100,000-file fixture, runs the index benchmark and
+  fails when walk (5 s), cache write/read (1.5 s each) or `ext:txt` query + sort (2 s) exceed
+  their budget, or when the item/result counts are wrong. Budgets are roughly 10-25x the local
+  debug baseline, so only order-of-magnitude regressions fail on slower CI runners.
+  Local debug check when the gate was added: walk 276.7 ms, cache 39.5/79.2 ms, query + sort 82.9 ms.
+- `scripts/ui-smoke.ps1` runs five scripted scenes (main, command palette, Settings, dual pane,
+  Go to folder) against an owned fixture and fresh configuration per scene. It asserts a zero
+  exit code, that every scripted step parsed and was injected, that listing and icon work
+  finished, and that two consecutive frames were identical. `-Reference <dir>` adds strict
+  pixel comparison for same-machine references. Locally, palette and Go to folder repeat with
+  zero changed pixels; main/Settings can differ when the host's WSL listing intermittently fails
+  (the app shows that diagnostic), and the dual-pane scene shows the user's home folder.
+- Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
+  yet part of the release-gating Checks workflow, and no CI run has been observed from here.

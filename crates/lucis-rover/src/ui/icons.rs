@@ -77,6 +77,11 @@ impl Icons {
         None
     }
 
+    /// Icons are still requested, queued or loading.
+    pub fn busy(&self) -> bool {
+        self.loader.busy() || !self.wanted.borrow().is_empty()
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<String> {
         self.update(std::iter::empty(), ctx)
     }

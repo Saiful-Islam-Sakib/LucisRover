@@ -85,6 +85,10 @@ pub(crate) struct Loader {
 }
 
 impl Loader {
+    pub(crate) fn busy(&self) -> bool {
+        !self.workers.is_empty() || !self.queued.is_empty()
+    }
+
     pub(crate) fn contains(&self, key: &Key) -> bool {
         self.slots.contains_key(key)
     }

@@ -64,3 +64,4 @@ Write-Output ("Changed pixels: {0}/{1} ({2:N4}%), channel tolerance: {3}, limit:
 if ($percent -gt $MaxChangedPercent) {
     exit 1
 }
+exit 0

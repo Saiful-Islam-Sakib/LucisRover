@@ -1,0 +1,44 @@
+# UI smoke and coarse performance regression on Windows. Separate from Checks so a runner
+# rendering problem cannot block releases; promote it into ci.yml once it is proven stable.
+name: Regression
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Build
+        run: cargo build -p lucis-rover
+      - name: UI smoke
+        shell: pwsh
+        # Runners have no OpenGL 2+ driver; wgpu uses DirectX (WARP) instead.
+        run: ./scripts/ui-smoke.ps1 -Renderer wgpu -Out "$env:RUNNER_TEMP/ui-smoke"
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-smoke
+          path: ${{ runner.temp }}/ui-smoke
+
+  perf:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Index performance gate
+        shell: pwsh
+        run: ./scripts/perf-gate.ps1

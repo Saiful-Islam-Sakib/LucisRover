@@ -206,7 +206,8 @@ impl eframe::App for App {
             self.notify(error);
         }
         self.save_session(false);
-        if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx)) {
+        let busy = loading || self.services.icons.busy();
+        if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx, busy)) {
             if self.file_diff_dirty() {
                 self.features.ops.confirm_quit = true;
             } else {
