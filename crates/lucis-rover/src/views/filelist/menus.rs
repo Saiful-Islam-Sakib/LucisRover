@@ -132,6 +132,11 @@ pub(super) fn item_menu(
         {
             *menu = Some(Some(Cmd::BrowseArchive));
         }
+        if crate::archive::is_supported(&e.path)
+            && item(ui, "Browse archive in tab", Some(Cmd::BrowseArchiveTab))
+        {
+            *menu = Some(Some(Cmd::BrowseArchiveTab));
+        }
         if crate::archive::is_supported(&e.path) && item(ui, "Extract all", Some(Cmd::ExtractAll)) {
             *menu = Some(Some(Cmd::ExtractAll));
         }

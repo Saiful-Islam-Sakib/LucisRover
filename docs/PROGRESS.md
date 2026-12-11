@@ -22,19 +22,51 @@ work authorized by the user, not a claim that untested integrations are finished
 | P1 | Hosted Regression workflow | Blocked: this checkout has no Git remote; no upload or workflow run attempted |
 | P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Prerequisites and authorization required; not passed by proxy |
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
-| P3 | Typed provider locations and read-only archive tabs | In progress: user selected archives; local compilation passes, regression gate pending |
+| P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
-**Active implementation: read-only archive tabs.** The user selected archive browsing in
-normal tabs; remote backends are not part of this slice. Core now has distinct native and
-archive locations and a streaming listing interface. Native listings retain their bounded
-batching; archive catalogs provide only typed virtual entries. The additive tab path keeps an
-empty native Pane and no native current/selection, reuses shared archive contents, and retains
-accepted temporary-copy Opens in the global owner rather than a disposable tab.
-Session/workspace locations, keyboard/history/Up/Refresh and close/reopen are being wired.
-Core's 53 and the app's 723 runnable tests pass so far (eight app tests remain ignored);
-seeded archive root/folder/restoration/history smoke passes on glow. Extended lifecycle scenes,
-both final renderers and the full workspace gate remain pending. No new native integration
-certification is claimed.
+**Completed slice: read-only archive tabs.** The user selected archive browsing in normal
+tabs; remote backends are not part of this slice. Foundation `2fc4991` adds distinct native and
+archive locations and a fallible, cancellable streaming listing interface. Native listings
+retain their bounded batching; archive catalogs emit only typed virtual entries. Tabs keep
+an empty native Pane and no filesystem current/selection. The shared archive view preserves
+the standalone browser, and accepted temporary-copy Opens stay globally owned across tab
+closure. Session/workspace restoration, native container paths, case-sensitive members,
+Back/Forward, Up, F5, keyboard selection, close/reopen and actual-exit shutdown are integrated.
+Select an archive and choose **Browse archive in tab**; Ctrl+Enter opens background tabs.
+
+**Fresh final gate (2026-12-11):** the serial workspace suite passes **1,290 tests, zero
+failures, ten intentionally ignored**, including 724 app and 53 Core cases. Formatting,
+strict all-target workspace Clippy, workspace binary builds and whitespace checks pass.
+All twelve smoke scenes pass on each actual renderer (**24 glow/wgpu scene runs**), checking
+scene/count/readiness, stable frames, zero exit, exact persisted archive member/container,
+unchanged ZIP bytes and no adjacent extraction output. Session restore, workspace restore,
+close/reopen, internal history and leaving the root are exercised, not inferred from keys.
+
+A separate 512-entry native probe verifies End/F5 retains the visible final selection and
+the standalone browser still renders. It exposed a clipped footer; a red egui regression
+now passes for tab/window and normal/narrow viewports, and fresh native images show the
+footer inside both views. The original images and failing result are retained, not counted
+as final success. The final binary also renders all 100,000 native fixture files and exits
+zero; private/working-set samples at 2.5 seconds are 107.9/185.5 MiB. The isolated index gate
+passes at walk 279.1 ms, cache write/read 40.3/98.1 ms and query-plus-sort 90.8 ms.
+These are local debug observations, not archive latency or statistical performance claims.
+
+Restart evidence is in session `files\post-refactor\`: `archive-workspace-final.log`,
+`archive-strict-final.log`, `archive-build-final.log`, `archive-{glow,wgpu}-verified\`,
+`archive-viewports\`, `archive-listing-100k\` and `archive-perf-final.log`.
+Final app SHA-256: `2ACC71F2422710740186D21704BC0ACC6A9C652F42CFADFC49600E45FAEFFEE2`.
+All temporary fixture trees are cleaned; reports, images and reproduction scripts remain.
+
+**Limits and remaining priorities:** catalog/child bounds remain 200,000/10,000 entries.
+The common interface covers listing, not universal provider metadata/read/mutation I/O.
+History is internal to the archive; Back after leaving for a native folder does not return
+to it. Writable archives and remote protocols are separate product work, not pending steps
+in this selected slice. Temporary-file launches are injected in lifecycle tests; actual
+associations and P1 integrations are not certified. Hosted CI still needs a GitHub remote
+and permission to publish; real Bin/clipboard/WSL/admin/storage/network/cloud and privileged
+symlink/case-sensitive-folder checks remain blocked on their prerequisites. No such
+mutations, service installation or Developer Mode changes were performed. Passive startup
+can request read-only WSL discovery.
 
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
@@ -54,12 +86,12 @@ See `docs/BUILDING.md` for exact opt-in integration commands. Tests requiring th
 clipboard or lock-holder termination remain ignored and require a second explicit permission
 switch. Do not blanket-run ignored tests or alter real disks to make a test green.
 
-Local evidence: 735 app/index tests pass (8 intentionally ignored), strict app/index Clippy
+Earlier P0 evidence: 735 app/index tests pass (8 intentionally ignored), strict app/index Clippy
 and formatting pass, and concurrent five-scene runs report their actual `glow`/`wgpu` renderer.
 The isolated 100k-file gate reports walk 197.3 ms, cache 34.6/77.2 ms and query/sort 82.9 ms.
 An impossible budget fails under a French numeric locale; missing authorization rejects all
 four shared-state tests before they create files or touch shared Windows state. These are
-targeted follow-up checks, not a new whole-workspace or hardware-certification claim.
+targeted P0 checks, superseded by the full archive gate above, not hardware certification.
 
 ### Historical refactor checkpoint (superseded by the completion and follow-up entries)
 **At this checkpoint:** Phases 0-2 were complete. Phase 3's known production worker families now use

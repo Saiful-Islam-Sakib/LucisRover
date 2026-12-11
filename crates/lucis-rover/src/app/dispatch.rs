@@ -18,22 +18,45 @@ impl App {
 
     pub(crate) fn run(&mut self, cmd: Cmd) {
         let side = self.navigation.active;
+        if self.navigation.sides[side].tabs.active().archive.is_some()
+            && !crate::commands::info(cmd).enabled(crate::commands::Source::Toolbar {
+                directory: false,
+                selection: false,
+            })
+        {
+            self.notify(
+                "Archive tabs are read-only. Open the containing folder for filesystem actions.",
+            );
+            return;
+        }
         crate::commands::info(cmd).invoke(self, side);
     }
 
     pub(crate) fn dispatch_back(&mut self, s: usize, _cmd: Cmd) {
+        if self.archive_tab_navigation(s, Cmd::Back) {
+            return;
+        }
         self.pane_mut(s).back(1);
     }
 
     pub(crate) fn dispatch_forward(&mut self, s: usize, _cmd: Cmd) {
+        if self.archive_tab_navigation(s, Cmd::Forward) {
+            return;
+        }
         self.pane_mut(s).forward(1);
     }
 
     pub(crate) fn dispatch_up(&mut self, s: usize, _cmd: Cmd) {
+        if self.archive_tab_navigation(s, Cmd::Up) {
+            return;
+        }
         self.pane_mut(s).up();
     }
 
     pub(crate) fn dispatch_refresh(&mut self, s: usize, _cmd: Cmd) {
+        if self.archive_tab_navigation(s, Cmd::Refresh) {
+            return;
+        }
         if let Some(dir) = self.current(s) {
             self.services.git.refresh(&dir);
             self.services.icons.forget_files(&dir);
@@ -102,6 +125,17 @@ impl App {
     }
 
     pub(crate) fn dispatch_new_tab(&mut self, s: usize, _cmd: Cmd) {
+        if let Some(location) = self.navigation.sides[s]
+            .tabs
+            .active()
+            .archive
+            .as_ref()
+            .and_then(|archive| archive.location())
+            .cloned()
+        {
+            self.open_archive_tab(s, location, true);
+            return;
+        }
         let p = self.location(s).or_else(dirs::home_dir);
         if let Some(p) = p {
             self.open_tab(s, p, true);
@@ -115,7 +149,12 @@ impl App {
 
     pub(crate) fn dispatch_reopen_tab(&mut self, s: usize, _cmd: Cmd) {
         match self.navigation.closed.pop() {
-            Some(p) => self.open_tab(s, p, true),
+            Some(lucis_rover_core::provider::Location::Filesystem(path)) => {
+                self.open_tab(s, path, true)
+            }
+            Some(lucis_rover_core::provider::Location::Archive(location)) => {
+                self.open_archive_tab(s, location, true)
+            }
             None => self.notify("No recently closed tabs."),
         };
     }
@@ -129,15 +168,23 @@ impl App {
     }
 
     pub(crate) fn dispatch_open_in_new_tab(&mut self, s: usize, _cmd: Cmd) {
-        let dirs: Vec<PathBuf> = self
+        let entries: Vec<_> = self
             .pane(s)
             .selected_entries()
-            .filter(|e| e.is_dir)
-            .map(|e| e.path.clone())
+            .filter(|e| e.is_dir || crate::archive::is_supported(&e.path))
+            .map(|e| (e.path.clone(), e.is_dir))
             .take(MAX_OPEN_AT_ONCE)
             .collect();
-        for p in dirs.into_iter().rev() {
-            self.open_tab(s, p, false);
+        for (path, directory) in entries.into_iter().rev() {
+            if directory {
+                self.open_tab(s, path, false);
+            } else {
+                self.open_archive_tab(
+                    s,
+                    lucis_rover_core::provider::ArchiveLocation::root(path),
+                    false,
+                );
+            }
         }
     }
 
@@ -156,6 +203,18 @@ impl App {
     }
 
     pub(crate) fn dispatch_show_in_other_side(&mut self, s: usize, _cmd: Cmd) {
+        if let Some(location) = self.navigation.sides[s]
+            .tabs
+            .active()
+            .archive
+            .as_ref()
+            .and_then(|archive| archive.location())
+            .cloned()
+        {
+            self.navigation.split = true;
+            self.open_archive_tab(1 - s, location, true);
+            return;
+        }
         if let Some(p) = self.location(s) {
             self.navigation.split = true;
             self.navigate(1 - s, p);
@@ -240,6 +299,22 @@ impl App {
             self.open_archive(path);
         } else {
             self.notify("Select an archive (ZIP, 7z, tar…) to browse.");
+        }
+    }
+
+    pub(crate) fn dispatch_browse_archive_tab(&mut self, s: usize, _cmd: Cmd) {
+        let path = self
+            .pane(s)
+            .selected_entries()
+            .find(|entry| !entry.is_dir && crate::archive::is_supported(&entry.path))
+            .map(|entry| entry.path.clone());
+        match path {
+            Some(path) => self.open_archive_tab(
+                s,
+                lucis_rover_core::provider::ArchiveLocation::root(path),
+                true,
+            ),
+            None => self.notify("Select an archive (ZIP, 7z, tar…) to browse in a tab."),
         }
     }
 

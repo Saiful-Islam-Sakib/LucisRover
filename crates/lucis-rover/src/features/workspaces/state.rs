@@ -13,6 +13,8 @@ pub struct WsTab {
     pub path: PathBuf,
     #[serde(default)]
     pub view: Option<ViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<lucis_rover_core::provider::ArchiveLocation>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -169,6 +171,7 @@ mod tests {
                     .map(|p| WsTab {
                         path: PathBuf::from(p),
                         view: None,
+                        archive: None,
                     })
                     .collect(),
                 active: 0,

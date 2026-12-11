@@ -194,9 +194,15 @@ impl eframe::App for App {
         self.external_drag_badge(&ctx);
         crate::theme::glass_pass(&ctx);
 
-        let loading = self
-            .visible_sides()
-            .any(|s| matches!(self.pane(s).state(), LoadState::Loading));
+        let loading = self.visible_sides().any(|s| {
+            matches!(self.pane(s).state(), LoadState::Loading)
+                || self.navigation.sides[s]
+                    .tabs
+                    .active()
+                    .archive
+                    .as_ref()
+                    .is_some_and(|archive| archive.loading())
+        });
         if loading {
             ctx.request_repaint_after(Duration::from_millis(150));
         } else if self.features.ops.busy() {
@@ -214,12 +220,22 @@ impl eframe::App for App {
                 crate::palette::PaletteMode::Commands => crate::snapshot::Scene::Palette,
                 crate::palette::PaletteMode::GoTo => crate::snapshot::Scene::GoTo,
             }
+        } else if self.navigation.sides[self.navigation.active]
+            .tabs
+            .active()
+            .archive
+            .is_some()
+        {
+            crate::snapshot::Scene::Archive
         } else if self.navigation.split {
             crate::snapshot::Scene::Dual
         } else {
             crate::snapshot::Scene::Main
         };
         let entries = self.visible_sides().try_fold(0, |total, side| {
+            if let Some(archive) = &self.navigation.sides[side].tabs.active().archive {
+                return archive.entry_count().map(|count| total + count);
+            }
             let pane = self.pane(side);
             matches!(pane.state(), LoadState::Ready { .. }).then(|| total + pane.total())
         });

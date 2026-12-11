@@ -2,10 +2,7 @@
 
 use super::{App, state::persistence::ConfigId};
 use crate::session::{Session, SideState};
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 mod view;
 
@@ -19,24 +16,38 @@ impl App {
                 .navigation
                 .sides
                 .iter()
-                .map(|s| SideState {
-                    tabs: s
+                .map(|s| {
+                    let tabs: Vec<_> = s
                         .tabs
                         .iter()
-                        .filter_map(|t| t.path().map(Path::to_path_buf))
-                        .collect(),
-                    active: s.tabs.active_index(),
-                    searches: s
-                        .tabs
-                        .iter()
-                        .map(|t| {
-                            if t.search.label.is_some() {
-                                t.search.text.clone()
-                            } else {
-                                String::new()
-                            }
-                        })
-                        .collect(),
+                        .filter_map(|tab| tab.persisted_path().map(|path| (tab, path)))
+                        .collect();
+                    SideState {
+                        tabs: tabs.iter().map(|(_, path)| path.clone()).collect(),
+                        active: s.tabs.active_index(),
+                        searches: tabs
+                            .iter()
+                            .map(|(t, _)| {
+                                if t.search.label.is_some() {
+                                    t.search.text.clone()
+                                } else {
+                                    String::new()
+                                }
+                            })
+                            .collect(),
+                        archives: if tabs.iter().any(|(tab, _)| tab.archive.is_some()) {
+                            tabs.iter()
+                                .map(|(tab, _)| {
+                                    tab.archive
+                                        .as_ref()
+                                        .and_then(|archive| archive.location())
+                                        .cloned()
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        },
+                    }
                 })
                 .collect(),
             split: self.navigation.split,

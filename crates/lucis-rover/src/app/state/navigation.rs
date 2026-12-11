@@ -28,14 +28,57 @@ pub(crate) struct Tab {
     pub(crate) view_for: Option<PathBuf>,
     /// The toolbar search box's query and state for this tab.
     pub search: crate::boxsearch::BoxSearch,
+    /// Virtual entries never populate `pane`, which remains empty in an archive tab.
+    pub(crate) archive: Option<crate::archive_ui::ArchiveState>,
 }
 
 impl Tab {
+    pub(crate) fn provider_location(&self) -> Option<lucis_rover_core::provider::Location> {
+        match &self.archive {
+            Some(archive) => archive
+                .location()
+                .cloned()
+                .map(lucis_rover_core::provider::Location::Archive),
+            None => self
+                .path()
+                .map(|path| lucis_rover_core::provider::Location::Filesystem(path.to_path_buf())),
+        }
+    }
+
     pub fn path(&self) -> Option<&Path> {
-        self.pane.current().or(self.pending.as_deref())
+        if self.archive.is_some() {
+            None
+        } else {
+            self.pane.current().or(self.pending.as_deref())
+        }
+    }
+
+    pub(crate) fn persisted_path(&self) -> Option<PathBuf> {
+        if let Some(archive) = &self.archive {
+            archive
+                .path()
+                .and_then(Path::parent)
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .or_else(|| Some(lucis_rover_core::path::this_pc()))
+        } else {
+            self.path().map(Path::to_path_buf)
+        }
     }
 
     pub fn title(&self) -> String {
+        if let Some(location) = self.archive.as_ref().and_then(|archive| archive.location()) {
+            let file = location
+                .container()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            return if location.member().is_empty() {
+                file.into_owned()
+            } else {
+                format!("{file} / {}", location.member())
+            };
+        }
         if let Some(label) = &self.search.label {
             return label.clone();
         }
@@ -86,7 +129,7 @@ pub(crate) struct Navigation {
     /// A tab an item drag is resting on (tab id, since when), to open it after a moment.
     pub(crate) tab_spring: Option<(u64, Instant)>,
     pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
-    pub(in crate::app) closed: Vec<PathBuf>,
+    pub(in crate::app) closed: Vec<lucis_rover_core::provider::Location>,
     pub(in crate::app) next_tab_id: u64,
     pub(in crate::app) type_ahead: (String, Instant),
 }
@@ -142,8 +185,8 @@ impl Navigation {
 
     pub(crate) fn close_tab(&mut self, side: usize, index: usize) {
         if let Some(tab) = self.sides[side].tabs.close(index) {
-            if let Some(p) = tab.path() {
-                self.closed.push(p.to_path_buf());
+            if let Some(location) = tab.provider_location() {
+                self.closed.push(location);
                 if self.closed.len() > MAX_CLOSED {
                     self.closed.remove(0);
                 }
@@ -185,6 +228,7 @@ mod tests {
                 view: ViewMode::Details,
                 view_for: None,
                 search: Default::default(),
+                archive: None,
             })
             .collect();
         Side {
@@ -199,6 +243,36 @@ mod tests {
             cursor_rect: None,
             scroll: (0.0, 0.0),
         }
+    }
+
+    #[test]
+    fn archive_tabs_have_no_native_targets_and_keep_typed_identity_when_moved_and_closed() {
+        use lucis_rover_core::provider::{ArchiveLocation, Location};
+        let location = ArchiveLocation::root(r"C:\owned\sample.zip".into())
+            .child("docs")
+            .unwrap();
+        let mut navigation = Navigation::from_session(
+            [side(&["native", "archive"], 1), side(&["other"], 3)],
+            &session::Session::default(),
+        );
+        let tab = navigation.sides[0].tabs.iter_mut().nth(1).unwrap();
+        tab.pending = None;
+        tab.archive = Some(crate::archive_ui::ArchiveState::deferred(location.clone()));
+        navigation.sides[0].tabs.activate(1);
+        assert!(navigation.current(0).is_none() && navigation.location(0).is_none());
+        assert!(navigation.pane(0).current().is_none());
+        assert_eq!(navigation.pane(0).selected_entries().count(), 0);
+        navigation.move_tab((0, 1), (1, 0));
+        let tab = navigation.sides[1].tabs.active();
+        assert!(tab.pending.is_none() && tab.pane.is_empty());
+        assert_eq!(tab.persisted_path(), Some(r"C:\owned".into()));
+        assert_eq!(
+            tab.provider_location(),
+            Some(Location::Archive(location.clone()))
+        );
+        navigation.close_tab(1, 0);
+        assert_eq!(navigation.closed.pop(), Some(Location::Archive(location)));
+        assert_eq!(navigation.location(1), Some("other".into()));
     }
 
     #[test]
@@ -233,7 +307,12 @@ mod tests {
         assert_eq!(navigation.active, 0);
         assert_eq!(navigation.location(0), Some("third".into()));
         assert_eq!(navigation.location(1), Some("first".into()));
-        assert_eq!(navigation.closed.pop(), Some("second".into()));
+        assert_eq!(
+            navigation.closed.pop(),
+            Some(lucis_rover_core::provider::Location::Filesystem(
+                "second".into()
+            ))
+        );
     }
 
     #[test]

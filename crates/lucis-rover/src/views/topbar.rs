@@ -125,7 +125,11 @@ impl App {
                     &t,
                 );
             }
-            let loading = matches!(tab.pane.state(), LoadState::Loading);
+            let loading = matches!(tab.pane.state(), LoadState::Loading)
+                || tab
+                    .archive
+                    .as_ref()
+                    .is_some_and(|archive| archive.loading());
             let icon_c = Pos2::new(rect.left() + 20.0, rect.center().y);
             if loading {
                 theme::paint_glyph(ui, icon_c, glyph::REFRESH, 13.0, t.muted);
@@ -193,7 +197,18 @@ impl App {
             } else if resp.clicked() {
                 action = Some(TabAction::Activate(i));
             }
-            let resp = resp.on_hover_text(tab.path().map(display_path).unwrap_or_default());
+            let tooltip = if let Some(location) =
+                tab.archive.as_ref().and_then(|archive| archive.location())
+            {
+                format!(
+                    "{} · /{} (read-only)",
+                    display_path(location.container()),
+                    location.member()
+                )
+            } else {
+                tab.path().map(display_path).unwrap_or_default()
+            };
+            let resp = resp.on_hover_text(tooltip);
             resp.context_menu(|ui| {
                 if ui.button(theme::mi("Duplicate tab")).clicked() {
                     action = Some(TabAction::Duplicate(i));
@@ -292,6 +307,16 @@ impl App {
                 if self.navigation.sides[s].tabs.len() > 1 {
                     let end = self.navigation.sides[1 - s].tabs.len();
                     self.move_tab((s, i), (1 - s, end));
+                } else if let Some(location) = self.navigation.sides[s]
+                    .tabs
+                    .active()
+                    .archive
+                    .as_ref()
+                    .and_then(|archive| archive.location())
+                    .cloned()
+                {
+                    self.open_archive_tab(1 - s, location, true);
+                    self.navigation.active = 1 - s;
                 } else if let Some(p) = self.location(s) {
                     self.open_tab(1 - s, p, true);
                     self.navigation.active = 1 - s;
@@ -320,12 +345,17 @@ impl App {
             ui.spacing_mut().item_spacing.x = 2.0;
             let slot = theme::GlassSlot::begin(ui);
             let pane = self.pane(s);
+            let archive = self.navigation.sides[s].tabs.active().archive.as_ref();
             let h = pane.history();
             let mut jump_back = None;
             let mut jump_fwd = None;
-            let back = theme::icon_button(ui, glyph::BACK, h.can_go_back())
-                .on_hover_text("Back (Alt+Left). Right-click for history")
-                .accessible_name("Back");
+            let back = theme::icon_button(
+                ui,
+                glyph::BACK,
+                archive.map_or(h.can_go_back(), |archive| archive.can_back()),
+            )
+            .on_hover_text("Back (Alt+Left). Right-click for history")
+            .accessible_name("Back");
             back.context_menu(|ui| {
                 for (i, p) in h.back_entries().enumerate().take(20) {
                     if ui.button(display_path(p)).clicked() {
@@ -333,9 +363,13 @@ impl App {
                     }
                 }
             });
-            let fwd = theme::icon_button(ui, glyph::FORWARD, h.can_go_forward())
-                .on_hover_text("Forward (Alt+Right). Right-click for history")
-                .accessible_name("Forward");
+            let fwd = theme::icon_button(
+                ui,
+                glyph::FORWARD,
+                archive.map_or(h.can_go_forward(), |archive| archive.can_forward()),
+            )
+            .on_hover_text("Forward (Alt+Right). Right-click for history")
+            .accessible_name("Forward");
             fwd.context_menu(|ui| {
                 for (i, p) in h.forward_entries().enumerate().take(20) {
                     if ui.button(display_path(p)).clicked() {
@@ -343,26 +377,25 @@ impl App {
                     }
                 }
             });
-            let up = theme::icon_button(ui, glyph::UP, pane.can_go_up())
+            let up = theme::icon_button(ui, glyph::UP, archive.is_some() || pane.can_go_up())
                 .on_hover_text("Up to parent folder (Alt+Up)")
                 .accessible_name("Up to parent folder");
             let refresh = theme::icon_button(ui, glyph::REFRESH, true)
                 .on_hover_text("Refresh (F5)")
                 .accessible_name("Refresh");
             slot.end_pill(ui, 38.0, 1.0);
-            let pane = self.pane_mut(s);
             if back.clicked() {
-                pane.back(1);
+                self.dispatch_back(s, Cmd::Back);
             } else if let Some(n) = jump_back {
-                pane.back(n);
+                self.pane_mut(s).back(n);
             } else if fwd.clicked() {
-                pane.forward(1);
+                self.dispatch_forward(s, Cmd::Forward);
             } else if let Some(n) = jump_fwd {
-                pane.forward(n);
+                self.pane_mut(s).forward(n);
             } else if up.clicked() {
-                pane.up();
+                self.dispatch_up(s, Cmd::Up);
             } else if refresh.clicked() {
-                pane.refresh();
+                self.dispatch_refresh(s, Cmd::Refresh);
             }
             ui.add_space(12.0);
             let search_w = if narrow { 150.0 } else { 244.0 };
@@ -370,7 +403,11 @@ impl App {
             let address_w = (ui.available_width() - search_w - tools_w - 14.0).max(120.0);
             self.address_box(ui, s, address_w, &t);
             ui.add_space(14.0);
-            self.filter_box(ui, s, search_w, &t);
+            if self.navigation.sides[s].tabs.active().archive.is_some() {
+                ui.add_sized([search_w, 34.0], egui::Label::new("Archive · read-only"));
+            } else {
+                self.filter_box(ui, s, search_w, &t);
+            }
             ui.add_space(8.0);
             let slot = theme::GlassSlot::begin(ui);
             let content = theme::icon_button(ui, glyph::SEARCH_CONTENT, true)
@@ -435,6 +472,41 @@ impl App {
             return;
         }
 
+        if let Some(location) = self.navigation.sides[s]
+            .tabs
+            .active()
+            .archive
+            .as_ref()
+            .and_then(|archive| archive.location())
+        {
+            let text = format!(
+                "{}  ·  /{}",
+                display_path(location.container()),
+                location.member()
+            );
+            let inner = rect.shrink2(Vec2::new(12.0, 0.0));
+            let galley = theme::galley(
+                ui,
+                &text,
+                FontId::proportional(t.font - 0.5),
+                t.text,
+                inner.width(),
+            );
+            ui.painter().galley(
+                Pos2::new(inner.left(), inner.center().y - galley.size().y / 2.0),
+                galley,
+                t.text,
+            );
+            if bg
+                .on_hover_text(
+                    "Read-only archive location. Ctrl+L navigates to a filesystem folder.",
+                )
+                .clicked()
+            {
+                self.begin_address_edit(s);
+            }
+            return;
+        }
         let cur = self.location(s);
         let fav = self.is_bookmarked(cur.as_deref());
         // Pin star at the right edge, like a browser's bookmark star.

@@ -62,6 +62,7 @@ impl App {
                 view: ViewMode::Details,
                 view_for: None,
                 search: Default::default(),
+                archive: None,
             }),
             address: None,
             focus_address: false,
@@ -264,8 +265,11 @@ impl App {
                 .map(|(k, p)| {
                     let query = state.searches.get(k).filter(|q| !q.is_empty());
                     let label = query.and_then(|q| app.features.search_folders.name_of(&p, q));
-                    let mut tab = app.make_tab(p, true);
-                    if let (Some(q), Some(label)) = (query, label) {
+                    let mut tab =
+                        app.restored_tab(p, state.archives.get(k).and_then(Option::as_ref));
+                    if tab.archive.is_none()
+                        && let (Some(q), Some(label)) = (query, label)
+                    {
                         tab.search.text = q.clone();
                         tab.search.label = Some(label);
                         tab.search.now();

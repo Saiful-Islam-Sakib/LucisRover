@@ -15,6 +15,7 @@ use std::{
 use chrono::{Local, TimeZone};
 
 pub(crate) mod output;
+pub(crate) mod provider;
 pub(super) mod stream;
 mod temporary;
 pub(crate) use temporary::extract_one;

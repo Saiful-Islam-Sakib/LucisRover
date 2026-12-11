@@ -21,9 +21,14 @@ impl App {
                         .tabs
                         .iter()
                         .filter_map(|t| {
-                            t.path().map(|p| WsTab {
-                                path: p.to_path_buf(),
+                            t.persisted_path().map(|path| WsTab {
+                                path,
                                 view: Some(t.view),
+                                archive: t
+                                    .archive
+                                    .as_ref()
+                                    .and_then(|archive| archive.location())
+                                    .cloned(),
                             })
                         })
                         .collect(),
@@ -44,7 +49,7 @@ impl App {
                 .tabs
                 .into_iter()
                 .map(|t| {
-                    let mut tab = self.make_tab(t.path.clone(), true);
+                    let mut tab = self.restored_tab(t.path.clone(), t.archive.as_ref());
                     if let Some(v) = t.view {
                         tab.view = v;
                         tab.view_for = Some(t.path);

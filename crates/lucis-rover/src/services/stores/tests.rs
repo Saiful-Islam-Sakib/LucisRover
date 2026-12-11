@@ -145,6 +145,7 @@ fn session_bookmarks_workspaces_and_searches_retain_native_locations_on_disk() {
                     .map(|path| WsTab {
                         path: path.clone(),
                         view: None,
+                        archive: None,
                     })
                     .collect(),
                 active: 2,
@@ -235,4 +236,59 @@ fn ordinary_location_json_stays_string_based_and_invalid_nul_is_not_encoded_as_e
     let mut bookmarks = Bookmarks::default();
     bookmarks.add(PathBuf::from("invalid\0alias"));
     assert!(bookmarks.to_json().is_err());
+}
+
+#[test]
+fn archive_session_and_workspace_locations_preserve_native_containers_and_validate_members() {
+    use lucis_rover_core::provider::ArchiveLocation;
+    let fixture = Fixture::new();
+    let location = ArchiveLocation::root(fixture.paths[1].clone())
+        .child("Docs")
+        .unwrap();
+    let session = Session {
+        sides: vec![SideState {
+            tabs: vec![fixture.root.clone()],
+            archives: vec![Some(location.clone())],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let json = session.to_json().unwrap();
+    let restored: Session = fixture.round_trip("session.json", &json);
+    assert_eq!(restored.sides[0].archives[0], Some(location.clone()));
+    assert_eq!(restored.sides[0].tabs[0], fixture.root);
+    let workspace = Workspaces {
+        previous: Some(Layout {
+            sides: vec![WsSide {
+                tabs: vec![WsTab {
+                    path: fixture.root.clone(),
+                    view: None,
+                    archive: Some(location),
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let restored: Workspaces = fixture.round_trip("workspaces.json", &workspace.to_json().unwrap());
+    assert_eq!(restored, workspace);
+    for invalid in [
+        "../escape",
+        "/absolute",
+        "C:/absolute",
+        r"a\b",
+        "a//b",
+        "a\0b",
+    ] {
+        let mut malformed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        malformed["sides"][0]["archives"][0]["member"] = invalid.into();
+        assert!(
+            serde_json::from_value::<Session>(malformed).is_err(),
+            "{invalid:?}"
+        );
+    }
+    let mut unmatched = session;
+    unmatched.sides[0].archives.push(None);
+    assert!(unmatched.normalized().is_err());
 }

@@ -70,7 +70,11 @@ The checksum window is a compact example: `features/checksum/`, `app/state/featu
 ## How to add a location type
 
 Add a `Provider` kind and its capabilities in `crates/lucis-rover-core/src/provider.rs`, route
-listing through it, and record the decision in `docs/adr/` (see ADR 0008).
+listing through `LocationProvider`, and record the decision in `docs/adr/` (see ADR 0008).
+Keep virtual locations typed: never encode members as fake `PathBuf` addresses or populate a
+native Pane with virtual mutation targets. Preserve bounded streaming/backpressure, cancellation,
+explicit diagnostics and accepted-work lifetime. The archive backend is a read-only example;
+the interface does not yet abstract every provider's metadata/read/mutation operation.
 
 ## Commits
 

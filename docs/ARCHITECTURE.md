@@ -64,13 +64,29 @@ platform/   thin unsafe-free facades over lucis-rover-platform
 
 `lucis_rover_core::provider::classify(path)` maps every address, losslessly, to a provider:
 `LocalFs`, `Wsl`, `RemoteShare` (UNC/WebDAV), `ThisPc`, `NetworkPage`, `ServerPage` or `Ftp`.
-`Provider::capabilities()` reports `filesystem`, `app_page`, `explorer_only` and a
-`case_sensitive_hint`. The lister refuses non-filesystem providers with an explicit reason, and
+`Provider::capabilities()` reports listing/read/mutation support, `filesystem`, `app_page`,
+`explorer_only` and a `case_sensitive_hint`. These describe implemented operations, not a
+permission or mounted-volume writability probe. The native lister refuses non-filesystem
+providers with an explicit reason, and
 UI features (drop targets, folder sizes, bookmarks) share `provider::is_filesystem`.
 
-Not providers by design: mounted cloud drives are ordinary volumes; archives and search results
-are opened by their own features. New remote backends (SFTP, archive browsing as a location)
-should add a provider kind and route listing through it rather than special-casing views.
+`Location` distinguishes native addresses from `ArchiveLocation`: a lossless native container
+plus a validated, case-sensitive archive member name. Archive members never convert implicitly
+into filesystem paths. `LocationProvider::list` streams typed native/virtual entries to a
+fallible sink with cancellation and an explicit skipped/truncated summary. `FilesystemProvider`
+keeps the existing sixteen-batch native pipeline; the archive backend projects a bounded cached
+catalog and shares the same listing contract. This is a listing seam, not a universal mutation,
+metadata or byte-stream API.
+
+Read-only archive tabs have an empty native Pane and no native current/selection. Shared archive
+contents render in a window or a tab; folder history, keyboard navigation and F5 stay in the
+archive namespace. Up at its root returns to the containing native folder; cross-provider
+Back history is not yet supported. Session/workspace
+fields retain typed archive locations plus native fallback folders for older readers.
+Temporary-copy Opens stay in the global accepted owner across tab closure; normal close also
+cancels and waits for active catalog tasks. Mounted cloud drives remain ordinary volumes;
+search results retain their existing feature path. Remote protocols are not implemented by this
+slice.
 
 **Identity.** Lexical keys (`ops::names::path_key`, `same_path`) serve traversal, caches and
 display grouping. Mutation decisions use `ops::names::same_entry`, which lets the native file

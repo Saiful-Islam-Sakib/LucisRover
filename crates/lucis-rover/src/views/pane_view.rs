@@ -41,6 +41,11 @@ impl App {
         if t.surface_bg.is_opaque() {
             painter.rect_filled(full, 0, t.surface);
         }
+        if self.navigation.sides[s].tabs.active().archive.is_some() {
+            self.archive_tab_view(ui, s);
+            ui.allocate_rect(full, Sense::hover());
+            return;
+        }
 
         let commands = Rect::from_min_size(full.min, Vec2::new(full.width(), COMMANDS_H));
         let status =

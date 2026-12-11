@@ -16,6 +16,14 @@ impl App {
     fn block_accepted_work(&mut self, stage: CloseStage) {
         self.features.ops.programs.block_new();
         self.features.archive.block_openings();
+        self.features.archive.shutdown_catalog();
+        for side in &mut self.navigation.sides {
+            for tab in side.tabs.iter_mut() {
+                if let Some(archive) = &mut tab.archive {
+                    archive.shutdown_catalog();
+                }
+            }
+        }
         self.features.props.block_edits();
         self.services.external_launches.block_new();
         self.services.shell.block_new();
@@ -109,6 +117,13 @@ impl App {
         self.features.ops.cancel_closing();
         self.features.ops.programs.keep_running();
         self.features.archive.keep_running();
+        for side in &mut self.navigation.sides {
+            for tab in side.tabs.iter_mut() {
+                if let Some(archive) = &mut tab.archive {
+                    archive.keep_running();
+                }
+            }
+        }
         self.features.props.keep_running();
         self.services.external_launches.keep_running();
         self.features.network.resume_connections();

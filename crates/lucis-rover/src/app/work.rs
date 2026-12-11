@@ -61,6 +61,7 @@ work_registry! {
     plugin_discovery: Reader => |app: &App| app.features.plugins.discovery_running(),
     component_reads: Reader => |app: &App| app.services.components.reads_running(),
     cloud_reads: Reader => |app: &App| app.features.cloud.tools_running(),
+    archive_catalogs: QuietReader => |app: &App| app.features.archive.loading() || app.navigation.sides.iter().any(|side| side.tabs.iter().any(|tab| tab.archive.as_ref().is_some_and(|archive| archive.loading()))),
     index: QuietReader => |app: &App| app.services.index.is_busy(),
     content: QuietReader => |app: &App| app.services.content.is_busy(),
     shell_host: QuietReader => |app: &App| app.services.shell.is_running(),

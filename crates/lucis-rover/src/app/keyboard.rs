@@ -118,6 +118,9 @@ impl App {
     /// Keys for moving through the file list; only while no text field has focus.
     pub(super) fn list_keys(&mut self, ctx: &egui::Context) {
         let s = self.navigation.active;
+        if self.archive_tab_keys(ctx, s) {
+            return;
+        }
         let height = self.navigation.sides[s].rect.height();
         let row = Theme::get(ctx).row;
         let rows = if height.is_finite() {

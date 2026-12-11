@@ -69,11 +69,19 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs five scenes with fresh
+`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs twelve scenes with fresh
 configuration and owned fixture folders. It checks the **initialized** renderer, intended
 scene, completed listing count, idle work and stable frames; accepting scripted input alone
 is not a successful smoke test. Both panes use the fixture, and environment overrides apply
 only to the child app. Use a distinct `-Out` directory for each concurrent run.
+Archive scenes use an owned ZIP and assert root/folder listing, Back/Forward, close/reopen,
+session/workspace restoration, Up to the containing folder, persisted member identity and
+unchanged source bytes. They never launch associations or touch the Bin/clipboard.
+
+To browse manually, select an archive and choose **Browse archive in tab** from its context menu
+or the command palette. Ctrl+Enter also opens selected archives in background tabs. Existing
+double-click and **Browse archive** keep the standalone browser. Tabs are read-only; Enter or
+double-click opens a guarded temporary file copy, not an editable archive member.
 
 If the older single-shot script ends in `TIMEOUT`, a job may still be running (the app asks
 before quitting); a BMP alone does not establish a successful run.

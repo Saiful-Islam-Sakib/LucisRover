@@ -126,6 +126,7 @@ commands! {
     QuickLook("Quick Look preview", &[k(NONE, Key::Space)], false) => dispatch_quick_look, Always;
     OpenWith("Open selected file with…", &[], false) => dispatch_open_with, Always;
     BrowseArchive("Browse archive", &[], false) => dispatch_browse_archive, Always;
+    BrowseArchiveTab("Browse archive in tab", &[], false) => dispatch_browse_archive_tab, Selection;
     CompressZip("Compress to ZIP file", &[], false) => dispatch_compress_zip, Always;
     CompressAs("Compress to… (7z, tar, …)", &[], false) => dispatch_compress_as, Always;
     ExtractAll("Extract all", &[], false) => dispatch_extract_all, Always;

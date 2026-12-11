@@ -60,10 +60,11 @@ show the complete 100,000-entry listing. The initial two-batch queue experiment 
 1363/836 ms because the producer waited for the consumer; it was rejected in favor of a
 larger bounded pipeline that retains overlap for the reference workload.
 
-The owned fixture is `target\refactor-listing-perf-9bc05773`; creation used create-new files,
-and enumeration verified every entry is an ordinary zero-byte file. It remains available for
-final regression and should be removed afterwards, never by deleting the broad `target`
-directory. Screenshots/configurations are in session artifact `files\refactor-listing-tasks`.
+The historical owned fixture was `target\refactor-listing-perf-9bc05773`; creation used
+create-new files, and enumeration verified every entry was an ordinary zero-byte file. It
+is no longer present at the archive follow-up checkpoint. Current checks create fresh,
+uniquely named temporary corpora and clean only those exact fixture trees, never the broad
+`target` directory. Earlier screenshots/configurations are in `files\refactor-listing-tasks`.
 
 ## Supervised index-reader check
 
@@ -81,7 +82,7 @@ The example's `+sort` output is cumulative since query start, not isolated sort 
 The earlier table now labels that value accordingly. The file count and zero-byte sizes
 were checked before this run. The separate temporary cache directory was created
 exclusively and removed afterwards; no fixed-drive discovery/default scan was used.
-The corpus remains for the final regression. This single warm-filesystem sample is not a
+The corpus was retained at that checkpoint. This single warm-filesystem sample is not a
 paired statistical comparison, improvement claim, end-to-end UI measurement or CI threshold.
 Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
 
@@ -92,13 +93,18 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   their budget, or when the item/result counts are wrong. Budgets are roughly 10-25x the local
   debug baseline, so only order-of-magnitude regressions fail on slower CI runners.
   Local debug check when the gate was added: walk 276.7 ms, cache 39.5/79.2 ms, query + sort 82.9 ms.
-- `scripts/ui-smoke.ps1` runs five scripted scenes (main, command palette, Settings, dual pane,
-  Go to folder) against an owned fixture and fresh configuration per scene. It asserts a zero
+- `scripts/ui-smoke.ps1` runs twelve scripted scenes (main, command palette, Settings, dual pane,
+  Go to folder, and seven archive listing/navigation/restoration scenarios) against owned fixtures
+  and fresh configuration per scene. It asserts a zero
   exit code, that every scripted step parsed and was injected, that listing and icon work
   finished, that the resulting scene and entry count are correct, that the requested renderer
   actually initialized, and that two consecutive frames were identical. Both panes use owned
   fixture data; child environment overrides never modify the caller. Fixture/cache directories
   are unique per invocation rather than deleting a previous run's directory.
+  Archive checks also retain session evidence and assert the exact member, native fallback on
+  leaving, unchanged ZIP bytes and no adjacent extraction output. Rows are virtualized and
+  catalogs retain their existing entry/child limits; these are correctness checks, not archive
+  latency or decompression-memory budgets.
 - `-Reference <dir>` adds strict pixel comparison, not portable golden-image coverage.
   Unique fixture paths, host WSL diagnostics, native icons, DPI and theme can change pixels
   between runs. Settings readiness is asserted in app state; its separate native viewport is
@@ -109,3 +115,16 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
 - Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
   yet part of the release-gating Checks workflow. This checkout has no Git remote; no hosted CI
   result has been observed from here.
+
+## Typed-provider follow-up check
+
+The archive integration's final binary renders a fresh 100,000-file native folder through
+`FilesystemProvider`, with the actual entry count, glow renderer, idle/stable captures, zero
+exit and unchanged empty files asserted. Private/working-set samples at 2.5 seconds are
+107.9/185.5 MiB. The historical corpus above was not reused.
+
+The unchanged isolated index gate also passes: walk 279.1 ms, cache write/read 40.3/98.1 ms,
+and cumulative query-plus-sort 90.8 ms, with 100,001 records and 100,000 query results.
+These are single local debug observations, not paired comparisons or performance guarantees.
+The separate 512-entry archive probe checks virtualized End/F5 selection and bounded footers
+in a normal tab and the standalone window; it is not an archive performance budget.

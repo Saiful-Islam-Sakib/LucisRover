@@ -6,6 +6,7 @@ use crate::archive::{
 use std::{
     cell::Cell,
     fs,
+    io::Write,
     sync::{
         Barrier,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -13,6 +14,126 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+#[test]
+fn restored_archive_folders_keep_case_sensitive_navigation_and_refresh_without_extracting() {
+    let temp = Temp::new("archive-provider-tab");
+    let source = temp.0.join("sample.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&source).unwrap());
+    for name in ["docs/ReadMe", "docs/readme", "root.txt"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let original = fs::read(&source).unwrap();
+    let location = ArchiveLocation::root(source).child("docs").unwrap();
+    let mut state = ArchiveState::deferred(location.clone());
+    state.start_deferred(&quiet());
+    assert!(settle(&mut state).is_empty());
+    assert_eq!(state.location(), Some(&location));
+    assert_eq!(state.entry_count(), Some(2));
+    assert_ne!(
+        state.listing.as_ref().unwrap().entries[0].name,
+        state.listing.as_ref().unwrap().entries[1].name
+    );
+    state.up();
+    assert_eq!(state.location().unwrap().member(), "");
+    state.back();
+    assert_eq!(state.location(), Some(&location));
+    state.forward();
+    assert_eq!(state.location().unwrap().member(), "");
+    state.enter("docs");
+    assert!(!state.can_forward());
+    state.select(usize::MAX);
+    assert_eq!(state.selected, 1);
+    state.refresh(&quiet()).unwrap();
+    assert!(settle(&mut state).is_empty());
+    assert_eq!(state.location(), Some(&location));
+    assert_eq!(state.entry_count(), Some(2));
+    assert_eq!(state.selected, 1);
+    state.enter("..");
+    assert_eq!(state.location(), Some(&location));
+    assert!(state.error.is_some());
+    assert_eq!(fs::read(state.path().unwrap()).unwrap(), original);
+    assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+}
+
+#[test]
+fn shutdown_keeps_archive_catalog_exit_owned_and_blocks_late_frame_restarts() {
+    let mut state = ArchiveState::default();
+    let (release, blocked) = mpsc::channel();
+    let (send, received) = mpsc::channel();
+    state
+        .start_catalog("owned.zip".into(), &quiet(), move |cancel| {
+            send.send(cancel.clone()).unwrap();
+            blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(data("late.txt"))
+        })
+        .unwrap();
+    let cancel = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.shutdown_catalog();
+    let generation = state.catalog_task.as_ref().unwrap().generation();
+    assert!(cancel.is_cancelled() && state.loading());
+    state.start_deferred(&quiet());
+    assert_eq!(
+        state.catalog_task.as_ref().unwrap().generation(),
+        generation
+    );
+    state.keep_running();
+    state.start_deferred(&quiet());
+    assert_eq!(
+        state.catalog_task.as_ref().unwrap().generation(),
+        generation
+    );
+    release.send(()).unwrap();
+    assert!(settle(&mut state).is_empty());
+    assert!(state.catalog.is_none() && state.error.is_none());
+    state
+        .start_catalog("next.zip".into(), &quiet(), |_| Ok(data("next.txt")))
+        .unwrap();
+    assert!(settle(&mut state).is_empty());
+    assert_eq!(state.selected_entry().unwrap().name, "next.txt");
+}
+
+#[test]
+fn tab_opens_capture_their_archive_and_survive_disposing_the_tab_and_switching_the_browser() {
+    let temp = Temp::new("archive-tab-open");
+    let source = temp.0.join("notes.txt.gz");
+    fs::write(&source, gzip(b"original archive")).unwrap();
+    let (release, blocked) = mpsc::channel();
+    let (opened, observed) = mpsc::channel();
+    let location = ArchiveLocation::root(source.clone());
+    let tab = ArchiveState::deferred(location);
+    let mut owner = ArchiveState::default();
+    owner
+        .open_file_at_using(
+            source,
+            "notes.txt".into(),
+            temp.0.clone(),
+            &quiet(),
+            move |path| {
+                assert_eq!(fs::read(path).unwrap(), b"original archive");
+                opened.send(path.to_path_buf()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(())
+            },
+        )
+        .unwrap();
+    let output = observed.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(tab);
+    owner
+        .start_catalog("different.zip".into(), &quiet(), |_| {
+            Ok(data("different.txt"))
+        })
+        .unwrap();
+    assert!(owner.opening());
+    owner.close();
+    assert!(owner.opening());
+    release.send(()).unwrap();
+    assert!(settle(&mut owner).is_empty());
+    assert_eq!(fs::read(output).unwrap(), b"original archive");
+}
 
 fn quiet() -> Wake {
     Wake::new(|_| {})
@@ -66,13 +187,10 @@ fn replacing_catalogs_cancels_old_work_and_keeps_navigation_in_the_current_reque
     assert_ne!(old_id, state.catalog_task.as_ref().unwrap().generation());
     release.send(()).unwrap();
     assert!(settle(&mut state).is_empty());
-    assert_eq!(
-        state.path.as_deref(),
-        Some(std::path::Path::new("current.zip"))
-    );
+    assert_eq!(state.path(), Some(std::path::Path::new("current.zip")));
     assert!(state.error.is_none());
     state.enter("folder");
-    assert_eq!(state.prefix, "folder/");
+    assert_eq!(state.prefix(), "folder/");
     assert_eq!(state.listing.as_ref().unwrap().entries[0].name, "file.txt");
     state.up();
     assert_eq!(state.listing.as_ref().unwrap().entries[0].name, "folder");
@@ -80,7 +198,7 @@ fn replacing_catalogs_cancels_old_work_and_keeps_navigation_in_the_current_reque
     state
         .start_catalog("next.zip".into(), &quiet(), |_| Ok(data("next.txt")))
         .unwrap();
-    assert!(state.prefix.is_empty() && state.catalog.is_none() && state.listing.is_none());
+    assert!(state.prefix().is_empty() && state.catalog.is_none() && state.listing.is_none());
     settle(&mut state);
     assert_eq!(state.listing.as_ref().unwrap().entries[0].name, "next.txt");
 }

@@ -15,6 +15,7 @@ impl App {
         if self.open_outside(&path) {
             return;
         }
+        self.navigation.sides[side].tabs.active_mut().archive = None;
         self.pane_mut(side).navigate(path);
     }
 

@@ -1,17 +1,16 @@
-//! Read-only archive browser (ZIP, 7z, tar.*, .gz/.xz/.bz2). The archive is read once on a worker
-//! thread; moving between folders inside it is then instant.
+//! Shared read-only archive content for the standalone window and normal tabs.
 
 use eframe::egui::{self, RichText};
-
-use crate::archive::ArchiveEntry;
 
 pub(crate) use super::state::ArchiveState;
 
 pub(super) enum Action {
     Enter(String),
+    Select(usize),
     Up,
     Open(String),
     ExtractAll,
+    Refresh,
 }
 
 #[derive(Default)]
@@ -27,8 +26,7 @@ pub(super) fn show(ctx: &egui::Context, archive: &ArchiveState) -> Outcome {
     let mut open = true;
     let mut action = None;
     let kind = archive
-        .path
-        .as_deref()
+        .path()
         .and_then(crate::archive::format)
         .map_or("archive", |f| f.label());
     egui::Window::new(format!("Browse {kind} archive"))
@@ -36,94 +34,162 @@ pub(super) fn show(ctx: &egui::Context, archive: &ArchiveState) -> Outcome {
         .open(&mut open)
         .default_size([760.0, 620.0])
         .resizable(true)
-        .show(ctx, |ui| {
-            if let Some(path) = &archive.path {
-                ui.label(RichText::new(path.display().to_string()).strong());
-            }
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!archive.prefix.is_empty(), egui::Button::new("Up"))
-                    .clicked()
-                {
-                    action = Some(Action::Up);
-                }
-                ui.label(if archive.prefix.is_empty() {
-                    "/".to_owned()
-                } else {
-                    format!("/{}", archive.prefix)
-                });
-                if archive.loading() {
-                    ui.spinner();
-                    ui.label("Reading archive…");
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(!archive.loading(), egui::Button::new("Extract all"))
-                        .on_hover_text("Extract into a new folder next to the archive")
-                        .clicked()
-                    {
-                        action = Some(Action::ExtractAll);
-                    }
-                });
-            });
-            if let Some(error) = &archive.error {
-                ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
-            }
-            if let (Some(listing), Some(catalog)) = (&archive.listing, &archive.catalog) {
-                let mut notes = Vec::new();
-                if catalog.skipped > 0 {
-                    notes.push(format!(
-                        "{} unsafe path(s) or link(s) skipped",
-                        catalog.skipped
-                    ));
-                }
-                if catalog.truncated {
-                    notes.push("archive too large; only the first 200,000 entries".into());
-                }
-                if listing.truncated {
-                    notes.push("folder capped at 10,000 items".into());
-                }
-                let mut summary = format!("{} item(s)", listing.entries.len());
-                for n in notes {
-                    summary.push_str(" · ");
-                    summary.push_str(&n);
-                }
-                ui.label(summary);
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for entry in &listing.entries {
-                        archive_row(ui, entry, &archive.prefix, &mut action);
-                    }
-                });
-            }
-            ui.separator();
-            ui.label(
-                RichText::new(
-                    "Double-click a file to open a temporary copy. The archive isn't modified.",
-                )
-                .small()
-                .weak(),
-            );
-        });
-
+        .show(ctx, |ui| action = contents(ui, archive, false));
     Outcome {
         close: !open,
         action,
     }
 }
 
-fn archive_row(ui: &mut egui::Ui, entry: &ArchiveEntry, prefix: &str, action: &mut Option<Action>) {
+pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Option<Action> {
+    let mut action = None;
+    let prefix = archive.prefix();
+    if in_tab {
+        ui.heading("Read-only archive");
+    }
+    if let Some(path) = archive.path() {
+        ui.label(RichText::new(path.display().to_string()).strong());
+    }
     ui.horizontal(|ui| {
-        let icon = if entry.is_dir { "📁" } else { "📄" };
-        let r = ui.add(egui::Button::new(format!("{icon} {}", entry.name)).frame(false));
-        if entry.is_dir {
-            if r.clicked() {
-                action.replace(Action::Enter(entry.name.clone()));
+        if ui
+            .add_enabled(in_tab || !prefix.is_empty(), egui::Button::new("Up"))
+            .clicked()
+        {
+            action = Some(Action::Up);
+        }
+        ui.label(format!("/{prefix}"));
+        if archive.loading() {
+            ui.spinner();
+            ui.label("Reading archive…");
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if in_tab {
+                if ui
+                    .add_enabled(!archive.loading(), egui::Button::new("Refresh"))
+                    .clicked()
+                {
+                    action = Some(Action::Refresh);
+                }
+            } else if ui
+                .add_enabled(!archive.loading(), egui::Button::new("Extract all"))
+                .on_hover_text("Extract into a new folder next to the archive")
+                .clicked()
+            {
+                action = Some(Action::ExtractAll);
             }
-        } else if r.double_clicked() {
-            action.replace(Action::Open(format!("{prefix}{}", entry.name)));
-        }
-        if let Some(size) = entry.size {
-            ui.label(RichText::new(lucis_rover_core::format::format_size(size)).weak());
-        }
+        });
     });
+    if let Some(error) = &archive.error {
+        ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
+    }
+    let footer: egui::WidgetText = RichText::new(if in_tab {
+        "Double-click or press Enter to browse a folder or open a temporary file copy. The archive isn't modified."
+    } else {
+        "Click a folder to browse; double-click a file to open a temporary copy. The archive isn't modified."
+    }).small().weak().into();
+    let footer = footer.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        ui.available_width(),
+        egui::TextStyle::Small,
+    );
+    if let (Some(listing), Some(catalog)) = (&archive.listing, &archive.catalog) {
+        let mut summary = format!("{} item(s)", listing.entries.len());
+        if catalog.skipped > 0 {
+            summary.push_str(&format!(
+                " · {} unsafe path(s) or link(s) skipped",
+                catalog.skipped
+            ));
+        }
+        if listing.truncated {
+            summary.push_str(" · listing incomplete (archive/folder limit reached)");
+        }
+        ui.label(summary);
+        let row_height = ui.spacing().interact_size.y.max(
+            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
+        );
+        let footer_space = footer.size().y + 3.0 * ui.spacing().item_spacing.y + 6.0;
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(("archive-list", archive.path(), &prefix))
+            .max_height((ui.available_height() - footer_space).max(row_height));
+        if in_tab && archive.scroll_to_selected {
+            scroll = scroll.vertical_scroll_offset(
+                archive.selected as f32 * (row_height + ui.spacing().item_spacing.y),
+            );
+        }
+        scroll.show_rows(ui, row_height, listing.entries.len(), |ui, rows| {
+            for index in rows {
+                let entry = &listing.entries[index];
+                ui.horizontal(|ui| {
+                    ui.set_min_height(row_height);
+                    let icon = if entry.is_dir { "📁" } else { "📄" };
+                    let response = ui.add(egui::Button::selectable(
+                        in_tab && archive.selected == index,
+                        format!("{icon} {}", entry.name),
+                    ));
+                    if (entry.is_dir && !in_tab && response.clicked()) || response.double_clicked()
+                    {
+                        action = Some(if entry.is_dir {
+                            Action::Enter(entry.name.clone())
+                        } else {
+                            Action::Open(format!("{prefix}{}", entry.name))
+                        });
+                    } else if in_tab && response.clicked() {
+                        action = Some(Action::Select(index));
+                    }
+                    if let Some(size) = entry.size {
+                        ui.label(RichText::new(lucis_rover_core::format::format_size(size)).weak());
+                    }
+                });
+            }
+        });
+    }
+    ui.separator();
+    ui.label(footer);
+    action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::{ArchiveEntry, ArchiveListing, Catalog};
+    use lucis_rover_core::provider::ArchiveLocation;
+    use std::sync::Arc;
+
+    #[test]
+    fn long_archive_listings_leave_the_footer_inside_the_content_bounds() {
+        for (in_tab, size) in [
+            (true, egui::vec2(760.0, 620.0)),
+            (false, egui::vec2(760.0, 620.0)),
+            (true, egui::vec2(320.0, 400.0)),
+            (false, egui::vec2(320.0, 400.0)),
+        ] {
+            let mut archive = ArchiveState::deferred(ArchiveLocation::root("owned.zip".into()));
+            archive.catalog = Some(Arc::new(Catalog::default()));
+            archive.listing = Some(ArchiveListing {
+                entries: (0..512)
+                    .map(|index| ArchiveEntry {
+                        name: format!("entry-{index:05}.txt"),
+                        is_dir: false,
+                        size: Some(0),
+                    })
+                    .collect(),
+                truncated: false,
+            });
+            archive.select(511);
+            archive.scroll_to_selected = true;
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                ui.set_max_size(size);
+                let bottom = ui.max_rect().bottom();
+                contents(ui, &archive, in_tab);
+                assert!(
+                    ui.min_rect().bottom() <= bottom,
+                    "archive footer overflowed its viewport: {} > {bottom}",
+                    ui.min_rect().bottom()
+                );
+            });
+            output.textures_delta.clear();
+        }
+    }
 }

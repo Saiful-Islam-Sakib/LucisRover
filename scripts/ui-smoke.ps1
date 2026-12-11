@@ -10,8 +10,8 @@ param(
     [ValidateSet("glow", "wgpu")]
     [string]$Renderer = "glow",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "dual", "goto")]
-    [string[]]$Scenes = @("main", "palette", "settings", "dual", "goto"),
+    [ValidateSet("main", "palette", "settings", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
+    [string[]]$Scenes = @("main", "palette", "settings", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -37,6 +37,21 @@ try {
     Set-Content -NoNewline -LiteralPath (Join-Path $fixture "right.rs") -Value 'fn main() {}'
     $fixed = [datetime]::new(2026, 1, 2, 3, 4, 0)
     Get-ChildItem -LiteralPath $fixture | ForEach-Object { $_.LastWriteTime = $fixed }
+    $archiveHost = Join-Path $root "archives"
+    New-Item -ItemType Directory -Path $archiveHost | Out-Null
+    $archivePath = Join-Path $archiveHost "sample.zip"
+    $zip = [IO.Compression.ZipFile]::Open($archivePath, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in @("docs/nested.txt", "empty/", "readme.txt")) {
+            $entry = $zip.CreateEntry($name)
+            if (-not $name.EndsWith("/")) {
+                $writer = [IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write("Owned archive fixture: $name") }
+                finally { $writer.Dispose() }
+            }
+        }
+    } finally { $zip.Dispose() }
+    $archiveHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
     New-Item -ItemType Directory -Force -Path $Out | Out-Null
     Add-Type -AssemblyName System.Drawing
 
@@ -46,8 +61,19 @@ try {
         settings = "ctrl+comma"
         dual = "ctrl+backslash|ctrl+l|text:$fixture|enter"
         goto = "ctrl+p|text:sub"
+        archive = "home|ctrl+shift+p|text:Browse archive in tab|enter"
+        "archive-folder" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter"
+        "archive-restore" = ""
+        "archive-navigation" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter|alt+left|alt+right"
+        "archive-reopen" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter|ctrl+w|ctrl+shift+t"
+        "archive-leave" = "home|ctrl+shift+p|text:Browse archive in tab|enter|alt+up"
+        "archive-workspace" = "alt+shift+1"
     }
     foreach ($scene in $Scenes) {
+        $isArchive = $scene.StartsWith("archive")
+        $startFolder = if ($isArchive) { $archiveHost } else { $fixture }
+        $expectedScene = if ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null
         @{
@@ -61,13 +87,31 @@ try {
             windows_search = $false
             folder_sizes = $false
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config "settings.json")
-        @{
+        $session = @{
             version = 1
             sides = @(
-                @{ tabs = @($fixture); active = 0 },
+                @{ tabs = @($startFolder); active = 0 },
                 @{ tabs = @($fixture); active = 0 }
             )
-        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $config "session.json")
+        }
+        if ($scene -eq "archive-restore") {
+            $session.sides[0].archives = @(@{ container = $archivePath; member = "docs" })
+        }
+        if ($scene -eq "archive-workspace") {
+            @{
+                version = 1
+                list = @(@{
+                    name = "Owned archive workspace"
+                    layout = @{
+                        sides = @(@{
+                            tabs = @(@{ path = $archiveHost; archive = @{ container = $archivePath; member = "docs" } })
+                            active = 0
+                        })
+                    }
+                })
+            } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $config "workspaces.json")
+        }
+        $session | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $config "session.json")
         $bmp = Join-Path $Out "$scene.bmp"
         $png = Join-Path $Out "$scene.png"
         $report = Join-Path $Out "$scene.report.txt"
@@ -79,14 +123,14 @@ try {
         $start = [Diagnostics.ProcessStartInfo]::new($exe)
         $start.UseShellExecute = $false
         $start.WorkingDirectory = $fixture
-        $start.Arguments = "`"$fixture`""
+        $start.Arguments = if ($isArchive) { "" } else { "`"$startFolder`"" }
         $start.Environment["LUCIS_ROVER_CONFIG_DIR"] = $config
         $start.Environment["LUCIS_ROVER_RENDERER"] = $Renderer
         $start.Environment["LUCIS_ROVER_SNAPSHOT"] = $bmp
         $start.Environment["LUCIS_ROVER_SNAPSHOT_DELAY"] = "3000"
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
-        $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $scene
-        $expectedEntries = if ($scene -eq "dual") { 6 } else { 3 }
+        $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
+        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($isArchive -and $scene -ne "archive") { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
         $problems = @()
@@ -117,10 +161,30 @@ try {
                 $problems += "missing or incomplete scripted steps"
             }
             if ($fields.renderer -ne $Renderer) { $problems += "expected renderer $Renderer, observed $($fields.renderer)" }
-            if ($fields.scene -ne $scene) { $problems += "expected scene $scene, observed $($fields.scene)" }
+            if ($fields.scene -ne $expectedScene) { $problems += "expected scene $expectedScene, observed $($fields.scene)" }
             if ($fields.entries -ne "$expectedEntries") { $problems += "expected $expectedEntries entries, observed $($fields.entries)" }
             if ($fields.idle -ne "true") { $problems += "listing or icon work never finished" }
             if ($fields.stable -ne "true") { $problems += "frames never settled after $($fields.attempts) captures" }
+        }
+        if ($isArchive) {
+            $savedPath = Join-Path $config "session.json"
+            Copy-Item -LiteralPath $savedPath -Destination (Join-Path $Out "$scene.session.json")
+            $saved = Get-Content -LiteralPath $savedPath -Raw | ConvertFrom-Json
+            $active = $saved.sides[0].active
+            $location = if ($saved.sides[0].archives) { $saved.sides[0].archives[$active] } else { $null }
+            if ($scene -eq "archive-leave") {
+                if ($location -or $saved.sides[0].tabs[$active] -cne $archiveHost) {
+                    $problems += "Up did not leave the archive for its containing filesystem folder"
+                }
+            } elseif ($location.container -cne $archivePath -or $location.member -cne $expectedMember) {
+                $problems += "archive location was not preserved in the active tab (observed $($location | ConvertTo-Json -Compress))"
+            }
+            if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ne $archiveHash) {
+                $problems += "archive bytes changed"
+            }
+            if (@(Get-ChildItem -LiteralPath $archiveHost -Force).Count -ne 1) {
+                $problems += "browsing created unexpected output beside the archive"
+            }
         }
         if (Test-Path -LiteralPath $bmp) {
             $b = [Drawing.Bitmap]::new($bmp)

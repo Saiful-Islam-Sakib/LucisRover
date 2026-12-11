@@ -11,25 +11,50 @@ use std::path::{Path, PathBuf};
 
 impl App {
     pub(crate) fn make_tab(&mut self, path: PathBuf, lazy: bool) -> Tab {
+        let mut tab = self.empty_tab();
+        if lazy {
+            tab.pending = Some(path);
+        } else {
+            tab.pane.navigate(path);
+        }
+        tab
+    }
+
+    pub(crate) fn make_archive_tab(
+        &mut self,
+        location: lucis_rover_core::provider::ArchiveLocation,
+    ) -> Tab {
+        let mut tab = self.empty_tab();
+        tab.archive = Some(crate::archive_ui::ArchiveState::deferred(location));
+        tab
+    }
+
+    pub(crate) fn restored_tab(
+        &mut self,
+        path: PathBuf,
+        archive: Option<&lucis_rover_core::provider::ArchiveLocation>,
+    ) -> Tab {
+        match archive {
+            Some(location) => self.make_archive_tab(location.clone()),
+            None => self.make_tab(path, true),
+        }
+    }
+
+    fn empty_tab(&mut self) -> Tab {
         let c = self.ctx.clone();
         let mut pane = Pane::new(move || c.request_repaint());
         pane.set_options(self.view_options());
-        let pending = if lazy {
-            Some(path)
-        } else {
-            pane.navigate(path);
-            None
-        };
         self.navigation.next_tab_id += 1;
         Tab {
             id: self.navigation.next_tab_id,
             pane,
             watch: FolderWatch::new(),
-            pending,
+            pending: None,
             seen: None,
             view: self.preferences.settings.default_view,
             view_for: None,
             search: Default::default(),
+            archive: None,
         }
     }
 
@@ -39,10 +64,18 @@ impl App {
         let visible = self.visible_sides();
         let remember = self.preferences.settings.remember_views;
         let default_view = self.preferences.settings.default_view;
+        let mut notices = Vec::new();
         for (si, side) in self.navigation.sides.iter_mut().enumerate() {
             let active = side.tabs.active_index();
             for (ti, tab) in side.tabs.iter_mut().enumerate() {
                 let shown = visible.contains(&si) && ti == active;
+                if let Some(archive) = &mut tab.archive {
+                    if shown {
+                        archive.start_deferred(&crate::ui::repaint::wake(&ctx));
+                    }
+                    notices.extend(archive.poll());
+                    continue;
+                }
                 if shown && let Some(p) = tab.pending.take() {
                     tab.pane.navigate(p);
                 }
@@ -102,6 +135,9 @@ impl App {
                     }
                 }
             }
+        }
+        if !notices.is_empty() {
+            self.notify(notices.join("\n"));
         }
     }
 }

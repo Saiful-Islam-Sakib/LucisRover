@@ -19,6 +19,9 @@ pub struct SideState {
     pub active: usize,
     /// Per tab: the query of the saved search it shows (empty for plain folders).
     pub searches: Vec<String>,
+    /// Archive tabs retain native fallback folders for older readers.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub archives: Vec<Option<lucis_rover_core::provider::ArchiveLocation>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -69,6 +72,9 @@ impl Session {
         super::config::check_version(self.version, Self::VERSION)?;
         self.version = Self::VERSION;
         for side in &mut self.sides {
+            if side.archives.len() > side.tabs.len() {
+                return Err("Archive tab locations have no matching session tabs.".into());
+            }
             side.active = side.active.min(side.tabs.len().saturating_sub(1));
         }
         Ok(self)
