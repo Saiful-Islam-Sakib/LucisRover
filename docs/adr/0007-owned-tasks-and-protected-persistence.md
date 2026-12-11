@@ -1,0 +1,17 @@
+# 0007. Owned named tasks and protected persistence
+
+Status: accepted
+
+## Context
+Raw `thread::spawn` workers had no names, panic reporting, cancellation or exit ownership, and
+corrupt settings files silently fell back to defaults that were then saved over the user's data.
+
+## Decision
+All background work uses `core::tasks` (named, cancellable, generation-checked, actual-exit
+polling); read requests use `LatestQuery`. Accepted mutations survive their UI and are awaited
+on normal close. JSON stores use the typed revisioned store in `lucis-rover-services`: corrupt,
+unsupported or competing inputs block with an explicit recovery choice and are never overwritten.
+
+## Consequences
+More code per worker, but no lost results, no silent data loss and an honest close. Arbitrary
+external writers and power loss are not guaranteed against.
