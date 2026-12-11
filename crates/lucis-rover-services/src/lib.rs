@@ -8,3 +8,4 @@ pub mod operation_changes;
 #[cfg(windows)]
 pub mod persistence;
 pub mod updates;
+pub mod watch;

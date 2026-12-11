@@ -13,6 +13,7 @@ blake3.workspace = true
 lucis-rover-core.workspace = true
 lucis-rover-ops.workspace = true
 lucis-rover-platform.workspace = true
+notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

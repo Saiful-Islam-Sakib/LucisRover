@@ -5379,6 +5379,24 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   The broader service audit, provider/case/target/diagnostic/symbolic work,
   CI/docs and final regression remain open.
 
+### Headless folder watcher (complete)
+- The per-tab filesystem watcher, path ownership, unavailable state and 400 ms
+change coalescing now live in `lucis-rover-services`. Its poll result is
+renderer-independent; the app adapter retains egui repaint scheduling and the
+existing tab refresh policy.
+- Same-path follow, `None` stop, watcher-error refresh behavior, hidden-tab
+pending changes and debounce timing are preserved. The service crate gains
+only the existing workspace `notify` dependency; its normal dependency tree
+still contains no egui/eframe/epaint/winit.
+- Three service regressions cover debounce/coalescing, same-path retention and an
+actual owned temporary-directory event waking and satisfying the poll. The app
+suite passes **714 tests / eight ignored**; the complete services suite passes
+**77 tests / one ignored**. Strict selected-package all-target Clippy,
+formatting and whitespace checks pass. The initial concurrent test-and-Clippy
+run had 12 content/index condition timeouts; the affected suites passed
+serially, followed by the full serial app/services gate. No native UI,
+workspace-wide or final system regression is claimed.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.
