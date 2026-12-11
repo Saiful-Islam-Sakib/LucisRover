@@ -2,12 +2,17 @@
 //!
 //! Classification is lexical and lossless: it inspects the native path only and never converts
 //! it for display. Mounted cloud drives (rclone/WinFsp), subst and mapped letters are ordinary
-//! filesystem locations here; archives and search results are opened by their own features,
-//! not by addresses, so they are not providers of this table.
+//! filesystem locations here. Archive members have typed locations, never synthetic OS paths.
 
 use std::path::Path;
 
 use crate::path::{is_ftp, is_network, is_this_pc, server_of, wsl_location};
+
+mod listing;
+mod location;
+
+pub use listing::{FilesystemProvider, ListSummary, LocationProvider, ProviderEntry, VirtualEntry};
+pub use location::{ArchiveLocation, Location};
 
 /// The backend responsible for an address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +31,17 @@ pub enum Provider {
     ServerPage,
     /// An `ftp://` address that only Explorer can open.
     Ftp,
+    /// A typed, read-only location within an archive, not inferred from a filesystem path.
+    Archive,
 }
 
 /// What a provider supports. Each flag is a capability, not a promise that a given item
 /// allows the operation (permissions and media state still apply).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
+    pub list: bool,
+    pub read: bool,
+    pub mutate: bool,
     /// Listed, read and changed through the filesystem (listing, metadata, drop, file jobs).
     pub filesystem: bool,
     /// Drawn by the app itself rather than listed.
@@ -45,6 +55,9 @@ pub struct Capabilities {
 impl Provider {
     pub fn capabilities(self) -> Capabilities {
         let fs = |case_sensitive_hint| Capabilities {
+            list: true,
+            read: true,
+            mutate: true,
             filesystem: true,
             app_page: false,
             explorer_only: false,
@@ -54,16 +67,31 @@ impl Provider {
             Provider::LocalFs | Provider::RemoteShare => fs(false),
             Provider::Wsl => fs(true),
             Provider::ThisPc | Provider::NetworkPage | Provider::ServerPage => Capabilities {
+                list: false,
+                read: false,
+                mutate: false,
                 filesystem: false,
                 app_page: true,
                 explorer_only: false,
                 case_sensitive_hint: false,
             },
             Provider::Ftp => Capabilities {
+                list: false,
+                read: false,
+                mutate: false,
                 filesystem: false,
                 app_page: false,
                 explorer_only: true,
                 case_sensitive_hint: false,
+            },
+            Provider::Archive => Capabilities {
+                list: true,
+                read: true,
+                mutate: false,
+                filesystem: false,
+                app_page: false,
+                explorer_only: false,
+                case_sensitive_hint: true,
             },
         }
     }
@@ -75,6 +103,7 @@ impl Provider {
                 Some("This page is drawn by the app and is not a folder.")
             }
             Provider::Ftp => Some("FTP addresses can only be opened in Windows Explorer."),
+            Provider::Archive => Some("Archive members use the read-only archive provider."),
             _ => None,
         }
     }

@@ -22,7 +22,19 @@ work authorized by the user, not a claim that untested integrations are finished
 | P1 | Hosted Regression workflow | Blocked: this checkout has no Git remote; no upload or workflow run attempted |
 | P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Prerequisites and authorization required; not passed by proxy |
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
-| P3 | Pluggable provider IO and archive/remote integration | Queued after reliability work; current provider module only classifies addresses |
+| P3 | Typed provider locations and read-only archive tabs | In progress: user selected archives; local compilation passes, regression gate pending |
+
+**Active implementation: read-only archive tabs.** The user selected archive browsing in
+normal tabs; remote backends are not part of this slice. Core now has distinct native and
+archive locations and a streaming listing interface. Native listings retain their bounded
+batching; archive catalogs provide only typed virtual entries. The additive tab path keeps an
+empty native Pane and no native current/selection, reuses shared archive contents, and retains
+accepted temporary-copy Opens in the global owner rather than a disposable tab.
+Session/workspace locations, keyboard/history/Up/Refresh and close/reopen are being wired.
+Core's 53 and the app's 723 runnable tests pass so far (eight app tests remain ignored);
+seeded archive root/folder/restoration/history smoke passes on glow. Extended lifecycle scenes,
+both final renderers and the full workspace gate remain pending. No new native integration
+certification is claimed.
 
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now

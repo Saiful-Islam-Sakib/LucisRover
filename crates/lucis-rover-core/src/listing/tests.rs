@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    fs,
     sync::{
         Arc, Barrier,
         atomic::{AtomicU64, Ordering},
@@ -7,6 +8,50 @@ use std::{
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[test]
+fn providers_stop_on_cancel_or_receiver_failure_and_refuse_virtual_paths() {
+    use crate::provider::{ArchiveLocation, FilesystemProvider, Location, LocationProvider};
+    let temp = Temp::new("provider");
+    fs::write(temp.0.join("file"), b"owned").unwrap();
+    let location = Location::Filesystem(temp.0.clone());
+    let cancel = CancelToken::default();
+    cancel.cancel();
+    assert_eq!(
+        FilesystemProvider
+            .list(&location, &cancel, &mut |_| panic!(
+                "emitted after cancellation"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+    let mut emitted = 0;
+    let error = FilesystemProvider
+        .list(&location, &CancelToken::default(), &mut |_| {
+            emitted += 1;
+            Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "owned receiver closed",
+            ))
+        })
+        .err()
+        .unwrap();
+    assert_eq!(emitted, 1);
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    let archive = Location::Archive(ArchiveLocation::root(temp.0.join("file.zip")));
+    assert_eq!(
+        FilesystemProvider
+            .list(&archive, &CancelToken::default(), &mut |_| panic!(
+                "virtual native entry"
+            ))
+            .err()
+            .unwrap()
+            .kind(),
+        io::ErrorKind::Unsupported
+    );
+}
 
 struct Temp(PathBuf);
 

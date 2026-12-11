@@ -1,5 +1,5 @@
 use std::{
-    fs, io,
+    io,
     path::PathBuf,
     sync::mpsc::{self, Receiver, SyncSender},
     time::{Duration, Instant},
@@ -8,6 +8,7 @@ use std::{
 use crate::{
     entry::Entry,
     error::FsError,
+    provider::{FilesystemProvider, Location, LocationProvider, ProviderEntry},
     tasks::{self, CancelToken, Task, TaskError, Wake},
 };
 
@@ -166,40 +167,37 @@ fn list(
         Ok::<(), FsError>(())
     };
     check()?;
-    if let Some(reason) = crate::provider::classify(&path).unsupported_reason() {
-        return Err(FsError::from_io(
-            &path,
-            &io::Error::new(io::ErrorKind::Unsupported, reason),
-        ));
-    }
-    let iter = fs::read_dir(crate::path::os_path(&path))
-        .map_err(|error| FsError::from_io(&path, &error))?;
     let mut batch = Vec::with_capacity(256);
     let mut last_flush = Instant::now();
     let mut first = true;
-    let mut skipped = 0;
-    for item in iter {
-        check()?;
-        match item.and_then(|de| Entry::from_dir_entry_in(&de, &path)) {
-            Ok(e) => batch.push(e),
-            Err(_) => skipped += 1,
-        }
-        // Flush the first batch early so something appears immediately, then in larger chunks.
-        let limit = if first { 256 } else { 8192 };
-        if batch.len() >= limit
-            || (!batch.is_empty() && last_flush.elapsed() > Duration::from_millis(50))
-        {
-            send(std::mem::take(&mut batch))?;
-            last_flush = Instant::now();
-            first = false;
-        }
-    }
+    let summary = FilesystemProvider
+        .list(&Location::Filesystem(path.clone()), cancel, &mut |item| {
+            let ProviderEntry::Filesystem(entry) = item else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Native listing returned a virtual entry.",
+                ));
+            };
+            batch.push(entry);
+            // Flush the first batch early so something appears immediately, then in larger chunks.
+            let limit = if first { 256 } else { 8192 };
+            if batch.len() >= limit
+                || (!batch.is_empty() && last_flush.elapsed() > Duration::from_millis(50))
+            {
+                send(std::mem::take(&mut batch))
+                    .map_err(|error| io::Error::new(io::ErrorKind::Interrupted, error.detail))?;
+                last_flush = Instant::now();
+                first = false;
+            }
+            Ok(())
+        })
+        .map_err(|error| FsError::from_io(&path, &error))?;
     check()?;
     if !batch.is_empty() {
         send(batch)?;
     }
     Ok(Listed {
-        skipped,
+        skipped: summary.skipped,
         elapsed: start.elapsed(),
     })
 }
