@@ -5528,6 +5528,24 @@ unfinished work.
 `crate::app`. A negative control with a temporary `egui::` probe failed as expected,
 and the probe was removed. Strict app Clippy and formatting pass.
 
+### Location providers and capabilities (complete)
+
+- `lucis_rover_core::provider` classifies every address losslessly into `LocalFs`, `Wsl`,
+  `RemoteShare` (UNC/WebDAV), `ThisPc`, `NetworkPage`, `ServerPage` or `Ftp`, with
+  capabilities: `filesystem`, `app_page`, `explorer_only` and a `case_sensitive_hint` (WSL).
+- `Lister` asks the provider before `read_dir`: app pages and FTP fail with an explicit
+  `Unsupported` reason instead of a misleading not-found error. Filesystem providers keep
+  the existing bounded listing unchanged.
+- Folder sizes, drop targets, sidebar drop hover and bookmark metadata now share
+  `provider::is_filesystem` instead of four copies of `!is_page && !is_ftp`; the old and new
+  predicates are proven equal in tests.
+- Not providers by design: mounted cloud drives (they are ordinary volumes), archives and
+  search results (opened by their own features, not addresses). Case-sensitivity is a hint;
+  mutation decisions still use `ops::names::same_entry`.
+- Tests: classification matrix including native unpaired UTF-16, page/FTP policy equivalence,
+  and a listing regression for refused pages. Core 51 passed; app drag/navigation/places
+  subsets pass; strict core/app Clippy, fmt and whitespace pass.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

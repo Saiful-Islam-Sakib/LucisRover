@@ -4,7 +4,7 @@ use std::{
     time::Instant,
 };
 
-use lucis_rover_core::path::{is_ftp, is_network, is_page};
+use lucis_rover_core::provider::is_filesystem;
 use lucis_rover_ops::names::is_within;
 use lucis_rover_services::foldersize::POLL_INTERVAL as TICK;
 
@@ -14,7 +14,7 @@ use super::App;
 
 /// Whether folder sizes are worked out for folders in `dir` (local drives only).
 fn sized_here(dir: &Path) -> bool {
-    !is_page(dir) && !is_network(dir) && !is_ftp(dir)
+    is_filesystem(dir)
 }
 
 impl App {

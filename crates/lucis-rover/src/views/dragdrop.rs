@@ -36,8 +36,7 @@ pub(crate) fn target(ui: &egui::Ui, rect: Rect, path: &Path, hover: &mut Option<
 /// Whether items can be dropped into p: a real folder, not a page (This PC, Network, a
 /// server) or an FTP location.
 pub(crate) fn droppable(p: &Path) -> bool {
-    !lucis_rover_core::path::is_page(p)
-        && !lucis_rover_core::path::is_ftp(p)
+    lucis_rover_core::provider::is_filesystem(p)
         && osfs::metadata(p).is_ok_and(|metadata| metadata.is_dir())
 }
 

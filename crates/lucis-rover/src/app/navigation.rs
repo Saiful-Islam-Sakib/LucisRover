@@ -131,7 +131,7 @@ impl App {
 }
 
 fn bookmark_is_file(path: &Path) -> std::io::Result<bool> {
-    if lucis_rover_core::path::is_page(path) || lucis_rover_core::path::is_ftp(path) {
+    if !lucis_rover_core::provider::is_filesystem(path) {
         return Ok(false);
     }
     std::fs::metadata(lucis_rover_core::path::os_path(path)).map(|metadata| metadata.is_file())

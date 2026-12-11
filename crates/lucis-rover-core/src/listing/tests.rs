@@ -84,6 +84,22 @@ fn lists_and_reports_errors() {
 }
 
 #[test]
+fn non_filesystem_providers_are_refused_with_their_reason() {
+    let mut lister = Lister::new(|| {});
+    for (path, reason) in [
+        (crate::path::this_pc(), "drawn by the app"),
+        (crate::path::server_path("nas"), "drawn by the app"),
+        (PathBuf::from("ftp://host/dir"), "Windows Explorer"),
+    ] {
+        let id = lister.request(path.clone()).unwrap();
+        let (entries, err) = collect(&mut lister, id);
+        let err = err.expect("a page or FTP address was listed as a folder");
+        assert!(entries.is_empty());
+        assert!(err.detail.contains(reason), "{path:?}: {}", err.detail);
+    }
+}
+
+#[test]
 fn a_wake_panic_reports_failure_instead_of_leaving_a_listing_in_progress() {
     let temp = Temp::new("wake");
     fs::write(temp.0.join("owned.txt"), b"owned").unwrap();

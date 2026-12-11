@@ -127,8 +127,7 @@ fn place_item(
     );
     if (egui::DragAndDrop::has_payload_of_type::<crate::dragdrop::Payload>(ui.ctx())
         || ui.ctx().input(|i| !i.raw.hovered_files.is_empty()))
-        && !lucis_rover_core::path::is_page(path)
-        && !lucis_rover_core::path::is_ftp(path)
+        && lucis_rover_core::provider::is_filesystem(path)
     {
         let mut hover = None;
         crate::dragdrop::target(ui, resp.rect, path, &mut hover);

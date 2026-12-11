@@ -166,6 +166,12 @@ fn list(
         Ok::<(), FsError>(())
     };
     check()?;
+    if let Some(reason) = crate::provider::classify(&path).unsupported_reason() {
+        return Err(FsError::from_io(
+            &path,
+            &io::Error::new(io::ErrorKind::Unsupported, reason),
+        ));
+    }
     let iter = fs::read_dir(crate::path::os_path(&path))
         .map_err(|error| FsError::from_io(&path, &error))?;
     let mut batch = Vec::with_capacity(256);
