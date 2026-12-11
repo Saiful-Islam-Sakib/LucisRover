@@ -5582,6 +5582,30 @@ and the probe was removed. Strict app Clippy and formatting pass.
 - `CONTRIBUTING.md` covers checks, rules and step-by-step "add a feature" / "add a location
   type" checklists that name the real registration points (verified with the checksum feature).
 
+### Final system and regression gate (complete)
+
+Run after every planned refactor item was finished (evidence in the session artifact
+`final-regression/`):
+
+- `cargo fmt --all -- --check` and strict `cargo clippy --workspace --all-targets -D warnings`
+  pass.
+- `cargo test --workspace -- --test-threads=1`: **1,280 passed, 0 failed, 10 ignored** across 13
+  test binaries. The first run had one failure in a test fixture: the update-download loopback
+  server's accepted socket inherited the listener's non-blocking mode on Windows, so a read
+  could fail with WSAEWOULDBLOCK (10035) before curl's request arrived. The fixture now sets the
+  accepted socket to blocking (as the cloud-control fixture already did); 10/10 repeats pass.
+  No product code changed.
+- `scripts/ui-smoke.ps1` passes all five scenes with both the glow and wgpu renderers.
+- `scripts/perf-gate.ps1`: walk 219 ms, cache 35.7/89.6 ms, query + sort 90.9 ms (100k files).
+- UI listing of the retained 100,000-file corpus: all 100,000 items shown, idle and stable,
+  97 MiB private / 172 MiB working set; the owned corpus was then removed.
+- Not exercised (unchanged limits): symbolic-link creation needs the create-symlink privilege
+  or Developer Mode (this account has neither, so those round trips skip); real WSL mounts and
+  Linux permission edits; disk, SMART, eject, UAC/helper and other administrator actions; real
+  network shares, cloud accounts and the Recycle Bin; a real case-sensitive directory; the new
+  Regression CI workflow on a GitHub runner. The host's `wsl --list` intermittently fails with
+  os error 64 and the app shows that diagnostic.
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.

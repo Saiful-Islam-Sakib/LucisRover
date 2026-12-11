@@ -189,6 +189,10 @@ mod tests {
                     Err(error) => return Err(error.to_string()),
                 }
             };
+            // Accepted sockets inherit the listener's non-blocking mode on Windows.
+            stream
+                .set_nonblocking(false)
+                .map_err(|error| error.to_string())?;
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .map_err(|error| error.to_string())?;
