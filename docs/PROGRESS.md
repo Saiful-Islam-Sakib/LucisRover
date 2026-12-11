@@ -5568,6 +5568,20 @@ and the probe was removed. Strict app Clippy and formatting pass.
 - Phase 0 candidate lints (`unwrap_used`, `expect_used`, `too_many_lines`) are not promoted:
   their counts are not zero, and CI uses `-D warnings`.
 
+### Phase 5 documentation (complete)
+
+- `docs/ARCHITECTURE.md` rewritten from the code: crate table with actual dependency edges, the
+  platform-only `unsafe` rule (verified against each crate root), app layout (composed App,
+  command table, overlay registry, admission, shutdown), location providers and entry identity,
+  owned-task concurrency, protected JSON persistence and the regression gates. The still-accurate
+  process model, Linux backends, storage, rendering and milestone sections are kept; the stale
+  SQLite, worker-pool and planned-crate claims are removed.
+- `docs/adr/` records ten decisions: ADR process, glow default, WSL backend, two-level signing,
+  unelevated UI with helper, platform-only unsafe, command/overlay/feature layout, owned tasks
+  and protected persistence, providers/identity, and the user's no-Force cloud disconnect.
+- `CONTRIBUTING.md` covers checks, rules and step-by-step "add a feature" / "add a location
+  type" checklists that name the real registration points (verified with the checksum feature).
+
 ### Native drive-health fact integrity (complete; inventory diagnostics remain open)
 - Two actual supplied-data/owned-worker reds reproduce accepted invalid NVMe
   descriptors and loss of returned native metrics after a late wake failure.
