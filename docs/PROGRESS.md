@@ -10,8 +10,47 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
-### Modular refactor, phases 1-5 (in progress)
-**Current:** Phases 0-2 are complete. Phase 3's known production worker families now use
+### Current priorities after the refactor (2026-12-11)
+
+The original 397 refactor items are complete at `ca4fd54`. The following is new follow-up
+work authorized by the user, not a claim that untested integrations are finished:
+
+| Priority | Work | Status |
+|---|---|---|
+| P0 | Trustworthy validation: actual renderer/scene/listing assertions, isolated fixtures and process environment | Implemented; app/index gate and both actual renderers pass |
+| P0 | Explicit gates for shared-state native tests and disposable-media policy | Implemented; missing-permission rejection verified without shared-state changes |
+| P1 | Hosted Regression workflow | Blocked: this checkout has no Git remote; no upload or workflow run attempted |
+| P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Prerequisites and authorization required; not passed by proxy |
+| P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
+| P3 | Pluggable provider IO and archive/remote integration | Queued after reliability work; current provider module only classifies addresses |
+
+**Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
+which renderer ran: the original PowerShell script did not declare that parameter. It now
+rejects unknown arguments, selects the requested renderer in the child process, and verifies
+the renderer from eframe's initialized creation context. New five-scene runs really use
+`glow` and `wgpu`, respectively. Reports also assert the intended scene and completed entry
+count; sending parseable keys is no longer sufficient. Both dual panes use fixture data.
+Settings opens a separate native viewport; the root capture is not its screenshot.
+
+Each invocation creates its own exclusive fixture/cache directories. Neither gate deletes
+a previous run's fixed directory; the index benchmark no longer uses the shared
+`mpix-bench.bin`. The UI script leaves its caller's environment intact and stops its own
+app PID on timeout. Intentional negative cases reject bad renderer arguments, wrong scenes,
+failed/incomplete listings, timeouts and missing live-test permission.
+
+See `docs/BUILDING.md` for exact opt-in integration commands. Tests requiring the real Bin,
+clipboard or lock-holder termination remain ignored and require a second explicit permission
+switch. Do not blanket-run ignored tests or alter real disks to make a test green.
+
+Local evidence: 735 app/index tests pass (8 intentionally ignored), strict app/index Clippy
+and formatting pass, and concurrent five-scene runs report their actual `glow`/`wgpu` renderer.
+The isolated 100k-file gate reports walk 197.3 ms, cache 34.6/77.2 ms and query/sort 82.9 ms.
+An impossible budget fails under a French numeric locale; missing authorization rejects all
+four shared-state tests before they create files or touch shared Windows state. These are
+targeted follow-up checks, not a new whole-workspace or hardware-certification claim.
+
+### Historical refactor checkpoint (superseded by the completion and follow-up entries)
+**At this checkpoint:** Phases 0-2 were complete. Phase 3's known production worker families now use
 the shared owned-task runtime. App composes nine root resources, and cross-feature mutation
 admission is centralized. All 25 feature-view modules now have bounded state/context
 and typed outcomes. Typed runtime configuration adoption and corruption/recovery protection
@@ -6715,9 +6754,16 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 
 - The `Y:` folder alias now shows its target path instead of duplicating `C:` capacity.
 - The elevated helper has no end-to-end privileged test on a disposable volume yet. Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
-- File operations: SHFileOperation can't recycle paths longer than 260 characters (they fail with a message; Shift+Del works); recycle tickets on `subst` drives may not restore; Restart Manager doesn't name holders for folders; the job queue isn't persisted across restarts; no redo; files dropped in from other apps land in the pane under the pointer's current folder (not on a specific folder row). Drag out to other apps landed in v2-dragdrop.
+- File-operation audit (2026-12-11): redo is implemented (`features/jobs/controller.rs::redo_last`),
+  unfinished transfers are persisted in protected `queue.json` and replanned on explicit Resume,
+  and external drops use folder-row/tab/breadcrumb targets. Do not reimplement these from older
+  milestone notes. Native recycling uses `IFileOperation` plus an extended/special-path direct
+  adapter, not the older `SHFileOperation` 260-character-only path. Real long/special-path and
+  `subst` recycle/restore still need authorized live verification; a passing owned-adapter test
+  is not proof of those integrations. Folder lock-holder reporting also remains a live check.
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
-- File icons are generic glyphs; real shell icons (SHGetFileInfo, cached per extension) are planned with the `winshell` work.
+- Native shell icons/thumbnails are implemented in `ui/icons.rs` and the bounded headless
+  `services/icon_loader` (built-in glyphs remain the loading/unavailable fallback).
 
 ## How to resume
 

@@ -29,8 +29,9 @@ mod tests {
 
     /// Touches the real clipboard, so it only runs on request.
     #[test]
-    #[ignore]
+    #[ignore = "changes the clipboard; requires LUCIS_ROVER_ALLOW_CLIPBOARD_TESTS=1"]
     fn one_menu_covers_items_from_several_folders() {
+        crate::platform::require_live_test("LUCIS_ROVER_ALLOW_CLIPBOARD_TESTS");
         struct Fixture(PathBuf);
         impl Drop for Fixture {
             fn drop(&mut self) {

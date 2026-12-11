@@ -69,4 +69,45 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-The real Recycle Bin test is ignored by default: `cargo test -p lucis-rover winops -- --include-ignored`. If the snapshot run ends in `TIMEOUT`, a job was still running (the app asks before quitting); the BMP is still written.
+`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs five scenes with fresh
+configuration and owned fixture folders. It checks the **initialized** renderer, intended
+scene, completed listing count, idle work and stable frames; accepting scripted input alone
+is not a successful smoke test. Both panes use the fixture, and environment overrides apply
+only to the child app. Use a distinct `-Out` directory for each concurrent run.
+
+If the older single-shot script ends in `TIMEOUT`, a job may still be running (the app asks
+before quitting); a BMP alone does not establish a successful run.
+
+## Opt-in native integration tests
+
+Do not run every ignored test with `--ignored` or `--include-ignored`. Some ignored tests are
+**child entrypoints supervised by an ordinary parent test**, not missing coverage. Others
+need installed services, owned indexed folders, or explicit permission to change shared state.
+
+| Integration | Prerequisite / permission | Exact app test |
+|---|---|---|
+| Recycle/restore an owned file | `LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1` | `platform::winops::tests::trash_and_restore_round_trip` |
+| Long/special-path recycle/restore | Same Recycle Bin permission | `platform::winops::tests::recycles_and_restores_long_and_special_paths` |
+| Native shell clipboard | `LUCIS_ROVER_ALLOW_CLIPBOARD_TESTS=1`; current clipboard contents will change | `platform::shellmenu::tests::one_menu_covers_items_from_several_folders` |
+| Terminate an owned lock holder | `LUCIS_ROVER_ALLOW_LOCK_TESTS=1`; creates and ends a test process | `platform::winops::tests::ends_programs_that_lock_a_file` |
+| Everything | Service running; `LUCIS_ROVER_EVERYTHING_TEST_ROOT` is an owned, nonempty indexed folder | `platform::everything::tests::live_everything` |
+| Windows Search | Service running; `LUCIS_ROVER_WINDOWS_SEARCH_TEST_ROOT` is an owned, nonempty indexed folder | `platform::winsearch::tests::queries_the_live_index` |
+| Scoped content refresh | `LUCIS_ROVER_OWNED_100K` is an owned corpus of exactly 100,000 empty supported files | `services::content_svc::tests::retained_owned_100k_keeps_a_single_watched_body_refresh_scoped` |
+
+After obtaining permission for that integration, select only its exact test, for example:
+
+```powershell
+# Changes the real Recycle Bin, even though only newly created test files are recycled.
+$env:LUCIS_ROVER_ALLOW_RECYCLE_TESTS = "1"
+try {
+    cargo test -p lucis-rover --bin LucisRover `
+      platform::winops::tests::trash_and_restore_round_trip -- --exact --ignored
+} finally {
+    Remove-Item Env:LUCIS_ROVER_ALLOW_RECYCLE_TESTS
+}
+```
+
+These switches never authorize formatting, ejecting, mounting or partitioning a real disk.
+Privileged storage and WSL-mount verification require separately approved disposable media,
+captured device identity, and a recovery plan. Do not enable Developer Mode globally or install
+services just to turn a skipped integration green.

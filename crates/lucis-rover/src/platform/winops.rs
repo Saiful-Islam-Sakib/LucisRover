@@ -1049,13 +1049,14 @@ mod tests {
         assert!(!osfs::exists(&destination));
     }
 
-    /// Touches the real Recycle Bin, so it only runs on request: `cargo test -- --ignored`.
+    /// Touches the real Recycle Bin; requires explicit permission as well as `--ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "uses the real Recycle Bin; requires LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1"]
     fn trash_and_restore_round_trip() {
+        crate::platform::require_live_test("LUCIS_ROVER_ALLOW_RECYCLE_TESTS");
         let p = WinPlatform;
-        let dir = std::env::temp_dir().join(format!("mp-trash-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let temp = crate::archive::tests::Temp::new("trash");
+        let dir = &temp.0;
         let file = dir.join("recycle me.txt");
         fs::write(&file, "hello").unwrap();
         assert!(p.can_trash(&file));
@@ -1066,18 +1067,20 @@ mod tests {
         assert_eq!(tickets.len(), 1);
         p.restore(&tickets[0].ticket, &file).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "hello");
-        let _ = fs::remove_dir_all(dir);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "terminates an owned lock holder; requires LUCIS_ROVER_ALLOW_LOCK_TESTS=1"]
     fn ends_programs_that_lock_a_file() {
+        crate::platform::require_live_test("LUCIS_ROVER_ALLOW_LOCK_TESTS");
         use std::os::windows::process::CommandExt;
-        let file = std::env::temp_dir().join(format!("mp-locked-{}.txt", std::process::id()));
+        let temp = crate::archive::tests::Temp::new("locked");
+        let file = temp.0.join("locked.txt");
         fs::write(&file, "x").unwrap();
         let script = format!(
             "$f = [IO.File]::Open('{}', 'Open', 'ReadWrite', 'None'); Start-Sleep 30",
-            file.display()
+            file.display().to_string().replace('\'', "''")
         );
         // Its own (hidden) console: ending a console program closes the console it is attached to.
         let mut child = std::process::Command::new("powershell.exe")
@@ -1292,10 +1295,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uses the real Recycle Bin; run only in an explicitly authorized environment"]
+    #[ignore = "uses the real Recycle Bin; requires LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1"]
     fn recycles_and_restores_long_and_special_paths() {
+        crate::platform::require_live_test("LUCIS_ROVER_ALLOW_RECYCLE_TESTS");
         let p = WinPlatform;
-        let dir = std::env::temp_dir().join(format!("mp-trash-long-{}", std::process::id()));
+        let temp = crate::archive::tests::Temp::new("trash-long");
+        let dir = &temp.0;
         let deep = dir.join("d".repeat(120)).join("e".repeat(120));
         osfs::create_dir_all(&deep).unwrap();
         let long = deep.join("long file.txt");
@@ -1312,6 +1317,6 @@ mod tests {
         }
         assert_eq!(osfs::read(&long).unwrap(), b"long");
         assert_eq!(osfs::read(&special).unwrap(), b"special");
-        let _ = fs::remove_dir_all(lucis_rover_core::path::os_path(&dir));
+        fs::remove_dir_all(lucis_rover_core::path::os_path(dir)).unwrap();
     }
 }
