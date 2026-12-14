@@ -14,7 +14,10 @@ impl Fixture {
     fn new() -> Self {
         let suffix = lucis_rover_platform::random::bytes::<16>().unwrap();
         let suffix: String = suffix.iter().map(|byte| format!("{byte:02x}")).collect();
-        let root = std::env::temp_dir().join(format!("lucis-launcher-system-{suffix}"));
+        // Hard links can't cross volumes, so the fixture lives beside the built executables
+        // rather than in %TEMP%, which CI runners keep on a different drive.
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("lucis-launcher-system-{suffix}"));
         fs::create_dir(&root).unwrap();
         let layout = Layout::new(root);
         fs::hard_link(
