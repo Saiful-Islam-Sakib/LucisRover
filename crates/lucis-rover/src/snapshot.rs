@@ -30,6 +30,11 @@ use eframe::egui::{self, ColorImage, Event, Key, Modifiers, ScreenshotCallback, 
 
 const FIRST_STEP: Duration = Duration::from_millis(1500);
 const STEP_GAP: Duration = Duration::from_millis(350);
+/// Frames that must complete after a step before the next one: work a step requests (such as
+/// a new tab's listing) starts at the beginning of the following frame, so the busy state is
+/// only meaningful once that frame has finished. Slow software renderers can take longer than
+/// `STEP_GAP` for a single frame.
+const STEP_FRAMES: u32 = 2;
 /// Time the UI gets after the last step before the first capture.
 const SETTLE: Duration = Duration::from_millis(700);
 /// Spacing between stability captures.
@@ -140,6 +145,8 @@ pub struct Snapshot {
     busy_timeout: bool,
     /// Since when the app has reported listing or icon work in flight; `None` when idle.
     busy_since: Option<Instant>,
+    /// Frames completed since the last injected step.
+    frames_since_step: u32,
     done: bool,
     renderer: &'static str,
     expected_scene: Option<Scene>,
@@ -221,6 +228,7 @@ impl Snapshot {
             ready_since: None,
             busy_timeout: false,
             busy_since: None,
+            frames_since_step: STEP_FRAMES,
             done: false,
             renderer: "headless",
             expected_scene: None,
@@ -266,7 +274,10 @@ impl Snapshot {
         let Some(step) = self.steps.get(self.next_step) else {
             return;
         };
-        if self.started.elapsed() < FIRST_STEP || self.last_step.elapsed() < STEP_GAP {
+        if self.started.elapsed() < FIRST_STEP
+            || self.last_step.elapsed() < STEP_GAP
+            || self.frames_since_step < STEP_FRAMES
+        {
             return;
         }
         // Like a user, the script waits for work started by the previous step (bounded), so
@@ -279,6 +290,7 @@ impl Snapshot {
         }
         self.next_step += 1;
         self.last_step = Instant::now();
+        self.frames_since_step = 0;
         match step {
             Step::HoverFiles(files) => self.hovered = files.clone(),
             Step::DropFiles => {
@@ -295,6 +307,7 @@ impl Snapshot {
     fn ready(&self) -> bool {
         self.next_step == self.steps.len()
             && self.started.elapsed() >= self.delay
+            && self.frames_since_step >= STEP_FRAMES
             && (self.steps.is_empty() || self.last_step.elapsed() >= SETTLE)
     }
 
@@ -304,6 +317,7 @@ impl Snapshot {
             return false;
         }
         self.busy_since = busy.then(|| self.busy_since.unwrap_or_else(Instant::now));
+        self.frames_since_step = self.frames_since_step.saturating_add(1);
         if self.error.is_some() {
             return self.finish(None, false);
         }
@@ -635,7 +649,11 @@ mod tests {
     #[test]
     fn scripted_steps_wait_for_work_started_by_the_previous_step() {
         let root = Root::new("pacing");
-        let mut snapshot = Snapshot::new(root.0.join("owned.bmp"), "enter|enter", Duration::ZERO);
+        let mut snapshot = Snapshot::new(
+            root.0.join("owned.bmp"),
+            "enter|enter|enter",
+            Duration::ZERO,
+        );
         let ctx = egui::Context::default();
         let elapsed = |snapshot: &mut Snapshot| {
             let past = Instant::now() - FIRST_STEP - STEP_GAP;
@@ -655,6 +673,13 @@ mod tests {
         };
         elapsed(&mut snapshot);
         assert!(inject(&mut snapshot), "the first step was held while idle");
+        // Slow frame: the step's own frame ends before the work it requested has started.
+        tick(&mut snapshot, false);
+        elapsed(&mut snapshot);
+        assert!(
+            !inject(&mut snapshot),
+            "a step was injected before the previous step's work could be observed"
+        );
         tick(&mut snapshot, true);
         elapsed(&mut snapshot);
         assert!(
