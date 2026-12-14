@@ -25,8 +25,8 @@ work authorized by the user, not a claim that untested integrations are finished
 |---|---|---|
 | P0 | Trustworthy validation: actual renderer/scene/listing assertions, isolated fixtures and process environment | Implemented; app/index gate and both actual renderers pass |
 | P0 | Explicit gates for shared-state native tests and disposable-media policy | Implemented; missing-permission rejection verified without shared-state changes |
-| P1 | Hosted Regression workflow | Blocked: this checkout has no Git remote; no upload or workflow run attempted |
-| P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Prerequisites and authorization required; not passed by proxy |
+| P1 | Hosted Regression workflow | Done: private `Saiful-Islam-Sakib/LucisRover`; Checks and Regression pass on hosted Windows at `34c9da9` |
+| P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Symbolic-link round trip passes on the hosted runner; the rest still need prerequisites and authorization |
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
@@ -68,11 +68,25 @@ The common interface covers listing, not universal provider metadata/read/mutati
 History is internal to the archive; Back after leaving for a native folder does not return
 to it. Writable archives and remote protocols are separate product work, not pending steps
 in this selected slice. Temporary-file launches are injected in lifecycle tests; actual
-associations and P1 integrations are not certified. Hosted CI still needs a GitHub remote
-and permission to publish; real Bin/clipboard/WSL/admin/storage/network/cloud and privileged
-symlink/case-sensitive-folder checks remain blocked on their prerequisites. No such
+associations and the remaining P1 integrations are not certified. Real
+Bin/clipboard/WSL/admin/storage/network/cloud and case-sensitive-folder checks remain blocked
+on their prerequisites. No such
 mutations, service installation or Developer Mode changes were performed. Passive startup
 can request read-only WSL discovery.
+
+**Hosted CI (2026-12-15):** the repository is private at
+`github.com/Saiful-Islam-Sakib/LucisRover`, pushed over the `github.com-Saiful-Islam-Sakib` SSH
+alias. The first two hosted rounds exposed three runner-only defects, all in tests, none in the
+app: launcher fixtures hard-linked executables into `%TEMP%` on another drive (now
+`CARGO_TARGET_TMPDIR`); the UI harness sent keys on a fixed timer, which a slow software-rendered
+frame could outrun before a new archive tab began loading (steps now wait for in-flight work
+and two completed frames, both bounded and red/green tested); and the symbolic-link test kept a
+delete-sharing handle open, so the removed name lingered (a local junction probe confirmed this;
+the handle is now released first). At `34c9da9`, Checks passes with **1,291 tests, zero
+failures, ten ignored**, and Regression passes all twelve wgpu UI scenes and the index budget.
+The hosted runner can create symbolic links, so the privileged create/copy/Undo/Redo round trip
+really ran there; this machine still can't. Regression is not yet a release gate.
+Evidence: session `files\post-refactor\ci-*`.
 
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now

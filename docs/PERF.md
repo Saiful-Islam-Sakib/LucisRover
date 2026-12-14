@@ -113,8 +113,9 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   so earlier runs with `-Renderer wgpu` did not prove that wgpu was used. Current reports obtain
   the renderer from eframe's actual creation context rather than the environment or CLI request.
 - Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
-  yet part of the release-gating Checks workflow. This checkout has no Git remote; no hosted CI
-  result has been observed from here.
+  yet part of the release-gating Checks workflow. Hosted Windows runs pass at `34c9da9`; the
+  harness waits for in-flight work and two completed frames between steps because the runner's
+  software renderer can make a single frame slower than the step gap.
 
 ## Typed-provider follow-up check
 
