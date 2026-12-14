@@ -138,6 +138,8 @@ pub struct Snapshot {
     ready_since: Option<Instant>,
     /// The app was still busy at `BUSY_LIMIT`; the capture went ahead anyway.
     busy_timeout: bool,
+    /// Since when the app has reported listing or icon work in flight; `None` when idle.
+    busy_since: Option<Instant>,
     done: bool,
     renderer: &'static str,
     expected_scene: Option<Scene>,
@@ -218,6 +220,7 @@ impl Snapshot {
             attempts: 0,
             ready_since: None,
             busy_timeout: false,
+            busy_since: None,
             done: false,
             renderer: "headless",
             expected_scene: None,
@@ -266,6 +269,14 @@ impl Snapshot {
         if self.started.elapsed() < FIRST_STEP || self.last_step.elapsed() < STEP_GAP {
             return;
         }
+        // Like a user, the script waits for work started by the previous step (bounded), so
+        // slow machines don't drop input that targets a listing that hasn't arrived yet.
+        if self
+            .busy_since
+            .is_some_and(|since| since.elapsed() < BUSY_LIMIT)
+        {
+            return;
+        }
         self.next_step += 1;
         self.last_step = Instant::now();
         match step {
@@ -292,6 +303,7 @@ impl Snapshot {
         if self.done {
             return false;
         }
+        self.busy_since = busy.then(|| self.busy_since.unwrap_or_else(Instant::now));
         if self.error.is_some() {
             return self.finish(None, false);
         }
@@ -618,6 +630,52 @@ mod tests {
         }
         let (closed, output) = frame(&ctx, &mut snapshot);
         assert!(!closed && requested(&output).is_some());
+    }
+
+    #[test]
+    fn scripted_steps_wait_for_work_started_by_the_previous_step() {
+        let root = Root::new("pacing");
+        let mut snapshot = Snapshot::new(root.0.join("owned.bmp"), "enter|enter", Duration::ZERO);
+        let ctx = egui::Context::default();
+        let elapsed = |snapshot: &mut Snapshot| {
+            let past = Instant::now() - FIRST_STEP - STEP_GAP;
+            snapshot.started = past;
+            snapshot.last_step = past;
+        };
+        let inject = |snapshot: &mut Snapshot| {
+            let mut raw = egui::RawInput::default();
+            snapshot.inject(&mut raw);
+            !raw.events.is_empty()
+        };
+        let tick = |snapshot: &mut Snapshot, busy| {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                assert!(!snapshot.tick(ui.ctx(), busy));
+            });
+            output.textures_delta.clear();
+        };
+        elapsed(&mut snapshot);
+        assert!(inject(&mut snapshot), "the first step was held while idle");
+        tick(&mut snapshot, true);
+        elapsed(&mut snapshot);
+        assert!(
+            !inject(&mut snapshot),
+            "a step was injected while work was in flight"
+        );
+        assert_eq!(snapshot.next_step, 1);
+        tick(&mut snapshot, false);
+        assert!(
+            inject(&mut snapshot),
+            "the step was not resumed after the work finished"
+        );
+
+        let mut stuck = Snapshot::new(root.0.join("owned.bmp"), "enter", Duration::ZERO);
+        tick(&mut stuck, true);
+        stuck.busy_since = Some(Instant::now() - BUSY_LIMIT);
+        elapsed(&mut stuck);
+        assert!(
+            inject(&mut stuck),
+            "permanently busy work blocked the script forever"
+        );
     }
 
     #[test]
