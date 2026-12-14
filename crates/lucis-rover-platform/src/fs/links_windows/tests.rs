@@ -259,6 +259,9 @@ fn symbolic_links_are_producer_owned_or_fail_without_leftovers() {
             .same_link_as(&FileReference::open(&copy).unwrap())
             .unwrap()
     );
+    // The receipt's source handle allows deletion but, like any open handle, keeps a removed
+    // name in the directory until it closes. Release it before the Undo round trip.
+    drop(receipt);
 
     let removed = remove_link(&link, created).unwrap();
     assert!(fs::symlink_metadata(&link).is_err());
