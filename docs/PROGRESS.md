@@ -12,7 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ### Current priorities after the refactor (2026-12-11)
 
-The original 397 refactor items are complete at `ca4fd54`. The following is new follow-up
+**History rewrite (2026-12-14):** before the first GitHub push, every commit's author and
+committer were changed to `Saiful Islam Sakib <saifulislam.sakib96@gmail.com>`; file contents are
+unchanged. All commit hashes changed, and the hashes recorded in this log and `PERF.md` were
+remapped to the rewritten commits. Hashes quoted inside older commit messages still name the
+original commits.
+
+The original 397 refactor items are complete at `275b21d`. The following is new follow-up
 work authorized by the user, not a claim that untested integrations are finished:
 
 | Priority | Work | Status |
@@ -25,7 +31,7 @@ work authorized by the user, not a claim that untested integrations are finished
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
 **Completed slice: read-only archive tabs.** The user selected archive browsing in normal
-tabs; remote backends are not part of this slice. Foundation `2fc4991` adds distinct native and
+tabs; remote backends are not part of this slice. Foundation `a062062` adds distinct native and
 archive locations and a fallible, cancellable streaming listing interface. Native listings
 retain their bounded batching; archive catalogs emit only typed virtual entries. Tabs keep
 an empty native Pane and no filesystem current/selection. The shared archive view preserves
@@ -2670,7 +2676,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   This is not completion of raw mount-worker/process-tree ownership or upload flushing.
   Directly dependent file/history/queue, Properties, save, storage/network, plugin, archive
   Open and component-install admission now serialize with accepted configuration work.
-  Twenty-three added cases since `2548732` are included in **57 passing cloud cases**;
+  Twenty-three added cases since `0958bc9` are included in **57 passing cloud cases**;
   **215 combined cloud/dependent cases** pass. Final fmt, strict app all-target Clippy,
   build and whitespace pass (`cloud-owned-config-final`). Initial lint findings were fixed;
   no original-source behavioral-red claim is made for this checkpoint.
@@ -3042,7 +3048,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   SHA: `4CBD7FBD645582FC48DC89FFEC358ECC9268BF2330371C5210898AF8CD9D5F00`.
   Evidence: `refactor-program-close-tasks/owned-program-close-verification.json`.
   No RM shutdown/user-program/Bin/disk/UAC/account action; passive startup can list WSL.
-  Snapshot prerequisite is committed as `bb9013d`. Windows Search/Everything still have
+  Snapshot prerequisite is committed as `d1d581e`. Windows Search/Everything still have
   separately tracked production raw workers, so R3 task-family completion and all remaining
   Phase 3-5/full workspace/system/regression gates are not complete.
 
@@ -3068,7 +3074,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   No registry/service/index configuration, real Bin/disk/account/UAC operation was performed;
   passive startup can list WSL. Cancellation does not interrupt a blocking SDK call, nor does
   app exit prove an external COM server stopped. Native query/root identity remains R4 work.
-  Program-close checkpoint is `4d70410`. Everything's detached status refresh is next; R3
+  Program-close checkpoint is `17dece2`. Everything's detached status refresh is next; R3
   task-family completion and remaining App/store/platform/provider/docs/final gates are open.
 
 - Everything status ownership is complete. The existing component service owns one latest-only
@@ -3095,7 +3101,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   guarantee is inferred. Legacy optional Everything reads in content-search backends remain a
   separately tracked integrity item, not part of this status-only migration.
   No live index query/host installation/registry write/UAC/account/Bin/disk action was performed;
-  passive startup/component detection can list/query WSL. Windows Search checkpoint: `07d333b`.
+  passive startup/component detection can list/query WSL. Windows Search checkpoint: `dbcf0a5`.
   Known R3 worker-family migration is complete. App composition/shared admission, remaining
   store/copy/link/read-integrity work and Phase 4-5/full workspace/system gates remain open.
 
@@ -3118,7 +3124,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Everything scene with **zero changed RGBA pixels over 2,052,000 pixels**, preserving both
   fixture hashes, without an Install/update click. SHA:
   `86759ACFFED987FD2995572D78E09E7641F691902A6EAF4C7A8359698F821C1D`.
-  Evidence: `refactor-shutdown-registry/verification.json`; parent checkpoint: `cedd464`.
+  Evidence: `refactor-shutdown-registry/verification.json`; parent checkpoint: `1a35fb1`.
   No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation; passive startup
   can list WSL. This centralizes shutdown status, not all cross-feature mutation admission.
   App composition, stores/copy/links/read integrity and Phase 4-5/final workspace/system
@@ -3142,7 +3148,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   `[1733,1111,1742,1123]`; alpha/every other pixel match. No masks/tolerances or Go-to raw-zero
   claim. Before PIDs: 9332/2360/7708/11796; after: 2104/10324/13300/17208.
   SHA: `13A4EBB4E4190A7E443E2A851F42A701478982FDAC9992C0B68AFF5326A8615E`.
-  Evidence: `refactor-app-composition/navigation-verification.json`; parent: `e05155f`.
+  Evidence: `refactor-app-composition/navigation-verification.json`; parent: `0aaa47b`.
   Native desktop drag is not claimed; tab movement is exercised headlessly. No real Bin/
   unrelated-process/account/installer/registry/UAC/disk mutation; passive startup can list WSL.
   Service/feature/preferences grouping, narrow environments/shared admission, remaining
@@ -3167,7 +3173,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   changes only 72 elapsed-digit pixels, 2 versus 3 ms, bbox `[1733,1111,1742,1123]`;
   alpha/every other pixel match, with no masks/tolerances or Go-to raw-zero claim.
   SHA: `F0A0B67EAD604A5D6CC359318D1C5EB28D19164D3919616D6296F5875E841377`.
-  Evidence: `refactor-app-composition/resource-verification.json`; parent: `b794cbd`.
+  Evidence: `refactor-app-composition/resource-verification.json`; parent: `1f11f1b`.
   No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation or Install/update
   click; passive startup can list WSL. Resource grouping is complete, not all App decomposition:
   narrow feature environments/shared mutation admission, remaining R3 store/copy/link/read
@@ -3188,7 +3194,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   exits zero (13976), preserves both hashes and is **raw-zero over 2,052,000 RGBA pixels**,
   without masks/tolerances or Install/update clicks.
   SHA: `5C8C51AD2B40ED22F712C762315AAD964A440C774B47FAB1FEA90820792EC376`.
-  Evidence: `refactor-app-composition/admission-verification.json`; parent: `4fb4eae`.
+  Evidence: `refactor-app-composition/admission-verification.json`; parent: `1987f57`.
   No real Bin/unrelated-process/account/installer/registry/UAC/disk mutation; passive startup
   can list WSL. Narrow feature environments and the remaining R3/Phase 4-5/final full
   workspace/system regression are still unfinished.
@@ -3211,7 +3217,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   verified and cleaned, and that baseline was rejected. The unique query's `verified-before`
   captures are the accepted reference; no original behavioral regression is claimed.
   SHA: `BF2E08BB7B919A87F1672D35C2B1AC086E5553EEF067F3DECD9C623D560E6F2E`.
-  Evidence: `refactor-feature-environments/utilities-verification.json`; parent: `4c17400`.
+  Evidence: `refactor-feature-environments/utilities-verification.json`; parent: `4ed37ef`.
   No real Bin/unrelated-process/association/account/installer/registry/UAC/permission/mount/
   disk mutation; passive startup can list WSL. Other feature boundaries and remaining
   R3/Phase 4-5/final full workspace/system regression remain unfinished.
@@ -3236,7 +3242,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   pixel-equivalence claim is made. A zero-exit palette probe verifies the exact command.
   Native UI binary SHA: `9094526721496FF6922B908710EB1FB3F8294CD5D8AF3D45886209F5A0BBA421`;
   final import-only grouping build: `2B9C4F2A06A6DF18EE1D7DF3B5E70098C698E1480772FD883310D37DA3758504`.
-  Evidence: `refactor-feature-environments/windows-verification.json`; parent: `6141df1`.
+  Evidence: `refactor-feature-environments/windows-verification.json`; parent: `372be17`.
   No comparison sync/edit/save, plugin script/confirmation submission, Install/update,
   association/Bin/unrelated-process/account/registry/UAC/permission/mount/disk mutation;
   passive startup can list WSL. Pending-work quit UI is not native coverage. Organizer,
@@ -3260,7 +3266,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   transient selection difference. The first unscrolled before basket scene is rejected
   as rendering coverage; its explicit-scroll replacement is `verified-before-basket.png`.
   SHA: `F49F73269C9FD5B132D993622C475435AD3E67F7606AACE4F2E4DF5AADBFF6B9`.
-  Evidence: `refactor-feature-environments/organizers-verification.json`; parent `3243d09`.
+  Evidence: `refactor-feature-environments/organizers-verification.json`; parent `1588f99`.
   No tag submission, workspace/search save, basket transfer/drop, association/Bin/
   unrelated-process/account/installer/registry/UAC/permission/mount/disk mutation;
   passive startup can list WSL. Native tag-dialog and pending-work quit UI are not
@@ -3285,7 +3291,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   unmatched input is rejected as pixel-equivalence coverage, not attributed to a product
   fix. R4 CI retains exclusive/asserted replay input as well as action readiness.
   SHA: `1B32230D8A61AB5BDA1D3EAD9FAE6FA7D159C386463D931D9D078FBCDE88F635`.
-  Evidence: `refactor-feature-environments/systems-verification.json`; parent `662df29`.
+  Evidence: `refactor-feature-environments/systems-verification.json`; parent `c9c863b`.
   No search submission, network discovery/server query/connection/credential/disconnect,
   backend/installer/recovery submission, SMART/UAC/mount/eject/disk/permission/Bin/
   unrelated-process mutation or pending-work quit UI was exercised. Passive startup can
@@ -3298,7 +3304,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   queue counts, feature-local pause timing, dialog priority, reply/cancel ordering,
   fresh cloud guards and toast expiry/Undo priority are preserved.
   Four retained helpers, the exact dialog-priority body, ten adapted renderers and
-  the complete ordered controller are source-verified against `f382af0`.
+  the complete ordered controller are source-verified against `b13fab6`.
   All **23 selected operation/program-owner cases**, fmt, strict app all-target Clippy,
   build and whitespace pass (`feature-environments-transfer-final-gate`).
   Six native apps explicitly exit zero with unchanged owned source/collision bytes
@@ -3328,7 +3334,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   feedback rather than introducing a new global disable/visibility policy.
   Mutation authorization remains in the unchanged feature/controllers, not UI predicates.
   All 87 ordered metadata entries, 84 handler bodies and four retained helpers are
-  source-verified against `9ba25f0`. Two new source-policy regressions and **653 runnable
+  source-verified against `b4ab9b9`. Two new source-policy regressions and **653 runnable
   app cases / seven ignored**, fmt, strict app all-target Clippy/build/whitespace pass
   (`command-dispatch-app-gate`). Ten native apps explicitly exit zero with both fixture
   hashes intact and identical saved F6, Close/Reopen, cycling and Go-to-folder results.
@@ -3336,7 +3342,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   folder differs only in 70 elapsed-digit pixels `[1733,1111,1742,1123)`. No masks/
   tolerances/full-image Go-to equality claim. Palette filtering is visually verified.
   SHA: `2309E2109F1B6182C4CEED86327B9909A3098EF687012BF8D6576B62B1364CDF`.
-  Evidence: `refactor-command-dispatch/verification.json`; transfer checkpoint `9ba25f0`.
+  Evidence: `refactor-command-dispatch/verification.json`; transfer checkpoint `b4ab9b9`.
   No destructive/native shell/clipboard/installer/account/UAC/mount effect was selected;
   passive startup can list WSL. Protected stores/recovery, remaining native integrity/
   platform/provider work, documentation and final workspace/system regression remain.
@@ -3362,7 +3368,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   over 2,052,000 RGBA pixels; dual pane has 591 elapsed-label pixels only, bounding box
   `[924,1110,1032,1123)`. Alpha/all other pixels match, no masks/tolerances/recapture.
   SHA: `61E8651C8F18DCE83C862CE61BE20B1387037227ED2B07C482BC1A4E0981CDB0`.
-  Evidence: `refactor-native-config-paths/verification.json`; parent `45a2754`.
+  Evidence: `refactor-native-config-paths/verification.json`; parent `b9d5674`.
   No live user configuration/Bin/unrelated-process/association/account/installer/registry/
   UAC/permission/mount/disk effect was selected; passive startup can list WSL.
   Silent read/default behavior, protected-store adoption/recovery, remaining R3/Phase 4-5
@@ -3403,7 +3409,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   teardown evidence. The first fixture failed before launch on an absent optional field.
   Final SHA: `DFCC3BD20314A1629E9F9E82B837AAC977671A667764DC8B904EC5C4FCF59CA5`.
   Evidence: `refactor-configuration-owners/{final-pixels,recovery-resolved-final}.json`;
-  earlier images/reports are retained. Native-path checkpoint is `e0a25ae`.
+  earlier images/reports are retained. Native-path checkpoint is `2bfb91a`.
   Only owned configuration/files/processes were changed; no real user configuration,
   Bin, unrelated program, account, installer, registry, UAC, permission, mount or disk
   mutation was selected. Passive startup can list WSL.
@@ -3435,7 +3441,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   SHA: `C8A6C7466B886235E7E8D84217AA78704F8FE2145A161D8B6E0599B3C6F7A1C7`.
   Evidence: `refactor-saved-search-stores/{folders,advanced}-final.{json,png}` and
   `refactor-configuration-owners/recovery-resolved-{sf,as}.{json,png}`.
-  Parent configuration checkpoint is `295525c`. Only owned fixtures/configurations
+  Parent configuration checkpoint is `d25856c`. Only owned fixtures/configurations
   are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
   Linux permission/mount/disk action is selected; passive startup can list WSL.
   Journal/queue, Linux records, update/launcher metadata, the other tracked R3/Phase 4-5
@@ -3473,7 +3479,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   SHA: `7C56FC5537FAC093022C078ABF6BB26FCB4D0F0AB16920FE9B14350D36DF27BA`.
   Evidence: `refactor-app-composition/operation-stores-history-verification.json` and
   `refactor-configuration-owners/recovery-resolved-{journal,queue}.{json,png}`.
-  Parent saved-search checkpoint is `6ac1c36`. Only owned fixtures/configurations
+  Parent saved-search checkpoint is `491114b`. Only owned fixtures/configurations
   are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
   Linux permission/mount/disk action is selected; passive startup can list WSL.
   Arbitrary namespace CAS and power-loss durability are not claimed. Legacy path-only
@@ -3508,7 +3514,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   equivalence claim. SHA:
   `3C69949CB304BF495DD5A753BCA3DCC0FF5EF952D23559B6105E8874B3CDDF37`.
   Evidence: `refactor-configuration-owners/{recovery-resolved-mounts,mount-record-final}.{json,png}`.
-  Parent operation-store checkpoint is `911f8ba`. Only owned fixtures/configurations
+  Parent operation-store checkpoint is `d1a3a59`. Only owned fixtures/configurations
   are changed; no user settings/Bin/unrelated program/account/install/registry/UAC/
   Linux permission/mount/disk action is selected; passive startup can list WSL.
   This does not establish delayed physical-device identity, arbitrary-writer CAS or
@@ -3538,7 +3544,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Pillow-based method verifies alpha and raw bytes without adding dependencies.
   SHA: `3F0CAF3F9BE8E77424EB5EFF278379978E81D86A68AEEBFBE54E9FFBE506DF8B`.
   Evidence: `refactor-configuration-owners/{mount-record-shared-store,shared-store-pixels}.json`.
-  Parent mount checkpoint is `7254286`. No user/Bin/unrelated program/account/
+  Parent mount checkpoint is `8e06822`. No user/Bin/unrelated program/account/
   installation/registry/UAC/permission/mount/disk effect; passive startup can list WSL.
   The launcher does not consume the new store yet. Trust/versions corruption and
   publication adoption, broader optional service extraction, the remaining tracked
@@ -3567,7 +3573,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   no downloads, staging or new version is created. No pixel-equivalence claim.
   SHA: `85F769FFCE57693E184903F77A86A976FC59856D67C7E2EB855AE7C9827103E8`.
   Evidence: `refactor-update-tasks/blocked-trust.{json,png}`.
-  Parent shared-store checkpoint is `776479b`. Only owned fixtures/injected effects;
+  Parent shared-store checkpoint is `e95250b`. Only owned fixtures/injected effects;
   no host installation/update/registry/UAC/account/permission/Bin/disk/mount mutation;
   passive startup can list WSL. Launcher metadata, installer/backup/publication
   ownership, legacy history and all other tracked R3/Phase 4-5/final gates remain.
@@ -3606,7 +3612,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   App SHA: `DC7F2D1D5FDD070A85210A96D183566A9A80E97BC37745B732538B5936D96A0C`;
   launcher: `2C8DA26DE47A767DE1438FB49F95B247B43A077448EE11197322BBB2586EB142`.
   Evidence: `refactor-update-tasks/blocked-{versions,trust}-launcher-store.{json,png}`.
-  Parent trust checkpoint is `7190206`. Only owned processes/fixtures or injected
+  Parent trust checkpoint is `3c9af75`. Only owned processes/fixtures or injected
   effects; no host installation/update/registry/UAC/account/permission/Bin/disk/
   mount mutation; passive startup can list WSL.
   Installer JSON matches the retained schema, but its direct state writer,
@@ -3635,7 +3641,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   document diagnostic claim. SHA:
   `FD2A4C5D8D29B5985D1E060C2C243B5AD3EFBBD97E59A0AA7A5C7D3A2110F37F`.
   Evidence: `refactor-content-workers/document-decode{.png,-verification.json}`.
-  Parent launcher checkpoint: `8e37cca`. Only owned fixtures/injected effects;
+  Parent launcher checkpoint: `757f9ec`. Only owned fixtures/injected effects;
   no account/credential/Bin/unrelated program/install/registry/UAC/permission/
   mount/disk mutation; passive startup can list WSL.
   Shared native bounded source reads, failed-extraction index stamps/completeness,
@@ -3674,7 +3680,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   match. No masks/tolerances/raw-zero claim or native error/quit interaction claim.
   SHA: `56E6BA92D35AA8CBC93ACACDEC19A515765389989CD79D58E1611A3E7274469E`.
   Evidence: `refactor-content-workers/document-source{.png,-verification.json}`.
-  Decoder checkpoint: `b5f12c8`. Only owned fixtures/injected effects; no user/
+  Decoder checkpoint: `1120ed6`. Only owned fixtures/injected effects; no user/
   account/credential/Bin/unrelated program/install/registry/UAC/permission/mount/
   disk mutation; passive startup can list WSL. Index stamps/completeness, optional
   backend diagnostics, other tracked R3/Phase 4-5 and full workspace/system/
@@ -3709,7 +3715,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   No masks/tolerances/raw-zero or native Rebuild/error interaction claim. SHA:
   `A92BCAA7D258BDB3C913E012D6594CD18AEC73646EBEFB9A0F35E268787AD1E3`.
   Evidence: `refactor-content-workers/cache-integrity-final{.png,-verification.json}`;
-  parent source checkpoint: `30e4046`. Owned/injected effects only; no user/
+  parent source checkpoint: `4e33a55`. Owned/injected effects only; no user/
   account/credential/Bin/unrelated program/install/registry/UAC/permission/mount/
   disk mutation; passive startup can list WSL. Per-file index diagnostics/retry/
   completeness, optional backends, stamp freshness and all other tracked R3/
@@ -3726,7 +3732,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   formatting, strict content all-target Clippy and whitespace pass
   (`content-stored-path-gate`). Public search types/callers remain unchanged;
   no new app/full-workspace/native UI gate is claimed for this private collector
-  fix. Parent cache checkpoint: `a739b61`.
+  fix. Parent cache checkpoint: `f558f61`.
   Per-file maintenance/retry/completeness, optional backend fallback, precise
   freshness and all other tracked R3/Phase 4-5/final gates remain incomplete.
 
@@ -3757,7 +3763,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   139; alpha/all other pixels match, no masks/tolerances/raw-zero claim.
   SHA: `E59F58D991ABA582F3B6810E75B16953071849B18C2552614DEA55087C8D08F7`.
   Evidence: `refactor-content-workers/pass-integrity{.png,-verification.json}`;
-  parent collector checkpoint: `8ff193b`. Partial/error/quit UI is not native
+  parent collector checkpoint: `252361d`. Partial/error/quit UI is not native
   coverage. Owned/injected effects only; passive startup can list WSL.
   Restart consistency between Tantivy and metadata publication, query-scope/
   optional-backend completeness, precise stamps and all other tracked R3/
@@ -3786,7 +3792,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   masks. No native failure/Rebuild/quit interaction claim. SHA:
   `47965C7BD96CE034A4B884433ECCCBB8E3AD7F4E82BAA782ABCC574FF7B818A4`.
   Evidence: `refactor-content-workers/commit-state{.png,-verification.json}`;
-  parent pass checkpoint: `3885981`. Owned/injected effects only; passive
+  parent pass checkpoint: `1695e14`. Owned/injected effects only; passive
   startup can list WSL. Query-scope/backend completeness, precise invalidation
   and all other tracked R3/Phase 4-5/full workspace/system gates remain open.
 
@@ -3824,7 +3830,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   masks/tolerances/raw-zero/error-or-quit-interaction claim. SHA:
   `1042AF5C86D7C6678639DE91D7133B3464B403F78F5125BD9249F9BB5C87635B`.
   Evidence: `refactor-content-workers/query-coverage-final.png` and
-  `query-coverage-verification.json`; parent: `39324d4`.
+  `query-coverage-verification.json`; parent: `6cf74f3`.
 - Correct literal recall can require a full scoped scan, intentionally trading
   indexed-only completion speed for accuracy. Toolbar previews stay accelerated;
   advanced hints only reorder traversal. Native path aliases are not a proven
@@ -3874,7 +3880,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   their correctly paired acknowledgment. SHA:
   `423CBE092D8882B4F13D018C9ADDC484D85D8A26A359FC9174E1EEA38103F293`.
   Evidence: `refactor-content-workers/watched-stamps-final.png` and
-  `watched-stamps-verification.json`; parent: `8a956ba`.
+  `watched-stamps-verification.json`; parent: `2c3e9c6`.
 - Scoped toolbar live refresh is next: use these paths for nested/excluded-folder
   changes without unrelated global full scans, including name-owner replacement.
   Other tracked R3/Phase 4-5/full workspace/system/regression gates remain open.
@@ -3921,7 +3927,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   tolerances/raw-zero claim. All three final screenshots are visually verified.
   SHA: `7B949EABAB8024BA9830A728CB9D1EE16BE2CD8789F1FF8E8141FD0BD6CF1074`.
   Evidence: `refactor-content-workers/query-scopes-verification.json`; parent
-  `dace307`. No dependency/cache-format changes. Path payload bounds are not hard
+  `5ff7b96`. No dependency/cache-format changes. Path payload bounds are not hard
   RSS bounds; arbitrary physical/provider alias identity, offline edit detection
   and immutable snapshots remain unclaimed. Unix code was not executed here.
 - This completes the tracked content-read integrity family. Symbolic-link/legacy
@@ -3955,7 +3961,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   full-app/workspace claim or host/account/admin/disk changes. Payload bounds are not
   hard RSS or instant interruption guarantees. SDK SHA:
   `F5716D9513CCE6B462B5170A0A2E7E081E191D9BCAC6774F5DECC061497DF443`.
-  Evidence: `refactor-native-search/everything-verification.json`; parent `0a361ae`.
+  Evidence: `refactor-native-search/everything-verification.json`; parent `e034c48`.
   Windows Search row/path/metadata/resource handling and native extraction are next;
   other remaining Phase 3-5/full workspace/system/regression gates remain unfinished.
 
@@ -3996,7 +4002,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   final **15 Windows Search cases pass / one live-index case ignored**, formatting,
   strict app all-target Clippy, app build and whitespace pass
   (`winsearch-rows-final-gate`). No dependencies, formats or package versions change.
-  Evidence: `refactor-native-search/winsearch-verification.json`; parent `738f352`.
+  Evidence: `refactor-native-search/winsearch-verification.json`; parent `84c01ef`.
 - No live SystemIndex/Everything query, user data/admin/disk action or new UI/
   full-app/workspace equivalence is claimed. Native provider integration remains
   opt-in with an explicitly owned indexed root. Query-root/provider identity,
@@ -4014,7 +4020,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   still release, and cleanup diagnostics remain observable after stopping.
   The native work cap is shared with application SQL TOP. Owned COM fixtures
   move with the adapter; literal-file date filtering stays with app policy.
-- Six source comparisons against `8f14b98` verify unchanged Everything transport
+- Six source comparisons against `7005e2b` verify unchanged Everything transport
   after declared visibility/scope/live-test/comment relocation, its scope and
   opt-in live test, Windows SQL/scope helpers, native resource guards and result
   policy after explicit sink-control-flow/report-borrow adaptation.
@@ -4034,7 +4040,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   its corrected six comparisons pass (`search-extraction-source-proof-final`).
   Neither is an original-source behavioral-red claim.
 - Evidence: `refactor-native-search/extraction-verification.json`; parent
-  `8f14b98`. No live index, user data/admin/disk action or new UI/full-app/
+  `7005e2b`. No live index, user data/admin/disk action or new UI/full-app/
   workspace equivalence claim. Remaining platform extraction, provider/native
   root identity, other Phase 3-5 and full workspace/system/regression gates
   remain unfinished.
@@ -4044,7 +4050,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   and shell/terminal launch wrappers now live in platform's `desktop` adapter.
   The app facade forbids unsafe code and retains app-specific update-aware
   executable selection and its original error before elevated dispatch.
-- Every moved function body matches `ac0307f` after the declared import/signature/
+- Every moved function body matches `371cb1a` after the declared import/signature/
   launch-target split, safety comments and Rustfmt (`desktop-extraction-source-proof`).
   Existing discovery, fallback, argument and COM policies deliberately remain;
   this move is not a fix for their separately tracked diagnostics, native-path
@@ -4055,7 +4061,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   (`desktop-extraction-gate`, `desktop-extraction-launch-gate`).
   Only the existing Windows Diagnostics/Debug binding feature is declared in
   platform; package versions and lockfile are unchanged.
-- Evidence: `refactor-platform/desktop-verification.json`; parent `ac0307f`.
+- Evidence: `refactor-platform/desktop-verification.json`; parent `371cb1a`.
   Tests use injected accepted effects; no actual shell association/terminal/UAC,
   discovery/registry mutation or new native UI/full-app/workspace claim.
   Symbolic-link producer compatibility remains open: the documented handle-based
@@ -4074,7 +4080,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   separator. All **eleven selected cases pass** (four app/seven Core path),
   with formatting, strict app all-target Clippy, app build and whitespace
   (`wsl-places-caption-red`, `wsl-places-caption-gate`).
-- Parent: `40bd9f9`. No live WSL invocation, native UI/pixel-equivalence or full
+- Parent: `e210981`. No live WSL invocation, native UI/pixel-equivalence or full
   workspace claim. Native discovery diagnostics remain the separate open Places
   adapter work; other pending Phase 3-5/final gates are not declared complete.
 
@@ -4102,10 +4108,10 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   (`places-discovery-targeted-gate`, `places-discovery-strict-gate`,
   `places-discovery-final-gate`). The initial byte-array Clippy correction
   is not behavioral-red evidence. No dependency/version changes.
-- Evidence: `refactor-platform/places-verification.json`; parent `8711431`.
+- Evidence: `refactor-platform/places-verification.json`; parent `4b3e7a0`.
   Tests inject registry/drive/UNC sources: no live discovery, registry mutation,
   WSL invocation, mount/disk change or new native UI/full-app/workspace claim.
-  Blank captions were fixed separately in `8711431`. Other remaining
+  Blank captions were fixed separately in `4b3e7a0`. Other remaining
   platform/provider/identity, Phase 3-5 and final regression gates are unfinished.
 
 ### Native appearance platform boundary (complete)
@@ -4114,7 +4120,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   The accent and chrome UI modules forbid unsafe code; they retain RGB-to-egui
   conversion and exhaustive Settings-to-native backdrop projection.
 - All four native bodies, the unchanged chrome painter/input prefix and both
-  presentation projections match `0c59203` after the declared imports/types/
+  presentation projections match `21e8f14` after the declared imports/types/
   safety comments/RGB adaptation. Existing optional-accent, app-mode and
   older-Windows best-effort DWM fallbacks are deliberately unchanged.
   Seven source checks pass (`appearance-extraction-source-proof`).
@@ -4122,7 +4128,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   strict platform/app all-target Clippy, app build and whitespace
   (`appearance-extraction-gate`). Platform declares the already-used DWM/
   Controls binding features; no package versions or lockfile change.
-- Evidence: `refactor-platform/appearance-verification.json`; parent `0c59203`.
+- Evidence: `refactor-platform/appearance-verification.json`; parent `21e8f14`.
   No new host registry write, native window/material activation, pixel-equivalence
   or full-app/workspace claim. Remaining platform extraction, provider/identity,
   Phase 3-5 and full workspace/system/regression gates remain unfinished.
@@ -4131,7 +4137,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - OLE drag transport/PIDL ownership and native pointer/window sampling now live
   in platform. The drag view forbids unsafe code and retains egui coordinates/
   modifiers, scripted-input policy, transfer/refusal behavior and painting.
-- Six source comparisons against `8a6edc8` preserve transport/cleanup, native
+- Six source comparisons against `ed027b6` preserve transport/cleanup, native
   sampling conditions, modifier projection and the view/controller/painter
   bodies (`dragdrop-extraction-source-proof`). The existing Explorer-style
   drop-policy regression passes, with formatting, isolated strict platform/app
@@ -4162,7 +4168,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   (`dragdrop-shell-paths-final-gate`). Shared owned fixtures fail on unsuccessful
   normal cleanup; the final six native cases/Clippy pass and no fixture roots
   remain (`dragdrop-shell-paths-cleanup-gate`).
-- Evidence: `refactor-platform/dragdrop-paths-verification.json`; parent `8112d86`.
+- Evidence: `refactor-platform/dragdrop-paths-verification.json`; parent `df3261d`.
   No actual native drag/drop, clipboard, association, external application,
   user data or new UI/full-app/workspace claim. These checks are not a physical
   identity guarantee across delayed external effects. Other launch/menu paths,
@@ -4191,7 +4197,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   different display alias, and persists the exact native UTF-16 folder.
   Both owned files retain their bytes and exact nonrecursive cleanup passes.
   Evidence: `refactor-platform/elevation-paths-verification.json` and
-  `elevation-startup.png`; parent `3e5c266`. Binary SHA:
+  `elevation-startup.png`; parent `19b1806`. Binary SHA:
   `FBACC31D98EC12BE903706D6F4B1495F491BF1C68A1295BBFD6C5F8F4C8E718E`.
   No UAC/elevation, association, terminal, Explorer reveal, diagnostic dump or
   full-workspace claim. Passive startup can list WSL; its native error 64 is
@@ -4219,7 +4225,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   launch-owner), formatting, isolated strict platform/app all-target Clippy,
   app build and whitespace (`native-terminal-paths-gate`).
   Evidence: `refactor-platform/terminal-paths-verification.json`;
-  parent `549772c`. No interactive terminal/profile, actual WSL, association,
+  parent `56f5107`. No interactive terminal/profile, actual WSL, association,
   UAC, user files, new native UI or full-workspace test was invoked.
   This does not prove external programs honor every namespace or retain a
   delayed object identity. Explorer/menu paths, shell lifetime and remaining
@@ -4240,7 +4246,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Selection is injected: no actual Explorer window/verb/association/clipboard/drag/
   UAC, delayed physical-object lease, native UI or full-workspace claim.
   Evidence: `refactor-platform/explorer-selection-verification.json`; parent
-  `7d05641`. Menu paths/targets, shell lifetime and remaining Phase 3-5/final
+  `bd536ad`. Menu paths/targets, shell lifetime and remaining Phase 3-5/final
   workspace/system/regression gates remain unfinished.
 
 ### Original intercepted menu targets (complete)
@@ -4257,7 +4263,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   actual menu/clipboard/mutation/association/Properties/UAC, physical-object lease,
   native UI or full-workspace claim.
   Evidence: `refactor-platform/shell-original-target-verification.json`; parent
-  `e008055`. Native menu input/resources, COM/dialog lifetime and other Phase 3-5/
+  `4e5d1e5`. Native menu input/resources, COM/dialog lifetime and other Phase 3-5/
   final workspace/system/regression gates remain unfinished.
 
 ### Balanced native file dispatch (complete)
@@ -4274,7 +4280,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - No real association/verb/UAC/Properties/Explorer/terminal dispatch or native UI/
   full-workspace claim. File-dispatch completion is not launched-app, URI/namespace
   or arbitrary-extension completion. Evidence:
-  `refactor-platform/desktop-dispatch-verification.json`; parent `bcedc55`.
+  `refactor-platform/desktop-dispatch-verification.json`; parent `10622b3`.
   Menu native input/resources/thread lifetime, bookmark activation and remaining
   Phase 3-5/full workspace/system/regression gates stay unfinished.
 
@@ -4297,7 +4303,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Alpha/every other pixel matches the older resources reference, with no masks/
   tolerances/recaptures or full-image equality claim for those two scenes.
   SHA: `2B52F3E3174EADBE7F63A2A784ACE070C00729E4223FBC0193DBDC5B70CE5751`.
-  Evidence: `refactor-platform/window-input-verification.json`; parent `ade70d8`.
+  Evidence: `refactor-platform/window-input-verification.json`; parent `67df2da`.
   No physical keyboard/clipboard/drag/association/admin/device mutation or full
   workspace claim; passive startup can list WSL. Menu input/resources/thread
   lifetime, other Phase 3-5/final workspace/system gates remain unfinished.
@@ -4317,7 +4323,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   app build and whitespace (`native-menu-input-gate`). Actual owned PIDLs resolve
   to the original native/extended-file identities, distinct from display aliases;
   literal-parent and NUL requests fail without touching either file.
-  Evidence: `refactor-platform/menu-input-verification.json`; parent `17805e7`.
+  Evidence: `refactor-platform/menu-input-verification.json`; parent `9037681`.
   No actual menu/verb/clipboard/association/Properties/UI/full-workspace claim.
   Native thread-reference/dialog lifetime, bookmark activation and remaining
   Phase 3-5/full workspace/system/regression gates remain unfinished.
@@ -4344,7 +4350,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   A separate bounded child creates/queries/releases real selected/background menus
   without showing/invoking them, retaining exact owned file bytes.
 - Microsoft shell-reference/EnumThreadWindows/IME contracts and exact evidence:
-  `refactor-platform/shell-lifetime-verification.json`; parent `6d96711`.
+  `refactor-platform/shell-lifetime-verification.json`; parent `d27c4a2`.
   This supports cooperating references and creating-thread windows, not arbitrary
   noncooperating extensions, external dialogs/processes/services or cloud upload flushing.
   No actual menu/Properties/association/clipboard/UAC invocation or full-workspace/native
@@ -4356,7 +4362,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   in `lucis-rover-platform::shell_menu`. The app facade forbids unsafe code and maps
   the seven native actions exhaustively to the original commands; request ownership,
   reply ordering, original targets and shutdown waiting remain feature-owned.
-- Source comparisons against `0afbe42` preserve native host/menu/invocation bodies,
+- Source comparisons against `d6478d8` preserve native host/menu/invocation bodies,
   all four moved native regressions/helpers and request labels after the declared
   cross-crate adaptations and Rustfmt. An explicit development-only `test-support`
   feature preserves real private-host probes without a production callback API.
@@ -4374,7 +4380,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   `[1733,1111,1742,1123)`, max delta 105; alpha/all other pixels match. No masks,
   tolerances, recaptures or full-image Go-to equality claim.
   App SHA: `AC695B336AE2B56BB07DBC8D2B5150DFF1DF272C57F680A995F5AE9EC9E2A8CE`.
-  Evidence: `refactor-platform/shell-extraction-verification.json`; parent `0afbe42`.
+  Evidence: `refactor-platform/shell-extraction-verification.json`; parent `d6478d8`.
   No actual menu/verb/clipboard/association/Properties/UAC/arbitrary-extension or
   full-workspace guarantee. Passive startup can list WSL. Bookmark activation,
   remaining native adapters and other Phase 3-5/final gates remain unfinished.
@@ -4388,7 +4394,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   suffixes and incomplete schemes. All **eight Core path cases** pass, formatting,
   strict Core all-target Clippy and whitespace pass (`native-path-ftp-red`,
   `native-path-ftp-gate`). No native UI/full-app/workspace claim.
-  Parent shell extraction: `c19fba6`. Bookmark metadata and the broader provider/
+  Parent shell extraction: `30b994f`. Bookmark metadata and the broader provider/
   native-identity, Phase 3-5/final gates remain incomplete.
 
 ### Native bookmark activation metadata (complete)
@@ -4407,7 +4413,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - Native shell path/input work is complete within the checked adapter contracts;
   unsupported shell literal names fail explicitly rather than selecting aliases.
   No actual association/menu/FTP/network/clipboard/UAC/UI/full-workspace or delayed
-  physical-object guarantee is claimed. Parent: `6a316af`. Remaining platform/
+  physical-object guarantee is claimed. Parent: `871a01d`. Remaining platform/
   provider/identity/store, Phase 5 and final system/regression gates remain open.
 
 ### Native media platform extraction (complete)
@@ -4415,7 +4421,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   `lucis-rover-platform::media`. The app facade forbids unsafe code and retains
   exact extension selection/thumbnail adaptation. Software WARP rendering,
   scoped MTA use, output types, labels and optional-handler behavior are unchanged.
-- Source comparisons against `9bbf243` preserve all native media bodies after
+- Source comparisons against `31a1b12` preserve all native media bodies after
   declared imports/public visibility/safety comments and Rustfmt; all three retained
   app policy/thumbnail functions are identical. Existing PDF/WAV tests moved with
   the implementation and now use exclusive asserted-cleanup platform fixtures.
@@ -4454,7 +4460,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   `native-clipboard-default-feature-gate`). Ten native-format/ownership cases and
   the headless incomplete-transfer regression are new. The first platform lint
   failures were import/chunk-iterator development issues, not behavioral-red evidence.
-  Evidence: `refactor-platform/clipboard-integrity-verification.json`; parent `fe076d2`.
+  Evidence: `refactor-platform/clipboard-integrity-verification.json`; parent `a6331d0`.
   Existing Windows binding features only; no package/version/lockfile changes.
 - Tests use private allocations, injected publication/clear callbacks and an invisible
   owned window; none opens, reads or mutates the shared real clipboard. Real Explorer
@@ -4466,7 +4472,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - Volume roots/IDs, available space, fixed-drive classification and long-name
   expansion now live in `platform::fs::volume`. App `winops` retains Ops/recycle
   composition and forwarding, and now forbids unsafe code.
-- All six moved native/helper bodies match `e041847` after declared visibility/name,
+- All six moved native/helper bodies match `553508e` after declared visibility/name,
   safety comments, blank-line normalization and Rustfmt. Existing optional failures,
   the legacy volume-ID fallback and name-expansion policies remain unchanged;
   this is not a new provider/native-identity or error-integrity guarantee.
@@ -4488,7 +4494,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   progress, target navigation and presentation remain app-owned.
 - Eight native bodies/blocks, both declared app projections, six retained app
   collection/navigation/diagnostic bodies and all attribute constants match
-  `051801c` after imports/public visibility, existing osfs expansion, comments
+  `cfed368` after imports/public visibility, existing osfs expansion, comments
   and Rustfmt. Optional native facts, estimation/fallback policy and strings
   are preserved. This extraction does not establish delayed edit-target guards
   or comprehensive optional-native-fact diagnostics.
@@ -4515,7 +4521,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   paths, bounded reads, fake-Bin callbacks, protected operations and native facts
   retain their previous results. No dependency or persistence-format changes.
   Evidence: `refactor-platform/filesystem-io-extraction-verification.json`;
-  parent `7ee3236`.
+  parent `2bac4f3`.
   No real Bin/user-program/WSL permission mutation or new UI/full-workspace/final
   system claim. Recycle receipt/record/native-boundary extraction is next;
   other tracked Phase 3-5/final workspace/system/regression work remains unfinished.
@@ -4527,7 +4533,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   with app forwarding. Platform can now own native recycle transport without
   depending on Ops or changing operation/history JSON.
 - Ticket and all receipt declarations/implementations, plus all three codec
-  bodies, match `1f83d74` after declared imports/visibility and Rustfmt.
+  bodies, match `4de286b` after declared imports/visibility and Rustfmt.
   All **59 selected cases pass / three ignored** (50 app/nine Ops), including
   owned fake-Bin callbacks, native record round trips, operation/history and
   scan-accounting consumers. Formatting, isolated strict platform and Ops/app
@@ -4544,7 +4550,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - Correlated `IFileOperation` transport, callback state and receipt verification
   now live in `platform::fs::recycle::shell`. The unsafe-free app facade injects
   its existing direct-path adapter; platform has no Ops/app dependency.
-  All native production source matches `03ef1a4` after the declared public
+  All native production source matches `9681a72` after the declared public
   signatures/direct callback, preserving flags, COM policy and partial/uncertain
   receipts. The existing windows-core dependency moves from test-only to normal
   Windows use for the production COM implementation macro; no versions change.
@@ -4572,7 +4578,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   all-target Clippy/build/whitespace pass (`native-storage-range-red`,
   `native-storage-buffer-integrity-gate`). Existing health precedence and mount
   projection cases retain their behavior. Evidence:
-  `refactor-platform/storage-buffer-integrity-verification.json`; parent `2b2b72f`.
+  `refactor-platform/storage-buffer-integrity-verification.json`; parent `7fc23a0`.
   Tests use supplied bytes only; no hardware/SMART/eject/mount/admin query or
   native UI/full-workspace/system gate. Optional native diagnostics, delayed
   device identity and extraction remain separate unfinished work.
@@ -4587,7 +4593,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - One shared native drive-mask primitive retains all four consumers' existing
   zero/error/order policies. Whole storage production/all three test bodies,
   WinFsp lookup, storage letter projection and both other mask consumers match
-  `d3a91a9` after declared imports/forwarding/safety comments and Rustfmt.
+  `551d638` after declared imports/forwarding/safety comments and Rustfmt.
   Existing optional/error/lossy-native-name policies and WMI lifetime limitations
   are intentionally unchanged; diagnostics/device-identity fixes remain open.
 - All **35 selected cases pass** (eleven platform/24 app), formatting, isolated
@@ -4609,7 +4615,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Index/library tests enforce `#![forbid(unsafe_code)]` and the direct Windows
   dependency is replaced by the existing local platform crate.
 - Native transport, discovery and priority bodies are source-verified against
-  `03cc391` after declared consumer/import/shared-mask adaptations. Index record,
+  `1c6cb40` after declared consumer/import/shared-mask adaptations. Index record,
   decoder, wire and existing tests remain unchanged. The supervised child test
   reuses the already shared no-window constant.
 - All **37 selected cases pass** (eighteen index/nine helper/ten app), formatting,
@@ -4637,7 +4643,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   workspace denies unsafe for auxiliary targets too, with the one explicit
   Windows-platform exception; platform still denies undocumented unsafe blocks.
 - Ten moved native/validation bodies and 21 retained helper bodies are source-
-  verified against `83a2ec5`. Native pipe flags/handle/error behavior, launcher
+  verified against `26601fd`. Native pipe flags/handle/error behavior, launcher
   outside-message code and the shared message body match after declared seams.
   The existing SystemInformation feature moves to platform; Cargo.lock only drops
   the helper's direct Windows edge. No package versions or persistence formats change.
@@ -4677,7 +4683,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   the generated installer is **not executed**, and exact fixture files are cleaned.
   Evidence: `refactor-update-tasks/installer-version-store-verification.json`.
   No host installation, optional component, registry/UAC/account/mount/disk/Bin
-  action is run. Native-isolation checkpoint is `7c71530`; final workspace/system,
+  action is run. Native-isolation checkpoint is `d421211`; final workspace/system,
   backup/restore/publication ownership and other remaining Phase 3-5 work stay open.
 
 ### Exact-byte protected JSON resolution (complete)
@@ -4693,7 +4699,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Clippy and whitespace pass (`exact-json-resolution-gate`). The added reopen assertion
   also passes the focused services gate. No production restore caller adopts the API
   yet; this is the prerequisite for protected version configuration snapshots.
-  Installer selection is committed as `5829c15`. Backup/restore, update publication
+  Installer selection is committed as `6599355`. Backup/restore, update publication
   and the remaining Phase 3-5/final workspace/system gates stay open.
 
 ### Protected version configuration snapshots (complete)
@@ -4731,7 +4737,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   All effects use owned files/injected outcomes; no real clipboard/Bin/account/credential/
   installer/UAC/registry/mount/disk mutation. Passive startup can request read-only WSL list.
   One existing base64 dependency edge, no version changes. Exact-byte prerequisite is
-  `63a647e`; arbitrary namespace CAS/power-loss safety, update package publication/cleanup,
+  `ce79e1f`; arbitrary namespace CAS/power-loss safety, update package publication/cleanup,
   other Phase 3-5 and full workspace/final system/regression gates remain unfinished.
 
 ### Creator-bound directory publication prerequisite (complete)
@@ -4747,7 +4753,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   strict platform/services/launcher/app all-target Clippy and whitespace pass
   (`created-directory-publication-behavioral-red`, `created-directory-publication-gate`).
   No new native UI/full-workspace/final-system or arbitrary namespace/power-loss claim.
-  Snapshot checkpoint: `de1650a`. Update package/publication/cleanup adoption and all other
+  Snapshot checkpoint: `3e4cc40`. Update package/publication/cleanup adoption and all other
   tracked Phase 3-5/final gates remain incomplete.
 
 ### Headless update artifact service prerequisite (complete; app adoption pending)
@@ -4820,7 +4826,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   Existing local launcher/Zip dependency edges only, unchanged versions.
   This is cooperating-client lifecycle safety, not arbitrary local tampering/namespace
   CAS, power-loss, legacy-cleaner or external-descendant guarantees. Artifact checkpoint:
-  `dbaf916`. Production download/extraction adoption, other R3/Phase 4-5 and full
+  `dc3a990`. Production download/extraction adoption, other R3/Phase 4-5 and full
   workspace/final system/regression gates remain unfinished.
 
 ### Bounded producer-owned update delivery (complete)
@@ -4859,7 +4865,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   no external download, user signing key, installer/UAC, credential/account, shared
   clipboard/Bin, registry/mount/disk mutation. Passive startup can list WSL.
   No new dependencies/versions or namespace-CAS/power-loss/tampering guarantee.
-  Parent lifecycle checkpoint: `fcb7953`. Startup health-marker protection is next;
+  Parent lifecycle checkpoint: `2b2334f`. Startup health-marker protection is next;
   other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
 
 ### Protected startup health acknowledgment (complete)
@@ -4896,11 +4902,11 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   external download, installer/UAC, shared clipboard/Bin, registry/mount/disk mutation.
   Passive startup can list WSL. No dependencies/versions changed. Empty historical
   markers are not authenticated per-launch tokens; arbitrary namespace CAS/power-loss
-  guarantees are not added. Publication checkpoint: `7526987`. Protected-store closure,
+  guarantees are not added. Publication checkpoint: `9596913`. Protected-store closure,
   other R3/Phase 4-5 and full workspace/final system/regression gates remain unfinished.
 
 ### Typed runtime configuration adoption (complete)
-- Audited the managed runtime JSON paths at `0d1e474`, including serializer imports,
+- Audited the managed runtime JSON paths at `49d95ea`, including serializer imports,
   configuration filenames, explicit write entrypoints, launcher selection and the Inno
   installer. No remaining legacy `read_config`/`write_config`, defaulted `load()` or
   ignored `save()` callsite was found in the Rust workspace. Remaining JSON consumers
@@ -4967,7 +4973,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 
 ### Configuration corruption/recovery closure (complete)
 - Audited the production load, save, review, resolution and close paths after typed-store
-  adoption (`75d9646`) and retained-object publication protection (`7cbec4d`).
+  adoption (`4332931`) and retained-object publication protection (`05fe8e7`).
   Malformed/unreadable/oversized inputs and unsupported owner schema versions remain
   explicit errors. Ordinary App fallback models are in-memory only: blocked owners cannot
   publish defaults over the original file. Genuine absence retains compatible initial state.
@@ -5137,8 +5143,8 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   handling and the other remaining Phase 3-5/final gates still require work.
 
 ### Native advanced-search roots (complete)
-- Restart recovery confirmed commits through `d70df37`, all five interrupted edits,
-  the SQL task prerequisites and the original backup at `5d982ce` were intact.
+- Restart recovery confirmed commits through `4c537d1`, all five interrupted edits,
+  the SQL task prerequisites and the original backup at `0b446cd` were intact.
   The saved red regression proves a root ending in a space searched its trimmed
   sibling instead. The recovered changes were not treated as already verified.
 - The drawer now carries native paths into Core's existing `PathDraft`. Selecting
@@ -5178,7 +5184,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   gates remain open.
 
 ### Restart recovery workspace regression (complete; not the final system gate)
-- After native search-root and drag/drop commits `01e89f8`/`faace64`, a fresh
+- After native search-root and drag/drop commits `8e6ac09`/`03f4aff`, a fresh
   locked/offline workspace run passes **1,209 runnable tests / ten ignored**, including
   all 718 runnable app cases, 115 Ops, 183 platform and 49 shared-service cases.
   Evidence: session `refactor-native-location/restart-workspace-regression.log`.
@@ -5403,7 +5409,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   lockfile change. Its normal graph has no egui, eframe, epaint or winit dependency.
   The existing unsafe prohibition remains. The native Git adapter remains
   Windows-gated; this does not add a Unix process implementation.
-- Fifteen exact source comparisons against `3a6ab0a` cover every moved body/test,
+- Fifteen exact source comparisons against `72eeef0` cover every moved body/test,
   required public visibility/imports, widget, module/facade and caller adaptation
   after Rustfmt. The nineteen Git/scope tests move unchanged; the Windows-specific
   native-name test gains its necessary platform guard. No bug fix is claimed.
@@ -5437,7 +5443,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   failure/retry policy, cancellation and actual-exit ownership remain. The same
   300-ms interval drives UI polling and the worker's existing idle receive wait.
   No new dependencies, versions, JSON formats or native policies change.
-- Eight exact source comparisons against `0d02d4a` verify all moved code,
+- Eight exact source comparisons against `9ddfd00` verify all moved code,
   bootstrap/module/visibility adaptations and both timestamp resets. All six
   original lifecycle cases move unchanged. An incorrect Changes import in the
   first app compile is corrected before final gates; it is not behavioral-red
@@ -5451,7 +5457,7 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
 - Native app 7248 exits zero, preserves exact repository/tab/five file hashes
   and displays the same 13-B folder size/main/four changes. The accepted
   `refactor-services-git/after.png` is reused only after checking its binary hash
-  against the pre-split `0d02d4a` source binary. All **2,052,000 RGBA pixels**
+  against the pre-split `9ddfd00` source binary. All **2,052,000 RGBA pixels**
   match, with zero masks/tolerances or recapture. The owned fixture is cleaned.
   The replay includes scripted F5; independent command acknowledgment remains
   R4 CI work and is not inferred solely from unchanged pixels. Evidence:
@@ -5521,7 +5527,7 @@ directory was not exercised; that branch is covered by the injected veto.
 
 ### Producer-owned symbolic links (complete within documented limits)
 - Symbolic creation and copies previously recorded path-only inverses (`Unlink`,
-`Trash`), which `5850289` correctly refused to replay. They now record guarded
+`Trash`), which `e6ba752` correctly refused to replay. They now record guarded
 `UnlinkOwned` history, and Redo/restore rebuilds the exact original reparse data.
 - **Developer Mode compatibility is preserved.** `CreateSymbolicLinkW` (the only
 documented unprivileged producer) returns no handle, and `FSCTL_SET_REPARSE_POINT`
@@ -5880,7 +5886,7 @@ Run after every planned refactor item was finished (evidence in the session arti
   fails closed when Windows or WSL does not expose a usable disk serial.
 
 ### Phase 0 safety baseline (complete; lint enforcement intentionally deferred)
-- Before Phase 0, copied the entire clean repository at `5d982ce` to
+- Before Phase 0, copied the entire clean repository at `0b446cd` to
   `C:\source\LucisRover-backup-20261207`. Verified both trees contain 15,072 files and
   9,742,438,159 bytes; the copy includes `.git`, `target` and `dist`.
 - Captured 11 independent UI screenshots: main, dual pane, command palette, Settings, content
@@ -6210,7 +6216,7 @@ All five audit gaps are fixed (`g1`–`g5`); the untested hardware/admin paths b
 
 ### Search & preview completion (done)
 
-Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already done in `1e9a371`, `d79780c` and `4944277`).
+Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already done in `e08f779`, `4ee0240` and `22a56b2`).
 
 - **Archives** (`archive.rs`): one format layer for ZIP, 7z (`sevenz-rust2`, including AES, BZip2, Deflate and PPMd), tar, tar.gz/tgz, tar.xz/txz (`lzma-rust2`), tar.bz2/tbz2 and tar.zst/tzst (`ruzstd`, multi-frame), plus single `.gz`/`.xz`/`.bz2`/`.zst` files. All pure Rust.
   - `catalog()` lists entries once; `children()` builds a folder view; `walk()` streams entries for extraction.
@@ -6284,10 +6290,10 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 ## Milestone 6 — Search & preview (done)
 
 - Discovery found no whole-drive index, recursive/content search, quick-look viewer, archive browser, file tags, duplicate finder, or disk-usage view. Current-folder filtering and command-palette fuzzy matching already exist.
-- Added asynchronous recursive name/content search: case-insensitive substring or regex, name globs, hidden-file toggle, cancellation, 1,000-result cap, bounded 8 MiB UTF-8 reads, binary/large-file skip counts, and visible traversal errors. Directory symlinks are not followed. Up to 50 saved search definitions persist in a separate JSON settings file and can be reloaded in the search window; they became virtual folders later (`3ce41bd`).
-- Added Spacebar quick look for folders, UTF-8 text, and common images. Text, image file size, and decoded pixel count are bounded. At this stage PDF/audio/video showed only metadata; `8211ba9` later added PDF pages, video frames and media properties.
-- Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Extract all (`4042edc`), 7z/tar reading (`8211ba9`) and writing (`58d6e2c`) came later.
-- `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. (Obsolete since `361f9f7`: `keymap::consume` matches exactly, so order no longer matters.) UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
+- Added asynchronous recursive name/content search: case-insensitive substring or regex, name globs, hidden-file toggle, cancellation, 1,000-result cap, bounded 8 MiB UTF-8 reads, binary/large-file skip counts, and visible traversal errors. Directory symlinks are not followed. Up to 50 saved search definitions persist in a separate JSON settings file and can be reloaded in the search window; they became virtual folders later (`7e7b881`).
+- Added Spacebar quick look for folders, UTF-8 text, and common images. Text, image file size, and decoded pixel count are bounded. At this stage PDF/audio/video showed only metadata; `d883aae` later added PDF pages, video frames and media properties.
+- Added read-only ZIP browsing from double-click, the command palette, or the context menu. Listing runs on a worker thread, caps visible entries at 10,000, filters absolute and traversal paths (including backslash variants), and never extracts or modifies archive contents. Extract all (`fd241dc`), 7z/tar reading (`d883aae`) and writing (`fc6f6d9`) came later.
+- `Ctrl+Shift+F` is ordered before `Ctrl+F` in the shared command table because egui treats extra modifiers as compatible; otherwise the filter command consumed the search shortcut. (Obsolete since `3ff9ae6`: `keymap::consume` matches exactly, so order no longer matters.) UI smoke testing also exposed an over-wide resizable sidebar, now capped at 360 logical pixels.
 - Verified: `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**59 passed, 1 ignored**), and `cargo build --workspace --release`. Focused tests cover search, preview, ZIP listing, and traversal filtering. Screenshot smoke checks show the search dialog opening via `Ctrl+Shift+F`, the normal file pane, and a sample ZIP listing (~40 MB private memory).
 - Completed later (see "Search & preview completion" below and the Everything-style index, tags and duplicate-finder sections): USN/MFT indexing, tags, duplicate finder, disk-usage treemap, syntax-highlighted code preview, PDF/audio/video/photo preview, and 7z/tar archives.
 
@@ -6297,15 +6303,15 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 - New-folder path probing, directory creation, and inline rename now use background operation jobs and the existing undo journal. Completion refreshes/selects the result; successful folder creation still opens inline rename, and failed or cancelled renames restore the edit field when the original folder is still active.
 - Job completion now avoids replacing a newer inline edit or opening a stale rename field after navigating away; a focused unit test covers those pane/edit-state guards.
 - UI smoke test created and renamed a folder successfully. `cargo fmt --all -- --check`, strict workspace Clippy, workspace tests (**60 passed, 1 ignored**), and `cargo build --workspace --release` pass.
-- Followed up later: native shell menus (`96ceb10`), drag-out to other apps (`2033cc5`), and the error dialog with Try again / Skip / Cancel (Milestone 3 (c) notes).
+- Followed up later: native shell menus (`f8e5a1b`), drag-out to other apps (`288a25f`), and the error dialog with Try again / Skip / Cancel (Milestone 3 (c) notes).
 
 ## UI/UX — rejected redesign and reset
 
-- The user rejected the browsing redesign in `6af035c`. Reverted only that checkpoint; all file-manager functionality through `92c03d0` remains intact.
+- The user rejected the browsing redesign in `470dd4f`. Reverted only that checkpoint; all file-manager functionality through `572f8ff` remains intact.
 - Do not treat the rejected light palette, hand-drawn icons, spacing, or toolbar as an approved design system.
 - The user requested research into attractive Windows and Linux file managers and a custom design inspired by their best elements. Agree on a visual mockup before implementing another UI overhaul.
 - UI implementation follow-ups were paused until a direction was approved (it was: see UI v2). The release executable has been rebuilt and its startup screenshot confirms the pre-redesign UI; manual runs no longer show the rejected redesign.
-- Revert checkpoint: `2046880`; the application sources match the pre-redesign reliability checkpoint.
+- Revert checkpoint: `31aa706`; the application sources match the pre-redesign reliability checkpoint.
 
 ### Reference research (direction and mockup approved; built as UI v2)
 
@@ -6404,18 +6410,18 @@ Progress notes for each item are appended below as they land.
   open in the pane under the pointer.
   Tested: in-app move onto a folder row; drag-out moved a file into an Explorer window. Drop-in was
   not re-tested by hand in the UI v2 round.
-  Done later: tabs/breadcrumbs as drop targets (`63a4d57`); drop-in from Explorer onto a folder row,
-  tab or breadcrumb (`ba7446d`).
+  Done later: tabs/breadcrumbs as drop targets (`ba9d986`); drop-in from Explorer onto a folder row,
+  tab or breadcrumb (`a78d2f8`).
 - **Network locations / mapped drives** — mapped network drives appear in the sidebar (tooltip
   "Network drive → \\server\share") and in This PC's "Network locations" group; `\\server\share
   paths open from the address bar. Network page, server shares, map/disconnect and saved network
-  locations came later (`debd4a1`, see "Network").
+  locations came later (`d943f9f`, see "Network").
 - **Share / Send to** — come from the native Windows menu (`shellmenu.rs`, "Show more options" or
   Shift+right-click), so they match Explorer, including third-party Send to targets.
 - **v2-verify — done.** fmt, clippy `-D warnings`, `cargo test --workspace` (74 passed, 2 ignored),
   `cargo build --release` (16.1 MB exe, ~120 MB working set at startup) and a release smoke run.
-  Gaps noted then, all fixed since: checkbox-column gap (`cea6129`), shell menu on cross-folder
-  search results (`a79fdce`), tabs/breadcrumbs as drop targets (`63a4d57`). Still untested: the
+  Gaps noted then, all fixed since: checkbox-column gap (`9aed208`), shell menu on cross-folder
+  search results (`3f3a7cd`), tabs/breadcrumbs as drop targets (`ba9d986`). Still untested: the
   Windows Search index path (WSearch stopped on the dev machine).
 
 ## Network (done; awaiting user's manual test)
@@ -6450,11 +6456,11 @@ customization, Finder-style column view (configurable count, default 3), Everyth
 (clean-room — we do **not** decompile Everything; we use the documented NTFS MFT/USN techniques and
 an Everything-compatible query syntax).
 
-1. **Frameless window** (done, `fa95b15`): `chrome.rs` — `with_decorations(false)`, own caption
+1. **Frameless window** (done, `d656909`): `chrome.rs` — `with_decorations(false)`, own caption
    buttons (46 px, red close), drag + double-click maximize in empty tab-bar space, edge resize via
    `BeginResize` (winit does no hit-testing for undecorated windows), DWM rounded corners + 1 px
    extended frame for the shadow. Aero Snap keeps working (winit keeps `WS_CAPTION`).
-2. **Sidebar tree** (done, `fa95b15`): `navtree.rs` (state, row painting, subfolder loader) +
+2. **Sidebar tree** (done, `d656909`): `navtree.rs` (state, row painting, subfolder loader) +
    `sidebar.rs`. Favorites/Quick access folders expand; LOCATIONS → This PC → drives → folders,
    Network → computers/places → folders, Linux → distros → folders. Indent guides, chevrons,
    double-click toggles, context menu Expand/Collapse, auto-reveal of the current local folder.
@@ -6505,7 +6511,7 @@ User requests and answers (ask_user): gloss = "translucent glass + gentle gradie
 selections"; menu icons = same monochrome MDL2/Fluent set as the toolbar; search = "current folder and
 all subfolders, results in the main file list" using the index engine (no separate window).
 
-1. **Menu icons** (`68bdcc9`): `theme::menu_glyph(label)` maps labels to glyphs, `theme::mi(label)`
+1. **Menu icons** (`3135945`): `theme::menu_glyph(label)` maps labels to glyphs, `theme::mi(label)`
    returns `egui::Atoms` with a 16 px icon gutter; used in every context/sidebar/item menu.
 2. **Dark native "Show more options" menu**: uxtheme ordinals 135 `SetPreferredAppMode` (2 dark /
    3 light) + 136 `FlushMenuThemes` in `shellmenu::set_dark`, called from `apply_settings`.
@@ -6518,7 +6524,7 @@ all subfolders, results in the main file list" using the index engine (no separa
    USB/network/WSL folders scan instead.
 5. **Sidebar toggles**: `side_quick`, `side_recent`, `side_linux`, `frequent_folders` in Settings →
    Appearance → Sidebar.
-6. **Search box** (`f1fa9e1`, `boxsearch.rs`): the toolbar box (Ctrl+F / F3) searches the current
+6. **Search box** (`a54a95c`, `boxsearch.rs`): the toolbar box (Ctrl+F / F3) searches the current
    folder and all subfolders as you type (120 ms debounce) and shows results in the file list
    (`Pane::show_results` / `end_results` / `is_results`; `refresh` is a no-op in results mode).
    Indexed folders use `Index::search` (scoped, live: re-runs when the index epoch/changes move);
@@ -6688,7 +6694,7 @@ Shortcut **Ctrl+Alt+1..9** (user's choice — Ctrl+1..9 already switches tabs). 
   collapsible groups (Library glyph, context "Ungroup"), rows with color dot + shortcut badge,
   context menu Edit/Move up/Move down/Remove. File-list/tree context "Bookmark" / "Add bookmark".
 - `app.rs`: `handle_keys` checks Ctrl+Alt+digit before Ctrl+digit (egui matches Ctrl loosely).
-- Renaming a group was added later (item 19, `d0bbd76`).
+- Renaming a group was added later (item 19, `887553a`).
 
 ## Installer, updates, rollback, admin, Settings window (done; awaiting user review)
 
@@ -6696,22 +6702,22 @@ Reference: `docs/UPDATES.md`. User choices: Inno Setup; rclone bundled, with Win
 Everything, Git and WSL as installer checkboxes plus an in-app Components page; update source
 is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; keep 3 versions;
 "check at startup and tell me".
-- `738ee6a` Settings window: search box (filters rows on every page; "No settings match"),
+- `a49504f` Settings window: search box (filters rows on every page; "No settings match"),
   draggable and resizable.
-- `7832067` Run as administrator (`Cmd::RunAsAdmin`, pane `…` menu and palette; UAC
+- `fb4cee2` Run as administrator (`Cmd::RunAsAdmin`, pane `…` menu and palette; UAC
   relaunch at the same folder; title gets "(Administrator)").
-- `a249df5` Settings > Components: detect, install and update the tools via winget/wsl.
-- `7e4edf5` Launcher crate: versioned `app\<v>` layout, `versions.json`, falls back to the
+- `3668bb8` Settings > Components: detect, install and update the tools via winget/wsl.
+- `498d2ba` Launcher crate: versioned `app\<v>` layout, `versions.json`, falls back to the
   newest good version when one fails to start.
-- `8fd5748` Updater (`update.rs`): check/download/verify (SHA-256 + Ed25519)/extract, config
+- `d4c6614` Updater (`update.rs`): check/download/verify (SHA-256 + Ed25519)/extract, config
   backup, rollback list with "Restart and switch", pruning; `lucis-rover-release` crate
   (keygen/sign); Settings > Updates page. Verified end to end with a test key and a folder
   source.
-- `b3b5ab7` `installer/lucis-rover.iss`, `scripts/package.ps1` (rclone is fetched from GitHub
+- `8811209` `installer/lucis-rover.iss`, `scripts/package.ps1` (rclone is fetched from GitHub
   releases because downloads.rclone.org fails TLS on this network), `scripts/release-key.ps1`.
   Verified: package built, silent install, launcher started the app, silent uninstall
   removed everything.
-- **User to do:** commit `update-key.pub` (done: `0a04adf`, key at `%USERPROFILE%\.lucis-rover\release.key`).
+- **User to do:** commit `update-key.pub` (done: `e17f91b`, key at `%USERPROFILE%\.lucis-rover\release.key`).
   Push to GitHub, add secret `RELEASE_KEY`, then tag `v<version>` and
   `.github/workflows/release.yml` builds, signs and publishes the release (the repo name is
   built in as the default update source). Test the UAC flows (Run as admin, WinFsp/WSL installs)

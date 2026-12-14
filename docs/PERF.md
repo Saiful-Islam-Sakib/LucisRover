@@ -1,6 +1,6 @@
 # Performance baseline
 
-Captured 2026-12-07 at commit `5d982ce` before Phase 0 support-tool changes. These are local
+Captured 2026-12-07 at commit `0b446cd` before Phase 0 support-tool changes. These are local
 debug-build reference points, not performance guarantees or CI thresholds.
 
 ## Environment
@@ -50,7 +50,7 @@ isolated configuration and an explicitly created directory containing exactly 10
 
 | Pipeline | Reported listing time | Private bytes at 2.5 s | Working set at 2.5 s |
 |---|---:|---:|---:|
-| Before migration (`6780e33` binary) | 573 ms | 100 MiB | 176 MiB |
+| Before migration (`be9e524` binary) | 573 ms | 100 MiB | 176 MiB |
 | Owned task, final 16-batch queue, run 1 | 485 ms | 100 MiB | 173 MiB |
 | Owned task, final 16-batch queue, run 2 | 463 ms | 100 MiB | 172 MiB |
 
