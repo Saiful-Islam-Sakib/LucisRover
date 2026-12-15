@@ -28,13 +28,22 @@ recording its commit and verification there, and updating this index after compl
   controls does not make normal Delete permanent. If recycling is unsupported, ask before
   falling back to permanent deletion and allow cancel. A separate permanent-delete
   confirmation preference defaults on and may be turned off by the user.
+- Add Settings > About with the approved product description, app version/build identity,
+  installed/bundled external application versions, author credit, third-party notices and
+  preview-before-copy version/diagnostic information. Keep Updates in its current section;
+  do not move or duplicate its controls. Apache-2.0 is selected for Lucis Rover's original
+  code; applying the license and checking redistribution obligations remain implementation
+  work. Copyright text, the supplied logo and project/support/issue links are deferred
+  decisions; ask the user before filling them in. See Goal 06 for exact approved copy.
 
 Current code: `installer\lucis-rover.iss` offers unchecked winget/WSL tasks without
 presence checks; `scripts\package.ps1` bundles rclone unconditionally;
 `crates\lucis-rover\src\services\tools.rs` inventories five external components;
 Settings > Components has install/update actions and Settings > Search has an Everything
 toggle that is not disabled when absent. Settings > Behavior currently makes Delete
-permanent when "Use the Recycle Bin" is off. These are implementation gaps, not completed goals.
+permanent when "Use the Recycle Bin" is off. There is no Settings > About page; Updates
+already displays the app version and owns update controls. These are implementation gaps,
+not completed goals.
 
 ## Goal tracker
 
@@ -44,7 +53,11 @@ permanent when "Use the Recycle Bin" is off. These are implementation gaps, not 
 | [02: installer choices and packaging](02-installer.md) | Planned | 01 | Pending |
 | [03: Settings install and enablement](03-settings.md) | Planned | 01, 02 | Pending |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Planned | 01, 03 | Pending |
-| [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04 | Pending |
+| [06: About and software information](06-about.md) | Planned; branding items deferred | 01, 03 | Pending |
+| [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04, 06 | Pending |
+
+Goal 06 was added after the original plan; Goal 05 remains the final verification gate.
+Goals 04 and 06 have no dependency on each other.
 
 Implement one goal at a time, keeping relevant tests, formatting and strict Clippy green.
 Record exact results and limitations in the relevant goal and `docs\PROGRESS.md`.

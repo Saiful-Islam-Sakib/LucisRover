@@ -1,6 +1,6 @@
 # Goal 05: release and regression verification
 
-Status: **planned**. Depends on: 02, 03, 04. Commit: pending. Verification: pending.
+Status: **planned**. Depends on: 02, 03, 04, 06. Commit: pending. Verification: pending.
 
 1. Verify install/repair/update/uninstall on disposable Windows environments for
    clean, already-equipped, partially-equipped and offline machines. Inspect the
@@ -18,6 +18,10 @@ Status: **planned**. Depends on: 02, 03, 04. Commit: pending. Verification: pend
    `docs\PROGRESS.md` and applicable release/license notices with the exact delivery
    matrix and offline limitation. Include how to opt out, install later, disable
    without uninstalling, and resolve unsupported Windows capabilities.
+5. Verify Settings > About against the running build and the actual installed component
+   inventory. Check offline license notices in the installer/update/portable artifacts,
+   resolved copyright/branding decisions, safe preview-before-copy behavior and unchanged
+   Updates placement/actions. Do not claim licensing review complete from Cargo metadata alone.
 
 Acceptance: all gates and recorded disposable setup scenarios pass; no default path
  silently installs unselected tools, mutates OS features from a visibility toggle,
