@@ -66,7 +66,7 @@ Updates retains its existing page and update controls.
 | [02: installer choices and packaging](02-installer.md) | Implemented; live validation deferred | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
-| [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | See goal record |
+| [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | `2fa060f`; see goal record |
 | [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04, 06 | Pending |
 
 Goal 06 was added after the original plan; Goal 05 remains the final verification gate.

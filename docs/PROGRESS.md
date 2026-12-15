@@ -30,7 +30,7 @@ work authorized by the user, not a claim that untested integrations are finished
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
-**Goal 06 — Settings > About (2026-12-16):** implemented the approved description/author,
+**Goal 06 — Settings > About (2026-12-16, `2fa060f`):** implemented the approved description/author,
 build/system/component information and preview-before-copy diagnostics without changing
 Updates. The user approved `Copyright 2026 Saiful Islam Sakib` and Apache-2.0. The official
 project `LICENSE`/`NOTICE` and a 708,715-byte `THIRD-PARTY-NOTICES.md` are included offline;
@@ -48,6 +48,12 @@ the installer with owned stand-in binaries. `cargo test -p lucis-rover --bin Luc
 and About/About-narrow smoke on both glow and wgpu pass.
 No signed production release or installer execution is claimed. Logo and support/project
 links remain deferred. Goal 05 is still the final release/regression gate.
+
+**Next:** [Goal 05](plans/optional-integrations/05-verification.md): verify the disposable
+Windows install/repair/update/uninstall matrix, accepted optional installs and failure
+handling; run workspace/renderer/performance/hosted gates; document the delivery/offline
+matrix and verify About/notices against the actual artifacts. Live installation and
+system changes remain limited to separately authorized disposable environments.
 
 **Completed slice: read-only archive tabs.** The user selected archive browsing in normal
 tabs; remote backends are not part of this slice. Foundation `a062062` adds distinct native and

@@ -2,7 +2,7 @@
 
 Status: **complete**; Apache-2.0 copyright and authority are confirmed; logo and
 project/support links remain deferred.
-Depends on: 01, 03. Commit: pending. Verification: recorded below.
+Depends on: 01, 03. Implementation commit: `2fa060f`. Verification: recorded below.
 
 ## Approved scope and copy
 
