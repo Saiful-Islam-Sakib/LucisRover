@@ -6937,6 +6937,8 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 
 ## Optional integrations — Goal 04 (implemented; live validation deferred)
 
+- Goals 03-04 implementation checkpoint: `54c8cab`. Next implementation goal is
+  Goal 06 (Settings > About); Goal 05 remains the final release-verification gate.
 - Scope decision: the Linux toggle remains sidebar-only. Goal 04 will not add a global WSL
   enable/disable control or change This PC, Command Palette, Storage, or Linux mount behavior
   when sidebar visibility changes.

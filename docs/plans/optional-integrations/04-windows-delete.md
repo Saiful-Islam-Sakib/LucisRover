@@ -1,6 +1,6 @@
 # Goal 04: Windows integration and Delete safety
 
-Status: **implemented; live validation deferred**. Depends on: 01, 03. Commit: pending.
+Status: **implemented; live validation deferred**. Depends on: 01, 03. Commit: `54c8cab`.
 Verification: 745 app tests passed / 10 ignored; strict app Clippy, build, formatting,
 whitespace check and 12-scene glow/wgpu UI smoke passed. No live Recycle Bin or system
 setting action was performed.

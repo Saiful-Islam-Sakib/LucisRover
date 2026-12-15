@@ -1,6 +1,6 @@
 # Goal 03: Settings installation and enablement
 
-Status: **implemented; live validation deferred**. Depends on: 01, 02. Commit: pending.
+Status: **implemented; live validation deferred**. Depends on: 01, 02. Commit: `54c8cab`.
 
 Implemented so far:
 
