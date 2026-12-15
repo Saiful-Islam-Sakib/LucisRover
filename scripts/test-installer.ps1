@@ -1,0 +1,144 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$installer = Join-Path $root 'installer\lucis-rover.iss'
+$packaging = Join-Path $PSScriptRoot 'package.ps1'
+$verificationModule = Join-Path $PSScriptRoot 'rclone-verification.psm1'
+$installerText = Get-Content -LiteralPath $installer -Raw
+$packagingText = Get-Content -LiteralPath $packaging -Raw
+$verificationText = Get-Content -LiteralPath $verificationModule -Raw
+
+function Assert-Contains(
+    [string]$Text,
+    [string]$Pattern,
+    [string]$Message,
+    [switch]$Not
+) {
+    $matched = $Text -match $Pattern
+    if ($matched -eq [bool]$Not) {
+        throw $Message
+    }
+}
+
+Assert-Contains $installerText 'Name: "everything".*Flags: unchecked' 'Everything must be optional by default.'
+Assert-Contains $installerText 'Name: "git".*Flags: unchecked' 'Git must be optional by default.'
+Assert-Contains $installerText 'Name: "cloud".*Flags: unchecked' 'Cloud must be optional by default.'
+Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
+Assert-Contains $installerText 'DetectEverything|DetectGit|DetectRclone|DetectWinFsp' 'Setup must detect each optional component.'
+Assert-Contains $installerText 'install --exact --id .* --source winget' 'Optional installations must use exact WinGet package IDs and source.'
+Assert-Contains $installerText 'voidtools\.Everything' 'The Everything WinGet package ID changed unexpectedly.'
+Assert-Contains $installerText 'Git\.Git' 'The Git WinGet package ID changed unexpectedly.'
+Assert-Contains $installerText 'WinFsp\.WinFsp' 'The WinFsp WinGet package ID changed unexpectedly.'
+Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload must survive uninstall.'
+Assert-Contains $installerText 'rclone-LICENSE\.txt' 'The bundled rclone license notice is missing.'
+Assert-Contains $installerText 'RclonePayloadDecisionMade and RclonePayloadDecision' 'The rclone license should only be staged with a newly bundled binary.'
+Assert-Contains $installerText 'onlyifdoesntexist' 'Optional files must not replace existing files.'
+Assert-Contains $installerText 'Name: "wsl"' 'Setup must not offer WSL installation.' -Not
+Assert-Contains $installerText 'Name: "\{app\}\\tools"' 'Uninstall must not recursively remove the tools directory.' -Not
+Assert-Contains $packagingText 'FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA' 'The pinned rclone signing fingerprint is missing.'
+Assert-Contains $packagingText 'Resolve-GpgExecutablePath' 'The GnuPG executable must have a resolved path.'
+Assert-Contains $packagingText 'SHA256SUMS' 'The signed rclone checksum manifest is missing.'
+Assert-Contains $verificationText '\[System\.IO\.FileInfo\]' 'The GnuPG fallback must support a resolved FileInfo path.'
+Assert-Contains $verificationText '\$Command\.FullName' 'The GnuPG fallback must use the resolved executable path.'
+
+$parserTokens = $null
+$parseErrors = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile(
+    $packaging, [ref]$parserTokens, [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) {
+    throw "PowerShell packaging parser errors: $($parseErrors -join '; ')"
+}
+
+Import-Module $verificationModule -Force
+function Assert-Throws([scriptblock]$Action, [string]$Message) {
+    try {
+        & $Action | Out-Null
+    } catch {
+        return
+    }
+    throw $Message
+}
+
+$verificationFixture = Join-Path $env:TEMP "lucis-rclone-verification-test-$([Guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force $verificationFixture | Out-Null
+try {
+    $fingerprint = 'FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA'
+    $otherFingerprint = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    Assert-RcloneKeyFingerprint @("fpr:::::::::$fingerprint") $fingerprint
+    Assert-Throws { Assert-RcloneKeyFingerprint @("fpr:::::::::$otherFingerprint") $fingerprint } `
+        'The key fingerprint check accepted an unpinned key.'
+
+    $validSignature = "[GNUPG:] VALIDSIG $fingerprint 2026-01-01 1 0 4 0 1 8 00 $fingerprint"
+    Assert-RcloneSignatureStatus @($validSignature) $fingerprint
+    $wrongSignature = "[GNUPG:] VALIDSIG $otherFingerprint 2026-01-01 1 0 4 0 1 8 00 $otherFingerprint"
+    Assert-Throws { Assert-RcloneSignatureStatus @($wrongSignature) $fingerprint } `
+        'The signature check accepted an unpinned signer.'
+
+    $archive = Join-Path $verificationFixture 'archive.zip'
+    $manifest = Join-Path $verificationFixture 'SHA256SUMS'
+    [IO.File]::WriteAllText($archive, 'original archive bytes')
+    $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+    [IO.File]::WriteAllText($manifest, "$hash  *rclone-test-windows-amd64.zip")
+    if ((Get-RcloneChecksum $manifest 'rclone-test-windows-amd64.zip') -ne $hash) {
+        throw 'The signed checksum entry was not parsed correctly.'
+    }
+    [void](Assert-RcloneArchiveHash $archive $hash)
+    [IO.File]::WriteAllText($manifest, "$hash  *another-asset.zip")
+    Assert-Throws { Get-RcloneChecksum $manifest 'rclone-test-windows-amd64.zip' } `
+        'The checksum parser accepted a missing asset entry.'
+    [IO.File]::WriteAllText($archive, 'altered archive bytes')
+    Assert-Throws { Assert-RcloneArchiveHash $archive $hash } `
+        'The archive hash check accepted altered bytes.'
+
+    $gpgFile = Join-Path $verificationFixture 'gpg.exe'
+    [IO.File]::WriteAllText($gpgFile, 'stand-in executable')
+    $resolvedGpg = Resolve-GpgExecutablePath (Get-Item -LiteralPath $gpgFile)
+    if (-not (Test-Path -LiteralPath $resolvedGpg) -or
+        (Get-FileHash -LiteralPath $resolvedGpg).Hash -ne (Get-FileHash -LiteralPath $gpgFile).Hash) {
+        throw 'The GnuPG FileInfo fallback resolved an incorrect executable path.'
+    }
+}
+finally {
+    Remove-Item -LiteralPath $verificationFixture -Recurse -Force
+}
+
+$isccCandidates = @(
+    $env:ISCC,
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+$iscc = $isccCandidates | Select-Object -First 1
+if (-not $iscc) {
+    throw 'Inno Setup 6 is required. Set ISCC or install Inno Setup 6 before running this check.'
+}
+
+$fixture = Join-Path $env:TEMP "lucis-rover-installer-test-$([Guid]::NewGuid().ToString('N'))"
+$stage = Join-Path $fixture 'stage'
+$output = Join-Path $fixture 'output'
+New-Item -ItemType Directory -Force `
+    (Join-Path $stage 'app'), (Join-Path $stage 'tools'), $output | Out-Null
+try {
+    [IO.File]::WriteAllText((Join-Path $stage 'LucisRover.exe'), 'stand-in launcher')
+    [IO.File]::WriteAllText((Join-Path $stage 'app\LucisRover.exe'), 'stand-in app')
+    [IO.File]::WriteAllText((Join-Path $stage 'tools\rclone.exe'), 'stand-in rclone')
+    [IO.File]::WriteAllText(
+        (Join-Path $stage 'tools\rclone-LICENSE.txt'),
+        'Permission is hereby granted, free of charge'
+    )
+
+    & $iscc /Q '/DAppVersion=0.0.0-test' "/DStage=$stage" "/O$output" $installer
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
+    }
+    $setup = Join-Path $output 'LucisRover-0.0.0-test-setup.exe'
+    if (-not (Test-Path -LiteralPath $setup) -or (Get-Item -LiteralPath $setup).Length -le 0) {
+        throw 'Inno Setup did not produce the expected installer artifact.'
+    }
+    Write-Output "Installer checks passed; compiled stand-in artifact is $((Get-Item -LiteralPath $setup).Length) bytes."
+}
+finally {
+    if (Test-Path -LiteralPath $fixture) {
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+    }
+}

@@ -13,6 +13,7 @@ param(
     [switch]$SkipInstaller
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'rclone-verification.psm1') -Force
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $version = (Select-String -Path crates\lucis-rover\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -20,6 +21,108 @@ if (-not (Get-Content crates\lucis-rover\update-key.pub -Raw -EA SilentlyContinu
     Write-Warning 'crates\lucis-rover\update-key.pub is empty: this build will not be able to install updates. Run scripts\release-key.ps1 first.'
 }
 if (-not (Test-Path $KeyFile)) { throw "Signing key $KeyFile not found. Run scripts\release-key.ps1 first." }
+
+function Stage-RclonePayload([string]$ToolsDirectory) {
+    $gpg = Get-Command gpg.exe -ErrorAction SilentlyContinue
+    if (-not $gpg) {
+        $git = Get-Command git.exe -ErrorAction SilentlyContinue
+        if ($git) {
+            $gitRoot = Split-Path -Parent (Split-Path -Parent $git.Source)
+            $candidate = Join-Path $gitRoot 'usr\bin\gpg.exe'
+            if (Test-Path $candidate) { $gpg = Get-Item $candidate }
+        }
+    }
+    if (-not $gpg) {
+        throw 'GnuPG is required to verify rclone release signatures. Install GnuPG or use Git for Windows with gpg.exe in usr\bin, then retry. No rclone payload was staged.'
+    }
+    try { $gpgPath = Resolve-GpgExecutablePath $gpg }
+    catch { throw "$($_.Exception.Message) No rclone payload was staged." }
+
+    $fingerprint = 'FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA'
+    $work = Join-Path $env:TEMP "lucis-rclone-verify-$PID-$([Guid]::NewGuid().ToString('N'))"
+    $home = Join-Path $work 'gnupg'
+    $extract = Join-Path $work 'extract'
+    New-Item -ItemType Directory -Force $home, $extract | Out-Null
+    try {
+        $headers = @{ Accept = 'application/vnd.github+json' }
+        if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
+        $release = Invoke-RestMethod -Headers $headers `
+            -Uri 'https://api.github.com/repos/rclone/rclone/releases/latest'
+        $tag = [string]$release.tag_name
+        if ($tag -notmatch '^v\d+\.\d+\.\d+$' -or $release.draft -or $release.prerelease) {
+            throw "The rclone latest-release response has an invalid stable tag: '$tag'."
+        }
+
+        $assetName = "rclone-$tag-windows-amd64.zip"
+        $asset = @($release.assets | Where-Object name -ceq $assetName)
+        if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or
+            $asset[0].size -le 0 -or $asset[0].size -gt 100MB) {
+            throw "The expected rclone release asset '$assetName' is missing or outside the 100 MiB build limit."
+        }
+        $assetUri = [Uri]$asset[0].browser_download_url
+        $expectedPath = "/rclone/rclone/releases/download/$tag/$assetName"
+        if ($assetUri.Scheme -ne 'https' -or $assetUri.Host -ne 'github.com' -or
+            $assetUri.AbsolutePath -cne $expectedPath) {
+            throw "The rclone release asset URL did not match the official repository and tag: $assetUri"
+        }
+
+        $zip = Join-Path $work $assetName
+        $sums = Join-Path $work 'SHA256SUMS'
+        $clearSums = Join-Path $work 'SHA256SUMS.verified'
+        $downloadUrl = "https://downloads.rclone.org/$tag/SHA256SUMS"
+        & curl.exe -fsSL --retry 2 --max-filesize 104857600 -o $zip $assetUri.AbsoluteUri
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't download the rclone release asset (curl exit $LASTEXITCODE)." }
+        & curl.exe -fsSL --retry 2 --max-filesize 1048576 -o $sums $downloadUrl
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't download rclone's signed SHA256SUMS (curl exit $LASTEXITCODE)." }
+        if ((Get-Item -LiteralPath $zip).Length -ne $asset[0].size) {
+            throw "The downloaded rclone archive size did not match the GitHub release metadata."
+        }
+
+        $keyOutput = & $gpgPath --batch --homedir $home --keyserver hkps://keyserver.ubuntu.com --recv-keys $fingerprint 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Couldn't retrieve the pinned rclone signing key. GnuPG output: $($keyOutput -join ' ')"
+        }
+        $keyOutput = & $gpgPath --batch --homedir $home --with-colons --fingerprint --list-keys $fingerprint 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Couldn't inspect the imported rclone signing key. GnuPG output: $($keyOutput -join ' ')"
+        }
+        Assert-RcloneKeyFingerprint $keyOutput $fingerprint
+
+        $verifyOutput = & $gpgPath --batch --homedir $home --status-fd 1 `
+            --output $clearSums --decrypt $sums 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "The rclone SHA256SUMS signature did not verify. GnuPG output: $($verifyOutput -join ' ')"
+        }
+        Assert-RcloneSignatureStatus $verifyOutput $fingerprint
+        $expectedHash = Get-RcloneChecksum $clearSums $assetName
+        $actualHash = Assert-RcloneArchiveHash $zip $expectedHash
+
+        Expand-Archive -LiteralPath $zip -DestinationPath $extract
+        $executables = @(Get-ChildItem -LiteralPath $extract -Filter rclone.exe -File -Recurse)
+        if ($executables.Count -ne 1) {
+            throw "The verified rclone archive must contain exactly one rclone.exe; found $($executables.Count)."
+        }
+
+        $license = Join-Path $work 'COPYING'
+        $licenseUrl = "https://raw.githubusercontent.com/rclone/rclone/$tag/COPYING"
+        & curl.exe -fsSL --retry 2 --max-filesize 1048576 -o $license $licenseUrl
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't download the rclone license notice for $tag." }
+        if ((Get-Item -LiteralPath $license).Length -gt 1MB) {
+            throw 'The downloaded rclone license notice exceeded the 1 MiB limit.'
+        }
+        $licenseText = Get-Content -LiteralPath $license -Raw
+        if ($licenseText -notmatch 'Permission is hereby granted, free of charge') {
+            throw "The rclone $tag license file did not match the expected MIT license notice."
+        }
+
+        New-Item -ItemType Directory -Force $ToolsDirectory | Out-Null
+        Copy-Item -LiteralPath $executables[0].FullName -Destination (Join-Path $ToolsDirectory 'rclone.exe')
+        Copy-Item -LiteralPath $license -Destination (Join-Path $ToolsDirectory 'rclone-LICENSE.txt')
+        Write-Host "Staged verified rclone $tag ($actualHash); its MIT license notice is included."
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 Write-Host "Building Lucis Rover $version..."
 cargo build -q --release -p lucis-rover -p lucis-rover-helper -p lucis-rover-launcher -p lucis-rover-release
@@ -37,26 +140,6 @@ Copy-Item target\release\LucisRover.exe, target\release\lucis-rover-helper.exe "
     [Text.UTF8Encoding]::new($false)
 )
 
-# rclone is shipped in tools\ (cloud drives); cached in dist\cache between builds.
-$cache = Join-Path $dist 'cache'
-New-Item -ItemType Directory -Force $cache | Out-Null
-$rclone = Join-Path $cache 'rclone.exe'
-if (-not (Test-Path $rclone)) {
-    Write-Host 'Downloading rclone...'
-    $zip = Join-Path $cache 'rclone.zip'
-    $auth = if ($env:GITHUB_TOKEN) { @('-H', "Authorization: Bearer $env:GITHUB_TOKEN") } else { @() }
-    $rel = curl.exe -fsSL @auth https://api.github.com/repos/rclone/rclone/releases/latest | ConvertFrom-Json
-    $url = ($rel.assets | Where-Object name -like '*-windows-amd64.zip' | Select-Object -First 1).browser_download_url
-    if (-not $url) { throw 'rclone release not found' }
-    curl.exe -fsSL -o $zip $url
-    if ($LASTEXITCODE) { throw 'rclone download failed' }
-    $x = Join-Path $cache 'rclone-x'
-    Expand-Archive $zip $x -Force
-    Copy-Item (Get-ChildItem $x -Recurse -Filter rclone.exe | Select-Object -First 1).FullName $rclone
-    Remove-Item -Recurse -Force $zip, $x
-}
-Copy-Item $rclone "$stage\tools\"
-
 # Update package and its signed manifest.
 $pkg = Join-Path $dist "lucis-rover-$version.zip"
 Remove-Item $pkg -EA SilentlyContinue
@@ -70,6 +153,7 @@ else { Write-Warning 'release\release-cert.json not found: signing with the key 
 if ($LASTEXITCODE) { throw 'signing failed' }
 
 if (-not $SkipInstaller) {
+    Stage-RclonePayload (Join-Path $stage 'tools')
     $iscc = @(
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",

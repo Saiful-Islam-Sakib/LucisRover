@@ -6884,6 +6884,23 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 - Native shell icons/thumbnails are implemented in `ui/icons.rs` and the bounded headless
   `services/icon_loader` (built-in glyphs remain the loading/unavailable fallback).
 
+## Optional integrations — Goal 02 (implemented; live installation validation deferred)
+
+- Setup detects Everything, Git, rclone and WinFsp before offering absent prerequisites.
+  Missing choices are selected by default; detected or unverified ones are disabled.
+  Cloud installs only the missing rclone/WinFsp parts. Silent setup skips optional
+  installations, and WSL is not an installer choice.
+- Existing rclone files are not replaced or deleted during uninstall. The bundled
+  binary is checked against rclone's signed SHA-256 manifest and pinned signing key;
+  its MIT notice accompanies only a newly staged binary. Release CI verifies GnuPG.
+- `scripts\test-installer.ps1` passes: source invariants, signing/checksum/hash rejection
+  cases, GnuPG fallback resolution, and Inno compilation with owned stand-in payloads.
+  PowerShell parsing and `git diff --check` pass.
+- No installer, WinGet, UAC, registry change or reboot was exercised. Present/absent,
+  offline/partial and interrupted-install UI behavior plus actual uninstaller preservation
+  remain unverified without a disposable Windows VM. Goal 03 may proceed; this limitation
+  remains an explicit final verification item.
+
 ## How to resume
 
 1. Set up the toolchain per BUILDING.md (already installed on the original machine).

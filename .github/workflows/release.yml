@@ -95,6 +95,24 @@ jobs:
         shell: pwsh
         run: choco install innosetup -y --no-progress
 
+      - name: Test installer packaging
+        shell: pwsh
+        run: scripts\test-installer.ps1
+
+      - name: Verify GnuPG
+        shell: pwsh
+        run: |
+          $gpg = Get-Command gpg.exe -ErrorAction SilentlyContinue
+          if (-not $gpg) {
+            $candidate = Join-Path $env:ProgramFiles 'Git\usr\bin\gpg.exe'
+            if (Test-Path $candidate) { $gpg = Get-Item $candidate }
+          }
+          if (-not $gpg) { throw 'GnuPG is required to verify the signed rclone release payload.' }
+          $path = if ($gpg -is [System.IO.FileInfo]) { $gpg.FullName } else { $gpg.Source }
+          if (-not $path -or -not (Test-Path $path)) { throw 'GnuPG was found but its executable path is unavailable.' }
+          & $path --version
+          if ($LASTEXITCODE -ne 0) { throw 'GnuPG failed its version check.' }
+
       - name: Build, sign and package
         shell: pwsh
         env:

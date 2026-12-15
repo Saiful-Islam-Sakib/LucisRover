@@ -1,8 +1,8 @@
 # Optional integrations: delivery and feature controls
 
-Status: **in progress**. Goal 01's capability-contract foundation is implemented; the
-installer, feature-toggle and Windows-integration changes remain pending. No third-party
-software or Windows feature has been installed or changed by this work.
+Status: **in progress**. Goal 01's capability-contract foundation and Goal 02's installer
+implementation are complete; feature-toggle, Windows-integration and About changes remain.
+No third-party software or Windows feature has been installed or changed by this work.
 Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
 recording its commit and verification there, and updating this index after completion.
 
@@ -38,21 +38,24 @@ recording its commit and verification there, and updating this index after compl
   work. Copyright text, the supplied logo and project/support/issue links are deferred
   decisions; ask the user before filling them in. See Goal 06 for exact approved copy.
 
-Current boundary after Goal 01: the shared capability model and conservative presence
+Current boundary after Goals 01-02: the shared capability model and conservative presence
 classification are in `crates\lucis-rover-services\src\capabilities.rs` and
-`crates\lucis-rover\src\services\tools.rs`. Existing Components status and install planning
-consume the classification. Setup still offers unchecked winget/WSL tasks without presence
-checks; `scripts\package.ps1` still bundles rclone unconditionally; the Everything feature
-toggle is not yet disabled when its prerequisites are absent. Settings > Behavior still
-makes Delete permanent when "Use the Recycle Bin" is off. There is no Settings > About page;
-Updates already displays the app version and owns update controls. These remain open goals.
+`crates\lucis-rover\src\services\tools.rs`. The installer now presents checked-by-default
+choices for absent Everything, Git and Cloud prerequisites, detects existing tools,
+bundles verified rclone only when selected and missing, and reports partial installation
+results. The release workflow compiles the installer with stand-in payloads and checks the
+packaging verification helpers. Interactive WinGet/UAC outcomes have not been exercised.
+Feature availability/toggles in Settings, Delete safety, Windows integrations and About
+remain open. Settings > Behavior still makes Delete permanent when "Use the Recycle Bin"
+is off. There is no Settings > About page; Updates already displays the app version and
+owns update controls.
 
 ## Goal tracker
 
 | Goal | Status | Depends on | Completion record |
 |---|---|---|---|
 | [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
-| [02: installer choices and packaging](02-installer.md) | Planned | 01 | Pending |
+| [02: installer choices and packaging](02-installer.md) | Implemented; live validation deferred | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Planned | 01, 02 | Pending |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Planned | 01, 03 | Pending |
 | [06: About and software information](06-about.md) | Planned; branding items deferred | 01, 03 | Pending |

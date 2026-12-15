@@ -1,6 +1,7 @@
 # Goal 02: installer choices and packaging
 
-Status: **planned**. Depends on: 01. Commit: pending. Verification: pending.
+Status: **implemented; live installation-flow validation deferred**. Depends on: 01.
+Commit: pending. Verification: `scripts\test-installer.ps1` passed.
 
 1. Detect existing Everything, Git, rclone and WinFsp before setup choices are shown.
    Disable installation of anything already present; do not upgrade/reconfigure it.
@@ -26,3 +27,23 @@ Acceptance: Inno compile with owned stand-in payloads, and installer tests for e
 present/absent/partial/offline/failed choice. Verify deselection does not download,
 present installs are untouched, and interrupted installs cannot produce enabled-but-
 missing features. Test installation side effects only with explicit disposable scope.
+
+Implementation record:
+
+- Setup detects Everything, Git, rclone and WinFsp before enabling optional tasks.
+  Missing, verifiable components are preselected; detected or unverified components
+  are disabled. Silent setup never installs optional software. WSL is not offered.
+- The Cloud choice stages only a missing rclone binary; its MIT notice is installed
+  only with that binary. Existing tool files are never overwritten or removed by
+  uninstall. WinGet installs use exact package IDs and the explicit `winget` source;
+  outcomes are re-detected and failures/partial results are reported without retry.
+- `scripts\package.ps1` verifies rclone's release asset against the pinned signing
+  key and signed checksum, checks the upstream MIT notice, and bounds downloaded
+  payload sizes. The release workflow checks GnuPG before packaging.
+- `scripts\test-installer.ps1` checks the installer/package invariants, exercises
+  valid and wrong signing identities, missing checksum and altered-archive rejection,
+  GnuPG fallback path resolution, and compiles Inno with owned stand-in files.
+- The interactive installer was not run: absent/present/offline/partial WinGet flows,
+  UAC, actual installed-file preservation and reboot behavior remain unverified. The
+  script compile and pure packaging checks do not substitute for a disposable Windows
+  VM integration run.
