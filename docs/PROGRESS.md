@@ -88,6 +88,17 @@ The hosted runner can create symbolic links, so the privileged create/copy/Undo/
 really ran there; this machine still can't. Regression is not yet a release gate.
 Evidence: session `files\post-refactor\ci-*`.
 
+**Live integrations (2026-12-15, user-authorized, elevated shell):** the opt-in Recycle Bin
+round trips (ordinary and long/special paths) and the multi-folder clipboard menu pass on this
+machine. The live lock-holder test exposed a **real product defect**: when another program
+held a file exclusively, Restart Manager also listed our own metadata identity handle, so
+review always refused with "this app" and *End programs* never worked. Review now pins the
+file's identity, closes its own handle during the lookup and re-verifies the identity before
+and after; close re-checks identity the same way. A genuine self-hold (our own preview) is
+still refused. The strengthened unit test fails with the old held handle (it lists our PID)
+and passes with the fix; the live `ends_programs_that_lock_a_file` now passes. The old test
+had accepted the refusal path, which hid the defect.
+
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
 rejects unknown arguments, selects the requested renderer in the child process, and verifies
@@ -5206,6 +5217,9 @@ limits. Providers, remaining target/read integrity, Phase 5 and final system/reg
   ignored hardware/interactive cases or the final system/regression milestone.
 
 ### Native self-holder compatibility diagnosis (complete)
+- **Superseded 2026-12-15:** the safety-handle explanation below accepted a defect. Review
+  now releases its own handle during lookup and pins identity instead; see "Live integrations"
+  near the top of this file.
 - An exclusively owned external locker reproduces the previously unexplained native
   review failure. Without a local reference, Restart Manager lists only the locker;
   retaining our metadata identity reference adds this app; releasing it removes it.

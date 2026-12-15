@@ -18,7 +18,7 @@ use windows::{
 
 use crate::{process::OwnedProcess, wstr};
 
-use super::FileReference;
+use super::{FileIdentity, FileReference};
 
 const MAX_HOLDERS: usize = 4096;
 
@@ -212,21 +212,44 @@ pub fn holders(target: &Path, cancel: &CancelToken) -> Result<Vec<String>, Strin
     if file.metadata().map_err(|error| error.to_string())?.is_dir() {
         return Ok(Vec::new());
     }
-    let infos = inspect(target, cancel).map_err(|error| error.to_string())?;
-    if !file
-        .matches_path(target)
-        .map_err(|error| error.to_string())?
-    {
-        return Err("The file changed during program lookup; no replacement was inspected.".into());
-    }
+    let identity = file.identity();
+    drop(file);
+    let infos = inspect_pinned(target, identity, cancel).map_err(|error| error.to_string())?;
     Ok(infos.iter().map(label).collect())
+}
+
+/// Restart Manager lists every process with an open handle to a file another process holds,
+/// including our own metadata-only reference. So the entry is pinned by identity and inspected
+/// with no handle of ours open; the identity is re-checked before and after the lookup.
+fn inspect_pinned(
+    target: &Path,
+    identity: FileIdentity,
+    cancel: &CancelToken,
+) -> Result<Vec<RM_PROCESS_INFO>, LookupError> {
+    let unchanged = || -> Result<(), LookupError> {
+        if same_entry(target, identity)? {
+            Ok(())
+        } else {
+            Err("The file changed during program lookup; no replacement was inspected.".into())
+        }
+    };
+    unchanged()?;
+    let infos = inspect(target, cancel)?;
+    unchanged()?;
+    Ok(infos)
+}
+
+/// Compares the entry now at `target` with a pinned identity; the brief handle is closed on return.
+fn same_entry(target: &Path, identity: FileIdentity) -> Result<bool, String> {
+    Ok(FileReference::open(target)
+        .map_err(|error| error.to_string())?
+        .identity()
+        == identity)
 }
 
 fn admissible(info: &RM_PROCESS_INFO) -> Result<(), String> {
     let reason = if info.Process.dwProcessId == std::process::id() {
-        Some(
-            "this app; close any preview/viewer or the other holding programs directly, then retry. Windows may also report the safety handle retained for this review even when no preview is open",
-        )
+        Some("this app; close its preview or viewer of this file, then retry")
     } else if info.ApplicationType == RmCritical {
         Some("part of Windows and cannot be closed")
     } else if info.ApplicationType == RmExplorer {
@@ -247,7 +270,7 @@ fn admissible(info: &RM_PROCESS_INFO) -> Result<(), String> {
 
 pub struct Review {
     target: PathBuf,
-    file: FileReference,
+    identity: FileIdentity,
     programs: Vec<(RM_PROCESS_INFO, OwnedProcess)>,
 }
 
@@ -269,9 +292,11 @@ pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, LookupError
     {
         return Err("Windows program-close only supports ordinary files.".into());
     }
+    let pinned = file.identity();
+    drop(file);
     let mut programs = Vec::new();
     let mut seen = HashSet::new();
-    for info in inspect(target, cancel)? {
+    for info in inspect_pinned(target, pinned, cancel)? {
         if cancel.is_cancelled() {
             return Err(LookupError::Cancelled);
         }
@@ -283,15 +308,12 @@ pub fn review(target: &Path, cancel: &CancelToken) -> Result<Review, LookupError
             programs.push((info, process));
         }
     }
-    if !file
-        .matches_path(target)
-        .map_err(|error| error.to_string())?
-    {
+    if !same_entry(target, pinned)? {
         return Err("The file changed during review; no programs were closed.".into());
     }
     Ok(Review {
         target: target.to_path_buf(),
-        file,
+        identity: pinned,
         programs,
     })
 }
@@ -401,11 +423,7 @@ impl Review {
     }
 
     fn check_file(&self) -> Result<(), String> {
-        if self
-            .file
-            .matches_path(&self.target)
-            .map_err(|error| error.to_string())?
-        {
+        if same_entry(&self.target, self.identity)? {
             Ok(())
         } else {
             Err("The reviewed file was replaced; no replacement program request was made.".into())
@@ -514,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn external_exclusive_locker_keeps_identity_guards_and_explains_protected_self() {
+    fn external_exclusive_locker_is_reviewed_without_reporting_our_identity_check() {
         use std::{
             os::windows::process::CommandExt,
             process::{Command, Stdio},
@@ -599,24 +617,18 @@ mod tests {
                 .any(|label| label.ends_with(&format!("(PID {child_id})"))),
             "{programs:?}"
         );
-        match review(&target, &cancel) {
-            Ok(reviewed) => {
-                assert!(reviewed.process_ids().contains(&child_id));
-                assert!(!reviewed.process_ids().contains(&std::process::id()));
-            }
-            Err(LookupError::Failed(error)) => {
-                assert!(
-                    error.contains(&format!("(PID {})", std::process::id())),
-                    "{error}"
-                );
-                assert!(
-                    error.contains("safety handle") && error.contains("no preview is open"),
-                    "{error}"
-                );
-                assert!(error.contains("No programs were closed"), "{error}");
-            }
-            Err(error) => panic!("Unexpected review failure: {error}"),
-        }
+        assert!(
+            !programs
+                .iter()
+                .any(|label| label.ends_with(&format!("(PID {})", std::process::id()))),
+            "{programs:?}"
+        );
+        let reviewed = review(&target, &cancel).unwrap();
+        assert!(reviewed.process_ids().contains(&child_id));
+        assert!(
+            !reviewed.process_ids().contains(&std::process::id()),
+            "Our own identity check was reported as a lock holder"
+        );
         assert!(!temp.0.join("moved.txt").exists());
         assert!(locker.process.is_running().unwrap());
         fs::write(&locker.release, b"release").unwrap();
@@ -654,7 +666,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            error.contains("safety handle") && error.contains("No programs were closed"),
+            error.contains("is this app") && error.contains("No programs were closed"),
             "{error}"
         );
         drop(file);
@@ -668,7 +680,7 @@ mod tests {
         fs::write(&target, b"original").unwrap();
         let reviewed = Review {
             target: target.clone(),
-            file: FileReference::open(&target).unwrap(),
+            identity: FileReference::open(&target).unwrap().identity(),
             programs: Vec::new(),
         };
         fs::rename(&target, temp.0.join("original.txt")).unwrap();
@@ -693,7 +705,7 @@ mod tests {
         fs::write(&target, b"original").unwrap();
         let reviewed = Review {
             target: target.clone(),
-            file: FileReference::open(&target).unwrap(),
+            identity: FileReference::open(&target).unwrap().identity(),
             programs: Vec::new(),
         };
         let info = RM_PROCESS_INFO {
