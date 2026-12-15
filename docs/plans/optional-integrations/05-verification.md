@@ -4,10 +4,12 @@ Status: **in progress**. Depends on: 02, 03, 04, 06. Completion commit: pending.
 
 ## Verification status (2026-12-16)
 
-- On `42a9fcb`, hosted Checks passed and the Regression performance job passed. The UI job
-  failed because the runner realized a 1024x760 viewport while the smoke expected 1200x760.
+- On `42a9fcb`, hosted Checks and the Regression performance job passed. The UI job failed
+  because the runner realized a 1024x760 viewport while the smoke expected 1200x760.
   `scripts/ui-smoke.ps1` now accepts a checked `-Viewport`, and the hosted workflow requests
-  1024x760. The hosted rerun is still required.
+  1024x760. On `4146b72`, hosted Checks run `49642857751` and Regression run `49642857676`
+  both passed. The uploaded wgpu reports confirm all 14 scenes were idle/stable at 1024x760,
+  with About-narrow at 640x400.
 - Local gates pass: formatting; strict all-target workspace Clippy; locked workspace build;
   locked workspace tests (**1,326 passed, zero failed, 16 ignored**); all 14 UI scenes on both
   glow and wgpu at 1024x760; and the 100,000-entry performance gate (100,001 records in 237 ms,
