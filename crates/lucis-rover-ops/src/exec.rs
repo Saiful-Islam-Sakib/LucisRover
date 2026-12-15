@@ -1994,6 +1994,40 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "enables NTFS per-directory case sensitivity; requires LUCIS_ROVER_ALLOW_CASE_SENSITIVE_TESTS=1"]
+    fn case_sensitive_folder_treats_a_differently_cased_sibling_as_a_conflict() {
+        let (temp, platform) = setup("case-sensitive-move");
+        let folder = temp.path().join("cs");
+        crate::testutil::case_sensitive_dir(&folder);
+        fs::write(folder.join("a.txt"), "new a").unwrap();
+        let upper = folder.join("A.txt");
+        fs::write(&upper, "upper").unwrap();
+        let mut answers = Answers {
+            conflict: Resolution::Skip,
+            ..Answers::default()
+        };
+        let report = run(
+            vec![Step::Move {
+                src: folder.join("a.txt"),
+                dst: upper.clone(),
+                size: 0,
+            }],
+            &platform,
+            &mut answers,
+        );
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(fs::read(folder.join("a.txt")).unwrap(), b"new a");
+        assert_eq!(fs::read(&upper).unwrap(), b"upper");
+        assert!(
+            fs::read_dir(temp.path().join("bin"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+    }
+
     #[derive(PartialEq)]
     enum PanicWhen {
         AfterFirst,

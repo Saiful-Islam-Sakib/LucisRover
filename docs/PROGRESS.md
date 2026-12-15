@@ -108,6 +108,14 @@ Volume lookups now resolve subst letters to their target folder, and recycling a
 folder so items land in the underlying volume's Bin; receipts keep the requested path. The test
 round-trips both shell and identity-checked recycling, then removes its temporary letter.
 
+Windows Search (owned folder in the user profile) and Everything 1.4.1 (installed with winget)
+live queries pass. Windows Search would not start because the Event Log service was stopped;
+both were started only for the run. A temporary local SMB share passes a new live test
+(list, map a temporary letter, read, disconnect, no leftover mapping); the share was removed.
+New opt-in tests with real case-sensitive NTFS folders confirm `a.txt`/`A.txt` stay distinct
+entries and a move onto a differently cased sibling is a conflict, not a case-only rename.
+(fsutil exits zero even when it fails, so the helper confirms the flag with a query.)
+
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
 rejects unknown arguments, selects the requested renderer in the child process, and verifies

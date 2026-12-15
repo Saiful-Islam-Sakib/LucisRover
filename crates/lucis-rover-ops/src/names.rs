@@ -226,6 +226,23 @@ mod tests {
         assert!(!same_entry(&file, &dir.path().join("b.txt")));
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "enables NTFS per-directory case sensitivity; requires LUCIS_ROVER_ALLOW_CASE_SENSITIVE_TESTS=1"]
+    fn real_case_sensitive_folder_keeps_differently_cased_entries_distinct() {
+        let temp = crate::testutil::TempDir::new("same-entry-case-sensitive");
+        let dir = temp.path().join("cs");
+        crate::testutil::case_sensitive_dir(&dir);
+        let lower = dir.join("a.txt");
+        let upper = dir.join("A.txt");
+        std::fs::write(&lower, "lower").unwrap();
+        std::fs::write(&upper, "upper").unwrap();
+        assert_eq!(std::fs::read(&lower).unwrap(), b"lower");
+        assert_eq!(std::fs::read(&upper).unwrap(), b"upper");
+        assert!(!same_entry(&lower, &upper));
+        assert!(same_entry(&lower, &dir.join("a.txt")));
+    }
+
     #[test]
     fn containment() {
         assert!(is_within(Path::new(r"C:\A\b"), Path::new(r"c:\a")));

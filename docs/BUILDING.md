@@ -97,6 +97,8 @@ need installed services, owned indexed folders, or explicit permission to change
 | Recycle/restore an owned file | `LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1` | `platform::winops::tests::trash_and_restore_round_trip` |
 | Long/special-path recycle/restore | Same Recycle Bin permission | `platform::winops::tests::recycles_and_restores_long_and_special_paths` |
 | Recycle/restore through a temporary `subst` letter (removed afterwards) | Same Recycle Bin permission | `platform::winops::tests::recycles_and_restores_through_a_subst_drive` |
+| Network share list/map/read/disconnect (platform crate) | `LUCIS_ROVER_NETWORK_TEST_SHARE=\\server\share` holding `lucis-share-probe.txt` with `share probe` | `network::tests::live_share_lists_maps_reads_and_disconnects` |
+| Real case-sensitive NTFS folders (ops crate) | `LUCIS_ROVER_ALLOW_CASE_SENSITIVE_TESTS=1`; WSL feature enabled | `names::tests::real_case_sensitive_folder_keeps_differently_cased_entries_distinct`, `exec::tests::case_sensitive_folder_treats_a_differently_cased_sibling_as_a_conflict` |
 | Native shell clipboard | `LUCIS_ROVER_ALLOW_CLIPBOARD_TESTS=1`; current clipboard contents will change | `platform::shellmenu::tests::one_menu_covers_items_from_several_folders` |
 | Terminate an owned lock holder | `LUCIS_ROVER_ALLOW_LOCK_TESTS=1`; creates and ends a test process | `platform::winops::tests::ends_programs_that_lock_a_file` |
 | Everything | Service running; `LUCIS_ROVER_EVERYTHING_TEST_ROOT` is an owned, nonempty indexed folder | `platform::everything::tests::live_everything` |

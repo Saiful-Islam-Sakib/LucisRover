@@ -1248,4 +1248,40 @@ mod tests {
             Some(Path::new(r"\\nas\IPC$"))
         );
     }
+
+    /// Needs an owned share: `LUCIS_ROVER_NETWORK_TEST_SHARE=\\server\share` whose root holds
+    /// `lucis-share-probe.txt`. Maps and then disconnects a temporary, non-persistent letter.
+    #[test]
+    #[ignore = "maps a temporary drive letter; requires LUCIS_ROVER_NETWORK_TEST_SHARE"]
+    fn live_share_lists_maps_reads_and_disconnects() {
+        let remote = PathBuf::from(
+            std::env::var_os("LUCIS_ROVER_NETWORK_TEST_SHARE")
+                .expect("Set LUCIS_ROVER_NETWORK_TEST_SHARE to an owned \\\\server\\share"),
+        );
+        let root = connection_root(&remote.join("child")).unwrap();
+        assert_eq!(root, remote);
+        let text = remote.to_string_lossy().into_owned();
+        let (server, name) = text
+            .trim_start_matches('\\')
+            .split_once('\\')
+            .expect("\\\\server\\share");
+        let listed = shares(server, &AtomicBool::new(false));
+        assert!(listed.error.is_none(), "{:?}", listed.error);
+        assert!(
+            listed
+                .items
+                .iter()
+                .any(|s| s.name.eq_ignore_ascii_case(name)),
+            "{name} missing from {:?}",
+            listed.items.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+        let letter = *free_letters().last().expect("a free drive letter");
+        map_drive(DialogParent::default(), letter, &remote, false, false).unwrap();
+        let mapped = PathBuf::from(format!("{letter}:\\lucis-share-probe.txt"));
+        let read = std::fs::read(&mapped);
+        let result = disconnect(letter, &remote, false);
+        assert_eq!(read.unwrap(), b"share probe");
+        result.unwrap();
+        assert!(!Path::new(&format!("{letter}:\\")).exists());
+    }
 }
