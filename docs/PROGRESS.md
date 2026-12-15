@@ -116,6 +116,16 @@ New opt-in tests with real case-sensitive NTFS folders confirm `a.txt`/`A.txt` s
 entries and a move onto a differently cased sibling is a conflict, not a case-only rename.
 (fsutil exits zero even when it fails, so the helper confirms the flag with a query.)
 
+A disposable 64 MB VHDX exposed **two more real storage defects**. (1) The storage snapshot never
+filled in a disk's backing image file (the dashboard's "Image file:" line never appeared); it
+now reads it with `GetStorageDependencyInformation`, bounds-checking every returned string
+against the reply size, and shows the host drive letter when there is one. (2) *Eject* on a
+mounted VHD always failed with veto 8 (driver refusal); file-backed disks are now detached with
+`DetachVirtualDisk`, the way Explorer ejects them. The new live test lists the image, mounts its
+volume at an owned folder, removes that mount point, ejects, re-mounts through the shell
+"mount" verb the dashboard uses, and ejects again. The VHDX was deleted afterwards. ISO images
+(virtual optical drives) were not covered.
+
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
 rejects unknown arguments, selects the requested renderer in the child process, and verifies

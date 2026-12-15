@@ -59,6 +59,27 @@ fn native_volume_root(path: &Path) -> Option<PathBuf> {
     Some(plain_path(from_wide_os(&buf)))
 }
 
+/// The first drive-letter root (`D:\`) of a `\\?\Volume{…}\` name; a drive root is returned as is.
+pub fn volume_letter_root(volume: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::GetVolumePathNamesForVolumeNameW;
+
+    let b = volume.as_bytes();
+    if b.len() <= 3 && b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic() {
+        return Some(volume.to_owned());
+    }
+    let mut name: Vec<u16> = volume.trim_end_matches('\\').encode_utf16().collect();
+    name.extend(['\\' as u16, 0]);
+    let mut buf = [0u16; 1024];
+    let mut len = 0u32;
+    // SAFETY: the terminated name and bounded writable list/length remain live for the call.
+    unsafe { GetVolumePathNamesForVolumeNameW(PCWSTR(name.as_ptr()), Some(&mut buf), &mut len) }
+        .ok()?;
+    let used = &buf[..(len as usize).min(buf.len())];
+    used.split(|&u| u == 0)
+        .map(String::from_utf16_lossy)
+        .find(|p| p.len() == 3 && p.as_bytes()[1] == b':')
+}
+
 /// Rewrites a path on a `subst` drive letter onto that letter's target folder.
 pub fn subst_resolved(path: &Path) -> Option<PathBuf> {
     use std::path::{Component, Prefix};

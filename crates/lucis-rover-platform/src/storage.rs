@@ -410,6 +410,106 @@ fn disk(dev: &Device) -> Option<Disk> {
     disk_checked(dev, &mut Vec::new())
 }
 
+/// The file behind an attached VHD/VHDX disk, from its directly attached dependency entry.
+/// Strings are only read when they lie wholly inside the bytes Windows reported as used.
+fn image_file(h: &Handle) -> Result<Option<String>, ProbeError> {
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+    use windows::Win32::Storage::Vhd::{
+        GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE, GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES,
+        GetStorageDependencyInformation, STORAGE_DEPENDENCY_INFO, STORAGE_DEPENDENCY_INFO_TYPE_2,
+        STORAGE_DEPENDENCY_INFO_VERSION_2,
+    };
+    const LIMIT: usize = 1 << 20;
+    let header = std::mem::offset_of!(STORAGE_DEPENDENCY_INFO, Anonymous);
+    let entry_size = size_of::<STORAGE_DEPENDENCY_INFO_TYPE_2>();
+    // u64 storage keeps the native structures (which hold pointers) aligned.
+    let mut buf = vec![0u64; 512];
+    let used = loop {
+        let bytes = buf.len() * 8;
+        let info = buf.as_mut_ptr().cast::<STORAGE_DEPENDENCY_INFO>();
+        // SAFETY: the aligned, zeroed buffer holds at least one header; Version is an input.
+        unsafe { (*info).Version = STORAGE_DEPENDENCY_INFO_VERSION_2 };
+        let mut used = 0u32;
+        // SAFETY: the live disk handle and writable buffer cover the exact supplied size.
+        let result = unsafe {
+            GetStorageDependencyInformation(
+                h.0,
+                GET_STORAGE_DEPENDENCY_FLAG_HOST_VOLUMES | GET_STORAGE_DEPENDENCY_FLAG_DISK_HANDLE,
+                bytes as u32,
+                info,
+                Some(&mut used),
+            )
+        };
+        if result == ERROR_INSUFFICIENT_BUFFER
+            && (used as usize) > bytes
+            && (used as usize) <= LIMIT
+        {
+            buf = vec![0u64; (used as usize).div_ceil(8)];
+            continue;
+        }
+        if result != ERROR_SUCCESS {
+            return Err(ProbeError::native(windows::core::Error::from_hresult(
+                result.to_hresult(),
+            )));
+        }
+        break (used as usize).min(bytes);
+    };
+    let base = buf.as_ptr().cast::<u8>();
+    // SAFETY: the header fits in the buffer and was written by the successful call.
+    let count = unsafe { (*base.cast::<STORAGE_DEPENDENCY_INFO>()).NumberEntries } as usize;
+    if count == 0 {
+        return Ok(None);
+    }
+    if header + count * entry_size > used {
+        return Err(ProbeError::invalid(
+            "The image dependency reply is truncated.",
+        ));
+    }
+    let text = |p: windows::core::PWSTR| -> Option<String> {
+        let start = p.0 as usize;
+        let (lo, hi) = (base as usize, base as usize + used);
+        if start < lo || start >= hi || !(start - lo).is_multiple_of(2) {
+            return None;
+        }
+        // SAFETY: the range lies inside the live, initialized reply.
+        let units = unsafe { std::slice::from_raw_parts(p.0.cast_const(), (hi - start) / 2) };
+        let end = units.iter().position(|&u| u == 0)?;
+        Some(String::from_utf16_lossy(&units[..end]))
+    };
+    // SAFETY: `count` entries were bounds-checked against the used reply size above.
+    let entries = unsafe {
+        std::slice::from_raw_parts(
+            base.add(header).cast::<STORAGE_DEPENDENCY_INFO_TYPE_2>(),
+            count,
+        )
+    };
+    let direct = entries
+        .iter()
+        .min_by_key(|e| e.AncestorLevel)
+        .expect("count is nonzero");
+    let (Some(host), Some(relative)) = (
+        text(direct.HostVolumeName),
+        text(direct.DependentVolumeRelativePath),
+    ) else {
+        return Err(ProbeError::invalid(
+            "The image dependency names are malformed.",
+        ));
+    };
+    Ok(Some(image_path(&host, &relative)))
+}
+
+/// Joins a host volume (`\\?\Volume{…}\` or `C:\`) and a relative path, preferring the
+/// volume's drive letter when it has one.
+fn image_path(host: &str, relative: &str) -> String {
+    let root = crate::fs::volume::volume_letter_root(host).unwrap_or_else(|| host.to_owned());
+    let root = if root.ends_with('\\') {
+        root
+    } else {
+        format!("{root}\\")
+    };
+    format!("{root}{}", relative.trim_start_matches('\\'))
+}
+
 fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> {
     let source = |part: &str| format!("Disk {} {part}", dev.number);
     let h = match open_device_checked(&dev.path) {
@@ -491,6 +591,12 @@ fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> 
         health: Health::Unknown,
         image: None,
     };
+    if out.bus == BusKind::FileBacked {
+        match image_file(&h) {
+            Ok(image) => out.image = image,
+            Err(error) => note(diagnostics, source("image file"), error),
+        }
+    }
     let layout = ioctl_checked(&h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, None, 512)
         .and_then(|b| layout(&b, &mut out));
     if let Err(error) = layout {
@@ -1205,13 +1311,17 @@ pub fn eject(expected: &EjectTarget) -> Result<(), String> {
                 && d.instance_id.eq_ignore_ascii_case(&expected.device_id)
         })
         .ok_or_else(|| format!("The device behind {letter}: is no longer present."))?;
+    let info = (dev.kind == FILE_DEVICE_DISK).then(|| disk(&dev)).flatten();
+    if let Some(d) = info.as_ref().filter(|d| d.bus == BusKind::FileBacked) {
+        // The virtual-disk driver vetoes a device eject; Explorer detaches the image instead.
+        let image = d.image.as_deref().ok_or_else(|| {
+            format!("Windows couldn't name the image file behind {letter}:; it was not detached.")
+        })?;
+        return detach_image(image).map_err(|e| format!("Couldn't detach {image}: {e}"));
+    }
     let ejectable = if dev.kind == FILE_DEVICE_DISK {
-        disk(&dev).is_some_and(|d| {
-            d.removable
-                || matches!(
-                    d.bus,
-                    BusKind::Usb | BusKind::FileBacked | BusKind::Sd | BusKind::Mmc
-                )
+        info.is_some_and(|d| {
+            d.removable || matches!(d.bus, BusKind::Usb | BusKind::Sd | BusKind::Mmc)
         })
     } else {
         dev.kind == FILE_DEVICE_CDROM
@@ -1257,6 +1367,47 @@ pub fn eject(expected: &EjectTarget) -> Result<(), String> {
         msg.push_str(" Close files and windows that use the drive, then try again.");
     }
     Err(msg)
+}
+
+/// Detaches an attached VHD/VHDX image, the way Explorer ejects one.
+fn detach_image(image: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Storage::Vhd::{
+        DETACH_VIRTUAL_DISK_FLAG_NONE, DetachVirtualDisk, OPEN_VIRTUAL_DISK_FLAG_NONE,
+        OpenVirtualDisk, VIRTUAL_DISK_ACCESS_DETACH, VIRTUAL_STORAGE_TYPE,
+        VIRTUAL_STORAGE_TYPE_DEVICE_UNKNOWN, VIRTUAL_STORAGE_TYPE_VENDOR_UNKNOWN,
+    };
+    let failed = |r: windows::Win32::Foundation::WIN32_ERROR| {
+        windows::core::Error::from_hresult(r.to_hresult()).message()
+    };
+    let kind = VIRTUAL_STORAGE_TYPE {
+        DeviceId: VIRTUAL_STORAGE_TYPE_DEVICE_UNKNOWN,
+        VendorId: VIRTUAL_STORAGE_TYPE_VENDOR_UNKNOWN,
+    };
+    let path = wide(image);
+    let mut raw = HANDLE::default();
+    // SAFETY: the type, terminated path and output handle remain live for the call.
+    let r = unsafe {
+        OpenVirtualDisk(
+            &kind,
+            PCWSTR(path.as_ptr()),
+            VIRTUAL_DISK_ACCESS_DETACH,
+            OPEN_VIRTUAL_DISK_FLAG_NONE,
+            None,
+            &mut raw,
+        )
+    };
+    if r != ERROR_SUCCESS {
+        return Err(failed(r));
+    }
+    let handle = Handle(raw);
+    // SAFETY: the handle was opened above with detach access and is owned by its guard.
+    let r = unsafe { DetachVirtualDisk(handle.0, DETACH_VIRTUAL_DISK_FLAG_NONE, 0) };
+    if r == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(failed(r))
+    }
 }
 
 #[cfg(test)]
@@ -1630,5 +1781,97 @@ mod tests {
             assert_eq!(&query[4..8], &PropertyStandardQuery.0.to_le_bytes());
             assert!(query[8..].iter().all(|byte| *byte == 0));
         }
+    }
+
+    /// Needs an attached, disposable VHDX (`LUCIS_ROVER_STORAGE_TEST_VHD`) holding one lettered
+    /// NTFS volume with `lucis-storage-probe.txt` (`storage probe`). The test mounts that volume
+    /// at an owned folder, removes the mount point and finally ejects (detaches) the image.
+    #[test]
+    #[ignore = "remaps and ejects a disposable VHDX; requires elevation and LUCIS_ROVER_STORAGE_TEST_VHD"]
+    fn live_disposable_vhd_is_listed_mounted_at_a_folder_and_ejected() {
+        let image = std::env::var("LUCIS_ROVER_STORAGE_TEST_VHD")
+            .expect("Set LUCIS_ROVER_STORAGE_TEST_VHD to an attached, disposable VHDX");
+        let snap = snapshot();
+        let disk = snap
+            .disks
+            .iter()
+            .find(|d| {
+                d.image
+                    .as_deref()
+                    .is_some_and(|i| i.eq_ignore_ascii_case(&image))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{image} not listed; images: {:?}",
+                    snap.disks.iter().map(|d| &d.image).collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(disk.bus, BusKind::FileBacked);
+        assert!(!disk.device_id.is_empty());
+        let volume = snap
+            .volumes
+            .iter()
+            .find(|v| v.extents.iter().any(|e| e.disk == disk.number))
+            .expect("the image's volume");
+        assert_eq!(volume.fs, Some(FsKind::Ntfs));
+        let letter = volume
+            .letter()
+            .expect("the image volume has a drive letter");
+        let probe = |root: &str| std::fs::read(format!("{root}lucis-storage-probe.txt"));
+        assert_eq!(probe(&format!("{letter}:\\")).unwrap(), b"storage probe");
+
+        let folder = std::path::Path::new(&image).with_extension("mnt");
+        std::fs::create_dir(&folder).unwrap();
+        let mount = format!("{}\\", folder.display());
+        admin::set_mount_point(&volume.path, &mount).unwrap();
+        let read = probe(&mount);
+        let listed = snapshot().volumes.iter().any(|v| {
+            v.path == volume.path && v.folder_mounts().any(|m| m.eq_ignore_ascii_case(&mount))
+        });
+        let removed = admin::remove_mount_point(&volume.path, &mount);
+        assert_eq!(read.unwrap(), b"storage probe");
+        assert!(listed, "folder mount point missing from the snapshot");
+        removed.unwrap();
+        assert!(probe(&mount).is_err());
+        std::fs::remove_dir(&folder).unwrap();
+
+        let target = eject_target(letter).unwrap();
+        eject(&target).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while std::path::Path::new(&format!("{letter}:\\")).exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{letter}: still present after eject"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+
+        // The dashboard's "mount image" action uses the shell's mount verb.
+        crate::desktop::shell_verb(std::path::Path::new(&image), "mount").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let letter = loop {
+            let snap = snapshot();
+            let mounted = snap.disks.iter().find(|d| {
+                d.image
+                    .as_deref()
+                    .is_some_and(|i| i.eq_ignore_ascii_case(&image))
+            });
+            let letter = mounted.and_then(|disk| {
+                snap.volumes
+                    .iter()
+                    .filter(|v| v.extents.iter().any(|e| e.disk == disk.number))
+                    .find_map(|v| v.letter())
+            });
+            if let Some(letter) = letter {
+                break letter;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the mount verb never attached {image}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        };
+        assert_eq!(probe(&format!("{letter}:\\")).unwrap(), b"storage probe");
+        eject(&eject_target(letter).unwrap()).unwrap();
     }
 }
