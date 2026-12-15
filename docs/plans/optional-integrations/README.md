@@ -1,0 +1,52 @@
+# Optional integrations: delivery and feature controls
+
+Status: **planned**. No installation or runtime changes are implemented by this plan.
+Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
+recording its commit and verification there, and updating this index after completion.
+
+## Agreed behavior
+
+- Setup detects installed components before offering installation. An installed component's
+  installation control is disabled; its Lucis Rover feature starts enabled. If a selected
+  installation succeeds, enable its feature; if it fails, do not claim it is available.
+- All three absent-component setup choices start selected: Everything, Git and Cloud.
+  Users can unselect each. Setup does not install WSL. Everything and Git use on-demand
+  downloads; Cloud is one choice that includes optional bundled rclone files and
+  downloads/installs WinFsp when needed. Existing installations are not replaced.
+- Everything's SDK is only a client of the separately running Everything indexer.
+  The selected approach downloads the indexer on demand; the installer is **not**
+  self-contained/offline for these selected options. Lucis Rover's own search remains usable.
+- WinFsp requires a Windows driver installation/authorization. WSL is an OS feature and
+  distro runtime, not an embeddable application. Settings offers an explicit Install WSL
+  runtime action, but the WSL toggle changes only Lucis Rover visibility, never the OS.
+  It does not manage distributions.
+- Settings exposes installation, detected status and enable/disable controls; a missing
+  prerequisite disables its feature control and offers an install action where agreed.
+  Windows Search, WSL, long-path warnings and Recycle Bin controls have app-only controls.
+  The existing separate system-wide long-path registry checkbox stays in setup.
+- Rename the existing "Use the Recycle Bin" switch to "Show Recycle Bin controls": hiding
+  controls does not make normal Delete permanent. If recycling is unsupported, ask before
+  falling back to permanent deletion and allow cancel. A separate permanent-delete
+  confirmation preference defaults on and may be turned off by the user.
+
+Current code: `installer\lucis-rover.iss` offers unchecked winget/WSL tasks without
+presence checks; `scripts\package.ps1` bundles rclone unconditionally;
+`crates\lucis-rover\src\services\tools.rs` inventories five external components;
+Settings > Components has install/update actions and Settings > Search has an Everything
+toggle that is not disabled when absent. Settings > Behavior currently makes Delete
+permanent when "Use the Recycle Bin" is off. These are implementation gaps, not completed goals.
+
+## Goal tracker
+
+| Goal | Status | Depends on | Completion record |
+|---|---|---|---|
+| [01: capability and state contract](01-capabilities.md) | Planned | None | Pending |
+| [02: installer choices and packaging](02-installer.md) | Planned | 01 | Pending |
+| [03: Settings install and enablement](03-settings.md) | Planned | 01, 02 | Pending |
+| [04: Windows integration and delete safety](04-windows-delete.md) | Planned | 01, 03 | Pending |
+| [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04 | Pending |
+
+Implement one goal at a time, keeping relevant tests, formatting and strict Clippy green.
+Record exact results and limitations in the relevant goal and `docs\PROGRESS.md`.
+No live installation, registry edit, credential, service or system-feature action is
+authorized by writing this plan; exercise those only with separately agreed test scope.
