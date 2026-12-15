@@ -64,6 +64,43 @@ pub(in crate::features::settings) fn toggle(
     row(ui, t, title, desc, |ui| switch(ui, on, t));
 }
 
+pub(in crate::features::settings) fn optional_toggle(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    on: &mut bool,
+    available: bool,
+    unavailable: &str,
+) {
+    let _ = optional_toggle_inner(ui, t, title, desc, on, available, unavailable);
+}
+
+fn optional_toggle_inner(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    on: &mut bool,
+    available: bool,
+    unavailable: &str,
+) -> Option<egui::Rect> {
+    let desc = if available {
+        desc.to_owned()
+    } else {
+        format!("{desc}\n{unavailable}")
+    };
+    let mut control_rect = None;
+    row(ui, t, title, &desc, |ui| {
+        control_rect = Some(
+            ui.add_enabled_ui(available, |ui| switch(ui, on, t))
+                .response
+                .rect,
+        );
+    });
+    control_rect
+}
+
 pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
     ui: &mut Ui,
     t: &Theme,
@@ -198,4 +235,76 @@ pub(in crate::features::settings) fn slider_row(
             .changed();
     });
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+
+    fn render_toggle(
+        context: &egui::Context,
+        enabled: &mut bool,
+        available: bool,
+        events: Vec<Event>,
+    ) -> Option<Rect> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let mut control_rect = None;
+        let mut output = context.run_ui(input, |ui| {
+            let theme = Theme::get(ui.ctx());
+            control_rect = optional_toggle_inner(
+                ui,
+                &theme,
+                "Linux",
+                "Show WSL distributions in the sidebar only",
+                enabled,
+                available,
+                "WSL is unavailable",
+            );
+        });
+        output.textures_delta.clear();
+        control_rect
+    }
+
+    fn click(context: &egui::Context, enabled: &mut bool, available: bool, pos: Pos2) {
+        for pressed in [true, false] {
+            let _ = render_toggle(
+                context,
+                enabled,
+                available,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::default(),
+                    },
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_optional_toggle_cannot_change_saved_preference() {
+        let context = egui::Context::default();
+        let mut preference = true;
+        let rect = render_toggle(&context, &mut preference, false, Vec::new()).unwrap();
+        assert!(rect.width() > 0.0 && rect.height() > 0.0);
+        let _ = render_toggle(&context, &mut preference, true, Vec::new());
+        let _ = render_toggle(&context, &mut preference, false, Vec::new());
+        assert!(preference);
+        click(&context, &mut preference, false, rect.center());
+        assert!(preference);
+
+        let context = egui::Context::default();
+        let mut preference = true;
+        let rect = render_toggle(&context, &mut preference, true, Vec::new()).unwrap();
+        click(&context, &mut preference, true, rect.center());
+        assert!(!preference);
+    }
 }

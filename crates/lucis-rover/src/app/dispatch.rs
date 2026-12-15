@@ -391,7 +391,7 @@ impl App {
     }
 
     pub(crate) fn dispatch_trash(&mut self, s: usize, _cmd: Cmd) {
-        self.trash_selected(s, !self.preferences.settings.use_recycle_bin);
+        self.trash_selected(s, false);
     }
 
     pub(crate) fn dispatch_delete_permanently(&mut self, s: usize, _cmd: Cmd) {

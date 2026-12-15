@@ -577,6 +577,7 @@ impl App {
                 .uncertain_paths
                 .extend(job.changes.paths().map(Path::to_path_buf));
         }
+        let recycle_fallback = job.recycle_fallback_paths(&report);
         let recycled = job.recycled(&report);
         let wake = crate::ui::repaint::wake(&self.ctx);
         let duplicates_closed = self.features.dups.as_mut().is_some_and(|finder| {
@@ -737,6 +738,14 @@ impl App {
             self.cancel_quit();
             self.notify("Closing paused because a file operation failed. Review its details before closing.");
         }
+        if !recycle_fallback.is_empty() {
+            self.features
+                .ops
+                .request_delete_confirmation(ConfirmDelete {
+                    paths: recycle_fallback,
+                    prompt: DeletePrompt::FailedRecycle,
+                });
+        }
         self.finish_quit();
     }
 
@@ -767,48 +776,76 @@ impl App {
 
     // ---- commands -------------------------------------------------------------------
 
-    /// Delete key: to the Recycle Bin, or confirm a permanent delete where there is none.
+    /// Delete key: recycle what can be recycled, and ask before permanently deleting anything else.
     pub(crate) fn trash_selected(&mut self, s: usize, permanent: bool) {
         let paths = self.selected_paths(s);
         if paths.is_empty() {
             self.notify("Select something to delete first.");
             return;
         }
-        if permanent || !paths.iter().all(|p| WinPlatform.can_trash(p)) {
-            self.features.ops.confirm = Some(ConfirmDelete {
-                paths,
-                no_bin: !permanent,
-                recycle: false,
-            });
+        if permanent {
+            if self.preferences.settings.confirm_permanent_delete {
+                self.features
+                    .ops
+                    .request_delete_confirmation(ConfirmDelete {
+                        paths,
+                        prompt: DeletePrompt::Permanent,
+                    });
+            } else {
+                self.start_permanent_delete(paths);
+            }
             return;
         }
-        if self.preferences.settings.confirm_delete {
-            self.features.ops.confirm = Some(ConfirmDelete {
-                paths,
-                no_bin: false,
-                recycle: true,
-            });
-            return;
+
+        let (recyclable, no_bin): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| WinPlatform.can_trash(path));
+        if !recyclable.is_empty() && self.preferences.settings.confirm_delete {
+            self.features
+                .ops
+                .request_delete_confirmation(ConfirmDelete {
+                    paths: recyclable,
+                    prompt: DeletePrompt::Recycle,
+                });
+        } else if !recyclable.is_empty() {
+            self.start_steps(
+                What::Trash(recyclable.clone()),
+                vec![Step::Trash(recyclable)],
+                Policy::Skip,
+            );
         }
-        self.start_steps(
-            What::Trash(paths.clone()),
-            vec![Step::Trash(paths)],
-            Policy::Skip,
-        );
+        if !no_bin.is_empty() {
+            self.features
+                .ops
+                .request_delete_confirmation(ConfirmDelete {
+                    paths: no_bin,
+                    prompt: DeletePrompt::NoBin,
+                });
+        }
+    }
+
+    fn start_permanent_delete(&mut self, paths: Vec<PathBuf>) {
+        let steps = paths.iter().cloned().map(Step::Delete).collect();
+        self.start_steps(What::Delete(paths), steps, Policy::Skip);
     }
 
     pub(crate) fn delete_confirmed(&mut self) {
-        if let Some(c) = self.features.ops.confirm.take() {
-            if c.recycle {
-                self.start_steps(
-                    What::Trash(c.paths.clone()),
-                    vec![Step::Trash(c.paths)],
-                    Policy::Skip,
-                );
-                return;
-            }
-            let steps = c.paths.iter().cloned().map(Step::Delete).collect();
-            self.start_steps(What::Delete(c.paths), steps, Policy::Skip);
+        if let Some(reason) = self.mutation_reason(Mutation::FileOperation) {
+            self.notify(reason);
+            return;
+        }
+        let Some(confirm) = self.features.ops.confirm.take() else {
+            return;
+        };
+        self.features.ops.show_next_delete_confirmation();
+        if confirm.prompt == DeletePrompt::Recycle {
+            self.start_steps(
+                What::Trash(confirm.paths.clone()),
+                vec![Step::Trash(confirm.paths)],
+                Policy::Skip,
+            );
+        } else {
+            self.start_permanent_delete(confirm.paths);
         }
     }
 

@@ -1,6 +1,8 @@
 //! Settings pages/appearance.
 
-use super::super::widgets::{cards, choice, color_picker, row, section, shown, slider_row, toggle};
+use super::super::widgets::{
+    cards, choice, color_picker, optional_toggle, row, section, shown, slider_row, toggle,
+};
 use crate::settings::{
     AccentSource, Backdrop, Density, FileIcons, FolderTint, GlassLevel, IconSet, Palette, Settings,
     ThemeChoice, UiFont, Wallpaper,
@@ -291,6 +293,9 @@ pub(in crate::features::settings) fn appearance(
     s: &mut Settings,
     t: &Theme,
     backdrop_active: bool,
+    components: &crate::tools::State,
+    wsl_ready: bool,
+    wsl_status: &str,
 ) {
     section(ui, "Theme", t);
     cards(
@@ -481,12 +486,24 @@ pub(in crate::features::settings) fn appearance(
         &mut s.side_recent,
     );
     toggle(ui, t, "Tags", "Colour and custom tags", &mut s.side_tags);
+    let cloud_ready = crate::tools::Comp::CLOUD
+        .into_iter()
+        .all(|component| crate::tools::ready(components, component));
     toggle(
         ui,
         t,
-        "Cloud",
-        "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive, Dropbox",
+        "Cloud sidebar section",
+        "Show configured cloud connections in the sidebar",
         &mut s.side_cloud,
+    );
+    optional_toggle(
+        ui,
+        t,
+        "Cloud connections",
+        "Allow new connections and startup auto-connect; existing mounts stay connected when off",
+        &mut s.cloud_enabled,
+        cloud_ready,
+        "Install or recheck rclone and WinFsp in Settings › Components.",
     );
     toggle(
         ui,
@@ -495,5 +512,14 @@ pub(in crate::features::settings) fn appearance(
         "Saved sets of tabs (shown once you save one)",
         &mut s.side_workspaces,
     );
-    toggle(ui, t, "Linux", "WSL distributions", &mut s.side_linux);
+    let linux_ready = crate::tools::ready(components, crate::tools::Comp::Wsl) && wsl_ready;
+    optional_toggle(
+        ui,
+        t,
+        "Linux",
+        "Show detected WSL distributions in the sidebar only",
+        &mut s.side_linux,
+        linux_ready,
+        wsl_status,
+    );
 }

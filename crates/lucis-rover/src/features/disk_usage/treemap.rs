@@ -104,6 +104,7 @@ pub(super) fn treemap(
     ui: &mut Ui,
     d: &mut DiskUsage,
     t: &Theme,
+    show_recycle_bin_controls: bool,
     act: &mut Option<Act>,
     height: f32,
 ) {
@@ -232,6 +233,6 @@ pub(super) fn treemap(
     if let Some(path) = d.state.menu.clone()
         && let Some(n) = d.state.tree.as_ref().and_then(|tr| tr.at(&path))
     {
-        context_menu(&r, d, &path, n, act);
+        context_menu(&r, d, &path, n, show_recycle_bin_controls, act);
     }
 }

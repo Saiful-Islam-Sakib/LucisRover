@@ -27,7 +27,11 @@ pub(super) struct Outcome {
     pub(super) reveal: Option<PathBuf>,
 }
 
-pub(super) fn show(ctx: &egui::Context, d: &mut DupFinder) -> Outcome {
+pub(super) fn show(
+    ctx: &egui::Context,
+    d: &mut DupFinder,
+    show_recycle_bin_controls: bool,
+) -> Outcome {
     let t = Theme::get(ctx);
     d.poll();
     if d.scan.is_some() {
@@ -60,7 +64,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut DupFinder) -> Outcome {
             results(ui, d, &t, &mut reveal);
         }
         ui.add_space(10.0);
-        footer(ui, d, &t, &mut close, &mut trash);
+        footer(ui, d, &t, show_recycle_bin_controls, &mut close, &mut trash);
     });
 
     Outcome {
@@ -297,6 +301,7 @@ fn footer(
     ui: &mut Ui,
     d: &DupFinder,
     t: &Theme,
+    show_recycle_bin_controls: bool,
     close: &mut bool,
     trash: &mut Option<Vec<PathBuf>>,
 ) {
@@ -333,11 +338,13 @@ fn footer(
             }
             ui.add_space(6.0);
             let ok = !marked.is_empty() && all == 0;
-            let r = ui.add_enabled_ui(ok, |ui| {
-                primary_button(ui, t, glyph::DELETE, "Move to Recycle Bin")
-            });
-            if ok && r.inner.clicked() {
-                *trash = Some(marked);
+            if show_recycle_bin_controls {
+                let r = ui.add_enabled_ui(ok, |ui| {
+                    primary_button(ui, t, glyph::DELETE, "Move to Recycle Bin")
+                });
+                if ok && r.inner.clicked() {
+                    *trash = Some(marked);
+                }
             }
         });
     });

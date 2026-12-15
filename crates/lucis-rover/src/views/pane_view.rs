@@ -600,6 +600,7 @@ impl App {
             );
         }
         if self.preferences.settings.git_status
+            && crate::tools::ready(&self.services.components.state, crate::tools::Comp::Git)
             && let Some(g) = pane.current().and_then(|p| self.services.git.view(p))
         {
             let r = g.repo;
@@ -620,6 +621,7 @@ impl App {
                 "M modified · A added · R renamed · U untracked · ! conflict · dimmed = ignored",
             );
         } else if self.preferences.settings.git_status
+            && crate::tools::ready(&self.services.components.state, crate::tools::Comp::Git)
             && let Some(error) = pane.current().and_then(|p| self.services.git.error(p))
         {
             dot(ui);

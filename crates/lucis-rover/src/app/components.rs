@@ -50,12 +50,13 @@ impl App {
             self.features.cloud.resume_cloud_connections_if_ready();
         }
         if update.long_paths_changed
+            && self.preferences.settings.warn_long_paths
             && !self.preferences.settings.long_paths_offered
             && matches!(self.services.components.state.long_paths, Some(Ok(false)))
         {
             self.preferences.settings.long_paths_offered = true;
             update.notices.push(
-                "Windows' long-path support is off, so programs opened from here may fail on paths over 260 characters. Turn it on in Settings › Components.".to_owned(),
+                "Windows' system-wide long-path support is off, so external programs may fail on paths over 260 characters. Review Settings › Components to change that Windows setting.".to_owned(),
             );
         }
         if update.failed_installation

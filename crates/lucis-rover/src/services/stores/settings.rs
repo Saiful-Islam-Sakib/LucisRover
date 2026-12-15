@@ -356,7 +356,10 @@ pub struct Settings {
     pub click: ClickMode,
     pub open_folders: OpenFolders,
     pub confirm_delete: bool,
-    pub use_recycle_bin: bool,
+    #[serde(alias = "use_recycle_bin")]
+    pub show_recycle_bin_controls: bool,
+    pub confirm_permanent_delete: bool,
+    pub warn_long_paths: bool,
     pub frequent_folders: bool,
     /// Sidebar sections.
     pub side_bookmarks: bool,
@@ -365,6 +368,8 @@ pub struct Settings {
     pub side_tags: bool,
     /// Sidebar CLOUD section.
     pub side_cloud: bool,
+    /// Allow new cloud connections and automatic startup connections.
+    pub cloud_enabled: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
     pub windows_search: bool,
@@ -466,13 +471,16 @@ impl Default for Settings {
             click: ClickMode::Double,
             open_folders: OpenFolders::SameTab,
             confirm_delete: false,
-            use_recycle_bin: true,
+            show_recycle_bin_controls: true,
+            confirm_permanent_delete: true,
+            warn_long_paths: true,
             frequent_folders: true,
             side_bookmarks: true,
             side_quick: true,
             side_recent: true,
             side_tags: true,
             side_cloud: true,
+            cloud_enabled: true,
             side_workspaces: true,
             side_linux: true,
             windows_search: true,
@@ -578,6 +586,31 @@ mod tests {
         // Missing fields take defaults; unknown fields are ignored.
         let old: Settings = serde_json::from_str(r#"{"density":"Comfortable","x":1}"#).unwrap();
         assert_eq!(old.density, Density::Comfortable);
-        assert!(old.use_recycle_bin && old.restore_tabs);
+        assert!(old.show_recycle_bin_controls && old.restore_tabs);
+        assert!(old.confirm_permanent_delete && old.warn_long_paths);
+        assert!(old.cloud_enabled);
+
+        let legacy_delete: Settings = serde_json::from_str(r#"{"use_recycle_bin":false}"#).unwrap();
+        assert!(!legacy_delete.show_recycle_bin_controls);
+        assert!(legacy_delete.confirm_permanent_delete);
+        let encoded: serde_json::Value =
+            serde_json::from_str(&legacy_delete.to_json().unwrap()).unwrap();
+        assert!(encoded.get("show_recycle_bin_controls").is_some());
+        assert!(encoded.get("use_recycle_bin").is_none());
+
+        let legacy_hidden_cloud: Settings =
+            serde_json::from_str(r#"{"side_cloud":false}"#).unwrap();
+        assert!(!legacy_hidden_cloud.side_cloud);
+        assert!(legacy_hidden_cloud.cloud_enabled);
+    }
+
+    #[test]
+    fn cloud_enablement_survives_settings_round_trip() {
+        let settings = Settings {
+            cloud_enabled: false,
+            ..Settings::default()
+        };
+        let decoded: Settings = serde_json::from_str(&settings.to_json().unwrap()).unwrap();
+        assert!(!decoded.cloud_enabled);
     }
 }

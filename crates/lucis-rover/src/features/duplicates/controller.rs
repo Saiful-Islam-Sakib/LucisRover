@@ -40,6 +40,7 @@ impl App {
     }
 
     pub(crate) fn dups_window(&mut self, ctx: &egui::Context) {
+        let show_recycle_bin_controls = self.preferences.settings.show_recycle_bin_controls;
         let Some(d) = &mut self.features.dups else {
             return;
         };
@@ -47,7 +48,7 @@ impl App {
             close,
             trash,
             reveal,
-        } = view::show(ctx, d);
+        } = view::show(ctx, d, show_recycle_bin_controls);
         if close {
             self.features.dups = None;
             return;

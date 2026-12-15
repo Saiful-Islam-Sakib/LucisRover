@@ -86,7 +86,11 @@ pub(super) enum Act {
     ColorBy(ColorBy),
 }
 
-pub(super) fn show(ctx: &egui::Context, d: &mut DiskUsage) -> Option<Act> {
+pub(super) fn show(
+    ctx: &egui::Context,
+    d: &mut DiskUsage,
+    show_recycle_bin_controls: bool,
+) -> Option<Act> {
     let t = Theme::get(ctx);
     d.state.poll();
     if d.state.scan.is_some() {
@@ -101,12 +105,20 @@ pub(super) fn show(ctx: &egui::Context, d: &mut DiskUsage) -> Option<Act> {
         .min_size([640.0, 420.0])
         .resizable(true)
         .collapsible(false)
-        .show(ctx, |ui| body(ui, d, &t, &mut act));
+        .show(ctx, |ui| {
+            body(ui, d, &t, show_recycle_bin_controls, &mut act)
+        });
 
     if open { act } else { Some(Act::Close) }
 }
 
-fn body(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>) {
+fn body(
+    ui: &mut Ui,
+    d: &mut DiskUsage,
+    t: &Theme,
+    show_recycle_bin_controls: bool,
+    act: &mut Option<Act>,
+) {
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
     if let Some(error) = &d.state.error {
@@ -130,14 +142,14 @@ fn body(ui: &mut Ui, d: &mut DiskUsage, t: &Theme, act: &mut Option<Act>) {
             Layout::top_down(Align::Min),
             |ui| {
                 ui.set_min_size(Vec2::new(list_w, size.y));
-                list(ui, d, focus_size, t, act);
+                list(ui, d, focus_size, t, show_recycle_bin_controls, act);
             },
         );
         ui.separator();
         if d.sunburst {
-            sunburst(ui, d, t, act, size.y);
+            sunburst(ui, d, t, show_recycle_bin_controls, act, size.y);
         } else {
-            treemap(ui, d, t, act, size.y);
+            treemap(ui, d, t, show_recycle_bin_controls, act, size.y);
         }
     });
 }
@@ -258,7 +270,14 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     });
 }
 
-fn list(ui: &mut Ui, d: &DiskUsage, total: u64, t: &Theme, act: &mut Option<Act>) {
+fn list(
+    ui: &mut Ui,
+    d: &DiskUsage,
+    total: u64,
+    t: &Theme,
+    show_recycle_bin_controls: bool,
+    act: &mut Option<Act>,
+) {
     let Some(focus) = d.state.focus_node() else {
         return;
     };
@@ -321,7 +340,7 @@ fn list(ui: &mut Ui, d: &DiskUsage, total: u64, t: &Theme, act: &mut Option<Act>
                 } else if r.clicked() {
                     *act = Some(Act::Select(path.clone()));
                 }
-                context_menu(&r, d, &path, c, act);
+                context_menu(&r, d, &path, c, show_recycle_bin_controls, act);
             }
         });
 }
@@ -331,6 +350,7 @@ pub(super) fn context_menu(
     d: &DiskUsage,
     path: &[usize],
     node: &Node,
+    show_recycle_bin_controls: bool,
     act: &mut Option<Act>,
 ) {
     let Some(full) = d.state.path_of(path) else {
@@ -349,13 +369,15 @@ pub(super) fn context_menu(
             *act = Some(Act::Reveal(full.clone()));
             ui.close();
         }
-        ui.separator();
-        if ui
-            .button(format!("Move to Recycle Bin ({})", format_size(node.size)))
-            .clicked()
-        {
-            *act = Some(Act::Trash(path.to_vec()));
-            ui.close();
+        if show_recycle_bin_controls {
+            ui.separator();
+            if ui
+                .button(format!("Move to Recycle Bin ({})", format_size(node.size)))
+                .clicked()
+            {
+                *act = Some(Act::Trash(path.to_vec()));
+                ui.close();
+            }
         }
     });
 }

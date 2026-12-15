@@ -61,7 +61,9 @@ impl App {
             .filter(|_| !crate::tags::is_tag_query(&side.tabs.active().search.text))
             .map(std::path::Path::to_path_buf);
         let base = base.as_deref();
-        let git = if settings.git_status {
+        let git = if settings.git_status
+            && crate::tools::ready(&self.services.components.state, crate::tools::Comp::Git)
+        {
             base.and_then(|b| self.services.git.view(b))
         } else {
             None

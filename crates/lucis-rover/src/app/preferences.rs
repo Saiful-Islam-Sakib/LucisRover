@@ -36,7 +36,33 @@ impl App {
     /// Applies changed settings: theme, number formats and every pane's listing options. The
     /// system theme is re-read every couple of seconds so switching Windows' mode follows along.
     pub(crate) fn apply_settings(&mut self, ctx: &egui::Context) {
+        let warning_reenabled = self
+            .preferences
+            .applied
+            .as_ref()
+            .is_some_and(|settings| !settings.warn_long_paths)
+            && self.preferences.settings.warn_long_paths;
+        if warning_reenabled {
+            self.preferences.settings.long_paths_offered = false;
+            if matches!(self.services.components.state.long_paths, Some(Ok(false))) {
+                self.preferences.settings.long_paths_offered = true;
+                self.notify(
+                    "Windows' system-wide long-path support is off, so external programs may fail on paths over 260 characters. Review Settings › Components to change that Windows setting.",
+                );
+            }
+        }
+        let cloud_was_enabled = self
+            .preferences
+            .applied
+            .as_ref()
+            .map(|settings| settings.cloud_enabled);
         let changed = self.preferences.applied.as_ref() != Some(&self.preferences.settings);
+        self.features
+            .cloud
+            .set_connections_enabled(self.preferences.settings.cloud_enabled);
+        if cloud_was_enabled == Some(false) && self.preferences.settings.cloud_enabled {
+            self.cloud_start();
+        }
         if self.preferences.applied.as_ref().map(|a| &a.shortcuts)
             != Some(&self.preferences.settings.shortcuts)
         {

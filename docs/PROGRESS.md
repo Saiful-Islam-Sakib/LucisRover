@@ -6901,8 +6901,59 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
   remain unverified without a disposable Windows VM. Goal 03 may proceed; this limitation
   remains an explicit final verification item.
 
+## Optional integrations — Goal 03 (implemented; live validation deferred)
+
+- Startup now performs read-only component discovery. Settings exposes status/recheck and
+  disables Git, Everything, Cloud and Linux controls when requirements are missing or
+  unverified without rewriting saved preferences. Windows Search service state is read
+  separately; search engines honor effective readiness. Git status display/request paths
+  are gated by detected Git readiness.
+- Cloud has a separate persisted enable preference: disabling it blocks new connections
+  and startup auto-connect while retaining existing mounts; re-enabling resumes eligible
+  connections. WSL status distinguishes discovery, errors, no distro and detected distros;
+  no distro is installed or WSL configuration changed implicitly.
+- User decisions recorded: legacy settings without `cloud_enabled` keep connections enabled
+  (independent of `side_cloud`), preserving prior behavior. The Linux toggle controls the
+  sidebar only; This PC, Command Palette and Storage actions remain unchanged. WSL setup is
+  explicit (`--install --no-distribution` or `--update`), discovery is read-only, and no
+  distro is installed implicitly.
+- Missing rclone is downloaded on demand and validated against its signed SHA-256 manifest
+  using the embedded pinned key. ZIP extraction is bounded to expected files and publication
+  never replaces an existing managed executable. The install is app-managed, not a separate
+  system installation.
+- Validation: **742 app tests passed / 10 ignored**; strict app all-target Clippy, app build,
+  formatting and `git diff --check` pass. The 12-scene UI smoke passed on both actual glow and
+  wgpu renderers; the Settings glow scene passes. Headless egui tests cover readiness changes,
+  disabled preference preservation, no install on page render, and explicit Install-button
+  action emission. No install action was selected in the native smoke.
+- Follow-up decision/verification: legacy profiles keep Cloud enabled independently of
+  `side_cloud`; a regression covers a hidden-sidebar legacy profile and an explicit disabled
+  Cloud round trip. Runtime-missing versus runtime-installed/no-distro WSL status is distinct,
+  and the Linux toggle is explicitly labeled sidebar-only. The fresh Settings glow smoke exits
+  zero; no install action was selected.
+- Actual installer, UAC, WSL distro, account, credential and mount effects remain untested;
+  no system changes are claimed. Goal 03 implementation is complete, with live validation
+  deferred.
+
+## Optional integrations — Goal 04 (implemented; live validation deferred)
+
+- Scope decision: the Linux toggle remains sidebar-only. Goal 04 will not add a global WSL
+  enable/disable control or change This PC, Command Palette, Storage, or Linux mount behavior
+  when sidebar visibility changes.
+- Implemented the one-time long-path warning preference, app-only Windows Search behavior,
+  dedicated Recycle Bin controls in Find Duplicates/Disk Usage, and distinct recycle versus
+  permanent-delete confirmations. Normal Delete always tries recycling; fallback lists only
+  known-unrecycled remaining paths and excludes confirmed receipts and uncertain effects.
+- Implementation is complete. Focused fallback-state tests cover confirmed receipts,
+  uncertain/overlapping paths, cancellation and queued prompts; the full app suite passes
+  (**745 passed, 10 ignored**). Formatting, strict app all-target Clippy, app build and
+  `git diff --check` pass. The 12-scene UI smoke passed on both actual glow and wgpu renderers.
+- Live Recycle Bin interaction, Windows system-setting changes, installer/UAC and WSL
+  distribution actions remain deferred. The fallback tests exercise report-to-prompt
+  selection/queueing rather than an end-to-end injected native recycle flow.
+
 ## How to resume
 
 1. Set up the toolchain per BUILDING.md (already installed on the original machine).
 2. `cargo test; cargo clippy --all-targets` to confirm a clean state.
-3. Pick the first unchecked milestone above; plan it in this file, implement, verify with `scripts/screenshot.ps1`, update this log, commit.
+3. Continue with the next pending optional-integration goal in `docs\plans\optional-integrations\README.md`, then record and verify it here.

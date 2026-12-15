@@ -241,6 +241,7 @@ impl App {
             ctx,
         };
         app.features.search.saved = saved_searches;
+        app.component_action(crate::tools::Action::Detect);
         if !app.preferences.settings.long_paths_offered
             && let Err(error) = app.services.components.refresh_long_paths()
         {

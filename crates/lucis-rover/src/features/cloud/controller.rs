@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 impl App {
     /// Detects rclone/WinFsp and reconnects "connect at startup" drives.
     pub(crate) fn cloud_start(&mut self) {
+        if !self.preferences.settings.cloud_enabled {
+            return;
+        }
         let result = match self.features.cloud.startup_connections() {
             Ok(conns) => self
                 .features
@@ -43,6 +46,7 @@ impl App {
             self.notify(notice);
         }
         if let Some((conns, cancel)) = discovery.startup
+            && self.preferences.settings.cloud_enabled
             && !self.features.ops.quitting
             && self.features.cloud.metadata_ready().is_ok()
         {
@@ -73,7 +77,12 @@ impl App {
                         if !self.features.ops.quitting
                             && self.features.cloud.configuration_admission().is_ok()
                         {
-                            if self.features.cloud.tools().ready() {
+                            if !self.preferences.settings.cloud_enabled {
+                                self.notify(format!(
+                                    "Saved {}. Cloud connections are disabled; enable them in Settings › Appearance to connect.",
+                                    connection.name
+                                ));
+                            } else if self.features.cloud.tools().ready() {
                                 self.features.cloud.open_when_ready =
                                     Some((self.navigation.active, connection.id.clone()));
                                 if let Err(error) = self.features.cloud.connect(connection, None) {

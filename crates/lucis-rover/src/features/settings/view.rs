@@ -39,6 +39,8 @@ pub(super) struct Env<'a> {
     pub(super) plugins: &'a crate::features::plugins::state::PluginState,
     pub(super) components: &'a crate::tools::State,
     pub(super) everything: &'a crate::tools::EverythingStatus,
+    pub(super) wsl_ready: bool,
+    pub(super) wsl_status: String,
     pub(super) updater: &'a crate::update::Updater,
     pub(super) content: Option<&'a crate::content_svc::Shared>,
     pub(super) backdrop_active: bool,
@@ -231,13 +233,22 @@ pub(super) fn show(
                         filter_page(p.label());
                         let s = &mut *settings;
                         match p {
-                            Page::Appearance => appearance(ui, s, &t, backdrop_active),
-                            Page::Files => files(ui, s, &t),
+                            Page::Appearance => appearance(
+                                ui,
+                                s,
+                                &t,
+                                backdrop_active,
+                                env.components,
+                                env.wsl_ready,
+                                &env.wsl_status,
+                            ),
+                            Page::Files => files(ui, s, &t, env.components),
                             Page::Views => views(ui, s, &t),
                             Page::Behavior => behavior(ui, s, &t),
                             Page::Keyboard => keyboard(ui, s, &t, &mut *shortcuts),
                             Page::Search => {
-                                let outcome = search(ui, s, &t, env.content, env.everything);
+                                let outcome =
+                                    search(ui, s, &t, env.content, env.everything, env.components);
                                 check_everything |= outcome.check_everything;
                                 if outcome.rebuild {
                                     rebuild_content = true;
@@ -250,7 +261,9 @@ pub(super) fn show(
                                 }
                             }
                             Page::Components => {
-                                if let Some(action) = components_page(ui, &t, env.components) {
+                                if let Some(action) =
+                                    components_page(ui, &t, env.components, &env.wsl_status)
+                                {
                                     component_action = Some(action);
                                 }
                             }

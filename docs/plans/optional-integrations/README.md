@@ -1,7 +1,7 @@
 # Optional integrations: delivery and feature controls
 
-Status: **in progress**. Goal 01's capability-contract foundation and Goal 02's installer
-implementation are complete; feature-toggle, Windows-integration and About changes remain.
+Status: **in progress**. Goals 01-04 are implemented; live integration validation and
+Goals 05-06 remain.
 No third-party software or Windows feature has been installed or changed by this work.
 Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
 recording its commit and verification there, and updating this index after completion.
@@ -21,11 +21,16 @@ recording its commit and verification there, and updating this index after compl
 - WinFsp requires a Windows driver installation/authorization. WSL is an OS feature and
   distro runtime, not an embeddable application. Settings offers an explicit Install WSL
   runtime action, but the WSL toggle changes only Lucis Rover visibility, never the OS.
-  It does not manage distributions.
+  The Linux toggle controls only the sidebar; This PC, Command Palette and explicit Storage
+  actions remain unchanged. It does not manage distributions.
 - Settings exposes installation, detected status and enable/disable controls; a missing
   prerequisite disables its feature control and offers an install action where agreed.
-  Windows Search, WSL, long-path warnings and Recycle Bin controls have app-only controls.
-  The existing separate system-wide long-path registry checkbox stays in setup.
+  Windows Search, long-path warnings and Recycle Bin controls have app-only controls.
+  WSL detection is read-only; the Linux toggle is sidebar visibility only and does not
+  disable This PC, Command Palette or Storage/Linux mount actions. The existing separate
+  system-wide long-path registry checkbox stays in setup.
+- Older settings that lack `cloud_enabled` keep Cloud connections enabled, preserving
+  previous behavior; `side_cloud` remains only a sidebar-visibility preference.
 - Rename the existing "Use the Recycle Bin" switch to "Show Recycle Bin controls": hiding
   controls does not make normal Delete permanent. If recycling is unsupported, ask before
   falling back to permanent deletion and allow cancel. A separate permanent-delete
@@ -38,17 +43,20 @@ recording its commit and verification there, and updating this index after compl
   work. Copyright text, the supplied logo and project/support/issue links are deferred
   decisions; ask the user before filling them in. See Goal 06 for exact approved copy.
 
-Current boundary after Goals 01-02: the shared capability model and conservative presence
-classification are in `crates\lucis-rover-services\src\capabilities.rs` and
-`crates\lucis-rover\src\services\tools.rs`. The installer now presents checked-by-default
+Current boundary: the shared capability model and conservative presence classification
+are in `crates\lucis-rover-services\src\capabilities.rs` and
+`crates\lucis-rover\src\services\tools.rs`. The installer presents checked-by-default
 choices for absent Everything, Git and Cloud prerequisites, detects existing tools,
 bundles verified rclone only when selected and missing, and reports partial installation
-results. The release workflow compiles the installer with stand-in payloads and checks the
-packaging verification helpers. Interactive WinGet/UAC outcomes have not been exercised.
-Feature availability/toggles in Settings, Delete safety, Windows integrations and About
-remain open. Settings > Behavior still makes Delete permanent when "Use the Recycle Bin"
-is off. There is no Settings > About page; Updates already displays the app version and
-owns update controls.
+results. Goal 03 adds read-only startup component detection, readiness-gated Settings
+controls, effective Git/Everything/Windows Search behavior, a persisted Cloud enable
+preference that retains active mounts, read-only WSL distribution status, and a signed on-demand
+rclone installer. Owned tests cover the explicit Install action route without invoking an
+installer; actual WinGet/UAC outcomes remain unexercised. Delete safety is implemented with live Recycle Bin and Windows-setting validation deferred.
+Goal 04 retains the sidebar-only Linux toggle; the Recycle Bin preference controls dedicated
+Bin buttons rather than normal Delete behavior, with explicit confirmation and known-outcome
+fallback. Focused fallback-state tests and the app suite pass. There is no Settings > About
+page; Updates already displays the app version and owns update controls.
 
 ## Goal tracker
 
@@ -56,8 +64,8 @@ owns update controls.
 |---|---|---|---|
 | [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
 | [02: installer choices and packaging](02-installer.md) | Implemented; live validation deferred | 01 | See goal record |
-| [03: Settings install and enablement](03-settings.md) | Planned | 01, 02 | Pending |
-| [04: Windows integration and delete safety](04-windows-delete.md) | Planned | 01, 03 | Pending |
+| [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
+| [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
 | [06: About and software information](06-about.md) | Planned; branding items deferred | 01, 03 | Pending |
 | [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04, 06 | Pending |
 

@@ -34,9 +34,9 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
     toggle(
         ui,
         t,
-        "Use the Recycle Bin",
-        "Off: Delete removes items permanently",
-        &mut s.use_recycle_bin,
+        "Show Recycle Bin controls",
+        "Show dedicated Recycle Bin actions in Find Duplicates and Disk Usage. Delete still recycles when possible.",
+        &mut s.show_recycle_bin_controls,
     );
     toggle(
         ui,
@@ -44,5 +44,20 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Confirm before deleting",
         "Ask before moving items to the Recycle Bin",
         &mut s.confirm_delete,
+    );
+    toggle(
+        ui,
+        t,
+        "Confirm permanent deletion",
+        "Ask before Shift+Delete; disabling this does not disable Recycle Bin fallback prompts",
+        &mut s.confirm_permanent_delete,
+    );
+    section(ui, "Windows behavior", t);
+    toggle(
+        ui,
+        t,
+        "Warn when Windows long paths are off",
+        "Show a one-time notice that external programs may not support paths over 260 characters",
+        &mut s.warn_long_paths,
     );
 }

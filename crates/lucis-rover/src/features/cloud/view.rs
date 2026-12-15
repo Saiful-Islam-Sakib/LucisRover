@@ -62,6 +62,17 @@ pub(super) fn section(
             action = Some(CloudAction::RecheckTools);
         }
     }
+    if !cloud.connections_enabled() {
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "Cloud connections are disabled. Existing mounted drives remain available.",
+                )
+                .color(t.warn),
+            )
+            .wrap(),
+        );
+    }
     if let Some(warning) = cloud
         .metadata
         .as_ref()
@@ -209,7 +220,10 @@ pub(super) fn section(
             ui.painter()
                 .circle_stroke(at, 3.5, Stroke::new(1.0, t.surface));
         }
-        if resp.clicked() && !matches!(st, Status::Disconnecting | Status::Draining { .. }) {
+        if resp.clicked()
+            && (cloud.connections_enabled() || matches!(st, Status::On(_)))
+            && !matches!(st, Status::Disconnecting | Status::Draining { .. })
+        {
             action = Some(match st {
                 Status::On(_) => CloudAction::Open(c.id.clone()),
                 _ => CloudAction::Connect(c.id.clone()),
@@ -243,7 +257,13 @@ pub(super) fn section(
                         }
                     }
                     _ => {
-                        if ui.button(theme::mi("Connect")).clicked() {
+                        if ui
+                            .add_enabled(
+                                cloud.connections_enabled(),
+                                egui::Button::new(theme::mi("Connect")),
+                            )
+                            .clicked()
+                        {
                             action = Some(CloudAction::Connect(c.id.clone()));
                         }
                     }

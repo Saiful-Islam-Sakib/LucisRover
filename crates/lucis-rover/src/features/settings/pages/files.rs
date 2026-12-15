@@ -1,12 +1,17 @@
 //! Settings pages/files.
 
-use super::super::widgets::{choice, section, toggle};
+use super::super::widgets::{choice, optional_toggle, section, toggle};
 use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::Ui;
 use lucis_rover_core::format::{DateStyle, SizeUnits};
 
-pub(in crate::features::settings) fn files(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+pub(in crate::features::settings) fn files(
+    ui: &mut Ui,
+    s: &mut Settings,
+    t: &Theme,
+    components: &crate::tools::State,
+) {
     section(ui, "Visibility", t);
     toggle(
         ui,
@@ -51,12 +56,15 @@ pub(in crate::features::settings) fn files(ui: &mut Ui, s: &mut Settings, t: &Th
         "Show the size of folders in the Size column (local drives; worked out in the background)",
         &mut s.folder_sizes,
     );
-    toggle(
+    let git_ready = crate::tools::ready(components, crate::tools::Comp::Git);
+    optional_toggle(
         ui,
         t,
         "Git status",
         "Mark changed, new and ignored files in Git repositories (needs Git installed)",
         &mut s.git_status,
+        git_ready,
+        "Git isn't detected. Install or recheck it in Settings › Components.",
     );
     toggle(
         ui,

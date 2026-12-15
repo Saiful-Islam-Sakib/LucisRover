@@ -35,10 +35,11 @@ impl App {
     }
 
     pub(crate) fn disk_usage_window(&mut self, ctx: &egui::Context) {
+        let show_recycle_bin_controls = self.preferences.settings.show_recycle_bin_controls;
         let Some(d) = &mut self.features.disk_usage else {
             return;
         };
-        let Some(act) = view::show(ctx, d) else {
+        let Some(act) = view::show(ctx, d, show_recycle_bin_controls) else {
             return;
         };
         let Some(d) = &mut self.features.disk_usage else {

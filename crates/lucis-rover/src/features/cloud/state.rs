@@ -26,6 +26,7 @@ pub(crate) struct CloudState {
     pub(super) open_when_ready: Option<(usize, String)>,
     /// Last seen statuses, to notice drives coming and going.
     pub(super) seen: HashMap<String, Status>,
+    pub(super) connections_enabled: bool,
 }
 
 impl CloudState {
@@ -52,6 +53,7 @@ impl CloudState {
             remove: None,
             open_when_ready: None,
             seen: HashMap::new(),
+            connections_enabled: true,
         }
     }
 
@@ -92,6 +94,11 @@ impl CloudState {
         conn: Conn,
         startup: Option<Arc<AtomicBool>>,
     ) -> Result<(), String> {
+        if !self.connections_enabled {
+            return Err(
+                "Cloud connections are disabled. Enable them in Settings › Appearance.".into(),
+            );
+        }
         self.metadata_ready()?;
         self.mounts.connect(&self.svc, conn, startup)
     }
@@ -215,7 +222,25 @@ impl CloudState {
 
     pub(super) fn startup_connections(&self) -> Result<Vec<Conn>, String> {
         self.metadata_ready()?;
-        Ok(self.conns.clone())
+        Ok(if self.connections_enabled {
+            self.conns.clone()
+        } else {
+            Vec::new()
+        })
+    }
+
+    pub(crate) fn set_connections_enabled(&mut self, enabled: bool) {
+        if self.connections_enabled == enabled {
+            return;
+        }
+        self.connections_enabled = enabled;
+        if enabled {
+            self.resume_cloud_connections_if_ready();
+        }
+    }
+
+    pub(crate) fn connections_enabled(&self) -> bool {
+        self.connections_enabled
     }
 
     pub(super) fn reload(&mut self) -> Result<(), String> {
@@ -370,6 +395,29 @@ mod tests {
                 .is_err()
         );
         assert_eq!(state.conns[0].name, "Unsaved live edit");
+    }
+
+    #[test]
+    fn disabling_cloud_blocks_new_and_startup_connections_without_disconnects() {
+        let fixture = Fixture::new();
+        let mut metadata = cloud::Metadata::open(&fixture.path()).unwrap();
+        metadata.save(&[]).unwrap();
+        let mut state = CloudState::from_loaded(&Wake::new(|_| {}), Ok(metadata));
+        state.set_connections_enabled(false);
+
+        assert!(state.startup_connections().unwrap().is_empty());
+        let connection = Conn {
+            id: "mp010203".into(),
+            name: "Retained".into(),
+            kind: Kind::Sftp,
+            values: BTreeMap::new(),
+            root: String::new(),
+            letter: Some('R'),
+            automount: true,
+            read_only: false,
+        };
+        assert!(state.connect(connection, None).is_err());
+        assert_eq!(state.status("mp010203"), Status::Off);
     }
 
     #[test]

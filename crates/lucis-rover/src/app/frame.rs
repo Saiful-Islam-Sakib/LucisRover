@@ -51,7 +51,9 @@ impl App {
             .git
             .observe(panes.iter().map(|(_, pane)| pane));
         let mut notices = self.services.git.begin_frame();
-        if self.preferences.settings.git_status {
+        if self.preferences.settings.git_status
+            && crate::tools::ready(&self.services.components.state, crate::tools::Comp::Git)
+        {
             let wake = wake(&self.ctx);
             for (_, pane) in &panes {
                 if let Err(error) = self.services.git.request(&pane.path, &wake) {

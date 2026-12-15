@@ -25,7 +25,7 @@ pub(super) fn read_local(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     read().map_err(|error| format!("Couldn't read {}: {error}", path.display()))
 }
 
-pub(super) fn download(url: &str, secs: u64, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn download(url: &str, secs: u64, limit: usize) -> Result<Vec<u8>, String> {
     download_using(url, secs, limit, |command, remaining, limit| {
         process::capture_bytes(command, remaining, None, limit).map_err(|error| error.to_string())
     })

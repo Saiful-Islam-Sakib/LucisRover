@@ -60,6 +60,7 @@ impl App {
     // ---- dialogs --------------------------------------------------------------------
 
     pub(crate) fn ops_dialogs(&mut self, ctx: &egui::Context) {
+        self.features.ops.show_next_delete_confirmation();
         if self.features.ops.confirm_quit {
             self.quit_dialog(ctx);
         } else if self.features.ops.programs.visible() {
@@ -100,7 +101,10 @@ impl App {
         let choice = view::delete_dialog(ctx, c);
         match choice {
             Some(true) => self.delete_confirmed(),
-            Some(false) => self.features.ops.confirm = None,
+            Some(false) => {
+                self.features.ops.confirm = None;
+                self.features.ops.show_next_delete_confirmation();
+            }
             None => {}
         }
     }

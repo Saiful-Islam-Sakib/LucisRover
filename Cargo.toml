@@ -31,6 +31,7 @@ md-5 = "0.11.0"
 notify = "9.0.0"
 pdf-extract = "0.12.1"
 portable-pty = "0.9"
+pgp = { version = "0.19.0", default-features = false }
 quick-xml = "0.42.0"
 raw-window-handle = "0.6"
 rayon = "1"

@@ -124,8 +124,19 @@ impl App {
             }
         };
         let engines = crate::search::Engines {
-            windows_search: self.preferences.settings.windows_search,
-            everything: self.preferences.settings.everything_ipc,
+            windows_search: self.preferences.settings.windows_search
+                && self
+                    .services
+                    .components
+                    .state
+                    .windows_search
+                    .as_ref()
+                    .is_some_and(Result::is_ok),
+            everything: self.preferences.settings.everything_ipc
+                && crate::tools::ready(
+                    &self.services.components.state,
+                    crate::tools::Comp::Everything,
+                ),
             content: self.services.content.shared().cloned(),
             ..crate::search::Engines::default()
         };

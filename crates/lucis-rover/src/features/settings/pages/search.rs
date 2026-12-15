@@ -1,7 +1,7 @@
 //! Settings pages/search.
 
 use super::super::state::filtering;
-use super::super::widgets::{row, section, shown, toggle};
+use super::super::widgets::{optional_toggle, row, section, shown, toggle};
 use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::{self, RichText, Ui};
@@ -18,15 +18,28 @@ pub(in crate::features::settings) fn search(
     t: &Theme,
     content: Option<&crate::content_svc::Shared>,
     everything: &crate::tools::EverythingStatus,
+    components: &crate::tools::State,
 ) -> SearchOutcome {
     let mut outcome = SearchOutcome::default();
     section(ui, "File names", t);
-    toggle(
+    let windows_search = components.windows_search.as_ref();
+    let windows_search_available = windows_search.is_some_and(Result::is_ok);
+    let windows_search_desc = match windows_search {
+        Some(Ok(true)) => "Faster contents search in indexed locations",
+        Some(Ok(false)) => {
+            "The Windows Search service is stopped; search can fall back to local scanning"
+        }
+        Some(Err(_)) => "Windows Search could not be verified; see Settings › Components",
+        None => "Checking the Windows Search service…",
+    };
+    optional_toggle(
         ui,
         t,
         "Use Windows Search index",
-        "Faster contents search in indexed locations",
+        windows_search_desc,
         &mut s.windows_search,
+        windows_search_available,
+        "Windows Search isn't available. Check it in Settings › Components.",
     );
     toggle(
         ui,
@@ -119,18 +132,35 @@ pub(in crate::features::settings) fn search(
         }
     }
     section(ui, "Everything", t);
-    let ev = if s.everything_ipc {
+    let available = crate::tools::ready(components, crate::tools::Comp::Everything);
+    let ev = if !available {
+        match crate::tools::presence(
+            components.info.get(&crate::tools::Comp::Everything),
+            components.detected,
+        ) {
+            crate::tools::Presence::Unknown => "Checking component availability…".to_owned(),
+            crate::tools::Presence::Missing => {
+                "Not installed; you can add it in Settings › Components".to_owned()
+            }
+            crate::tools::Presence::Failed(error) => {
+                format!("Couldn't verify installation: {error}")
+            }
+            crate::tools::Presence::Installed => "Installed".to_owned(),
+        }
+    } else if s.everything_ipc {
         outcome.check_everything = true;
         everything_caption(everything)
     } else {
         "Searches use only our own indexes".to_owned()
     };
-    toggle(
+    optional_toggle(
         ui,
         t,
         "Use Everything when it's running",
         &ev,
         &mut s.everything_ipc,
+        available,
+        "Install or recheck Everything in Settings › Components.",
     );
     outcome
 }
@@ -175,14 +205,71 @@ mod tests {
             content_index: false,
             ..Default::default()
         };
+        let components = crate::tools::State {
+            detected: true,
+            info: std::collections::HashMap::from([(
+                crate::tools::Comp::Everything,
+                crate::tools::Info {
+                    path: Some(std::path::PathBuf::from("Everything.exe")),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
         let mut result = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let theme = Theme::get(ui.ctx());
-            result = Some(search(ui, &mut settings, &theme, None, &status));
+            result = Some(search(
+                ui,
+                &mut settings,
+                &theme,
+                None,
+                &status,
+                &components,
+            ));
         });
         output.textures_delta.clear();
         assert!(result.unwrap().check_everything);
         assert_eq!(calls.load(Ordering::Acquire), 0);
         assert!(!status.is_running());
+    }
+
+    #[test]
+    fn unavailable_optional_sources_preserve_preferences_and_skip_native_reads() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let status = crate::tools::EverythingStatus::with_read(Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::AcqRel);
+            panic!("Unavailable Everything must not be queried");
+        }));
+        let ctx = egui::Context::default();
+        let mut settings = Settings {
+            windows_search: true,
+            everything_ipc: true,
+            index_enabled: false,
+            content_index: false,
+            ..Default::default()
+        };
+        let components = crate::tools::State {
+            detected: true,
+            windows_search: Some(Err("service not found".into())),
+            ..Default::default()
+        };
+        let mut result = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let theme = Theme::get(ui.ctx());
+            result = Some(search(
+                ui,
+                &mut settings,
+                &theme,
+                None,
+                &status,
+                &components,
+            ));
+        });
+        output.textures_delta.clear();
+        assert!(!result.unwrap().check_everything);
+        assert!(settings.windows_search && settings.everything_ipc);
+        assert_eq!(calls.load(Ordering::Acquire), 0);
     }
 }

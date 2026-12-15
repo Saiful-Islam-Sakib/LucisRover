@@ -71,7 +71,8 @@ impl CloudState {
     }
 
     pub(crate) fn resume_cloud_connections_if_ready(&mut self) {
-        if self.metadata_ready().is_ok()
+        if self.connections_enabled
+            && self.metadata_ready().is_ok()
             && let Err(error) = self.svc.resume_connections()
         {
             self.configuration.error = Some(error);

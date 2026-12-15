@@ -28,7 +28,7 @@ use crate::{
     settings::{Settings, UpdateSource},
 };
 
-mod delivery;
+pub(crate) mod delivery;
 mod owner;
 mod trust;
 use delivery::{MANIFEST_LIMIT, download, read_local};

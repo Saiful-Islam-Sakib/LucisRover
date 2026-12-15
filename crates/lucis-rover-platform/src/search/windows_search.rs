@@ -69,7 +69,7 @@ pub enum Coverage {
 
 /// Whether the Windows Search service (WSearch) is running. COM calls into a stopped service
 /// can block for minutes, so this is checked first.
-fn service_running() -> Result<bool, String> {
+pub fn service_running() -> Result<bool, String> {
     // SAFETY: Handles are opened for read-only service queries and closed on every result path;
     // the service name and status buffer remain valid for each synchronous native call.
     unsafe {

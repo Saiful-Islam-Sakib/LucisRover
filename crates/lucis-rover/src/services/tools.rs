@@ -12,6 +12,7 @@ mod install;
 mod management;
 mod owner;
 mod queries;
+mod rclone;
 mod reads;
 mod updates;
 pub(crate) use everything::Status as EverythingStatus;
@@ -83,7 +84,7 @@ impl Comp {
 pub struct Info {
     pub path: Option<PathBuf>,
     pub version: Option<String>,
-    /// The copy shipped with the app (in its `tools` folder).
+    /// The copy shipped with or installed into the app-managed `tools` folder.
     pub bundled: bool,
     pub error: Option<String>,
 }
@@ -95,6 +96,13 @@ pub(crate) fn presence(info: Option<&Info>, detection_complete: bool) -> Presenc
         Some(_) | None if detection_complete => Presence::Missing,
         Some(_) | None => Presence::Unknown,
     }
+}
+
+pub(crate) fn ready(state: &State, component: Comp) -> bool {
+    matches!(
+        presence(state.info.get(&component), state.detected),
+        Presence::Installed
+    )
 }
 
 #[cfg(test)]
@@ -131,6 +139,22 @@ mod presence_tests {
             Presence::Installed
         );
     }
+
+    #[test]
+    fn feature_readiness_requires_a_detected_installed_component() {
+        let mut state = State::default();
+        assert!(!ready(&state, Comp::Git));
+        state.detected = true;
+        assert!(!ready(&state, Comp::Git));
+        state.info.insert(
+            Comp::Git,
+            Info {
+                path: Some(PathBuf::from("git.exe")),
+                ..Info::default()
+            },
+        );
+        assert!(ready(&state, Comp::Git));
+    }
 }
 
 impl Info {
@@ -149,6 +173,7 @@ pub struct State {
     pub checked: HashSet<Comp>,
     pub check_output: Vec<CheckOutput>,
     pub long_paths: Option<Result<bool, String>>,
+    pub windows_search: Option<Result<bool, String>>,
     pub detection_requested: bool,
     pub requests_blocked: bool,
     /// What's running now, e.g. "Installing Git…".
@@ -207,10 +232,18 @@ pub fn bundled_dir() -> Option<PathBuf> {
     crate::platform::dirs::AppDirs::bundled_tools()
 }
 
+pub(crate) fn managed_tools_dir() -> Option<PathBuf> {
+    crate::platform::dirs::AppDirs::discover()
+        .cache
+        .map(|dir| dir.join("tools"))
+}
+
 pub fn bundled(name: &str) -> Option<PathBuf> {
-    bundled_dir()
-        .map(|d| d.join(name))
-        .filter(|p| lucis_rover_ops::osfs::metadata(p).is_ok_and(|metadata| metadata.is_file()))
+    [bundled_dir(), managed_tools_dir()]
+        .into_iter()
+        .flatten()
+        .map(|dir| dir.join(name))
+        .find(|path| lucis_rover_ops::osfs::metadata(path).is_ok_and(|metadata| metadata.is_file()))
         .map(|p| lucis_rover_ops::osfs::os_path(&p).into_owned())
 }
 

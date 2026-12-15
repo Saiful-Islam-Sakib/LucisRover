@@ -1,6 +1,35 @@
 # Goal 03: Settings installation and enablement
 
-Status: **planned**. Depends on: 01, 02. Commit: pending. Verification: pending.
+Status: **implemented; live validation deferred**. Depends on: 01, 02. Commit: pending.
+
+Implemented so far:
+
+- Startup performs a read-only component check. Settings reports Everything/Git/rclone/
+  WinFsp/WSL and Windows Search status; Components can explicitly recheck and install
+  missing prerequisites. Opening Settings never starts an installer.
+- Git, Everything, Cloud and Linux controls are disabled when their prerequisites are
+  missing or unverified, without changing saved preferences. Search uses effective
+  readiness for Everything and Windows Search; Git badges/status are readiness-gated.
+- Cloud has a separate persisted enable switch. Turning it off blocks new and automatic
+  connections without disconnecting mounted drives; enabling it resumes eligible work.
+- Existing settings without `cloud_enabled` retain previous behavior: Cloud connections
+  remain enabled, independent of the legacy `side_cloud` visibility preference.
+- WSL status distinguishes runtime detection from distribution discovery, including a
+  missing/unverified runtime, discovery failure, installed runtime without a distribution,
+  and detected distributions. The app does not install a distro or change WSL settings
+  implicitly.
+- The Linux Settings toggle controls sidebar visibility only; This PC, Command Palette and
+  explicit Storage actions remain available.
+- Missing rclone now downloads the stable Windows release on demand, verifies its signed
+  checksum manifest with the pinned key, extracts bounded expected files and publishes
+  without replacing existing app-managed files.
+
+Validation: **742 app tests pass / 10 ignored**; strict app all-target Clippy, app build,
+formatting and whitespace checks pass. The 12-scene UI smoke passed on both glow and wgpu;
+a fresh Settings scene also passes on glow. Headless egui tests verify that unavailable
+toggles preserve preferences across readiness changes, page rendering starts no installer,
+and only an explicit enabled Install click emits the typed action. No Install action was
+selected in the native smoke.
 
 1. Show detected version, installed/running/ready/error state and required prerequisites
    for Everything, Git, rclone/WinFsp Cloud and WSL. Offer Install for missing components
@@ -25,3 +54,7 @@ Acceptance: Settings tests cover absent toggle disabled + Install action, confir
  install enabling, failure retaining a disabled toggle, restart, uninstall/out-of-band
  change, partial Cloud prerequisites and stopped Everything. Assert no unintended
  system install or feature changes when users only change app preferences.
+
+Live validation is deferred: no actual installer, UAC, WSL distribution installation,
+account, credential or mount action was exercised. The interactive Install action is tested
+as an owned UI outcome only; its external effect remains unverified.

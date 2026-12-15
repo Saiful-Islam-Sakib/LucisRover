@@ -30,6 +30,10 @@ pub(crate) fn coverage(root: &Path, cancel: &CancelToken) -> Result<Coverage, St
     native::coverage(&scope_url(root), cancel)
 }
 
+pub(crate) fn service_running() -> Result<bool, String> {
+    native::service_running()
+}
+
 /// Name matching is rechecked with the same wildcard rules as recursive search.
 pub(crate) fn run(request: &SearchRequest, cancel: &AtomicBool) -> Result<SearchReport, String> {
     if cancel.load(Ordering::Acquire) {

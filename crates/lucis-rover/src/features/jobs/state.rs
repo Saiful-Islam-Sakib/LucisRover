@@ -10,12 +10,13 @@ use lucis_rover_ops::{
         Conflict, Control, ErrorChoice, Options, Policy, Progress, Report, Resolution, StepError,
     },
     journal::{Direction, Journal, Pending},
-    names::same_path,
+    names::{is_within, same_path},
     plan::{Kind, Plan, display_name},
     step::{LinkKind, Step},
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
     time::{Duration, Instant},
@@ -344,6 +345,44 @@ impl Job {
         .with_uncertain(uncertain)
     }
 
+    pub(super) fn recycle_fallback_paths(&self, report: &Report) -> Vec<PathBuf> {
+        let What::Trash(requested) = &self.what else {
+            return Vec::new();
+        };
+        if report.cancelled
+            || !report
+                .errors
+                .iter()
+                .any(|error| error.action == "move to the Recycle Bin")
+        {
+            return Vec::new();
+        }
+
+        let recycled = self.recycled(report);
+        let uncertain = report
+            .uncertain_trash
+            .iter()
+            .chain(&report.uncertain_copy)
+            .chain(&report.uncertain_paths);
+        let mut fallback = Vec::new();
+        for path in report.remaining.iter().flat_map(|step| match step {
+            Step::Trash(paths) => paths.as_slice(),
+            _ => &[],
+        }) {
+            if !requested.contains(path)
+                || recycled.contains(path)
+                || fallback.contains(path)
+                || uncertain.clone().any(|other| {
+                    same_path(path, other) || is_within(path, other) || is_within(other, path)
+                })
+            {
+                continue;
+            }
+            fallback.push(path.clone());
+        }
+        fallback
+    }
+
     /// What the job is doing, e.g. "Copying 3 items to Documents".
     pub fn title(&self) -> String {
         match &self.what {
@@ -586,13 +625,18 @@ pub(crate) struct Rename {
     pub is_dir: bool,
 }
 
-/// Waiting for "Delete permanently?" confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeletePrompt {
+    Recycle,
+    Permanent,
+    NoBin,
+    FailedRecycle,
+}
+
+/// Waiting for an explicit recycle or permanent-delete decision.
 pub(crate) struct ConfirmDelete {
     pub paths: Vec<PathBuf>,
-    /// True when the drive has no Recycle Bin (as opposed to Shift+Delete).
-    pub no_bin: bool,
-    /// Asking before a Recycle Bin move (the "Confirm before deleting" setting).
-    pub recycle: bool,
+    pub prompt: DeletePrompt,
 }
 
 #[derive(Default)]
@@ -602,6 +646,7 @@ pub(crate) struct Ops {
     pub journal: Journal,
     pub toast: Option<Toast>,
     pub confirm: Option<ConfirmDelete>,
+    pending_delete_confirmations: VecDeque<ConfirmDelete>,
     /// Close was requested while jobs were running.
     pub confirm_quit: bool,
     pub quitting: bool,
@@ -616,6 +661,20 @@ pub(crate) struct Ops {
 }
 
 impl Ops {
+    pub(super) fn request_delete_confirmation(&mut self, confirm: ConfirmDelete) {
+        if self.confirm.is_none() {
+            self.confirm = Some(confirm);
+        } else {
+            self.pending_delete_confirmations.push_back(confirm);
+        }
+    }
+
+    pub(super) fn show_next_delete_confirmation(&mut self) {
+        if self.confirm.is_none() {
+            self.confirm = self.pending_delete_confirmations.pop_front();
+        }
+    }
+
     pub(crate) fn from_saved(journal: Journal, saved: Vec<SavedTransfer>) -> Self {
         Self {
             journal,
@@ -1068,5 +1127,94 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn recycle_fallback_includes_only_known_unrecycled_remaining_paths() {
+        use super::*;
+
+        let failed = PathBuf::from(r"C:\scan\failed.txt");
+        let confirmed = PathBuf::from(r"C:\scan\confirmed.txt");
+        let uncertain = PathBuf::from(r"C:\scan\uncertain.txt");
+        let requested = vec![failed.clone(), confirmed.clone(), uncertain.clone()];
+        let job = Job::new(1, What::Trash(requested), Phase::Running);
+        let report = Report {
+            undo: vec![Step::Restore(vec![lucis_rover_ops::step::Ticket {
+                original: confirmed.clone(),
+                handle: PathBuf::from("owned-fake-ticket"),
+            }])],
+            errors: vec![StepError {
+                action: "move to the Recycle Bin",
+                path: failed.clone(),
+                kind: lucis_rover_core::error::FsErrorKind::Other,
+                reason: "injected failure".into(),
+                detail: "injected failure".into(),
+                holders: Vec::new(),
+            }],
+            remaining: vec![Step::Trash(vec![
+                failed.clone(),
+                confirmed,
+                uncertain.clone(),
+            ])],
+            uncertain_trash: vec![uncertain],
+            ..Report::default()
+        };
+        assert_eq!(job.recycle_fallback_paths(&report), vec![failed]);
+
+        let cancelled = Report {
+            cancelled: true,
+            ..report
+        };
+        assert!(job.recycle_fallback_paths(&cancelled).is_empty());
+    }
+
+    #[test]
+    fn recycle_fallback_excludes_a_parent_with_an_uncertain_child() {
+        use super::*;
+
+        let folder = PathBuf::from(r"C:\scan\folder");
+        let child = folder.join("child.txt");
+        let job = Job::new(1, What::Trash(vec![folder.clone()]), Phase::Running);
+        let report = Report {
+            errors: vec![StepError {
+                action: "move to the Recycle Bin",
+                path: folder.clone(),
+                kind: lucis_rover_core::error::FsErrorKind::Other,
+                reason: "injected failure".into(),
+                detail: "injected failure".into(),
+                holders: Vec::new(),
+            }],
+            remaining: vec![Step::Trash(vec![folder])],
+            uncertain_trash: vec![child],
+            ..Report::default()
+        };
+        assert!(job.recycle_fallback_paths(&report).is_empty());
+    }
+
+    #[test]
+    fn delete_confirmations_are_queued_without_replacing_the_active_prompt() {
+        use super::*;
+
+        let mut ops = Ops::default();
+        let first = ConfirmDelete {
+            paths: vec![PathBuf::from("first")],
+            prompt: DeletePrompt::Recycle,
+        };
+        let second = ConfirmDelete {
+            paths: vec![PathBuf::from("second")],
+            prompt: DeletePrompt::NoBin,
+        };
+        ops.request_delete_confirmation(first);
+        ops.request_delete_confirmation(second);
+        assert_eq!(
+            ops.confirm.as_ref().map(|confirm| confirm.prompt),
+            Some(DeletePrompt::Recycle)
+        );
+        ops.confirm = None;
+        ops.show_next_delete_confirmation();
+        assert_eq!(
+            ops.confirm.as_ref().map(|confirm| confirm.prompt),
+            Some(DeletePrompt::NoBin)
+        );
     }
 }

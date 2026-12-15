@@ -33,7 +33,7 @@ fn eta_text(secs: f64) -> String {
     }
 }
 
-use super::state::{ConfirmDelete, Job, Ops, Toast};
+use super::state::{ConfirmDelete, DeletePrompt, Job, Ops, Toast};
 
 pub(super) fn program_banner(
     ui: &mut Ui,
@@ -296,24 +296,36 @@ pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bo
     let enter = ctx.input(|i| i.key_pressed(Key::Enter));
     let r = Modal::new(Id::unique("delete-dialog")).show(ctx, |ui| {
         ui.set_max_width(460.0);
-        if c.recycle {
-            ui.heading(format!("Move {} to the Recycle Bin?", items(&c.paths)));
-            ui.label("You can restore them from the Recycle Bin or with Ctrl+Z.");
-        } else if c.no_bin {
-            ui.heading(format!("Permanently delete {}?", items(&c.paths)));
-            ui.label("This drive has no Recycle Bin, so this can't be undone.");
-        } else {
-            ui.heading(format!("Permanently delete {}?", items(&c.paths)));
-            ui.label(if c.paths.len() == 1 {
-                "It won't go to the Recycle Bin, so this can't be undone."
-            } else {
-                "They won't go to the Recycle Bin, so this can't be undone."
-            });
+        match c.prompt {
+            DeletePrompt::Recycle => {
+                ui.heading(format!("Move {} to the Recycle Bin?", items(&c.paths)));
+                ui.label("You can restore them from the Recycle Bin or with Ctrl+Z.");
+            }
+            DeletePrompt::Permanent => {
+                ui.heading(format!("Permanently delete {}?", items(&c.paths)));
+                ui.label("This action can't be undone.");
+            }
+            DeletePrompt::NoBin => {
+                ui.heading(format!(
+                    "These items can't be moved to the Recycle Bin. Permanently delete {}?",
+                    items(&c.paths)
+                ));
+                ui.label("This action can't be undone.");
+            }
+            DeletePrompt::FailedRecycle => {
+                ui.heading(format!(
+                    "Couldn't recycle every selected item. Permanently delete {}?",
+                    items(&c.paths)
+                ));
+                ui.label(
+                    "Only paths with a known, uncompleted recycle outcome are listed. Uncertain items are excluded.",
+                );
+            }
         }
         list_paths(ui, &c.paths);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let del = if c.recycle {
+            let del = if c.prompt == DeletePrompt::Recycle {
                 ui.add(Button::new("Move to Recycle Bin"))
             } else {
                 ui.add(
@@ -324,7 +336,12 @@ pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bo
             if del.clicked() || enter {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            let cancel_label = if c.prompt == DeletePrompt::FailedRecycle {
+                "Keep remaining items"
+            } else {
+                "Cancel"
+            };
+            if ui.button(cancel_label).clicked() {
                 choice = Some(false);
             }
         });

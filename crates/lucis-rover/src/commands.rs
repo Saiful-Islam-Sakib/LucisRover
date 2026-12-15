@@ -134,7 +134,7 @@ commands! {
     MountImage("Mount selected ISO/VHD/VHDX", &[], false) => dispatch_mount_image, Always;
     NewFolder("New folder", &[k(CTRL_SHIFT, Key::N)], false) => dispatch_new_folder, Directory;
     DeletePermanently("Delete permanently", &[k(SHIFT, Key::Delete)], false) => dispatch_delete_permanently, Always;
-    Trash("Move to Recycle Bin", &[k(NONE, Key::Delete)], false) => dispatch_trash, Selection;
+    Trash("Delete", &[k(NONE, Key::Delete)], false) => dispatch_trash, Selection;
     BatchRename("Batch rename…", &[k(CTRL_SHIFT, Key::F2)], false) => dispatch_batch_rename, Always;
     Rename("Rename", &[k(NONE, Key::F2)], false) => dispatch_rename, Selection;
     CopyItems("Copy", &[k(CTRL, Key::C)], false) => dispatch_copy_items, Selection;

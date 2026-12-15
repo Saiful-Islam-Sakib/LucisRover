@@ -22,6 +22,7 @@ impl Kind {
     pub(super) fn perform(self, cancel: &CancelToken) -> Report {
         let long_paths = (!cancel.is_cancelled()).then(long_paths_enabled);
         let info = (self != Self::LongPaths).then(|| detect_all(Some(cancel.flag())));
+        let windows_search = (self != Self::LongPaths).then(crate::winsearch::service_running);
         let check = if self == Self::Updates && !cancel.is_cancelled() {
             info.as_ref()
                 .map(|info| updates::check(info, Some(cancel.flag())))
@@ -30,6 +31,7 @@ impl Kind {
         };
         Report {
             info,
+            windows_search,
             check,
             long_paths,
             cancelled: cancel.is_cancelled(),
@@ -40,6 +42,7 @@ impl Kind {
 #[derive(Default)]
 pub(super) struct Report {
     pub(super) info: Option<HashMap<Comp, Info>>,
+    pub(super) windows_search: Option<Result<bool, String>>,
     pub(super) check: Option<updates::UpdateCheck>,
     pub(super) long_paths: Option<Result<bool, String>>,
     pub(super) cancelled: bool,
@@ -57,6 +60,9 @@ impl Report {
                     .and_then(|info| info.error.as_ref())
                     .map(|error| format!("{}: {error}", comp.label()))
             }));
+        }
+        if let Some(Err(error)) = &self.windows_search {
+            errors.push(format!("Windows Search: {error}"));
         }
         if !self.cancelled
             && let Some(check) = &self.check

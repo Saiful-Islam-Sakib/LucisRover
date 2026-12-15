@@ -31,7 +31,21 @@ fn install_using(
     run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
     elevate: impl FnOnce(&str, &str) -> Result<u32, String>,
 ) -> Result<InstallOutcome, String> {
+    install_using_with_rclone(comp, info, run, elevate, super::rclone::install_latest)
+}
+
+fn install_using_with_rclone(
+    comp: Comp,
+    info: &Info,
+    run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
+    elevate: impl FnOnce(&str, &str) -> Result<u32, String>,
+    install_rclone: impl FnOnce() -> Result<(), String>,
+) -> Result<InstallOutcome, String> {
     match comp {
+        Comp::Rclone if !info.installed() => {
+            install_rclone()?;
+            Ok(InstallOutcome::default())
+        }
         Comp::Rclone if info.bundled => {
             let path = info
                 .path
@@ -195,6 +209,23 @@ mod tests {
         let message = outcome.message("Installer finished.".to_owned());
         assert!(message.contains("without stopping"));
         assert!(message.contains("diagnostic \u{00e9}\u{1f427}"));
+    }
+
+    #[test]
+    fn missing_rclone_uses_the_on_demand_installer_without_winget_or_elevation() {
+        let mut installed = false;
+        install_using_with_rclone(
+            Comp::Rclone,
+            &Info::default(),
+            |_, _| panic!("the on-demand rclone path doesn't start a process"),
+            |_, _| panic!("the on-demand rclone path doesn't elevate"),
+            || {
+                installed = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(installed);
     }
 
     #[test]

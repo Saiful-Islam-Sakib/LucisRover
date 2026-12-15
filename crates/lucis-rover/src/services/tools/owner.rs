@@ -76,9 +76,6 @@ impl Components {
         if self.closing {
             return Err("Choose Keep running before starting another component request.".into());
         }
-        if matches!(action, Action::Detect) && self.state.detection_requested {
-            return Ok(());
-        }
         if self.installing() {
             return Err("Wait for the accepted component installation to finish.".into());
         }
@@ -186,6 +183,9 @@ impl Components {
                 Ok(report) if !report.cancelled => {
                     if let Some(info) = report.info {
                         self.state.apply_detection(info);
+                    }
+                    if let Some(status) = report.windows_search {
+                        self.state.windows_search = Some(status);
                     }
                     if let Some(setting) = report.long_paths {
                         if let Err(error) = &setting
