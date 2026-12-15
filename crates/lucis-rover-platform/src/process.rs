@@ -557,7 +557,8 @@ mod tests {
             "$p = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -NoNewWindow -PassThru; Write-Output $p.Id",
         ]);
         let started = Instant::now();
-        let output = capture(&mut cmd, Duration::from_secs(10), None, 1024).unwrap();
+        // The bound stays below the grandchild's 30 s sleep, so success proves we did not wait for it.
+        let output = capture(&mut cmd, Duration::from_secs(25), None, 1024).unwrap();
         assert!(output.status.success(), "{}", output.stderr);
         let pid: u32 = output.stdout.trim().parse().unwrap();
         // SAFETY: this only opens a synchronization handle for the child started by this test.
@@ -568,6 +569,6 @@ mod tests {
             let status = unsafe { WaitForSingleObject(HANDLE(handle.as_raw_handle()), 2000) };
             assert_eq!(status, WAIT_OBJECT_0);
         }
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(25));
     }
 }

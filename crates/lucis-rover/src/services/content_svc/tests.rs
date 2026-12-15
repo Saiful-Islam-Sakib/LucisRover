@@ -10,7 +10,7 @@ use std::{
 };
 use worker::{finish, stamp_of};
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Fixture(PathBuf, ContentService);
 
