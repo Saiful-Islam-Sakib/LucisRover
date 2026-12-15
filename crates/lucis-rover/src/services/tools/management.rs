@@ -5,7 +5,9 @@ use std::{
 
 use crate::services::tasks::{self, CancelToken, Task, TaskError, Wake};
 
-use super::{Comp, Info, State, detect_all, install, long_paths_enabled, updates};
+use super::{
+    Comp, Info, Presence, State, detect_all, install, long_paths_enabled, presence, updates,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -103,16 +105,25 @@ impl Request {
                             comp.label()
                         )
                     })?;
-                    if !selected.installed() {
-                        if let Some(error) = &selected.error {
+                    match presence(Some(selected), true) {
+                        Presence::Missing => {
+                            if !missing.contains(&comp) {
+                                missing.push(comp);
+                            }
+                        }
+                        Presence::Failed(error) => {
                             return Err(format!(
                                 "{} presence is unconfirmed: {error}. No installer was started.",
                                 comp.label()
                             ));
                         }
-                        if !missing.contains(&comp) {
-                            missing.push(comp);
+                        Presence::Unknown => {
+                            return Err(format!(
+                                "{} presence is unconfirmed. No installer was started.",
+                                comp.label()
+                            ));
                         }
+                        Presence::Installed => {}
                     }
                 }
                 missing

@@ -15,6 +15,7 @@ mod queries;
 mod reads;
 mod updates;
 pub(crate) use everything::Status as EverythingStatus;
+pub(crate) use lucis_rover_services::capabilities::Presence;
 pub use owner::{Action, Components};
 pub use updates::CheckOutput;
 
@@ -85,6 +86,51 @@ pub struct Info {
     /// The copy shipped with the app (in its `tools` folder).
     pub bundled: bool,
     pub error: Option<String>,
+}
+
+pub(crate) fn presence(info: Option<&Info>, detection_complete: bool) -> Presence {
+    match info {
+        Some(info) if info.path.is_some() => Presence::Installed,
+        Some(info) if let Some(error) = &info.error => Presence::Failed(error.clone()),
+        Some(_) | None if detection_complete => Presence::Missing,
+        Some(_) | None => Presence::Unknown,
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    #[test]
+    fn presence_keeps_missing_unknown_and_probe_errors_distinct() {
+        assert_eq!(presence(None, false), Presence::Unknown);
+        assert_eq!(presence(None, true), Presence::Missing);
+        assert_eq!(
+            presence(
+                Some(&Info {
+                    error: Some("registry unavailable".into()),
+                    ..Info::default()
+                }),
+                true
+            ),
+            Presence::Failed("registry unavailable".into())
+        );
+    }
+
+    #[test]
+    fn failed_version_read_does_not_turn_a_known_executable_into_missing() {
+        assert_eq!(
+            presence(
+                Some(&Info {
+                    path: Some(PathBuf::from("git.exe")),
+                    error: Some("version query failed".into()),
+                    ..Info::default()
+                }),
+                true
+            ),
+            Presence::Installed
+        );
+    }
 }
 
 impl Info {

@@ -1,6 +1,8 @@
 # Optional integrations: delivery and feature controls
 
-Status: **planned**. No installation or runtime changes are implemented by this plan.
+Status: **in progress**. Goal 01's capability-contract foundation is implemented; the
+installer, feature-toggle and Windows-integration changes remain pending. No third-party
+software or Windows feature has been installed or changed by this work.
 Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
 recording its commit and verification there, and updating this index after completion.
 
@@ -36,20 +38,20 @@ recording its commit and verification there, and updating this index after compl
   work. Copyright text, the supplied logo and project/support/issue links are deferred
   decisions; ask the user before filling them in. See Goal 06 for exact approved copy.
 
-Current code: `installer\lucis-rover.iss` offers unchecked winget/WSL tasks without
-presence checks; `scripts\package.ps1` bundles rclone unconditionally;
-`crates\lucis-rover\src\services\tools.rs` inventories five external components;
-Settings > Components has install/update actions and Settings > Search has an Everything
-toggle that is not disabled when absent. Settings > Behavior currently makes Delete
-permanent when "Use the Recycle Bin" is off. There is no Settings > About page; Updates
-already displays the app version and owns update controls. These are implementation gaps,
-not completed goals.
+Current boundary after Goal 01: the shared capability model and conservative presence
+classification are in `crates\lucis-rover-services\src\capabilities.rs` and
+`crates\lucis-rover\src\services\tools.rs`. Existing Components status and install planning
+consume the classification. Setup still offers unchecked winget/WSL tasks without presence
+checks; `scripts\package.ps1` still bundles rclone unconditionally; the Everything feature
+toggle is not yet disabled when its prerequisites are absent. Settings > Behavior still
+makes Delete permanent when "Use the Recycle Bin" is off. There is no Settings > About page;
+Updates already displays the app version and owns update controls. These remain open goals.
 
 ## Goal tracker
 
 | Goal | Status | Depends on | Completion record |
 |---|---|---|---|
-| [01: capability and state contract](01-capabilities.md) | Planned | None | Pending |
+| [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
 | [02: installer choices and packaging](02-installer.md) | Planned | 01 | Pending |
 | [03: Settings install and enablement](03-settings.md) | Planned | 01, 02 | Pending |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Planned | 01, 03 | Pending |

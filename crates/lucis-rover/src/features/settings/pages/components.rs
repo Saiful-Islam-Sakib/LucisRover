@@ -110,53 +110,62 @@ pub(in crate::features::settings) fn components_page(
     section(ui, "COMPONENTS", t);
     for c in Comp::ALL {
         let i = info.get(&c).cloned().unwrap_or_default();
-        let status = if !*detected {
-            if busy.is_some() {
-                "Checking…"
-            } else {
-                "Not verified"
+        let presence = crate::tools::presence(info.get(&c), *detected);
+        let status = match &presence {
+            crate::tools::Presence::Unknown => {
+                if busy.is_some() {
+                    "Checking…".to_owned()
+                } else {
+                    "Not verified".to_owned()
+                }
             }
-            .to_owned()
-        } else if let Some(error) = &i.error {
-            format!("Could not verify: {error}")
-        } else if let Some(v) = available.get(&c).filter(|_| i.installed()) {
-            let label = if checked.contains(&c) {
-                "Update reported"
-            } else {
-                "Previously reported update (recheck needed)"
-            };
-            format!(
-                "{label}: {} → {v}",
-                i.version.as_deref().unwrap_or("installed")
-            )
-        } else if i.installed() {
-            let v = i
-                .version
-                .as_deref()
-                .map(|v| format!("Version {v}"))
-                .unwrap_or_else(|| "Installed".to_owned());
-            let up = if checked.contains(&c) {
-                " · no update reported"
-            } else {
-                ""
-            };
-            let b = if i.bundled {
-                " · included with the app"
-            } else {
-                ""
-            };
-            format!("{v}{b}{up}")
-        } else {
-            "Not installed".to_owned()
+            crate::tools::Presence::Failed(error) => format!("Could not verify: {error}"),
+            crate::tools::Presence::Missing => "Not installed".to_owned(),
+            crate::tools::Presence::Installed if let Some(error) = &i.error => {
+                format!("Installed; version could not be verified: {error}")
+            }
+            crate::tools::Presence::Installed => {
+                if let Some(v) = available.get(&c) {
+                    let label = if checked.contains(&c) {
+                        "Update reported"
+                    } else {
+                        "Previously reported update (recheck needed)"
+                    };
+                    format!(
+                        "{label}: {} → {v}",
+                        i.version.as_deref().unwrap_or("installed")
+                    )
+                } else {
+                    let v = i
+                        .version
+                        .as_deref()
+                        .map(|v| format!("Version {v}"))
+                        .unwrap_or_else(|| "Installed".to_owned());
+                    let up = if checked.contains(&c) {
+                        " · no update reported"
+                    } else {
+                        ""
+                    };
+                    let b = if i.bundled {
+                        " · included with the app"
+                    } else {
+                        ""
+                    };
+                    format!("{v}{b}{up}")
+                }
+            }
         };
         let desc = format!("{}\n{status}", c.purpose());
         row(ui, t, c.label(), &desc, |ui| {
-            let label = if !i.installed() {
-                Some("Install")
-            } else if available.contains_key(&c) {
-                Some("Update")
-            } else {
-                None
+            let label = match &presence {
+                crate::tools::Presence::Missing => Some("Install"),
+                crate::tools::Presence::Installed
+                    if i.error.is_none() && available.contains_key(&c) =>
+                {
+                    Some("Update")
+                }
+                crate::tools::Presence::Unknown | crate::tools::Presence::Failed(_) => None,
+                crate::tools::Presence::Installed => None,
             };
             if let Some(a) = label {
                 let b = ui.add_enabled(idle && *detected, Button::new(a));
