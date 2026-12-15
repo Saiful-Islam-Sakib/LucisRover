@@ -65,14 +65,48 @@ impl Platform for WinPlatform {
     }
 
     fn trash(&self, paths: &[PathBuf], cancel: &CancelToken) -> TrashResult {
-        super::recycle::trash(paths, cancel)
+        // A subst letter has no Recycle Bin: the shell deletes through it permanently, so the
+        // native work addresses the target folder; receipts keep the caller's requested path.
+        let native: Vec<PathBuf> = paths.iter().map(|p| subst_target(p)).collect();
+        if native == paths {
+            return super::recycle::trash(paths, cancel);
+        }
+        let requested = |p: &PathBuf| {
+            native
+                .iter()
+                .position(|n| n == p)
+                .map_or_else(|| p.clone(), |i| paths[i].clone())
+        };
+        let relabel = |receipts: Vec<TrashReceipt>| -> Vec<TrashReceipt> {
+            receipts
+                .into_iter()
+                .map(|r| TrashReceipt {
+                    requested: requested(&r.requested),
+                    ..r
+                })
+                .collect()
+        };
+        super::recycle::trash(&native, cancel)
+            .map(relabel)
+            .map_err(|mut error| {
+                error.receipts = relabel(std::mem::take(&mut error.receipts));
+                let aliases: Vec<PathBuf> = error.uncertain.iter().map(requested).collect();
+                error.uncertain.extend(aliases);
+                error.uncertain.dedup();
+                error.path = requested(&error.path);
+                error
+            })
     }
 
     fn trash_owned(&self, files: &[OwnedFile], cancel: &CancelToken) -> TrashResult {
         let mut receipts = Vec::new();
         for file in files {
-            let result =
-                recycle_bin_for(&file.path).and_then(|bin| recycle_owned_into(file, &bin, cancel));
+            let native = OwnedFile {
+                path: subst_target(&file.path),
+                identity: file.identity,
+            };
+            let result = recycle_bin_for(&native.path)
+                .and_then(|bin| recycle_owned_into(&native, &bin, cancel));
             match result {
                 Ok(ticket) => receipts.push(TrashReceipt {
                     requested: file.path.clone(),
@@ -123,6 +157,10 @@ impl Platform for WinPlatform {
             _ => lucis_rover_ops::platform::make_link(kind, target, link),
         }
     }
+}
+
+fn subst_target(path: &Path) -> PathBuf {
+    lucis_rover_platform::fs::volume::subst_resolved(path).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Moves `path` into this user's `$Recycle.Bin` folder the way the shell does: a `$R…` data item
@@ -1318,5 +1356,66 @@ mod tests {
         assert_eq!(osfs::read(&long).unwrap(), b"long");
         assert_eq!(osfs::read(&special).unwrap(), b"special");
         fs::remove_dir_all(lucis_rover_core::path::os_path(dir)).unwrap();
+    }
+
+    /// Removes a temporary `subst` drive letter even when an assertion fails.
+    struct SubstDrive(String);
+
+    impl Drop for SubstDrive {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("subst")
+                .args([self.0.as_str(), "/D"])
+                .status();
+        }
+    }
+
+    #[test]
+    #[ignore = "uses the real Recycle Bin and a temporary subst letter; requires LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1"]
+    fn recycles_and_restores_through_a_subst_drive() {
+        crate::platform::require_live_test("LUCIS_ROVER_ALLOW_RECYCLE_TESTS");
+        let p = WinPlatform;
+        let temp = crate::archive::tests::Temp::new("trash-subst");
+        let letter = ('M'..='Z')
+            .rev()
+            .map(|l| format!("{l}:"))
+            .find(|d| !Path::new(&format!("{d}\\")).exists())
+            .expect("no free drive letter for the subst test");
+        let status = std::process::Command::new("subst")
+            .arg(&letter)
+            .arg(&temp.0)
+            .status()
+            .unwrap();
+        assert!(status.success(), "subst {letter} failed");
+        let drive = SubstDrive(letter);
+        let aliased = PathBuf::from(format!("{}\\recycle via subst.txt", drive.0));
+        let real = temp.0.join("recycle via subst.txt");
+        fs::write(&aliased, "subst").unwrap();
+        assert!(p.can_trash(&aliased));
+        let tickets = p
+            .trash(std::slice::from_ref(&aliased), &CancelToken::default())
+            .unwrap();
+        assert_eq!(tickets.len(), 1);
+        assert!(!aliased.exists() && !real.exists());
+        p.restore(&tickets[0].ticket, &tickets[0].ticket.original)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&real).unwrap(), "subst");
+        assert_eq!(fs::read_to_string(&aliased).unwrap(), "subst");
+        assert_eq!(tickets[0].requested, aliased);
+        let owned_alias = PathBuf::from(format!("{}\\owned via subst.txt", drive.0));
+        let owned_real = temp.0.join("owned via subst.txt");
+        fs::write(&owned_alias, "owned").unwrap();
+        let file = OwnedFile {
+            path: owned_alias.clone(),
+            identity: FileReference::open(&owned_alias).unwrap().identity(),
+        };
+        let owned = p
+            .trash_owned(std::slice::from_ref(&file), &CancelToken::default())
+            .unwrap();
+        assert!(!owned_real.exists());
+        p.restore(&owned[0].ticket, &owned[0].ticket.original)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&owned_real).unwrap(), "owned");
+        drop(drive);
+        fs::remove_dir_all(&temp.0).unwrap();
     }
 }

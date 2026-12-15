@@ -62,6 +62,7 @@ use windows::{
     core::{BSTR, PCWSTR, PWSTR, w},
 };
 
+use crate::fs::volume::dos_mapping_target;
 use crate::wstr::{from_wide, from_wide_os, wide};
 
 pub mod admin;
@@ -809,24 +810,6 @@ fn mappings(diagnostics: &mut Vec<ReadIssue>) -> Vec<Mapping> {
         }
     }
     out
-}
-
-fn dos_mapping_target(buffer: &[u16]) -> Option<std::path::PathBuf> {
-    let end = buffer
-        .iter()
-        .position(|&unit| unit == 0)
-        .unwrap_or(buffer.len());
-    let prefix = wide(r"\??\");
-    let target = buffer[..end].strip_prefix(&prefix[..prefix.len() - 1])?;
-    let prefix = wide(r"UNC\");
-    let target = if let Some(unc) = target.strip_prefix(&prefix[..prefix.len() - 1]) {
-        let mut path = std::ffi::OsString::from(r"\\");
-        path.push(from_wide_os(unc));
-        path
-    } else {
-        from_wide_os(target)
-    };
-    Some(target.into())
 }
 
 /// Health and media type per disk number from `MSFT_PhysicalDisk` (Storage Management API).

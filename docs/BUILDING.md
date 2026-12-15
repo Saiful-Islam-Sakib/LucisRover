@@ -96,6 +96,7 @@ need installed services, owned indexed folders, or explicit permission to change
 |---|---|---|
 | Recycle/restore an owned file | `LUCIS_ROVER_ALLOW_RECYCLE_TESTS=1` | `platform::winops::tests::trash_and_restore_round_trip` |
 | Long/special-path recycle/restore | Same Recycle Bin permission | `platform::winops::tests::recycles_and_restores_long_and_special_paths` |
+| Recycle/restore through a temporary `subst` letter (removed afterwards) | Same Recycle Bin permission | `platform::winops::tests::recycles_and_restores_through_a_subst_drive` |
 | Native shell clipboard | `LUCIS_ROVER_ALLOW_CLIPBOARD_TESTS=1`; current clipboard contents will change | `platform::shellmenu::tests::one_menu_covers_items_from_several_folders` |
 | Terminate an owned lock holder | `LUCIS_ROVER_ALLOW_LOCK_TESTS=1`; creates and ends a test process | `platform::winops::tests::ends_programs_that_lock_a_file` |
 | Everything | Service running; `LUCIS_ROVER_EVERYTHING_TEST_ROOT` is an owned, nonempty indexed folder | `platform::everything::tests::live_everything` |

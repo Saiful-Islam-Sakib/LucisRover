@@ -45,12 +45,60 @@ pub fn fixed_drives() -> Vec<char> {
 }
 
 /// The root of the volume holding `path` ("C:\", a mount folder, or "\\server\share\").
+/// `subst` letters are resolved to their target folder first, because the volume-path API
+/// rejects them (ERROR_INVALID_PARAMETER) even though they live on an ordinary volume.
 pub fn volume_root(path: &Path) -> Option<PathBuf> {
+    native_volume_root(path).or_else(|| native_volume_root(&subst_resolved(path)?))
+}
+
+fn native_volume_root(path: &Path) -> Option<PathBuf> {
     let p = wide_path(path);
     let mut buf = [0u16; 1024];
     // SAFETY: The terminated input and bounded writable output remain live through the call.
     unsafe { GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut buf) }.ok()?;
     Some(plain_path(from_wide_os(&buf)))
+}
+
+/// Rewrites a path on a `subst` drive letter onto that letter's target folder.
+pub fn subst_resolved(path: &Path) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
+
+    let plain = lucis_rover_core::path::plain_path(path.to_path_buf());
+    let mut components = plain.components();
+    let letter = match components.next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter as char,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let dev: Vec<u16> = format!("{letter}:").encode_utf16().chain([0]).collect();
+    let mut target = [0u16; 1024];
+    // SAFETY: the terminated device name and bounded initialized output remain live.
+    let n = unsafe { QueryDosDeviceW(PCWSTR(dev.as_ptr()), Some(&mut target)) } as usize;
+    let mut resolved = dos_mapping_target(&target[..n.min(target.len())])?;
+    resolved.extend(components.filter(|c| !matches!(c, Component::RootDir)));
+    Some(resolved)
+}
+
+/// The folder or share behind a `\??\`-style DOS device target (`subst` or a mapped share).
+pub(crate) fn dos_mapping_target(buffer: &[u16]) -> Option<PathBuf> {
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    let prefix: Vec<u16> = r"\??\".encode_utf16().collect();
+    let target = buffer[..end].strip_prefix(&prefix[..])?;
+    let unc: Vec<u16> = r"UNC\".encode_utf16().collect();
+    let target = if let Some(share) = target.strip_prefix(&unc[..]) {
+        let mut path = OsString::from(r"\\");
+        path.push(from_wide_os(share));
+        path
+    } else {
+        from_wide_os(target)
+    };
+    Some(target.into())
 }
 
 /// Drops the `\\?\` prefix [`wide_path`] may have added, so results look like ordinary paths.

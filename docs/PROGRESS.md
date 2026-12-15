@@ -99,6 +99,15 @@ still refused. The strengthened unit test fails with the old held handle (it lis
 and passes with the fix; the live `ends_programs_that_lock_a_file` now passes. The old test
 had accepted the refusal path, which hid the defect.
 
+The owned 100,000-file content corpus test passes (build 230 ms, one body reread after a
+watched change); the corpus was created for the run and deleted afterwards. A new live
+`subst` test exposed a **second real defect**: the volume-path API rejects subst letters, so
+Recycle was refused there, and the shell's recycle call through a subst letter *permanently
+deletes* (the app already reported that honestly as "no recoverable Recycle Bin entry").
+Volume lookups now resolve subst letters to their target folder, and recycling addresses that
+folder so items land in the underlying volume's Bin; receipts keep the requested path. The test
+round-trips both shell and identity-checked recycling, then removes its temporary letter.
+
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
 rejects unknown arguments, selects the requested renderer in the child process, and verifies
