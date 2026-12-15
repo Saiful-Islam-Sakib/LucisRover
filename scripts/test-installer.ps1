@@ -24,6 +24,35 @@ function Assert-Contains(
 Assert-Contains $installerText 'Name: "everything".*Flags: unchecked' 'Everything must be optional by default.'
 Assert-Contains $installerText 'Name: "git".*Flags: unchecked' 'Git must be optional by default.'
 Assert-Contains $installerText 'Name: "cloud".*Flags: unchecked' 'Cloud must be optional by default.'
+$taskSelection = [regex]::Match(
+    $installerText,
+    '(?s)procedure UpdateTask\(.*?(?=procedure UpdateCloudTask)'
+)
+if (-not $taskSelection.Success) {
+    throw 'The optional task state-selection routine could not be found.'
+}
+Assert-Contains $taskSelection.Value `
+    'csInstalled, csUnknown, csFailed:\s+begin\s+WizardForm\.TasksList\.Checked\[I\] := False;\s+WizardForm\.TasksList\.ItemEnabled\[I\] := False;' `
+    'Detected or unverifiable optional components must be disabled and left unchanged.'
+Assert-Contains $taskSelection.Value `
+    'csMissing:\s+begin\s+WizardForm\.TasksList\.ItemEnabled\[I\] := True;\s+if FirstVisit or WasUnavailable then\s+WizardForm\.TasksList\.Checked\[I\] := True;' `
+    'Missing optional components must be selected on first visit.'
+$cloudTaskSelection = [regex]::Match(
+    $installerText,
+    '(?s)procedure UpdateCloudTask\(.*?(?=procedure RefreshOptionalTasks)'
+)
+if (-not $cloudTaskSelection.Success) {
+    throw 'The Cloud task state-selection routine could not be found.'
+}
+Assert-Contains $cloudTaskSelection.Value `
+    'CanInstall := \(PreviousRcloneState = csMissing\) or \(PreviousWinFspState = csMissing\);' `
+    'Cloud must be enabled only when a verifiably missing prerequisite can be installed.'
+Assert-Contains $cloudTaskSelection.Value `
+    'if FirstVisit or WasUnavailable then\s+WizardForm\.TasksList\.Checked\[I\] := CanInstall' `
+    'Cloud must be selected on first visit only when a prerequisite is missing.'
+Assert-Contains $installerText `
+    'if WizardSilent then begin\s+Log\(''Silent setup does not install optional software without visible user choices\.''\);\s+Exit;\s+end;' `
+    'Silent setup must not install optional software.'
 Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
 Assert-Contains $installerText 'DetectEverything|DetectGit|DetectRclone|DetectWinFsp' 'Setup must detect each optional component.'
 Assert-Contains $installerText 'install --exact --id .* --source winget' 'Optional installations must use exact WinGet package IDs and source.'

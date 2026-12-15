@@ -93,9 +93,9 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   their budget, or when the item/result counts are wrong. Budgets are roughly 10-25x the local
   debug baseline, so only order-of-magnitude regressions fail on slower CI runners.
   Local debug check when the gate was added: walk 276.7 ms, cache 39.5/79.2 ms, query + sort 82.9 ms.
-- `scripts/ui-smoke.ps1` runs twelve scripted scenes (main, command palette, Settings, dual pane,
-  Go to folder, and seven archive listing/navigation/restoration scenarios) against owned fixtures
-  and fresh configuration per scene. It asserts a zero
+- `scripts/ui-smoke.ps1` runs fourteen scripted scenes (main, command palette, Settings, About,
+  narrow About, dual pane, Go to folder, and seven archive listing/navigation/restoration
+  scenarios) against owned fixtures and fresh configuration per scene. It asserts a zero
   exit code, that every scripted step parsed and was injected, that listing and icon work
   finished, that the resulting scene and entry count are correct, that the requested renderer
   actually initialized, and that two consecutive frames were identical. Both panes use owned
@@ -113,9 +113,12 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   so earlier runs with `-Renderer wgpu` did not prove that wgpu was used. Current reports obtain
   the renderer from eframe's actual creation context rather than the environment or CLI request.
 - Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
-  yet part of the release-gating Checks workflow. Hosted Windows runs pass at `34c9da9`; the
-  harness waits for in-flight work and two completed frames between steps because the runner's
-  software renderer can make a single frame slower than the step gap.
+  yet part of the release-gating Checks workflow. A hosted run on `42a9fcb` passed the perf gate
+  but exposed a UI viewport mismatch: the runner realized 1024x760 while the harness expected
+  1200x760. The regression workflow now requests 1024x760 explicitly; rerun that hosted gate
+  before calling the correction verified. The harness waits for in-flight work and two completed
+  frames between steps because the runner's software renderer can make a single frame slower
+  than the step gap.
 
 ## Typed-provider follow-up check
 

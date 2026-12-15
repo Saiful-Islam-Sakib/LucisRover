@@ -27,9 +27,11 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\winlibs\ming
 ## Build, check, run
 
 ```powershell
-cargo build --workspace          # builds the app and its adjacent elevated helper
-cargo build --workspace --release
-cargo fmt --all; cargo clippy --workspace --all-targets; cargo test --workspace
+cargo build --workspace --locked          # app and adjacent elevated helper
+cargo build --workspace --locked --release
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
 .\target\release\LucisRover.exe "C:\some\folder"   # optional start folder
 .\target\release\LucisRover.exe --dump-storage $env:TEMP\lucis-rover-storage.json
 ```
@@ -69,14 +71,53 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs twelve scenes with fresh
+`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs fourteen scenes with fresh
 configuration and owned fixture folders. It checks the **initialized** renderer, intended
 scene, completed listing count, idle work and stable frames; accepting scripted input alone
 is not a successful smoke test. Both panes use the fixture, and environment overrides apply
-only to the child app. Use a distinct `-Out` directory for each concurrent run.
+only to the child app. The default viewport is 1200x760; pass `-Viewport 1024x760` on a
+desktop with that width. The narrow About scene always asserts 640x400. Use a distinct `-Out`
+directory for each concurrent run.
 Archive scenes use an owned ZIP and assert root/folder listing, Back/Forward, close/reopen,
 session/workspace restoration, Up to the containing folder, persisted member identity and
 unchanged source bytes. They never launch associations or touch the Bin/clipboard.
+
+The hosted Regression workflow uses wgpu at 1024x760 because its desktop is 1024 pixels wide.
+Locally run both `-Renderer glow` and `-Renderer wgpu`; run `scripts\perf-gate.ps1` for the
+owned 100,000-file index workload. The gate creates and removes only its unique temporary
+fixture; it does not scan the host's drives.
+
+## Release and installer checks
+
+`scripts\test-installer.ps1` compiles the Inno Setup script using owned stand-in application
+and tool binaries and checks that the actual project/license files retain their exact hashes
+inside an update-package fixture. It does not execute the installer or install optional
+applications. Release packaging (`scripts\package.ps1`) always needs a release signing key. Without
+`-SkipInstaller`, it additionally needs network access and GnuPG to verify/fetch rclone, plus
+Inno Setup to compile the installer. With `-SkipInstaller`, neither Inno Setup nor rclone
+staging/GnuPG/network access is required. Do not use a production signing key for a disposable
+test build.
+
+The installer can install Lucis Rover without optional applications. When available, setup
+preselects only missing Everything, Git and Cloud prerequisites; detected, unknown or
+unverifiable installations are left untouched. Uncheck any selected item to skip it. The
+installer needs network/WinGet for selected missing external components; the verified rclone
+payload is staged into the installer build separately. If an optional installation fails or is
+unavailable, Lucis Rover remains installed and reports the partial result; retry later in
+Settings > Components. Toggling a feature there changes Lucis Rover's use of the component,
+not whether the external application is installed. Uninstalling Lucis Rover does not uninstall
+Git, Everything, WinFsp or WSL.
+
+WSL is a Windows feature, not an installer checkbox. Its passive detection is read-only;
+installing the WSL runtime is a separate, explicit Settings action that can require UAC,
+network access and a Windows restart. The Linux visibility toggle does not install or disable
+WSL. Windows Search is an in-box service and is not installed or started by Lucis Rover.
+
+App binaries contain the Apache-2.0 project license and third-party dependency notices, and
+the installer/update payload also carries `LICENSE`, `NOTICE` and
+`THIRD-PARTY-NOTICES.md` for offline access. If the installer bundles rclone, its matching
+upstream MIT text is `tools\rclone-LICENSE.txt`. Optional applications installed separately
+remain under their publishers' licenses.
 
 To browse manually, select an archive and choose **Browse archive in tab** from its context menu
 or the command palette. Ctrl+Enter also opens selected archives in background tabs. Existing

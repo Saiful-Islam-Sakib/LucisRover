@@ -1,6 +1,27 @@
 # Goal 05: release and regression verification
 
-Status: **planned**. Depends on: 02, 03, 04, 06. Commit: pending. Verification: pending.
+Status: **in progress**. Depends on: 02, 03, 04, 06. Completion commit: pending.
+
+## Verification status (2026-12-16)
+
+- On `42a9fcb`, hosted Checks passed and the Regression performance job passed. The UI job
+  failed because the runner realized a 1024x760 viewport while the smoke expected 1200x760.
+  `scripts/ui-smoke.ps1` now accepts a checked `-Viewport`, and the hosted workflow requests
+  1024x760. The hosted rerun is still required.
+- Local gates pass: formatting; strict all-target workspace Clippy; locked workspace build;
+  locked workspace tests (**1,326 passed, zero failed, 16 ignored**); all 14 UI scenes on both
+  glow and wgpu at 1024x760; and the 100,000-entry performance gate (100,001 records in 237 ms,
+  37/83 ms cache write/read, query plus sort 80 ms). These are local results, not hosted or
+  release-build guarantees.
+- `scripts/test-installer.ps1` passes with a compiled stand-in installer. Its source contract
+  checks now cover first-visit selection of missing prerequisites, disabled installed/unknown
+  components, the combined Cloud choice and silent-install opt-out. The update ZIP fixture
+  retains exact project and dependency-notice hashes. This does not execute the installer.
+- `BUILDING.md`, `UPDATES.md`, `ARCHITECTURE.md`, `PERF.md` and `PROGRESS.md` document the
+  optional-component, delivery and offline-notice behavior. No production package was signed.
+- Still unverified: interactive checkbox/consent behavior and real install, repair, update,
+  uninstall, optional-installer failure and installed-component inventory scenarios. These
+  require a disposable Windows environment; no such changes were run on the shared host.
 
 1. Verify install/repair/update/uninstall on disposable Windows environments for
    clean, already-equipped, partially-equipped and offline machines. Inspect the

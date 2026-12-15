@@ -25,7 +25,7 @@ work authorized by the user, not a claim that untested integrations are finished
 |---|---|---|
 | P0 | Trustworthy validation: actual renderer/scene/listing assertions, isolated fixtures and process environment | Implemented; app/index gate and both actual renderers pass |
 | P0 | Explicit gates for shared-state native tests and disposable-media policy | Implemented; missing-permission rejection verified without shared-state changes |
-| P1 | Hosted Regression workflow | Done: private `Saiful-Islam-Sakib/LucisRover`; Checks and Regression pass on hosted Windows at `34c9da9` |
+| P1 | Hosted Regression workflow | Local 14-scene smoke/perf pass; runner viewport fix is prepared; hosted rerun pending |
 | P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Symbolic-link round trip passes on the hosted runner; the rest still need prerequisites and authorization |
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
@@ -47,13 +47,17 @@ the installer with owned stand-in binaries. `cargo test -p lucis-rover --bin Luc
 (four tests), strict app Clippy, app build, `cargo fmt --all -- --check`, `git diff --check`,
 and About/About-narrow smoke on both glow and wgpu pass.
 No signed production release or installer execution is claimed. Logo and support/project
-links remain deferred. Goal 05 is still the final release/regression gate.
+links remain deferred. Goal 05 remains the final release/regression gate.
 
-**Next:** [Goal 05](plans/optional-integrations/05-verification.md): verify the disposable
-Windows install/repair/update/uninstall matrix, accepted optional installs and failure
-handling; run workspace/renderer/performance/hosted gates; document the delivery/offline
-matrix and verify About/notices against the actual artifacts. Live installation and
-system changes remain limited to separately authorized disposable environments.
+**Goal 05 is active:** hosted Checks passed on `42a9fcb`; Regression's perf job passed, but
+its wgpu UI smoke expected 1200x760 while the hosted runner realized 1024x760. The harness
+and workflow now request the runner-sized viewport; hosted rerun is pending. Local formatting,
+strict workspace Clippy/build, **1,326 tests (16 ignored)**, all 14 smoke scenes on both
+renderers, the 100k performance gate and the compiled stand-in installer contract pass.
+`BUILDING.md`, `UPDATES.md`, `ARCHITECTURE.md` and `PERF.md` now reflect the delivered
+optional-component and offline package behavior. Interactive install/repair/update/uninstall
+and accepted optional installations remain unverified and require a disposable Windows
+environment; source inspection and installer compilation are not substitutes.
 
 **Completed slice: read-only archive tabs.** The user selected archive browsing in normal
 tabs; remote backends are not part of this slice. Foundation `a062062` adds distinct native and

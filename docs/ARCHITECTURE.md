@@ -132,6 +132,22 @@ recovery. A corrupt or newer file is never overwritten; the app shows a recovery
 keeps the original bytes. Saves run off the UI thread; normal close waits for them.
 Indexes and caches live in the cache directory and can always be rebuilt.
 
+## Optional component lifecycle
+
+The installer and Settings distinguish Lucis Rover feature preferences from separately
+installed software. Setup detects Everything, Git, rclone and WinFsp before presenting the
+optional task page: missing, verifiable components may be selected, while detected or
+unverifiable components are left untouched. Silent setup does not install optional software.
+The installer can carry a signature-verified rclone binary; its MIT notice is shipped beside
+that binary. Everything, Git and WinFsp use their vendor installers through WinGet.
+
+Settings > Components owns explicit detection, install/update requests and app-side enable
+preferences. A disabled feature toggle is not an uninstall action. WSL is a Windows feature:
+passive discovery is read-only, and installing its runtime is a separate explicit Settings
+request. Windows Search is an in-box service and is never installed or started by Lucis Rover.
+Update ZIPs contain Lucis Rover, not these external applications. The exact delivery and
+offline-notice matrix is in [UPDATES.md](UPDATES.md).
+
 ## Testing and regression
 
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and

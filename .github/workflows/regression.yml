@@ -26,7 +26,8 @@ jobs:
       - name: UI smoke
         shell: pwsh
         # Runners have no OpenGL 2+ driver; wgpu uses DirectX (WARP) instead.
-        run: ./scripts/ui-smoke.ps1 -Renderer wgpu -Out "$env:RUNNER_TEMP/ui-smoke"
+        # The hosted desktop exposes 1024 px width; assert a viewport that fits it.
+        run: ./scripts/ui-smoke.ps1 -Renderer wgpu -Viewport 1024x760 -Out "$env:RUNNER_TEMP/ui-smoke"
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4

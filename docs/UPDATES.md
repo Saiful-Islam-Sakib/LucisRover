@@ -8,25 +8,55 @@ The Inno Setup installer (`installer/lucis-rover.iss`) installs per user to
 ```
 LucisRover.exe            launcher (crates/lucis-rover-launcher)
 versions.json            {"current": "0.1.0", "bad": []}
-app\<version>\           LucisRover.exe, lucis-rover-helper.exe, version-lifecycle.txt, config-backup\
-tools\rclone.exe         bundled
+app\<version>\           app, helper, lifecycle marker, config-backup\, LICENSE, NOTICE,
+                         THIRD-PARTY-NOTICES.md
+tools\rclone.exe         optional verified payload (Cloud choice, only if missing)
+tools\rclone-LICENSE.txt matching upstream MIT notice (only when rclone is bundled)
 ```
 
 The launcher starts `app\<current>\LucisRover.exe`. If that version fails to start (it
 never writes `.started-ok`), it is added to `bad` and the newest good version is started
 instead, with a message box explaining why.
 
+The update ZIP contains the app, helper, lifecycle marker and offline legal notices. It does
+not install or update Everything, Git, WinFsp or WSL. The packaged installer is the optional
+delivery path for a verified rclone payload. `scripts\package.ps1` does not currently produce
+a separate portable archive. Portable configuration mode is enabled by placing `portable.txt`
+beside the app executable; keep the accompanying project and third-party notice files beside
+the app for offline access.
+
 ## Third-party tools
 
-| Tool | Used for | How it gets installed |
+| Component | Used for | Delivery and ownership |
 |---|---|---|
-| rclone | Cloud connections | Bundled in `tools\` |
-| WinFsp | Cloud drive letters | Installer checkbox or Settings > Components (winget) |
-| Everything | Instant search | Installer checkbox or Settings > Components (winget) |
-| Git | Git status badges | Installer checkbox or Settings > Components (winget) |
-| WSL | Linux files and partitions | Installer checkbox or Settings > Components (`wsl --install`, UAC) |
+| rclone | Cloud connections | The installer bundles a verified copy only when Cloud is selected and no usable copy is detected. Its matching MIT text is shipped beside the executable. |
+| WinFsp | Cloud drive letters | The installer’s Cloud choice and Settings > Components can invoke its original WinGet installer when missing. It is a separately installed driver and may require UAC or restart. |
+| Everything | Instant indexed search | Optional installer task or explicit Settings > Components install through WinGet. The Everything SDK is only a client; the indexer is separate. |
+| Git | Git status badges | Optional installer task or explicit Settings > Components install through WinGet. |
+| WSL | Linux files and partitions | Windows feature, not bundled and not offered by setup. Passive detection is read-only; a separate explicit Settings action can request `wsl --install`, UAC and restart. |
+| Windows Search | Windows indexed search | In-box Windows service. Lucis Rover does not install or start the service. |
 
-Settings > Components shows what is found, the version, and Install/Update buttons.
+When setup reaches its optional task page, missing Everything and Git are preselected; Cloud
+is preselected only when rclone or WinFsp is missing. The component already installed or not
+verifiable is left untouched; the Cloud task may still install its other missing prerequisite.
+Users can uncheck any selected task. Silent setup does not install optional software.
+
+If WinGet or network access is unavailable for a selected missing component, the main
+application still installs and setup reports the optional component as unconfirmed; it does
+not silently retry. The checked rclone payload is staged while building the installer, so
+producing the installer requires network access to verify/download that payload. Uncheck the
+Cloud task to skip bundling it at installation. Missing components can be installed later from
+Settings > Components.
+
+Settings > Components reports detection/version and provides explicit install/update actions.
+Its enable/disable controls govern only Lucis Rover’s use of each component; they do not
+uninstall software or change OS feature state. Uninstalling Lucis Rover leaves separately
+installed Everything, Git, WinFsp and WSL under their original owners. WSL visibility toggles
+do not install, remove or disable the Windows feature.
+
+`LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md` are included with the app and update payload
+for offline access. The About page also embeds these materials. Optional applications installed
+separately retain the notices supplied by their publishers.
 
 ## Signing keys (two levels)
 

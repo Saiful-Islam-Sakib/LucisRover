@@ -9,6 +9,8 @@ param(
     [switch]$Release,
     [ValidateSet("glow", "wgpu")]
     [string]$Renderer = "glow",
+    [ValidatePattern('^\d+x\d+$')]
+    [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
     [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
     [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
@@ -23,6 +25,16 @@ param(
 $ErrorActionPreference = "Stop"
 $Renderer = $Renderer.ToLowerInvariant()
 $Scenes = @($Scenes | ForEach-Object { $_.ToLowerInvariant() })
+if ($Viewport -notmatch '^(?<width>\d+)x(?<height>\d+)$') {
+    throw "Invalid viewport '$Viewport'; expected WIDTHxHEIGHT."
+}
+$viewportWidth = [int]$Matches.width
+$viewportHeight = [int]$Matches.height
+if ($viewportWidth -lt 640 -or $viewportWidth -gt 7680 -or
+    $viewportHeight -lt 400 -or $viewportHeight -gt 4320) {
+    throw "Viewport $Viewport is outside supported bounds."
+}
+$Viewport = "${viewportWidth}x${viewportHeight}"
 $exe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ("..\target\" + $(if ($Release) { "release" } else { "debug" }) + "\LucisRover.exe")))
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Build the app first: $exe" }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
@@ -75,7 +87,7 @@ try {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } else { $fixture }
         $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
-        $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { "1200x760" }
+        $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null
