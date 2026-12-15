@@ -1,7 +1,7 @@
 # Optional integrations: delivery and feature controls
 
-Status: **in progress**. Goals 01-04 are implemented; live integration validation and
-Goals 05-06 remain.
+Status: **in progress**. Goals 01-04 and 06 are implemented; live integration validation
+and Goal 05 remain.
 No third-party software or Windows feature has been installed or changed by this work.
 Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
 recording its commit and verification there, and updating this index after completion.
@@ -38,10 +38,9 @@ recording its commit and verification there, and updating this index after compl
 - Add Settings > About with the approved product description, app version/build identity,
   installed/bundled external application versions, author credit, third-party notices and
   preview-before-copy version/diagnostic information. Keep Updates in its current section;
-  do not move or duplicate its controls. Apache-2.0 is selected for Lucis Rover's original
-  code; applying the license and checking redistribution obligations remain implementation
-  work. Copyright text, the supplied logo and project/support/issue links are deferred
-  decisions; ask the user before filling them in. See Goal 06 for exact approved copy.
+  do not move or duplicate its controls. Goal 06 applied the approved Apache-2.0 license and
+  generated offline dependency notices; production release verification remains Goal 05.
+  The supplied logo and project/support/issue links are deferred; see Goal 06 for the record.
 
 Current boundary: the shared capability model and conservative presence classification
 are in `crates\lucis-rover-services\src\capabilities.rs` and
@@ -55,8 +54,9 @@ rclone installer. Owned tests cover the explicit Install action route without in
 installer; actual WinGet/UAC outcomes remain unexercised. Delete safety is implemented with live Recycle Bin and Windows-setting validation deferred.
 Goal 04 retains the sidebar-only Linux toggle; the Recycle Bin preference controls dedicated
 Bin buttons rather than normal Delete behavior, with explicit confirmation and known-outcome
-fallback. Focused fallback-state tests and the app suite pass. There is no Settings > About
-page; Updates already displays the app version and owns update controls.
+fallback. Focused fallback-state tests and the app suite pass. Goal 06 adds Settings > About
+with build/component information, preview-before-copy diagnostics and offline notices;
+Updates retains its existing page and update controls.
 
 ## Goal tracker
 
@@ -66,7 +66,7 @@ page; Updates already displays the app version and owns update controls.
 | [02: installer choices and packaging](02-installer.md) | Implemented; live validation deferred | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
-| [06: About and software information](06-about.md) | Planned; branding items deferred | 01, 03 | Pending |
+| [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | See goal record |
 | [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04, 06 | Pending |
 
 Goal 06 was added after the original plan; Goal 05 remains the final verification gate.

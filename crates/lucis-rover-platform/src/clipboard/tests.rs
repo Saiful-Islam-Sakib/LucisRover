@@ -13,6 +13,15 @@ fn clipboard_preparation_rejects_embedded_nul_before_publication() {
 }
 
 #[test]
+fn text_clipboard_encoding_is_bounded_utf16_and_nul_terminated() {
+    let encoded = encode_text("Lucis Rover 🧭").unwrap();
+    assert_eq!(decode_text(&encoded).unwrap(), "Lucis Rover 🧭");
+    assert_eq!(encoded.last_chunk::<2>().unwrap(), &[0, 0]);
+    assert!(encode_text("user\0token").is_err());
+    assert!(encode_text(&"x".repeat(MAX_TEXT_BYTES / 2)).is_err());
+}
+
+#[test]
 fn file_formats_keep_native_names_and_explicit_literal_identity() {
     let paths = vec![
         PathBuf::from(r"C:\ordinary\file.txt"),

@@ -7,6 +7,7 @@ pub(crate) mod process;
 pub(crate) mod props;
 pub(crate) mod recycle;
 pub(crate) mod shellmenu;
+pub(crate) mod system_info;
 pub(crate) mod win;
 pub(crate) mod winhelper;
 pub(crate) mod winops;

@@ -67,6 +67,28 @@ pub fn set_clipboard_files(paths: &[PathBuf], cut: bool) -> Result<(), String> {
     clipboard.finish(result)
 }
 
+pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    let owner = checked_owner(crate::window_input::main_window())?;
+    let bytes = encode_text(text)?;
+    let mut memory = Memory::new(&bytes)?;
+    let clipboard = Clipboard::open(Some(owner))?;
+    let result = empty()
+        .and_then(|()| {
+            // SAFETY: This same-thread clipboard scope owns a checked window;
+            // the movable allocation remains owned until Windows accepts it.
+            unsafe { SetClipboardData(CF_UNICODETEXT, Some(HANDLE(memory.0.0))) }
+                .map_err(|error| format!("Couldn't publish clipboard text: {error}"))?;
+            memory.0 = HGLOBAL::default();
+            Ok(())
+        })
+        .map_err(|error: String| {
+            format!(
+                "{error} Previous clipboard contents were cleared; the requested text was not copied."
+            )
+        });
+    clipboard.finish(result)
+}
+
 pub fn clipboard_has_files() -> bool {
     // SAFETY: This format query neither borrows nor changes clipboard data.
     unsafe { IsClipboardFormatAvailable(CF_HDROP) }.is_ok()
@@ -416,6 +438,21 @@ fn encode_files(paths: &[PathBuf]) -> Result<Vec<u8>, String> {
     }
     bytes.extend([0, 0]);
     Ok(bytes)
+}
+
+fn encode_text(text: &str) -> Result<Vec<u8>, String> {
+    if text.contains('\0') {
+        return Err("Clipboard text must not contain NUL.".into());
+    }
+    let units = text.encode_utf16().count();
+    let bytes = units
+        .checked_add(1)
+        .and_then(|count| count.checked_mul(2))
+        .filter(|length| *length <= MAX_TEXT_BYTES)
+        .ok_or("Clipboard text exceeds 8 MiB.")?;
+    let mut encoded = Vec::with_capacity(bytes);
+    encoded.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    Ok(encoded)
 }
 
 fn decode_files(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {

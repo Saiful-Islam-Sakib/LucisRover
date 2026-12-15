@@ -215,6 +215,7 @@ impl App {
                 diff_pick: None,
                 star_rect: Rect::NOTHING,
                 settings_open: false,
+                settings_about: false,
                 folder_sizes_at: None,
                 notice: None,
                 palette: None,

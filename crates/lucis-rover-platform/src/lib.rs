@@ -46,6 +46,8 @@ pub mod storage;
 #[cfg(windows)]
 pub mod sync;
 #[cfg(windows)]
+pub mod system_info;
+#[cfg(windows)]
 pub mod tcp;
 #[cfg(windows)]
 pub mod window_input;

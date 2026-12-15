@@ -1,0 +1,11 @@
+Lucis Rover
+Copyright 2026 Saiful Islam Sakib
+
+This product includes third-party software. Offline license and attribution
+notices for the compiled Rust dependencies are available in Settings > About >
+Third-party notices. When the verified rclone payload is bundled, its upstream
+MIT license text is included as tools\rclone-LICENSE.txt.
+
+Optional applications installed separately by the installer are not part of the
+Lucis Rover binaries and retain the notices supplied by their respective
+publishers.

@@ -6,6 +6,8 @@ $verificationModule = Join-Path $PSScriptRoot 'rclone-verification.psm1'
 $installerText = Get-Content -LiteralPath $installer -Raw
 $packagingText = Get-Content -LiteralPath $packaging -Raw
 $verificationText = Get-Content -LiteralPath $verificationModule -Raw
+$noticesPath = Join-Path $root 'THIRD-PARTY-NOTICES.md'
+$noticesGenerator = Join-Path $PSScriptRoot 'generate-third-party-notices.ps1'
 
 function Assert-Contains(
     [string]$Text,
@@ -37,6 +39,22 @@ Assert-Contains $installerText 'Name: "\{app\}\\tools"' 'Uninstall must not recu
 Assert-Contains $packagingText 'FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA' 'The pinned rclone signing fingerprint is missing.'
 Assert-Contains $packagingText 'Resolve-GpgExecutablePath' 'The GnuPG executable must have a resolved path.'
 Assert-Contains $packagingText 'SHA256SUMS' 'The signed rclone checksum manifest is missing.'
+Assert-Contains $packagingText 'Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES\.md' `
+    'Release app packages must include the project license and third-party notices.'
+if (-not (Test-Path -LiteralPath $noticesPath -PathType Leaf)) {
+    throw 'The offline third-party notice bundle is missing.'
+}
+$noticesText = Get-Content -LiteralPath $noticesPath -Raw
+Assert-Contains $noticesText 'Third-party software notices' 'The offline notice bundle has an invalid heading.'
+Assert-Contains $noticesText 'SPDX identifier: `MPL-2\.0`' 'The MPL-2.0 notice is missing.'
+Assert-Contains $noticesText 'SPDX identifier: `Ubuntu-font-1\.0`' 'The Ubuntu font notice is missing.'
+Assert-Contains $noticesText 'SPDX identifier: `bzip2-1\.0\.6`' 'The bzip2 notice is missing.'
+if (-not (Test-Path -LiteralPath $noticesGenerator -PathType Leaf)) {
+    throw 'The reproducible third-party notice generator is missing.'
+}
+$noticesGeneratorText = Get-Content -LiteralPath $noticesGenerator -Raw
+Assert-Contains $noticesGeneratorText '--offline' 'Notice regeneration must not fetch third-party sources.'
+Assert-Contains $noticesGeneratorText '--locked' 'Notice regeneration must use the committed dependency lockfile.'
 Assert-Contains $verificationText '\[System\.IO\.FileInfo\]' 'The GnuPG fallback must support a resolved FileInfo path.'
 Assert-Contains $verificationText '\$Command\.FullName' 'The GnuPG fallback must use the resolved executable path.'
 
@@ -121,11 +139,46 @@ New-Item -ItemType Directory -Force `
 try {
     [IO.File]::WriteAllText((Join-Path $stage 'LucisRover.exe'), 'stand-in launcher')
     [IO.File]::WriteAllText((Join-Path $stage 'app\LucisRover.exe'), 'stand-in app')
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') (Join-Path $stage 'app\LICENSE')
+    Copy-Item -LiteralPath (Join-Path $root 'NOTICE') (Join-Path $stage 'app\NOTICE')
+    Copy-Item -LiteralPath $noticesPath (Join-Path $stage 'app\THIRD-PARTY-NOTICES.md')
     [IO.File]::WriteAllText((Join-Path $stage 'tools\rclone.exe'), 'stand-in rclone')
     [IO.File]::WriteAllText(
         (Join-Path $stage 'tools\rclone-LICENSE.txt'),
         'Permission is hereby granted, free of charge'
     )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $updatePackage = Join-Path $fixture 'update.zip'
+    Compress-Archive -Path (Join-Path $stage 'app\*') -DestinationPath $updatePackage
+    $archive = [IO.Compression.ZipFile]::OpenRead($updatePackage)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($name in @('LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md')) {
+            $entry = $archive.GetEntry($name)
+            if (-not $entry) {
+                throw "The update package is missing $name."
+            }
+            $stream = $entry.Open()
+            $contents = [IO.MemoryStream]::new()
+            try {
+                $stream.CopyTo($contents)
+                $actualHash = [BitConverter]::ToString(
+                    $hasher.ComputeHash($contents.ToArray())
+                ).Replace('-', '')
+            } finally {
+                $contents.Dispose()
+                $stream.Dispose()
+            }
+            $expectedHash = (Get-FileHash -LiteralPath (Join-Path $stage "app\$name") -Algorithm SHA256).Hash
+            if ($actualHash -ne $expectedHash) {
+                throw "The update package changed the contents of $name."
+            }
+        }
+    } finally {
+        $hasher.Dispose()
+        $archive.Dispose()
+    }
 
     & $iscc /Q '/DAppVersion=0.0.0-test' "/DStage=$stage" "/O$output" $installer
     if ($LASTEXITCODE -ne 0) {

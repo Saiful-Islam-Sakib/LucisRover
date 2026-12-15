@@ -15,10 +15,11 @@ pub(in crate::features::settings) enum Page {
     Plugins,
     Components,
     Updates,
+    About,
 }
 
 impl Page {
-    pub(in crate::features::settings) const ALL: [Page; 10] = [
+    pub(in crate::features::settings) const ALL: [Page; 11] = [
         Page::Appearance,
         Page::Files,
         Page::Views,
@@ -29,6 +30,7 @@ impl Page {
         Page::Plugins,
         Page::Components,
         Page::Updates,
+        Page::About,
     ];
 
     pub(in crate::features::settings) fn label(self) -> &'static str {
@@ -43,6 +45,7 @@ impl Page {
             Page::Plugins => "Plugins",
             Page::Components => "Components",
             Page::Updates => "Updates",
+            Page::About => "About",
         }
     }
 
@@ -58,6 +61,21 @@ impl Page {
             Page::Plugins => glyph::PLUGIN,
             Page::Components => glyph::DOWNLOAD,
             Page::Updates => glyph::SYNC,
+            Page::About => glyph::INFO,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn about_is_a_searchable_settings_page() {
+        assert!(Page::ALL.contains(&Page::About));
+        assert_eq!(Page::About.label(), "About");
+        assert_eq!(Page::About.glyph(), glyph::INFO);
+        assert!(Page::ALL.contains(&Page::Updates));
+        assert_eq!(Page::Updates.label(), "Updates");
     }
 }

@@ -134,6 +134,7 @@ Remove-Item -Recurse -Force $stage -EA SilentlyContinue
 New-Item -ItemType Directory "$stage\app", "$stage\tools" | Out-Null
 Copy-Item target\release\lucis-rover-launcher.exe "$stage\LucisRover.exe"
 Copy-Item target\release\LucisRover.exe, target\release\lucis-rover-helper.exe "$stage\app\"
+Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md "$stage\app\"
 [IO.File]::WriteAllText(
     (Join-Path $stage 'app\version-lifecycle.txt'),
     "Lucis Rover version-use lease v1`n",

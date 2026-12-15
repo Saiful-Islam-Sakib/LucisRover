@@ -16,8 +16,9 @@
 //!   accepted only when two consecutive idle frames are pixel-identical, up to a bounded number
 //!   of attempts.
 //!
-//! `LUCIS_ROVER_TEST_SCENE` and `LUCIS_ROVER_TEST_ENTRIES` optionally assert the resulting UI.
-//! `<out>.report.txt` records the actual renderer, scene, listing count and capture readiness.
+//! `LUCIS_ROVER_TEST_SCENE`, `LUCIS_ROVER_TEST_ENTRIES` and
+//! `LUCIS_ROVER_TEST_VIEWPORT` optionally assert the resulting UI.
+//! `<out>.report.txt` records the actual renderer, scene, viewport, listing count and capture readiness.
 
 use std::{
     io::{self, Write},
@@ -53,6 +54,7 @@ pub(crate) enum Scene {
     Main,
     Palette,
     Settings,
+    About,
     Dual,
     GoTo,
     Archive,
@@ -64,6 +66,7 @@ impl Scene {
             Self::Main => "main",
             Self::Palette => "palette",
             Self::Settings => "settings",
+            Self::About => "about",
             Self::Dual => "dual",
             Self::GoTo => "goto",
             Self::Archive => "archive",
@@ -75,12 +78,42 @@ impl Scene {
             "main" => Ok(Self::Main),
             "palette" => Ok(Self::Palette),
             "settings" => Ok(Self::Settings),
+            "about" => Ok(Self::About),
             "dual" => Ok(Self::Dual),
             "goto" => Ok(Self::GoTo),
             "archive" => Ok(Self::Archive),
             _ => Err(format!("unknown expected scene {value:?}")),
         }
     }
+}
+
+pub(crate) fn about_scene_requested() -> bool {
+    std::env::var("LUCIS_ROVER_TEST_SCENE").as_deref() == Ok("about")
+}
+
+pub(crate) fn test_viewport_size() -> Result<Option<[f32; 2]>, String> {
+    let value = match std::env::var("LUCIS_ROVER_TEST_VIEWPORT") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let Some((width, height)) = value.split_once('x') else {
+        return Err(format!(
+            "invalid test viewport {value:?}; expected WIDTHxHEIGHT"
+        ));
+    };
+    let width = width
+        .parse::<u32>()
+        .map_err(|error| format!("invalid test viewport width {width:?}: {error}"))?;
+    let height = height
+        .parse::<u32>()
+        .map_err(|error| format!("invalid test viewport height {height:?}: {error}"))?;
+    if !(640..=7680).contains(&width) || !(400..=4320).contains(&height) {
+        return Err(format!(
+            "test viewport {width}x{height} is outside supported bounds"
+        ));
+    }
+    Ok(Some([width as f32, height as f32]))
 }
 
 #[derive(Debug)]
@@ -151,8 +184,10 @@ pub struct Snapshot {
     renderer: &'static str,
     expected_scene: Option<Scene>,
     expected_entries: Option<usize>,
+    expected_viewport: Option<[u32; 2]>,
     scene: Option<Scene>,
     entries: Option<usize>,
+    viewport: Option<[u32; 2]>,
 }
 
 impl Snapshot {
@@ -194,12 +229,15 @@ impl Snapshot {
                         .map_err(|error| format!("invalid expected entry count {value:?}: {error}"))
                 })
                 .transpose()?;
-            Ok::<_, String>((scene, entries))
+            let viewport = test_viewport_size()?
+                .map(|[width, height]| [width.round() as u32, height.round() as u32]);
+            Ok::<_, String>((scene, entries, viewport))
         };
         match expected() {
-            Ok((scene, entries)) => {
+            Ok((scene, entries, viewport)) => {
                 snapshot.expected_scene = scene;
                 snapshot.expected_entries = entries;
+                snapshot.expected_viewport = viewport;
             }
             Err(error) => snapshot.error = Some(error),
         }
@@ -233,14 +271,23 @@ impl Snapshot {
             renderer: "headless",
             expected_scene: None,
             expected_entries: None,
+            expected_viewport: None,
             scene: None,
             entries: None,
+            viewport: None,
         }
     }
 
-    pub(crate) fn observe(&mut self, scene: Scene, entries: Option<usize>) {
+    pub(crate) fn observe(
+        &mut self,
+        scene: Scene,
+        entries: Option<usize>,
+        viewport: Option<[f32; 2]>,
+    ) {
         self.scene = Some(scene);
         self.entries = entries;
+        self.viewport =
+            viewport.map(|[width, height]| [width.round() as u32, height.round() as u32]);
     }
 
     fn verify_scene(&self) -> Result<(), String> {
@@ -259,6 +306,14 @@ impl Snapshot {
             return Err(format!(
                 "expected {expected} listed entries, observed {:?}",
                 self.entries
+            ));
+        }
+        if let Some(expected) = self.expected_viewport
+            && self.viewport != Some(expected)
+        {
+            return Err(format!(
+                "expected viewport {}x{}, observed {:?}",
+                expected[0], expected[1], self.viewport
             ));
         }
         Ok(())
@@ -388,7 +443,7 @@ impl Snapshot {
             self.error = Some(format!("snapshot write failed: {e}"));
         }
         let mut report = format!(
-            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\nrenderer={}\nscene={}\nentries={}\n",
+            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\nrenderer={}\nscene={}\nentries={}\nviewport={}\n",
             self.steps.len(),
             self.next_step,
             self.attempts,
@@ -397,6 +452,10 @@ impl Snapshot {
             self.scene.map_or("unobserved", Scene::name),
             self.entries
                 .map_or_else(|| "unavailable".into(), |count| count.to_string()),
+            self.viewport.map_or_else(
+                || "unavailable".into(),
+                |[width, height]| format!("{width}x{height}")
+            ),
         );
         if let Some(error) = &self.error {
             eprintln!("LUCIS_ROVER_TEST_KEYS: {error}");
@@ -709,7 +768,7 @@ mod tests {
         let out = root.0.join("owned.bmp");
         let mut snapshot = Snapshot::new(out.clone(), "", Duration::ZERO);
         snapshot.expected_scene = Some(Scene::Settings);
-        snapshot.observe(Scene::Main, Some(3));
+        snapshot.observe(Scene::Main, Some(3), None);
         let ctx = egui::Context::default();
         let (closed, output) = frame(&ctx, &mut snapshot);
         assert!(closed && requested(&output).is_none() && !out.exists());
@@ -719,14 +778,25 @@ mod tests {
         let mut snapshot = Snapshot::new(out.clone(), "", Duration::ZERO);
         snapshot.expected_scene = Some(Scene::Main);
         snapshot.expected_entries = Some(3);
-        snapshot.observe(Scene::Main, None);
+        snapshot.observe(Scene::Main, None, None);
         let (closed, output) = frame(&ctx, &mut snapshot);
         assert!(closed && requested(&output).is_none() && !out.exists());
-        snapshot.observe(Scene::Main, Some(2));
+        snapshot.observe(Scene::Main, Some(2), None);
         assert!(snapshot.verify_scene().is_err());
-        snapshot.observe(Scene::Main, Some(3));
+        snapshot.observe(Scene::Main, Some(3), None);
         assert!(snapshot.verify_scene().is_ok());
         assert!(Scene::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn narrow_viewport_is_verified_from_the_observed_window() {
+        let mut snapshot = Snapshot::new(PathBuf::from("unused.bmp"), "", Duration::ZERO);
+        snapshot.expected_scene = Some(Scene::About);
+        snapshot.expected_viewport = Some([640, 400]);
+        snapshot.observe(Scene::About, Some(3), Some([640.0, 400.0]));
+        assert!(snapshot.verify_scene().is_ok());
+        snapshot.observe(Scene::About, Some(3), Some([1200.0, 760.0]));
+        assert!(snapshot.verify_scene().is_err());
     }
 
     #[test]

@@ -30,6 +30,25 @@ work authorized by the user, not a claim that untested integrations are finished
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
+**Goal 06 — Settings > About (2026-12-16):** implemented the approved description/author,
+build/system/component information and preview-before-copy diagnostics without changing
+Updates. The user approved `Copyright 2026 Saiful Islam Sakib` and Apache-2.0. The official
+project `LICENSE`/`NOTICE` and a 708,715-byte `THIRD-PARTY-NOTICES.md` are included offline;
+cargo-about 0.9.3 audited the app/helper/launcher Windows x64 MSVC graphs with
+`--offline --locked --fail`. The 127 exact-text/SPDX groups include package/version
+attribution; every package in the three normal runtime trees is reported, with build-only
+dependencies allowed as extra notices. MPL-2.0, Ubuntu-font-1.0 and bzip2-1.0.6 were
+checked in the generated bundle. The maintainer regeneration script is
+`scripts/generate-third-party-notices.ps1`; end users do not need cargo-about.
+
+`scripts/package.ps1` stages these files for the installed/portable app and update ZIP;
+`scripts/test-installer.ps1` verifies exact hashes in an update-package fixture and compiles
+the installer with owned stand-in binaries. `cargo test -p lucis-rover --bin LucisRover about`
+(four tests), strict app Clippy, app build, `cargo fmt --all -- --check`, `git diff --check`,
+and About/About-narrow smoke on both glow and wgpu pass.
+No signed production release or installer execution is claimed. Logo and support/project
+links remain deferred. Goal 05 is still the final release/regression gate.
+
 **Completed slice: read-only archive tabs.** The user selected archive browsing in normal
 tabs; remote backends are not part of this slice. Foundation `a062062` adds distinct native and
 archive locations and a fallible, cancellable streaming listing interface. Native listings

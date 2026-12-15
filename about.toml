@@ -1,0 +1,15 @@
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Zlib",
+    "Unicode-3.0",
+    "bzip2-1.0.6",
+    "ISC",
+    "CC0-1.0",
+    "MPL-2.0",
+    "MIT-0",
+]

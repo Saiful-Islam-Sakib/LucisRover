@@ -1,4 +1,5 @@
 //! Individual Settings pages.
+pub(crate) mod about;
 pub(crate) mod appearance;
 pub(crate) mod behavior;
 pub(crate) mod components;

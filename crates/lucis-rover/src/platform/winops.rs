@@ -317,6 +317,7 @@ fn tree_size(dir: &Path, cancel: &CancelToken) -> io::Result<u64> {
 
 pub use lucis_rover_platform::clipboard::{
     clear_clipboard, clipboard_files, clipboard_has_files, clipboard_text, set_clipboard_files,
+    set_clipboard_text,
 };
 
 #[cfg(test)]

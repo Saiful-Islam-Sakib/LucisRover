@@ -5,6 +5,10 @@ use super::{
     view::{self, ShortcutEdit},
 };
 use crate::app::App;
+use std::sync::OnceLock;
+
+static WINDOWS_VERSION: OnceLock<Result<String, String>> = OnceLock::new();
+static BUILD_ID: OnceLock<Option<String>> = OnceLock::new();
 
 impl App {
     pub(in crate::features::settings) fn update_page_action(&mut self, a: UpdateAction) {
@@ -64,6 +68,11 @@ impl App {
         );
         let (wsl_ready, wsl_status) =
             wsl_readiness(wsl_snapshot, self.services.places.error(), &wsl_runtime);
+        let windows_version =
+            WINDOWS_VERSION.get_or_init(crate::platform::system_info::windows_version);
+        let build_id = BUILD_ID.get_or_init(|| {
+            option_env!("LUCIS_ROVER_BUILD_ID").and_then(crate::build_metadata::checked_revision)
+        });
         let env = view::Env {
             plugins: &self.features.plugins,
             components: &self.services.components.state,
@@ -73,6 +82,9 @@ impl App {
             updater: &self.services.updater,
             content: content.as_deref(),
             backdrop_active: self.backdrop_active(),
+            windows_version,
+            build_id: build_id.as_deref(),
+            architecture: option_env!("LUCIS_ROVER_TARGET_ARCH").unwrap_or(std::env::consts::ARCH),
         };
         let outcome = view::show(
             ctx,
@@ -81,6 +93,7 @@ impl App {
             env,
         );
         self.presentation.settings_open = outcome.open;
+        self.presentation.settings_about = outcome.about_page;
         if outcome.rebuild_content {
             self.services.content.rebuild();
         }
@@ -92,6 +105,12 @@ impl App {
         }
         if let Some(action) = outcome.component {
             self.component_action(action);
+        }
+        if let Some(summary) = outcome.about_copy {
+            match crate::winops::set_clipboard_text(&summary) {
+                Ok(()) => self.notify("The reviewed system-information preview was copied."),
+                Err(error) => self.notify(error),
+            }
         }
         self.services.components.request_everything_status(
             outcome.check_everything

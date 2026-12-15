@@ -215,7 +215,9 @@ impl eframe::App for App {
         }
         self.save_session(false);
         let busy = loading || self.services.icons.busy();
-        let scene = if self.presentation.settings_open {
+        let scene = if self.presentation.settings_open && self.presentation.settings_about {
+            crate::snapshot::Scene::About
+        } else if self.presentation.settings_open {
             crate::snapshot::Scene::Settings
         } else if let Some(palette) = &self.presentation.palette {
             match palette.mode() {
@@ -242,7 +244,13 @@ impl eframe::App for App {
             matches!(pane.state(), LoadState::Ready { .. }).then(|| total + pane.total())
         });
         if let Some(snapshot) = &mut self.snapshot {
-            snapshot.observe(scene, entries);
+            let viewport = ctx.input(|input| {
+                input
+                    .viewport()
+                    .inner_rect
+                    .map(|rect| [rect.width(), rect.height()])
+            });
+            snapshot.observe(scene, entries, viewport);
         }
         if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx, busy)) {
             if self.file_diff_dirty() {

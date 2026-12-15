@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod build_metadata;
 mod commands;
 mod features;
 mod keymap;
@@ -35,7 +36,7 @@ pub(crate) use views::{
     details, dragdrop, filelist, navtree, palette, sidebar, terminal, thispc, tips,
 };
 
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use eframe::egui;
 
@@ -94,12 +95,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = dirs::home_dir()
         .map(win::long_path)
         .unwrap_or_else(|| PathBuf::from(r"C:\"));
+    let window_size = crate::snapshot::test_viewport_size()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
+        .unwrap_or([1200.0, 760.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Lucis Rover File Manager")
             .with_decorations(false)
             .with_transparent(true)
-            .with_inner_size([1200.0, 760.0])
+            .with_inner_size(window_size)
             .with_min_inner_size([640.0, 400.0]),
         renderer: renderer(),
         wgpu_options: renderer_config(),

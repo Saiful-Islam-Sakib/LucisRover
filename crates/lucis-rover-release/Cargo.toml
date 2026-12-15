@@ -1,6 +1,7 @@
 [package]
 name = "lucis-rover-release"
 version = "0.1.0"
+license.workspace = true
 edition = "2024"
 description = "Release signing for Lucis Rover updates: key generation and update.json signing"
 

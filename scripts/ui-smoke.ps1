@@ -10,8 +10,8 @@ param(
     [ValidateSet("glow", "wgpu")]
     [string]$Renderer = "glow",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "palette", "settings", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
+    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -59,6 +59,8 @@ try {
         main = ""
         palette = "ctrl+shift+p|text:settings"
         settings = "ctrl+comma"
+        about = "ctrl+comma"
+        "about-narrow" = "ctrl+comma"
         dual = "ctrl+backslash|ctrl+l|text:$fixture|enter"
         goto = "ctrl+p|text:sub"
         archive = "home|ctrl+shift+p|text:Browse archive in tab|enter"
@@ -72,7 +74,8 @@ try {
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } else { $fixture }
-        $expectedScene = if ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { "1200x760" }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null
@@ -130,6 +133,7 @@ try {
         $start.Environment["LUCIS_ROVER_SNAPSHOT_DELAY"] = "3000"
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
         $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
+        $start.Environment["LUCIS_ROVER_TEST_VIEWPORT"] = $expectedViewport
         $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($isArchive -and $scene -ne "archive") { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
@@ -162,6 +166,7 @@ try {
             }
             if ($fields.renderer -ne $Renderer) { $problems += "expected renderer $Renderer, observed $($fields.renderer)" }
             if ($fields.scene -ne $expectedScene) { $problems += "expected scene $expectedScene, observed $($fields.scene)" }
+            if ($fields.viewport -ne $expectedViewport) { $problems += "expected viewport $expectedViewport, observed $($fields.viewport)" }
             if ($fields.entries -ne "$expectedEntries") { $problems += "expected $expectedEntries entries, observed $($fields.entries)" }
             if ($fields.idle -ne "true") { $problems += "listing or icon work never finished" }
             if ($fields.stable -ne "true") { $problems += "frames never settled after $($fields.attempts) captures" }

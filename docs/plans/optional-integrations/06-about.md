@@ -1,7 +1,8 @@
 # Goal 06: About and software information
 
-Status: **planned**; branding decisions listed below remain deferred.
-Depends on: 01, 03. Commit: pending. Verification: pending.
+Status: **complete**; Apache-2.0 copyright and authority are confirmed; logo and
+project/support links remain deferred.
+Depends on: 01, 03. Commit: pending. Verification: recorded below.
 
 ## Approved scope and copy
 
@@ -31,7 +32,7 @@ Depends on: 01, 03. Commit: pending. Verification: pending.
 | Item | User decision so far | Action before publishing |
 |---|---|---|
 | App logo | User will supply it later | Ask for the asset; do not generate or substitute branding |
-| Copyright | Decide later | Ask for the owner, starting year and displayed text |
+| Copyright | `Copyright 2026 Saiful Islam Sakib`; user confirmed authority to apply Apache-2.0 | Apply to original project code; retain third-party terms |
 | Project/support/issues links | Skip for now; ask later | Omit links until approved; do not expose private-repo links as public support |
 
 Also ask if implementation reveals a design or behavior decision not covered here.
@@ -39,6 +40,9 @@ Questions must use the TUI and include a concrete example. Deferred content must
 be presented as finalized; record its resolution in this file and the tracker.
 
 ## Work
+
+All six work items below are implemented. The completion record documents the audit scope,
+offline notice generation and final verification; Goal 05 remains the release gate.
 
 1. Add About to the existing Settings navigation, search/filter routing and theme/layout
    conventions. Reuse shared widgets, version metadata and the component service.
@@ -81,3 +85,36 @@ be presented as finalized; record its resolution in this file and the tracker.
   supplied description. The notices remain readable offline.
 - Record approved branding, licensing review, implementation commits and exact verification
   here; update the tracker. Final release verification remains Goal 05.
+
+## Completion record (2026-12-16)
+
+- Added searchable Settings > About without moving or changing Updates. The page shows the
+  approved product description/author, app version, available build ID, target architecture,
+  Windows version, and installed/bundled optional-component versions from the existing
+  detection snapshot. Unknown/failed detection is not presented as absence. Diagnostic copy
+  remains preview-before-copy, bounded and excludes local paths, account names and raw errors.
+- Applied the user-approved `Copyright 2026 Saiful Islam Sakib` and Apache-2.0 to original
+  project code. Added the official Apache-2.0 `LICENSE` and project `NOTICE`.
+- Audited the Windows x64 MSVC Cargo graphs for the app, helper and launcher using
+  cargo-about 0.9.3 with `--offline --locked --fail`. The merged
+  `THIRD-PARTY-NOTICES.md` is 708,715 bytes and contains 127 exact-text/SPDX groups with
+  package/version attribution. Every package in the three `cargo tree --edges normal`
+  release graphs was present in its report; reports may additionally include build-only
+  dependencies. Reviewed the nonstandard MPL-2.0, Ubuntu-font-1.0 and bzip2-1.0.6 entries;
+  their attributed packages and full license texts are included. The report generator is
+  `scripts/generate-third-party-notices.ps1`; it requires cargo-about only when maintainers
+  regenerate notices, not to build or run Lucis Rover.
+- The verified optional rclone payload keeps its upstream MIT text at
+  `tools\rclone-LICENSE.txt`; separately installed optional applications are not redistributed
+  by Lucis Rover and retain their publishers' notices.
+- `scripts/package.ps1` stages `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md` alongside the
+  app, so the portable layout, installer source and update ZIP use the same offline materials.
+  `scripts/test-installer.ps1` verified exact SHA-256 contents in a test update ZIP and
+  successfully compiled the installer with owned stand-in application/tool binaries.
+- Verification: `cargo test -p lucis-rover --bin LucisRover about` passed four tests;
+  `cargo clippy -p lucis-rover --all-targets -- -D warnings`,
+  `cargo build -p lucis-rover`, `cargo fmt --all -- --check` and `git diff --check`
+  passed. `pwsh -NoLogo -NoProfile -File scripts\test-installer.ps1` passed. The
+  `about` and 640x400 `about-narrow` scenes passed on both actual glow and wgpu renderers.
+- Not claimed: a production signed release, a real installer execution, or a full Goal 05
+  regression gate. Logo and support/project links remain deferred as approved.

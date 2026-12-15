@@ -1,6 +1,7 @@
 [package]
 name = "lucis-rover-services"
 version = "0.1.0"
+license.workspace = true
 edition = "2024"
 description = "Reusable headless Lucis Rover services"
 

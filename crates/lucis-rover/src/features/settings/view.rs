@@ -33,6 +33,7 @@ use super::pages::plugins::*;
 
 use super::pages::components::*;
 
+use super::pages::about::{self, Outcome as AboutAction};
 use super::pages::updates::*;
 
 pub(super) struct Env<'a> {
@@ -44,6 +45,9 @@ pub(super) struct Env<'a> {
     pub(super) updater: &'a crate::update::Updater,
     pub(super) content: Option<&'a crate::content_svc::Shared>,
     pub(super) backdrop_active: bool,
+    pub(super) windows_version: &'a Result<String, String>,
+    pub(super) build_id: Option<&'a str>,
+    pub(super) architecture: &'static str,
 }
 
 pub(super) struct Outcome {
@@ -54,6 +58,8 @@ pub(super) struct Outcome {
     pub(super) component: Option<crate::tools::Action>,
     pub(super) check_everything: bool,
     pub(super) rebuild_content: bool,
+    pub(super) about_copy: Option<String>,
+    pub(super) about_page: bool,
 }
 
 pub(super) fn show(
@@ -68,8 +74,17 @@ pub(super) fn show(
     let page_id = egui::Id::unique("settings-page");
     let query_id = egui::Id::unique("settings-query");
     let rect_id = egui::Id::unique("settings-rect");
-    let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or_default();
+    let about_preview_id = egui::Id::unique("settings-about-preview");
+    let initial_page = if crate::snapshot::about_scene_requested() {
+        Page::About
+    } else {
+        Page::default()
+    };
+    let mut page: Page = ctx.data(|d| d.get_temp(page_id)).unwrap_or(initial_page);
     let mut query: String = ctx.data(|d| d.get_temp(query_id)).unwrap_or_default();
+    let mut about_preview: bool = ctx
+        .data(|d| d.get_temp(about_preview_id))
+        .unwrap_or_default();
     let mut open = true;
     let plugin_keys = plugin_shortcuts(&env.plugins.active);
     // While a shortcut is being recorded, every key goes to it (Esc cancels).
@@ -80,6 +95,7 @@ pub(super) fn show(
     let mut plugin_action = None;
     let mut update_action = None;
     let mut component_action = None;
+    let mut about_copy = None;
     let mut check_everything = false;
     let backdrop_active = env.backdrop_active;
     let screen = ctx.content_rect();
@@ -272,6 +288,24 @@ pub(super) fn show(
                                     update_action = Some(a);
                                 }
                             }
+                            Page::About => {
+                                if let Some(action) = about::page(
+                                    ui,
+                                    &t,
+                                    env.components,
+                                    env.windows_version,
+                                    env.build_id,
+                                    env.architecture,
+                                    &mut about_preview,
+                                ) {
+                                    match action {
+                                        AboutAction::Refresh => {
+                                            component_action = Some(crate::tools::Action::Detect);
+                                        }
+                                        AboutAction::Copy(text) => about_copy = Some(text),
+                                    }
+                                }
+                            }
                         }
                     }
                     let matched = filter_end();
@@ -298,6 +332,7 @@ pub(super) fn show(
         d.insert_temp(query_id, query.clone());
     });
     ctx.data_mut(|d| d.insert_temp(page_id, page));
+    ctx.data_mut(|d| d.insert_temp(about_preview_id, about_preview));
     if esc && had_query {
         ctx.data_mut(|d| d.insert_temp(query_id, String::new()));
     } else if !open || esc {
@@ -313,5 +348,7 @@ pub(super) fn show(
         component: component_action,
         check_everything,
         rebuild_content,
+        about_copy,
+        about_page: page == Page::About && query.trim().is_empty(),
     }
 }

@@ -1,6 +1,7 @@
 [package]
 name = "lucis-rover-launcher"
 version = "0.1.0"
+license.workspace = true
 edition = "2024"
 description = "Starts the installed app version and falls back to the previous one if it can't start"
 
