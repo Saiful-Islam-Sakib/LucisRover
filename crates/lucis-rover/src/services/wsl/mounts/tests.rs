@@ -524,3 +524,90 @@ fn read_only_checks_never_adopt_foreign_mount_sources_or_empty_success_output() 
         }
     }
 }
+
+/// Removes a helper copied next to the test binary for the live test.
+struct CopiedHelper(Option<PathBuf>);
+
+impl Drop for CopiedHelper {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Needs elevation, a WSL 2 distribution (`LUCIS_ROVER_WSL_TEST_DISTRO`) and a disposable VHDX
+/// attached to Windows (`LUCIS_ROVER_WSL_TEST_VHD`) whose only partition is ext4 holding
+/// `lucis-wsl-probe.txt` (`wsl probe`). The built helper is copied next to the test binary.
+#[test]
+#[ignore = "attaches a disposable disk to WSL; requires elevation, LUCIS_ROVER_WSL_TEST_VHD and LUCIS_ROVER_WSL_TEST_DISTRO"]
+fn live_ext4_partition_mounts_reads_remounts_writes_and_detaches() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("Set {name}"));
+    let image = var("LUCIS_ROVER_WSL_TEST_VHD");
+    let distro = var("LUCIS_ROVER_WSL_TEST_DISTRO");
+    let stop = AtomicBool::new(false);
+    let distros = distributions(&stop).unwrap();
+    assert!(distros.contains(&distro), "{distros:?}");
+
+    let exe = std::env::current_exe().unwrap();
+    let helper = exe.with_file_name("lucis-rover-helper.exe");
+    let _copied = if helper.is_file() {
+        CopiedHelper(None)
+    } else {
+        let built = exe
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join("lucis-rover-helper.exe"))
+            .find(|candidate| candidate.is_file())
+            .expect("build lucis-rover-helper first");
+        std::fs::copy(&built, &helper).unwrap();
+        CopiedHelper(Some(helper))
+    };
+
+    let snap = crate::winstorage::snapshot();
+    let disk = snap
+        .disks
+        .iter()
+        .find(|d| {
+            d.image
+                .as_deref()
+                .is_some_and(|i| i.eq_ignore_ascii_case(&image))
+        })
+        .expect("the test image is attached to Windows");
+    let partition = disk
+        .partitions
+        .iter()
+        .max_by_key(|p| p.length)
+        .expect("the image's partition");
+
+    let mounted = mount_partition(&distro, disk, partition, false);
+    let (path, writable) = mounted.result.unwrap();
+    assert!(!writable);
+    assert_eq!(
+        std::fs::read(path.join("lucis-wsl-probe.txt")).unwrap(),
+        b"wsl probe"
+    );
+    assert_eq!(
+        check_partition(&distro, disk, partition).result.unwrap(),
+        Some(false)
+    );
+
+    let (path, writable) = remount_partition(&distro, disk, partition, true)
+        .result
+        .unwrap();
+    assert!(writable);
+    let written = path.join("written from windows.txt");
+    std::fs::write(&written, b"written").unwrap();
+    let (on, linux) = linux_location(&written).unwrap();
+    assert_eq!(on, distro);
+    let meta = linux_meta(&distro, &linux, &stop).unwrap();
+    assert_eq!(meta.kind, "regular file");
+    assert!(meta.fs.starts_with("ext"), "{}", meta.fs);
+
+    let unmounted = unmount_partition(&distro, disk, partition);
+    assert!(unmounted.result.unwrap().contains("detached"));
+    assert_eq!(
+        check_partition(&distro, disk, partition).result.unwrap(),
+        None
+    );
+}

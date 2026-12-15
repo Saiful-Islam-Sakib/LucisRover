@@ -44,8 +44,10 @@ use windows::{
                 IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
                 IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT,
                 PARTITION_STYLE_MBR, PARTITION_STYLE_RAW, PropertyStandardQuery,
-                STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY,
-                StorageDeviceProperty, StorageDeviceSeekPenaltyProperty, VOLUME_DISK_EXTENTS,
+                STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_ID_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
+                STORAGE_IDENTIFIER, STORAGE_PROPERTY_QUERY, StorageDeviceIdProperty,
+                StorageDeviceProperty, StorageDeviceSeekPenaltyProperty, StorageIdAssocDevice,
+                StorageIdCodeSetBinary, StorageIdTypeFCPHName, VOLUME_DISK_EXTENTS,
             },
             Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
             Threading::{
@@ -388,6 +390,33 @@ fn ascii_at(b: &[u8], off: u32) -> String {
     String::from_utf8_lossy(&s[..end]).trim().to_string()
 }
 
+/// The device-associated binary NAA identifier (VPD page 0x83), as lowercase hex.
+/// Virtual disks report no descriptor serial; Linux exposes this same value as the
+/// SCSI disk serial, so it is the stable identity WSL can verify.
+fn naa_identifier(b: &[u8]) -> Option<String> {
+    let header: STORAGE_DEVICE_ID_DESCRIPTOR = read(b, 0)?;
+    let b = b.get(..(header.Size as usize).min(b.len()))?;
+    let data = std::mem::offset_of!(STORAGE_IDENTIFIER, Identifier);
+    let mut offset = std::mem::offset_of!(STORAGE_DEVICE_ID_DESCRIPTOR, Identifiers);
+    for _ in 0..header.NumberOfIdentifiers.min(64) {
+        let id: STORAGE_IDENTIFIER = read(b, offset)?;
+        let start = offset.checked_add(data)?;
+        let bytes = b.get(start..start.checked_add(usize::from(id.IdentifierSize))?)?;
+        if id.CodeSet == StorageIdCodeSetBinary
+            && id.Type == StorageIdTypeFCPHName
+            && id.Association == StorageIdAssocDevice
+            && !bytes.is_empty()
+        {
+            return Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect());
+        }
+        if id.NextOffset == 0 {
+            return None;
+        }
+        offset = offset.checked_add(usize::from(id.NextOffset))?;
+    }
+    None
+}
+
 fn bus_kind(t: STORAGE_BUS_TYPE) -> BusKind {
     match t.0 {
         1 => BusKind::Scsi,
@@ -591,6 +620,18 @@ fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> 
         health: Health::Unknown,
         image: None,
     };
+    if out.serial.is_empty() {
+        match ioctl_checked(
+            &h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&property_query(StorageDeviceIdProperty)),
+            1024,
+        ) {
+            Ok(ids) => out.serial = naa_identifier(&ids).unwrap_or_default(),
+            Err(error) if error.kind == ReadIssueKind::Unsupported => {}
+            Err(error) => note(diagnostics, source("device identifier"), error),
+        }
+    }
     if out.bus == BusKind::FileBacked {
         match image_file(&h) {
             Ok(image) => out.image = image,
@@ -1413,6 +1454,48 @@ fn detach_image(image: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn id_record(code_set: i32, kind: i32, association: i32, data: &[u8], last: bool) -> Vec<u8> {
+        let header = std::mem::offset_of!(STORAGE_IDENTIFIER, Identifier);
+        let next = (header + data.len()).next_multiple_of(4);
+        let mut record = vec![0u8; next];
+        record[0..4].copy_from_slice(&code_set.to_le_bytes());
+        record[4..8].copy_from_slice(&kind.to_le_bytes());
+        record[8..10].copy_from_slice(&(data.len() as u16).to_le_bytes());
+        let next_offset = if last { 0 } else { next as u16 };
+        record[10..12].copy_from_slice(&next_offset.to_le_bytes());
+        record[12..16].copy_from_slice(&association.to_le_bytes());
+        record[header..header + data.len()].copy_from_slice(data);
+        record
+    }
+
+    fn id_descriptor(records: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0u8; std::mem::offset_of!(STORAGE_DEVICE_ID_DESCRIPTOR, Identifiers)];
+        for record in records {
+            out.extend_from_slice(record);
+        }
+        let size = out.len() as u32;
+        out[4..8].copy_from_slice(&size.to_le_bytes());
+        out[8..12].copy_from_slice(&(records.len() as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn device_naa_identifier_is_selected_as_lowercase_hex() {
+        let naa = [0x60, 0x02, 0x24, 0x80, 0x9d, 0x69, 0x51, 0x0b];
+        let b = id_descriptor(&[
+            id_record(2, 1, 0, b"MSFT", false),
+            id_record(1, 3, 1, &[0xaa; 8], false),
+            id_record(1, 3, 0, &naa, true),
+        ]);
+        assert_eq!(naa_identifier(&b).as_deref(), Some("600224809d69510b"));
+
+        let truncated = &b[..b.len() - 4];
+        assert_eq!(naa_identifier(truncated), None);
+        let vendor_only = id_descriptor(&[id_record(2, 1, 0, b"MSFT", true)]);
+        assert_eq!(naa_identifier(&vendor_only), None);
+        assert_eq!(naa_identifier(&[0u8; 4]), None);
+    }
 
     #[test]
     fn delayed_eject_requires_the_same_letter_disk_and_pnp_identity() {

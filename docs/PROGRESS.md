@@ -126,6 +126,20 @@ volume at an owned folder, removes that mount point, ejects, re-mounts through t
 "mount" verb the dashboard uses, and ejects again. The VHDX was deleted afterwards. ISO images
 (virtual optical drives) were not covered.
 
+Ubuntu was installed for the WSL test (`wsl --install -d Ubuntu --no-launch`; docker-desktop
+stays the default). A disposable 64 MB VHDX with one ext4 partition exposed a **fifth real
+defect**: WSL mounting refused every virtual disk with "Windows didn't report a stable disk
+serial", because VHDs have no descriptor serial. Linux shows the disk's SCSI NAA identifier
+(VPD page 0x83) as its serial, and Windows exposes the same value through
+`StorageDeviceIdProperty`. The storage snapshot now uses that identifier, bounds-checked, when
+the serial is empty; matching still needs the exact identifier plus size, so a mismatch is
+refused, not guessed. The live test attaches through the elevated helper, mounts and reads the
+partition, remounts it writable, writes, verifies the bytes and detaches. It failed with the
+old code and passes with the fix. The VHDX was dismounted and deleted afterwards.
+
+Machine state after these runs: Event Log and Windows Search were restored to stopped;
+Everything (winget) and Ubuntu remain installed.
+
 **Validation evidence correction:** earlier `-Renderer wgpu` smoke runs did not establish
 which renderer ran: the original PowerShell script did not declare that parameter. It now
 rejects unknown arguments, selects the requested renderer in the child process, and verifies
