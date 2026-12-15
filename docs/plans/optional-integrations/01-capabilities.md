@@ -1,7 +1,7 @@
 # Goal 01: capability and state contract
 
 Status: **complete (capability-contract foundation)**. Depends on: none.
-Commit: pending. Verification: recorded below.
+Commit: `9cf9bde`. Verification: recorded below.
 
 1. Inventory how rclone, WinFsp, Everything, Git, WSL and Windows Search are detected,
    how runtime readiness differs from installation, and where each feature is used.
