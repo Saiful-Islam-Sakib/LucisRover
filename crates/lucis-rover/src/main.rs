@@ -39,6 +39,7 @@ pub(crate) use views::{
 use std::{io, path::PathBuf};
 
 use eframe::egui;
+use settings::RendererChoice;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
@@ -117,13 +118,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// OpenGL (glow) by default: on Direct3D 12 the driver alone commits ~290 MB of private memory,
-/// versus ~30 MB with OpenGL. `LUCIS_ROVER_RENDERER=wgpu` switches to the wgpu renderer.
+/// Automatic mode keeps OpenGL's lower memory use on ordinary desktops and avoids it in
+/// environments where Windows commonly exposes an unusable or software-only OpenGL surface.
+/// `LUCIS_ROVER_RENDERER=glow|wgpu` remains an explicit diagnostic/CI override.
 fn renderer() -> eframe::Renderer {
     match std::env::var("LUCIS_ROVER_RENDERER").as_deref() {
         Ok("wgpu") => eframe::Renderer::Wgpu,
-        _ => eframe::Renderer::Glow,
+        Ok("glow") => eframe::Renderer::Glow,
+        _ => renderer_for(
+            saved_renderer_choice(),
+            std::env::var("USERNAME").ok().as_deref(),
+            std::env::var("SESSIONNAME").ok().as_deref(),
+        ),
     }
+}
+
+fn renderer_for(
+    choice: RendererChoice,
+    username: Option<&str>,
+    session_name: Option<&str>,
+) -> eframe::Renderer {
+    match choice {
+        RendererChoice::OpenGl => eframe::Renderer::Glow,
+        RendererChoice::DirectX12 => eframe::Renderer::Wgpu,
+        RendererChoice::Automatic => {
+            let sandbox =
+                username.is_some_and(|name| name.eq_ignore_ascii_case("WDAGUtilityAccount"));
+            let remote = session_name.is_some_and(|name| {
+                name.get(..4)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("RDP-"))
+            });
+            if sandbox || remote {
+                eframe::Renderer::Wgpu
+            } else {
+                eframe::Renderer::Glow
+            }
+        }
+    }
+}
+
+fn saved_renderer_choice() -> RendererChoice {
+    let Some(path) = crate::platform::dirs::AppDirs::discover()
+        .config
+        .map(|root| root.join("settings.json"))
+    else {
+        return RendererChoice::Automatic;
+    };
+    let Ok(metadata) = std::fs::metadata(&path) else {
+        return RendererChoice::Automatic;
+    };
+    if metadata.len() > 4 * 1024 * 1024 {
+        return RendererChoice::Automatic;
+    }
+    std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<settings::Settings>(&bytes).ok())
+        .map_or(RendererChoice::Automatic, |settings| settings.renderer)
 }
 
 /// wgpu fallback: prefers Direct3D 12 on the integrated GPU: some Intel Vulkan drivers crash during device creation,
@@ -140,5 +190,42 @@ fn renderer_config() -> eframe::egui_wgpu::WgpuConfiguration {
     WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_renderer_avoids_opengl_in_sandbox_and_remote_sessions() {
+        assert_eq!(
+            renderer_for(RendererChoice::Automatic, Some("WDAGUtilityAccount"), None),
+            eframe::Renderer::Wgpu
+        );
+        assert_eq!(
+            renderer_for(RendererChoice::Automatic, Some("user"), Some("RDP-Tcp#4")),
+            eframe::Renderer::Wgpu
+        );
+        assert_eq!(
+            renderer_for(RendererChoice::Automatic, Some("user"), Some("Console")),
+            eframe::Renderer::Glow
+        );
+    }
+
+    #[test]
+    fn explicit_renderer_choice_wins_over_environment_detection() {
+        assert_eq!(
+            renderer_for(
+                RendererChoice::OpenGl,
+                Some("WDAGUtilityAccount"),
+                Some("RDP-Tcp#4")
+            ),
+            eframe::Renderer::Glow
+        );
+        assert_eq!(
+            renderer_for(RendererChoice::DirectX12, Some("user"), Some("Console")),
+            eframe::Renderer::Wgpu
+        );
     }
 }

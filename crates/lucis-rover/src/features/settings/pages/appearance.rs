@@ -4,8 +4,8 @@ use super::super::widgets::{
     cards, choice, color_picker, optional_toggle, row, section, shown, slider_row, toggle,
 };
 use crate::settings::{
-    AccentSource, Backdrop, Density, FileIcons, FolderTint, GlassLevel, IconSet, Palette, Settings,
-    ThemeChoice, UiFont, Wallpaper,
+    AccentSource, Backdrop, Density, FileIcons, FolderTint, GlassLevel, IconSet, Palette,
+    RendererChoice, Settings, ThemeChoice, UiFont, Wallpaper,
 };
 use crate::theme::Theme;
 use eframe::egui::{self, FontId, Sense, Stroke, Ui, Vec2};
@@ -358,6 +358,18 @@ pub(in crate::features::settings) fn appearance(
             (Backdrop::Mica, "Mica"),
             (Backdrop::MicaAlt, "Mica Alt"),
             (Backdrop::Acrylic, "Acrylic"),
+        ],
+    );
+    choice(
+        ui,
+        t,
+        "Graphics renderer",
+        "Automatic uses low-memory OpenGL normally and DirectX 12 in Windows Sandbox or Remote Desktop; applies after restart",
+        &mut s.renderer,
+        &[
+            (RendererChoice::Automatic, "Automatic"),
+            (RendererChoice::OpenGl, "OpenGL"),
+            (RendererChoice::DirectX12, "DirectX 12"),
         ],
     );
     row(

@@ -122,7 +122,7 @@ fn body(
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
     if let Some(error) = &d.state.error {
-        ui.label(RichText::new(error).color(t.warn));
+        crate::ui::widgets::error_text(ui, t.warn, error);
         return;
     }
     if let Some(scan) = &d.state.scan {
@@ -264,7 +264,7 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
                 );
             }
             Err(error) => {
-                ui.label(RichText::new(error).small().color(t.warn));
+                crate::ui::widgets::error_text(ui, t.warn, error);
             }
         }
     });

@@ -196,7 +196,7 @@ fn invalid_distribution_names_cannot_escape_or_truncate_share_roots() {
 
 #[test]
 fn optional_wsl_absence_differs_from_failed_enumeration() {
-    for code in [2, 3, 53, 67, 5] {
+    for code in [2, 3, 53, 64, 67, 1203, 5] {
         let report = collect_wsl(
             &CancelToken::default(),
             registered(["Ubuntu".into()]),

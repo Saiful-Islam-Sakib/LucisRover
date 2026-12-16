@@ -1,4 +1,4 @@
-# 0001. glow (OpenGL) renderer by default, wgpu optional
+# 0001. Automatic OpenGL / DirectX 12 renderer selection
 
 Status: accepted
 
@@ -8,9 +8,14 @@ glow renderer runs at about 40 MB. One Intel Vulkan driver crashed during wgpu d
 GitHub-hosted Windows runners have no OpenGL 2+ driver.
 
 ## Decision
-eframe uses glow by default. `LUCIS_ROVER_RENDERER=wgpu` selects wgpu, forced to DX12 with the
-low-power adapter. UI smoke tests in CI use wgpu (DirectX WARP).
+Automatic mode uses glow by default, but selects wgpu in Windows Sandbox and Remote Desktop,
+where OpenGL can create a window without presenting usable content. Settings > Appearance lets
+the user explicitly select Automatic, OpenGL or DirectX 12; the choice takes effect after
+restart. `LUCIS_ROVER_RENDERER=glow|wgpu` remains a diagnostic and CI override. wgpu is forced
+to DX12 with the low-power adapter. UI smoke tests in CI use wgpu (DirectX WARP).
 
 ## Consequences
-Low idle memory for users. Both renderers stay compiled and must keep working; screenshots are
-captured by the app itself (`snapshot.rs`) because PrintWindow cannot capture OpenGL surfaces.
+Low idle memory for ordinary desktop users, with transparent compatibility handling in known
+virtual/remote environments. Both renderers stay compiled and must keep working; screenshots
+are captured by the app itself (`snapshot.rs`) because PrintWindow cannot capture OpenGL
+surfaces.

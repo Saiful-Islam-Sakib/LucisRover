@@ -10,8 +10,9 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_FILE_NOT_FOUND, ERROR_NO_MEDIA_IN_DRIVE,
-            ERROR_NOT_READY, ERROR_PATH_NOT_FOUND,
+            ERROR_BAD_NET_NAME, ERROR_BAD_NETPATH, ERROR_FILE_NOT_FOUND, ERROR_NETNAME_DELETED,
+            ERROR_NO_MEDIA_IN_DRIVE, ERROR_NO_NET_OR_BAD_PATH, ERROR_NOT_READY,
+            ERROR_PATH_NOT_FOUND,
         },
         Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW},
     },
@@ -318,12 +319,15 @@ fn valid_distribution_name(name: &std::ffi::OsStr) -> bool {
 }
 
 fn optional_wsl_root(error: &io::Error) -> bool {
+    // A stopped or uninstalled WSL makes the \\wsl.localhost provider report these too.
     error.raw_os_error().is_some_and(|code| {
         [
             ERROR_FILE_NOT_FOUND.0,
             ERROR_PATH_NOT_FOUND.0,
             ERROR_BAD_NETPATH.0,
             ERROR_BAD_NET_NAME.0,
+            ERROR_NETNAME_DELETED.0,
+            ERROR_NO_NET_OR_BAD_PATH.0,
         ]
         .contains(&(code as u32))
     })

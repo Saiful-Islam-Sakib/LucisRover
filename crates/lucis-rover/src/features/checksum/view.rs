@@ -176,7 +176,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                             }
                             None => {
                                 if let Some(e) = &r.error {
-                                    ui.label(RichText::new(e).color(red(t)));
+                                    crate::ui::widgets::error_text(ui, red(t), e);
                                 }
                             }
                         }

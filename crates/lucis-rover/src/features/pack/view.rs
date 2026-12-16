@@ -82,7 +82,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
         }
         if let Some(e) = &d.error {
             ui.add_space(4.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {

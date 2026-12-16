@@ -41,7 +41,7 @@ pub(super) fn show(
                 ui.label("Loading preview…");
             }
             if let Some(error) = &preview.state.error {
-                ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
+                crate::ui::widgets::error_text(ui, egui::Color32::LIGHT_RED, error);
             }
             if let Some(data) = &mut preview.state.data {
                 ui.horizontal(|ui| {

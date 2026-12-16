@@ -42,13 +42,21 @@ pub(super) fn show(ctx: &egui::Context, archive: &ArchiveState) -> Outcome {
 }
 
 pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Option<Action> {
+    egui::Frame::NONE
+        .inner_margin(12.0)
+        .show(ui, |ui| contents_inner(ui, archive, in_tab))
+        .inner
+}
+
+fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Option<Action> {
     let mut action = None;
     let prefix = archive.prefix();
     if in_tab {
         ui.heading("Read-only archive");
     }
     if let Some(path) = archive.path() {
-        ui.label(RichText::new(path.display().to_string()).strong());
+        ui.add(egui::Label::new(RichText::new(path.display().to_string()).strong()).truncate())
+            .on_hover_text(path.display().to_string());
     }
     ui.horizontal(|ui| {
         if ui
@@ -57,7 +65,6 @@ pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) 
         {
             action = Some(Action::Up);
         }
-        ui.label(format!("/{prefix}"));
         if archive.loading() {
             ui.spinner();
             ui.label("Reading archive…");
@@ -77,10 +84,21 @@ pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) 
             {
                 action = Some(Action::ExtractAll);
             }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("/{prefix}")).color(ui.visuals().weak_text_color()),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(format!("Folder inside the archive: /{prefix}"));
+            });
         });
     });
-    if let Some(error) = &archive.error {
-        ui.label(RichText::new(error).color(egui::Color32::LIGHT_RED));
+    if let Some(error) = &archive.error
+        && crate::ui::widgets::inline_error(ui, "This archive couldn't be read", error)
+    {
+        action = Some(Action::Refresh);
     }
     let footer: egui::WidgetText = RichText::new(if in_tab {
         "Double-click or press Enter to browse a folder or open a temporary file copy. The archive isn't modified."
@@ -94,7 +112,10 @@ pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) 
         egui::TextStyle::Small,
     );
     if let (Some(listing), Some(catalog)) = (&archive.listing, &archive.catalog) {
-        let mut summary = format!("{} item(s)", listing.entries.len());
+        let mut summary = match listing.entries.len() {
+            1 => "1 item".to_owned(),
+            count => format!("{count} items"),
+        };
         if catalog.skipped > 0 {
             summary.push_str(&format!(
                 " · {} unsafe path(s) or link(s) skipped",
@@ -123,10 +144,17 @@ pub(super) fn contents(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) 
                 ui.horizontal(|ui| {
                     ui.set_min_height(row_height);
                     let icon = if entry.is_dir { "📁" } else { "📄" };
-                    let response = ui.add(egui::Button::selectable(
-                        in_tab && archive.selected == index,
-                        format!("{icon} {}", entry.name),
-                    ));
+                    let size_width = if entry.size.is_some() { 84.0 } else { 0.0 };
+                    let name_width =
+                        (ui.available_width() - size_width - ui.spacing().item_spacing.x).max(1.0);
+                    let response = ui
+                        .add_sized(
+                            [name_width, row_height],
+                            egui::Button::selectable(in_tab && archive.selected == index, "")
+                                .left_text(format!("{icon} {}", entry.name))
+                                .truncate(),
+                        )
+                        .on_hover_text(&entry.name);
                     if (entry.is_dir && !in_tab && response.clicked()) || response.double_clicked()
                     {
                         action = Some(if entry.is_dir {
@@ -155,6 +183,32 @@ mod tests {
     use crate::archive::{ArchiveEntry, ArchiveListing, Catalog};
     use lucis_rover_core::provider::ArchiveLocation;
     use std::sync::Arc;
+
+    #[test]
+    fn long_archive_names_do_not_expand_narrow_panes() {
+        let mut archive = ArchiveState::deferred(ArchiveLocation::root(
+            format!("{}.zip", "long-archive-".repeat(40)).into(),
+        ));
+        archive.catalog = Some(Arc::new(Catalog::default()));
+        archive.listing = Some(ArchiveListing {
+            entries: vec![ArchiveEntry {
+                name: "long-file-name-".repeat(100),
+                is_dir: false,
+                size: Some(1234),
+            }],
+            truncated: false,
+        });
+        for in_tab in [false, true] {
+            let ctx = egui::Context::default();
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                ui.set_max_size(egui::vec2(320.0, 400.0));
+                let right = ui.max_rect().right();
+                contents(ui, &archive, in_tab);
+                assert!(ui.min_rect().right() <= right + 1.0, "{:?}", ui.min_rect());
+            });
+            output.textures_delta.clear();
+        }
+    }
 
     #[test]
     fn long_archive_listings_leave_the_footer_inside_the_content_bounds() {

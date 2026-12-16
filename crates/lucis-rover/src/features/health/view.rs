@@ -81,7 +81,7 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
             }
             if let Some(e) = &v.error {
                 ui.add_space(4.0);
-                ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
+                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {

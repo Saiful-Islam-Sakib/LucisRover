@@ -3,7 +3,7 @@
 | # | Decision |
 |---|---|
 | [0000](0000-record-architecture-decisions.md) | Record architecture decisions |
-| [0001](0001-glow-renderer-by-default.md) | glow renderer by default, wgpu optional |
+| [0001](0001-glow-renderer-by-default.md) | Automatic OpenGL / DirectX 12 renderer selection |
 | [0002](0002-wsl-backend-for-linux-partitions.md) | WSL 2 as the first Linux-partition backend |
 | [0003](0003-two-level-update-signing.md) | Two-level Ed25519 update signing with launcher rollback |
 | [0004](0004-ui-never-elevates.md) | The UI never elevates; a validated helper does |

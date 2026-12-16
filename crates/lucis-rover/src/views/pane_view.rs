@@ -459,8 +459,7 @@ impl App {
                     && let Some((note, at)) = &self.presentation.notice
                     && at.elapsed() < NOTICE_TIME
                 {
-                    ui.label(RichText::new(note).size(t.small()).color(t.warn))
-                        .on_hover_text(note);
+                    notice_label(ui, note, t);
                     ui.ctx().request_repaint_after(NOTICE_TIME);
                 }
             });
@@ -479,7 +478,7 @@ impl App {
         if pane.is_results() || search.status.as_ref().is_some_and(|s| s.error.is_some()) {
             let st = search.status.as_ref();
             if let Some(e) = st.and_then(|s| s.error.as_deref()) {
-                ui.label(RichText::new(e).size(t.small()).color(t.warn));
+                notice_label(ui, e, t);
             } else {
                 let found = st.map_or(n, |s| s.total);
                 ui.label(text(match found {
@@ -653,8 +652,7 @@ impl App {
                         && let Some((note, at)) = &self.presentation.notice
                         && at.elapsed() < NOTICE_TIME
                     {
-                        ui.label(RichText::new(note).size(t.small()).color(t.warn))
-                            .on_hover_text(note);
+                        notice_label(ui, note, t);
                         ui.ctx().request_repaint_after(NOTICE_TIME);
                     } else {
                         ui.label(
@@ -718,7 +716,10 @@ impl App {
                         .color(t.text),
                 );
                 ui.label(RichText::new(display_path(&err.path)).color(t.muted));
-                ui.label(RichText::new(&err.detail).size(t.small()).color(t.faint));
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width().min(520.0));
+                    crate::ui::widgets::error_text(ui, t.faint, &err.detail);
+                });
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
@@ -836,4 +837,18 @@ impl App {
             Some(c) => self.run(c),
         }
     }
+}
+
+/// One status-bar line: never wraps, so long command output can't push the bar out of shape.
+fn notice_label(ui: &mut Ui, text: &str, t: &Theme) {
+    let message = crate::ui::message::parse(text);
+    ui.add(
+        egui::Label::new(
+            RichText::new(&message.summary)
+                .size(t.small())
+                .color(t.warn),
+        )
+        .truncate(),
+    )
+    .on_hover_text(message.details.as_deref().unwrap_or(&message.summary));
 }

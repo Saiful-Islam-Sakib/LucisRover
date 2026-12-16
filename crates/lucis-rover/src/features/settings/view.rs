@@ -120,6 +120,7 @@ pub(super) fn show(
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
+        .movable(false)
         .fixed_pos(win.min)
         .fixed_size(size)
         .frame(
@@ -137,7 +138,10 @@ pub(super) fn show(
             ui.set_min_size(size);
             let full = ui.max_rect();
             // Drag the header to move; double-click it to maximize or restore.
-            let head = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), 46.0));
+            let head = egui::Rect::from_min_size(
+                full.min,
+                Vec2::new((full.width() - 48.0).max(0.0), 46.0),
+            );
             let drag = ui
                 .interact(
                     head,
@@ -189,15 +193,32 @@ pub(super) fn show(
             }
             c.add_space(10.0);
             let searching = !query.trim().is_empty();
-            for p in Page::ALL {
-                if theme::side_item(&mut c, p.glyph(), p.label(), page == p && !searching, None)
-                    .clicked()
-                {
-                    page = p;
-                    query.clear();
-                }
-            }
-            c.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            let footer = egui::Rect::from_min_max(
+                egui::pos2(nav.left() + 10.0, nav.bottom() - 54.0),
+                nav.max - Vec2::new(10.0, 12.0),
+            );
+            ScrollArea::vertical()
+                .id_salt("settings-navigation")
+                .max_height((footer.top() - c.cursor().top() - 12.0).max(0.0))
+                .show(&mut c, |ui| {
+                    for p in Page::ALL {
+                        if theme::side_item(ui, p.glyph(), p.label(), page == p && !searching, None)
+                            .clicked()
+                        {
+                            page = p;
+                            query.clear();
+                        }
+                    }
+                });
+            let mut footer_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(footer)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            footer_ui.separator();
+            footer_ui.add_space(6.0);
+            {
+                let ui = &mut footer_ui;
                 if ui
                     .add(
                         Button::new(RichText::new("Restore defaults").size(t.small() + 1.0))
@@ -212,7 +233,7 @@ pub(super) fn show(
                         ..Settings::default()
                     };
                 }
-            });
+            }
 
             let body = egui::Rect::from_min_max(
                 egui::pos2(nav.right() + 1.0, full.top()),
@@ -319,7 +340,8 @@ pub(super) fn show(
                     ui.add_space(12.0);
                 });
             let mut cc = ui.new_child(egui::UiBuilder::new().max_rect(close));
-            if theme::icon_button(&mut cc, glyph::CLOSE, true)
+            if theme::icon_button_sized(&mut cc, glyph::CLOSE, true, 30.0, 16.0)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Close (Esc)")
                 .clicked()
             {
@@ -350,5 +372,73 @@ pub(super) fn show(
         rebuild_content,
         about_copy,
         about_page: page == Page::About && query.trim().is_empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_settings_keeps_reset_visible_and_close_uses_a_button_cursor() {
+        let ctx = egui::Context::default();
+        let mut settings = Settings::default();
+        let mut shortcuts = ShortcutEdit::default();
+        let plugins = crate::features::plugins::state::PluginState::default();
+        let components = crate::tools::State::default();
+        let everything = crate::tools::EverythingStatus::default();
+        let updater = crate::update::Updater::new(&crate::services::tasks::Wake::new(|_| {}));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
+        for frame in 0..4 {
+            let win = ctx
+                .data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("settings-rect")))
+                .unwrap_or_else(|| clamp_rect(default_rect(screen), screen));
+            let pointer = egui::pos2(win.right() - 24.0, win.top() + 24.0);
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(pointer)],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |_| {
+                show(
+                    &ctx,
+                    &mut settings,
+                    &mut shortcuts,
+                    Env {
+                        plugins: &plugins,
+                        components: &components,
+                        everything: &everything,
+                        wsl_ready: false,
+                        wsl_status: "Not installed".into(),
+                        updater: &updater,
+                        content: None,
+                        backdrop_active: false,
+                        windows_version: &Ok("Test".into()),
+                        build_id: None,
+                        architecture: "x64",
+                    },
+                );
+            });
+            if frame == 3 {
+                assert_eq!(
+                    output.platform_output.cursor_icon,
+                    egui::CursorIcon::PointingHand
+                );
+                let reset = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::epaint::Shape::Text(text)
+                            if text.galley.job.text == "Restore defaults" =>
+                        {
+                            Some(text.galley.rect.translate(text.pos.to_vec2()))
+                        }
+                        _ => None,
+                    })
+                    .expect("reset button must remain visible");
+                assert!(screen.shrink(8.0).contains_rect(reset), "{reset:?}");
+            }
+            output.textures_delta.clear();
+        }
     }
 }

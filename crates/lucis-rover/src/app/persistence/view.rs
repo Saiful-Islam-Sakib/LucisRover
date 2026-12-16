@@ -1,5 +1,5 @@
 use crate::app::state::persistence::{ConfigId, ConfigIssue};
-use egui::{self, RichText, ScrollArea};
+use egui::{self, ScrollArea};
 
 pub(super) enum Action {
     Retry(ConfigId),
@@ -28,7 +28,7 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
                         ui.label(path.display().to_string());
                     }
                     if let Some(error) = &issue.error {
-                        ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+                        crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
                     }
                     if issue.busy {
                         ui.spinner();

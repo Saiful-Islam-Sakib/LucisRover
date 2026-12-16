@@ -53,6 +53,13 @@ The source revision and complete payload hashes are not independently establishe
 | S6: initial task choices | `s7-tasks-page.png` visibly shows Everything, Git and Cloud checked. | Screenshot is clipped and Cloud text wraps heavily; it does not demonstrate installed-component disabling. |
 | S7: manual opt-out | Log records successful app installation with no optional-component diagnostic or rclone file-staging entries; report says all three choices were manually unchecked. | `s7-tasks-unchecked.png` still visibly shows all three checked. Treat opt-out as reported and log-consistent, not screenshot-proven; absence of log entries alone does not establish zero network activity. Individual opt-outs were not exercised. |
 
+After this archive was assessed, the user reported that the installed app's automatic OpenGL
+launch presented a black window in Sandbox while an explicit wgpu launch worked. The startup
+policy now selects wgpu/DirectX 12 automatically for Windows Sandbox and Remote Desktop and
+offers an explicit renderer choice in Settings. This correction has focused local test
+coverage but has not yet been rebuilt and retested in the guest, so the installed UI launch
+remains an open Goal 05 scenario.
+
 ### Packaging deviations: not release evidence
 
 The guest manually staged the installer rather than running the production packaging path.

@@ -1,0 +1,73 @@
+# 🧭 Lucis Rover File Manager
+
+**A Rust-powered file and storage manager for Windows.** Browse with tabs or two panes, inspect files, plan and undo operations, search across folders, and manage supported storage and integrations from one app. Lucis Rover is a standalone application, **not** an Explorer shell replacement. Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
+
+> **Project status:** Active development. The code and automated UI gates pass, but the [release/integration verification gate](docs/plans/optional-integrations/05-verification.md) is **not complete**. The Sandbox installer evidence is partial; do not treat it as a production-certified release.
+
+## ✨ Explore, organize, and inspect
+
+| Area | What you can do |
+|---|---|
+| 📂 **Navigate** | Tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
+| 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
+| 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
+| 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
+| 🖼️ **Inspect** | Quick Look, details/properties, metadata and previews, folder sizes, Git status when available. |
+| 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, and explicitly mount supported Linux partitions through WSL 2. |
+| 🌐 **Connect** | Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
+| 🎛️ **Personalize** | Appearance, renderer, views, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
+
+Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows, prerequisites, limitations, and the distinction between implemented code and verified hardware behavior.
+
+## 🚀 Getting started
+
+1. Use a disposable Windows environment for installer testing until the release gate closes. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
+2. For a local **development** build, follow [Windows build prerequisites](docs/BUILDING.md), then run:
+
+   ```powershell
+   cargo build --workspace --locked
+   .\target\debug\LucisRover.exe
+   ```
+
+3. Optional integrations can be selected in interactive setup or installed later under **Settings → Components**. Missing Everything, Git, rclone, WinFsp, or WSL do not prevent ordinary local browsing. Silent setup does not install optional software.
+
+**Graphics:** Automatic mode normally favors lower-memory OpenGL and uses DirectX 12 in Windows Sandbox/Remote Desktop. Change it in **Settings → Appearance → Graphics renderer** (restart required). `LUCIS_ROVER_RENDERER=glow` or `wgpu` overrides the setting for diagnostics.
+
+**Platform:** Windows 11 first; Windows 10 22H2 best effort. Minimum GPU/driver compatibility remains to be established by the release gate. Rust, MinGW and Inno Setup are *build* tools, not end-user runtime prerequisites.
+
+## 🧩 How it works
+
+```mermaid
+flowchart LR
+    U["You: tabs, commands, settings"] --> A["Unelevated Rust UI"]
+    A --> S["Owned background services"]
+    S --> F["Windows files and optional integrations"]
+    A -- "Validated, on-demand UAC request" --> H["Elevated storage helper"]
+    H --> D["Approved mount / disk operations"]
+```
+
+The UI never elevates itself; mutations and background reads have explicit ownership and failure states. Linux partition access requires WSL 2 and a supported separate disk; **a Linux partition on the Windows system disk is not supported by this backend**. No disk formatting/repartitioning is shipped as a general-purpose capability.
+
+## 📚 Documentation
+
+| Guide | Purpose |
+|---|---|
+| [Features and business behavior](docs/FEATURE_GUIDE.md) | Every feature group, use case, prerequisites, boundaries |
+| [Technical guide](docs/TECHNICAL_GUIDE.md) | Code organization, mechanisms, extension and testing paths |
+| [Feature knowledge graph](docs/graphs/FEATURE_GRAPH.md) | User capabilities, dependencies and restrictions |
+| [Codebase knowledge graph](docs/graphs/CODE_GRAPH.md) | Crates, processes, control and data flows |
+| [Architecture](docs/ARCHITECTURE.md) · [ADRs](docs/adr/README.md) | Contracts and design decisions |
+| [Build](docs/BUILDING.md) · [Plugins](docs/PLUGINS.md) · [Updates](docs/UPDATES.md) | Contributor and operator instructions |
+| [Progress](docs/PROGRESS.md) · [Goal 05](docs/plans/optional-integrations/05-verification.md) | Current evidence and remaining work |
+
+## 🧪 Validate and contribute
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code; do not run ignored native integration tests or touch real disks without their documented prerequisites and explicit authorization. Please report issues through this repository's [Issues](https://github.com/Saiful-Islam-Sakib/LucisRover/issues), with Windows version, renderer, reproduction steps and redacted diagnostics.
+
+**License:** [Apache-2.0](LICENSE). Offline [third-party notices](THIRD-PARTY-NOTICES.md) are included with packaged app/update payloads; separately installed components retain their publishers' licenses.

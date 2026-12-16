@@ -3,6 +3,7 @@ mod buttons;
 mod cards;
 mod chips;
 mod commands;
+mod errors;
 mod fields;
 mod git;
 mod rows;
@@ -19,6 +20,7 @@ pub(crate) use chips::{chip, info_chip, pill, pill_at};
 pub(crate) use commands::{
     GlassSlot, command_button, group_break, icon_button, icon_button_sized, vsep,
 };
+pub(crate) use errors::{error_details, error_text, inline_error};
 pub(crate) use fields::{field, secret_field};
 pub(crate) use git::git_badge;
 pub(crate) use rows::{grid_row, setting_row};

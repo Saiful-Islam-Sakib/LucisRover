@@ -608,11 +608,11 @@ pub(super) fn programs_dialog(
         if let Some(error) = programs.error() {
             egui::ScrollArea::vertical().id_salt("program-close-error")
                 .max_height(160.0).show(ui, |ui| {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
                 });
         }
         if let Some(error) = guard {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+            crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -718,8 +718,9 @@ pub(super) fn toast(
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_max_width(560.0);
+                let message = crate::ui::message::parse(&t.text);
                 ui.horizontal(|ui| {
-                    ui.label(&t.text);
+                    ui.add(egui::Label::new(&message.summary).wrap());
                     if let Some(id) = t.undo
                         && ui
                             .add_enabled(history_block_reason.is_none(), Button::new("Undo"))
@@ -734,10 +735,13 @@ pub(super) fn toast(
                     }
                 });
                 for d in t.details.iter().take(MAX_LISTED) {
-                    ui.label(RichText::new(d).color(ui.visuals().warn_fg_color));
+                    crate::ui::widgets::error_text(ui, ui.visuals().warn_fg_color, d);
                 }
                 if t.details.len() > MAX_LISTED {
                     ui.label(format!("…and {} more", t.details.len() - MAX_LISTED));
+                }
+                if let Some(details) = &message.details {
+                    crate::ui::widgets::error_details(ui, details);
                 }
             });
         });

@@ -75,7 +75,7 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
                 t.danger,
             );
             ui.add_space(20.0);
-            ui.label(RichText::new(error).color(t.danger).size(t.small() + 0.5));
+            crate::ui::widgets::error_text(ui, t.danger, error);
         });
     }
     if has_results {

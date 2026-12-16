@@ -54,7 +54,7 @@ pub(super) fn show(
         options_row(ui, d, &t);
         ui.add_space(10.0);
         if let Some(error) = &d.error {
-            ui.label(RichText::new(error).color(t.warn));
+            crate::ui::widgets::error_text(ui, t.warn, error);
         } else if let Some(scan) = &d.scan {
             scanning(ui, scan, &t);
         } else if d.groups.is_empty() {

@@ -823,23 +823,11 @@ impl App {
         action: &mut Option<PlaceAction>,
     ) {
         if let Some(error) = self.services.tree.error(parent) {
-            let t = Theme::get(ui.ctx());
             ui.horizontal(|ui| {
                 ui.add_space(navtree::label_indent(depth));
-                ui.vertical(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new("Couldn't load subfolders")
-                                .size(t.small())
-                                .color(ui.visuals().error_fg_color),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(error);
-                    if ui.small_button("Retry").clicked() {
-                        self.services.tree.request(parent);
-                    }
-                });
+                if crate::ui::widgets::inline_error(ui, "Subfolders are unavailable", error) {
+                    self.services.tree.request(parent);
+                }
             });
         }
         let Some(children) = self.services.tree.children(parent) else {
@@ -910,7 +898,7 @@ impl App {
                 edit.request_focus();
             }
             if let Some(e) = &r.error {
-                ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {

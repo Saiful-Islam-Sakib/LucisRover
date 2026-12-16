@@ -62,7 +62,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
         }
         if let Some(e) = &d.error {
             ui.add_space(8.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

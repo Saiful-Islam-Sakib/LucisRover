@@ -196,7 +196,7 @@ pub(super) fn page(
             }
         });
         if let Some(error) = &connection_error {
-            ui.label(RichText::new(error).color(t.warn));
+            crate::ui::widgets::error_text(ui, t.warn, error);
         }
         ui.add_space(14.0);
 
@@ -207,7 +207,7 @@ pub(super) fn page(
         });
         if let Some(error) = &discovery_error {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(error).color(t.warn));
+                crate::ui::widgets::error_text(ui, t.warn, error);
                 if ui.button("Retry").clicked() {
                     act = Some(Act::Cmd(Cmd::Refresh));
                 }
@@ -348,7 +348,7 @@ pub(super) fn server(
     let refreshing = network.shares_loading(server);
     let can_back = env.can_back;
     if let Some(error) = network.connection_error() {
-        ui.label(RichText::new(error).color(t.warn));
+        crate::ui::widgets::error_text(ui, t.warn, error);
     }
     match network.servers.get(&key) {
         None | Some(ServerState::Loading) => {
@@ -583,7 +583,7 @@ pub(super) fn map_dialog(
         );
         if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
             ui.add_space(6.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -672,7 +672,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
         );
         if let Some(e) = &d.error {
             ui.add_space(6.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -722,7 +722,7 @@ pub(super) fn disconnect_dialog(
             ui.label(RichText::new(label).color(t.muted));
         }
         if let Some(error) = connection_error {
-            ui.label(RichText::new(error).color(t.warn));
+            crate::ui::widgets::error_text(ui, t.warn, error);
         }
         ui.add_space(8.0);
         if mapped.is_empty() {

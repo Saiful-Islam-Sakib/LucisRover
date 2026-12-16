@@ -102,7 +102,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
         );
         if let Some(e) = &d.error {
             ui.add_space(4.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {

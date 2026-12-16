@@ -50,14 +50,14 @@ pub(super) fn section(
     let t = Theme::get(ui.ctx());
     let mut action = None;
     if let Some(error) = &cloud.load_error {
-        ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+        crate::ui::widgets::error_text(ui, t.danger, error);
         if ui.button("Retry cloud connections").clicked() {
             action = Some(CloudAction::Reload);
         }
         return action;
     }
     if let Some(error) = cloud.discovery.error() {
-        ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+        crate::ui::widgets::error_text(ui, t.danger, error);
         if ui.button("Recheck cloud prerequisites").clicked() {
             action = Some(CloudAction::RecheckTools);
         }
@@ -87,7 +87,7 @@ pub(super) fn section(
         });
     }
     if let Some(error) = cloud.configuration_error() {
-        ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+        crate::ui::widgets::error_text(ui, t.danger, error);
     }
     if let Some(record) = cloud.pending_change()
         && !cloud.configuration_running()
@@ -122,7 +122,7 @@ pub(super) fn section(
         ui.add(egui::Label::new(RichText::new(message).color(t.muted)).wrap());
     }
     if let Some(error) = &cloud.persistence_error {
-        ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+        crate::ui::widgets::error_text(ui, t.danger, error);
         if ui.button("Retry saving cloud connections").clicked() {
             action = Some(CloudAction::RetrySave);
         }
@@ -390,10 +390,10 @@ pub(super) fn dialog(
             ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
         }
         if let Some(error) = discovery_error {
-            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+            crate::ui::widgets::error_text(ui, t.danger, error);
         }
         if d.picking && let Some(error) = &d.error {
-            ui.add(egui::Label::new(RichText::new(error).color(t.danger)).wrap());
+            crate::ui::widgets::error_text(ui, t.danger, error);
         }
         ui.add_space(12.0);
         // Keeps the buttons on screen in small windows; the body scrolls instead.
@@ -438,7 +438,7 @@ pub(super) fn dialog(
                         t.danger,
                     );
                     ui.add_space(20.0);
-                    ui.add(egui::Label::new(RichText::new(e).color(t.danger)).wrap());
+                    crate::ui::widgets::error_text(ui, t.danger, e);
                 });
                 if scroll_to_error {
                     r.response.scroll_to_me(Some(egui::Align::Max));

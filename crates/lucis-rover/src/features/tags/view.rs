@@ -149,7 +149,7 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
         });
         if let Some(e) = &ed.error {
             ui.add_space(8.0);
-            ui.label(RichText::new(e).color(t.danger));
+            crate::ui::widgets::error_text(ui, t.danger, e);
         }
         ui.add_space(16.0);
         ui.horizontal(|ui| {

@@ -90,6 +90,14 @@ pub enum Backdrop {
     Acrylic,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RendererChoice {
+    #[default]
+    Automatic,
+    OpenGl,
+    DirectX12,
+}
+
 /// Liquid Glass: floating translucent panels over a gradient wallpaper. `Off` is the classic
 /// flat layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -309,6 +317,7 @@ pub struct Settings {
     /// Glossy sheen on selections, buttons and tabs, in percent (0 = matte).
     pub gloss: u8,
     pub backdrop: Backdrop,
+    pub renderer: RendererChoice,
     pub glass: GlassLevel,
     pub wallpaper: Wallpaper,
     /// Liquid Glass material, in percent: how see-through panels are, milky frost, edge
@@ -435,6 +444,7 @@ impl Default for Settings {
             opacity: 100,
             gloss: 60,
             backdrop: Backdrop::None,
+            renderer: RendererChoice::Automatic,
             glass: GlassLevel::Balanced,
             wallpaper: Wallpaper::Aurora,
             glass_transparency: 55,
@@ -589,6 +599,7 @@ mod tests {
         assert!(old.show_recycle_bin_controls && old.restore_tabs);
         assert!(old.confirm_permanent_delete && old.warn_long_paths);
         assert!(old.cloud_enabled);
+        assert_eq!(old.renderer, RendererChoice::Automatic);
 
         let legacy_delete: Settings = serde_json::from_str(r#"{"use_recycle_bin":false}"#).unwrap();
         assert!(!legacy_delete.show_recycle_bin_controls);

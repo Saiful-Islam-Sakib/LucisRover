@@ -158,7 +158,11 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
 - Architecture decisions are recorded in `docs/adr/`.
 ## Rendering
 
-- eframe with the **glow (OpenGL)** renderer by default. With wgpu/Direct3D 12 the GPU driver alone committed ~290 MB of private memory; glow runs at ~40 MB. `LUCIS_ROVER_RENDERER=wgpu` switches back (forced to DX12 + low-power GPU because an Intel Vulkan driver crashes during device creation).
+- eframe automatically uses the lower-memory **glow (OpenGL)** renderer on ordinary desktops
+  and wgpu/DirectX 12 in Windows Sandbox or Remote Desktop, where OpenGL can present a black
+  window. Settings can force either renderer after restart; `LUCIS_ROVER_RENDERER=glow|wgpu`
+  remains a diagnostic override. wgpu prefers DX12 and the low-power GPU because an Intel
+  Vulkan driver crashed during device creation.
 - Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
 
 ## Milestones

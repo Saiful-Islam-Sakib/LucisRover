@@ -30,6 +30,74 @@ work authorized by the user, not a claim that untested integrations are finished
 | P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
+**Documentation checkpoint (2026-12-16):** the repository root now has a GitHub README
+with feature overview, Windows build/start instructions, status, documentation map and
+license. `docs/FEATURE_GUIDE.md` is the product/business behavior and dependency reference;
+`docs/TECHNICAL_GUIDE.md` maps each feature group to actual modules and contracts.
+`docs/graphs/CODE_GRAPH.md` and `docs/graphs/FEATURE_GRAPH.md` contain Mermaid knowledge
+graphs plus navigable edge/node tables. They distinguish shipped code from pending live
+integration tests and link back to Goal 05. All local links in the new documents resolve.
+The current locked workspace suite passes **1,340 tests, zero failed, 16 ignored**; format
+and strict all-target workspace Clippy pass. These documents do not claim a production release.
+
+**UI usability follow-up (2026-12-16, first slice):** the user's Sandbox feedback exposed
+layout and diagnostic-presentation problems beyond renderer startup. Settings navigation now
+scrolls above a separate padded Restore defaults footer. The custom header excludes Close;
+the built-in movable window surface is disabled so Close has a button cursor rather than a
+move/grab cursor. Archive content now has inset spacing, full-width left-aligned name rows,
+bounded/truncated names and paths, and separate size space. Location/subfolder/archive errors
+use a short contextual summary, explicit retry, and expandable selectable technical details;
+the underlying failure is retained, not treated as success.
+
+The file list fits oversized saved metadata columns to its current pane without rewriting
+preferences just because the window resized, bounds tiles to the available width, and clips
+individual item painting so names/badges cannot draw over neighbouring items.
+Three focused regressions cover narrow Settings footer/close interaction, long archive names,
+and oversized columns at responsive breakpoints. The app suite passes 756 tests (10 ignored);
+formatting, strict app Clippy and the rebuilt app pass. Settings, narrow About, archive root
+and archive subfolder smoke pass on both actual renderers. Additional 960x600 captures exercise
+Small/Medium/Large icons and Details with the right details pane open and 800px saved columns.
+Snapshots and reports are retained in the session's `files\ui-polish-*` directories.
+
+**UI usability follow-up, second slice (error presentation):** a shared formatter
+(`ui/message.rs`) turns raw failure text into a one-line summary and keeps the original as
+details. It skips PowerShell `At line:`/`CategoryInfo` lines, .NET/Python/Rust stack frames
+and `thread … panicked at` headers, strips `error:` prefixes and `(os error N)` codes, completes
+"…failed:" headings with their first item, shortens long lines on a word boundary, and turns
+caught background-task panics into a plain "An internal error stopped …" sentence. The
+`error_text` widget shows that summary with a collapsed, selectable, copyable **Details** section.
+Status-bar notices and search errors are single-line truncated summaries with details on hover.
+Operation toasts, the folder-failure page and 41 feature error labels (cloud, network, storage,
+health, disk management/usage, checksum, compare, duplicates, pack, preview, search, saved
+searches, tags, workspaces, palette, configuration recovery, sidebar, Settings
+About/Plugins/Updates) use it. Raw output is never discarded.
+
+The sidebar's permanent "Some locations are unavailable" warning on PCs without running WSL is
+fixed: `\\wsl.localhost` reports `ERROR_NETNAME_DELETED` (64), or `ERROR_NO_NET_OR_BAD_PATH`
+(1203), when WSL is stopped or absent. These now count as optional absence, like the existing
+missing-share codes. Real access errors still surface. The archive view shows its internal
+folder next to Up rather than beside Refresh, and counts read "1 item"/"N items".
+
+Verification: 765 app tests (10 ignored) plus new formatter/widget tests, platform discovery
+tests, strict workspace Clippy, formatting, workspace build, and all 14 smoke scenes on both
+actual glow and wgpu renderers at 1024x760 pass. Screenshots confirmed no sidebar warning on
+this host and the corrected archive layout.
+
+Still open: a modern crash-report dialog for fatal UI-thread panics (panics in workers are
+already caught and now readable); high-DPI and keyboard/accessibility passes; Settings glass
+contrast; and confirmation in a rebuilt Sandbox install. Goal 05 remains open.
+
+**Sandbox renderer compatibility (2026-12-16):** after the imported installer run, the user
+reported that the installed app opened as a black window with its default OpenGL renderer and
+worked when launched with wgpu. Automatic rendering now keeps low-memory OpenGL on ordinary
+desktops but selects wgpu/DirectX 12 for Windows Sandbox and Remote Desktop. Settings >
+Appearance exposes Automatic, OpenGL and DirectX 12 choices, applied after restart; the
+environment override remains available for diagnostics and CI. Focused policy and settings
+migration tests pass, as do all 753 active app tests (10 ignored), strict workspace Clippy,
+formatting, a rebuilt binary's automatic-Sandbox wgpu snapshot, and the Settings scene on
+both actual renderers. A rebuilt installer still needs a fresh Sandbox launch to verify the
+reported black-window regression end to end; Goal 05 remains incomplete.
+
 **Goal 06 — Settings > About (2026-12-16, `2fa060f`):** implemented the approved description/author,
 build/system/component information and preview-before-copy diagnostics without changing
 Updates. The user approved `Copyright 2026 Saiful Islam Sakib` and Apache-2.0. The official

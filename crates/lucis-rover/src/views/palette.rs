@@ -302,7 +302,7 @@ impl App {
                 ui.separator();
                 if let Some(error) = self.services.path_completions.diagnostic() {
                     let t = crate::theme::Theme::get(ui.ctx());
-                    ui.colored_label(t.warn, error);
+                    crate::ui::widgets::error_text(ui, t.warn, error);
                     if ui.small_button("Retry").clicked() {
                         self.services.path_completions.retry();
                     }

@@ -53,7 +53,7 @@ impl App {
         };
 
         // Columns (Details only): name takes the remainder.
-        let mut cols = settings.columns;
+        let mut cols = fit_columns(settings.columns, area.width());
         let show_type = area.width() >= HIDE_TYPE_BELOW;
         let results = pane.is_results();
         let base = pane
@@ -93,7 +93,7 @@ impl App {
             plugin_cols.pop();
         }
         let plugin_w: f32 = plugin_cols.iter().map(|c| c.width).sum();
-        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols) - plugin_w).max(MIN_NAME);
+        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols) - plugin_w).max(0.0);
 
         let mut body = area;
         if details {
@@ -104,6 +104,7 @@ impl App {
             } else {
                 Vec::new()
             };
+            let fitted_cols = cols;
             Self::header_ui(
                 ui,
                 header,
@@ -115,7 +116,7 @@ impl App {
                 &mut out,
                 t,
             );
-            if cols != settings.columns {
+            if cols != fitted_cols {
                 out.columns = Some(cols);
             }
         }
@@ -124,6 +125,7 @@ impl App {
         if columns {
             tile_w = body.width();
         }
+        tile_w = tile_w.min(body.width().max(1.0));
         let per_row = if details {
             1
         } else {
@@ -243,7 +245,9 @@ impl App {
                                 .shrink(2.0)
                             };
 
-                            super::rows::row_ui(ui, pos, rect, h, &mut env, &mut out);
+                            let mut item_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+                            item_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+                            super::rows::row_ui(&mut item_ui, pos, rect, h, &mut env, &mut out);
                         }
                     }
                 }

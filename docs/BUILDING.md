@@ -42,7 +42,7 @@ The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` f
 
 | Variable | Effect |
 |---|---|
-| `LUCIS_ROVER_RENDERER=wgpu` | Use the wgpu renderer instead of OpenGL (glow) |
+| `LUCIS_ROVER_RENDERER=glow` or `wgpu` | Override the saved/automatic renderer for diagnostics or tests |
 | `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only with `LUCIS_ROVER_RENDERER=wgpu`; default DX12 + low power) |
 | `LUCIS_ROVER_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
 | `LUCIS_ROVER_SNAPSHOT_DELAY=ms` | Override the snapshot delay |

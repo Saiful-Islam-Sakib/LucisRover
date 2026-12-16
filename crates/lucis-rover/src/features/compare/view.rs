@@ -94,7 +94,7 @@ pub(super) fn bar(ui: &mut Ui, c: &mut Compare, rect: Rect) -> Option<BarAction>
         ui.add(egui::Spinner::new().size(14.0));
         ui.label(RichText::new("Comparing the two panes…").color(t.muted));
     } else if let Some(e) = &c.error {
-        ui.label(RichText::new(e).color(t.warn));
+        crate::ui::widgets::error_text(ui, t.warn, e);
     } else {
         let [lo, ro, ln, rn, d] = c.counts();
         if lo + ro + ln + rn + d == 0 {

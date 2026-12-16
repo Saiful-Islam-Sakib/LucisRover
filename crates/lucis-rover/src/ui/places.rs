@@ -1,6 +1,6 @@
-use super::theme::{Theme, glyph};
+use super::theme::glyph;
 use crate::services::places::KnownFolder;
-use eframe::egui::{self, Ui};
+use eframe::egui::Ui;
 use std::path::Path;
 
 pub(crate) fn wsl_caption(path: &Path) -> String {
@@ -22,20 +22,7 @@ pub(crate) fn known_folder(kind: KnownFolder) -> (&'static str, char) {
 }
 
 pub(crate) fn error(ui: &mut Ui, detail: &str) -> bool {
-    let t = Theme::get(ui.ctx());
-    ui.vertical(|ui| {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new("Couldn't load locations")
-                    .size(t.small())
-                    .color(ui.visuals().error_fg_color),
-            )
-            .truncate(),
-        )
-        .on_hover_text(detail);
-        ui.small_button("Retry").clicked()
-    })
-    .inner
+    crate::ui::widgets::inline_error(ui, "Some locations are unavailable", detail)
 }
 
 #[cfg(test)]
