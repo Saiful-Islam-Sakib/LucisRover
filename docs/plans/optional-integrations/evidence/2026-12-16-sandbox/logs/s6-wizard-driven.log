@@ -1,0 +1,102 @@
+﻿2026-12-16 18:44:23.335   Log opened. (Time zone: UTC+06:00)
+2026-12-16 18:44:23.335   Setup version: Inno Setup version 6.7.4
+2026-12-16 18:44:23.335   Original Setup EXE: C:\test\out\LucisRover-0.1.0-setup.exe
+2026-12-16 18:44:23.335   Setup command line: /SL5="$5033A,33041730,893952,C:\test\out\LucisRover-0.1.0-setup.exe" /LOG=C:\test\logs\s6-wizard-driven.log 
+2026-12-16 18:44:23.335   Windows version: 10.0.26100
+2026-12-16 18:44:23.335   Windows architecture: x64 (64-bit)
+2026-12-16 18:44:23.335   Machine types supported by system: x86 x64
+2026-12-16 18:44:23.335   User privileges: Administrative
+2026-12-16 18:44:23.343   Administrative install mode: Yes
+2026-12-16 18:44:23.343   Install mode root key: HKEY_LOCAL_MACHINE
+2026-12-16 18:44:23.345   64-bit install mode: Yes
+2026-12-16 18:44:23.345   RedirectionGuard status for current process: Enabled in enforcing mode
+2026-12-16 18:44:23.345   Created protected temporary directory: C:\Users\WDAGUtilityAccount\AppData\Local\Temp\is-WPRLR8UOEV.tmp
+2026-12-16 18:44:25.158   Message box (Yes/No):
+                          The folder:
+                          
+                          C:\Program Files\LucisRover
+                          
+                          already exists. Would you like to install to that folder anyway?
+2026-12-16 18:44:30.464   User chose Yes.
+2026-12-16 18:44:33.943   Found 3 files to register with RestartManager.
+2026-12-16 18:44:33.943   Calling RestartManager's RmGetList.
+2026-12-16 18:44:33.950   RmGetList finished successfully.
+2026-12-16 18:44:33.950   RestartManager found no applications using one of our files.
+2026-12-16 18:44:33.959   Starting the installation process.
+2026-12-16 18:44:33.974   Directory for uninstall files: C:\Program Files\LucisRover
+2026-12-16 18:44:33.974   Creating new uninstall log: C:\Program Files\LucisRover\unins000.dat
+2026-12-16 18:44:33.977   -- File entry --
+2026-12-16 18:44:33.977   Dest filename: C:\Program Files\LucisRover\unins000.exe
+2026-12-16 18:44:33.977   Non-default bitness: 32-bit
+2026-12-16 18:44:33.990   Time stamp of our file: 2026-12-16 18:44:20.340
+2026-12-16 18:44:33.990   Installing the file.
+2026-12-16 18:44:34.032   Successfully installed the file.
+2026-12-16 18:44:34.032   -- File entry --
+2026-12-16 18:44:34.032   Dest filename: C:\Program Files\LucisRover\LucisRover.exe
+2026-12-16 18:44:34.032   Time stamp of our file: 2026-12-16 15:02:16.000
+2026-12-16 18:44:34.032   Installing the file.
+2026-12-16 18:44:34.053   Successfully installed the file.
+2026-12-16 18:44:34.053   -- File entry --
+2026-12-16 18:44:34.053   Dest filename: C:\Program Files\LucisRover\app\0.1.0\LICENSE
+2026-12-16 18:44:34.053   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:44:34.053   Installing the file.
+2026-12-16 18:44:34.053   Creating directory: C:\Program Files\LucisRover\app
+2026-12-16 18:44:34.053   Creating directory: C:\Program Files\LucisRover\app\0.1.0
+2026-12-16 18:44:34.053   Successfully installed the file.
+2026-12-16 18:44:34.053   -- File entry --
+2026-12-16 18:44:34.053   Dest filename: C:\Program Files\LucisRover\app\0.1.0\lucis-rover-helper.exe
+2026-12-16 18:44:34.053   Time stamp of our file: 2026-12-16 15:01:56.000
+2026-12-16 18:44:34.053   Installing the file.
+2026-12-16 18:44:34.081   Successfully installed the file.
+2026-12-16 18:44:34.081   -- File entry --
+2026-12-16 18:44:34.081   Dest filename: C:\Program Files\LucisRover\app\0.1.0\LucisRover.exe
+2026-12-16 18:44:34.081   Time stamp of our file: 2026-12-16 15:01:38.000
+2026-12-16 18:44:34.081   Installing the file.
+2026-12-16 18:44:35.877   Successfully installed the file.
+2026-12-16 18:44:35.877   -- File entry --
+2026-12-16 18:44:35.877   Dest filename: C:\Program Files\LucisRover\app\0.1.0\NOTICE
+2026-12-16 18:44:35.881   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:44:35.881   Installing the file.
+2026-12-16 18:44:35.881   Successfully installed the file.
+2026-12-16 18:44:35.881   -- File entry --
+2026-12-16 18:44:35.883   Dest filename: C:\Program Files\LucisRover\app\0.1.0\THIRD-PARTY-NOTICES.md
+2026-12-16 18:44:35.883   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:44:35.883   Installing the file.
+2026-12-16 18:44:35.889   Successfully installed the file.
+2026-12-16 18:44:35.889   -- File entry --
+2026-12-16 18:44:35.889   Dest filename: C:\Program Files\LucisRover\app\0.1.0\version-lifecycle.txt
+2026-12-16 18:44:35.889   Time stamp of our file: 2026-12-16 18:35:36.000
+2026-12-16 18:44:35.889   Installing the file.
+2026-12-16 18:44:35.889   Successfully installed the file.
+2026-12-16 18:44:35.905   -- Icon entry --
+2026-12-16 18:44:35.905   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager\Lucis Rover File Manager.lnk
+2026-12-16 18:44:35.908   Creating directory: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager
+2026-12-16 18:44:35.921   Creating the icon.
+2026-12-16 18:44:36.049   Successfully created the icon.
+2026-12-16 18:44:36.064   Saving uninstall information.
+2026-12-16 18:44:36.064   Creating new uninstall key: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:44:36.064   Writing uninstall key values.
+2026-12-16 18:44:36.064   Detected previous non administrative install? No
+2026-12-16 18:44:36.064   Detected previous administrative 32-bit install? No
+2026-12-16 18:44:36.064   Installation process succeeded.
+2026-12-16 18:44:36.142   Optional component: Everything: Windows Package Manager was not found. The component was not installed.
+2026-12-16 18:44:36.142   Optional component: Git: Windows Package Manager was not found. The component was not installed.
+2026-12-16 18:44:36.158   Optional component: WinFsp: Windows Package Manager was not found. The component was not installed.
+2026-12-16 18:44:36.158   Optional component: Cloud drive support is partial. Review the component status in Settings; restart Windows manually if WinFsp requests it.
+2026-12-16 18:44:36.158   Message box (OK):
+                          Lucis Rover was installed, but some optional components were not confirmed. Setup did not retry them.
+                          
+                          - Everything: Windows Package Manager was not found. The component was not installed.
+                          - Git: Windows Package Manager was not found. The component was not installed.
+                          - WinFsp: Windows Package Manager was not found. The component was not installed.
+                          - Cloud drive support is partial. Review the component status in Settings; restart Windows manually if WinFsp requests it.
+                          
+                          You can review component status and try again later in Settings.
+2026-12-16 18:44:37.425   User chose OK.
+2026-12-16 18:44:37.425   Need to restart Windows? No
+2026-12-16 18:44:41.408   -- Run entry --
+2026-12-16 18:44:41.408   Run as: Original user
+2026-12-16 18:44:41.408   Type: Exec
+2026-12-16 18:44:41.408   Filename: C:\Program Files\LucisRover\LucisRover.exe
+2026-12-16 18:44:42.408   Deinitializing Setup.
+2026-12-16 18:44:42.434   Log closed.

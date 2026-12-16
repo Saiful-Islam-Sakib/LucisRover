@@ -1,0 +1,84 @@
+﻿2026-12-16 18:39:05.607   Log opened. (Time zone: UTC+06:00)
+2026-12-16 18:39:05.607   Setup version: Inno Setup version 6.7.4
+2026-12-16 18:39:05.607   Original Setup EXE: C:\test\out011\LucisRover-0.1.1-setup.exe
+2026-12-16 18:39:05.607   Setup command line: /SL5="$12033C,33041730,893952,C:\test\out011\LucisRover-0.1.1-setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=C:\test\logs\s3-update.log 
+2026-12-16 18:39:05.607   Windows version: 10.0.26100
+2026-12-16 18:39:05.607   Windows architecture: x64 (64-bit)
+2026-12-16 18:39:05.607   Machine types supported by system: x86 x64
+2026-12-16 18:39:05.607   User privileges: Administrative
+2026-12-16 18:39:05.607   Administrative install mode: No
+2026-12-16 18:39:05.607   Install mode root key: HKEY_CURRENT_USER
+2026-12-16 18:39:05.607   64-bit install mode: Yes
+2026-12-16 18:39:05.607   RedirectionGuard status for current process: Enabled in enforcing mode
+2026-12-16 18:39:05.623   Created protected temporary directory: C:\Users\WDAGUtilityAccount\AppData\Local\Temp\is-EXCMY7L8IJ.tmp
+2026-12-16 18:39:05.766   Found 3 files to register with RestartManager.
+2026-12-16 18:39:05.766   Calling RestartManager's RmGetList.
+2026-12-16 18:39:05.782   RmGetList finished successfully.
+2026-12-16 18:39:05.782   RestartManager found no applications using one of our files.
+2026-12-16 18:39:05.782   Starting the installation process.
+2026-12-16 18:39:05.782   Directory for uninstall files: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover
+2026-12-16 18:39:05.782   Will append to existing uninstall log: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\unins000.dat
+2026-12-16 18:39:05.798   -- File entry --
+2026-12-16 18:39:05.798   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\unins000.exe
+2026-12-16 18:39:05.798   Non-default bitness: 32-bit
+2026-12-16 18:39:05.798   Time stamp of our file: 2026-12-16 18:39:05.450
+2026-12-16 18:39:05.798   Dest file exists.
+2026-12-16 18:39:05.798   Time stamp of existing file: 2026-12-16 18:38:21.439
+2026-12-16 18:39:05.798   Version of our file: 51.1054.0.0
+2026-12-16 18:39:05.798   Version of existing file: 51.1054.0.0
+2026-12-16 18:39:05.798   Installing the file.
+2026-12-16 18:39:05.829   Leaving temporary file in place for now.
+2026-12-16 18:39:05.829   -- File entry --
+2026-12-16 18:39:05.829   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\LucisRover.exe
+2026-12-16 18:39:05.829   Time stamp of our file: 2026-12-16 15:02:16.000
+2026-12-16 18:39:05.829   Dest file exists.
+2026-12-16 18:39:05.829   Time stamp of existing file: 2026-12-16 15:02:16.000
+2026-12-16 18:39:05.829   Installing the file.
+2026-12-16 18:39:05.851   Successfully installed the file.
+2026-12-16 18:39:05.851   -- File entry --
+2026-12-16 18:39:05.851   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\LICENSE
+2026-12-16 18:39:05.853   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:39:05.853   Installing the file.
+2026-12-16 18:39:05.853   Creating directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1
+2026-12-16 18:39:05.853   Successfully installed the file.
+2026-12-16 18:39:05.853   -- File entry --
+2026-12-16 18:39:05.853   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\lucis-rover-helper.exe
+2026-12-16 18:39:05.853   Time stamp of our file: 2026-12-16 15:01:56.000
+2026-12-16 18:39:05.853   Installing the file.
+2026-12-16 18:39:05.869   Successfully installed the file.
+2026-12-16 18:39:05.869   -- File entry --
+2026-12-16 18:39:05.869   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\LucisRover.exe
+2026-12-16 18:39:05.869   Time stamp of our file: 2026-12-16 15:01:38.000
+2026-12-16 18:39:05.869   Installing the file.
+2026-12-16 18:39:07.080   Successfully installed the file.
+2026-12-16 18:39:07.080   -- File entry --
+2026-12-16 18:39:07.080   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\NOTICE
+2026-12-16 18:39:07.080   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:39:07.080   Installing the file.
+2026-12-16 18:39:07.080   Successfully installed the file.
+2026-12-16 18:39:07.080   -- File entry --
+2026-12-16 18:39:07.080   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\THIRD-PARTY-NOTICES.md
+2026-12-16 18:39:07.080   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:39:07.080   Installing the file.
+2026-12-16 18:39:07.080   Successfully installed the file.
+2026-12-16 18:39:07.080   -- File entry --
+2026-12-16 18:39:07.080   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\version-lifecycle.txt
+2026-12-16 18:39:07.080   Time stamp of our file: 2026-12-16 18:35:36.000
+2026-12-16 18:39:07.080   Installing the file.
+2026-12-16 18:39:07.080   Successfully installed the file.
+2026-12-16 18:39:07.080   -- Icon entry --
+2026-12-16 18:39:07.080   Dest filename: C:\Users\WDAGUtilityAccount\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager\Lucis Rover File Manager.lnk
+2026-12-16 18:39:07.095   Creating the icon.
+2026-12-16 18:39:07.205   Successfully created the icon.
+2026-12-16 18:39:07.221   Saving uninstall information.
+2026-12-16 18:39:07.221   Renaming uninstaller.
+2026-12-16 18:39:07.221   Deleting uninstall key left over from previous non administrative install.
+2026-12-16 18:39:07.221   Creating new uninstall key: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:39:07.221   Writing uninstall key values.
+2026-12-16 18:39:07.221   Detected previous administrative 64-bit install? No
+2026-12-16 18:39:07.221   Detected previous administrative 32-bit install? No
+2026-12-16 18:39:07.221   Installation process succeeded.
+2026-12-16 18:39:07.283   Silent setup does not install optional software without visible user choices.
+2026-12-16 18:39:07.283   Need to restart Windows? No
+2026-12-16 18:39:07.285   Deinitializing Setup.
+2026-12-16 18:39:07.301   Log closed.

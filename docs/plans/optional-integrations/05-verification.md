@@ -1,6 +1,7 @@
 # Goal 05: release and regression verification
 
-Status: **in progress**. Depends on: 02, 03, 04, 06. Completion commit: pending.
+Status: **in progress; remaining live scenarios blocked**. Depends on: 02, 03, 04, 06.
+Completion commit: pending.
 
 ## Verification status (2026-12-16)
 
@@ -21,9 +22,68 @@ Status: **in progress**. Depends on: 02, 03, 04, 06. Completion commit: pending.
   retains exact project and dependency-notice hashes. This does not execute the installer.
 - `BUILDING.md`, `UPDATES.md`, `ARCHITECTURE.md`, `PERF.md` and `PROGRESS.md` document the
   optional-component, delivery and offline-notice behavior. No production package was signed.
-- Still unverified: interactive checkbox/consent behavior and real install, repair, update,
-  uninstall, optional-installer failure and installed-component inventory scenarios. These
-  require a disposable Windows environment; no such changes were run on the shared host.
+- Imported Sandbox evidence now covers a subset of real installer scenarios; see the
+  assessment below. Remaining live scenarios still require a disposable Windows environment.
+  No installer or imported script was executed on the shared host.
+
+## Imported Sandbox evidence (2026-12-16)
+
+Source: `C:\source\LucisRover-goal05-evidence.zip`. Its SHA-256 was independently verified:
+`B4B1D9DA0BFF96561AD30CCF71AC19E4B251F97A84C3B9704C88A3B980591DA0`.
+The original [guest inventory](evidence/2026-12-16-sandbox/05-guest-inventory-2026-12-16.md),
+[scenario report](evidence/2026-12-16-sandbox/05-sandbox-installer-scenarios-2026-12-16.md),
+logs and screenshots are retained under `evidence\2026-12-16-sandbox` without editing.
+Their copied bytes were hash-checked. The archive's `PROGRESS.md` equals the existing
+repository progress log and was not substituted for it. The checksum establishes archive
+integrity, not authenticity of the reported test results or production payload verification.
+
+The guest reports a local workspace separate from a suspected mapped host folder, which it
+left untouched. Its initial inventory had no Rust, Git, Inno Setup or WinGet; Rust/WinLibs/
+Inno were subsequently installed in the guest. The release build log ends successfully after
+32m27s with serial compilation; the report attributes parallel-build failures to 4 GB RAM.
+The source revision and complete payload hashes are not independently established by this export.
+
+| Scenario | Evidence accepted | Limit |
+|---|---|---|
+| S1: clean silent per-user install | Log records HKCU/per-user setup success and explicit skipping of optional software. | Post-install inventory and exit 0 are reported, not separately exported as machine-readable assertions. |
+| S2: repair | Log records successful rerun; report says deleted launcher/helper were restored. | Restoration sizes/readback are reported, not independently captured. |
+| S3: installer upgrade | Log records installation of `app\0.1.1` and success; report records side-by-side versions and launcher selection. | 0.1.1 reuses 0.1.0 binaries; not a genuine new app build or signed in-app update. |
+| S4: per-user uninstall | Log records successful removal and uninstall-key deletion. | Foreign marker preservation is reported; no external tools existed in that run. |
+| S5/S5b: interactive administrative install/uninstall | Logs record installation, explicit missing-WinGet diagnostics for Everything/Git/WinFsp, partial Cloud status, no automatic retry and successful uninstall. | Human selections were not independently observed. Retained rclone files are reported and match source intent; successful vendor installers/UAC/reboot paths remain untested. |
+| S6: initial task choices | `s7-tasks-page.png` visibly shows Everything, Git and Cloud checked. | Screenshot is clipped and Cloud text wraps heavily; it does not demonstrate installed-component disabling. |
+| S7: manual opt-out | Log records successful app installation with no optional-component diagnostic or rclone file-staging entries; report says all three choices were manually unchecked. | `s7-tasks-unchecked.png` still visibly shows all three checked. Treat opt-out as reported and log-consistent, not screenshot-proven; absence of log entries alone does not establish zero network activity. Individual opt-outs were not exercised. |
+
+### Packaging deviations: not release evidence
+
+The guest manually staged the installer rather than running the production packaging path.
+Its rclone payload was compared with a downloaded checksum but **not** verified against the
+pinned GnuPG signer; its README substituted for `rclone-LICENSE.txt`. Neither validates the
+production trust or license-notice requirement. Do not distribute that test installer as a
+release. Its reported SHA-256 is
+`E3F796435AD833D5AB418D601442A05451CC61541A55B169FE3931C1DECC2115`;
+the executable itself is not in this export, so that hash cannot be recomputed here.
+
+### Remaining acceptance work
+
+- Repeat using production-equivalent payload verification and the correct upstream license
+  text; retain build/source identity, payload hashes and installed notice readback.
+- Capture each independent opt-out with visible unchecked state plus process/network and
+  installed-file evidence. Replace the contradictory all-unchecked screenshot.
+- Exercise already-equipped and partially-equipped states, disabled install choices and
+  preservation of external applications across uninstall.
+- Exercise a successful explicitly accepted optional install, Settings re-detection/enablement,
+  failure recovery and applicable UAC/restart behavior. Missing WinGet is covered only as a
+  failure path, not a successful install or network-offline test.
+- Exercise an actual offline scenario (adapter disabling was declined in the guest), genuine
+  signed in-app update, and Settings > About against installed component versions, offline
+  notices and preview-before-copy diagnostics.
+- Live cloud accounts, WSL mounts and Recycle Bin behavior remain unexercised by this archive;
+  keep their existing prerequisites and explicit permission gates.
+
+Goal 05 is not complete. These imported observations supplement, rather than replace, the
+previous workspace/renderer/hosted gates.
+
+## Planned scope and acceptance
 
 1. Verify install/repair/update/uninstall on disposable Windows environments for
    clean, already-equipped, partially-equipped and offline machines. Inspect the

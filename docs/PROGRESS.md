@@ -55,10 +55,23 @@ and Regression `49642857676` both pass, and the uploaded reports confirm all 14 
 at 1024x760 plus narrow About at 640x400. Local formatting, strict workspace Clippy/build,
 **1,326 tests (16 ignored)**, all 14 smoke scenes on both renderers, the 100k performance
 gate and the compiled stand-in installer contract also pass. `BUILDING.md`, `UPDATES.md`,
-`ARCHITECTURE.md` and `PERF.md` document the delivery/offline behavior. Interactive
-install/repair/update/uninstall and accepted optional installations remain unverified and
-require a disposable Windows environment; source inspection and installer compilation are
-not substitutes.
+`ARCHITECTURE.md` and `PERF.md` document the delivery/offline behavior.
+
+**Sandbox evidence imported (2026-12-16):** archive
+`C:\source\LucisRover-goal05-evidence.zip` matches SHA-256
+`B4B1D9DA0BFF96561AD30CCF71AC19E4B251F97A84C3B9704C88A3B980591DA0`.
+Original reports, installer/build logs and screenshots are preserved under
+`docs\plans\optional-integrations\evidence\2026-12-16-sandbox`; see the
+[Goal 05 assessment](plans/optional-integrations/05-verification.md#imported-sandbox-evidence-2026-12-16).
+The export supports real clean silent install, repair rerun, installer upgrade with reused
+binaries, uninstall, initial checked choices and explicit missing-WinGet/partial-Cloud handling.
+The reported all-unchecked install has a compatible log, but its purported unchecked screenshot
+still shows checked boxes; no zero-network-activity claim is accepted from that log alone.
+The test installer bypassed rclone signature verification and substituted a README for its
+license notice, so it is not production packaging/license evidence. Successful optional
+installs, already/partially-equipped and offline states, individual opt-outs, genuine signed
+updates and installed About/inventory checks remain pending. Goal 05 is not complete; no
+imported installer or script was executed on the shared host.
 
 **Completed slice: read-only archive tabs.** The user selected archive browsing in normal
 tabs; remote backends are not part of this slice. Foundation `a062062` adds distinct native and

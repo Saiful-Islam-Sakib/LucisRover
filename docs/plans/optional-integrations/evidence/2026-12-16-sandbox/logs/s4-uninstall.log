@@ -1,0 +1,49 @@
+﻿2026-12-16 18:39:20.981   Log opened. (Time zone: UTC+06:00)
+2026-12-16 18:39:20.981   Setup version: Inno Setup version 6.7.4
+2026-12-16 18:39:20.981   Original Uninstall EXE: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\unins000.exe
+2026-12-16 18:39:20.981   Uninstall DAT: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\unins000.dat
+2026-12-16 18:39:20.981   Current Uninstall EXE: C:\Users\WDAGUtilityAccount\AppData\Local\Temp\is-FS8J5JKWOJ-uninstall.tmp\_unins.tmp
+2026-12-16 18:39:20.981   Uninstall command line: /SECONDPHASE="C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\unins000.exe" /FIRSTPHASEWND=$170344 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=C:\test\logs\s4-uninstall.log 
+2026-12-16 18:39:20.981   Windows version: 10.0.26100
+2026-12-16 18:39:20.981   Windows architecture: x64 (64-bit)
+2026-12-16 18:39:20.981   Machine types supported by system: x86 x64
+2026-12-16 18:39:20.981   User privileges: Administrative
+2026-12-16 18:39:20.997   Administrative install mode: No
+2026-12-16 18:39:20.997   Install mode root key: HKEY_CURRENT_USER
+2026-12-16 18:39:20.997   RedirectionGuard status for current process: Enabled in enforcing mode
+2026-12-16 18:39:20.997   Cleaning up any residual temporary files from previous Uninstall runs.
+2026-12-16 18:39:20.997   Cleanup finished (1 directories found, 1 directories checked, 0 files deleted).
+2026-12-16 18:39:20.997   Created protected temporary directory: C:\Users\WDAGUtilityAccount\AppData\Local\Temp\is-B86Q3Z6NED.tmp
+2026-12-16 18:39:21.033   Starting the uninstallation process.
+2026-12-16 18:39:21.033   Deleting registry key: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:39:21.348   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager\Lucis Rover File Manager.lnk
+2026-12-16 18:39:21.362   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\version-lifecycle.txt
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\THIRD-PARTY-NOTICES.md
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\NOTICE
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\LucisRover.exe
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\lucis-rover-helper.exe
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1\LICENSE
+2026-12-16 18:39:21.362   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.1
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\LucisRover.exe
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\LICENSE
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\lucis-rover-helper.exe
+2026-12-16 18:39:21.362   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\LucisRover.exe
+2026-12-16 18:39:21.378   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\NOTICE
+2026-12-16 18:39:21.378   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\THIRD-PARTY-NOTICES.md
+2026-12-16 18:39:21.378   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0\version-lifecycle.txt
+2026-12-16 18:39:21.378   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app\0.1.0
+2026-12-16 18:39:21.378   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\app
+2026-12-16 18:39:21.378   Deleting file: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover\versions.json
+2026-12-16 18:39:21.378   Deleting registry key: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:39:21.378   Deleting registry key: HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:39:21.394   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover
+2026-12-16 18:39:21.394   Failed to delete directory (145). Will retry later.
+2026-12-16 18:39:21.394   Deleting Uninstall data files.
+2026-12-16 18:39:21.394   Creating "_unins-done.tmp" file.
+2026-12-16 18:39:21.923   Deleting directory: C:\Users\WDAGUtilityAccount\AppData\Local\Programs\LucisRover
+2026-12-16 18:39:21.923   Failed to delete directory (145).
+2026-12-16 18:39:21.955   Uninstallation process succeeded.
+2026-12-16 18:39:21.955   Removed all? Yes
+2026-12-16 18:39:21.955   Need to restart Windows? No
+2026-12-16 18:39:21.970   Log closed.

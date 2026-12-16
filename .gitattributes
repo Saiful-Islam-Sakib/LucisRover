@@ -1,3 +1,5 @@
 # Preserve upstream legal text bytes, including original whitespace and line endings.
 LICENSE -text -whitespace
 THIRD-PARTY-NOTICES.md -text -whitespace
+# Preserve imported verification evidence exactly as exported.
+docs/plans/optional-integrations/evidence/** -text -whitespace

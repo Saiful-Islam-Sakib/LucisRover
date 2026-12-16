@@ -2,7 +2,9 @@
 
 Status: **in progress**. Goals 01-04 and 06 are implemented; live integration validation
 and Goal 05 remain.
-No third-party software or Windows feature has been installed or changed by this work.
+No third-party software or Windows feature was installed or changed on the shared host by
+these optional-integration goals. The separately authorized disposable Sandbox runs installed
+build prerequisites and an unsigned test payload; see Goal 05 for evidence and limitations.
 Decisions: user responses on 2026-12-15. Track each goal by changing its own status,
 recording its commit and verification there, and updating this index after completion.
 
@@ -51,7 +53,9 @@ results. Goal 03 adds read-only startup component detection, readiness-gated Set
 controls, effective Git/Everything/Windows Search behavior, a persisted Cloud enable
 preference that retains active mounts, read-only WSL distribution status, and a signed on-demand
 rclone installer. Owned tests cover the explicit Install action route without invoking an
-installer; actual WinGet/UAC outcomes remain unexercised. Delete safety is implemented with live Recycle Bin and Windows-setting validation deferred.
+installer; successful WinGet/UAC outcomes remain unexercised. The imported Sandbox logs cover
+missing-WinGet failure handling, not successful external installations. Delete safety is
+implemented with live Recycle Bin and Windows-setting validation deferred.
 Goal 04 retains the sidebar-only Linux toggle; the Recycle Bin preference controls dedicated
 Bin buttons rather than normal Delete behavior, with explicit confirmation and known-outcome
 fallback. Focused fallback-state tests and the app suite pass. Goal 06 adds Settings > About
@@ -63,11 +67,11 @@ Updates retains its existing page and update controls.
 | Goal | Status | Depends on | Completion record |
 |---|---|---|---|
 | [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
-| [02: installer choices and packaging](02-installer.md) | Implemented; live validation deferred | 01 | See goal record |
+| [02: installer choices and packaging](02-installer.md) | Implemented; partial Sandbox evidence in Goal 05 | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
 | [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
 | [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | `2fa060f`; see goal record |
-| [05: release and regression verification](05-verification.md) | Planned | 02, 03, 04, 06 | Pending |
+| [05: release and regression verification](05-verification.md) | In progress; partial Sandbox evidence, remaining live scenarios blocked | 02, 03, 04, 06 | Pending; see evidence assessment |
 
 Goal 06 was added after the original plan; Goal 05 remains the final verification gate.
 Goals 04 and 06 have no dependency on each other.

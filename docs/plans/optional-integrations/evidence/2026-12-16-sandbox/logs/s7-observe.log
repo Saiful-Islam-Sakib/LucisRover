@@ -1,0 +1,82 @@
+﻿2026-12-16 18:48:03.564   Log opened. (Time zone: UTC+06:00)
+2026-12-16 18:48:03.564   Setup version: Inno Setup version 6.7.4
+2026-12-16 18:48:03.564   Original Setup EXE: C:\test\out\LucisRover-0.1.0-setup.exe
+2026-12-16 18:48:03.564   Setup command line: /SL5="$8040E,33041730,893952,C:\test\out\LucisRover-0.1.0-setup.exe" /LOG=C:\test\logs\s7-observe.log 
+2026-12-16 18:48:03.564   Windows version: 10.0.26100
+2026-12-16 18:48:03.564   Windows architecture: x64 (64-bit)
+2026-12-16 18:48:03.564   Machine types supported by system: x86 x64
+2026-12-16 18:48:03.564   User privileges: Administrative
+2026-12-16 18:48:03.564   Administrative install mode: Yes
+2026-12-16 18:48:03.564   Install mode root key: HKEY_LOCAL_MACHINE
+2026-12-16 18:48:03.577   64-bit install mode: Yes
+2026-12-16 18:48:03.577   RedirectionGuard status for current process: Enabled in enforcing mode
+2026-12-16 18:48:03.577   Created protected temporary directory: C:\Users\WDAGUtilityAccount\AppData\Local\Temp\is-N3AW9EKICK.tmp
+2026-12-16 18:50:46.894   Found 3 files to register with RestartManager.
+2026-12-16 18:50:46.894   Calling RestartManager's RmGetList.
+2026-12-16 18:50:46.903   RmGetList finished successfully.
+2026-12-16 18:50:46.903   RestartManager found no applications using one of our files.
+2026-12-16 18:50:46.919   Starting the installation process.
+2026-12-16 18:50:46.919   Creating directory: C:\Program Files\LucisRover
+2026-12-16 18:50:46.926   Directory for uninstall files: C:\Program Files\LucisRover
+2026-12-16 18:50:46.926   Creating new uninstall log: C:\Program Files\LucisRover\unins000.dat
+2026-12-16 18:50:46.936   -- File entry --
+2026-12-16 18:50:46.936   Dest filename: C:\Program Files\LucisRover\unins000.exe
+2026-12-16 18:50:46.936   Non-default bitness: 32-bit
+2026-12-16 18:50:46.939   Time stamp of our file: 2026-12-16 18:48:03.408
+2026-12-16 18:50:46.939   Installing the file.
+2026-12-16 18:50:46.970   Successfully installed the file.
+2026-12-16 18:50:46.970   -- File entry --
+2026-12-16 18:50:46.970   Dest filename: C:\Program Files\LucisRover\LucisRover.exe
+2026-12-16 18:50:46.970   Time stamp of our file: 2026-12-16 15:02:16.000
+2026-12-16 18:50:46.970   Installing the file.
+2026-12-16 18:50:47.001   Successfully installed the file.
+2026-12-16 18:50:47.001   -- File entry --
+2026-12-16 18:50:47.001   Dest filename: C:\Program Files\LucisRover\app\0.1.0\LICENSE
+2026-12-16 18:50:47.001   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:50:47.001   Installing the file.
+2026-12-16 18:50:47.001   Creating directory: C:\Program Files\LucisRover\app
+2026-12-16 18:50:47.001   Creating directory: C:\Program Files\LucisRover\app\0.1.0
+2026-12-16 18:50:47.001   Successfully installed the file.
+2026-12-16 18:50:47.001   -- File entry --
+2026-12-16 18:50:47.001   Dest filename: C:\Program Files\LucisRover\app\0.1.0\lucis-rover-helper.exe
+2026-12-16 18:50:47.001   Time stamp of our file: 2026-12-16 15:01:56.000
+2026-12-16 18:50:47.001   Installing the file.
+2026-12-16 18:50:47.014   Successfully installed the file.
+2026-12-16 18:50:47.014   -- File entry --
+2026-12-16 18:50:47.014   Dest filename: C:\Program Files\LucisRover\app\0.1.0\LucisRover.exe
+2026-12-16 18:50:47.014   Time stamp of our file: 2026-12-16 15:01:38.000
+2026-12-16 18:50:47.014   Installing the file.
+2026-12-16 18:50:48.286   Successfully installed the file.
+2026-12-16 18:50:48.286   -- File entry --
+2026-12-16 18:50:48.286   Dest filename: C:\Program Files\LucisRover\app\0.1.0\NOTICE
+2026-12-16 18:50:48.286   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:50:48.286   Installing the file.
+2026-12-16 18:50:48.286   Successfully installed the file.
+2026-12-16 18:50:48.286   -- File entry --
+2026-12-16 18:50:48.286   Dest filename: C:\Program Files\LucisRover\app\0.1.0\THIRD-PARTY-NOTICES.md
+2026-12-16 18:50:48.286   Time stamp of our file: 2026-12-16 13:42:56.000
+2026-12-16 18:50:48.286   Installing the file.
+2026-12-16 18:50:48.286   Successfully installed the file.
+2026-12-16 18:50:48.302   -- File entry --
+2026-12-16 18:50:48.302   Dest filename: C:\Program Files\LucisRover\app\0.1.0\version-lifecycle.txt
+2026-12-16 18:50:48.302   Time stamp of our file: 2026-12-16 18:35:36.000
+2026-12-16 18:50:48.302   Installing the file.
+2026-12-16 18:50:48.302   Successfully installed the file.
+2026-12-16 18:50:48.302   -- Icon entry --
+2026-12-16 18:50:48.302   Dest filename: C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Lucis Rover File Manager\Lucis Rover File Manager.lnk
+2026-12-16 18:50:48.302   Creating the icon.
+2026-12-16 18:50:48.366   Successfully created the icon.
+2026-12-16 18:50:48.382   Saving uninstall information.
+2026-12-16 18:50:48.382   Deleting uninstall key left over from previous administrative 64-bit install.
+2026-12-16 18:50:48.382   Creating new uninstall key: HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1
+2026-12-16 18:50:48.382   Writing uninstall key values.
+2026-12-16 18:50:48.382   Detected previous non administrative install? No
+2026-12-16 18:50:48.382   Detected previous administrative 32-bit install? No
+2026-12-16 18:50:48.382   Installation process succeeded.
+2026-12-16 18:50:48.445   Need to restart Windows? No
+2026-12-16 18:50:56.998   -- Run entry --
+2026-12-16 18:50:56.998   Run as: Original user
+2026-12-16 18:50:56.998   Type: Exec
+2026-12-16 18:50:56.998   Filename: C:\Program Files\LucisRover\LucisRover.exe
+2026-12-16 18:50:58.001   Deinitializing Setup.
+2026-12-16 18:50:58.008   Log closed.
