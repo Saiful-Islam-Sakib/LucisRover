@@ -30,6 +30,22 @@ Completion commit: pending.
   assessment below. Remaining live scenarios still require a disposable Windows environment.
   No installer or imported script was executed on the shared host.
 
+## Installer and release delivery follow-up (2026-12-17)
+
+The installer now displays the project license and release/support links, makes the Windows
+long-path setting explicitly unchecked, and conservatively preserves untracked versions,
+downloads and backups on uninstall. Release packaging validates the existing certified key,
+uses the committed dependency lockfile, checks the complete update ZIP and writes checksums.
+The expanded stand-in installer/asset/release-retry suite passes without executing setup.
+The matching release key is configured as the repository's encrypted `RELEASE_KEY` secret;
+no root private key was uploaded or signing key rotated.
+
+GitHub Release automation now handles both tag and default-branch version-bump notes, selects
+only exact assets and publishes only after draft download/hash verification. Same-run retries
+retain their original version tag; foreign tags and published-asset replacement are refused.
+The repository remains private. No version release or tag has been created by this follow-up.
+A real production package build is running; no host installation is authorized by that build.
+
 ## Imported Sandbox evidence (2026-12-16)
 
 Source: `C:\source\LucisRover-goal05-evidence.zip`. Its SHA-256 was independently verified:
@@ -109,9 +125,10 @@ App-level WSL basic file mutations have since passed as described above.
 ### Host-side prerequisites and explicit exclusions
 
 The user excluded clean/partially-equipped installation testing and the Sandbox black-window
-regression. On this host the per-user app install is absent, GnuPG/Inno Setup and a production
-signing key are unavailable, and no installer was executed. Therefore a production-signed
-package/update and installed-component About check cannot be verified here. No cloud account
+regression. On this host the per-user app install is absent and no installer was executed.
+Subsequent discovery found per-user Inno Setup, Git's GnuPG and the existing certified release
+key; key preflight passes and production packaging is being checked separately above.
+An installed-component About check still requires an installed app. No cloud account
 or approved disposable physical disk was supplied; no shared-host network interruption,
 running-WSL termination, disk attachment/mount or Recycle Bin mutation was attempted.
 

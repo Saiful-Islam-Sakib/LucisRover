@@ -10,6 +10,31 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Installer and GitHub Releases (2026-12-17, in progress):** setup now displays the actual
+project license and project/support/releases links, requires explicit opt-in for the Windows
+long-path setting, and no longer recursively deletes untracked versions/downloads on uninstall.
+Packaging uses the committed lockfile, cryptographically validates its release key/certificate
+against the app's public root before staging, checks the exact update ZIP contents and writes
+`SHA256SUMS.txt`. No signing keys were rotated.
+
+The Release workflow supports default-branch patch/minor/major dispatch and matching version
+tags, fixes tag-triggered release notes, uploads only exact current-version assets, and verifies
+downloaded draft assets before publishing. Failed dispatch retries recognize only their own
+already-created release tag. The existing matching release key is now configured as the
+repository's encrypted `RELEASE_KEY` Actions secret; the root private key was not uploaded.
+The repository remains private, and no version/tag/release has been published for this task.
+README, BUILDING and UPDATES document downloads, operation, visibility and Authenticode limits.
+
+The expanded installer suite passes, compiling a 2,131,838-byte stand-in installer and
+exercising asset selection/hash/incomplete-ZIP rejection plus real owned-Git version-bump,
+retry and foreign-tag refusal. Mocked publication additionally checks exact uploads, altered
+download refusal and published-release immutability; it exposed a relative-path/.NET working
+directory mismatch in ZIP validation, now fixed by resolving asset directories first.
+The release-tool tests (two), strict release-tool Clippy/build,
+formatting, YAML and all ten embedded PowerShell blocks pass. Inno Setup and Git's GnuPG
+are available on this host, and the real release-key preflight passes. A production package
+build is running; installer execution and the user's excluded live scenarios remain deferred.
+
 **Live WSL checks (2026-12-16):** on the user's Windows PC, Ubuntu and docker-desktop are both
 registered as WSL 2 distributions; Ubuntu was running and docker-desktop stopped. The actual
 Lucis Rover debug UI displayed both under Linux, opened Ubuntu from the sidebar, and rendered

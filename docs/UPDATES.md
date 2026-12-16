@@ -45,7 +45,7 @@ If WinGet or network access is unavailable for a selected missing component, the
 application still installs and setup reports the optional component as unconfirmed; it does
 not silently retry. The checked rclone payload is staged while building the installer, so
 producing the installer requires network access to verify/download that payload. Uncheck the
-Cloud task to skip bundling it at installation. Missing components can be installed later from
+Cloud task to skip installing its bundled payload. Missing components can be installed later from
 Settings > Components.
 
 Settings > Components reports detection/version and provides explicit install/update actions.
@@ -57,6 +57,17 @@ do not install, remove or disable the Windows feature.
 `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md` are included with the app and update payload
 for offline access. The About page also embeds these materials. Optional applications installed
 separately retain the notices supplied by their publishers.
+
+Setup displays the project license and offers per-user or all-users installation, Start-menu
+shortcuts and an optional desktop shortcut. The long-path Windows setting is **unchecked**;
+changing it requires explicit selection and administrator approval, and only affects
+applications that support long paths.
+
+Uninstall removes setup-tracked application files and shortcuts, not entire `app`/`downloads`
+trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
+for manual review, as can the app's user configuration. Separately installed tools and the
+preserved bundled rclone payload are not removed. Setup does not erase unknown files merely
+because they sit under the install directory.
 
 ## Signing keys (two levels)
 
@@ -100,6 +111,9 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 1. Bump `version` in `crates/lucis-rover/Cargo.toml`.
 2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
    Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+   `ISCC` can specify its executable path. Packaging uses the committed Cargo lockfile and
+   verifies that the private signing key and certificate match the root public key embedded
+   in this app before building/staging the app payload. It never rotates keys.
 
 Output in `dist\`:
 - `LucisRover-<v>-setup.exe`: the installer.
@@ -108,6 +122,9 @@ Output in `dist\`:
 - `update.json`: `{version, notes, url, sha256, signature, release_key}`. The signature is
   Ed25519 over `"Lucis Rover update\n<version>\n<sha256>"`, made with the release key.
   `release_key` is copied from `release\release-cert.json`.
+- `SHA256SUMS.txt`: SHA-256 for the installer, update ZIP and manifest (only ZIP/manifest
+  with `-SkipInstaller`). Publication selects these exact versioned assets, not stale files
+  left in `dist`. The ZIP must contain the app, helper, lifecycle marker and all three notices.
 
 Release notes: `scripts\package.ps1 -Notes notes.txt`.
 
@@ -131,19 +148,49 @@ One-time setup:
    `Get-Content $env:USERPROFILE\.lucis-rover\release.key -Raw | gh secret set RELEASE_KEY`
    (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
    file's contents as the value). After that, no other PC needs a copy of the release key.
-3. If the branch is protected, allow GitHub Actions to push to it. The Release workflow commits
-   the version bump.
+3. If the default branch is protected, configure an approved release path. The Run workflow
+   mode must be permitted to push its version-bump commit and tag; otherwise bump through a
+   pull request and push a matching version tag. Do not disable branch protection.
 
-**Each release (one click):** Actions > Release > Run workflow > patch / minor / major.
+The workflow requests `contents: write` only for publishing. It does not need a personal
+access token or the offline root private key. Never run `release-key.ps1` simply to configure
+an existing key: that script rotates it. To validate an existing key without changing it:
+
+```powershell
+cargo run --locked -p lucis-rover-release -- check-key `
+  "$env:USERPROFILE\.lucis-rover\release.key" `
+  crates\lucis-rover\update-key.pub --cert release\release-cert.json
+```
+
+**Each release (one click):** Actions > Release > Run workflow on the **default branch** >
+patch / minor / major.
 - The version in `crates/lucis-rover/Cargo.toml` is bumped. After the checks and build succeed,
-  the bump is committed as `Release vX.Y.Z`, tagged and published. If anything fails, nothing
-  is committed or tagged.
+  the bump is committed as `Release vX.Y.Z`, tagged and published. Failures before that step
+  do not commit or tag anything. The commit and tag are pushed together atomically; a concurrent
+  default-branch update stops publication instead of overwriting it.
 - Release notes, used on the release page and in the app's update notice: the commit
   subjects since the previous tag. To write your own, add `docs/release-notes/v<version>.md`
   before running.
 - From the command line: `gh workflow run release.yml -f bump=patch`.
 - A manually pushed tag (`git tag v1.2.3; git push origin v1.2.3`, matching the Cargo version)
   also releases.
+
+Both triggers retain their notes at `dist\notes.md`. The workflow uploads the exact installer,
+ZIP, manifest and checksums to a **draft** release, downloads them again and verifies every
+hash before publishing it as the latest release. Upload/readback failures leave an unpublished
+draft; rerunning the failed publishing job can finish it. Published assets are never replaced.
+For a version-bump rerun, only the tag created by the same workflow run from its original
+commit is reused; an existing tag from another run is refused.
+The same build outputs are also retained as workflow artifacts.
+
+People download from the repository's **Releases** section:
+<https://github.com/Saiful-Islam-Sakib/LucisRover/releases>. No release is published merely by
+pushing ordinary development commits. A private repository's releases require repository
+access; adding this workflow does not make the repository or its downloads public.
+
+The Ed25519 signature protects **in-app updates**, not Windows Authenticode publisher identity.
+Without a separate Windows code-signing certificate, Windows can show an unknown-publisher or
+SmartScreen prompt for the installer. No Authenticode certificate is currently configured.
 
 **Rotating the release key:** `scripts\release-key.ps1 -RootKey <path to the offline root.key>`.
 It makes and certifies key #N+1, commits it, and, if the GitHub CLI is signed in, updates the

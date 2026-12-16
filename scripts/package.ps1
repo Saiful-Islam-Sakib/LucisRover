@@ -14,13 +14,25 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'rclone-verification.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'release-assets.psm1') -Force
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $version = (Select-String -Path crates\lucis-rover\Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 if (-not (Get-Content crates\lucis-rover\update-key.pub -Raw -EA SilentlyContinue)) {
-    Write-Warning 'crates\lucis-rover\update-key.pub is empty: this build will not be able to install updates. Run scripts\release-key.ps1 first.'
+    throw 'crates\lucis-rover\update-key.pub is empty; initialize the update signing keys before packaging.'
 }
-if (-not (Test-Path $KeyFile)) { throw "Signing key $KeyFile not found. Run scripts\release-key.ps1 first." }
+if (-not (Test-Path -LiteralPath $KeyFile -PathType Leaf)) {
+    throw "Signing key $KeyFile not found. Restore the existing release key; do not rotate keys just to build."
+}
+if ($Notes) { $Notes = (Resolve-Path -LiteralPath $Notes).Path }
+$cert = Join-Path $root 'release\release-cert.json'
+$certArgs = @()
+if (Test-Path -LiteralPath $cert) { $certArgs = @('--cert', $cert) }
+
+cargo build -q --locked --release -p lucis-rover-release
+if ($LASTEXITCODE) { throw 'release signing tool build failed' }
+& target\release\lucis-rover-release.exe check-key $KeyFile crates\lucis-rover\update-key.pub @certArgs
+if ($LASTEXITCODE) { throw 'The signing key/certificate does not match this app; no package was staged.' }
 
 function Stage-RclonePayload([string]$ToolsDirectory) {
     $gpg = Get-Command gpg.exe -ErrorAction SilentlyContinue
@@ -125,7 +137,7 @@ function Stage-RclonePayload([string]$ToolsDirectory) {
 }
 
 Write-Host "Building Lucis Rover $version..."
-cargo build -q --release -p lucis-rover -p lucis-rover-helper -p lucis-rover-launcher -p lucis-rover-release
+cargo build -q --locked --release -p lucis-rover -p lucis-rover-helper -p lucis-rover-launcher
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
 $dist = Join-Path $root 'dist'
@@ -147,21 +159,23 @@ Remove-Item $pkg -EA SilentlyContinue
 Compress-Archive "$stage\app\*" $pkg
 $signArgs = @('sign', $KeyFile, $version, $pkg, (Join-Path $dist 'update.json'))
 if ($Notes) { $signArgs += (Resolve-Path $Notes).Path }
-$cert = Join-Path $root 'release\release-cert.json'
-if (Test-Path $cert) { $signArgs += @('--cert', $cert) }
-else { Write-Warning 'release\release-cert.json not found: signing with the key directly (it must be the root key).' }
+$signArgs += $certArgs
 & target\release\lucis-rover-release.exe @signArgs
 if ($LASTEXITCODE) { throw 'signing failed' }
 
 if (-not $SkipInstaller) {
     Stage-RclonePayload (Join-Path $stage 'tools')
     $iscc = @(
+        $env:ISCC,
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
     if (-not $iscc) { throw 'Inno Setup 6 not found: winget install JRSoftware.InnoSetup' }
     & $iscc /Q "/DAppVersion=$version" "/DStage=$stage" installer\lucis-rover.iss
     if ($LASTEXITCODE) { throw 'installer build failed' }
 }
-Get-ChildItem $dist -File | Format-Table Name, Length
+Write-ReleaseChecksums -Directory $dist -Version $version -SkipInstaller:$SkipInstaller
+Get-ReleaseAssets -Directory $dist -Version $version -SkipInstaller:$SkipInstaller |
+    Format-Table Name, Length
+Get-Item -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') | Format-Table Name, Length

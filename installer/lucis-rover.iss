@@ -20,7 +20,11 @@ AppId={{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}
 AppName=Lucis Rover File Manager
 AppVersion={#AppVersion}
 AppVerName=Lucis Rover File Manager {#AppVersion}
-AppPublisher=Lucis Rover
+AppPublisher=Saiful Islam Sakib
+AppPublisherURL=https://github.com/Saiful-Islam-Sakib/LucisRover
+AppSupportURL=https://github.com/Saiful-Islam-Sakib/LucisRover/issues
+AppUpdatesURL=https://github.com/Saiful-Islam-Sakib/LucisRover/releases
+LicenseFile={#Stage}\app\LICENSE
 DefaultDirName={autopf}\LucisRover
 DefaultGroupName=Lucis Rover File Manager
 DisableProgramGroupPage=yes
@@ -47,7 +51,7 @@ Name: "everything"; Description: "Everything: instant whole-PC search"; GroupDes
 Name: "git"; Description: "Git: repository status badges"; GroupDescription: "Optional components (selected items may download software; some installers request UAC; this setup will not restart Windows):"; Flags: unchecked
 Name: "cloud"; Description: "Cloud drives: rclone and WinFsp"; GroupDescription: "Optional components (selected items may download software; some installers request UAC; this setup will not restart Windows):"; Flags: unchecked
 
-Name: "longpaths"; Description: "Allow paths longer than 260 characters in every app (Windows setting; asks for administrator rights)"; GroupDescription: "Windows settings:"; Check: LongPathsOff
+Name: "longpaths"; Description: "Enable long paths for compatible apps (Windows setting; asks for administrator rights)"; GroupDescription: "Windows settings:"; Flags: unchecked; Check: LongPathsOff
 
 [Files]
 Source: "{#Stage}\LucisRover.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -64,8 +68,6 @@ Filename: "{sys}\reg.exe"; Parameters: "add HKLM\SYSTEM\CurrentControlSet\Contro
 Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\app"
-Type: filesandordirs; Name: "{app}\downloads"
 Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\launcher.log"
 

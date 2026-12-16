@@ -54,6 +54,10 @@ Assert-Contains $installerText `
     'if WizardSilent then begin\s+Log\(''Silent setup does not install optional software without visible user choices\.''\);\s+Exit;\s+end;' `
     'Silent setup must not install optional software.'
 Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
+Assert-Contains $installerText 'Name: "longpaths".*Flags: unchecked' 'OS long-path changes must require an explicit selection.'
+Assert-Contains $installerText 'LicenseFile=\{#Stage\}\\app\\LICENSE' 'Setup must display the actual project license.'
+Assert-Contains $installerText 'Type: filesandordirs; Name: "\{app\}\\(?:app|downloads)"' `
+    'Uninstall must not recursively erase untracked versions, configuration backups or downloads.' -Not
 Assert-Contains $installerText 'DetectEverything|DetectGit|DetectRclone|DetectWinFsp' 'Setup must detect each optional component.'
 Assert-Contains $installerText 'install --exact --id .* --source winget' 'Optional installations must use exact WinGet package IDs and source.'
 Assert-Contains $installerText 'voidtools\.Everything' 'The Everything WinGet package ID changed unexpectedly.'
@@ -168,6 +172,10 @@ New-Item -ItemType Directory -Force `
 try {
     [IO.File]::WriteAllText((Join-Path $stage 'LucisRover.exe'), 'stand-in launcher')
     [IO.File]::WriteAllText((Join-Path $stage 'app\LucisRover.exe'), 'stand-in app')
+    [IO.File]::WriteAllText((Join-Path $stage 'app\lucis-rover-helper.exe'), 'stand-in helper')
+    [IO.File]::WriteAllText(
+        (Join-Path $stage 'app\version-lifecycle.txt'), "Lucis Rover version-use lease v1`n"
+    )
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') (Join-Path $stage 'app\LICENSE')
     Copy-Item -LiteralPath (Join-Path $root 'NOTICE') (Join-Path $stage 'app\NOTICE')
     Copy-Item -LiteralPath $noticesPath (Join-Path $stage 'app\THIRD-PARTY-NOTICES.md')
@@ -217,6 +225,176 @@ try {
     if (-not (Test-Path -LiteralPath $setup) -or (Get-Item -LiteralPath $setup).Length -le 0) {
         throw 'Inno Setup did not produce the expected installer artifact.'
     }
+
+    Import-Module (Join-Path $PSScriptRoot 'release-assets.psm1') -Force
+    $releaseFixture = Join-Path $fixture 'dist'
+    New-Item -ItemType Directory -Path $releaseFixture | Out-Null
+    $releasePackage = Join-Path $releaseFixture 'lucis-rover-1.2.3.zip'
+    Copy-Item -LiteralPath $updatePackage -Destination $releasePackage
+    Copy-Item -LiteralPath $setup -Destination (Join-Path $releaseFixture 'LucisRover-1.2.3-setup.exe')
+    [IO.File]::WriteAllText((Join-Path $releaseFixture 'LucisRover-0.0.1-setup.exe'), 'stale artifact')
+    $manifestPath = Join-Path $releaseFixture 'update.json'
+    $manifest = @{
+        version = '1.2.3'; url = 'lucis-rover-1.2.3.zip'
+        sha256 = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash
+        signature = ('a' * 128)
+    }
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+    $assets = @(Get-ReleaseAssets -Directory $releaseFixture -Version '1.2.3')
+    if ($assets.Count -ne 3 -or $assets.Name -contains 'LucisRover-0.0.1-setup.exe') {
+        throw 'Release selection included stale/unexpected assets.'
+    }
+    Write-ReleaseChecksums -Directory $releaseFixture -Version '1.2.3'
+    $checksums = @(Get-Content -LiteralPath (Join-Path $releaseFixture 'SHA256SUMS.txt'))
+    if ($checksums.Count -ne 3) { throw 'The release checksum list has the wrong asset count.' }
+    foreach ($asset in $assets) {
+        $expected = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant() +
+            '  ' + $asset.Name
+        if ($checksums -cnotcontains $expected) { throw "Missing or incorrect checksum: $($asset.Name)" }
+    }
+    $manifest.version = '1.2.4'
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+    Assert-Throws { Get-ReleaseAssets -Directory $releaseFixture -Version '1.2.3' } `
+        'Release publication accepted a different manifest version.'
+    $manifest.version = '1.2.3'
+    $manifest.sha256 = ('0' * 64)
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+    Assert-Throws { Get-ReleaseAssets -Directory $releaseFixture -Version '1.2.3' } `
+        'Release publication accepted a corrupted/mismatched package.'
+    $manifest.sha256 = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+    $zip = [IO.Compression.ZipFile]::Open($releasePackage, [IO.Compression.ZipArchiveMode]::Update)
+    try { $zip.GetEntry('lucis-rover-helper.exe').Delete() } finally { $zip.Dispose() }
+    $manifest.sha256 = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+    Assert-Throws { Get-ReleaseAssets -Directory $releaseFixture -Version '1.2.3' } `
+        'Release publication accepted an incomplete update ZIP.'
+
+    $workflowText = Get-Content -LiteralPath (Join-Path $root '.github\workflows\release.yml') -Raw
+    $versionStep = [regex]::Match(
+        $workflowText,
+        '(?s)- name: Version\r?\n.*?        run: \|\r?\n(?<body>.*?)(?=\r?\n      - )'
+    )
+    if (-not $versionStep.Success) { throw 'The release workflow Version step was not found.' }
+    $versionScript = [scriptblock]::Create(
+        [regex]::Replace($versionStep.Groups['body'].Value, '(?m)^          ', '')
+    )
+    $gitFixture = Join-Path $fixture 'git'
+    New-Item -ItemType Directory -Path (Join-Path $gitFixture 'crates\lucis-rover') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $gitFixture 'crates\lucis-rover\Cargo.toml'), 'version = "1.2.3"')
+    [IO.File]::WriteAllText((Join-Path $gitFixture 'crates\lucis-rover\update-key.pub'), 'public test fixture')
+    $environment = @{}
+    foreach ($name in @(
+        'EVENT_NAME', 'REF_TYPE', 'RELEASE_BRANCH', 'DEFAULT_BRANCH', 'VERSION_BUMP',
+        'GITHUB_OUTPUT', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_REF_NAME',
+        'RUNNER_TEMP', 'GITHUB_STEP_SUMMARY', 'GITHUB_REPOSITORY'
+    )) {
+        $environment[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    function Invoke-FixtureGit {
+        & git @args
+        if ($LASTEXITCODE) { throw "Release fixture git command failed: $args" }
+    }
+    Push-Location $gitFixture
+    try {
+        Invoke-FixtureGit init --quiet --initial-branch=master
+        Invoke-FixtureGit config user.name 'Release test'
+        Invoke-FixtureGit config user.email 'release-test@example.invalid'
+        Invoke-FixtureGit add .
+        Invoke-FixtureGit commit --quiet -m 'Initial fixture'
+        $env:GITHUB_SHA = Invoke-FixtureGit rev-parse HEAD
+        $env:EVENT_NAME = 'workflow_dispatch'
+        $env:REF_TYPE = 'branch'
+        $env:RELEASE_BRANCH = 'master'
+        $env:DEFAULT_BRANCH = 'master'
+        $env:VERSION_BUMP = 'patch'
+        $env:GITHUB_RUN_ID = '12345'
+        $env:GITHUB_OUTPUT = Join-Path $fixture 'version-output'
+        & $versionScript
+        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'version=1\.2\.4' 'The release version was not bumped.'
+        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'retry=false' 'A new release was incorrectly marked as a retry.'
+        Assert-Contains (Get-Content crates\lucis-rover\Cargo.toml -Raw) 'version = "1\.2\.4"' 'The Cargo version was not updated.'
+        Invoke-FixtureGit add .
+        Invoke-FixtureGit commit --quiet -m 'Release v1.2.4' -m "Lucis-Rover-Release-Run: $env:GITHUB_RUN_ID"
+        Invoke-FixtureGit tag v1.2.4
+        $releaseCommit = Invoke-FixtureGit rev-parse HEAD
+        Invoke-FixtureGit switch --quiet --detach $env:GITHUB_SHA
+        Remove-Item -LiteralPath $env:GITHUB_OUTPUT
+        & $versionScript
+        if ((Invoke-FixtureGit rev-parse HEAD) -ne $releaseCommit) { throw 'The retry did not restore its release commit.' }
+        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'retry=true' 'A release retry was not recognized.'
+        Invoke-FixtureGit switch --quiet --detach $env:GITHUB_SHA
+        $env:GITHUB_RUN_ID = '67890'
+        Assert-Throws { & $versionScript } 'A release run reused a tag from another run.'
+        if ((Invoke-FixtureGit rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Refusing a foreign tag changed the checkout.' }
+
+        Copy-Item -LiteralPath $updatePackage -Destination $releasePackage -Force
+        $manifest.sha256 = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash
+        $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+        Write-ReleaseChecksums -Directory $releaseFixture -Version '1.2.3'
+        [IO.File]::WriteAllText((Join-Path $releaseFixture 'notes.md'), 'Release fixture')
+        $publishStep = [regex]::Match(
+            $workflowText,
+            '(?s)- name: Publish GitHub release\r?\n.*?        run: \|\r?\n(?<body>.*)\z'
+        )
+        if (-not $publishStep.Success) { throw 'The release publication step was not found.' }
+        $publishBody = [regex]::Replace($publishStep.Groups['body'].Value, '(?m)^          ', '')
+        $publishScript = [scriptblock]::Create($publishBody.Replace('${{ steps.version.outputs.version }}', '1.2.3'))
+        New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts') | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'release-assets.psm1') -Destination (Join-Path $fixture 'scripts')
+        $env:RUNNER_TEMP = Join-Path $fixture 'runner'
+        $env:GITHUB_STEP_SUMMARY = Join-Path $fixture 'summary'
+        $env:GITHUB_REPOSITORY = 'fixture/repository'
+        New-Item -ItemType Directory -Path $env:RUNNER_TEMP | Out-Null
+        $publication = [pscustomobject]@{
+            Published = $false; Corrupt = $false; ExistingPublished = $false; Uploaded = @()
+        }
+        Set-Location $fixture
+        & {
+            function gh {
+                $global:LASTEXITCODE = 0
+                if ($args[0] -ne 'release') { throw 'Unexpected mocked GitHub command.' }
+                switch ($args[1]) {
+                    'list' {
+                        if ($publication.ExistingPublished) { '[{"tagName":"v1.2.3","isDraft":false}]' }
+                        else { '[]' }
+                    }
+                    'create' {}
+                    'upload' {
+                        $publication.Uploaded = @($args | Select-Object -Skip 3 | Where-Object { $_ -ne '--clobber' })
+                    }
+                    'download' {
+                        foreach ($file in $publication.Uploaded) {
+                            Copy-Item -LiteralPath $file -Destination $args[4]
+                        }
+                        if ($publication.Corrupt) {
+                            [IO.File]::AppendAllText((Join-Path $args[4] 'update.json'), 'altered readback')
+                        }
+                    }
+                    'edit' { $publication.Published = $true }
+                    default { throw "Unexpected mocked release command: $args" }
+                }
+            }
+            & $publishScript
+            if (-not $publication.Published -or $publication.Uploaded.Count -ne 4 -or
+                $publication.Uploaded -match '0\.0\.1') { throw 'Release publication selected incorrect assets.' }
+            Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'release-readback') -Recurse -Force
+            $publication.Published = $false
+            $publication.Corrupt = $true
+            Assert-Throws { & $publishScript } 'Release publication accepted altered downloaded assets.'
+            if ($publication.Published) { throw 'A readback mismatch still published the release.' }
+            $publication.ExistingPublished = $true
+            $publication.Uploaded = @()
+            Assert-Throws { & $publishScript } 'Release publication replaced a published version.'
+            if ($publication.Uploaded.Count) { throw 'Published release assets were uploaded again.' }
+        }
+    } finally {
+        Pop-Location
+        foreach ($name in $environment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $environment[$name])
+        }
+    }
+
     Write-Output "Installer checks passed; compiled stand-in artifact is $((Get-Item -LiteralPath $setup).Length) bytes."
 }
 finally {

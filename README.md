@@ -21,7 +21,7 @@ Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows,
 
 ## 🚀 Getting started
 
-1. Use a disposable Windows environment for installer testing until the release gate closes. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
+1. Open **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases)** and download `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. Releases are visible only to repository collaborators while this repository is private. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
 2. For a local **development** build, follow [Windows build prerequisites](docs/BUILDING.md), then run:
 
    ```powershell

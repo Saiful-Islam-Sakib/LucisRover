@@ -18,7 +18,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -31,6 +31,8 @@ jobs:
   release:
     needs: checks
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
       # Built-in default update source: this repository's GitHub releases.
       LUCIS_ROVER_UPDATE_REPO: ${{ github.repository }}
@@ -41,34 +43,77 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check release signing configuration
+        shell: pwsh
+        env:
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
+        run: |
+          if (-not $env:RELEASE_KEY) { throw 'Repository secret RELEASE_KEY is not set.' }
+
       - name: Version
         id: version
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION_BUMP: ${{ inputs.bump }}
         run: |
-          if ('${{ github.event_name }}' -eq 'push' -and '${{ github.ref_type }}' -ne 'tag') { throw 'Releases are made from tags or the Run workflow button.' }
+          $ErrorActionPreference = 'Stop'
+          if ($env:EVENT_NAME -eq 'push' -and $env:REF_TYPE -ne 'tag') { throw 'Releases are made from tags or the Run workflow button.' }
+          if ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:RELEASE_BRANCH -ne $env:DEFAULT_BRANCH) {
+            throw 'Run version-bump releases from the default branch. Use a matching version tag for other commits.'
+          }
           $toml = 'crates\lucis-rover\Cargo.toml'
           $text = Get-Content $toml -Raw
-          $m = [regex]::Match($text, '(?m)^version = "(\d+)\.(\d+)\.(\d+)[^"]*"')
+          $m = [regex]::Match($text, '(?m)^version = "(\d+)\.(\d+)\.(\d+)"')
           if (-not $m.Success) { throw "No version in $toml" }
           $cur = "$($m.Groups[1]).$($m.Groups[2]).$($m.Groups[3])"
-          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+          $retry = $false
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
             $a, $b, $c = 1..3 | ForEach-Object { [int]$m.Groups[$_].Value }
-            switch ('${{ inputs.bump }}') {
+            switch ($env:VERSION_BUMP) {
               'major' { $a++; $b = 0; $c = 0 }
               'minor' { $b++; $c = 0 }
-              default { $c++ }
+              'patch' { $c++ }
+              default { throw 'Unknown version bump.' }
             }
             $v = "$a.$b.$c"
-            $text = $text.Substring(0, $m.Index) + "version = `"$v`"" + $text.Substring($m.Index + $m.Length)
-            [IO.File]::WriteAllText((Resolve-Path $toml), $text)
-            if (git tag -l "v$v") { throw "Tag v$v already exists" }
+            if (git tag -l "v$v") {
+              $parents = (git rev-list --parents -n 1 "refs/tags/v$v") -split ' '
+              if ($LASTEXITCODE) { throw "Could not inspect tag v$v." }
+              $message = @(git log -1 --format=%B "refs/tags/v$v")
+              if ($LASTEXITCODE) { throw "Could not inspect the release commit for v$v." }
+              if (-not $env:GITHUB_RUN_ID -or $parents.Count -ne 2 -or
+                  $parents[1] -ne $env:GITHUB_SHA -or
+                  $message -cnotcontains "Lucis-Rover-Release-Run: $env:GITHUB_RUN_ID") {
+                throw "Tag v$v already exists and was not created by this workflow run."
+              }
+              git switch --detach "refs/tags/v$v"
+              if ($LASTEXITCODE) { throw 'Could not restore the already-tagged release commit.' }
+              $retry = $true
+            } else {
+              $text = $text.Substring(0, $m.Index) + "version = `"$v`"" + $text.Substring($m.Index + $m.Length)
+              [IO.File]::WriteAllText((Resolve-Path $toml), $text)
+            }
           } else {
             $v = (Select-String -Path $toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
             if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $v" }
           }
           if (-not (Get-Content crates\lucis-rover\update-key.pub -Raw).Trim()) { throw 'crates/lucis-rover/update-key.pub is empty' }
           "version=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          "retry=$($retry.ToString().ToLowerInvariant())" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
           Write-Host "Releasing $cur -> $v"
+
+      - uses: ./.github/actions/setup
+
+      - name: Update lockfile for the version bump
+        if: github.event_name == 'workflow_dispatch' && steps.version.outputs.retry != 'true'
+        shell: pwsh
+        run: |
+          cargo update --workspace
+          if ($LASTEXITCODE) { throw 'Could not update workspace versions in Cargo.lock.' }
 
       - name: Release notes
         shell: pwsh
@@ -80,16 +125,15 @@ jobs:
             Copy-Item $file dist\notes.md
           } else {
             # Commit subjects since the previous release, without merges and version bumps.
-            $prev = git tag -l 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$v" } | Select-Object -First 1
+            $prev = git tag --merged HEAD -l 'v*' --sort=-v:refname | Where-Object { $_ -ne "v$v" } | Select-Object -First 1
             $range = if ($prev) { "$prev..HEAD" } else { 'HEAD' }
             $lines = git log $range --no-merges --pretty=format:'- %s' |
               Where-Object { $_ -notmatch '^- Release v\d' } | Select-Object -First 40
             if (-not $lines) { $lines = @('- Maintenance release.') }
             [IO.File]::WriteAllLines("$PWD\dist\notes.md", [string[]]$lines)
           }
+          Add-Content dist\notes.md "`n## Downloads`n`n- **Windows x64 installer:** ``LucisRover-$v-setup.exe```n- **In-app update package:** ``lucis-rover-$v.zip`` (not a standalone installer)`n- **Update metadata:** ``update.json```n- **Download checksums:** ``SHA256SUMS.txt```n`nOptional Git, Everything and Cloud components are selectable during setup. WSL is not bundled."
           Get-Content dist\notes.md
-
-      - uses: ./.github/actions/setup
 
       - name: Inno Setup
         shell: pwsh
@@ -120,31 +164,77 @@ jobs:
         run: |
           if (-not $env:RELEASE_KEY) { throw 'Repository secret RELEASE_KEY is not set' }
           $key = Join-Path $env:RUNNER_TEMP 'release.key'
-          [IO.File]::WriteAllText($key, $env:RELEASE_KEY.Trim())
           try {
-            Move-Item dist\notes.md "$env:RUNNER_TEMP\notes.md"
-            scripts\package.ps1 -KeyFile $key -Notes "$env:RUNNER_TEMP\notes.md"
+            [IO.File]::WriteAllText($key, $env:RELEASE_KEY.Trim())
+            Remove-Item Env:RELEASE_KEY
+            scripts\package.ps1 -KeyFile $key -Notes dist\notes.md
           } finally {
-            Remove-Item $key -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Force }
           }
 
+      - name: Retain downloadable build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LucisRover-${{ steps.version.outputs.version }}-windows-x64
+          if-no-files-found: error
+          path: |
+            dist/LucisRover-${{ steps.version.outputs.version }}-setup.exe
+            dist/lucis-rover-${{ steps.version.outputs.version }}.zip
+            dist/update.json
+            dist/SHA256SUMS.txt
+            dist/notes.md
+
       - name: Commit and tag the version bump
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && steps.version.outputs.retry != 'true'
         shell: pwsh
+        env:
+          RELEASE_BRANCH: ${{ github.ref_name }}
         run: |
           $v = '${{ steps.version.outputs.version }}'
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add crates\lucis-rover\Cargo.toml Cargo.lock
-          git commit -m "Release v$v"
+          git commit -m "Release v$v" -m "Lucis-Rover-Release-Run: $env:GITHUB_RUN_ID" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          if ($LASTEXITCODE) { throw 'Version-bump commit failed.' }
           git tag "v$v"
-          git push origin "HEAD:${{ github.ref_name }}" "v$v"
+          if ($LASTEXITCODE) { throw 'Version tag creation failed.' }
+          git push --atomic origin "HEAD:refs/heads/$env:RELEASE_BRANCH" "refs/tags/v$v"
           if ($LASTEXITCODE) { throw 'git push failed (is the branch protected?)' }
 
       - name: Publish GitHub release
         shell: pwsh
         run: |
-          $v = 'v${{ steps.version.outputs.version }}'
-          $files = Get-ChildItem dist -File | Where-Object Name -match '\.(exe|zip|json)$' | ForEach-Object FullName
-          gh release create $v @files --title $v --notes-file "$env:RUNNER_TEMP\notes.md"
-          if ($LASTEXITCODE) { throw 'gh release create failed' }
+          $ErrorActionPreference = 'Stop'
+          Import-Module .\scripts\release-assets.psm1 -Force
+          $version = '${{ steps.version.outputs.version }}'
+          $tag = "v$version"
+          $files = @(Get-ReleaseAssets -Directory dist -Version $version | ForEach-Object FullName)
+          $files += (Resolve-Path dist\SHA256SUMS.txt).Path
+          $releases = gh release list --limit 100 --json tagName,isDraft | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Could not inspect existing releases.' }
+          $existing = @($releases | Where-Object tagName -CEQ $tag)
+          if ($existing.Count -gt 0) {
+            if (-not $existing[0].isDraft) { throw "Release $tag is already published; published assets are never replaced." }
+          } else {
+            gh release create $tag --draft --verify-tag --title "Lucis Rover $tag" --notes-file dist\notes.md
+            if ($LASTEXITCODE) { throw 'Could not create the draft release.' }
+          }
+          gh release upload $tag @files --clobber
+          if ($LASTEXITCODE) { throw 'Release asset upload failed; the release remains a draft.' }
+          $download = Join-Path $env:RUNNER_TEMP 'release-readback'
+          New-Item -ItemType Directory -Path $download | Out-Null
+          gh release download $tag --dir $download
+          if ($LASTEXITCODE) { throw 'Release download verification failed; the release remains a draft.' }
+          $downloaded = @(Get-ChildItem -LiteralPath $download -File)
+          if ($downloaded.Count -ne $files.Count) { throw 'Unexpected release assets; the release remains a draft.' }
+          foreach ($file in $files) {
+            $readback = Join-Path $download ([IO.Path]::GetFileName($file))
+            if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne
+                (Get-FileHash -LiteralPath $readback -Algorithm SHA256).Hash) {
+              throw "Release readback mismatch for $file; the release remains a draft."
+            }
+          }
+          gh release edit $tag --title "Lucis Rover $tag" --notes-file dist\notes.md --draft=false --latest
+          if ($LASTEXITCODE) { throw 'Could not publish the verified draft release.' }
+          "## Published Lucis Rover $tag`n`nhttps://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag`n`nDownload **LucisRover-$version-setup.exe** to install." |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY

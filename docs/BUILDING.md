@@ -98,6 +98,15 @@ Inno Setup to compile the installer. With `-SkipInstaller`, neither Inno Setup n
 staging/GnuPG/network access is required. Do not use a production signing key for a disposable
 test build.
 
+Packaging also validates its update signing key against the app's committed root/certificate,
+checks the exact ZIP contents and writes `SHA256SUMS.txt`. `scripts\test-installer.ps1` covers
+asset selection, checksums and refusal of stale versions, mismatched hashes and incomplete
+packages without using private keys. Owned Git fixtures also exercise release bumps, same-run
+retry and refusal of another run's tag; mocked GitHub calls check exact uploads, downloaded
+hashes and published-release immutability without creating a real release.
+See [UPDATES.md](UPDATES.md#publishing) for the manual/tag
+GitHub Releases workflow, download links and repository-visibility requirements.
+
 The installer can install Lucis Rover without optional applications. When available, setup
 preselects only missing Everything, Git and Cloud prerequisites; detected, unknown or
 unverifiable installations are left untouched. Uncheck any selected item to skip it. The
