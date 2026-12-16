@@ -10,7 +10,7 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
-**Installer and GitHub Releases (2026-12-17, in progress):** setup now displays the actual
+**Installer and GitHub Releases (2026-12-17):** setup now displays the actual
 project license and project/support/releases links, requires explicit opt-in for the Windows
 long-path setting, and no longer recursively deletes untracked versions/downloads on uninstall.
 Packaging uses the committed lockfile, cryptographically validates its release key/certificate
@@ -33,7 +33,28 @@ directory mismatch in ZIP validation, now fixed by resolving asset directories f
 The release-tool tests (two), strict release-tool Clippy/build,
 formatting, YAML and all ten embedded PowerShell blocks pass. Inno Setup and Git's GnuPG
 are available on this host, and the real release-key preflight passes. A production package
-build is running; installer execution and the user's excluded live scenarios remain deferred.
+build now succeeds. The first real builds exposed a reserved PowerShell `$HOME` assignment,
+Git's MSYS GnuPG path/socket assumptions, and a Schannel handshake failure at the separate
+rclone download host. Packaging now uses the official GitHub release's signed `SHA256SUMS`
+asset and an isolated public verification keyring with relative paths. Its pinned signer,
+signature and archive-hash checks are unchanged; no TLS or signature verification was bypassed
+and no GnuPG agent/keyserver daemon is required.
+
+The local `dist\LucisRover-0.1.0-setup.exe` is **33,740,027 bytes**, SHA-256
+`eb02b34bd78cc1aeb38cce9e762d4b73459ba4667e4040b762794eff89172af6`.
+The signed update ZIP is **16,642,259 bytes**, SHA-256
+`59e3fd0fb4c0d864083cb38be559dfc32a614214eb1ebf2a153d3ae2fb1531c1`.
+It contains exactly the app/helper/lifecycle marker and three legal files. Independent Python
+Ed25519 verification confirms the release certificate and package signature; built/staged/ZIP
+bytes, x64 PE targets, exact notice bytes and every `SHA256SUMS.txt` entry match.
+The installer bundles rclone **v1.76.1**, verified archive SHA-256
+`DD427474E0CDB8BF1461C742340C893F153EC7BEDE92E5C1C80659248EC1DFA8`, with its matching
+upstream MIT notice. The final installer regression suite passes again.
+Implementation checkpoint `033324d` is pushed and passes hosted Checks `49880232836` and
+Regression `49880233223`. The subsequent packaging fixes are covered by the successful real
+build and final installer suite above, not a hosted Release publication.
+Installer execution, Authenticode publisher signing and the user's excluded live scenarios
+remain deferred; Goal 05 is not marked complete.
 
 **Live WSL checks (2026-12-16):** on the user's Windows PC, Ubuntu and docker-desktop are both
 registered as WSL 2 distributions; Ubuntu was running and docker-desktop stopped. The actual

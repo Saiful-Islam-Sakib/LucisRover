@@ -108,12 +108,19 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 
 ## Building a release
 
-1. Bump `version` in `crates/lucis-rover/Cargo.toml`.
+1. Bump the stable `x.y.z` version in `crates/lucis-rover/Cargo.toml`, then run
+   `cargo update --workspace` to record the workspace-version change in `Cargo.lock`.
+   Commit both before pushing a version tag.
 2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
    Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
    `ISCC` can specify its executable path. Packaging uses the committed Cargo lockfile and
    verifies that the private signing key and certificate match the root public key embedded
    in this app before building/staging the app payload. It never rotates keys.
+
+The rclone archive and signed checksum manifest come from the same official GitHub release.
+Its public key is fetched over HTTPS and checked against the pinned fingerprint in an isolated
+verification keyring. Git for Windows' GnuPG is supported without a running agent or `dirmngr`;
+signature and archive-hash verification remain mandatory.
 
 Output in `dist\`:
 - `LucisRover-<v>-setup.exe`: the installer.

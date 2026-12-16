@@ -44,7 +44,15 @@ GitHub Release automation now handles both tag and default-branch version-bump n
 only exact assets and publishes only after draft download/hash verification. Same-run retries
 retain their original version tag; foreign tags and published-asset replacement are refused.
 The repository remains private. No version release or tag has been created by this follow-up.
-A real production package build is running; no host installation is authorized by that build.
+A real production build now produces the 33,740,027-byte `LucisRover-0.1.0-setup.exe` and
+16,642,259-byte signed update ZIP in `dist`. The installer SHA-256 is
+`eb02b34bd78cc1aeb38cce9e762d4b73459ba4667e4040b762794eff89172af6`; ZIP SHA-256 is
+`59e3fd0fb4c0d864083cb38be559dfc32a614214eb1ebf2a153d3ae2fb1531c1`.
+The rclone v1.76.1 archive passes the pinned GnuPG signature/hash checks and carries the correct
+MIT notice. Independent Ed25519 verification confirms the update certificate/package signatures,
+and exact ZIP/staged/built executable and legal-file bytes, x64 PE targets and release checksums
+match. No installer was executed; installed notice/About readback and live update acceptance
+remain separate. No Authenticode certificate or public repository visibility was configured.
 
 ## Imported Sandbox evidence (2026-12-16)
 
@@ -127,15 +135,15 @@ App-level WSL basic file mutations have since passed as described above.
 The user excluded clean/partially-equipped installation testing and the Sandbox black-window
 regression. On this host the per-user app install is absent and no installer was executed.
 Subsequent discovery found per-user Inno Setup, Git's GnuPG and the existing certified release
-key; key preflight passes and production packaging is being checked separately above.
+key; key preflight and production packaging now pass as recorded above.
 An installed-component About check still requires an installed app. No cloud account
 or approved disposable physical disk was supplied; no shared-host network interruption,
 running-WSL termination, disk attachment/mount or Recycle Bin mutation was attempted.
 
 ### Remaining acceptance work
 
-- Repeat using production-equivalent payload verification and the correct upstream license
-  text; retain build/source identity, payload hashes and installed notice readback.
+- Use the newly verified production payload and correct upstream license text in the remaining
+  installed scenarios; retain build/source identity, payload hashes and installed notice readback.
 - Capture each independent opt-out with visible unchecked state plus process/network and
   installed-file evidence. Replace the contradictory all-unchecked screenshot.
 - Exercise already-equipped and partially-equipped states, disabled install choices and

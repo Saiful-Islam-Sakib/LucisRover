@@ -52,9 +52,9 @@ function Stage-RclonePayload([string]$ToolsDirectory) {
 
     $fingerprint = 'FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA'
     $work = Join-Path $env:TEMP "lucis-rclone-verify-$PID-$([Guid]::NewGuid().ToString('N'))"
-    $home = Join-Path $work 'gnupg'
+    $gpgHome = Join-Path $work 'gnupg'
     $extract = Join-Path $work 'extract'
-    New-Item -ItemType Directory -Force $home, $extract | Out-Null
+    New-Item -ItemType Directory -Force $gpgHome, $extract | Out-Null
     try {
         $headers = @{ Accept = 'application/vnd.github+json' }
         if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
@@ -77,35 +77,57 @@ function Stage-RclonePayload([string]$ToolsDirectory) {
             $assetUri.AbsolutePath -cne $expectedPath) {
             throw "The rclone release asset URL did not match the official repository and tag: $assetUri"
         }
+        $checksumAsset = @($release.assets | Where-Object name -ceq 'SHA256SUMS')
+        if ($checksumAsset.Count -ne 1 -or $checksumAsset[0].state -ne 'uploaded' -or
+            $checksumAsset[0].size -le 0 -or $checksumAsset[0].size -gt 1MB) {
+            throw 'The signed rclone SHA256SUMS release asset is missing or outside the 1 MiB build limit.'
+        }
+        $checksumUri = [Uri]$checksumAsset[0].browser_download_url
+        if ($checksumUri.Scheme -ne 'https' -or $checksumUri.Host -ne 'github.com' -or
+            $checksumUri.AbsolutePath -cne "/rclone/rclone/releases/download/$tag/SHA256SUMS") {
+            throw "The rclone checksum URL did not match the official repository and tag: $checksumUri"
+        }
 
         $zip = Join-Path $work $assetName
-        $sums = Join-Path $work 'SHA256SUMS'
-        $clearSums = Join-Path $work 'SHA256SUMS.verified'
-        $downloadUrl = "https://downloads.rclone.org/$tag/SHA256SUMS"
+        $sums = Join-Path $gpgHome 'SHA256SUMS'
+        $clearSums = Join-Path $gpgHome 'SHA256SUMS.verified'
+        $signingKey = Join-Path $gpgHome 'rclone-signing-key.asc'
         & curl.exe -fsSL --retry 2 --max-filesize 104857600 -o $zip $assetUri.AbsoluteUri
         if ($LASTEXITCODE -ne 0) { throw "Couldn't download the rclone release asset (curl exit $LASTEXITCODE)." }
-        & curl.exe -fsSL --retry 2 --max-filesize 1048576 -o $sums $downloadUrl
+        & curl.exe -fsSL --retry 2 --max-filesize 1048576 -o $sums $checksumUri.AbsoluteUri
         if ($LASTEXITCODE -ne 0) { throw "Couldn't download rclone's signed SHA256SUMS (curl exit $LASTEXITCODE)." }
         if ((Get-Item -LiteralPath $zip).Length -ne $asset[0].size) {
             throw "The downloaded rclone archive size did not match the GitHub release metadata."
         }
+        & curl.exe -fsSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 1048576 `
+            -o $signingKey "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fingerprint"
+        if ($LASTEXITCODE -ne 0) { throw "Couldn't download the pinned rclone public signing key (curl exit $LASTEXITCODE)." }
 
-        $keyOutput = & $gpgPath --batch --homedir $home --keyserver hkps://keyserver.ubuntu.com --recv-keys $fingerprint 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "Couldn't retrieve the pinned rclone signing key. GnuPG output: $($keyOutput -join ' ')"
-        }
-        $keyOutput = & $gpgPath --batch --homedir $home --with-colons --fingerprint --list-keys $fingerprint 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "Couldn't inspect the imported rclone signing key. GnuPG output: $($keyOutput -join ' ')"
-        }
-        Assert-RcloneKeyFingerprint $keyOutput $fingerprint
+        # Relative paths also work with the MSYS GnuPG shipped by Git for Windows.
+        Push-Location -LiteralPath $gpgHome
+        try {
+            $keyOutput = & $gpgPath --batch --no-autostart --homedir . `
+                --output rclone-signing-key.gpg --dearmor rclone-signing-key.asc 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Couldn't decode the pinned rclone signing key. GnuPG output: $($keyOutput -join ' ')"
+            }
+            $keyOutput = & $gpgPath --batch --no-autostart --homedir . --no-default-keyring `
+                --keyring rclone-signing-key.gpg --with-colons --fingerprint --list-keys $fingerprint 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Couldn't inspect the imported rclone signing key. GnuPG output: $($keyOutput -join ' ')"
+            }
+            Assert-RcloneKeyFingerprint $keyOutput $fingerprint
 
-        $verifyOutput = & $gpgPath --batch --homedir $home --status-fd 1 `
-            --output $clearSums --decrypt $sums 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "The rclone SHA256SUMS signature did not verify. GnuPG output: $($verifyOutput -join ' ')"
+            $verifyOutput = & $gpgPath --batch --no-autostart --homedir . --no-default-keyring `
+                --keyring rclone-signing-key.gpg --status-fd 1 `
+                --output SHA256SUMS.verified --decrypt SHA256SUMS 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "The rclone SHA256SUMS signature did not verify. GnuPG output: $($verifyOutput -join ' ')"
+            }
+            Assert-RcloneSignatureStatus $verifyOutput $fingerprint
+        } finally {
+            Pop-Location
         }
-        Assert-RcloneSignatureStatus $verifyOutput $fingerprint
         $expectedHash = Get-RcloneChecksum $clearSums $assetName
         $actualHash = Assert-RcloneArchiveHash $zip $expectedHash
 
