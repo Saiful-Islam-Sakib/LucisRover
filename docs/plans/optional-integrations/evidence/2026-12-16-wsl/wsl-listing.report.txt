@@ -1,0 +1,9 @@
+steps=0
+injected=0
+attempts=2
+idle=true
+stable=true
+renderer=glow
+scene=main
+entries=6
+viewport=1200x760

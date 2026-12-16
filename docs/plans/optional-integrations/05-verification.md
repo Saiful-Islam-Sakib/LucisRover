@@ -70,6 +70,28 @@ release. Its reported SHA-256 is
 `E3F796435AD833D5AB418D601442A05451CC61541A55B169FE3931C1DECC2115`;
 the executable itself is not in this export, so that hash cannot be recomputed here.
 
+## Live WSL host checks (2026-12-16)
+
+On the user's Windows PC, `wsl -l -v` showed Ubuntu (Running, WSL 2) and docker-desktop
+(Stopped, WSL 2). The app's sidebar displayed both registered distro names; scripted UI smoke
+opened Ubuntu from that sidebar and listed 23 entries at `\\wsl.localhost\Ubuntu`. A separate
+app listing smoke displayed the owned fixture's hidden file, case-distinct names, symlink,
+permission fixture and spaced name. Captures and the complete scope/limitations are in
+[live WSL evidence](evidence/2026-12-16-wsl/README.md).
+
+Windows PowerShell could enumerate the fixture over the WSL UNC provider. Content-verified
+copy in both directions and copy/rename/move/delete operations against that provider passed;
+Linux confirmed the 0640 mode and could read the symlink target. Windows `Get-Content` could
+not follow that symlink, despite listing it as a reparse point. These are host filesystem
+checks, **not** proof that Lucis Rover's own mutation controls work on WSL; scripted app-level
+mutation did not produce an accepted result. The WSL listing reports manual F5 refresh rather
+than automatic refresh.
+
+Ubuntu was already running, so no shutdown was issued to test starting a stopped distro.
+The stopped docker-desktop distro was not started to avoid interfering with Docker. No
+physical disk was attached or mounted. Therefore stopped-distro launch, app-level WSL file
+mutations, and Linux partition mounting remain open acceptance work.
+
 ### Remaining acceptance work
 
 - Repeat using production-equivalent payload verification and the correct upstream license
@@ -84,8 +106,10 @@ the executable itself is not in this export, so that hash cannot be recomputed h
 - Exercise an actual offline scenario (adapter disabling was declined in the guest), genuine
   signed in-app update, and Settings > About against installed component versions, offline
   notices and preview-before-copy diagnostics.
-- Live cloud accounts, WSL mounts and Recycle Bin behavior remain unexercised by this archive;
-  keep their existing prerequisites and explicit permission gates.
+- Live cloud accounts and Recycle Bin behavior remain unexercised by the imported Sandbox
+  archive; keep their existing prerequisites and explicit permission gates. Live WSL listing
+  and filesystem-layer checks are recorded above, but WSL mount and app-level mutations remain
+  unverified.
 
 Goal 05 is not complete. These imported observations supplement, rather than replace, the
 previous workspace/renderer/hosted gates.

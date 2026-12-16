@@ -10,6 +10,20 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Live WSL checks (2026-12-16):** on the user's Windows PC, Ubuntu and docker-desktop are both
+registered as WSL 2 distributions; Ubuntu was running and docker-desktop stopped. The actual
+Lucis Rover debug UI displayed both under Linux, opened Ubuntu from the sidebar, and rendered
+its root listing (23 entries). A six-entry Linux fixture verified app listing of a dotfile,
+case-distinct names, a symbolic link, a 0640 file and a spaced name. Windows PowerShell
+verified WSL-UNC enumeration, bidirectional copies and copy/rename/move/delete through the OS
+filesystem layer; Linux verified mode 640 and successful symlink traversal. Windows
+`Get-Content` could not follow the Linux symlink, despite its reparse-point listing. These OS
+operations are not credited as Lucis Rover UI mutations: scripted app-level copy did not
+produce a verified result. Ubuntu was not stopped to avoid interrupting workloads; no disk was
+mounted. Auto-start, app mutation behavior, symlink access through the app and `wsl --mount`
+remain open. WSL refresh is manual (F5). Evidence and scope:
+[live WSL checks](plans/optional-integrations/evidence/2026-12-16-wsl/README.md).
+
 ### Current priorities after the refactor (2026-12-11)
 
 **History rewrite (2026-12-14):** before the first GitHub push, every commit's author and
