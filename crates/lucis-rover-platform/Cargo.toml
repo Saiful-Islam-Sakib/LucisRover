@@ -8,6 +8,7 @@ edition = "2024"
 test-support = []
 
 [dependencies]
+blake3.workspace = true
 lucis-rover-core.workspace = true
 serde.workspace = true
 

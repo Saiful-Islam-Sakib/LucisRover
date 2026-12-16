@@ -12,10 +12,14 @@ Completion commit: pending.
   both passed. The uploaded wgpu reports confirm all 14 scenes were idle/stable at 1024x760,
   with About-narrow at 640x400.
 - Local gates pass: formatting; strict all-target workspace Clippy; locked workspace build;
-  locked workspace tests (**1,326 passed, zero failed, 16 ignored**); all 14 UI scenes on both
+  locked workspace tests (**1,341 passed, zero failed, 16 ignored**); all 14 UI scenes on both
   glow and wgpu at 1024x760; and the 100,000-entry performance gate (100,001 records in 237 ms,
   37/83 ms cache write/read, query plus sort 80 ms). These are local results, not hosted or
   release-build guarantees.
+- After the WSL 9P identity fallback, formatting, strict locked workspace Clippy, locked
+  workspace build and tests were rerun on the final code; all 1,341 tests passed, with 16
+  intentionally ignored and zero failures. The live WSL operation captures below use that
+  rebuilt debug app. Renderer/performance numbers above are the earlier Goal 05 gate.
 - `scripts/test-installer.ps1` passes with a compiled stand-in installer. Its source contract
   checks now cover first-visit selection of missing prerequisites, disabled installed/unknown
   components, the combined Cloud choice and silent-install opt-out. The update ZIP fixture
@@ -83,14 +87,33 @@ Windows PowerShell could enumerate the fixture over the WSL UNC provider. Conten
 copy in both directions and copy/rename/move/delete operations against that provider passed;
 Linux confirmed the 0640 mode and could read the symlink target. Windows `Get-Content` could
 not follow that symlink, despite listing it as a reparse point. These are host filesystem
-checks, **not** proof that Lucis Rover's own mutation controls work on WSL; scripted app-level
-mutation did not produce an accepted result. The WSL listing reports manual F5 refresh rather
-than automatic refresh.
+checks, not proof of app controls. The app-level mutation regression below is separate evidence.
+The WSL listing reports manual F5 refresh rather than automatic refresh.
+
+The actual Lucis Rover UI now passes owned-fixture create, rename, copy, move and permanent
+delete operations against WSL 9P. A reproduced error 50 was traced to unsupported
+`FileIdInfo`/GUID-volume queries. The platform now falls back to legacy handle information,
+scopes its identity to the canonical UNC share, and falls back from GUID to DOS final paths
+while retaining identity verification. Content hashes matched for copy and move. The WSL
+copy target's mode was 0644 while its source was 0600; content-copy success does not establish
+POSIX-mode preservation. The exact captures, UI reports, tested binary hash and fixture
+cleanup are recorded in the evidence README. An earlier scripted external-drop attempt is
+still unverified.
 
 Ubuntu was already running, so no shutdown was issued to test starting a stopped distro.
 The stopped docker-desktop distro was not started to avoid interfering with Docker. No
-physical disk was attached or mounted. Therefore stopped-distro launch, app-level WSL file
-mutations, and Linux partition mounting remain open acceptance work.
+physical disk was attached or mounted. Thus stopped-distro auto-start and Linux partition
+mounting remain open acceptance work.
+App-level WSL basic file mutations have since passed as described above.
+
+### Host-side prerequisites and explicit exclusions
+
+The user excluded clean/partially-equipped installation testing and the Sandbox black-window
+regression. On this host the per-user app install is absent, GnuPG/Inno Setup and a production
+signing key are unavailable, and no installer was executed. Therefore a production-signed
+package/update and installed-component About check cannot be verified here. No cloud account
+or approved disposable physical disk was supplied; no shared-host network interruption,
+running-WSL termination, disk attachment/mount or Recycle Bin mutation was attempted.
 
 ### Remaining acceptance work
 
@@ -108,8 +131,8 @@ mutations, and Linux partition mounting remain open acceptance work.
   notices and preview-before-copy diagnostics.
 - Live cloud accounts and Recycle Bin behavior remain unexercised by the imported Sandbox
   archive; keep their existing prerequisites and explicit permission gates. Live WSL listing
-  and filesystem-layer checks are recorded above, but WSL mount and app-level mutations remain
-  unverified.
+  and app-level basic mutations are recorded above; WSL partition mounting still requires
+  approved disposable media and elevated access.
 
 Goal 05 is not complete. These imported observations supplement, rather than replace, the
 previous workspace/renderer/hosted gates.

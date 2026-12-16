@@ -3254,6 +3254,7 @@ dependencies = [
 name = "lucis-rover-platform"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "image",
  "lucis-rover-core",
  "lucis-rover-storage",

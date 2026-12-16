@@ -1,0 +1,10 @@
+steps=3
+injected=3
+attempts=0
+idle=true
+stable=false
+renderer=glow
+scene=main
+entries=0
+viewport=1200x760
+error=expected 1 listed entries, observed Some(0)

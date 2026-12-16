@@ -14,15 +14,21 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 registered as WSL 2 distributions; Ubuntu was running and docker-desktop stopped. The actual
 Lucis Rover debug UI displayed both under Linux, opened Ubuntu from the sidebar, and rendered
 its root listing (23 entries). A six-entry Linux fixture verified app listing of a dotfile,
-case-distinct names, a symbolic link, a 0640 file and a spaced name. Windows PowerShell
-verified WSL-UNC enumeration, bidirectional copies and copy/rename/move/delete through the OS
-filesystem layer; Linux verified mode 640 and successful symlink traversal. Windows
-`Get-Content` could not follow the Linux symlink, despite its reparse-point listing. These OS
-operations are not credited as Lucis Rover UI mutations: scripted app-level copy did not
-produce a verified result. Ubuntu was not stopped to avoid interrupting workloads; no disk was
-mounted. Auto-start, app mutation behavior, symlink access through the app and `wsl --mount`
-remain open. WSL refresh is manual (F5). Evidence and scope:
+case-distinct names, a symbolic link, a 0640 file and a spaced name. The first UI create/rename
+attempt exposed Win32 error 50 because WSL 9P rejects the modern file-ID query. A legacy
+handle-identity and DOS-volume-path fallback now retains object verification. The final rebuilt
+app's UI passed create/rename, content-verified copy, directory move and permanent delete in
+fresh WSL fixtures; all were checked from Linux, and the fixtures were cleaned. Copy content
+matched, but mode 0600 became 0644, so POSIX-mode preservation is not claimed. A separate
+external-drop attempt and app symlink-following remain unverified. Ubuntu was not stopped and
+no disk was mounted; distro auto-start and `wsl --mount` remain open. WSL refresh is manual
+(F5). Focused platform tests and the evidence/scope are at
 [live WSL checks](plans/optional-integrations/evidence/2026-12-16-wsl/README.md).
+
+The final WSL fallback worktree passes `cargo fmt --all -- --check`, strict locked
+workspace Clippy, locked workspace build and locked workspace tests (**1,341 passed, zero
+failed, 16 ignored**). The new platform regression checks fallback identity remains stable
+and distinct across share roots, file indexes and lossless UTF-16 names.
 
 ### Current priorities after the refactor (2026-12-11)
 

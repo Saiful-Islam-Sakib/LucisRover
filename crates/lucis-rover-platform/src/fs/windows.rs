@@ -5,27 +5,31 @@ use std::{
     fs::File,
     io,
     os::windows::{
-        ffi::OsStringExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::MetadataExt,
         io::{AsRawHandle, FromRawHandle},
     },
-    path::Path,
+    path::{Component, Path},
     process::Child,
 };
 use windows::{
     Win32::{
-        Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, GENERIC_READ, HANDLE},
+        Foundation::{
+            DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_NOT_SUPPORTED, GENERIC_READ, HANDLE,
+        },
         Storage::FileSystem::{
-            CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-            FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES,
-            FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0,
-            FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FILE_STANDARD_INFO, FileDispositionInfo, FileDispositionInfoEx, FileIdInfo,
-            FileRenameInfo, FileStandardInfo, GetFileInformationByHandleEx,
-            GetFinalPathNameByHandleW, MOVE_FILE_FLAGS, MoveFileExW, OPEN_EXISTING, ReOpenFile,
-            SetFileInformationByHandle, VOLUME_NAME_GUID,
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+            FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
+            FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAGS_AND_ATTRIBUTES, FILE_ID_INFO,
+            FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_DELETE,
+            FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO,
+            FileDispositionInfo, FileDispositionInfoEx, FileIdInfo, FileRenameInfo,
+            FileStandardInfo, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
+            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, MOVE_FILE_FLAGS, MoveFileExW,
+            OPEN_EXISTING, ReOpenFile, SetFileInformationByHandle, VOLUME_NAME_DOS,
+            VOLUME_NAME_GUID,
         },
         System::Threading::GetCurrentProcess,
     },
@@ -61,38 +65,46 @@ fn reopen(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> 
 
 fn reopen_directory(file: &File, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
     let expected = identity(file)?;
+    let name = match final_path_by_handle(file, VOLUME_NAME_GUID) {
+        Ok(name) => name,
+        Err(error) if error.raw_os_error() == Some(ERROR_NOT_SUPPORTED.0 as i32) => {
+            final_path_by_handle(file, VOLUME_NAME_DOS)?
+        }
+        Err(error) => return Err(error),
+    };
+    // Directory handles cannot use ReOpenFile here. The original keeps its ID live
+    // while a new no-follow handle verifies the retained object's current native name.
+    let opened = open(Path::new(&name), access, share)?;
+    if identity(&opened)? != expected {
+        return Err(io::Error::other(
+            "the directory's current name identifies a different object; it was not modified",
+        ));
+    }
+    Ok(opened)
+}
+
+fn final_path_by_handle(
+    file: &File,
+    volume: GETFINALPATHNAMEBYHANDLE_FLAGS,
+) -> io::Result<OsString> {
     let mut name = vec![0u16; 512];
-    for _ in 0..4 {
+    loop {
         // SAFETY: the retained object and writable native-name buffer remain live.
-        let length = unsafe { GetFinalPathNameByHandleW(handle(file), &mut name, VOLUME_NAME_GUID) }
-            as usize;
+        let length = unsafe { GetFinalPathNameByHandleW(handle(file), &mut name, volume) } as usize;
         if length == 0 {
             return Err(io::Error::last_os_error());
         }
-        if length >= name.len() {
-            if length >= 32768 {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "the native directory name exceeds the Windows path limit",
-                ));
-            }
-            name.resize((name.len() * 2).max(length + 1).min(32768), 0);
-            continue;
+        if length < name.len() {
+            return Ok(OsString::from_wide(&name[..length]));
         }
-        // Directory handles cannot use ReOpenFile here. The original keeps its ID live
-        // while a new no-follow handle verifies the retained object's current native name.
-        let name = OsString::from_wide(&name[..length]);
-        let opened = open(Path::new(&name), access, share)?;
-        if identity(&opened)? != expected {
-            return Err(io::Error::other(
-                "the directory's current name identifies a different object; it was not modified",
+        if length >= 32768 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the native path exceeds the Windows path limit",
             ));
         }
-        return Ok(opened);
+        name.resize((name.len() * 2).max(length + 1).min(32768), 0);
     }
-    Err(io::Error::other(
-        "the directory's native name kept changing while reopening it",
-    ))
 }
 
 pub(super) fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Result<File> {
@@ -119,19 +131,83 @@ pub(super) fn open(path: &Path, access: u32, share: FILE_SHARE_MODE) -> io::Resu
 pub(super) fn identity(file: &File) -> io::Result<FileIdentity> {
     let mut info = FILE_ID_INFO::default();
     // SAFETY: the file is open and the writable buffer has the documented size/layout.
-    unsafe {
+    if let Err(error) = unsafe {
         GetFileInformationByHandleEx(
             handle(file),
             FileIdInfo,
             &mut info as *mut _ as *mut _,
             std::mem::size_of_val(&info) as u32,
         )
+    } {
+        let error = io_error(error);
+        if error.raw_os_error() == Some(ERROR_NOT_SUPPORTED.0 as i32) {
+            return legacy_identity(file);
+        }
+        return Err(error);
     }
-    .map_err(io_error)?;
     Ok(FileIdentity {
         volume: info.VolumeSerialNumber,
         file: info.FileId.Identifier,
     })
+}
+
+fn legacy_identity(file: &File) -> io::Result<FileIdentity> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the live file handle and writable information structure meet the API contract.
+    unsafe { GetFileInformationByHandle(handle(file), &mut info) }.map_err(io_error)?;
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    if index == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the filesystem does not provide a stable file index",
+        ));
+    }
+    let path = final_path_by_handle(file, VOLUME_NAME_DOS)?;
+    let prefix = match Path::new(&path).components().next() {
+        Some(Component::Prefix(prefix)) => prefix.as_os_str(),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the filesystem does not provide a stable volume name",
+            ));
+        }
+    };
+    Ok(legacy_file_identity(
+        info.dwVolumeSerialNumber,
+        index,
+        prefix,
+    ))
+}
+
+fn legacy_file_identity(
+    volume_serial: u32,
+    index: u64,
+    volume_prefix: &std::ffi::OsStr,
+) -> FileIdentity {
+    let mut volume_hash = blake3::Hasher::new();
+    volume_hash.update(b"Lucis Rover legacy volume identity v1\0");
+    volume_hash.update(&volume_serial.to_le_bytes());
+    for mut unit in volume_prefix.encode_wide() {
+        if (b'A' as u16..=b'Z' as u16).contains(&unit) {
+            unit += b'a' as u16 - b'A' as u16;
+        }
+        volume_hash.update(&unit.to_le_bytes());
+    }
+    let volume_digest = volume_hash.finalize();
+    let mut volume_bytes = [0; 8];
+    volume_bytes.copy_from_slice(&volume_digest.as_bytes()[..8]);
+    let volume = u64::from_le_bytes(volume_bytes);
+
+    let mut file_hash = blake3::Hasher::new();
+    file_hash.update(b"Lucis Rover legacy file identity v1\0");
+    file_hash.update(volume_digest.as_bytes());
+    file_hash.update(&index.to_le_bytes());
+    let mut file_id = [0; 16];
+    file_id.copy_from_slice(&file_hash.finalize().as_bytes()[..16]);
+    FileIdentity {
+        volume,
+        file: file_id,
+    }
 }
 
 fn reference(file: File) -> io::Result<FileReference> {
@@ -430,6 +506,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn legacy_ids_are_stable_and_scoped_to_volume_and_file() {
+        let ubuntu =
+            legacy_file_identity(0, 42, std::ffi::OsStr::new(r"\\?\UNC\wsl.localhost\Ubuntu"));
+        assert_eq!(
+            ubuntu,
+            legacy_file_identity(0, 42, std::ffi::OsStr::new(r"\\?\UNC\WSL.LOCALHOST\ubuntu"),)
+        );
+        assert_ne!(
+            ubuntu,
+            legacy_file_identity(0, 42, std::ffi::OsStr::new(r"\\?\UNC\wsl.localhost\Debian"),)
+        );
+        assert_ne!(
+            ubuntu,
+            legacy_file_identity(0, 43, std::ffi::OsStr::new(r"\\?\UNC\wsl.localhost\Ubuntu"),)
+        );
+        let native_prefix = std::ffi::OsString::from_wide(&[b'X' as u16, 0xD800, b'\\' as u16]);
+        let replacement_prefix =
+            std::ffi::OsString::from_wide(&[b'X' as u16, 0xFFFD, b'\\' as u16]);
+        assert_ne!(
+            legacy_file_identity(0, 42, &native_prefix),
+            legacy_file_identity(0, 42, &replacement_prefix)
+        );
     }
 
     #[test]
