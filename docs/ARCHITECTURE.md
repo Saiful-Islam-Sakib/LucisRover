@@ -154,7 +154,7 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
   `cargo fmt --check` gate every push (`.github/workflows/ci.yml`).
 - `scripts/ui-smoke.ps1` runs scripted UI scenes through the self-snapshot harness with asserted
   readiness; `scripts/perf-gate.ps1` enforces coarse index budgets. Both run in
-  `.github/workflows/regression.yml`. See `docs/PERF.md`.
+  `.github/workflows/regression.yml`, which also gates releases. See `docs/PERF.md`.
 - Architecture decisions are recorded in `docs/adr/`.
 ## Rendering
 

@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "website/**"
+      - "scripts/check-website.ps1"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -25,6 +26,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check links and assets
+        shell: pwsh
+        run: ./scripts/check-website.ps1
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

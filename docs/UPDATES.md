@@ -142,11 +142,21 @@ Release notes: `scripts\package.ps1 -Notes notes.txt`.
 Workflows:
 - `.github/workflows/ci.yml` (**Checks**): runs format, clippy (`-D warnings`) and tests on
   every push and pull request.
-- `.github/workflows/release.yml` (**Release**): runs the same checks first, then builds,
-  signs, makes the installer and publishes a GitHub release. It sets `LUCIS_ROVER_UPDATE_REPO`
+- `.github/workflows/regression.yml` (**Regression**): UI smoke and index performance gate on
+  every push and pull request, in parallel with Checks.
+- `.github/workflows/release.yml` (**Release**): runs Checks and Regression first (in parallel)
+  and publishes only if both pass; then builds, signs, makes the installer and publishes a
+  GitHub release. It sets `LUCIS_ROVER_UPDATE_REPO`
   to the repository, so the app's default update source is that repository and nobody needs
-  to set it in Settings.
-- `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache).
+  to set it in Settings. If Regression fails only in a release run, open the uploaded
+  `ui-smoke` screenshots before re-running; hosted runners render through WARP and can fail
+  for reasons unrelated to the app.
+- `.github/workflows/pages.yml` (**Website**): checks the site's local links and assets
+  (`scripts/check-website.ps1`), then deploys `website/` to GitHub Pages.
+- `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache). CI
+  builds without debug info (`CARGO_PROFILE_DEV_DEBUG=0`) to keep builds and caches small.
+  Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only
+  Checks saves; Release keeps its own release-profile cache.
 
 One-time setup:
 1. Push the project to GitHub.

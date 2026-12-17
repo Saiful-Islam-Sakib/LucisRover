@@ -1,7 +1,7 @@
 # Builds, signs and publishes a release. Two ways to start it:
 #   - One click: Actions > Release > Run workflow, pick patch / minor / major. The version in
-#     crates/lucis-rover/Cargo.toml is bumped, and after checks + build succeed the bump is
-#     committed, tagged and published.
+#     crates/lucis-rover/Cargo.toml is bumped, and after checks, regression + build succeed the
+#     bump is committed, tagged and published.
 #   - Tag push: git tag v0.1.1; git push origin v0.1.1 (the tag must match the Cargo version).
 # Needs the repository secret RELEASE_KEY (the release key, never the root key). See docs/UPDATES.md.
 name: Release
@@ -28,8 +28,11 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
+  regression:
+    uses: ./.github/workflows/regression.yml
+
   release:
-    needs: checks
+    needs: [checks, regression]
     runs-on: windows-latest
     permissions:
       contents: write

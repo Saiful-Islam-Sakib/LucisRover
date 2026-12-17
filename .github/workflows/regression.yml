@@ -1,5 +1,7 @@
-# UI smoke and coarse performance regression on Windows. Separate from Checks so a runner
-# rendering problem cannot block releases; promote it into ci.yml once it is proven stable.
+# UI smoke and coarse performance regression on Windows, on every push and pull request. The
+# release workflow also runs it and publishes only if it passes. If it fails only there, check the
+# uploaded ui-smoke screenshots before re-running: hosted runners render through WARP and can
+# occasionally fail for reasons unrelated to the app.
 name: Regression
 
 on:
@@ -7,13 +9,15 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: regression-${{ github.ref }}
-  cancel-in-progress: true
+  # In a workflow_call, github.workflow is the caller ("Release"), so it never cancels a release.
+  group: regression-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'Regression' }}
 
 jobs:
   ui-smoke:
@@ -21,6 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          # Reuses the Checks cache (a superset of this build) without saving a copy of its own.
+          cache-key: debug
+          save-cache: 'false'
       - name: Build
         run: cargo build -p lucis-rover
       - name: UI smoke
@@ -40,6 +48,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          cache-key: debug
+          save-cache: 'false'
       - name: Index performance gate
         shell: pwsh
         run: ./scripts/perf-gate.ps1

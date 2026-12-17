@@ -112,8 +112,9 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
 - **Evidence correction:** the original smoke script had no declared `Renderer` parameter,
   so earlier runs with `-Renderer wgpu` did not prove that wgpu was used. Current reports obtain
   the renderer from eframe's actual creation context rather than the environment or CLI request.
-- Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke). They are not
-  yet part of the release-gating Checks workflow. The hosted run on `42a9fcb` exposed a UI
+- Both run in `.github/workflows/regression.yml` (wgpu renderer for the UI smoke) on every
+  push, and the Release workflow runs it too: a release publishes only if Regression passes.
+  The hosted run on `42a9fcb` exposed a UI
   viewport mismatch: the runner realized 1024x760 while the harness expected 1200x760.
   Commit `4146b72` requests the measured 1024x760 viewport; hosted Checks `49642857751` and
   Regression `49642857676` passed. The uploaded reports confirm all fourteen scenes are idle

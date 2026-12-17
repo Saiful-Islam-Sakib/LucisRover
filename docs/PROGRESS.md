@@ -10,6 +10,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**CI caching and release gating (2026-12-17):** before this change each push restored three
+separate Rust caches (Checks 1.7 GB, UI smoke 1.3 GB, perf 0.45 GB; ~45 s restore for Checks)
+and the repository used 9.95 GB of the 10 GB Actions cache limit. The setup action now sets
+`CARGO_PROFILE_DEV_DEBUG=0` and accepts `cache-key`/`save-cache`; Checks, UI smoke and perf
+share the `debug` cache that only Checks saves. Release now needs both Checks and Regression
+(`regression.yml` gained `workflow_call`, with the same caller-aware concurrency guard as
+`ci.yml`). The Website workflow runs `scripts/check-website.ps1` (local links, assets and
+`#fragment` targets) before deploying. actionlint passes on all workflows.
 **Brand identity (2026-12-17):** new logo designed with the user layer by layer: no
 container, classic folder, `>` prompt leading into a file tree, blue→purple gradient with a
 white mark (sources and guide: `assets/brand/`). `scripts\brand-icons.ps1` renders the SVGs

@@ -1,5 +1,15 @@
 name: Set up build tools
 description: Rust GNU toolchain, MinGW binutils (dlltool, as, windres) and the cargo cache (see docs/BUILDING.md).
+inputs:
+  cache-key:
+    description: >-
+      Jobs with the same key share one Rust build cache. Leave empty for a cache of the job's own.
+    default: ''
+  save-cache:
+    description: >-
+      Whether this job saves the cache. With a shared key, let only the job that builds the most
+      (Checks) save it; others only restore it.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -15,7 +25,12 @@ runs:
       shell: pwsh
       run: |
         "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        # CI never attaches a debugger; without debug info, builds link faster and caches are far smaller.
+        "CARGO_PROFILE_DEV_DEBUG=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
         rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
         rustup default stable-x86_64-pc-windows-gnu
 
     - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache == 'true' }}
