@@ -10,6 +10,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**First public release (2026-12-17):** tag `v0.1.0` ran the Release workflow (run
+`50000703199`): checks, build, packaging, draft readback and publication all succeeded.
+https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.0 is the public latest
+release with the installer, update ZIP, `update.json` and `SHA256SUMS.txt`. Binaries are not
+Authenticode-signed; Windows may show SmartScreen warnings until SignPath signing is active.
+
 **SignPath Foundation preparation (2026-12-17):** added root `CODE_SIGNING.md` and
 `PRIVACY.md`, a README "Code signing policy" section, and release-note links to both pages.
 The privacy policy reflects the code: no telemetry/analytics/crash reporting; the default
