@@ -110,6 +110,8 @@ jobs:
           Write-Host "Releasing $cur -> $v"
 
       - uses: ./.github/actions/setup
+        with:
+          cache-key: release
 
       - name: Update lockfile for the version bump
         if: github.event_name == 'workflow_dispatch' && steps.version.outputs.retry != 'true'

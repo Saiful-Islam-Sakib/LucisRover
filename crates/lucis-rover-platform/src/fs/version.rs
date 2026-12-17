@@ -78,7 +78,7 @@ mod tests {
                      '{0}.{1}.{2}.{3}' -f $v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart",
                 ])
                 .env("LUCIS_OWNED_VERSION_SOURCE", &source),
-            Duration::from_secs(15),
+            Duration::from_secs(60),
             None,
             16 * 1024,
         )

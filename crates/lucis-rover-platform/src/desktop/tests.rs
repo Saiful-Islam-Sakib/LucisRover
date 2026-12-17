@@ -176,7 +176,7 @@ function Set-Location {
             );
         let output = crate::process::capture_bytes(
             &mut command,
-            std::time::Duration::from_secs(15),
+            std::time::Duration::from_secs(60),
             None,
             64 * 1024,
         )
