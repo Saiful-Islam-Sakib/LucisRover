@@ -11,12 +11,12 @@ Windows only. The toolchain uses Rust's **GNU** target because this machine has 
    rustup default stable
    rustup component add clippy rustfmt
    ```
-2. **MinGW binutils (dlltool + as).** The `windows` crate's raw-dylib imports need a real `dlltool` and the `as` assembler. Rust's bundled `dlltool` lacks `as`, so install WinLibs (GCC UCRT build):
+2. **MinGW binutils (dlltool, as, windres).** The `windows` crate's raw-dylib imports need a real `dlltool` and the `as` assembler, and the build scripts use `windres` to embed the application icon. Rust's bundled `dlltool` lacks `as`, so install WinLibs (GCC UCRT build):
    - Download the WinLibs UCRT x86_64 zip (posix threads, without LLVM) from <https://winlibs.com/> or its GitHub releases, and check its SHA-256 against the published value.
    - Extract to `%LOCALAPPDATA%\Programs\winlibs` so that `%LOCALAPPDATA%\Programs\winlibs\mingw64\bin\dlltool.exe` exists.
    - Add `%LOCALAPPDATA%\Programs\winlibs\mingw64\bin` to the user `PATH`.
    - (`winget install BrechtSanders.WinLibs.POSIX.UCRT` also works when winget downloads aren't stalled.)
-3. `.cargo/config.toml` sets `-C link-self-contained=yes` so binaries link Rust's bundled MinGW runtime; WinLibs is only used for `dlltool`/`as`.
+3. `.cargo/config.toml` sets `-C link-self-contained=yes` so binaries link Rust's bundled MinGW runtime; WinLibs is only used for `dlltool`/`as`/`windres`. Set `WINDRES` if `windres` isn't on `PATH`.
 
 If a shell was opened before PATH changed:
 

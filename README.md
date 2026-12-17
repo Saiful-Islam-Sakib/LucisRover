@@ -1,6 +1,41 @@
-# 🧭 Lucis Rover File Manager
+<p align="center">
+  <img src="assets/brand/lucis-rover.svg" alt="Lucis Rover logo" width="96" height="96">
+</p>
 
-**An open-source, Rust-powered file and storage manager for Windows, licensed under Apache-2.0.** Browse with tabs or two panes, inspect files, plan and undo operations, search across folders, and manage supported storage and integrations from one app. Lucis Rover is a standalone application, **not** an Explorer shell replacement. 🌐 **Website:** https://saiful-islam-sakib.github.io/LucisRover/ Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
+<h1 align="center">Lucis Rover File Manager</h1>
+
+<p align="center">
+  An open-source file and storage manager for Windows, licensed under Apache-2.0.
+  Browse with tabs or two panes, inspect files, plan and undo operations, search across folders,
+  and manage supported storage and integrations from one app.
+</p>
+
+<p align="center">
+  <strong>Developer:</strong> <a href="https://github.com/Saiful-Islam-Sakib">Saiful Islam Sakib</a>
+</p>
+
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-language-000000?logo=rust&logoColor=white"></a>
+  <a href="https://www.egui.rs/"><img alt="egui" src="https://img.shields.io/badge/egui-GUI-5B4BDB"></a>
+  <a href="https://www.microsoft.com/windows"><img alt="Windows" src="https://img.shields.io/badge/Windows-platform-0078D4?logo=windows&logoColor=white"></a>
+  <a href="https://webassembly.org/"><img alt="WebAssembly plugins" src="https://img.shields.io/badge/WebAssembly-plugins-654FF0?logo=webassembly&logoColor=white"></a>
+  <a href="https://github.com/features/actions"><img alt="GitHub Actions" src="https://img.shields.io/badge/GitHub_Actions-CI%2FCD-2088FF?logo=githubactions&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="docs/FEATURE_GUIDE.md">Features</a> ·
+  <a href="docs/TECHNICAL_GUIDE.md">Technical guide</a> ·
+  <a href="docs/BUILDING.md">Build guide</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/UPDATES.md">Updates</a> ·
+  <a href="docs/PLUGINS.md">Plugins</a> ·
+  <a href="https://saiful-islam-sakib.github.io/LucisRover/">Website</a>
+</p>
+
+<p align="center">
+  Lucis Rover is a standalone application, <strong>not</strong> an Explorer shell replacement.
+  Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
+</p>
 
 > **Project status:** Active development. The code and automated UI gates pass, but the [release/integration verification gate](docs/plans/optional-integrations/05-verification.md) is **not complete**. The Sandbox installer evidence is partial; do not treat it as a production-certified release.
 

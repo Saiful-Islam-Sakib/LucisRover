@@ -38,6 +38,7 @@ OutputBaseFilename=LucisRover-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\assets\brand\lucis-rover.ico
 UninstallDisplayIcon={app}\LucisRover.exe
 CloseApplications=yes
 RestartApplications=no

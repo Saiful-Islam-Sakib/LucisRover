@@ -1,4 +1,5 @@
 pub(crate) mod accessibility;
+pub(crate) mod app_icon;
 pub(crate) mod chrome;
 pub(crate) mod fonts;
 pub(crate) mod formatting;

@@ -10,6 +10,18 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Brand identity (2026-12-17):** new logo designed with the user layer by layer: no
+container, classic folder, `>` prompt leading into a file tree, blue→purple gradient with a
+white mark (sources and guide: `assets/brand/`). `scripts\brand-icons.ps1` renders the SVGs
+with headless Edge into `lucis-rover.ico` (16–256 px; ≤24 px use the simplified
+`lucis-rover-small.svg`), `lucis-rover-256.png`, and the website copies. `build-support/
+windows_icon.rs` embeds the icon in `LucisRover.exe`, the launcher and the elevated helper by
+writing a `.res` and converting it with binutils `windres` (no C preprocessor needed, so CI's
+binutils-only MSYS2 setup works); the existing manifests remain intact (verified via
+`FindResource`). The app sets the same artwork as the window icon (eframe otherwise uses its
+egui default); the live window reported 48/24 px icons with the logo. The installer uses it
+via `SetupIconFile`. Website pages and README use the new logo; favicons are `favicon.svg`
+(small drawing) plus `favicon.ico`.
 **Project website (2026-12-17):** static site in `website/` (plain HTML/CSS + a small script
 that points Download buttons at the latest release's `LucisRover-*-setup.exe` via the GitHub
 API, falling back to `/releases/latest`). Pages: home, features, download (requirements,

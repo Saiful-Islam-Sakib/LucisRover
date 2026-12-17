@@ -1,5 +1,5 @@
 name: Set up build tools
-description: Rust GNU toolchain, MinGW binutils (dlltool, as) and the cargo cache (see docs/BUILDING.md).
+description: Rust GNU toolchain, MinGW binutils (dlltool, as, windres) and the cargo cache (see docs/BUILDING.md).
 runs:
   using: composite
   steps:

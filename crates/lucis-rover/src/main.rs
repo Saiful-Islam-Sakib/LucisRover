@@ -99,13 +99,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let window_size = crate::snapshot::test_viewport_size()
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
         .unwrap_or([1200.0, 760.0]);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Lucis Rover File Manager")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_inner_size(window_size)
+        .with_min_inner_size([640.0, 400.0]);
+    if let Some(icon) = ui::app_icon::app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Lucis Rover File Manager")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_inner_size(window_size)
-            .with_min_inner_size([640.0, 400.0]),
+        viewport,
         renderer: renderer(),
         wgpu_options: renderer_config(),
         ..Default::default()

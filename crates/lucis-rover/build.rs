@@ -1,13 +1,17 @@
-//! Embeds a Windows manifest that opts in to paths longer than 260 characters
-//! (it takes effect once the system-wide LongPathsEnabled switch is on).
+//! Embeds the application icon and a Windows manifest that opts in to paths longer than 260
+//! characters (it takes effect once the system-wide LongPathsEnabled switch is on).
 #[path = "src/build_metadata.rs"]
 mod build_metadata;
+#[path = "../../build-support/windows_icon.rs"]
+mod windows_icon;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LUCIS_ROVER_BUILD_ID");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../build-support/windows_icon.rs");
     emit_build_identity();
+    windows_icon::embed();
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         use embed_manifest::manifest::{DpiAwareness, Setting};
         embed_manifest::embed_manifest(
