@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download — Lucis Rover</title>
+  <meta name="description" content="Download the Lucis Rover installer for Windows from GitHub Releases. Free and open source under Apache-2.0.">
+  <link rel="canonical" href="https://saiful-islam-sakib.github.io/LucisRover/download.html">
+  <meta property="og:title" content="Download Lucis Rover">
+  <meta property="og:description" content="Free, open-source file manager for Windows.">
+  <meta property="og:image" content="https://saiful-islam-sakib.github.io/LucisRover/assets/screenshots/main.jpg">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="30" height="30">Lucis Rover</a>
+      <nav class="nav" aria-label="Main">
+        <a href="./">Home</a>
+        <a href="features.html">Features</a>
+        <a href="download.html" aria-current="page">Download</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section>
+      <div class="wrap prose">
+        <h1>Download Lucis Rover</h1>
+        <p class="section-lead">Latest release: <strong data-latest-version>see GitHub Releases</strong>. Every release is built from a tagged commit by GitHub Actions.</p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest" data-latest-installer>⬇ Download installer (.exe)</a>
+          <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover/releases">All releases &amp; release notes</a>
+        </div>
+
+        <div class="note" style="margin-top:2rem" role="note">
+          <p><strong>Early release.</strong> Lucis Rover is under active development and its full release verification is not complete yet. Keep backups of important data.</p>
+        </div>
+
+        <h2>Requirements</h2>
+        <ul>
+          <li>Windows 11 (64-bit, x64). Windows 10 22H2 is best effort.</li>
+          <li>No other runtime is needed for ordinary file browsing.</li>
+          <li>Optional: Everything, Git, rclone + WinFsp, and WSL 2 enable extra features. You can choose them in setup or later in <strong>Settings → Components</strong>.</li>
+        </ul>
+
+        <h2>Install</h2>
+        <ol class="steps">
+          <li>Download <code>LucisRover-&lt;version&gt;-setup.exe</code> from the release's <strong>Assets</strong>.</li>
+          <li>Run it. If Windows SmartScreen says “Windows protected your PC”, choose <strong>More info → Run anyway</strong>. This appears because the installer is not code-signed yet (see below).</li>
+          <li>Pick the optional components you want, then finish setup. Updates are offered inside the app under <strong>Settings → Updates</strong>.</li>
+        </ol>
+        <p>The <code>lucis-rover-&lt;version&gt;.zip</code> asset is the signed package used by the in-app updater; you don't need it for a first installation.</p>
+
+        <h2>Verify your download (optional)</h2>
+        <p>Each release includes <code>SHA256SUMS.txt</code>. In PowerShell, compare its value with:</p>
+        <p><code>Get-FileHash .\LucisRover-&lt;version&gt;-setup.exe -Algorithm SHA256</code></p>
+
+        <h2 id="code-signing">Code signing policy</h2>
+        <p>Free code signing provided by <a href="https://about.signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a> — <strong>once the project's pending application is approved</strong>. Until then, published binaries are not Authenticode-signed, so Windows may show an unknown-publisher warning. Read the full <a href="code-signing.html">code signing policy</a>.</p>
+
+        <h2>Build from source</h2>
+        <p>Lucis Rover is open source under the Apache-2.0 license. See the <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/BUILDING.md">build instructions</a> on GitHub.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="code-signing.html">Code signing policy</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

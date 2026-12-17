@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy — Lucis Rover</title>
+  <meta name="description" content="Lucis Rover has no telemetry, analytics, ads or accounts. Learn what stays on your PC and when the app connects to the network.">
+  <link rel="canonical" href="https://saiful-islam-sakib.github.io/LucisRover/privacy.html">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="30" height="30">Lucis Rover</a>
+      <nav class="nav" aria-label="Main">
+        <a href="./">Home</a>
+        <a href="features.html">Features</a>
+        <a href="download.html">Download</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section>
+      <div class="wrap prose">
+        <h1>Privacy policy</h1>
+        <p>Lucis Rover is a desktop file manager. It does not include telemetry, analytics, advertising, crash reporting or user accounts. The project maintainer does not receive data from the app.</p>
+        <p>This website is hosted on GitHub Pages and uses no cookies or analytics. Download buttons ask the public GitHub API for the latest release; GitHub receives standard connection information for that request and for downloads.</p>
+
+        <h2>Data stored on your PC</h2>
+        <p>Settings, session state, bookmarks, tags, workspaces, saved searches, operation history and search indexes are stored locally in your Windows user profile, or beside the app in portable mode. Lucis Rover does not upload them.</p>
+        <p>Cloud connection settings stay on your PC. Their encryption key is stored in Windows Credential Manager. Diagnostics in <strong>Settings → About</strong> are copied to the clipboard only when you choose to copy them after previewing them.</p>
+
+        <h2>When Lucis Rover connects to the network</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Purpose</th><th scope="col">When it happens</th><th scope="col">Who receives the request</th></tr></thead>
+            <tbody>
+              <tr><td>Lucis Rover update check</td><td>At startup by default. Choose <strong>Manual</strong> under <strong>Settings → Updates</strong> to check only when you ask.</td><td>GitHub, or the update URL/folder you configure</td></tr>
+              <tr><td>Update download</td><td>When you install an update, or automatically if you choose <strong>Install automatically</strong></td><td>GitHub, or your configured update source</td></tr>
+              <tr><td>Optional components (Everything, Git, rclone, WinFsp)</td><td>Only when you select them in setup or choose install/update/check actions in <strong>Settings → Components</strong></td><td>Windows Package Manager (WinGet) sources and GitHub</td></tr>
+              <tr><td>Locations and services you use</td><td>When you open network shares or mapped drives, or connect cloud storage</td><td>The servers or cloud providers you choose</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>These requests include standard connection information, such as your IP address, received by the services above under their own privacy policies; see GitHub's <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">privacy statement</a>. Silent installation does not download optional software.</p>
+        <p>Separately installed applications, such as Everything, Git, rclone and WinFsp, follow their own publishers' privacy policies.</p>
+
+        <h2>Contact</h2>
+        <p>Ask privacy questions through the project's <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/issues">GitHub Issues</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="code-signing.html">Code signing policy</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

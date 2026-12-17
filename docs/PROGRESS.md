@@ -10,6 +10,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Project website (2026-12-17):** static site in `website/` (plain HTML/CSS + a small script
+that points Download buttons at the latest release's `LucisRover-*-setup.exe` via the GitHub
+API, falling back to `/releases/latest`). Pages: home, features, download (requirements,
+SmartScreen guidance, SHA-256 verification, SignPath "Code signing policy" wording), code
+signing policy, privacy, 404, robots/sitemap. Deployed by `.github/workflows/pages.yml`
+(GitHub Pages, Actions source) on pushes touching `website/**`:
+https://saiful-islam-sakib.github.io/LucisRover/. Screenshots come from the real app via
+`scripts\website-screenshots.ps1` (release build, wgpu, fresh configs, generic sample on a
+temporary SUBST drive so no personal paths appear; JPEG output). Re-run it after UI changes.
+Known UI issue visible in `dual.jpg`: narrow per-pane toolbars overlap the terminal/sort icons.
 **First public release (2026-12-17):** tag `v0.1.0` ran the Release workflow (run
 `50000703199`): checks, build, packaging, draft readback and publication all succeeded.
 https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.0 is the public latest

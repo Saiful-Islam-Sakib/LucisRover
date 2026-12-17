@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Features — Lucis Rover</title>
+  <meta name="description" content="Everything Lucis Rover can do: tabs and dual panes, safe undoable file operations, search, archives, inspection, storage management, Linux partitions through WSL 2, network and cloud drives.">
+  <link rel="canonical" href="https://saiful-islam-sakib.github.io/LucisRover/features.html">
+  <meta property="og:title" content="Lucis Rover features">
+  <meta property="og:description" content="Tabs, dual panes, safe undoable file operations, search, archives, storage tools and more.">
+  <meta property="og:image" content="https://saiful-islam-sakib.github.io/LucisRover/assets/screenshots/dual.jpg">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="30" height="30">Lucis Rover</a>
+      <nav class="nav" aria-label="Main">
+        <a href="./">Home</a>
+        <a href="features.html" aria-current="page">Features</a>
+        <a href="download.html">Download</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section>
+      <div class="wrap">
+        <h1>Features</h1>
+        <p class="section-lead">Lucis Rover is a standalone file and storage manager. It does not replace the Windows shell; you can use it next to File Explorer.</p>
+
+        <div class="feature-row">
+          <div>
+            <h2>Navigate</h2>
+            <ul>
+              <li>Tabs, two panes and swap/mirror between them</li>
+              <li>Breadcrumbs, address completion and folder history</li>
+              <li>Details, icon and column (Miller) views</li>
+              <li>Bookmarks, recent locations, tags and workspaces</li>
+              <li>Built-in terminal and a keyboard command palette</li>
+            </ul>
+          </div>
+          <img src="assets/screenshots/dual.jpg" width="1800" height="1140" loading="lazy" alt="Dual pane view">
+        </div>
+
+        <div class="feature-row">
+          <div>
+            <h2>Work safely</h2>
+            <ul>
+              <li>Preview transfers and name conflicts before anything changes</li>
+              <li>Queue copy, move and delete in the background</li>
+              <li>Recycle Bin where supported, with a separate permanent-delete confirmation</li>
+              <li>Undo and redo eligible operations, kept across restarts</li>
+              <li>Bulk rename, checksums, file and folder comparison, and a collection basket</li>
+            </ul>
+          </div>
+          <img src="assets/screenshots/main.jpg" width="1800" height="1140" loading="lazy" alt="Main window with details pane">
+        </div>
+
+        <div class="feature-row">
+          <div>
+            <h2>Archives</h2>
+            <ul>
+              <li>Browse supported archive formats in a read-only tab or window</li>
+              <li>Open a single file as a temporary copy — the archive is not modified</li>
+              <li>Extract archives or create new ones as separate operations</li>
+            </ul>
+          </div>
+          <img src="assets/screenshots/archive.jpg" width="1800" height="1140" loading="lazy" alt="ZIP archive opened in a read-only tab">
+        </div>
+
+        <div class="feature-row">
+          <div>
+            <h2>Personalize</h2>
+            <ul>
+              <li>Light, dark and system themes with several color schemes and high contrast</li>
+              <li>Accent and folder colors, views and sorting defaults</li>
+              <li>Customizable keyboard shortcuts and searchable settings</li>
+              <li>Sandboxed WebAssembly plugins for previews, columns and actions</li>
+            </ul>
+          </div>
+          <img src="assets/screenshots/settings.jpg" width="1800" height="1140" loading="lazy" alt="Settings window">
+        </div>
+      </div>
+    </section>
+
+    <section class="alt">
+      <div class="wrap">
+        <h2>More tools</h2>
+        <div class="grid">
+          <div class="card"><h3>🔎 Search</h3><p>Folder filter, recursive name and content search (including common documents), saved searches, and optional Everything or Windows Search.</p></div>
+          <div class="card"><h3>📊 Disk usage &amp; duplicates</h3><p>Treemap and sunburst charts show what takes space; the duplicate finder helps you reclaim it.</p></div>
+          <div class="card"><h3>🖼️ Inspect</h3><p>Quick Look, a details pane, properties, metadata, previews, folder sizes and Git status when Git is installed.</p></div>
+          <div class="card"><h3>💽 Storage</h3><p>Disk and volume inventory, image mounting, safe eject and drive health information.</p></div>
+          <div class="card"><h3>🐧 Linux support</h3><p>Browse WSL distributions and explicitly mount supported Linux partitions on a separate disk through WSL 2. A Linux partition on the Windows system disk is not supported.</p></div>
+          <div class="card"><h3>🌐 Network &amp; cloud</h3><p>Network shares and mapped drives; optional cloud drives using rclone and WinFsp.</p></div>
+          <div class="card"><h3>🔐 Secure updates</h3><p>Updates are verified with two-level Ed25519 signatures, and the launcher can roll back to a working version.</p></div>
+          <div class="card"><h3>🧱 Least privilege</h3><p>The app never runs elevated. Disk operations go through a small helper that asks for permission only when needed.</p></div>
+        </div>
+        <p style="margin-top:1.5rem">Details, prerequisites and limits are in the <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/FEATURE_GUIDE.md">feature guide</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="code-signing.html">Code signing policy</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
