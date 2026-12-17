@@ -10,6 +10,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Release v0.1.1 (2026-12-17):** patch release for the new logo, prepared through PR #2
+(version bump + `docs/release-notes/v0.1.1.md`) and published by tagging the merge commit
+`22b73f8`. Release run `50119418686` ran Checks and Regression in parallel (first use of the
+Regression release gate; both passed) before building, signing and publishing. Verified
+afterwards: v0.1.1 is the public latest release with setup EXE, update ZIP, `update.json`
+(version 0.1.1) and `SHA256SUMS.txt`; all checksums match; the published installer and the
+`LucisRover.exe` inside the update ZIP carry the new icon. Changes now go through branches
+and pull requests (see CONTRIBUTING.md); PR #1 fixed the Pages deploy (separate build/deploy
+jobs) and removed duplicate PR runs.
 **CI caching and release gating (2026-12-17):** before this change each push restored three
 separate Rust caches (Checks 1.7 GB, UI smoke 1.3 GB, perf 0.45 GB; ~45 s restore for Checks)
 and the repository used 9.95 GB of the 10 GB Actions cache limit. The setup action now sets
