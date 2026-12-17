@@ -7,8 +7,8 @@ inputs:
     default: ''
   save-cache:
     description: >-
-      Whether this job saves the cache. With a shared key, let only the job that builds the most
-      (Checks) save it; others only restore it.
+      Whether this job saves the cache. The Checks job saves the shared debug cache; Release cache
+      saves the separate release cache.
     default: 'true'
 runs:
   using: composite

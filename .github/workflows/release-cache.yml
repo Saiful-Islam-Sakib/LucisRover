@@ -1,0 +1,35 @@
+name: Release cache
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - crates/**
+      - build-support/**
+      - assets/brand/**
+      - .github/actions/setup/action.yml
+      - .github/workflows/release-cache.yml
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: release
+      - name: Build release packages
+        run: cargo build --locked --release -p lucis-rover-release -p lucis-rover -p lucis-rover-helper -p lucis-rover-launcher

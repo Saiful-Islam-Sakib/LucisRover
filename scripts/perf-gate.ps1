@@ -32,9 +32,19 @@ function Get-Ms([string]$text) {
 
 try {
     New-Item -ItemType Directory -Path $fixture | Out-Null
-    for ($i = 0; $i -lt $Files; $i++) {
-        [IO.File]::Create((Join-Path $fixture ("file-{0:D6}.txt" -f $i))).Dispose()
+    Add-Type -TypeDefinition @'
+using System.IO;
+using System.Threading.Tasks;
+
+public static class PerfFixture {
+    public static void Create(string root, int files) {
+        Parallel.For(0, files, i => {
+            using (var file = File.Create(Path.Combine(root, string.Format("file-{0:D6}.txt", i)))) { }
+        });
     }
+}
+'@
+    [PerfFixture]::Create($fixture, $Files)
     $cargo = @("run", "--quiet", "--manifest-path", $manifest, "-p", "lucis-rover-index", "--example", "bench")
     if ($Release) { $cargo += "--release" }
     $output = & cargo @cargo -- "$fixture\" "ext:txt" 2>&1 | ForEach-Object { "$_" }

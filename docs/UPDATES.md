@@ -156,8 +156,10 @@ Workflows:
   GitHub Pages only from master.
 - `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache). CI
   builds without debug info (`CARGO_PROFILE_DEV_DEBUG=0`) to keep builds and caches small.
-  Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only
-  Checks saves; Release keeps its own release-profile cache.
+  Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only Checks
+  saves. `.github/workflows/release-cache.yml` warms the release-profile cache on relevant
+  master pushes and weekly; it can also be started manually. Release restores that cache
+  (`cache-key: release`).
 
 One-time setup:
 1. Push the project to GitHub.
