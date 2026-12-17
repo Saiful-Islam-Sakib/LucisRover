@@ -192,8 +192,8 @@ The same build outputs are also retained as workflow artifacts.
 
 People download from the repository's **Releases** section:
 <https://github.com/Saiful-Islam-Sakib/LucisRover/releases>. No release is published merely by
-pushing ordinary development commits. A private repository's releases require repository
-access; adding this workflow does not make the repository or its downloads public.
+pushing ordinary development commits. The repository is public, so published releases are
+downloadable without repository membership. No public binary release has been published yet.
 
 The Ed25519 signature protects **in-app updates**, not Windows Authenticode publisher identity.
 Without a separate Windows code-signing certificate, Windows can show an unknown-publisher or

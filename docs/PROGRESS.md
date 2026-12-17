@@ -10,6 +10,20 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Public open-source publication (2026-12-17):** at the user's explicit request,
+`Saiful-Islam-Sakib/LucisRover` is now a **public** GitHub repository under the existing
+Apache-2.0 license and approved copyright notice. README and delivery instructions now reflect
+public source/download access. No binary release was published and Authenticode signing has
+not been enabled; making the source public does not itself obtain SignPath approval.
+
+Before changing visibility, a local redacted Gitleaks scan covered all 771 commits. Its two
+findings were historical release-certificate public keys, confirmed against their accompanying
+public-key files. A separate exact-value scan of all 3,475 historical blobs found neither of
+the current private signing keys. No private-key values were printed or added to the repository; private
+key/credential ignore rules remain in place. These checks are publication precautions, not a
+claim of a complete security audit. Existing historical private-repository notes below describe
+the state at their respective checkpoints.
+
 **Installer and GitHub Releases (2026-12-17):** setup now displays the actual
 project license and project/support/releases links, requires explicit opt-in for the Windows
 long-path setting, and no longer recursively deletes untracked versions/downloads on uninstall.

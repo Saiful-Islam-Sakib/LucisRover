@@ -1,6 +1,6 @@
 # 🧭 Lucis Rover File Manager
 
-**A Rust-powered file and storage manager for Windows.** Browse with tabs or two panes, inspect files, plan and undo operations, search across folders, and manage supported storage and integrations from one app. Lucis Rover is a standalone application, **not** an Explorer shell replacement. Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
+**An open-source, Rust-powered file and storage manager for Windows, licensed under Apache-2.0.** Browse with tabs or two panes, inspect files, plan and undo operations, search across folders, and manage supported storage and integrations from one app. Lucis Rover is a standalone application, **not** an Explorer shell replacement. Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
 
 > **Project status:** Active development. The code and automated UI gates pass, but the [release/integration verification gate](docs/plans/optional-integrations/05-verification.md) is **not complete**. The Sandbox installer evidence is partial; do not treat it as a production-certified release.
 
@@ -21,7 +21,7 @@ Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows,
 
 ## 🚀 Getting started
 
-1. Open **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases)** and download `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. Releases are visible only to repository collaborators while this repository is private. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
+1. Installer downloads will appear in **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases)**; **no public binary release has been published yet**. When available, download `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. Published releases are publicly downloadable. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
 2. For a local **development** build, follow [Windows build prerequisites](docs/BUILDING.md), then run:
 
    ```powershell
