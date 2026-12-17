@@ -14,8 +14,9 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 release-profile dependencies and application packages on relevant master pushes, weekly, or
 manually; Release restores that cache. The 100,000-file perf fixture now uses parallel file
 creation instead of a sequential PowerShell loop. Increased the two PowerShell-backed Windows
-test timeouts from 15 to 60 seconds to reduce failures on busy hosted runners. Awaiting PR checks
-and hosted timing evidence; this change does not alter the release LTO settings.
+test timeouts from 15 to 60 seconds to reduce failures on busy hosted runners. Local and PR checks
+pass; the first hosted cache warm and subsequent release timing measurement remain pending. This
+change does not alter the release LTO settings.
 
 **Release v0.1.1 (2026-12-17):** patch release for the new logo, prepared through PR #2
 (version bump + `docs/release-notes/v0.1.1.md`) and published by tagging the merge commit
