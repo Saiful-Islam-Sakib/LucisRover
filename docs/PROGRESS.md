@@ -15,8 +15,11 @@ release-profile dependencies and application packages on relevant master pushes,
 manually; Release restores that cache. The 100,000-file perf fixture now uses parallel file
 creation instead of a sequential PowerShell loop. Increased the two PowerShell-backed Windows
 test timeouts from 15 to 60 seconds to reduce failures on busy hosted runners. Local and PR checks
-pass; the first hosted cache warm and subsequent release timing measurement remain pending. This
-change does not alter the release LTO settings.
+pass. The first master cache warm (run `50138380358`) succeeded: its release build took 12m59s
+and saved a 710 MB cache on `refs/heads/master`. Actual release-time savings remain unmeasured
+until a later release uses it. PR #5 limits cache warming to Cargo manifests, the lockfile,
+Cargo configuration and shared setup changes; source-only pushes do not trigger it. This change
+does not alter the release LTO settings.
 
 **Release v0.1.1 (2026-12-17):** patch release for the new logo, prepared through PR #2
 (version bump + `docs/release-notes/v0.1.1.md`) and published by tagging the merge commit
