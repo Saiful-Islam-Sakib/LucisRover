@@ -76,6 +76,14 @@ native Pane with virtual mutation targets. Preserve bounded streaming/backpressu
 explicit diagnostics and accepted-work lifetime. The archive backend is a read-only example;
 the interface does not yet abstract every provider's metadata/read/mutation operation.
 
+## Branches and pull requests
+
+Don't push to `master` directly. Work on a branch (`feat/…`, `fix/…`, `ci/…`, `docs/…`), open a
+pull request against `master`, and merge once **Checks** and **Regression** pass (and the
+**Website** check, for site changes). Pull requests run the checks through the `pull_request`
+trigger; pushes run them only on `master`, so each change is checked once per stage. The
+website deploys only from `master`.
+
 ## Commits
 
 Write an imperative subject (`fix(ops): …`, `feat(core): …`). Include in the body what was

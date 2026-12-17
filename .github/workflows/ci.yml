@@ -1,10 +1,11 @@
-# Format, lint and tests on every push and pull request; also run by the release workflow,
+# Format, lint and tests on pull requests and pushes to master; also run by the release workflow,
 # which publishes only if these pass.
 name: Checks
 
 on:
+  # Pull requests run through pull_request; push runs only for master (merges).
   push:
-    branches: ['**']
+    branches: [master]
   pull_request:
   workflow_call:
 
