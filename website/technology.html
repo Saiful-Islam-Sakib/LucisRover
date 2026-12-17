@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Technology — how Lucis Rover is built</title>
+  <meta name="description" content="A high-level look at Lucis Rover's architecture: a Rust workspace with an unelevated egui UI, a validated elevated helper, unsafe code isolated in one platform crate, owned background tasks, protected persistence, Ed25519-signed updates with rollback and sandboxed WebAssembly plugins.">
+  <link rel="canonical" href="https://saiful-islam-sakib.github.io/LucisRover/technology.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How Lucis Rover is built">
+  <meta property="og:description" content="Rust workspace, unelevated UI with a validated elevated helper, isolated unsafe code, owned tasks, protected persistence, signed updates and sandboxed plugins.">
+  <meta property="og:url" content="https://saiful-islam-sakib.github.io/LucisRover/technology.html">
+  <meta property="og:image" content="https://saiful-islam-sakib.github.io/LucisRover/assets/screenshots/dual.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="assets/favicon.svg" alt="" width="30" height="30">Lucis Rover</a>
+      <nav class="nav" aria-label="Main">
+        <a href="./">Home</a>
+        <a href="features.html">Features</a>
+        <a href="technology.html" aria-current="page">Technology</a>
+        <a href="download.html">Download</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <nav class="subnav" aria-label="Technology sections">
+    <div class="wrap">
+      <a href="#principles">Principles</a>
+      <a href="#process">Process model</a>
+      <a href="#layers">Workspace layers</a>
+      <a href="#concurrency">Concurrency</a>
+      <a href="#data">Data &amp; identity</a>
+      <a href="#updates">Signed updates</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#linux">Linux backend</a>
+      <a href="#quality">Quality gates</a>
+      <a href="#stack">Stack</a>
+    </div>
+  </nav>
+
+  <main id="main">
+    <div class="wrap hero">
+      <span class="eyebrow">For technical readers</span>
+      <h1>How Lucis Rover<br><span>is built</span></h1>
+      <p class="lead">A native Windows file manager written in Rust, designed so that a bug, a crash or a hostile input can’t silently lose your data. This page is the high-level tour; the repository has the full architecture notes and decision records.</p>
+      <div class="btn-row">
+        <a class="btn btn-primary" href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/ARCHITECTURE.md">Read ARCHITECTURE.md</a>
+        <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover">Browse the source</a>
+      </div>
+      <div class="stats">
+        <div><strong>100% Rust</strong><span>12-crate Cargo workspace</span></div>
+        <div><strong>1 crate</strong><span>allowed to use <code>unsafe</code></span></div>
+        <div><strong>1,300+</strong><span>automated tests on every push</span></div>
+        <div><strong>0</strong><span>telemetry or tracking</span></div>
+      </div>
+    </div>
+
+    <section class="chapter" id="principles">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Design principles</span>
+          <h2>Correct first, then fast</h2>
+          <p>A file manager is trusted with everything you own. These rules shape every feature.</p>
+        </div>
+        <div class="grid cols-3">
+          <div class="card"><span class="icon" aria-hidden="true">🧭</span><h3>Plan before acting</h3><p>Operations are planned as a dry run, conflicts are resolved up front, and execution follows the reviewed plan — never a guess made halfway.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🪪</span><h3>Identity, not names</h3><p>Mutations check native file identity (volume serial + file ID), so a file replaced behind your back is never the one that gets moved, recycled or undone.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🧾</span><h3>Report the truth</h3><p>Partial results, unknown effects and late failures are surfaced explicitly. Nothing is called “done” until it actually finished.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🔒</span><h3>Least privilege</h3><p>The UI never elevates. Privileged work goes through a tiny helper that accepts only a validated allow-list of requests.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🧵</span><h3>Never block the UI</h3><p>All I/O runs on owned, cancellable background tasks with bounded queues; the renderer only draws accepted snapshots.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🗂️</span><h3>Never lose settings</h3><p>Configuration is written atomically and versioned; corrupt or newer files are kept for recovery instead of being reset.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="process">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Process model</span>
+          <h2>An unelevated UI and a validated helper</h2>
+          <p>Disk, mount and MFT operations need administrator rights. Instead of elevating the whole app, Lucis Rover starts a small helper on demand — through UAC — and talks to it over a private channel.</p>
+        </div>
+        <div class="diagram">
+          <div class="process">
+            <div class="proc ui">
+              <h4>Lucis Rover (unelevated)</h4>
+              <p>egui/eframe UI, features, services, file operations, indexes, platform adapters. Runs as you, with your permissions.</p>
+            </div>
+            <div class="link-arrow" aria-hidden="true">
+              typed · versioned · allow-listed
+              <div class="line"></div>
+              one-use local named pipe
+            </div>
+            <div class="proc priv">
+              <h4>Storage helper (elevated)</h4>
+              <p>Started only when needed, exits when idle. Re-validates every volume GUID and mount path; accepts mount/remove/WSL-disk/MFT requests only — never arbitrary commands.</p>
+            </div>
+          </div>
+        </div>
+        <div class="checks">
+          <div><h4>Verified peer</h4><p>The pipe is created with a random name before the UAC prompt; the app checks the connecting process is the helper it launched.</p></div>
+          <div><h4>Bounded protocol</h4><p>Complete, size-limited frames (8 KiB requests, 64 KiB replies), timeouts on reads, and explicit “unknown outcome” for lost acknowledgments.</p></div>
+          <div><h4>Contained children</h4><p>External commands start suspended inside a private Windows job, so descendants can’t outlive their owner unnoticed.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="layers">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Workspace layers</span>
+          <h2>Dependencies point one way</h2>
+          <p>The UI depends on services and domain crates; nothing depends on the UI. All Win32, COM and WinRT code lives in one platform crate — every other crate declares <code>#![forbid(unsafe_code)]</code>, and every unsafe block carries a reviewed <code>// SAFETY:</code> justification enforced by Clippy.</p>
+        </div>
+        <div class="diagram">
+          <div class="layers">
+            <div class="layer l-ui"><strong>Presentation</strong><div class="chips"><span class="chip">lucis-rover</span><span class="chip">egui / eframe</span><span class="chip">features: state · view · controller</span></div></div>
+            <div class="layer l-svc"><strong>Services</strong><div class="chips"><span class="chip">lucis-rover-services</span><span class="chip">lucis-rover-index</span><span class="chip">lucis-rover-content</span><span class="chip">lucis-rover-plugins</span></div></div>
+            <div class="layer l-dom"><strong>Domain</strong><div class="chips"><span class="chip">lucis-rover-ops</span><span class="chip">lucis-rover-storage</span><span class="chip">lucis-rover-core</span></div></div>
+            <div class="layer l-plat"><strong>Platform (only unsafe)</strong><div class="chips"><span class="chip">lucis-rover-platform</span><span class="chip">Win32 · COM · WinRT</span></div></div>
+            <div class="layer"><strong>Separate binaries</strong><div class="chips"><span class="chip">lucis-rover-helper</span><span class="chip">lucis-rover-launcher</span><span class="chip">lucis-rover-release</span></div></div>
+          </div>
+          <p class="layer-note"><code>core</code> holds panes, tabs, history, sorting, path parsing and typed location providers with no UI or Win32 dependency. <code>ops</code> holds the planner, executor, undo journal, verification, diff, duplicates and disk usage behind a <code>Platform</code> trait — so the logic is testable headlessly.</p>
+        </div>
+        <div class="checks cols-4">
+          <div><h4>Feature anatomy</h4><p>Each feature is a folder with renderer-free <code>state</code>, an egui <code>view</code> that returns typed outcomes, and a <code>controller</code> for integration.</p></div>
+          <div><h4>One command table</h4><p>Every command’s label, shortcuts, handler and enabled rule lives in one typed table shared by the palette, menus, toolbar and keyboard.</p></div>
+          <div><h4>Typed overlays</h4><p>Dialogs register with a fixed keyboard priority, so a new dialog can’t accidentally leak keys to the file list.</p></div>
+          <div><h4>Single admission point</h4><p>One place decides whether a mutation may start while other accepted work (copies, cloud, storage, edits) is running.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="concurrency">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Concurrency</span>
+          <h2>Owned tasks, not fire-and-forget threads</h2>
+          <p>Every background job — listings, thumbnails, search, scans, copies, cloud mounts — is a named task with a cancel token, a unique generation and explicit spawn/panic results.</p>
+        </div>
+        <div class="grid">
+          <div class="card"><h3>Latest-only reads</h3><p>Read requests use a <code>LatestQuery</code>: one live task plus one pending replacement. Obsolete output is rejected by generation, so stale results can never overwrite fresh ones.</p></div>
+          <div class="card"><h3>Accepted mutations</h3><p>Writes run on feature-owned tasks with bounded FIFO outcomes. Closing the window waits for actual exit and pauses with a reason instead of abandoning work.</p></div>
+          <div class="card"><h3>Scoped invalidation</h3><p>Listing revisions and operation scopes invalidate only related caches. Folder watching uses <code>ReadDirectoryChangesW</code>; the index follows the NTFS USN journal.</p></div>
+          <div class="card"><h3>Backpressure</h3><p>Results stream through bounded channels in batches; a 100,000-file folder lists without unbounded memory growth or UI stalls.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="data">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Data &amp; identity</span>
+          <h2>Exact paths, protected settings, recoverable history</h2>
+        </div>
+        <div class="grid">
+          <div class="card"><h3>Lossless paths</h3><p>Paths stay <code>PathBuf</code>/<code>OsString</code> end to end. Names Windows tools mangle — unpaired UTF-16, trailing dots or spaces, <code>\\?\</code> namespaces — round-trip exactly through persistence.</p></div>
+          <div class="card"><h3>Revisioned JSON store</h3><p>Bounded reads, creator-bound atomic publication, cooperating-process locks and explicit recovery. Saves run off the UI thread; close waits for them.</p></div>
+          <div class="card"><h3>Undo journal</h3><p>Operations record guarded inverses tied to the actual objects they produced. Partial work is retained, and unknown effects block automatic replay.</p></div>
+          <div class="card"><h3>Rebuildable caches</h3><p>The name index (MFT reader or directory walk) and the Tantivy content index live in the cache directory and are bound to their commits, so a torn write can’t look complete.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="updates">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Supply chain</span>
+          <h2>Two-level signed updates with rollback</h2>
+          <p>Modeled on The Update Framework: an offline root key certifies rotating release keys, and the release key signs each package.</p>
+        </div>
+        <div class="diagram">
+          <div class="chain">
+            <div class="step"><b>Offline root key</b><span>Public half built into the app</span></div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="step"><b>Release key #N</b><span>Certified by the root; rotated per release</span></div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="step"><b>Ed25519 signature</b><span>Over version + SHA-256 of the package</span></div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="step"><b>Launcher</b><span>Selects a healthy version; rolls back on failed start</span></div>
+          </div>
+        </div>
+        <div class="checks cols-4">
+          <div><h4>Key retirement</h4><p>The highest certified key number is recorded in <code>trust.json</code>; lower numbers are refused from then on, even after a rollback.</p></div>
+          <div><h4>No silent replacement</h4><p>Downloads publish into new, owned directories and never overwrite existing version data.</p></div>
+          <div><h4>Live-version safety</h4><p>Lifecycle leases stop cleanup from removing a version another window is still running.</p></div>
+          <div><h4>Transparent builds</h4><p>Releases are built by GitHub Actions from tagged source, with <code>SHA256SUMS.txt</code> published alongside. See the <a href="code-signing.html">code signing policy</a>.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="plugins">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Extensibility</span>
+          <h2>Sandboxed WebAssembly plugins</h2>
+          <p>Preview and column plugins run in the <code>wasmi</code> interpreter with bounded fuel and no file, network or process access. They receive bounded input and return data the app renders. Script plugins that run real programs are separate, opt-in and confirmed by the user.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="linux">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Linux filesystems</span>
+          <h2>ext4, Btrfs and XFS through WSL 2</h2>
+          <p>Windows has no in-box ext4 or Btrfs driver, so Lucis Rover uses pluggable backends that report their capabilities.</p>
+        </div>
+        <div class="steps-wrap">
+          <ol class="steps">
+            <li><b>Attach.</b> The elevated helper attaches the whole physical disk with <code>wsl --mount --bare</code> after rechecking its identity, serial and partition offsets.</li>
+            <li><b>Identify.</b> Inside a chosen WSL distribution, the app matches the exact partition using <code>lsblk</code> JSON — ambiguous matches are refused.</li>
+            <li><b>Mount.</b> It mounts under <code>/mnt/lucis-rover</code> read-only with no journal recovery by default; read-write is an explicit, warned, reversible choice.</li>
+            <li><b>Browse.</b> Windows reaches it at <code>\\wsl.localhost\&lt;distro&gt;\mnt\lucis-rover\…</code> — in Lucis Rover and in every other app.</li>
+          </ol>
+        </div>
+        <p class="section-lead" style="margin-top:1.25rem">It never takes disks offline, formats or repartitions. Removable media, the Windows system disk and Windows-mounted volumes are rejected. A userspace ext4 backend for same-disk dual-boot setups is a research item.</p>
+      </div>
+    </section>
+
+    <section class="chapter" id="quality">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Quality gates</span>
+          <h2>Every push is checked on Windows</h2>
+          <p>GitHub Actions runs the same gates used locally, on hosted Windows runners.</p>
+        </div>
+        <div class="grid">
+          <div class="card"><h3>Lint &amp; format</h3><p><code>cargo fmt --check</code> and <code>cargo clippy --workspace --all-targets -D warnings</code>, including the documented-unsafe rule.</p></div>
+          <div class="card"><h3>Test suite</h3><p>Over 1,300 unit and integration tests, many against real owned files and native handles — never your data, Recycle Bin or devices.</p></div>
+          <div class="card"><h3>UI smoke</h3><p>Scripted scenes drive the real app through its snapshot harness on both the OpenGL (glow) and DirectX 12 (wgpu) renderers, with asserted readiness.</p></div>
+          <div class="card"><h3>Performance gate</h3><p>Index build, cache and query budgets are enforced on a synthetic 100,000-file corpus.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="stack">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">Technology stack</span>
+          <h2>Built with</h2>
+        </div>
+        <div class="stack">
+          <span>Rust (stable)</span><span>egui / eframe</span><span>glow (OpenGL) &amp; wgpu (DirectX 12)</span><span>windows-rs (Win32 · COM · WinRT)</span><span>Tantivy</span><span>wasmi</span><span>Ed25519 · SHA-256 · BLAKE3</span><span>portable-pty (ConPTY)</span><span>rclone + WinFsp (optional)</span><span>WSL 2 (optional)</span><span>Inno Setup</span><span>GitHub Actions</span>
+        </div>
+        <div class="checks">
+          <div><h4>Renderer choice</h4><p>OpenGL by default for lower memory; DirectX 12 automatically in Windows Sandbox and Remote Desktop, where OpenGL can present a black window.</p></div>
+          <div><h4>Fonts on demand</h4><p>CJK, Hangul, Indic, Thai and Ethiopic fallbacks load only when a visible name needs them.</p></div>
+        </div>
+        <div class="cta" style="margin-top:2.5rem">
+          <h2>Dig deeper</h2>
+          <p>The architecture document, decision records and contributor guide explain the why behind each choice.</p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/ARCHITECTURE.md">Architecture</a>
+            <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover/tree/master/docs/adr">Decision records</a>
+            <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/CONTRIBUTING.md">Contributing</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
+      <nav aria-label="Footer">
+        <a href="download.html">Download</a>
+        <a href="technology.html">Technology</a>
+        <a href="code-signing.html">Code signing policy</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -4,13 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Features — Lucis Rover</title>
-  <meta name="description" content="Everything Lucis Rover can do: tabs and dual panes, safe undoable file operations, search, archives, inspection, storage management, Linux partitions through WSL 2, network and cloud drives.">
+  <meta name="description" content="Every Lucis Rover feature: tabs, dual panes, Miller columns, command palette, terminal, fast and content search, Quick Look, duplicate finder, disk usage, safe undoable operations, archives, storage tools, Linux partitions through WSL 2, network and cloud drives, themes, plugins and signed updates.">
   <link rel="canonical" href="https://saiful-islam-sakib.github.io/LucisRover/features.html">
+  <meta property="og:type" content="website">
   <meta property="og:title" content="Lucis Rover features">
-  <meta property="og:description" content="Tabs, dual panes, safe undoable file operations, search, archives, storage tools and more.">
+  <meta property="og:description" content="Navigation, search, safe file operations, archives, storage, Linux, network, cloud and customization — in one open-source Windows file manager.">
+  <meta property="og:url" content="https://saiful-islam-sakib.github.io/LucisRover/features.html">
   <meta property="og:image" content="https://saiful-islam-sakib.github.io/LucisRover/assets/screenshots/dual.jpg">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/site.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -20,87 +24,504 @@
       <nav class="nav" aria-label="Main">
         <a href="./">Home</a>
         <a href="features.html" aria-current="page">Features</a>
+        <a href="technology.html">Technology</a>
         <a href="download.html">Download</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
       </nav>
     </div>
   </header>
 
+  <nav class="subnav" aria-label="Feature chapters">
+    <div class="wrap">
+      <a href="#navigate">Navigate</a>
+      <a href="#find">Find &amp; inspect</a>
+      <a href="#operations">Safe operations</a>
+      <a href="#archives">Archives</a>
+      <a href="#storage">Storage &amp; Linux</a>
+      <a href="#connect">Network &amp; cloud</a>
+      <a href="#customize">Customize</a>
+      <a href="#extend">Plugins &amp; updates</a>
+      <a href="#compare-explorer">vs. Explorer</a>
+    </div>
+  </nav>
+
   <main id="main">
-    <section>
+    <div class="wrap hero">
+      <span class="eyebrow">Features</span>
+      <h1>Everything you reach for,<br><span>in one window</span></h1>
+      <p class="lead">Lucis Rover keeps the Windows Explorer habits you rely on and adds the power tools that usually need separate apps — or a Linux machine. Every screenshot below is the real app, captured from a sample folder.</p>
+      <div class="badges" style="justify-content:center">
+        <span class="badge built">● Built in</span>
+        <span class="badge opt">● Optional component</span>
+        <span class="badge info">● Has Windows requirements</span>
+      </div>
+    </div>
+
+    <!-- 1. Navigate -->
+    <section class="chapter" id="navigate">
       <div class="wrap">
-        <h1>Features</h1>
-        <p class="section-lead">Lucis Rover is a standalone file and storage manager. It does not replace the Windows shell; you can use it next to File Explorer.</p>
-
-        <div class="feature-row">
-          <div>
-            <h2>Navigate</h2>
-            <ul>
-              <li>Tabs, two panes and swap/mirror between them</li>
-              <li>Breadcrumbs, address completion and folder history</li>
-              <li>Details, icon and column (Miller) views</li>
-              <li>Bookmarks, recent locations, tags and workspaces</li>
-              <li>Built-in terminal and a keyboard command palette</li>
-            </ul>
-          </div>
-          <img src="assets/screenshots/dual.jpg" width="1800" height="1140" loading="lazy" alt="Dual pane view">
+        <div class="chapter-head">
+          <span class="eyebrow">01 · Navigate &amp; organize</span>
+          <h2>Move through folders at the speed of thought</h2>
+          <p>Tabs, two panes, four kinds of views, a command palette and a terminal — all keyboard-first, all remembered between sessions.</p>
         </div>
 
-        <div class="feature-row">
-          <div>
-            <h2>Work safely</h2>
+        <div class="showcase">
+          <div class="copy">
+            <h3>A familiar window, made faster</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>The layout you know from Explorer — sidebar, breadcrumbs, Details view — with a live details pane and type-to-jump.</p>
             <ul>
-              <li>Preview transfers and name conflicts before anything changes</li>
-              <li>Queue copy, move and delete in the background</li>
-              <li>Recycle Bin where supported, with a separate permanent-delete confirmation</li>
-              <li>Undo and redo eligible operations, kept across restarts</li>
-              <li>Bulk rename, checksums, file and folder comparison, and a collection basket</li>
+              <li><b>Tabs</b> with reopen-closed-tab <kbd>Ctrl+Shift+T</kbd> and session restore</li>
+              <li><b>Editable breadcrumbs</b> with path completion and <b>Go to folder</b> <kbd>Ctrl+P</kbd></li>
+              <li><b>Details pane</b> <kbd>Alt+Shift+P</kbd> with text, code and image previews</li>
+              <li><b>Bookmarks, recent places</b> and a sidebar you can arrange</li>
             </ul>
           </div>
-          <img src="assets/screenshots/main.jpg" width="1800" height="1140" loading="lazy" alt="Main window with details pane">
+          <figure class="shot"><a href="assets/screenshots/main.jpg"><img src="assets/screenshots/main.jpg" width="1800" height="1140" loading="lazy" alt="Main window in Details view with sidebar, breadcrumbs and a README preview in the details pane"></a><figcaption>Details view with the details pane previewing a Markdown file</figcaption></figure>
         </div>
 
-        <div class="feature-row">
-          <div>
-            <h2>Archives</h2>
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Dual panes for real file work</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Split the window <kbd>Ctrl+\</kbd> and work across two folders: copy or move to the other pane, swap sides, or show the current folder opposite.</p>
             <ul>
-              <li>Browse supported archive formats in a read-only tab or window</li>
-              <li>Open a single file as a temporary copy — the archive is not modified</li>
-              <li>Extract archives or create new ones as separate operations</li>
+              <li>Each pane keeps its <b>own tabs, history and view</b></li>
+              <li><b>Copy/Move to the other pane</b> with a full conflict preview</li>
+              <li><b>Compare split panes</b> in one command</li>
+              <li>Drag and drop between panes and with Windows apps</li>
             </ul>
           </div>
-          <img src="assets/screenshots/archive.jpg" width="1800" height="1140" loading="lazy" alt="ZIP archive opened in a read-only tab">
+          <figure class="shot"><a href="assets/screenshots/dual.jpg"><img src="assets/screenshots/dual.jpg" width="1800" height="1140" loading="lazy" alt="Two panes showing a Projects folder and its October backup side by side"></a><figcaption>Two panes: a project and its backup side by side</figcaption></figure>
         </div>
 
-        <div class="feature-row">
-          <div>
-            <h2>Personalize</h2>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Miller columns and thumbnail views</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Choose the view that fits the folder — and let each folder remember it if you want.</p>
             <ul>
-              <li>Light, dark and system themes with several color schemes and high contrast</li>
-              <li>Accent and folder colors, views and sorting defaults</li>
-              <li>Customizable keyboard shortcuts and searchable settings</li>
-              <li>Sandboxed WebAssembly plugins for previews, columns and actions</li>
+              <li><b>Columns view</b> <kbd>Ctrl+Shift+5</kbd> for deep trees, macOS-Finder style</li>
+              <li><b>Large, medium and small icons</b> with native thumbnails</li>
+              <li><b>Details</b> with sortable columns, grouping and folder sizes</li>
+              <li>Hidden items toggle <kbd>Ctrl+H</kbd>, scoped to the app</li>
             </ul>
           </div>
-          <img src="assets/screenshots/settings.jpg" width="1800" height="1140" loading="lazy" alt="Settings window">
+          <div class="shot-pair">
+            <figure class="shot"><a href="assets/screenshots/columns.jpg"><img src="assets/screenshots/columns.jpg" width="1800" height="1140" loading="lazy" alt="Columns view showing nested folders across three columns"></a><figcaption>Columns view</figcaption></figure>
+            <figure class="shot"><a href="assets/screenshots/icons.jpg"><img src="assets/screenshots/icons.jpg" width="1800" height="1140" loading="lazy" alt="Large icons view with photo thumbnails"></a><figcaption>Large icons with thumbnails</figcaption></figure>
+          </div>
+        </div>
+
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Command palette and built-in terminal</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Every action is one search away, and a real terminal can sit under your files and follow the folder you are in.</p>
+            <ul>
+              <li><b>Command palette</b> <kbd>Ctrl+Shift+P</kbd> — run any of 80+ commands by name</li>
+              <li><b>Terminal panel</b> <kbd>Ctrl+`</kbd> running PowerShell in the current folder</li>
+              <li>Open an external terminal here <kbd>Ctrl+Shift+`</kbd>, or a new window as administrator</li>
+              <li>Every shortcut is <b>rebindable</b> in Settings</li>
+            </ul>
+          </div>
+          <div class="shot-pair">
+            <figure class="shot"><a href="assets/screenshots/palette.jpg"><img src="assets/screenshots/palette.jpg" width="1800" height="1140" loading="lazy" alt="Command palette listing commands with their keyboard shortcuts"></a><figcaption>Command palette</figcaption></figure>
+            <figure class="shot"><a href="assets/screenshots/terminal.jpg"><img src="assets/screenshots/terminal.jpg" width="1800" height="1140" loading="lazy" alt="Terminal panel below the file list showing a directory listing"></a><figcaption>Terminal panel in the current folder</figcaption></figure>
+          </div>
+        </div>
+
+        <div class="checks">
+          <div><h4>Workspaces</h4><p>Save a layout of tabs and panes by name and reopen it later — including archive tabs.</p></div>
+          <div><h4>Basket</h4><p>Collect files from different folders, then copy or move the whole collection in one go.</p></div>
+          <div><h4>Color tags</h4><p>Tag files across locations and find them again from the sidebar or a tag query.</p></div>
+          <div><h4>Explorer integration</h4><p>Copy/cut/paste with Windows, native context menus, Windows Properties and “Show in Explorer”.</p></div>
+          <div><h4>Git awareness <span class="badge opt">Optional</span></h4><p>Branch and change counts in the status bar, plus per-file status badges in repositories.</p></div>
+          <div><h4>Multiple windows</h4><p>Open any folder in a new window, or start an elevated window when you really need one.</p></div>
         </div>
       </div>
     </section>
 
-    <section class="alt">
+    <!-- 2. Find -->
+    <section class="chapter" id="find">
       <div class="wrap">
-        <h2>More tools</h2>
-        <div class="grid">
-          <div class="card"><h3>🔎 Search</h3><p>Folder filter, recursive name and content search (including common documents), saved searches, and optional Everything or Windows Search.</p></div>
-          <div class="card"><h3>📊 Disk usage &amp; duplicates</h3><p>Treemap and sunburst charts show what takes space; the duplicate finder helps you reclaim it.</p></div>
-          <div class="card"><h3>🖼️ Inspect</h3><p>Quick Look, a details pane, properties, metadata, previews, folder sizes and Git status when Git is installed.</p></div>
-          <div class="card"><h3>💽 Storage</h3><p>Disk and volume inventory, image mounting, safe eject and drive health information.</p></div>
-          <div class="card"><h3>🐧 Linux support</h3><p>Browse WSL distributions and explicitly mount supported Linux partitions on a separate disk through WSL 2. A Linux partition on the Windows system disk is not supported.</p></div>
-          <div class="card"><h3>🌐 Network &amp; cloud</h3><p>Network shares and mapped drives; optional cloud drives using rclone and WinFsp.</p></div>
-          <div class="card"><h3>🔐 Secure updates</h3><p>Updates are verified with two-level Ed25519 signatures, and the launcher can roll back to a working version.</p></div>
-          <div class="card"><h3>🧱 Least privilege</h3><p>The app never runs elevated. Disk operations go through a small helper that asks for permission only when needed.</p></div>
+        <div class="chapter-head">
+          <span class="eyebrow">02 · Find &amp; inspect</span>
+          <h2>Find anything, understand everything</h2>
+          <p>From an instant folder filter to content search across documents, plus tools that tell you what is taking space and what is duplicated.</p>
         </div>
-        <p style="margin-top:1.5rem">Details, prerequisites and limits are in the <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/FEATURE_GUIDE.md">feature guide</a>.</p>
+
+        <div class="showcase">
+          <div class="copy">
+            <h3>Search by name, content, type, date and size</h3>
+            <div class="badges"><span class="badge built">Built in</span><span class="badge opt">Everything / Windows Search optional</span></div>
+            <p>Start typing for an instant filter <kbd>Ctrl+F</kbd>, or open <b>Search in files</b> <kbd>Ctrl+Shift+F</kbd> for recursive and content search with filters.</p>
+            <ul>
+              <li><b>Name index</b> with a fast NTFS MFT reader for whole-drive search</li>
+              <li><b>Content index</b> for text, code, Office documents and PDFs</li>
+              <li>Match case, whole word and <b>regular expressions</b></li>
+              <li><b>Save a search as a virtual folder</b> and reopen it any time</li>
+              <li>Uses <b>Everything</b> or <b>Windows Search</b> when available</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/search.jpg"><img src="assets/screenshots/search.jpg" width="1800" height="1140" loading="lazy" alt="Search in files drawer with folder, file name, containing text and filter fields and one result"></a><figcaption>Search in files with name, content and filter fields</figcaption></figure>
+        </div>
+
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Quick Look with a tap of Space</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Preview without opening another app — just like on a Mac.</p>
+            <ul>
+              <li><b>Syntax-highlighted</b> code and text</li>
+              <li>Images, PDFs, media and documents</li>
+              <li>Hex view and image dimensions through <b>sample plugins</b></li>
+              <li>Bounded, cancellable reads — big files never freeze the UI</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/quicklook.jpg"><img src="assets/screenshots/quicklook.jpg" width="1800" height="1140" loading="lazy" alt="Quick Look window showing syntax-highlighted Rust code"></a><figcaption>Quick Look previewing source code</figcaption></figure>
+        </div>
+
+        <div class="showcase">
+          <div class="copy">
+            <h3>See where your space went</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Scan any folder or drive and explore it as a <b>treemap</b> or a <b>sunburst</b>, colored by size or file type — then clean up right from the chart.</p>
+            <ul>
+              <li>Ranked list with sizes and percentages</li>
+              <li>Drill in and back out with a click</li>
+              <li>Deleted items go to the Recycle Bin and the chart updates in place</li>
+            </ul>
+          </div>
+          <div class="shot-pair">
+            <figure class="shot"><a href="assets/screenshots/diskusage.jpg"><img src="assets/screenshots/diskusage.jpg" width="1800" height="1140" loading="lazy" alt="Disk usage window with a ranked size list and a treemap"></a><figcaption>Treemap</figcaption></figure>
+            <figure class="shot"><a href="assets/screenshots/sunburst.jpg"><img src="assets/screenshots/sunburst.jpg" width="1800" height="1140" loading="lazy" alt="Disk usage sunburst chart colored by file type with a legend"></a><figcaption>Sunburst by file type</figcaption></figure>
+          </div>
+        </div>
+
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Duplicate finder that keeps you in control</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Find exact copies by content, see how much you can free, and choose which copy to keep.</p>
+            <ul>
+              <li>Minimum-size filter and hidden/system file option</li>
+              <li><b>Auto-select</b> rules: keep newest, oldest, shortest path…</li>
+              <li>Moves extras to the <b>Recycle Bin</b> — never a silent permanent delete</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/duplicates.jpg"><img src="assets/screenshots/duplicates.jpg" width="1800" height="1140" loading="lazy" alt="Find duplicate files window listing three groups of identical photos"></a><figcaption>Three duplicate groups, 145 KB to free</figcaption></figure>
+        </div>
+
+        <div class="showcase">
+          <div class="copy">
+            <h3>Properties that tell the whole story</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Size on disk, timestamps, attributes, hard links, file IDs and lock holders — and the full Windows Properties dialog one click away.</p>
+            <ul>
+              <li>Edit <b>attributes</b> and <b>unblock</b> downloaded files</li>
+              <li>See <b>which program</b> is locking a file</li>
+              <li>Linux permissions and owners for WSL files</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/properties.jpg"><img src="assets/screenshots/properties.jpg" width="1800" height="1140" loading="lazy" alt="Properties window for main.rs showing size, dates, attributes, hard links and file ID"></a><figcaption>Properties with links and file identity</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Operations -->
+    <section class="chapter" id="operations">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">03 · Safe file operations</span>
+          <h2>Know what will happen — before it happens</h2>
+          <p>Every copy, move and delete is planned first. Conflicts are decided up front, work runs in a queue, and eligible operations can be undone even after a restart.</p>
+        </div>
+
+        <div class="showcase">
+          <div class="copy">
+            <h3>Conflicts decided up front</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>No more surprise dialogs halfway through a 20 GB copy. Lucis Rover scans the job first and asks once.</p>
+            <ul>
+              <li>Replace, <b>replace only older</b>, keep both, skip or ask per item</li>
+              <li><b>Skip identical files</b> already at the destination</li>
+              <li>Optional <b>verification</b> that reads back every copy</li>
+              <li><b>Queue</b> transfers; pause, resume and survive a restart</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/conflict.jpg"><img src="assets/screenshots/conflict.jpg" width="1800" height="1140" loading="lazy" alt="Copy dialog explaining that README.md already exists with conflict options and verification"></a><figcaption>Conflict choices before the copy starts</figcaption></figure>
+        </div>
+
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Undo that survives a restart</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Delete goes to the Recycle Bin with an <b>Undo</b> toast. Copies, moves, renames and new folders are recorded in a journal, so <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> keep working after you close the app.</p>
+            <ul>
+              <li>Permanent delete <kbd>Shift+Delete</kbd> always confirms</li>
+              <li>Undo refuses to touch files that changed since — no wrong-file surprises</li>
+              <li>Shows which program holds a locked file, and can ask it to close</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/delete.jpg"><img src="assets/screenshots/delete.jpg" width="1800" height="1140" loading="lazy" alt="Permanently delete confirmation for notes.txt"></a><figcaption>Permanent delete always asks first</figcaption></figure>
+        </div>
+
+        <div class="showcase">
+          <div class="copy">
+            <h3>Batch rename with a live preview</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Rename hundreds of files in one step <kbd>Ctrl+Shift+F2</kbd> and see every new name before you commit. One <kbd>Ctrl+Z</kbd> undoes the whole batch.</p>
+            <ul>
+              <li>Find &amp; replace with <b>regular expressions</b></li>
+              <li>Name templates with <b>counters</b>, dates and parent folder</li>
+              <li>Case changes and extension rules</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/rename.jpg"><img src="assets/screenshots/rename.jpg" width="1800" height="1140" loading="lazy" alt="Batch rename window replacing IMG_20 with Trip- and previewing eight new names"></a><figcaption>Eight photos renamed, previewed first</figcaption></figure>
+        </div>
+
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Compare folders and files, verify with checksums</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>See exactly what differs between two folders — newer, older, only-left, only-right — and synchronize after reviewing the plan.</p>
+            <ul>
+              <li><b>Folder compare</b> with marks in both panes and a reviewed Sync</li>
+              <li><b>File compare</b> with syntax highlighting and editing</li>
+              <li><b>Checksums</b>: CRC32, MD5, SHA-1, SHA-256, SHA-512, BLAKE3 — paste one to verify</li>
+            </ul>
+          </div>
+          <div class="shot-pair">
+            <figure class="shot"><a href="assets/screenshots/compare.jpg"><img src="assets/screenshots/compare.jpg" width="1800" height="1140" loading="lazy" alt="Folder comparison marking new, newer and older files across two panes"></a><figcaption>Folder comparison across panes</figcaption></figure>
+            <figure class="shot"><a href="assets/screenshots/checksums.jpg"><img src="assets/screenshots/checksums.jpg" width="1800" height="1140" loading="lazy" alt="Checksums window showing a SHA-256 hash for README.md"></a><figcaption>Checksums with paste-to-verify</figcaption></figure>
+          </div>
+        </div>
+
+        <div class="checks cols-4">
+          <div><h4>Links and junctions</h4><p>Create symbolic links, hard links and junctions — within Windows’ privilege and filesystem rules.</p></div>
+          <div><h4>Case-only renames</h4><p>Rename <code>readme.md</code> to <code>README.md</code> safely, even on case-insensitive volumes.</p></div>
+          <div><h4>Long and unusual names</h4><p>Long paths and names Explorer struggles with (trailing dots/spaces, non-Unicode) stay exact.</p></div>
+          <div><h4>Clear feedback</h4><p>Progress, partial results and errors stay visible — nothing is reported as done until it is.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Archives -->
+    <section class="chapter" id="archives">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">04 · Archives</span>
+          <h2>Archives that feel like folders</h2>
+          <p>Browse inside an archive without extracting it, open a single file, or extract and compress with one command.</p>
+        </div>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Read-only archive tabs</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <ul>
+              <li>Browse <b>ZIP, 7z and tar-family</b> archives in a window or a normal tab</li>
+              <li>Back, Up, F5 and the keyboard work inside the archive</li>
+              <li>Opening a member makes a <b>temporary copy</b>; the archive is never modified</li>
+              <li><b>Extract all</b>, <b>Compress to ZIP</b> or another format from any selection</li>
+              <li>Archive tabs are saved with your session and workspaces</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/archive.jpg"><img src="assets/screenshots/archive.jpg" width="1800" height="1140" loading="lazy" alt="A ZIP archive open in a read-only tab listing docs, images, LICENSE and readme.txt"></a><figcaption>A ZIP archive browsed in its own tab</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Storage -->
+    <section class="chapter" id="storage">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">05 · Storage &amp; Linux</span>
+          <h2>Your disks, partitions — and Linux drives</h2>
+          <p>A storage dashboard Windows never had, and a safe way to open ext4, Btrfs and XFS partitions from Windows.</p>
+        </div>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Storage dashboard</h3>
+            <div class="badges"><span class="badge built">Built in</span><span class="badge info">Admin actions use UAC</span></div>
+            <p>Every disk, partition and volume in one view — including space Windows hides and filesystems it can’t read.</p>
+            <ul>
+              <li><b>Drive health</b> (SMART/NVMe): temperature, wear and status</li>
+              <li><b>Mount ISO/VHD/VHDX</b> images and <b>eject safely</b> with lock-holder reports</li>
+              <li>Add or remove <b>folder mount points</b> and drive letters</li>
+              <li>Detects ext2/3/4, Btrfs, XFS, swap and LUKS from their superblocks</li>
+              <li>Privileged steps run in a small, validated helper — the main window never elevates</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/storage.jpg"><img src="assets/screenshots/storage.jpg" width="1800" height="1050" loading="lazy" alt="Storage window with a disk bar, partitions table, volume types, used space and status"></a><figcaption>Disk layout, partitions and health at a glance</figcaption></figure>
+        </div>
+        <div class="checks cols-4">
+          <div><h4>Linux partitions via WSL 2 <span class="badge info">WSL 2 + admin</span></h4><p>Mount supported Linux partitions from a separate disk and browse them in Lucis Rover and every other app. <b>Read-only by default</b>; read-write is an explicit, warned choice.</p></div>
+          <div><h4>WSL distributions</h4><p>Browse your Linux distributions under the sidebar’s Linux section, with Linux permissions in Properties.</p></div>
+          <div><h4>Safety rails</h4><p>Never formats, repartitions or takes disks offline. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
+          <div><h4>Honest limits</h4><p>WSL attaches whole disks, so a Linux partition on the same disk as Windows (typical dual boot) isn’t covered yet.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Connect -->
+    <section class="chapter" id="connect">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">06 · Network &amp; cloud</span>
+          <h2>Shares, mapped drives and cloud storage</h2>
+          <p>Reach network folders the Windows way, and mount cloud accounts as real drive letters that every app can use.</p>
+        </div>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Cloud drives with rclone + WinFsp</h3>
+            <div class="badges"><span class="badge opt">Optional components</span></div>
+            <p>Connect Google Drive, OneDrive, Dropbox, Amazon S3, WebDAV, SFTP, FTP and more — then mount them as a drive letter.</p>
+            <ul>
+              <li>Guided setup with one-click installs of the free prerequisites</li>
+              <li>Credentials stay in <b>Windows Credential Manager</b>; configs are encrypted</li>
+              <li>Safe disconnect: never cuts off pending uploads</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/cloud.jpg"><img src="assets/screenshots/cloud.jpg" width="1800" height="1140" loading="lazy" alt="Add cloud connection dialog listing SFTP, FTP, WebDAV, Amazon S3, Google Drive, OneDrive and Dropbox"></a><figcaption>Choose a cloud or server type</figcaption></figure>
+        </div>
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Network locations and mapped drives</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <ul>
+              <li>Browse the <b>Network</b> page and server shares</li>
+              <li><b>Map network drive</b> with reconnect and alternate credentials</li>
+              <li>Save <b>network locations</b> (UNC, WebDAV, FTP) to the sidebar</li>
+              <li>Disconnect checks the drive still points where you think it does</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/mapdrive.jpg"><img src="assets/screenshots/mapdrive.jpg" width="1800" height="1140" loading="lazy" alt="Map network drive dialog with drive letter, folder and reconnect options"></a><figcaption>Map a network drive</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Customize -->
+    <section class="chapter" id="customize">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">07 · Customize</span>
+          <h2>Make it yours</h2>
+          <p>Light, dark or system theme, eight color schemes including high contrast, frosted glass, density, fonts and fully rebindable shortcuts — all in a searchable Settings window.</p>
+        </div>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Themes, color schemes and glass</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <ul>
+              <li><b>System, Light and Dark</b> themes that follow Windows</li>
+              <li>Default, Midnight, Graphite, Nord, Solarized, Mocha, Forest and <b>High contrast</b></li>
+              <li>Accent and folder colors, density, icon and font choices, zoom</li>
+              <li>Searchable Settings with “find a setting”</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/settings.jpg"><img src="assets/screenshots/settings.jpg" width="1800" height="1140" loading="lazy" alt="Settings on the Appearance page with theme and color scheme choices"></a><figcaption>Appearance settings</figcaption></figure>
+        </div>
+        <div class="mini-gallery">
+          <figure class="shot"><a href="assets/screenshots/light.jpg"><img src="assets/screenshots/light.jpg" width="1800" height="1140" loading="lazy" alt="Light theme with a code preview in the details pane"></a><figcaption>Light theme</figcaption></figure>
+          <figure class="shot"><a href="assets/screenshots/contrast.jpg"><img src="assets/screenshots/contrast.jpg" width="1800" height="1140" loading="lazy" alt="High contrast color scheme"></a><figcaption>High contrast scheme</figcaption></figure>
+          <figure class="shot"><a href="assets/screenshots/shortcuts.jpg"><img src="assets/screenshots/shortcuts.jpg" width="1800" height="1140" loading="lazy" alt="Keyboard shortcuts settings listing commands with their shortcuts"></a><figcaption>Rebindable keyboard shortcuts</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Extend -->
+    <section class="chapter" id="extend">
+      <div class="wrap">
+        <div class="chapter-head">
+          <span class="eyebrow">08 · Plugins, components &amp; updates</span>
+          <h2>Extensible, and kept up to date safely</h2>
+          <p>Add previews and columns with sandboxed plugins, manage optional helper apps in one place, and get cryptographically signed updates with automatic rollback.</p>
+        </div>
+        <div class="showcase">
+          <div class="copy">
+            <h3>Sandboxed plugins</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <p>Previews and columns run as <b>WebAssembly</b> in a sandbox with a fuel limit — they can’t touch your files, the network or other programs. Script actions are opt-in and clearly labeled.</p>
+            <ul>
+              <li>Four sample plugins: hex viewer, image dimensions, SHA-256, open in VS Code</li>
+              <li>Drop a folder with a <code>plugin.toml</code> into the plugins folder</li>
+            </ul>
+          </div>
+          <figure class="shot"><a href="assets/screenshots/plugins.jpg"><img src="assets/screenshots/plugins.jpg" width="1800" height="1140" loading="lazy" alt="Plugins settings with four installed sample plugins and enable switches"></a><figcaption>Installed sample plugins</figcaption></figure>
+        </div>
+        <div class="showcase flip">
+          <div class="copy">
+            <h3>Optional components and signed updates</h3>
+            <div class="badges"><span class="badge built">Built in</span></div>
+            <ul>
+              <li><b>Components</b> detects rclone, WinFsp, Everything, Git and WSL — install or update on request, never silently</li>
+              <li><b>Updates</b> from GitHub Releases: tell me, automatic, or only when I ask</li>
+              <li>Every update is <b>Ed25519-signed</b>; untrusted packages are rejected</li>
+              <li>The launcher <b>rolls back</b> a version that fails to start</li>
+              <li><b>About</b> lists versions, build, notices and copyable diagnostics</li>
+            </ul>
+          </div>
+          <div class="shot-pair">
+            <figure class="shot"><a href="assets/screenshots/components.jpg"><img src="assets/screenshots/components.jpg" width="1800" height="1140" loading="lazy" alt="Components settings listing rclone, WinFsp, Everything and Git"></a><figcaption>Components</figcaption></figure>
+            <figure class="shot"><a href="assets/screenshots/updates.jpg"><img src="assets/screenshots/updates.jpg" width="1800" height="1140" loading="lazy" alt="Updates settings with source, repository and update policy choices"></a><figcaption>Updates</figcaption></figure>
+          </div>
+        </div>
+        <div class="checks cols-4">
+          <div><h4>Installer or portable</h4><p>Per-user or all-users setup with optional prerequisites, or add <code>portable.txt</code> to keep settings beside the app.</p></div>
+          <div><h4>Protected settings</h4><p>A corrupt or newer settings file is kept and offered for recovery — never silently overwritten.</p></div>
+          <div><h4>Private by design</h4><p>No telemetry, ads or accounts. See the <a href="privacy.html">privacy policy</a>.</p></div>
+          <div><h4>Open source</h4><p>Apache-2.0, built in the open on GitHub. <a href="technology.html">How it’s built →</a></p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison -->
+    <section class="alt" id="compare-explorer">
+      <div class="wrap">
+        <span class="eyebrow">At a glance</span>
+        <h2>How it compares with Windows Explorer</h2>
+        <p class="section-lead">Explorer is excellent at shell integration, and Lucis Rover uses it where that matters. Here is what you get on top. Comparison reflects Windows 11 without add-ons such as PowerToys.</p>
+        <div class="table-scroll">
+          <table class="compare">
+            <thead><tr><th scope="col">Capability</th><th scope="col">Windows Explorer</th><th scope="col">Lucis Rover</th></tr></thead>
+            <tbody>
+              <tr><td>Tabs</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+              <tr><td>Dual panes and Miller columns</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Command palette and rebindable shortcuts</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Built-in terminal panel</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Conflict decisions before a copy starts</td><td class="part">During copy</td><td class="yes">✓</td></tr>
+              <tr><td>Transfer queue with copy verification</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Undo after closing the window</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Batch rename with regex and preview</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Content search with regular expressions</td><td class="part">No regex</td><td class="yes">✓</td></tr>
+              <tr><td>Duplicate finder and disk-usage charts</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Folder/file compare and checksums</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Quick Look preview on Space</td><td class="part">Preview pane</td><td class="yes">✓</td></tr>
+              <tr><td>Disk health, partitions and image mounting in one view</td><td class="part">Separate tools</td><td class="yes">✓</td></tr>
+              <tr><td>Mount Linux partitions without a command line</td><td class="no">—</td><td class="yes">✓ <small>(WSL 2)</small></td></tr>
+              <tr><td>Cloud accounts as drive letters</td><td class="part">Per-vendor apps</td><td class="yes">✓ <small>(rclone)</small></td></tr>
+              <tr><td>Windows context menus, Properties and shell integration</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="note">
+          <p><strong>Good to know.</strong> Lucis Rover is a standalone app — it doesn’t replace the Windows shell or desktop. Some features depend on Windows itself (WSL 2, administrator approval, shell associations) or on optional free components. Builds are not yet code-signed, so Windows SmartScreen may warn on first run; see the <a href="code-signing.html">code signing policy</a>.</p>
+        </div>
+        <div class="cta" style="margin-top:2rem">
+          <h2>Ready to try it?</h2>
+          <p>Free, open source and private. Per-user setup needs no administrator rights.</p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest" data-latest-installer>⬇ Download for Windows</a>
+            <a class="btn" href="technology.html">How it’s built</a>
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -110,6 +531,7 @@
       <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
       <nav aria-label="Footer">
         <a href="download.html">Download</a>
+        <a href="technology.html">Technology</a>
         <a href="code-signing.html">Code signing policy</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>

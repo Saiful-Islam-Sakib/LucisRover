@@ -21,3 +21,64 @@
     })
     .catch(function () { /* keep fallback links */ });
 })();
+
+// Opens screenshot links in an in-page viewer; without JavaScript they open the image directly.
+(function () {
+  var links = document.querySelectorAll('.shot a, .gallery a');
+  if (!links.length) return;
+  var box = document.createElement('div');
+  box.className = 'lightbox';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', 'Screenshot viewer');
+  box.innerHTML = '<button type="button" aria-label="Close">×</button><img alt=""><p></p>';
+  document.body.appendChild(box);
+  var img = box.querySelector('img');
+  var caption = box.querySelector('p');
+  var close = box.querySelector('button');
+  var opener = null;
+  function hide() {
+    box.classList.remove('open');
+    img.removeAttribute('src');
+    if (opener) opener.focus();
+  }
+  links.forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      opener = a;
+      var thumb = a.querySelector('img');
+      var fig = a.closest('figure');
+      var cap = fig && fig.querySelector('figcaption');
+      img.src = a.getAttribute('href');
+      img.alt = thumb ? thumb.alt : '';
+      caption.textContent = cap ? cap.textContent : img.alt;
+      box.classList.add('open');
+      close.focus();
+    });
+  });
+  box.addEventListener('click', function (e) { if (e.target !== img) hide(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && box.classList.contains('open')) hide();
+  });
+})();
+
+// Highlights the in-page navigation entry for the chapter being read.
+(function () {
+  var nav = document.querySelector('.subnav');
+  if (!nav || !('IntersectionObserver' in window)) return;
+  var items = {};
+  nav.querySelectorAll('a[href^="#"]').forEach(function (a) { items[a.getAttribute('href').slice(1)] = a; });
+  var observer = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      Object.keys(items).forEach(function (id) { items[id].classList.toggle('active', id === entry.target.id); });
+      var current = items[entry.target.id];
+      if (current && current.scrollIntoView) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, { rootMargin: '-40% 0px -55% 0px' });
+  Object.keys(items).forEach(function (id) {
+    var section = document.getElementById(id);
+    if (section) observer.observe(section);
+  });
+})();

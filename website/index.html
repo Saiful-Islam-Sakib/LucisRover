@@ -24,6 +24,7 @@
       <nav class="nav" aria-label="Main">
         <a href="./" aria-current="page">Home</a>
         <a href="features.html">Features</a>
+        <a href="technology.html">Technology</a>
         <a href="download.html">Download</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">GitHub</a>
       </nav>
@@ -32,52 +33,104 @@
 
   <main id="main">
     <div class="wrap hero">
+      <div class="pill-row">
+        <span class="pill"><b>Free</b> &amp; open source</span>
+        <span class="pill">Written in <b>Rust</b></span>
+        <span class="pill"><b>No</b> telemetry</span>
+      </div>
       <h1>A fast, safe file manager<br><span>for Windows, built in Rust</span></h1>
-      <p class="lead">Tabs and dual panes, previewed and undoable file operations, instant search, archives, storage tools and Linux partition access — free and open source.</p>
+      <p class="lead">Tabs and dual panes, previewed and undoable file operations, instant search, archives, storage tools and Linux partition access — in one beautiful, keyboard-first app.</p>
       <div class="btn-row">
         <a class="btn btn-primary" href="https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest" data-latest-installer>⬇ Download for Windows</a>
-        <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover">★ View on GitHub</a>
+        <a class="btn" href="features.html">Explore features</a>
       </div>
       <p class="btn-note">Latest release: <span data-latest-version>see GitHub Releases</span> · Windows 11 (Windows 10 22H2 best effort) · Apache-2.0</p>
-      <img class="hero-shot" src="assets/screenshots/main.jpg" width="1800" height="1140" alt="Lucis Rover main window showing a Projects folder in Details view with a sidebar, tabs and a preview pane">
+      <div class="hero-frame">
+        <img class="hero-shot" src="assets/screenshots/main.jpg" width="1800" height="1140" alt="Lucis Rover main window showing a Projects folder in Details view with a sidebar, tabs and a preview pane">
+      </div>
+      <div class="stats">
+        <div><strong>80+</strong><span>commands in the palette</span></div>
+        <div><strong>4 views</strong><span>Details, icons, columns, dual pane</span></div>
+        <div><strong>Undo</strong><span>that survives a restart</span></div>
+        <div><strong>ext4 · Btrfs · XFS</strong><span>through WSL 2</span></div>
+      </div>
     </div>
 
     <section class="alt">
       <div class="wrap">
-        <h2>Why Lucis Rover?</h2>
-        <p class="section-lead">It keeps what people like about Windows Explorer, fixes common frustrations, and adds tools that usually need separate apps or are only found on Linux.</p>
+        <div class="center">
+          <span class="eyebrow">Why Lucis Rover</span>
+          <h2>Explorer’s comfort, power-user tools, Linux reach</h2>
+          <p class="section-lead">It keeps what people like about Windows Explorer, fixes common frustrations, and adds tools that usually need separate apps or are only found on Linux.</p>
+        </div>
         <div class="grid">
-          <div class="card"><span class="icon" aria-hidden="true">📂</span><h3>Navigate your way</h3><p>Tabs, two panes, breadcrumbs, address completion, bookmarks, workspaces, a built-in terminal and a keyboard command palette.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🛡️</span><h3>Work safely</h3><p>Preview transfers and conflicts before they run, queue copy/move/delete, use the Recycle Bin and undo eligible operations — even after a restart.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🔎</span><h3>Find anything</h3><p>Folder filter, recursive and content search, saved searches, duplicate finder and disk usage charts, with optional Everything or Windows Search.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🗜️</span><h3>Open archives</h3><p>Browse supported archives in a read-only tab, extract them or create new ones — without leaving the file manager.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">💽</span><h3>Manage storage</h3><p>Inventory disks and volumes, mount images, eject safely, check drive health and mount supported Linux partitions through WSL 2.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🌐</span><h3>Connect</h3><p>Network shares, mapped drives, optional cloud drives through rclone + WinFsp, and browsing of WSL Linux distributions.</p></div>
+          <a class="card tile" href="features.html#navigate"><span class="icon" aria-hidden="true">📂</span><h3>Navigate your way</h3><p>Tabs, dual panes, Miller columns, bookmarks, workspaces, a terminal panel and a command palette.</p><span class="more">Navigation →</span></a>
+          <a class="card tile" href="features.html#find"><span class="icon" aria-hidden="true">🔎</span><h3>Find anything</h3><p>Name and content search with regex, Quick Look, duplicate finder and treemap/sunburst disk usage.</p><span class="more">Search &amp; inspect →</span></a>
+          <a class="card tile" href="features.html#operations"><span class="icon" aria-hidden="true">🛡️</span><h3>Work safely</h3><p>Conflicts decided before copying, a transfer queue, verification, batch rename with preview and undo after restart.</p><span class="more">Safe operations →</span></a>
+          <a class="card tile" href="features.html#archives"><span class="icon" aria-hidden="true">🗜️</span><h3>Open archives</h3><p>Browse ZIP, 7z and tar archives in a read-only tab; extract or compress in one command.</p><span class="more">Archives →</span></a>
+          <a class="card tile" href="features.html#storage"><span class="icon" aria-hidden="true">💽</span><h3>Manage storage</h3><p>Disks, partitions and drive health, ISO/VHD mounting, safe eject and Linux partitions via WSL 2.</p><span class="more">Storage &amp; Linux →</span></a>
+          <a class="card tile" href="features.html#connect"><span class="icon" aria-hidden="true">🌐</span><h3>Connect</h3><p>Network shares and mapped drives, plus Google Drive, OneDrive, S3, SFTP and more as drive letters.</p><span class="more">Network &amp; cloud →</span></a>
+          <a class="card tile" href="features.html#customize"><span class="icon" aria-hidden="true">🎨</span><h3>Make it yours</h3><p>Light, dark and high-contrast themes, eight color schemes, glass, density and rebindable shortcuts.</p><span class="more">Customize →</span></a>
+          <a class="card tile" href="features.html#extend"><span class="icon" aria-hidden="true">🧩</span><h3>Extend &amp; update</h3><p>Sandboxed WebAssembly plugins, optional components and Ed25519-signed updates with rollback.</p><span class="more">Plugins &amp; updates →</span></a>
         </div>
       </div>
     </section>
 
     <section>
       <div class="wrap">
-        <h2>See it in action</h2>
-        <p class="section-lead">Real screenshots of the app, captured from a sample folder.</p>
-        <div class="gallery">
-          <figure><a href="assets/screenshots/dual.jpg"><img src="assets/screenshots/dual.jpg" width="1800" height="1140" loading="lazy" alt="Two panes side by side showing Projects and Photos folders"></a><figcaption>Dual pane for fast side-by-side work</figcaption></figure>
-          <figure><a href="assets/screenshots/icons.jpg"><img src="assets/screenshots/icons.jpg" width="1800" height="1140" loading="lazy" alt="Large icon view with image thumbnails"></a><figcaption>Thumbnail views for photos and media</figcaption></figure>
-          <figure><a href="assets/screenshots/palette.jpg"><img src="assets/screenshots/palette.jpg" width="1800" height="1140" loading="lazy" alt="Command palette listing commands with keyboard shortcuts"></a><figcaption>Command palette — every action from the keyboard</figcaption></figure>
-          <figure><a href="assets/screenshots/settings.jpg"><img src="assets/screenshots/settings.jpg" width="1800" height="1140" loading="lazy" alt="Settings window on the Appearance page with themes and color schemes"></a><figcaption>Themes, color schemes and searchable settings</figcaption></figure>
+        <div class="center">
+          <span class="eyebrow">Gallery</span>
+          <h2>See it in action</h2>
+          <p class="section-lead">Real screenshots of the app, captured from a sample folder. Click any image to enlarge it.</p>
         </div>
-        <p style="margin-top:1.5rem"><a href="features.html">Explore all features →</a></p>
+        <div class="gallery">
+          <figure><a href="assets/screenshots/dual.jpg"><img src="assets/screenshots/dual.jpg" width="1800" height="1140" loading="lazy" alt="Two panes side by side showing a project and its backup"></a><figcaption>Dual pane for fast side-by-side work</figcaption></figure>
+          <figure><a href="assets/screenshots/conflict.jpg"><img src="assets/screenshots/conflict.jpg" width="1800" height="1140" loading="lazy" alt="Copy dialog with conflict choices before the copy starts"></a><figcaption>Conflicts decided before the copy starts</figcaption></figure>
+          <figure><a href="assets/screenshots/sunburst.jpg"><img src="assets/screenshots/sunburst.jpg" width="1800" height="1140" loading="lazy" alt="Disk usage sunburst chart colored by file type"></a><figcaption>Disk usage as a sunburst or treemap</figcaption></figure>
+          <figure><a href="assets/screenshots/quicklook.jpg"><img src="assets/screenshots/quicklook.jpg" width="1800" height="1140" loading="lazy" alt="Quick Look window with syntax-highlighted code"></a><figcaption>Quick Look on Space</figcaption></figure>
+          <figure><a href="assets/screenshots/storage.jpg"><img src="assets/screenshots/storage.jpg" width="1800" height="1050" loading="lazy" alt="Storage dashboard with disk layout and partitions"></a><figcaption>Storage dashboard with drive health</figcaption></figure>
+          <figure><a href="assets/screenshots/light.jpg"><img src="assets/screenshots/light.jpg" width="1800" height="1140" loading="lazy" alt="Light theme with a code preview"></a><figcaption>Light, dark and high-contrast themes</figcaption></figure>
+        </div>
+        <p class="center" style="margin-top:2rem"><a class="btn" href="features.html">See all features with screenshots →</a></p>
       </div>
     </section>
 
     <section class="alt">
       <div class="wrap">
-        <h2>Private by design</h2>
-        <p class="section-lead">No telemetry, analytics, ads or accounts. Your settings and indexes stay on your PC. The app only contacts the network for update checks (which you can make manual), optional component installs and the locations you choose to open. Read the <a href="privacy.html">privacy policy</a>.</p>
-        <div class="btn-row">
-          <a class="btn btn-primary" href="download.html">Get Lucis Rover</a>
-          <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover/issues">Report an issue</a>
+        <div class="showcase">
+          <div class="copy">
+            <span class="eyebrow">Under the hood</span>
+            <h3>Engineered like infrastructure</h3>
+            <p>An unelevated UI with a validated elevated helper, all <code>unsafe</code> code isolated in one audited crate, owned cancellable tasks, protected settings and two-level signed updates with automatic rollback.</p>
+            <ul>
+              <li><b>12-crate</b> Rust workspace with one-way dependencies</li>
+              <li><b>1,300+</b> tests, strict Clippy and UI smoke on every push</li>
+              <li><b>Sandboxed</b> WebAssembly plugins</li>
+            </ul>
+            <p style="margin-top:1.2rem"><a class="btn" href="technology.html">How it’s built →</a></p>
+          </div>
+          <div class="diagram">
+            <div class="layers">
+              <div class="layer l-ui"><strong>Presentation</strong><div class="chips"><span class="chip">egui / eframe</span></div></div>
+              <div class="layer l-svc"><strong>Services</strong><div class="chips"><span class="chip">index</span><span class="chip">content</span><span class="chip">plugins</span></div></div>
+              <div class="layer l-dom"><strong>Domain</strong><div class="chips"><span class="chip">ops</span><span class="chip">core</span><span class="chip">storage</span></div></div>
+              <div class="layer l-plat"><strong>Platform</strong><div class="chips"><span class="chip">Win32 · COM · WinRT</span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="cta">
+          <span class="eyebrow">Private by design</span>
+          <h2>No telemetry. No ads. No accounts.</h2>
+          <p>Your settings and indexes stay on your PC. The app only contacts the network for update checks (which you can make manual), optional component installs and the locations you choose to open. Read the <a href="privacy.html">privacy policy</a>.</p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="download.html">Get Lucis Rover</a>
+            <a class="btn" href="https://github.com/Saiful-Islam-Sakib/LucisRover/issues">Report an issue</a>
+          </div>
         </div>
       </div>
     </section>
@@ -88,6 +141,7 @@
       <p>© 2026 Saiful Islam Sakib · Apache-2.0 · Not affiliated with Microsoft or File Pilot.</p>
       <nav aria-label="Footer">
         <a href="download.html">Download</a>
+        <a href="technology.html">Technology</a>
         <a href="code-signing.html">Code signing policy</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>

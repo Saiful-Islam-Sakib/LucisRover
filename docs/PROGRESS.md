@@ -20,6 +20,17 @@ https://saiful-islam-sakib.github.io/LucisRover/. Screenshots come from the real
 `scripts\website-screenshots.ps1` (release build, wgpu, fresh configs, generic sample on a
 temporary SUBST drive so no personal paths appear; JPEG output). Re-run it after UI changes.
 Known UI issue visible in `dual.jpg`: narrow per-pane toolbars overlap the terminal/sort icons.
+**Website feature coverage (2026-12-17):** `features.html` now has eight chapters (navigate,
+find, safe operations, archives, storage/Linux, network/cloud, customize, plugins/updates)
+with availability badges, a sticky chapter bar and an Explorer comparison; new
+`technology.html` covers process model, crate layers, concurrency, persistence, signed
+updates, plugins, the WSL backend and CI gates. `site.js` adds a screenshot lightbox and
+active-chapter highlighting. The screenshot script now captures 28 scenes (`-Scenes` selects
+a subset; scene definitions are in the `$all` table). Scene safety rules: `delete` uses
+Shift+Delete so only the confirmation is shown (a plain Delete once recycled a sample file,
+which was removed from the Bin); `terminal` starts `pwsh -NoProfile` because a host profile
+prompt can show user/machine names; `storage` is cropped (`cropHeight`) to hide the drive-alias
+row, which shows the host repository path. Review every image before publishing.
 **First public release (2026-12-17):** tag `v0.1.0` ran the Release workflow (run
 `50000703199`): checks, build, packaging, draft readback and publication all succeeded.
 https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.0 is the public latest
