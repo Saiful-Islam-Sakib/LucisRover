@@ -66,7 +66,23 @@
 // Highlights the in-page navigation entry for the chapter being read.
 (function () {
   var nav = document.querySelector('.subnav');
-  if (!nav || !('IntersectionObserver' in window)) return;
+  if (!nav) return;
+  var strip = nav.querySelector('.wrap');
+  // The strip scrolls without a visible scrollbar; fades show which edges have more chips.
+  function updateFades() {
+    var max = strip.scrollWidth - strip.clientWidth;
+    strip.classList.toggle('fade-left', strip.scrollLeft > 2);
+    strip.classList.toggle('fade-right', max > 2 && strip.scrollLeft < max - 2);
+  }
+  strip.addEventListener('scroll', updateFades, { passive: true });
+  window.addEventListener('resize', updateFades);
+  strip.addEventListener('wheel', function (e) {
+    if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    strip.scrollLeft += e.deltaY;
+  }, { passive: false });
+  updateFades();
+  if (!('IntersectionObserver' in window)) return;
   var items = {};
   nav.querySelectorAll('a[href^="#"]').forEach(function (a) { items[a.getAttribute('href').slice(1)] = a; });
   var observer = new IntersectionObserver(function (entries) {
@@ -74,7 +90,12 @@
       if (!entry.isIntersecting) return;
       Object.keys(items).forEach(function (id) { items[id].classList.toggle('active', id === entry.target.id); });
       var current = items[entry.target.id];
-      if (current && current.scrollIntoView) current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // Scroll only the chip strip, never the page.
+      if (current && strip.scrollWidth > strip.clientWidth) {
+        var left = current.offsetLeft;
+        var target = left - (strip.clientWidth - current.offsetWidth) / 2;
+        strip.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+      }
     });
   }, { rootMargin: '-40% 0px -55% 0px' });
   Object.keys(items).forEach(function (id) {

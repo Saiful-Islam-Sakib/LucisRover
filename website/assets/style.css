@@ -389,15 +389,31 @@ a.tile .more { display: inline-block; margin-top: 0.7rem; color: var(--accent); 
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
 }
-.subnav .wrap { display: flex; gap: 0.4rem; overflow-x: auto; padding-block: 0.6rem; scrollbar-width: thin; }
+.subnav .wrap {
+  position: relative;
+  display: flex;
+  justify-content: safe center;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding-block: 0.6rem;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  --fade-l: 0px;
+  --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+}
+.subnav .wrap::-webkit-scrollbar { display: none; }
+.subnav .wrap.fade-left { --fade-l: 40px; }
+.subnav .wrap.fade-right { --fade-r: 40px; }
 .subnav a {
   flex: none;
-  padding: 0.35rem 0.85rem;
+  padding: 0.3rem 0.75rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   color: var(--muted);
   text-decoration: none;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 500;
   background: var(--card);
 }
