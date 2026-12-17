@@ -151,7 +151,8 @@ try {
         'rename'     = @{ left = $photos; keys = 'down|ctrl+a|ctrl+shift+F2|text:IMG_20|tab|text:Trip-' }
         'properties' = @{ keys = (Select-Item $file.main) + '|alt+enter' }
         'conflict'   = @{ right = $backup; keys = 'ctrl+backslash|' + (Select-Item $file.readme) + '|' + (Palette 'Copy to the other pane') }
-        # Shift+Delete only opens a confirmation; the snapshot exits before anything is deleted.
+        # Shows the permanent-delete confirmation only (Shift+Delete never uses the Recycle Bin);
+        # the snapshot exits before it is confirmed, and the fixture guard verifies nothing changed.
         'delete'     = @{ keys = (Select-Item $file.notes) + '|shift+delete' }
         # The host profile prompt can show user/machine names, so start a profile-free shell.
         'terminal'   = @{ keys = 'ctrl+backtick|' + ((@('move:5,5') * 12) -join '|') + '|text:pwsh -NoProfile -NoLogo|enter|' + ((@('move:5,5') * 8) -join '|') + '|text:Clear-Host|enter|' + ((@('move:5,5') * 3) -join '|') + '|text:Get-ChildItem -Name|enter'; delay = 5000 }
@@ -163,6 +164,18 @@ try {
         'components' = @{ keys = "ctrl+comma|click:$($settingsNav.components)" }
         'updates'    = @{ keys = "ctrl+comma|click:$($settingsNav.updates)" }
     }
+    # Scenes must only display state. Any change to the disposable fixture or the user's Recycle
+    # Bin stops the run, so a scene can never silently delete, recycle, copy or rename data.
+    $fixtureRoot = Join-Path $base 'drive'
+    function Get-FixtureState {
+        (Get-ChildItem -LiteralPath $fixtureRoot -Recurse -Force | Sort-Object FullName | ForEach-Object {
+            $rel = $_.FullName.Substring($fixtureRoot.Length)
+            if ($_.PSIsContainer) { "D $rel" } else { "F $rel $((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)" }
+        }) -join "`n"
+    }
+    function Get-RecycleBinCount { (New-Object -ComObject Shell.Application).Namespace(10).Items().Count }
+    $fixtureState = Get-FixtureState
+    $binCount = Get-RecycleBinCount
     $selected = if ($Scenes) { $Scenes } else { $all.Keys }
     foreach ($scene in $selected) {
         if (-not $all.Contains($scene)) { throw "Unknown scene $scene" }
@@ -196,6 +209,8 @@ try {
             if (-not $p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() }
             $p.Dispose()
         }
+        if ((Get-FixtureState) -ne $fixtureState) { throw "Scene '$scene' changed the sample files; stopping." }
+        if ((Get-RecycleBinCount) -ne $binCount) { throw "The Recycle Bin changed during scene '$scene'; stopping. Review it manually." }
         if (-not (Test-Path -LiteralPath $bmpPath)) { Write-Warning "$scene produced no screenshot"; continue }
         $b = [Drawing.Bitmap]::new($bmpPath)
         if ($s.cropHeight) {

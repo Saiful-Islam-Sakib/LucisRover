@@ -30,7 +30,10 @@ a subset; scene definitions are in the `$all` table). Scene safety rules: `delet
 Shift+Delete so only the confirmation is shown (a plain Delete once recycled a sample file,
 which was removed from the Bin); `terminal` starts `pwsh -NoProfile` because a host profile
 prompt can show user/machine names; `storage` is cropped (`cropHeight`) to hide the drive-alias
-row, which shows the host repository path. Review every image before publishing.
+row, which shows the host repository path. A no-mutation guard now fingerprints the disposable
+fixture (paths + SHA-256) and reads the Recycle Bin item count before the run, rechecks both
+after every scene and stops on any change; all 28 scenes pass it. Review every image before
+publishing.
 **First public release (2026-12-17):** tag `v0.1.0` ran the Release workflow (run
 `50000703199`): checks, build, packaging, draft readback and publication all succeeded.
 https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.0 is the public latest
