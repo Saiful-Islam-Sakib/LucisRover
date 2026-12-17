@@ -70,4 +70,8 @@ cargo test --workspace --locked
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code; do not run ignored native integration tests or touch real disks without their documented prerequisites and explicit authorization. Please report issues through this repository's [Issues](https://github.com/Saiful-Islam-Sakib/LucisRover/issues), with Windows version, renderer, reproduction steps and redacted diagnostics.
 
+## 🔏 Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org), once the project's pending application is approved. Until then, published binaries are not Authenticode-signed. See the full [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
+
 **License:** [Apache-2.0](LICENSE). Offline [third-party notices](THIRD-PARTY-NOTICES.md) are included with packaged app/update payloads; separately installed components retain their publishers' licenses.

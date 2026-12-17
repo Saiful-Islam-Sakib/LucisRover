@@ -10,6 +10,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**SignPath Foundation preparation (2026-12-17):** added root `CODE_SIGNING.md` and
+`PRIVACY.md`, a README "Code signing policy" section, and release-note links to both pages.
+The privacy policy reflects the code: no telemetry/analytics/crash reporting; the default
+startup update check contacts GitHub (Manual disables it); WinGet/GitHub component requests run
+only after explicit setup/Components choices. The signing page states the application is
+pending and that no published binary is Authenticode-signed yet. Remaining SignPath prerequisites
+outside the code: a published release, verifiable project reputation, GitHub/SignPath MFA, and
+after approval Windows product name/version metadata in each signed executable plus a CI signing step.
+
 **Public open-source publication (2026-12-17):** at the user's explicit request,
 `Saiful-Islam-Sakib/LucisRover` is now a **public** GitHub repository under the existing
 Apache-2.0 license and approved copyright notice. README and delivery instructions now reflect

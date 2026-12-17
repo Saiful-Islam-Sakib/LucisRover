@@ -133,6 +133,7 @@ jobs:
             [IO.File]::WriteAllLines("$PWD\dist\notes.md", [string[]]$lines)
           }
           Add-Content dist\notes.md "`n## Downloads`n`n- **Windows x64 installer:** ``LucisRover-$v-setup.exe```n- **In-app update package:** ``lucis-rover-$v.zip`` (not a standalone installer)`n- **Update metadata:** ``update.json```n- **Download checksums:** ``SHA256SUMS.txt```n`nOptional Git, Everything and Cloud components are selectable during setup. WSL is not bundled."
+          Add-Content dist\notes.md "`n## Code signing policy`n`nSee the [code signing policy](https://github.com/$env:GITHUB_REPOSITORY/blob/HEAD/CODE_SIGNING.md) and [privacy policy](https://github.com/$env:GITHUB_REPOSITORY/blob/HEAD/PRIVACY.md)."
           Get-Content dist\notes.md
 
       - name: Inno Setup
