@@ -35,8 +35,14 @@ saved the release cache. Start release run `50243913512` successfully created
 `release/0.1.2` and [PR #8](https://github.com/Saiful-Islam-Sakib/LucisRover/pull/8) to
 `master`; Checks, Regression UI smoke and perf all passed. **RC validation:** approved release
 run `50294189477` succeeded and published [v0.1.2-rc.1](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.2-rc.1)
-as a pre-release from `release/0.1.2`. Still pending: merge to `master`, stable auto-tag/release,
-and the automatic back-merge test.
+as a pre-release from `release/0.1.2`. **Stable release/back-merge validation:** PR #8 was
+merged into `master`; After merge run `50300207970` successfully created tag `v0.1.2` and
+opened [back-merge PR #10](https://github.com/Saiful-Islam-Sakib/LucisRover/pull/10).
+Stable release run `50300262003` published [v0.1.2](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.2)
+with the installer, update ZIP, `update.json` and `SHA256SUMS.txt`; its first attempt hit a
+transient timeout in `excess_mutation_output_is_drained_without_stopping_the_owned_effect`,
+but the targeted local test and workflow retry passed. PR #10's checks passed and it was merged
+into `dev` (`d5c7ca7`), completing the back-merge test.
 
 **Workflow performance (2026-12-18):** added a dedicated release-cache workflow that warms the
 release-profile dependencies and application packages on relevant master pushes, weekly, or
