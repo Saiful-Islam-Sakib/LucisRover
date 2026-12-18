@@ -29,8 +29,12 @@ is installed locally (`%LOCALAPPDATA%\Programs\git-flow-next`, checksum verified
 config is committed as `.gitflow`. Local checks: `test-installer.ps1` (new release-workflow
 cases: stable/RC tags, RC numbering, reruns, master ancestry, pre-release publication — it
 caught a splatting bug that would have broken `--latest`), launcher tests, clippy, fmt and
-actionlint 1.7.12 on all workflows. Still to do after this PR merges: branch rulesets, the
-`FLOW_TOKEN` secret (user creates it) and a first live run of Start release / RC / after-merge.
+actionlint 1.7.12 on all workflows. **Live validation (2026-12-18):** branch rulesets are active
+and `FLOW_TOKEN` is configured. Release-cache warm run `50240670117` completed on `dev` and
+saved the release cache. Start release run `50243913512` successfully created
+`release/0.1.2` and [PR #8](https://github.com/Saiful-Islam-Sakib/LucisRover/pull/8) to
+`master`; Checks, Regression UI smoke and perf all passed. Still pending: an approved RC build,
+then merge/tag/publish and the automatic back-merge test.
 
 **Workflow performance (2026-12-18):** added a dedicated release-cache workflow that warms the
 release-profile dependencies and application packages on relevant master pushes, weekly, or
