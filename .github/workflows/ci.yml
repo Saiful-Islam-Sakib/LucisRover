@@ -1,11 +1,13 @@
-# Format, lint and tests on pull requests and pushes to master; also run by the release workflow,
-# which publishes only if these pass.
+# Format, lint and tests on pull requests and pushes to master and dev; also run by the release
+# workflow, which publishes only if these pass.
 name: Checks
 
 on:
-  # Pull requests run through pull_request; push runs only for master (merges).
+  # Every pull request (feature/*, release/*, hotfix/*, back-merges) runs through pull_request;
+  # pushes run only for the long-lived branches, so each change is checked once per stage. A
+  # push to dev also saves the shared build cache that pull requests into dev restore.
   push:
-    branches: [master]
+    branches: [master, dev]
   pull_request:
   workflow_call:
 

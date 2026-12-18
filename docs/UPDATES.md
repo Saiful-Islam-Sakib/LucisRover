@@ -139,27 +139,34 @@ Release notes: `scripts\package.ps1 -Notes notes.txt`.
 
 ### Automatic (GitHub Actions)
 
-Workflows:
+Workflows (the branching model is in CONTRIBUTING.md, "Branches and releases"):
 - `.github/workflows/ci.yml` (**Checks**): runs format, clippy (`-D warnings`) and tests on
-  pull requests and pushes to master.
+  every pull request and on pushes to master and dev.
 - `.github/workflows/regression.yml` (**Regression**): UI smoke and index performance gate on
-  pull requests and pushes to master, in parallel with Checks.
+  every pull request and on pushes to master and dev, in parallel with Checks.
 - `.github/workflows/release.yml` (**Release**): runs Checks and Regression first (in parallel)
   and publishes only if both pass; then builds, signs, makes the installer and publishes a
-  GitHub release. It sets `LUCIS_ROVER_UPDATE_REPO`
+  GitHub release. A `vX.Y.Z` tag on a master commit publishes the latest release; Run workflow
+  on a `release/x.y.z` or `hotfix/x.y.z` branch (or a pushed `vX.Y.Z-rc.N` tag) publishes a
+  release candidate as a GitHub pre-release. It sets `LUCIS_ROVER_UPDATE_REPO`
   to the repository, so the app's default update source is that repository and nobody needs
   to set it in Settings. If Regression fails only in a release run, open the uploaded
   `ui-smoke` screenshots before re-running; hosted runners render through WARP and can fail
   for reasons unrelated to the app.
+- `.github/workflows/start-release.yml` (**Start release**): creates `release/x.y.z` from dev
+  with the version bump and opens its pull request into master.
+- `.github/workflows/after-merge.yml` (**After merge to master**): tags a merged `release/*` or
+  `hotfix/*` branch `vX.Y.Z` (which starts Release) and opens the back-merge pull request
+  from master into dev.
 - `.github/workflows/pages.yml` (**Website**): checks the site's local links and assets
   (`scripts/check-website.ps1`) on pull requests and on master, and deploys `website/` to
   GitHub Pages only from master.
 - `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache). CI
   builds without debug info (`CARGO_PROFILE_DEV_DEBUG=0`) to keep builds and caches small.
   Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only Checks
-  saves. `.github/workflows/release-cache.yml` warms the release-profile cache on relevant
-  master pushes and weekly; it can also be started manually. Release restores that cache
-  (`cache-key: release`).
+  saves. `.github/workflows/release-cache.yml` warms the release-profile cache on dev (the
+  default branch, whose caches tag runs can restore) after dependency changes and weekly; it
+  can also be started manually. Release restores that cache (`cache-key: release`).
 
 One-time setup:
 1. Push the project to GitHub.
@@ -168,13 +175,13 @@ One-time setup:
    `Get-Content $env:USERPROFILE\.lucis-rover\release.key -Raw | gh secret set RELEASE_KEY`
    (or Settings > Secrets and variables > Actions > New secret, named `RELEASE_KEY`, with the
    file's contents as the value). After that, no other PC needs a copy of the release key.
-3. If the default branch is protected, configure an approved release path. The Run workflow
-   mode must be permitted to push its version-bump commit and tag; otherwise bump through a
-   pull request and push a matching version tag. Do not disable branch protection.
+3. Add the `FLOW_TOKEN` secret (fine-grained token for this repository with Contents and Pull
+   requests read/write) used by Start release and After merge to master; see CONTRIBUTING.md.
 
-The workflow requests `contents: write` only for publishing. It does not need a personal
-access token or the offline root private key. Never run `release-key.ps1` simply to configure
-an existing key: that script rotates it. To validate an existing key without changing it:
+The Release workflow requests `contents: write` only for publishing and for tagging release
+candidates. It does not need a personal access token or the offline root private key. Never
+run `release-key.ps1` simply to configure an existing key: that script rotates it. To validate
+an existing key without changing it:
 
 ```powershell
 cargo run --locked -p lucis-rover-release -- check-key `
@@ -182,41 +189,45 @@ cargo run --locked -p lucis-rover-release -- check-key `
   crates\lucis-rover\update-key.pub --cert release\release-cert.json
 ```
 
-**Each release (one click):** Actions > Release > Run workflow on the **default branch** >
-patch / minor / major.
-- The version in `crates/lucis-rover/Cargo.toml` is bumped. After the checks and build succeed,
-  the bump is committed as `Release vX.Y.Z`, tagged and published. Failures before that step
-  do not commit or tag anything. The commit and tag are pushed together atomically; a concurrent
-  default-branch update stops publication instead of overwriting it.
+**Each release:** Actions > **Start release** > Run workflow (on dev) > patch / minor / major,
+or an exact version. Then, on the `release/x.y.z` branch it created:
+- Release candidates: Actions > **Release** > Run workflow on `release/x.y.z`. The committed
+  version stays `x.y.z`; the build itself is versioned `x.y.z-rc.N` (N counts up from the
+  existing `vx.y.z-rc.*` tags), so testers' copies update to the final `x.y.z`. The tag is
+  created only after the build succeeds; a rerun of the same workflow run reuses it.
 - Release notes, used on the release page and in the app's update notice: the commit
-  subjects since the previous tag. To write your own, add `docs/release-notes/v<version>.md`
-  before running.
-- From the command line: `gh workflow run release.yml -f bump=patch`.
-- A manually pushed tag (`git tag v1.2.3; git push origin v1.2.3`, matching the Cargo version)
-  also releases.
+  subjects since the previous stable tag. To write your own, add
+  `docs/release-notes/v<version>.md` on the release branch (RCs use it too, with a pre-release
+  banner).
+- Publishing: merge the release pull request into master with a merge commit. After merge to
+  master tags `vX.Y.Z`; the tag must match the Cargo version and point to a master commit.
+- `gh workflow run start-release.yml --ref dev -f bump=patch` and
+  `gh workflow run release.yml --ref release/x.y.z` do the same from the command line.
 
-Both triggers retain their notes at `dist\notes.md`. The workflow uploads the exact installer,
+Both kinds retain their notes at `dist\notes.md`. The workflow uploads the exact installer,
 ZIP, manifest and checksums to a **draft** release, downloads them again and verifies every
-hash before publishing it as the latest release. Upload/readback failures leave an unpublished
+hash before publishing it (as the latest release, or as a pre-release for an RC). Upload/readback failures leave an unpublished
 draft; rerunning the failed publishing job can finish it. Published assets are never replaced.
-For a version-bump rerun, only the tag created by the same workflow run from its original
-commit is reused; an existing tag from another run is refused.
 The same build outputs are also retained as workflow artifacts.
 
 People download from the repository's **Releases** section:
 <https://github.com/Saiful-Islam-Sakib/LucisRover/releases>. No release is published merely by
 pushing ordinary development commits. The repository is public, so published releases are
-downloadable without repository membership. No public binary release has been published yet.
+downloadable without repository membership.
 
 The Ed25519 signature protects **in-app updates**, not Windows Authenticode publisher identity.
 Without a separate Windows code-signing certificate, Windows can show an unknown-publisher or
 SmartScreen prompt for the installer. No Authenticode certificate is currently configured.
 
 **Rotating the release key:** `scripts\release-key.ps1 -RootKey <path to the offline root.key>`.
-It makes and certifies key #N+1, commits it, and, if the GitHub CLI is signed in, updates the
-`RELEASE_KEY` secret, pushes, and offers to publish a patch release, which retires the old key
-on installed copies. Without the GitHub CLI it prints the remaining two commands. Use
-`-NoPublish` to skip the release prompt.
+It makes and certifies key #N+1, commits it on `feature/release-key-<N>`, and, if the GitHub CLI
+is signed in, pushes and opens a pull request into dev. It does **not** change the
+`RELEASE_KEY` secret: builds check the key against the certificate committed in their own
+branch, so the secret must switch together with the certificate. Merge the pull request, Start
+release, and set the secret (the script prints the command) before building that release's
+candidates; until that release merges into master, hotfix builds fail their key check (safely,
+nothing is published), so avoid rotating while a hotfix is pending. Installed copies retire the
+old key once a release signed with the new key is published. `-NoPublish` skips the reminder.
 
 ### Manual
 

@@ -280,20 +280,46 @@ try {
         [regex]::Replace($versionStep.Groups['body'].Value, '(?m)^          ', '')
     )
     $gitFixture = Join-Path $fixture 'git'
-    New-Item -ItemType Directory -Path (Join-Path $gitFixture 'crates\lucis-rover') | Out-Null
-    [IO.File]::WriteAllText((Join-Path $gitFixture 'crates\lucis-rover\Cargo.toml'), 'version = "1.2.3"')
+    New-Item -ItemType Directory -Path (Join-Path $gitFixture 'crates\lucis-rover'), (Join-Path $gitFixture 'scripts') | Out-Null
+    $fixtureToml = Join-Path $gitFixture 'crates\lucis-rover\Cargo.toml'
+    $fixtureLock = Join-Path $gitFixture 'Cargo.lock'
+    [IO.File]::WriteAllText($fixtureToml, "[package]`nname = `"lucis-rover`"`nversion = `"1.2.3`"`n")
+    [IO.File]::WriteAllText($fixtureLock, "[[package]]`nname = `"lucis-rover`"`nversion = `"1.2.3`"`n")
     [IO.File]::WriteAllText((Join-Path $gitFixture 'crates\lucis-rover\update-key.pub'), 'public test fixture')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'set-version.ps1') -Destination (Join-Path $gitFixture 'scripts')
     $environment = @{}
     foreach ($name in @(
-        'EVENT_NAME', 'REF_TYPE', 'RELEASE_BRANCH', 'DEFAULT_BRANCH', 'VERSION_BUMP',
-        'GITHUB_OUTPUT', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_REF_NAME',
-        'RUNNER_TEMP', 'GITHUB_STEP_SUMMARY', 'GITHUB_REPOSITORY'
+        'EVENT_NAME', 'REF_TYPE', 'REF_NAME', 'GITHUB_OUTPUT', 'GITHUB_RUN_ID', 'GITHUB_SHA',
+        'RUNNER_TEMP', 'GITHUB_STEP_SUMMARY', 'GITHUB_REPOSITORY',
+        'RELEASE_VERSION', 'RELEASE_TAG', 'RELEASE_PRERELEASE'
     )) {
         $environment[$name] = [Environment]::GetEnvironmentVariable($name)
     }
     function Invoke-FixtureGit {
         & git @args
         if ($LASTEXITCODE) { throw "Release fixture git command failed: $args" }
+    }
+    # Runs the workflow's Version step and returns its outputs plus the versions it built with.
+    function Invoke-Version([string]$Event, [string]$RefType, [string]$RefName, [string]$Sha) {
+        $env:EVENT_NAME = $Event
+        $env:REF_TYPE = $RefType
+        $env:REF_NAME = $RefName
+        $env:GITHUB_SHA = $Sha
+        $env:GITHUB_OUTPUT = Join-Path $fixture "version-output-$([Guid]::NewGuid().ToString('N'))"
+        try {
+            & $versionScript | Out-Null
+            $result = @{
+                cargo = [IO.File]::ReadAllText($fixtureToml)
+                lock = [IO.File]::ReadAllText($fixtureLock)
+            }
+            foreach ($line in Get-Content -LiteralPath $env:GITHUB_OUTPUT) {
+                $key, $value = $line -split '=', 2
+                $result[$key] = $value
+            }
+            $result
+        } finally {
+            Invoke-FixtureGit checkout --quiet -- .
+        }
     }
     Push-Location $gitFixture
     try {
@@ -302,31 +328,56 @@ try {
         Invoke-FixtureGit config user.email 'release-test@example.invalid'
         Invoke-FixtureGit add .
         Invoke-FixtureGit commit --quiet -m 'Initial fixture'
-        $env:GITHUB_SHA = Invoke-FixtureGit rev-parse HEAD
-        $env:EVENT_NAME = 'workflow_dispatch'
-        $env:REF_TYPE = 'branch'
-        $env:RELEASE_BRANCH = 'master'
-        $env:DEFAULT_BRANCH = 'master'
-        $env:VERSION_BUMP = 'patch'
+        $master = Invoke-FixtureGit rev-parse HEAD
+        Invoke-FixtureGit update-ref refs/remotes/origin/master $master
         $env:GITHUB_RUN_ID = '12345'
-        $env:GITHUB_OUTPUT = Join-Path $fixture 'version-output'
-        & $versionScript
-        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'version=1\.2\.4' 'The release version was not bumped.'
-        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'retry=false' 'A new release was incorrectly marked as a retry.'
-        Assert-Contains (Get-Content crates\lucis-rover\Cargo.toml -Raw) 'version = "1\.2\.4"' 'The Cargo version was not updated.'
+
+        $stable = Invoke-Version 'push' 'tag' 'v1.2.3' $master
+        if ($stable.version -ne '1.2.3' -or $stable.tag -ne 'v1.2.3' -or
+            $stable.prerelease -ne 'false' -or $stable.create_tag -ne 'false') {
+            throw 'A stable tag on master was not released as v1.2.3.'
+        }
+        Assert-Throws { Invoke-Version 'push' 'tag' 'v1.2.4' $master } 'A tag that does not match the Cargo version was accepted.'
+        Assert-Throws { Invoke-Version 'push' 'branch' 'master' $master } 'An ordinary branch push started a release.'
+
+        Invoke-FixtureGit switch --quiet -c release/1.2.3
+        [IO.File]::WriteAllText((Join-Path $gitFixture 'candidate.txt'), 'candidate')
         Invoke-FixtureGit add .
-        Invoke-FixtureGit commit --quiet -m 'Release v1.2.4' -m "Lucis-Rover-Release-Run: $env:GITHUB_RUN_ID"
-        Invoke-FixtureGit tag v1.2.4
-        $releaseCommit = Invoke-FixtureGit rev-parse HEAD
-        Invoke-FixtureGit switch --quiet --detach $env:GITHUB_SHA
-        Remove-Item -LiteralPath $env:GITHUB_OUTPUT
-        & $versionScript
-        if ((Invoke-FixtureGit rev-parse HEAD) -ne $releaseCommit) { throw 'The retry did not restore its release commit.' }
-        Assert-Contains (Get-Content $env:GITHUB_OUTPUT -Raw) 'retry=true' 'A release retry was not recognized.'
-        Invoke-FixtureGit switch --quiet --detach $env:GITHUB_SHA
-        $env:GITHUB_RUN_ID = '67890'
-        Assert-Throws { & $versionScript } 'A release run reused a tag from another run.'
-        if ((Invoke-FixtureGit rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Refusing a foreign tag changed the checkout.' }
+        Invoke-FixtureGit commit --quiet -m 'Candidate change'
+        $candidate = Invoke-FixtureGit rev-parse HEAD
+        Assert-Throws { Invoke-Version 'push' 'tag' 'v1.2.3' $candidate } 'A stable tag off master was accepted.'
+        $pushed = Invoke-Version 'push' 'tag' 'v1.2.3-rc.4' $candidate
+        if ($pushed.version -ne '1.2.3-rc.4' -or $pushed.prerelease -ne 'true' -or $pushed.create_tag -ne 'false') {
+            throw 'A pushed RC tag was not built as a pre-release.'
+        }
+        Assert-Contains $pushed.cargo 'version = "1\.2\.3-rc\.4"' 'The RC build did not carry its full version.'
+        Assert-Contains $pushed.lock 'version = "1\.2\.3-rc\.4"' 'The RC build did not update Cargo.lock.'
+        Assert-Contains ([IO.File]::ReadAllText($fixtureToml)) 'version = "1\.2\.3"' 'The fixture version was not restored.'
+
+        $first = Invoke-Version 'workflow_dispatch' 'branch' 'release/1.2.3' $candidate
+        if ($first.tag -ne 'v1.2.3-rc.1' -or $first.prerelease -ne 'true' -or $first.create_tag -ne 'true') {
+            throw 'The first release candidate was not numbered rc.1.'
+        }
+        Invoke-FixtureGit tag -a v1.2.3-rc.1 $candidate -m 'rc' -m 'Lucis-Rover-Release-Run: 999'
+        $second = Invoke-Version 'workflow_dispatch' 'branch' 'release/1.2.3' $candidate
+        if ($second.tag -ne 'v1.2.3-rc.2' -or $second.create_tag -ne 'true') {
+            throw 'A new release candidate reused another run''s tag.'
+        }
+        Invoke-FixtureGit tag -a v1.2.3-rc.2 $candidate -m 'rc' -m "Lucis-Rover-Release-Run: $env:GITHUB_RUN_ID"
+        $rerun = Invoke-Version 'workflow_dispatch' 'branch' 'release/1.2.3' $candidate
+        if ($rerun.tag -ne 'v1.2.3-rc.2' -or $rerun.create_tag -ne 'false') {
+            throw 'A workflow rerun did not reuse the RC tag it created.'
+        }
+        Invoke-FixtureGit tag -a v1.2.3-rc.10 $candidate -m 'rc' -m 'Lucis-Rover-Release-Run: 998'
+        $next = Invoke-Version 'workflow_dispatch' 'branch' 'release/1.2.3' $candidate
+        if ($next.tag -ne 'v1.2.3-rc.11') { throw 'Release candidate numbers were not compared numerically.' }
+        Assert-Throws { Invoke-Version 'workflow_dispatch' 'branch' 'hotfix/1.2.4' $candidate } `
+            'Build RC accepted a branch that does not match the Cargo version.'
+        Assert-Throws { Invoke-Version 'workflow_dispatch' 'branch' 'dev' $candidate } `
+            'Build RC ran outside a release/hotfix branch.'
+        Invoke-FixtureGit tag v1.2.3 $master
+        Assert-Throws { Invoke-Version 'workflow_dispatch' 'branch' 'release/1.2.3' $candidate } `
+            'A release candidate was built for an already released version.'
 
         Copy-Item -LiteralPath $updatePackage -Destination $releasePackage -Force
         $manifest.sha256 = (Get-FileHash -LiteralPath $releasePackage -Algorithm SHA256).Hash
@@ -339,7 +390,10 @@ try {
         )
         if (-not $publishStep.Success) { throw 'The release publication step was not found.' }
         $publishBody = [regex]::Replace($publishStep.Groups['body'].Value, '(?m)^          ', '')
-        $publishScript = [scriptblock]::Create($publishBody.Replace('${{ steps.version.outputs.version }}', '1.2.3'))
+        $publishScript = [scriptblock]::Create($publishBody)
+        $env:RELEASE_VERSION = '1.2.3'
+        $env:RELEASE_TAG = 'v1.2.3'
+        $env:RELEASE_PRERELEASE = 'false'
         New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts') | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'release-assets.psm1') -Destination (Join-Path $fixture 'scripts')
         $env:RUNNER_TEMP = Join-Path $fixture 'runner'
@@ -347,7 +401,7 @@ try {
         $env:GITHUB_REPOSITORY = 'fixture/repository'
         New-Item -ItemType Directory -Path $env:RUNNER_TEMP | Out-Null
         $publication = [pscustomobject]@{
-            Published = $false; Corrupt = $false; ExistingPublished = $false; Uploaded = @()
+            Published = $false; Corrupt = $false; ExistingPublished = $false; Uploaded = @(); EditArgs = @(); CreateArgs = @()
         }
         Set-Location $fixture
         & {
@@ -359,7 +413,7 @@ try {
                         if ($publication.ExistingPublished) { '[{"tagName":"v1.2.3","isDraft":false}]' }
                         else { '[]' }
                     }
-                    'create' {}
+                    'create' { $publication.CreateArgs = @($args) }
                     'upload' {
                         $publication.Uploaded = @($args | Select-Object -Skip 3 | Where-Object { $_ -ne '--clobber' })
                     }
@@ -371,13 +425,16 @@ try {
                             [IO.File]::AppendAllText((Join-Path $args[4] 'update.json'), 'altered readback')
                         }
                     }
-                    'edit' { $publication.Published = $true }
+                    'edit' { $publication.Published = $true; $publication.EditArgs = @($args) }
                     default { throw "Unexpected mocked release command: $args" }
                 }
             }
             & $publishScript
             if (-not $publication.Published -or $publication.Uploaded.Count -ne 4 -or
                 $publication.Uploaded -match '0\.0\.1') { throw 'Release publication selected incorrect assets.' }
+            if ($publication.EditArgs -notcontains '--latest' -or $publication.EditArgs -contains '--prerelease') {
+                throw 'A stable release was not published as the latest release.'
+            }
             Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'release-readback') -Recurse -Force
             $publication.Published = $false
             $publication.Corrupt = $true
@@ -387,6 +444,29 @@ try {
             $publication.Uploaded = @()
             Assert-Throws { & $publishScript } 'Release publication replaced a published version.'
             if ($publication.Uploaded.Count) { throw 'Published release assets were uploaded again.' }
+
+            $rcVersion = '1.2.3-rc.1'
+            Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'release-readback') -Recurse -Force -ErrorAction SilentlyContinue
+            Copy-Item -LiteralPath $releasePackage -Destination (Join-Path $releaseFixture "lucis-rover-$rcVersion.zip")
+            Copy-Item -LiteralPath (Join-Path $releaseFixture 'LucisRover-1.2.3-setup.exe') `
+                -Destination (Join-Path $releaseFixture "LucisRover-$rcVersion-setup.exe")
+            $manifest.version = $rcVersion
+            $manifest.url = "lucis-rover-$rcVersion.zip"
+            $manifest | ConvertTo-Json | Set-Content -LiteralPath $manifestPath
+            Write-ReleaseChecksums -Directory $releaseFixture -Version $rcVersion
+            $env:RELEASE_VERSION = $rcVersion
+            $env:RELEASE_TAG = "v$rcVersion"
+            $env:RELEASE_PRERELEASE = 'true'
+            $publication.ExistingPublished = $false
+            $publication.Corrupt = $false
+            $publication.Published = $false
+            & $publishScript
+            if (-not $publication.Published -or $publication.CreateArgs -notcontains '--prerelease' -or
+                $publication.EditArgs -notcontains '--prerelease' -or
+                $publication.EditArgs -notcontains '--latest=false' -or
+                $publication.EditArgs -contains '--latest') {
+                throw 'A release candidate was not published as a pre-release.'
+            }
         }
     } finally {
         Pop-Location

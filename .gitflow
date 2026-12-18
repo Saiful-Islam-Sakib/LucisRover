@@ -1,0 +1,68 @@
+[gitflow]
+	version = 1.0
+	initialized = true
+[gitflow "branch.bugfix"]
+	type = topic
+	parent = dev
+	startPoint = dev
+	upstreamStrategy = merge
+	downstreamStrategy = rebase
+	prefix = bugfix/
+	autoUpdate = false
+	tag = false
+	worktree = false
+[gitflow "branch.release"]
+	type = topic
+	parent = master
+	startPoint = dev
+	upstreamStrategy = merge
+	downstreamStrategy = merge
+	prefix = release/
+	autoUpdate = false
+	tag = true
+	worktree = false
+	tagprefix = v
+[gitflow "branch.hotfix"]
+	type = topic
+	parent = master
+	startPoint = master
+	upstreamStrategy = merge
+	downstreamStrategy = rebase
+	prefix = hotfix/
+	autoUpdate = false
+	tag = true
+	worktree = false
+	tagprefix = v
+[gitflow "branch.support"]
+	type = topic
+	parent = master
+	startPoint = master
+	upstreamStrategy = none
+	downstreamStrategy = none
+	prefix = support/
+	autoUpdate = false
+	tag = false
+	worktree = false
+[gitflow "branch.master"]
+	type = base
+	upstreamStrategy = none
+	downstreamStrategy = none
+	autoUpdate = false
+	tag = false
+[gitflow "branch.dev"]
+	type = base
+	parent = master
+	upstreamStrategy = merge
+	downstreamStrategy = merge
+	autoUpdate = true
+	tag = false
+[gitflow "branch.feature"]
+	type = topic
+	parent = dev
+	startPoint = dev
+	upstreamStrategy = merge
+	downstreamStrategy = rebase
+	prefix = feature/
+	autoUpdate = false
+	tag = false
+	worktree = false

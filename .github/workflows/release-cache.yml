@@ -1,8 +1,11 @@
+# Keeps the release-profile build cache warm for the Release workflow. Tag runs can only restore
+# caches saved for their own tag or for the default branch (dev), so the cache is built on dev:
+# on dependency or toolchain changes, weekly (scheduled runs use the default branch), or by hand.
 name: Release cache
 
 on:
   push:
-    branches: [master]
+    branches: [dev]
     paths:
       - Cargo.toml
       - Cargo.lock
