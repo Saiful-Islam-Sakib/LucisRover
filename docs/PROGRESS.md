@@ -33,8 +33,10 @@ actionlint 1.7.12 on all workflows. **Live validation (2026-12-18):** branch rul
 and `FLOW_TOKEN` is configured. Release-cache warm run `50240670117` completed on `dev` and
 saved the release cache. Start release run `50243913512` successfully created
 `release/0.1.2` and [PR #8](https://github.com/Saiful-Islam-Sakib/LucisRover/pull/8) to
-`master`; Checks, Regression UI smoke and perf all passed. Still pending: an approved RC build,
-then merge/tag/publish and the automatic back-merge test.
+`master`; Checks, Regression UI smoke and perf all passed. **RC validation:** approved release
+run `50294189477` succeeded and published [v0.1.2-rc.1](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/tag/v0.1.2-rc.1)
+as a pre-release from `release/0.1.2`. Still pending: merge to `master`, stable auto-tag/release,
+and the automatic back-merge test.
 
 **Workflow performance (2026-12-18):** added a dedicated release-cache workflow that warms the
 release-profile dependencies and application packages on relevant master pushes, weekly, or
