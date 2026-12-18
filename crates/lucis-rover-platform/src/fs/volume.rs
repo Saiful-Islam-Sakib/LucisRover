@@ -15,6 +15,14 @@ use windows::{
 
 const DRIVE_FIXED: u32 = 3;
 
+/// Whether a drive root is backed by local media, without probing a path on that drive.
+pub fn is_local_drive_root(root: &Path) -> bool {
+    let root = wide_path(root);
+    // SAFETY: the terminated drive root remains live through the call.
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    matches!(kind, 2 | DRIVE_FIXED | 5 | 6)
+}
+
 /// Native logical-drive mask; zero indicates failure, preserving Windows' last-error diagnostic.
 pub fn logical_drive_mask() -> u32 {
     // SAFETY: this scalar read has no pointers, handles or borrowed state.

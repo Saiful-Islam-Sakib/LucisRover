@@ -214,7 +214,7 @@ impl eframe::App for App {
             self.notify(error);
         }
         self.save_session(false);
-        let busy = loading || self.services.icons.busy();
+        let busy = loading || self.services.icons.busy() || self.features.preview.loading();
         let scene = if self.presentation.settings_open && self.presentation.settings_about {
             crate::snapshot::Scene::About
         } else if self.presentation.settings_open {
@@ -224,6 +224,8 @@ impl eframe::App for App {
                 crate::palette::PaletteMode::Commands => crate::snapshot::Scene::Palette,
                 crate::palette::PaletteMode::GoTo => crate::snapshot::Scene::GoTo,
             }
+        } else if self.features.preview.rendered_markdown_ready() {
+            crate::snapshot::Scene::Markdown
         } else if self.navigation.sides[self.navigation.active]
             .tabs
             .active()

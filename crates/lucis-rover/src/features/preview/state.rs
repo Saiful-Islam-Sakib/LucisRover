@@ -2,10 +2,11 @@
 
 use std::path::PathBuf;
 
+use super::markdown::state::Session;
 use crate::services::{
     highlight,
     plugins::Snapshot,
-    preview::{self, PreviewContent, PreviewData},
+    preview::{self, PreviewContent, PreviewData, markdown::Markdown},
     tasks::{self, CancelToken, Task},
     wake::Wake,
 };
@@ -13,11 +14,17 @@ use crate::services::{
 #[derive(Default)]
 pub(super) struct PreviewModel {
     pub(super) open: bool,
-    task: Option<Task<Result<PreviewData, String>>>,
+    task: Option<Task<Result<Loaded, String>>>,
     pub(super) loading: bool,
     pub(super) data: Option<PreviewData>,
     pub(super) error: Option<String>,
+    pub(super) markdown: Option<Session>,
     requested: Option<Requested>,
+}
+
+struct Loaded {
+    data: PreviewData,
+    markdown: Option<Result<Markdown, String>>,
 }
 
 struct Requested {
@@ -29,13 +36,14 @@ impl PreviewModel {
     fn start(
         &mut self,
         wake: &Wake,
-        work: impl FnOnce(&CancelToken) -> Result<PreviewData, String> + Send + 'static,
+        work: impl FnOnce(&CancelToken) -> Result<Loaded, String> + Send + 'static,
     ) {
         self.task = None;
         self.open = true;
         self.loading = true;
         self.data = None;
         self.error = None;
+        self.markdown = None;
         self.requested = None;
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
@@ -61,12 +69,18 @@ impl PreviewModel {
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
             }
+            let markdown = match &data.content {
+                PreviewContent::Text(text) if preview::markdown::supports(&data.path) => {
+                    Some(Markdown::parse(text))
+                }
+                _ => None,
+            };
             if let PreviewContent::Text(text) = &mut data.content
                 && let Some(spans) = highlight::spans(&data.path, text, dark)
             {
                 data.content = PreviewContent::Code(std::mem::take(text), spans);
             }
-            Ok(data)
+            Ok(Loaded { data, markdown })
         });
         self.requested = Some(requested);
     }
@@ -93,9 +107,10 @@ impl PreviewModel {
         self.task = None;
         self.loading = false;
         match result {
-            Ok(Ok(data)) => {
+            Ok(Ok(Loaded { data, markdown })) => {
                 self.error = None;
                 self.data = Some(data);
+                self.markdown = markdown.map(Session::new);
             }
             Ok(Err(error)) => {
                 self.data = None;
@@ -115,6 +130,7 @@ impl PreviewModel {
         self.loading = false;
         self.data = None;
         self.error = None;
+        self.markdown = None;
         self.requested = None;
     }
 }
@@ -127,21 +143,21 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn data(name: &str) -> PreviewData {
-        PreviewData {
+    fn data(name: &str) -> Loaded {
+        let data = PreviewData {
             path: PathBuf::from(name),
             size: None,
             modified: None,
             content: PreviewContent::Info(name.into()),
             props: Vec::new(),
+        };
+        Loaded {
+            data,
+            markdown: None,
         }
     }
 
-    type Controlled = (
-        Sender<Result<PreviewData, String>>,
-        CancelToken,
-        Receiver<()>,
-    );
+    type Controlled = (Sender<Result<Loaded, String>>, CancelToken, Receiver<()>);
 
     fn controlled(model: &mut PreviewModel) -> Controlled {
         let (result, rx) = mpsc::channel();

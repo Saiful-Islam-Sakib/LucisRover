@@ -14,10 +14,13 @@ pub(crate) struct PreviewState {
     texture: Option<TextureHandle>,
     /// Laid-out highlighted code, built once per preview.
     code: Option<Arc<Galley>>,
+    markdown: super::markdown::view::View,
 }
 
 pub(super) enum Action {
     Open(PathBuf, bool),
+    Web(url::Url),
+    Report(String),
 }
 
 pub(super) fn show(
@@ -78,6 +81,12 @@ pub(super) fn show(
                         });
                 }
                 ui.separator();
+                if let Some(markdown) = &mut preview.state.markdown {
+                    preview.markdown.show(ui, markdown, &data.path, &mut actions);
+                    if !markdown.is_source() {
+                        return;
+                    }
+                }
                 match &mut data.content {
                     PreviewContent::Text(text) => {
                         egui::ScrollArea::both().show(ui, |ui| {
@@ -174,6 +183,7 @@ impl PreviewState {
     ) {
         self.texture = None;
         self.code = None;
+        self.markdown = Default::default();
         self.state.request(
             path,
             crate::theme::Theme::get(ctx).dark,
@@ -192,8 +202,13 @@ impl PreviewState {
         {
             self.texture = None;
             self.code = None;
+            self.markdown = Default::default();
         }
-        let Some(id) = self.state.poll() else {
+        let generation = self.state.poll();
+        if let (Some(markdown), Some(data)) = (&mut self.state.markdown, &self.state.data) {
+            markdown.poll(&data.path, &crate::ui::repaint::wake(ctx));
+        }
+        let Some(id) = generation else {
             return;
         };
         self.texture = match self.state.data.as_ref().map(|d| &d.content) {
@@ -222,5 +237,22 @@ impl PreviewState {
         self.state.close();
         self.texture = None;
         self.code = None;
+        self.markdown = Default::default();
+    }
+
+    pub(crate) fn rendered_markdown_ready(&self) -> bool {
+        self.state
+            .markdown
+            .as_ref()
+            .is_some_and(|session| session.rendered())
+    }
+
+    pub(crate) fn loading(&self) -> bool {
+        self.state.loading
+            || self
+                .state
+                .markdown
+                .as_ref()
+                .is_some_and(|session| session.loading_image())
     }
 }
