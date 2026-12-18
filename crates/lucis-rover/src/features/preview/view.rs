@@ -81,6 +81,10 @@ pub(super) fn show(
                         });
                 }
                 ui.separator();
+                if let Some(table) = &mut preview.state.table {
+                    super::table::view::show(ui, table);
+                    return;
+                }
                 if let Some(markdown) = &mut preview.state.markdown {
                     preview.markdown.show(ui, markdown, &data.path, &mut actions);
                     if !markdown.is_source() {
@@ -247,8 +251,16 @@ impl PreviewState {
             .is_some_and(|session| session.rendered())
     }
 
+    pub(crate) fn table_ready(&self) -> bool {
+        self.state
+            .table
+            .as_ref()
+            .is_some_and(|table| table.table_shown())
+    }
+
     pub(crate) fn loading(&self) -> bool {
         self.state.loading
+            || self.state.table.as_ref().is_some_and(|table| table.busy())
             || self
                 .state
                 .markdown

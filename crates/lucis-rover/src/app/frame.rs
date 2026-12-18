@@ -224,6 +224,8 @@ impl eframe::App for App {
                 crate::palette::PaletteMode::Commands => crate::snapshot::Scene::Palette,
                 crate::palette::PaletteMode::GoTo => crate::snapshot::Scene::GoTo,
             }
+        } else if self.features.preview.table_ready() {
+            crate::snapshot::Scene::Table
         } else if self.features.preview.rendered_markdown_ready() {
             crate::snapshot::Scene::Markdown
         } else if self.navigation.sides[self.navigation.active]

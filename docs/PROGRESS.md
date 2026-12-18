@@ -10,6 +10,19 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**CSV/TSV table in Quick Look (2026-12-18):** Space opens `.csv` and `.tsv` files as a
+paged table with a Raw text toggle. TSV uses tabs; CSV picks comma or semicolon from the
+first rows. There is no header row: columns are labelled "Column 1", "Column 2", and so on.
+Pages hold 20, 50 or 100 rows; the choice is kept until the app closes. Files of any size
+stream from disk in 64 KiB chunks through one quote-aware parser (quoted cells may contain
+delimiters, `""` and line breaks; CRLF, blank lines and a missing final newline are handled).
+The total row count runs in the background with live progress; it records a byte position
+every 1,000 rows so Last and Go to page jump directly. An unclosed quote marks the total as
+"about". Raw text shows the exact bytes of the current page (up to 2 MiB). If the file
+changes while open, Quick Look asks to be reopened. Cells are limited to 4 KiB and rows
+to 256 columns for display. Plugin previews still take precedence; the Details pane is
+unchanged. Smoke scene: `table`.
+
 **Rendered Markdown in Quick Look (2026-12-18):** Space opens `.md` and `.markdown` files
 in Rendered mode with a Source toggle. The Details pane is unchanged. The native preview
 supports standard Markdown and GitHub-style tables, task lists, and strikethrough. Links

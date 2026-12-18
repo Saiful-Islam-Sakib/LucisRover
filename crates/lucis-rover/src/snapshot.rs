@@ -58,6 +58,7 @@ pub(crate) enum Scene {
     Dual,
     GoTo,
     Markdown,
+    Table,
     Archive,
 }
 
@@ -71,6 +72,7 @@ impl Scene {
             Self::Dual => "dual",
             Self::GoTo => "goto",
             Self::Markdown => "markdown",
+            Self::Table => "table",
             Self::Archive => "archive",
         }
     }
@@ -84,6 +86,7 @@ impl Scene {
             "dual" => Ok(Self::Dual),
             "goto" => Ok(Self::GoTo),
             "markdown" => Ok(Self::Markdown),
+            "table" => Ok(Self::Table),
             "archive" => Ok(Self::Archive),
             _ => Err(format!("unknown expected scene {value:?}")),
         }
