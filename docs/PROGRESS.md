@@ -10,6 +10,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Rendered Markdown in Quick Look (2026-12-18):** Space opens `.md` and `.markdown` files
+in Rendered mode with a Source toggle. The Details pane is unchanged. The native preview
+supports standard Markdown and GitHub-style tables, task lists, and strikethrough. Links
+open only on click; heading links stay in Quick Look. Local images load in a background
+task. Remote, network-share, and unverified reparse paths require approval per image or
+for all images in the current document. Embedded HTML starts as text and has its own
+approval; only supported formatting is rendered, with the same image rules. Approvals
+are discarded when Quick Look closes or switches files. Rendering is limited to 256 KiB
+of source and 32 images per view (8 MiB and 16 megapixels per image, downscaled for display).
+
 **git-flow branching model (2026-12-18):** at the user's request the repository moved from
 "branch + PR into master" to git-flow (decisions recorded with the user; see CONTRIBUTING.md
 "Branches and releases"). `dev` is the new default branch; `feature/*` branch from dev;

@@ -1,6 +1,8 @@
 //! Bounded quick-look extraction for folders, text, code, images, and (through Windows) media and
 //! document thumbnails and properties.
 
+pub(crate) mod markdown;
+
 use lucis_rover_ops::osfs;
 use std::{
     path::{Path, PathBuf},

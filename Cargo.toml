@@ -35,11 +35,14 @@ notify = "9.0.0"
 pdf-extract = "0.12.1"
 portable-pty = "0.9"
 pgp = { version = "0.19.0", default-features = false }
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 quick-xml = "0.42.0"
 raw-window-handle = "0.6"
 rayon = "1"
 regex = "1.11"
 ruzstd = "0.9"
+scraper = { version = "0.24", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sevenz-rust2 = { version = "0.27", default-features = false }
@@ -50,6 +53,7 @@ syntect = { version = "5", default-features = false, features = ["default-syntax
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
 tar = "0.4"
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+url = "2"
 vt100 = "0.18"
 wasmi = "2"
 windows = "0.101.0"

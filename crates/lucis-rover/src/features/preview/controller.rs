@@ -34,6 +34,8 @@ impl App {
             match action {
                 Action::Open(path, true) => self.navigate(self.navigation.active, path),
                 Action::Open(path, false) => self.open_files(vec![path]),
+                Action::Web(url) => ctx.open_url(egui::OpenUrl::new_tab(url.to_string())),
+                Action::Report(error) => self.notify(error),
             }
         }
     }

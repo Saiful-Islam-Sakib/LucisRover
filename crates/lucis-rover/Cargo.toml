@@ -39,6 +39,10 @@ lucis-rover-launcher.workspace = true
 sha2.workspace = true
 ed25519-dalek.workspace = true
 pgp.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+scraper.workspace = true
+url.workspace = true
 sevenz-rust2 = { workspace = true, features = ["aes256", "bzip2", "compress", "deflate", "ppmd"] }
 lzma-rust2 = { workspace = true, features = ["std", "xz", "encoder", "optimization"] }
 tar.workspace = true

@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
+    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -49,6 +49,22 @@ try {
     Set-Content -NoNewline -LiteralPath (Join-Path $fixture "right.rs") -Value 'fn main() {}'
     $fixed = [datetime]::new(2026, 1, 2, 3, 4, 0)
     Get-ChildItem -LiteralPath $fixture | ForEach-Object { $_.LastWriteTime = $fixed }
+    $markdownFixture = Join-Path $root "documents"
+    New-Item -ItemType Directory -Path $markdownFixture | Out-Null
+    @'
+# Markdown preview
+
+This is **formatted** and ~~crossed out~~.
+
+- [x] Opened in Quick Look
+
+| Name | Status |
+|---|---|
+| Markdown | Ready |
+
+![Remote example](https://example.invalid/fixture.png)
+'@ | Set-Content -LiteralPath (Join-Path $markdownFixture "readme.md")
+    (Get-Item -LiteralPath (Join-Path $markdownFixture "readme.md")).LastWriteTime = $fixed
     $archiveHost = Join-Path $root "archives"
     New-Item -ItemType Directory -Path $archiveHost | Out-Null
     $archivePath = Join-Path $archiveHost "sample.zip"
@@ -75,6 +91,7 @@ try {
         "about-narrow" = "ctrl+comma"
         dual = "ctrl+backslash|ctrl+l|text:$fixture|enter"
         goto = "ctrl+p|text:sub"
+        markdown = "home|space"
         archive = "home|ctrl+shift+p|text:Browse archive in tab|enter"
         "archive-folder" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter"
         "archive-restore" = ""
@@ -85,7 +102,7 @@ try {
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
-        $startFolder = if ($isArchive) { $archiveHost } else { $fixture }
+        $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } else { $fixture }
         $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
@@ -146,7 +163,7 @@ try {
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
         $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
         $start.Environment["LUCIS_ROVER_TEST_VIEWPORT"] = $expectedViewport
-        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($isArchive -and $scene -ne "archive") { 1 } else { 3 }
+        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($scene -eq "markdown" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
         $problems = @()
