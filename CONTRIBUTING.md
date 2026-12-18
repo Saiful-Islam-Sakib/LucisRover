@@ -63,6 +63,9 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 7. If it persists settings, add the field to `settings` or its own protected store.
 8. Add a `docs/PROGRESS.md` entry and, if the feature is user-visible, a smoke scene in
    `scripts/ui-smoke.ps1`.
+9. Update every document the change affects in the same PR: `README.md` highlights,
+   `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
+   `docs/ARCHITECTURE.md`, `docs/PLUGINS.md` and the `website/` pages.
 
 The checksum window is a compact example: `features/checksum/`, `app/state/features.rs`,
 `app/overlays.rs` (`Checksums`) and `commands.rs` (`Checksums`).

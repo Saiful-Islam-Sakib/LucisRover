@@ -7,6 +7,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - Built autonomously, milestone by milestone (see the list in ARCHITECTURE.md).
 - Usage limit: pause at 50% of the monthly plan, but finish a task already in progress. The agent can't read the plan-usage figure from inside a session, so it keeps working milestone after milestone and **commits + updates this log at the end of every milestone** — each commit is a safe point to stop or resume. The user watches usage with `/settings footer.showQuota on` (or `/usage`) and interrupts when it reaches 50%.
 - Decisions already made (don't re-ask): Windows only; direct Linux partition access with read **and** write; formatting/repartitioning included later behind safety gates.
+- **Keep all documents current with every change** (user request, 2026-12-19): each feature/fix PR updates, where relevant, `README.md`, `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/PLUGINS.md`, `website/` pages and this log.
+- Ask the user before any push, PR creation or merge.
 
 ## Status
 

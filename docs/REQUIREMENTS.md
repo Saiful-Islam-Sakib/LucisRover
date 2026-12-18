@@ -46,6 +46,8 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 
 ### Preview & inspection
 - [FP] Spacebar quick look: text, code (syntax highlighted), images, PDF, audio/video metadata, folders
+- [NEW] Rendered Markdown preview with a Source toggle; remote images and embedded HTML only after approval
+- [NEW] CSV/TSV table preview for files of any size: paged, quote-aware, background row count with jump-to-page, Raw text toggle
 - [LX] Archives browsable as folders (zip, 7z, tar, tar.gz/xz/zst) — read first, write later
 - [NEW] Properties that tell the truth: real size vs size on disk, hard-link count, reparse-point target, alternate data streams, compression/sparse flags, locking process
 - [LX] Linux metadata view: mode bits, uid/gid, symlink targets, xattrs, case sensitivity

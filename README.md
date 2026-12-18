@@ -47,7 +47,7 @@
 | 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
 | 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
-| 🖼️ **Inspect** | Quick Look, details/properties, metadata and previews, folder sizes, Git status when available. |
+| 🖼️ **Inspect** | Quick Look (including rendered Markdown and paged CSV/TSV tables for files of any size), details/properties, metadata and previews, folder sizes, Git status when available. |
 | 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, and explicitly mount supported Linux partitions through WSL 2. |
 | 🌐 **Connect** | Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
 | 🎛️ **Personalize** | Appearance, renderer, views, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
