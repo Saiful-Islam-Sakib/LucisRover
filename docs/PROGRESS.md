@@ -10,6 +10,25 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**CSV/TSV table in Quick Look (2026-12-18):** Space opens `.csv` and `.tsv` files as a
+paged table with a Raw text toggle. TSV uses tabs; CSV picks comma or semicolon from the
+first rows. There is no header row: columns are labelled "Column 1", "Column 2", and so on.
+Pages hold 20, 50 or 100 rows; the choice is kept until the app closes. Files of any size
+stream from disk in 64 KiB chunks through one quote-aware parser (quoted cells may contain
+delimiters, `""` and line breaks; CRLF, blank lines and a missing final newline are handled).
+Counting jumps between quotes and line breaks with `memchr` and must match the byte-by-byte
+parser exactly (randomized equivalence test); `table_count_speed` (ignored benchmark) measured
+1,647 MiB/s in memory vs 346 MiB/s byte by byte, about 1 GB/s from a cached file. The count
+runs in the background with live progress and shares a byte position every 1,000 rows with the
+viewer, so the page box (type a number, press Enter) jumps directly to any page already
+counted ("of N+" while counting); Last appears once the total is known. An unclosed quote marks
+the total as "about". Raw text shows the page's exact bytes with a row-number gutter (only the
+first line of each row is numbered) and draws only visible lines; a page over 2 MiB is cut
+after its last complete row with a notice. Copy page copies the raw text. If the file changes
+while open, Quick Look asks to be reopened; closing Quick Look cancels the count. Cells are
+limited to 4 KiB and rows to 256 columns for display. Plugin previews still take precedence;
+the Details pane is unchanged. Smoke scenes: `table`, `table-raw`.
+
 **Rendered Markdown in Quick Look (2026-12-18):** Space opens `.md` and `.markdown` files
 in Rendered mode with a Source toggle. The Details pane is unchanged. The native preview
 supports standard Markdown and GitHub-style tables, task lists, and strikethrough. Links

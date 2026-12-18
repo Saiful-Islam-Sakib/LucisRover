@@ -2,6 +2,7 @@
 //! document thumbnails and properties.
 
 pub(crate) mod markdown;
+pub(crate) mod table;
 
 use lucis_rover_ops::osfs;
 use std::{
