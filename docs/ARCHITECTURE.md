@@ -151,7 +151,7 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
 ## Testing and regression
 
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo fmt --check` gate every pull request and push to master (`.github/workflows/ci.yml`).
+  `cargo fmt --check` gate every pull request and push to master and dev (`.github/workflows/ci.yml`).
 - `scripts/ui-smoke.ps1` runs scripted UI scenes through the self-snapshot harness with asserted
   readiness; `scripts/perf-gate.ps1` enforces coarse index budgets. Both run in
   `.github/workflows/regression.yml`, which also gates releases. See `docs/PERF.md`.

@@ -1,0 +1,106 @@
+# Runs after a pull request is merged into master (see CONTRIBUTING.md, "Branches and releases"):
+#   - tag: a merged release/x.y.z or hotfix/x.y.z branch is tagged vX.Y.Z, which starts Release.
+#   - back-merge: opens a pull request that merges master back into dev.
+# Both use the repository secret FLOW_TOKEN (fine-grained token for this repository with
+# Contents and Pull requests read/write): tags and pull requests made with the workflow's own
+# token would not start the Release, Checks and Regression workflows.
+name: After merge to master
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: after-merge-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    env:
+      FLOW_TOKEN: ${{ secrets.FLOW_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find the merged branch
+        id: merged
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "master")][0].head.ref // ""')
+          echo "Merged branch: ${head:-none}"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+      - name: Check FLOW_TOKEN
+        if: startsWith(steps.merged.outputs.head, 'release/') || startsWith(steps.merged.outputs.head, 'hotfix/')
+        run: |
+          if [ -z "$FLOW_TOKEN" ]; then
+            echo "::error::Repository secret FLOW_TOKEN is not set; tag this commit by hand (git tag -a vX.Y.Z) or add the secret and re-run."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        if: startsWith(steps.merged.outputs.head, 'release/') || startsWith(steps.merged.outputs.head, 'hotfix/')
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FLOW_TOKEN }}
+
+      - name: Tag the release
+        if: startsWith(steps.merged.outputs.head, 'release/') || startsWith(steps.merged.outputs.head, 'hotfix/')
+        shell: pwsh
+        env:
+          HEAD_BRANCH: ${{ steps.merged.outputs.head }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path crates/lucis-rover/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Cargo version $version must be a plain x.y.z version on master." }
+          $branchVersion = ($env:HEAD_BRANCH -split '/', 2)[1]
+          if ($branchVersion -ne $version) { throw "Branch $env:HEAD_BRANCH does not match Cargo version $version; no tag was created." }
+          $tag = "v$version"
+          if (git tag -l $tag) {
+            if ((git rev-list -n 1 "refs/tags/$tag") -eq $env:GITHUB_SHA) { Write-Host "$tag already points to this commit."; exit 0 }
+            throw "$tag already exists on another commit."
+          }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a $tag $env:GITHUB_SHA -m "Lucis Rover $tag" -m "Merged from $env:HEAD_BRANCH"
+          if ($LASTEXITCODE) { throw 'Tag creation failed.' }
+          git push origin "refs/tags/$tag"
+          if ($LASTEXITCODE) { throw 'Pushing the tag failed.' }
+          "Tagged **$tag**; the Release workflow publishes it." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+  back-merge:
+    runs-on: ubuntu-latest
+    env:
+      FLOW_TOKEN: ${{ secrets.FLOW_TOKEN }}
+    steps:
+      - name: Check FLOW_TOKEN
+        run: |
+          if [ -z "$FLOW_TOKEN" ]; then
+            echo "::error::Repository secret FLOW_TOKEN is not set; open a pull request from master into dev by hand or add the secret and re-run."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FLOW_TOKEN }}
+
+      - name: Open the back-merge pull request
+        env:
+          GH_TOKEN: ${{ secrets.FLOW_TOKEN }}
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/dev; then
+            echo "dev already contains $GITHUB_SHA."
+            exit 0
+          fi
+          short="${GITHUB_SHA::7}"
+          branch="backmerge/master-$short"
+          git push origin "$GITHUB_SHA:refs/heads/$branch"
+          body=$(printf '%s\n' \
+            "Brings master ($short) back into dev after a release or hotfix." \
+            "" \
+            "- Merge with a **merge commit** (not squash), so dev keeps master's history." \
+            "- If there are conflicts, resolve them on \`$branch\`, never on master.")
+          gh pr create --base dev --head "$branch" --title "Back-merge master into dev ($short)" --body "$body"

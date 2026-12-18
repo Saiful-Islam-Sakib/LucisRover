@@ -10,6 +10,28 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**git-flow branching model (2026-12-18):** at the user's request the repository moved from
+"branch + PR into master" to git-flow (decisions recorded with the user; see CONTRIBUTING.md
+"Branches and releases"). `dev` is the new default branch; `feature/*` branch from dev;
+`release/x.y.z` (per version, deleted after merge) branch from dev via the new **Start release**
+workflow, which bumps the version in the branch's first commit and opens the PR into master;
+`hotfix/x.y.z` branch from master. Merges into master are auto-tagged `vX.Y.Z` and back-merged
+into dev by **After merge to master** (`after-merge.yml`, uses the `FLOW_TOKEN` secret so the
+tag and PR start other workflows). The Release workflow's one-click bump that pushed to master
+was removed; Run workflow on a release/hotfix branch now builds a release candidate
+`vX.Y.Z-rc.N` published as a GitHub pre-release (the build carries the full RC version via the
+new `scripts\set-version.ps1`; in-app updates use `/releases/latest`, which excludes
+pre-releases). Stable tags must point to a master commit. Checks/Regression run on every PR and
+on pushes to master and dev; the release cache now warms on dev because tag runs can only
+restore default-branch caches. `cmp_versions` now orders pre-release identifiers per SemVer
+(`rc.2` < `rc.10`). `scripts\release-key.ps1` opens a PR instead of pushing. git-flow-next 2.1.0
+is installed locally (`%LOCALAPPDATA%\Programs\git-flow-next`, checksum verified); its shared
+config is committed as `.gitflow`. Local checks: `test-installer.ps1` (new release-workflow
+cases: stable/RC tags, RC numbering, reruns, master ancestry, pre-release publication — it
+caught a splatting bug that would have broken `--latest`), launcher tests, clippy, fmt and
+actionlint 1.7.12 on all workflows. Still to do after this PR merges: branch rulesets, the
+`FLOW_TOKEN` secret (user creates it) and a first live run of Start release / RC / after-merge.
+
 **Workflow performance (2026-12-18):** added a dedicated release-cache workflow that warms the
 release-profile dependencies and application packages on relevant master pushes, weekly, or
 manually; Release restores that cache. The 100,000-file perf fixture now uses parallel file
