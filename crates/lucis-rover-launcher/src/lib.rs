@@ -213,14 +213,16 @@ pub fn release_key_message(serial: u32, key: &str) -> String {
 }
 
 /// Compares dotted versions numerically ("0.10.0" > "0.9.2"); a pre-release suffix sorts
-/// before the release ("1.0.0-beta" < "1.0.0").
+/// before the release ("1.0.0-beta" < "1.0.0"), and pre-release identifiers follow SemVer
+/// ("rc.2" < "rc.10"). Build metadata ("+...") is ignored.
 pub fn cmp_versions(a: &str, b: &str) -> Ordering {
-    let split = |s: &str| {
+    fn split(s: &str) -> (Vec<u64>, &str) {
         let s = s.trim_start_matches('v');
+        let s = s.split_once('+').map_or(s, |(version, _)| version);
         let (main, pre) = s.split_once('-').unwrap_or((s, ""));
-        let nums: Vec<u64> = main.split('.').map(|p| p.parse().unwrap_or(0)).collect();
-        (nums, pre.to_owned())
-    };
+        let nums = main.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+        (nums, pre)
+    }
     let ((an, ap), (bn, bp)) = (split(a), split(b));
     let len = an.len().max(bn.len());
     for i in 0..len {
@@ -236,7 +238,27 @@ pub fn cmp_versions(a: &str, b: &str) -> Ordering {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Greater,
         (false, true) => Ordering::Less,
-        (false, false) => ap.cmp(&bp),
+        (false, false) => cmp_prerelease(ap, bp),
+    }
+}
+
+fn cmp_prerelease(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => match (x.parse::<u64>(), y.parse::<u64>()) {
+                (Ok(x), Ok(y)) => x.cmp(&y),
+                (Ok(_), Err(_)) => Ordering::Less,
+                (Err(_), Ok(_)) => Ordering::Greater,
+                (Err(_), Err(_)) => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
     }
 }
 
@@ -250,6 +272,19 @@ mod tests {
         assert_eq!(cmp_versions("1.0", "1.0.0"), Ordering::Equal);
         assert_eq!(cmp_versions("1.0.0-beta", "1.0.0"), Ordering::Less);
         assert_eq!(cmp_versions("v2.0.0", "1.9.9"), Ordering::Greater);
+    }
+
+    #[test]
+    fn prerelease_identifiers_follow_semver() {
+        assert_eq!(cmp_versions("0.1.2-rc.2", "0.1.2-rc.10"), Ordering::Less);
+        assert_eq!(cmp_versions("0.1.2-rc.10", "0.1.2"), Ordering::Less);
+        assert_eq!(cmp_versions("0.1.2-rc.1", "0.1.1"), Ordering::Greater);
+        assert_eq!(cmp_versions("1.0.0-alpha", "1.0.0-alpha.1"), Ordering::Less);
+        assert_eq!(cmp_versions("1.0.0-1", "1.0.0-alpha"), Ordering::Less);
+        assert_eq!(
+            cmp_versions("1.0.0-rc.1+build.5", "1.0.0-rc.1"),
+            Ordering::Equal
+        );
     }
 
     #[cfg(windows)]
