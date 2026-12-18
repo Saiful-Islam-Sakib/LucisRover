@@ -23,6 +23,7 @@ lucis-rover-index.workspace = true
 lucis-rover-ops.workspace = true
 lucis-rover-services.workspace = true
 lucis-rover-storage.workspace = true
+memchr.workspace = true
 notify.workspace = true
 raw-window-handle.workspace = true
 regex.workspace = true

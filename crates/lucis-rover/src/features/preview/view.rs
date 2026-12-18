@@ -252,10 +252,7 @@ impl PreviewState {
     }
 
     pub(crate) fn table_ready(&self) -> bool {
-        self.state
-            .table
-            .as_ref()
-            .is_some_and(|table| table.table_shown())
+        self.state.table.is_some()
     }
 
     pub(crate) fn loading(&self) -> bool {

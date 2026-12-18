@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "table", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "table", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
+    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -98,6 +98,7 @@ This is **formatted** and ~~crossed out~~.
         goto = "ctrl+p|text:sub"
         markdown = "home|space"
         table = "home|space"
+        "table-raw" = "home|space|click:129,159"
         archive = "home|ctrl+shift+p|text:Browse archive in tab|enter"
         "archive-folder" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter"
         "archive-restore" = ""
@@ -108,8 +109,8 @@ This is **formatted** and ~~crossed out~~.
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
-        $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -eq "table") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
@@ -169,7 +170,7 @@ This is **formatted** and ~~crossed out~~.
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
         $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
         $start.Environment["LUCIS_ROVER_TEST_VIEWPORT"] = $expectedViewport
-        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($scene -eq "markdown" -or $scene -eq "table" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
+        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($scene -eq "markdown" -or $scene -like "table*" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
         $problems = @()

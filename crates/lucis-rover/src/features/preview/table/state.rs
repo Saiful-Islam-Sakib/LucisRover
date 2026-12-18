@@ -1,15 +1,9 @@
 //! Page navigation and background row counting for a CSV/TSV Quick Look table.
 
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::services::{
-    preview::table::{Count, PAGE_SIZES, Page, Table},
+    preview::table::{Count, PAGE_SIZES, Page, Progress, Table},
     tasks::{self, CancelToken, Task},
     wake::Wake,
 };
@@ -19,15 +13,19 @@ pub(in crate::features::preview) struct Session {
     pub(super) raw: bool,
     pub(in crate::features::preview) size: usize,
     pub(super) page: Page,
-    /// Known row start offsets: the data start, page ends and the finished count's index.
+    /// Row start offsets learned from page reads; the count's index lives in progress.
     positions: BTreeMap<u64, u64>,
+    progress: Arc<Progress>,
+    /// Text of the page box; applied on Enter.
+    pub(super) page_input: String,
+    pub(super) copied: Option<std::time::Instant>,
     loading: Option<(u64, Task<Result<Page, String>>)>,
     count: Counting,
     pub(super) error: Option<String>,
 }
 
 enum Counting {
-    Running(Task<Result<Count, String>>, Arc<AtomicU64>),
+    Running(Task<Result<Count, String>>),
     Done { rows: u64, approximate: bool },
     Failed(String),
 }
@@ -49,7 +47,7 @@ impl Session {
         if let Some(next) = page.next {
             positions.insert(page.first + page.rows.len() as u64, next);
         }
-        let progress = Arc::new(AtomicU64::new(0));
+        let progress = Arc::new(Progress::default());
         let count = {
             let (table, progress) = (table.clone(), progress.clone());
             let cancel = CancelToken::default();
@@ -64,17 +62,16 @@ impl Session {
             size,
             page,
             positions,
+            progress,
+            page_input: "1".into(),
+            copied: None,
             loading: None,
             count: match count {
-                Ok(task) => Counting::Running(task, progress),
+                Ok(task) => Counting::Running(task),
                 Err(error) => Counting::Failed(error.to_string()),
             },
             error: None,
         }
-    }
-
-    pub(in crate::features::preview) fn table_shown(&self) -> bool {
-        !self.raw
     }
 
     pub(in crate::features::preview) fn busy(&self) -> bool {
@@ -87,7 +84,7 @@ impl Session {
 
     pub(super) fn total(&self) -> Total {
         match &self.count {
-            Counting::Running(_, progress) => Total::Counting(progress.load(Ordering::Relaxed)),
+            Counting::Running(_) => Total::Counting(self.progress.rows()),
             Counting::Done { rows, approximate } => Total::Known {
                 rows: *rows,
                 approximate: *approximate,
@@ -100,11 +97,20 @@ impl Session {
         self.page.first / self.size as u64
     }
 
+    /// Total pages, once the count has finished.
     pub(super) fn pages(&self) -> Option<u64> {
         match self.count {
             Counting::Done { rows, .. } => Some(rows.div_ceil(self.size as u64).max(1)),
             _ => None,
         }
+    }
+
+    /// Pages that can be opened now: every page the count has reached, plus the next one.
+    pub(super) fn reachable(&self) -> u64 {
+        self.pages().unwrap_or_else(|| {
+            let counted = self.progress.rows().div_ceil(self.size as u64);
+            counted.max(self.index() + 1 + u64::from(self.page.more))
+        })
     }
 
     pub(super) fn has_next(&self) -> bool {
@@ -126,7 +132,7 @@ impl Session {
     }
 
     pub(super) fn go(&mut self, page: u64, wake: &Wake) {
-        let page = self.pages().map_or(page, |pages| page.min(pages - 1));
+        let page = page.min(self.reachable() - 1);
         let first = page * self.size as u64;
         if self.loading.as_ref().is_some_and(|(at, _)| *at == first)
             || (self.loading.is_none()
@@ -135,11 +141,16 @@ impl Session {
         {
             return;
         }
-        let (&row, &offset) = self
+        let learned = self
             .positions
             .range(..=first)
             .next_back()
-            .unwrap_or((&0, &self.table.start));
+            .map(|(r, o)| (*r, *o));
+        let (row, offset) = learned
+            .into_iter()
+            .chain(self.progress.position(first))
+            .max()
+            .unwrap_or((0, self.table.start));
         let table = self.table.clone();
         let size = self.size;
         let cancel = CancelToken::default();
@@ -169,20 +180,14 @@ impl Session {
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Counting::Running(task, _) = &mut self.count
+        if let Counting::Running(task) = &mut self.count
             && let Some(result) = task.try_take()
         {
             self.count = match result.map_err(|e| e.to_string()).and_then(|count| count) {
-                Ok(count) => {
-                    for (i, offset) in count.index.offsets.iter().enumerate() {
-                        self.positions
-                            .insert(i as u64 * count.index.interval, *offset);
-                    }
-                    Counting::Done {
-                        rows: count.rows,
-                        approximate: count.approximate,
-                    }
-                }
+                Ok(count) => Counting::Done {
+                    rows: count.rows,
+                    approximate: count.approximate,
+                },
                 Err(error) => Counting::Failed(error),
             };
         }
@@ -271,5 +276,43 @@ mod tests {
         assert_eq!(grouped(2_345), "2,345");
         assert_eq!(grouped(999), "999");
         assert_eq!(grouped(1_000_000), "1,000,000");
+    }
+    #[test]
+    fn without_a_count_pages_advance_one_at_a_time_from_learned_positions() {
+        let dir = Fixture(std::env::temp_dir().join(format!(
+            "lucis-table-uncounted-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )));
+        std::fs::create_dir(&dir.0).unwrap();
+        let path = dir.0.join("rows.csv");
+        let text: String = (0..50).map(|n| format!("{n},x\n")).collect();
+        std::fs::write(&path, text).unwrap();
+
+        let wake = Wake::new(|_| {});
+        let table = Table::open(&path).unwrap();
+        let first = table
+            .page((0, table.start), 0, 20, &CancelToken::default())
+            .unwrap();
+        let mut session = Session::new(table, first, 20, &wake);
+        session.count = Counting::Failed("unavailable".into());
+        session.progress = Arc::new(Progress::default());
+        assert_eq!((session.pages(), session.reachable()), (None, 2));
+
+        session.go(u64::MAX, &wake);
+        settle(&mut session);
+        assert_eq!(session.page.first, 20);
+        assert_eq!(session.reachable(), 3);
+        session.go(u64::MAX, &wake);
+        settle(&mut session);
+        assert_eq!(session.page.first, 40);
+        assert_eq!(session.page.rows.len(), 10);
+        assert_eq!(session.page.rows[0], ["40", "x"]);
+        assert!(!session.has_next());
+        assert_eq!(session.reachable(), 3);
+        assert!(matches!(session.total(), Total::Failed(_)));
     }
 }

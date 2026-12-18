@@ -31,6 +31,7 @@ lucis-rover-services = { version = "0.1.0", path = "crates/lucis-rover-services"
 lucis-rover-storage = { version = "0.1.0", path = "crates/lucis-rover-storage" }
 lzma-rust2 = { version = "0.26", default-features = false }
 md-5 = "0.11.0"
+memchr = "2.8"
 notify = "9.0.0"
 pdf-extract = "0.12.1"
 portable-pty = "0.9"
