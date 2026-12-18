@@ -1,7 +1,7 @@
 function Get-ReleaseAssets {
     param(
         [Parameter(Mandatory)][string]$Directory,
-        [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+        [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version,
         [switch]$SkipInstaller
     )
     $ErrorActionPreference = 'Stop'

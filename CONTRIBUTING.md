@@ -76,13 +76,85 @@ native Pane with virtual mutation targets. Preserve bounded streaming/backpressu
 explicit diagnostics and accepted-work lifetime. The archive backend is a read-only example;
 the interface does not yet abstract every provider's metadata/read/mutation operation.
 
-## Branches and pull requests
+## Branches and releases
 
-Don't push to `master` directly. Work on a branch (`feat/…`, `fix/…`, `ci/…`, `docs/…`), open a
-pull request against `master`, and merge once **Checks** and **Regression** pass (and the
-**Website** check, for site changes). Pull requests run the checks through the `pull_request`
-trigger; pushes run them only on `master`, so each change is checked once per stage. The
-website deploys only from `master`.
+The project follows git-flow. Nobody pushes to `master`, `dev` or `release/*` directly: every
+change arrives through a pull request whose **Checks** and **Regression** pass (plus the
+**Website** check for site changes). Repository rulesets enforce this; only the repository
+admin can bypass them, for emergencies.
+
+```
+feature/*  --PR-->  dev  --Start release-->  release/x.y.z  --PR-->  master  --tag vX.Y.Z--> Release
+                     ^                       (version bump,                |
+                     |                        RC pre-releases)             |
+                     +------------- automatic back-merge PR <--------------+
+hotfix/x.y.z (from master) -- RC pre-release -- PR --> master -- tag -- back-merge PR --> dev
+```
+
+| Branch | Created from | Merged into | Purpose |
+|---|---|---|---|
+| `dev` | (long-lived) | `release/*` | Default branch; all development is integrated here. |
+| `feature/<name>` | `dev` | `dev` | One feature, fix or chore each. |
+| `release/x.y.z` | `dev` | `master` | Stabilizes one release; testers test its RCs. Deleted after merging. |
+| `hotfix/x.y.z` | `master` | `master` | Urgent fix for the published release. Deleted after merging. |
+| `master` | (long-lived) | `dev` (back-merge) | Published releases only; every merge is tagged `vX.Y.Z`. |
+
+**Merge method:** squash or rebase is fine for `feature/*` pull requests into `dev`. Between the
+long-lived branches (`release/*` or `hotfix/*` into `master`, and the back-merge into `dev`)
+always use **Create a merge commit**; squashing there breaks the shared history and makes
+every later back-merge conflict.
+
+### Day to day
+
+git-flow-next (`git flow`) starts branches from the right base with the right prefix; the
+shared configuration is committed in `.gitflow`. Finish branches through pull requests, not
+`git flow ... finish` (protection blocks the local merges it makes).
+
+```powershell
+git flow init --shared          # once per clone: loads .gitflow into .git/config
+git flow feature start my-change
+# ...commit...
+git push -u origin feature/my-change
+gh pr create --base dev
+```
+
+Without git-flow: `git switch dev; git pull; git switch -c feature/my-change`.
+
+### Releasing
+
+1. **Start:** Actions > **Start release** > Run workflow (from `dev`; patch / minor / major or an
+   exact version). It creates `release/x.y.z` from `dev`, bumps the version in its first commit
+   and opens the pull request into `master`.
+2. **Test:** optionally add `docs/release-notes/vX.Y.Z.md` on the branch. Actions > **Release**
+   > Run workflow on `release/x.y.z` builds a release candidate `vX.Y.Z-rc.N` and publishes it
+   as a GitHub **pre-release** for testers (in-app updates never offer pre-releases). Fix
+   problems on the release branch, through pull requests into it, and build another RC.
+3. **Ship:** merge the pull request into `master` with a merge commit. **After merge to master**
+   tags `vX.Y.Z`, which starts **Release** (publishes the latest release), and opens the
+   back-merge pull request from `master` into `dev`; merge that with a merge commit too.
+
+### Hotfixes
+
+```powershell
+git flow hotfix start 0.1.3                 # hotfix/0.1.3 from master
+scripts\set-version.ps1 -Version 0.1.3      # first commit: the version bump
+git commit -am "Start hotfix v0.1.3"
+# ...fix and commit...
+git push -u origin hotfix/0.1.3
+gh pr create --base master --title "Hotfix v0.1.3"
+```
+
+Build an RC for testers with Actions > **Release** > Run workflow on `hotfix/0.1.3`, then merge
+into `master` with a merge commit; tagging and the back-merge into `dev` happen automatically.
+
+### Automation token
+
+Tags and pull requests created with a workflow's built-in token don't start other workflows, so
+**Start release** and **After merge to master** use the repository secret `FLOW_TOKEN`: a
+fine-grained personal access token limited to this repository with **Contents** and **Pull
+requests** read/write. Create it under GitHub > Settings > Developer settings > Fine-grained
+tokens, then `gh secret set FLOW_TOKEN`. Renew it before it expires; without it those two
+workflows stop with an explanatory error and you can tag or open the back-merge by hand.
 
 ## Commits
 

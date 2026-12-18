@@ -1,13 +1,13 @@
-# UI smoke and coarse performance regression on Windows, on pull requests and pushes to master. The
-# release workflow also runs it and publishes only if it passes. If it fails only there, check the
-# uploaded ui-smoke screenshots before re-running: hosted runners render through WARP and can
-# occasionally fail for reasons unrelated to the app.
+# UI smoke and coarse performance regression on Windows, on pull requests and pushes to master
+# and dev. The release workflow also runs it and publishes only if it passes. If it fails only
+# there, check the uploaded ui-smoke screenshots before re-running: hosted runners render through
+# WARP and can occasionally fail for reasons unrelated to the app.
 name: Regression
 
 on:
-  # Pull requests run through pull_request; push runs only for master (merges).
+  # Every pull request runs through pull_request; pushes run only for the long-lived branches.
   push:
-    branches: [master]
+    branches: [master, dev]
   pull_request:
   workflow_dispatch:
   workflow_call:
