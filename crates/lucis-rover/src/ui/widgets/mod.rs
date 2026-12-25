@@ -18,7 +18,8 @@ pub(crate) use buttons::{ghost_button, primary_button};
 pub(crate) use cards::{card, empty_state};
 pub(crate) use chips::{chip, info_chip, pill, pill_at};
 pub(crate) use commands::{
-    GlassSlot, command_button, group_break, icon_button, icon_button_sized, vsep,
+    GlassSlot, command_button, command_button_width, group_break, group_break_width, icon_button,
+    icon_button_sized, vsep,
 };
 pub(crate) use errors::{error_details, error_text, inline_error};
 pub(crate) use fields::{field, secret_field};

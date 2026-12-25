@@ -6,6 +6,7 @@ pub(crate) mod navtree;
 pub(crate) mod palette;
 pub(crate) mod pane_view;
 pub(crate) mod sidebar;
+pub(crate) mod strip_fit;
 pub(crate) mod terminal;
 pub(crate) mod thispc;
 pub(crate) mod tips;
