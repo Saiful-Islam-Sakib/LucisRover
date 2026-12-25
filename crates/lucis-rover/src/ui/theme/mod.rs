@@ -13,7 +13,7 @@ pub(crate) use paint::{
 };
 pub(crate) use palette::file_type_color;
 pub(crate) use tokens::{Look, Theme};
-pub(crate) use wallpaper::{paint_wallpaper, wallpaper_shade};
+pub(crate) use wallpaper::{paint_glass_sheet, paint_wallpaper, wallpaper_shade};
 pub(crate) mod glass;
 
 pub(crate) mod wallpaper;
