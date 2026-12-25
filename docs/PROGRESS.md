@@ -17,9 +17,15 @@ and local git history, and clear errors were fixed. Dated claims in this log tha
 longer true were kept and annotated with `*(superseded 2026-12-25: …)*` notes rather than
 rewritten. The root `CLAUDE.md` was added as the onboarding file for Claude Code (`d3d041d`).
 
-**Code follow-ups from the review (2026-12-25):** three branches from `dev`, each waiting for a
-PR. `feature/workflow-names` (`9db00a5`) names the tagging workflow "After merge to master" in
-`release.yml` and the release PR body. `feature/pin-system-curl` (`fd6cca7`) makes the update
+**Code follow-ups from the review (2026-12-25):** merged into `dev` as #13, #14, #15, #17 and #18.
+Rust 1.101.0 (2026-12-22) added a Clippy lint that failed CI on every PR; #18 fixed the one
+existing hit. #17 starts Windows' own programs (PowerShell, WSL, Explorer, Control Panel,
+`reg.exe`) by full path, including in the elevated helper, and adds the rule to
+`CONTRIBUTING.md`; 1,362 workspace tests passed and CI passed, but the terminal, WSL mounts and
+helper drive health were not exercised live. Commits from here on use Gitmoji subjects, checked
+by `.githooks/commit-msg`, and are proposed for approval first.
+The original three branches: `feature/workflow-names` (`9db00a5`) names the tagging workflow
+"After merge to master" in `release.yml` and the release PR body. `feature/pin-system-curl` (`fd6cca7`) makes the update
 downloader run `%SystemRoot%\System32\curl.exe` by full path, with a test. `feature/about-logo-links`
 (`ffbecdd`) shows the logo and project/issues/releases links in Settings > About, with tests;
 the about and about-narrow smoke scenes pass on glow and wgpu. On the code branches, strict

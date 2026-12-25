@@ -193,19 +193,16 @@ dated claims in `docs/PROGRESS.md` and the plans were annotated `*(superseded 20
 instead of being rewritten. ADRs keep their original decision text, with a dated note added where
 the code has moved on. Keep the docs accurate as you change code (see the working agreement).
 
-Code changes from that review, each committed on its own branch from `dev` and waiting for a PR:
+Code changes from that review, merged into `dev` on 2026-12-25:
 
-- `feature/workflow-names` (`9db00a5`): the tagging workflow is called "After merge to master" in
-  `release.yml` and the release PR body (it was "Auto-tag").
-- `feature/pin-system-curl` (`fd6cca7`): the update downloader runs
-  `%SystemRoot%\System32\curl.exe` by full path.
-- `feature/about-logo-links` (`ffbecdd`): Settings > About shows the logo and links to the
-  project page, issues and releases.
-
-Found during that work and not yet decided: several other places start Windows tools by bare
-name (`powershell.exe` and `wsl.exe` in the elevated helper, `wsl.exe`, `explorer.exe`,
-`control.exe`, `wt.exe` in the app and platform crates). Windows looks in the application folder
-before System32 for those.
+- #13: the tagging workflow is called "After merge to master" in `release.yml` and the release
+  PR body (it was "Auto-tag").
+- #14: the update downloader runs `%SystemRoot%\System32\curl.exe` by full path.
+- #15: Settings > About shows the logo and links to the project page, issues and releases.
+- #17: Windows' own programs (PowerShell, WSL, Explorer, Control Panel, `reg.exe`) start by full
+  path through `lucis_rover_platform::system_info::system_tool`, including in the elevated
+  helper. `winget`, `git` and Windows Terminal are user-installed and still start by name.
+- #18: Clippy 1.101 fix (`then_some` in the job time estimate).
 
 Other open items, recorded in PROGRESS and not yet scheduled:
 

@@ -3,8 +3,7 @@
 Status: **complete**; Apache-2.0 copyright and authority are confirmed. The logo shipped
 app-wide in `2515717` (executables, window icon, installer, website, README) but is not shown
 in Settings > About. Project/support/issue links are still absent from Settings > About.
-The logo and project/issues/releases links are added on `feature/about-logo-links`
-(`ffbecdd`, 2026-12-25), pending merge into `dev`.
+The logo and project/issues/releases links were added in #15 (`ffbecdd`, merged 2026-12-25).
 Depends on: 01, 03. Implementation commit: `2fa060f`. Verification: recorded below.
 
 ## Approved scope and copy
