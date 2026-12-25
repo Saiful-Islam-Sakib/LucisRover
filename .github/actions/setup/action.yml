@@ -27,8 +27,11 @@ runs:
         "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
         # CI never attaches a debugger; without debug info, builds link faster and caches are far smaller.
         "CARGO_PROFILE_DEV_DEBUG=0" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-        rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
-        rustup default stable-x86_64-pc-windows-gnu
+        # Installs the version pinned in rust-toolchain.toml, with its profile, components and targets.
+        rustup set default-host x86_64-pc-windows-gnu
+        rustup toolchain install
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        rustup show active-toolchain
 
     - uses: Swatinem/rust-cache@v2
       with:

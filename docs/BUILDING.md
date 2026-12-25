@@ -8,10 +8,11 @@ Windows only. The project builds with Rust's **GNU** target (`x86_64-pc-windows-
    ```powershell
    winget install Rustlang.Rustup   # or download rustup-init.exe
    rustup set default-host x86_64-pc-windows-gnu
-   rustup default stable
-   rustup component add clippy rustfmt
-   rustup target add wasm32-unknown-unknown   # only for scripts\build-plugins.ps1 (sample plugins)
    ```
+   The repository's `rust-toolchain.toml` pins the Rust version (with clippy, rustfmt and the
+   `wasm32-unknown-unknown` target for `scripts\build-plugins.ps1`). rustup installs it the first
+   time you run `cargo` in the repository; CI uses the same file. To move to a newer Rust, change
+   `channel` there, run the checks in `CONTRIBUTING.md` and fix any new lints in the same PR.
 2. **MinGW binutils (dlltool, as, windres).** The `windows` crate's raw-dylib imports need a real `dlltool` and the `as` assembler, and the build scripts use `windres` to embed the application icon. Rust's bundled `dlltool` lacks `as`, so install WinLibs (GCC UCRT build):
    - Download the WinLibs UCRT x86_64 zip (posix threads, without LLVM) from <https://winlibs.com/> or its GitHub releases, and check its SHA-256 against the published value.
    - Extract to `%LOCALAPPDATA%\Programs\winlibs` so that `%LOCALAPPDATA%\Programs\winlibs\mingw64\bin\dlltool.exe` exists.

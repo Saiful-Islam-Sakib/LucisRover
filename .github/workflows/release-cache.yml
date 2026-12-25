@@ -10,6 +10,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - .cargo/**
+      - rust-toolchain.toml
       - crates/**/Cargo.toml
       - .github/actions/setup/action.yml
   schedule:

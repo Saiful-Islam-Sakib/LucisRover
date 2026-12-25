@@ -74,10 +74,10 @@ list, not a status list. `design/*.html` are historical mockups, not the current
 
 ## Toolchain (this machine)
 
-- Rust `stable-x86_64-pc-windows-gnu` (1.101.0; CI installs the latest stable, so a new Clippy
-  can fail CI without any code change: run `rustup update` when that happens). The `wasm32-unknown-unknown` target is installed
-  for `scripts\build-plugins.ps1`. There is no `rust-toolchain` file. `.cargo/config.toml` sets
-  `link-self-contained=yes`.
+- Rust is pinned by `rust-toolchain.toml` (1.101.0, GNU host, with clippy, rustfmt and the
+  `wasm32-unknown-unknown` target for `scripts\build-plugins.ps1`). CI installs the same version.
+  Bumping it is a deliberate PR: change `channel`, run the checks and fix new lints.
+  `.cargo/config.toml` sets `link-self-contained=yes`.
 - MinGW binutils (`windres`, `dlltool`, `as`) come from **WinLibs**
   (`%LOCALAPPDATA%\Programs\winlibs\mingw64\bin`). CI uses MSYS2 UCRT64 binutils instead, and both
   work. `build-support/windows_icon.rs` honours a `WINDRES` override.
