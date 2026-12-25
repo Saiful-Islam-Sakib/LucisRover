@@ -172,5 +172,12 @@ workflows stop with an explanatory error and you can tag or open the back-merge 
 
 ## Commits
 
-Write an imperative subject (`fix(ops): …`, `feat(core): …`). Include in the body what was
-verified and what was not exercised (hardware, administrator rights, real WSL, network).
+Use the [Gitmoji](https://gitmoji.dev) structure `<emoji> [optional-scope]: <imperative summary>`,
+for example `✨ Add login flow` or `🐛 auth: Fix token expiry`. Pick the emoji from
+`.claude/gitmojis.json`, use the Unicode emoji (not a `:shortcode:`) and keep the subject under 72
+characters. The tracked hook checks this; enable it once per clone with
+`git config core.hooksPath .githooks`. Merge, revert and fixup commits are exempt. Commits made
+before 2026-12-25 use the older `fix(ops): …` style.
+
+Include in the body what was verified and what was not exercised (hardware, administrator rights,
+real WSL, network).

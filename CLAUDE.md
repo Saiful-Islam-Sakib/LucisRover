@@ -30,8 +30,9 @@ list, not a status list. `design/*.html` are historical mockups, not the current
 ## Working agreement
 
 - **Ask the owner before any `git push`, PR creation or merge.**
-- **Work autonomously, milestone by milestone.** At the end of each milestone, commit and append a
-  dated entry to `docs/PROGRESS.md`, so that every commit is a safe point to stop or resume.
+- **Work milestone by milestone.** At the end of each milestone, append a dated entry to
+  `docs/PROGRESS.md` and propose a commit (see Git commits), so that every commit is a safe point
+  to stop or resume. Never commit without the owner's approval.
   `PROGRESS.md` stays the running log. Pruning its stale sections is a separate, later task.
 - **Keep every affected document current in the same PR.** That means `README.md`,
   `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
@@ -55,9 +56,26 @@ list, not a status list. `design/*.html` are historical mockups, not the current
   or other processes. Ignored native integration tests need explicit opt-in variables (see
   `docs/BUILDING.md`). Don't enable them on your own.
 
+## Git commits
+
+- **Always ask for confirmation before running `git commit`**, whether it was triggered by
+  `/commit` or by natural language. First show the list of files to be staged and the exact
+  proposed commit message, then wait for explicit approval.
+- Use the official [Gitmoji](https://gitmoji.dev) structure:
+  `<emoji> [optional-scope]: <imperative summary>`. When no scope applies, leave out the scope
+  and its colon. Examples: `✨ Add login flow`, `🐛 auth: Fix token expiry`.
+- Pick the emoji strictly from `.claude/gitmojis.json`, based on the intent of the commit.
+- Use Unicode emojis, not `:shortcodes:`.
+- Keep the subject line under 72 characters, in the present-tense imperative mood.
+- Omit `Co-Authored-By` trailers unless the user requests them.
+- The tracked hook `.githooks/commit-msg` enforces the subject format. In a new clone, enable it
+  with `git config core.hooksPath .githooks`. Never bypass it with `--no-verify`.
+- `/commit` (`.claude/commands/commit.md`) runs this flow.
+
 ## Toolchain (this machine)
 
-- Rust `stable-x86_64-pc-windows-gnu` (1.100.1). The `wasm32-unknown-unknown` target is installed
+- Rust `stable-x86_64-pc-windows-gnu` (1.101.0; CI installs the latest stable, so a new Clippy
+  can fail CI without any code change: run `rustup update` when that happens). The `wasm32-unknown-unknown` target is installed
   for `scripts\build-plugins.ps1`. There is no `rust-toolchain` file. `.cargo/config.toml` sets
   `link-self-contained=yes`.
 - MinGW binutils (`windres`, `dlltool`, `as`) come from **WinLibs**

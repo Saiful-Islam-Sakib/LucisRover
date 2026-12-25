@@ -3,3 +3,5 @@ LICENSE -text -whitespace
 THIRD-PARTY-NOTICES.md -text -whitespace
 # Preserve imported verification evidence exactly as exported.
 docs/plans/optional-integrations/evidence/** -text -whitespace
+# Git hooks are shell scripts and must keep LF line endings on Windows checkouts.
+.githooks/* text eol=lf
