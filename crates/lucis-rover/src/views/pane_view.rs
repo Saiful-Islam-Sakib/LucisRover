@@ -51,7 +51,12 @@ fn strip_fit(ui: &Ui, plugins: usize) -> Fit {
     let needed = |fit: Fit| {
         let primary = |l: &'static str| if fit.primary_labels() { l } else { "" };
         let secondary = |l: &'static str| if fit.secondary_labels() { l } else { "" };
-        let mut left = pads + command(primary("New folder"), false);
+        // With nothing on the left there is no left pill either.
+        let mut left = if fit.new_inline() {
+            pads + command(primary("New folder"), false)
+        } else {
+            0.0
+        };
         if fit.edit_inline() {
             left += group + EDIT_COMMANDS.len() as f32 * icon;
         }
@@ -194,66 +199,69 @@ impl App {
         layout.main_wrap = false;
         ui.with_layout(layout, |ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            let mut slot = theme::GlassSlot::begin(ui);
             let label = |l: &'static str| if fit.primary_labels() { l } else { "" };
             let label2 = |l: &'static str| if fit.secondary_labels() { l } else { "" };
-            if theme::command_button(
-                ui,
-                Some(glyph::NEW_FOLDER),
-                label("New folder"),
-                false,
-                false,
-                info(Cmd::NewFolder).enabled(source),
-            )
-            .on_hover_text(tip("New folder", Cmd::NewFolder))
-            .clicked()
-            {
-                action = Some(StripAction::Cmd(Cmd::NewFolder));
-            }
-            if fit.edit_inline() {
-                theme::group_break(ui, &mut slot, PILL_H);
-                for (g, name, cmd) in EDIT_COMMANDS {
-                    if theme::icon_button(ui, g, info(cmd).enabled(source))
-                        .on_hover_text(tip(name, cmd))
-                        .clicked()
-                    {
-                        action = Some(StripAction::Cmd(cmd));
-                    }
-                }
-            }
-            if fit.tools_inline() {
-                theme::group_break(ui, &mut slot, PILL_H);
+            // Every left-side item needs `new_inline`; without it the left pill is left out.
+            if fit.new_inline() {
+                let mut slot = theme::GlassSlot::begin(ui);
                 if theme::command_button(
                     ui,
-                    Some(glyph::TERMINAL),
-                    label2("Terminal"),
+                    Some(glyph::NEW_FOLDER),
+                    label("New folder"),
                     false,
                     false,
-                    info(Cmd::Terminal).enabled(source),
+                    info(Cmd::NewFolder).enabled(source),
                 )
-                .on_hover_text(tip("Open terminal here", Cmd::Terminal))
+                .on_hover_text(tip("New folder", Cmd::NewFolder))
                 .clicked()
                 {
-                    action = Some(StripAction::Cmd(Cmd::Terminal));
+                    action = Some(StripAction::Cmd(Cmd::NewFolder));
                 }
-            }
-            if !plugin_buttons.is_empty() && fit.tools_inline() {
-                theme::group_break(ui, &mut slot, PILL_H);
-                for b in &plugin_buttons {
-                    let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
-                    let hover = match sc {
-                        Some(sc) => format!("{} ({sc}) - {} plugin", b.title, b.plugin_name),
-                        None => format!("{} - {} plugin", b.title, b.plugin_name),
-                    };
-                    if theme::icon_button(ui, b.icon, has_dir)
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        action = Some(StripAction::Plugin(b.r.clone()));
+                if fit.edit_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    for (g, name, cmd) in EDIT_COMMANDS {
+                        if theme::icon_button(ui, g, info(cmd).enabled(source))
+                            .on_hover_text(tip(name, cmd))
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(cmd));
+                        }
                     }
                 }
+                if fit.tools_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    if theme::command_button(
+                        ui,
+                        Some(glyph::TERMINAL),
+                        label2("Terminal"),
+                        false,
+                        false,
+                        info(Cmd::Terminal).enabled(source),
+                    )
+                    .on_hover_text(tip("Open terminal here", Cmd::Terminal))
+                    .clicked()
+                    {
+                        action = Some(StripAction::Cmd(Cmd::Terminal));
+                    }
+                }
+                if !plugin_buttons.is_empty() && fit.tools_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    for b in &plugin_buttons {
+                        let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
+                        let hover = match sc {
+                            Some(sc) => format!("{} ({sc}) - {} plugin", b.title, b.plugin_name),
+                            None => format!("{} - {} plugin", b.title, b.plugin_name),
+                        };
+                        if theme::icon_button(ui, b.icon, has_dir)
+                            .on_hover_text(hover)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Plugin(b.r.clone()));
+                        }
+                    }
+                }
+                slot.end_pill(ui, PILL_H, 1.1);
             }
-            slot.end_pill(ui, PILL_H, 1.1);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -262,6 +270,16 @@ impl App {
                 Popup::menu(&more).show(|ui| {
                     ui.set_min_width(230.0);
                     // Commands the strip folded away for lack of width.
+                    if !fit.new_inline() {
+                        let button = Button::new("New folder")
+                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::NewFolder));
+                        if ui
+                            .add_enabled(info(Cmd::NewFolder).enabled(source), button)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(Cmd::NewFolder));
+                        }
+                    }
                     if !fit.edit_inline() {
                         for (_, l, cmd) in EDIT_COMMANDS {
                             let button = Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd));

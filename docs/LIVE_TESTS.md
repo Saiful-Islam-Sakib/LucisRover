@@ -47,9 +47,9 @@ folders, not by bare name. Each step checks one launch still works.
 
 | # | Do this | Expect |
 |---|---|---|
-| 3.1 | Turn on dual pane (Ctrl+\\ or View → Dual pane) and shrink the window step by step. | Toolbar buttons never overlap. Labels go first, then the Details button, then Terminal and plugin buttons, then the edit buttons. |
-| 3.2 | In the narrowest layout, open **More**. | Cut, Copy, Paste, Rename, Delete, **Open terminal here** and any plugin toolbar buttons are listed, enabled as they would be on the toolbar. |
-| 3.3 | View menu → **Details pane** while the Details button is hidden. | The details pane toggles. |
+| 3.1 | Turn on dual pane (Ctrl+\\ or View → Dual pane) and shrink the window step by step, down to its 640-pixel minimum. | Toolbar buttons never overlap. Labels go first, then the Details button, then Terminal and plugin buttons, then the edit buttons, then New folder. |
+| 3.2 | In the narrowest layout, open **More**. | New folder, Cut, Copy, Paste, Rename, Delete, **Open terminal here** and any plugin toolbar buttons are listed, enabled as they would be on the toolbar. |
+| 3.3 | View menu → **Details pane** while the Details button is hidden, then widen the window. | The menu item is checked. The pane itself appears only once a pane is wider than about 560 pixels, so it shows after widening (or in single-pane view). |
 
 ## 4. Disk management on a throwaway virtual disk
 

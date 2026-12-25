@@ -99,7 +99,7 @@ existing build:
 
 ```powershell
 cargo build -p lucis-rover --locked
-./scripts/ui-smoke.ps1 -Renderer wgpu -Viewport 1024x760   # 17 scenes by default; also try -Renderer glow
+./scripts/ui-smoke.ps1 -Renderer wgpu -Viewport 1024x760   # 18 scenes by default; also try -Renderer glow
 ./scripts/perf-gate.ps1
 ```
 
@@ -208,7 +208,9 @@ Other open items, recorded in PROGRESS and not yet scheduled:
 
 - Goal 05 live installer, update, cloud and Recycle Bin scenarios, which need a disposable VM.
 - `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated
-  helper, the narrow toolbar and disk management on a throwaway VHD. None has been run yet.
+  helper, the narrow toolbar and disk management on a throwaway VHD. Sections 1 and 3 were run
+  on 2026-12-25 (see PROGRESS); the elevated helper (section 2) and disk management (section 4)
+  still need a run with UAC and an administrator shell.
 - UI follow-ups: a crash-report dialog, high-DPI and accessibility passes.
 - WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
 - SignPath Authenticode signing.
