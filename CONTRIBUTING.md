@@ -5,7 +5,8 @@ is the running log of what is done and what is still open.
 
 ## Build and check
 
-Rust toolchain and Windows SDK requirements are in `docs/BUILDING.md`. Before every commit:
+Rust toolchain and Windows SDK requirements are in `docs/BUILDING.md`; the Rust version is
+pinned in `rust-toolchain.toml` for local builds and CI alike. Before every commit:
 
 ```powershell
 cargo fmt --all                         # CI checks with: cargo fmt --all -- --check

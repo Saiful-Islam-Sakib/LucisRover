@@ -1,0 +1,11 @@
+# The Rust version used locally and in CI. CI used to install the latest stable, so a new Clippy
+# lint could fail every pull request without any code change. Bump this on purpose: change the
+# version, run the checks in CONTRIBUTING.md, and fix any new lints in the same pull request.
+# The host comes from rustup's default host, which must be x86_64-pc-windows-gnu (see
+# docs/BUILDING.md); CI sets it in .github/actions/setup.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+# Only scripts\build-plugins.ps1 uses this target (sample plugins).
+targets = ["wasm32-unknown-unknown"]

@@ -5,12 +5,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 ## Working agreement
 
 - The agent is now Claude Code (most of this log was written by GitHub Copilot CLI). Its onboarding file is the root [`CLAUDE.md`](../CLAUDE.md); read it before this log.
-- Built autonomously, milestone by milestone (see the list in ARCHITECTURE.md). **Commit and update this log at the end of every milestone**, so each commit is a safe point to stop or resume.
+- Built milestone by milestone (see the list in ARCHITECTURE.md). **Update this log at the end of every milestone and propose a commit**, so each commit is a safe point to stop or resume. Commits are made only after the owner approves the files and the exact Gitmoji message (see `CLAUDE.md`).
 - Decisions already made (don't re-ask): Windows only; Linux partitions are read and written through WSL 2, read-only by default and read-write as an explicit choice per mount. Disk management (format, create/delete/resize partition, initialize disk) has **shipped** behind the off-by-default Storage "Disk management" setting; it never offers the Windows system disk, requires typing `ERASE`, and runs through the elevated helper (`crates/lucis-rover/src/features/disk_management/`, `crates/lucis-rover-helper/src/diskadmin.rs`).
 - **Keep all documents current with every change** (user request, 2026-12-19): each feature/fix PR updates, where relevant, `README.md`, `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/PLUGINS.md`, `website/` pages and this log.
 - Ask the user before any push, PR creation or merge.
 
 ## Status
+
+**Rust version pinned (2026-12-25):** `rust-toolchain.toml` pins Rust 1.101.0 (GNU host, clippy,
+rustfmt, wasm32 target). CI's setup action sets the GNU default host and installs exactly that
+file's toolchain instead of the latest stable, after Rust 1.101.0 failed every PR with a new
+Clippy lint. Bump the version on purpose in its own PR.
 
 **Documentation accuracy review (2026-12-25):** all documents were checked against the code
 and local git history, and clear errors were fixed. Dated claims in this log that are no
