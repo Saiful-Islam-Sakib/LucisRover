@@ -22,10 +22,10 @@ against the code, with the owner's decisions where the docs disagreed.
 4. `CONTRIBUTING.md`: rules, how to add a feature, git-flow.
 5. `docs/BUILDING.md`: toolchain, environment variables, gated integration tests.
 
-**The docs are partly stale. Check claims against the code before relying on them.** The known
-problems are listed under "Current priority" below. `docs/FEATURE_GUIDE.md` is the source of truth
-for what ships. `docs/REQUIREMENTS.md` is a wish list, not a status list. `design/*.html` are
-historical mockups, not the current visual target.
+The docs were checked against the code on 2026-12-25 (see "Documentation state" below), but code
+moves faster than docs. Check a claim against the code before relying on it.
+`docs/FEATURE_GUIDE.md` is the source of truth for what ships. `docs/REQUIREMENTS.md` is a wish
+list, not a status list. `design/*.html` are historical mockups, not the current visual target.
 
 ## Working agreement
 
@@ -131,7 +131,8 @@ imports another feature's view, and nothing imports the app.
   user's explicit request.
 - **Disk management** (format, create/delete/resize partition, initialize disk) is a shipped
   feature in `features/disk_management/`. It is off until the user enables "Disk management" in
-  Storage, never offers the Windows system disk, requires typing `ERASE`, and runs through
+  Storage, never offers the Windows system disk, requires typing `ERASE` to format, delete or
+  initialize (`disk_management/state.rs`), and runs through
   `lucis-rover-helper/src/diskadmin.rs`, which checks everything again. Keep those safety gates.
 - Reusable widgets live in `ui/widgets`. Keep visual variants as parameters.
 - Keep bug fixes and refactors in separate commits. A refactor must not change behaviour.
@@ -167,42 +168,19 @@ view** (`box_search` has none). Larger features may split these into subfolders.
 - Local refs may be stale: local `master` and the tags can lag `origin`, because v0.1.2 hasn't
   been fetched. Check against `origin` before reasoning about release state.
 
-## Current priority: fix outdated docs
+## Documentation state
 
-Unless the owner says otherwise, this is the next work. The 2026-12-25 review found the following.
-Re-check each one before fixing it.
+On 2026-12-25 every document was checked against the code, clear errors were fixed, and stale
+dated claims in `docs/PROGRESS.md` and the plans were annotated `*(superseded 2026-12-25: …)*`
+instead of being rewritten. ADRs keep their original decision text, with a dated note added where
+the code has moved on. Keep the docs accurate as you change code (see the working agreement).
 
-- **Disk management is documented as unshipped.** README "Work safely"/storage notes,
-  `docs/FEATURE_GUIDE.md` (lines 17, 74), `docs/REQUIREMENTS.md:78`, `website/features.html`
-  (~365) and `website/technology.html:105` all need fixing. The last one says the helper accepts
-  only mount/remove/WSL-disk/MFT requests, but it also handles health and disk management.
-- **"The UI never elevates"** (README:84, ADR 0004, ARCHITECTURE:14) needs the `RunAsAdmin`
-  exception, and FEATURE_GUIDE should mention the command.
-- **Scene count:** `docs/BUILDING.md:74` and `docs/PERF.md:96` say fourteen smoke scenes. There are
-  17 (`markdown`, `table` and `table-raw` were added).
-- **Stale PROGRESS/plan claims:** "repository is private" and "no release published"
-  (`PROGRESS.md:182-183`, `:412`, `05-verification.md:46,55`). The logo is listed as deferred
-  (`06-about.md`, plans README:45), but it shipped in `2515717`. "How to resume" at the end of
-  PROGRESS is outdated.
-- **`docs/UPDATES.md:111-113`:** it describes bumping with `cargo update` and pushing a tag. The
-  real flow is Start release, `set-version.ps1` and the auto-tag.
-- **`docs/BUILDING.md`:** the ignored-test table misses `table_count_speed` and three child
-  entry-point tests. The env-var table misses `LUCIS_ROVER_INDEX_ROOTS`, `LUCIS_ROVER_RCLONE`,
-  `LUCIS_ROVER_WINFSP`, `LUCIS_ROVER_NO_BROWSER`, `LUCIS_ROVER_UPDATE_REPO` and
-  `LUCIS_ROVER_BUILD_ID`. Setup omits `rustup target add wasm32-unknown-unknown`.
-- **`docs/PLUGINS.md:41`:** it should say ids allow *lowercase* letters, digits, `-` and `_`, 1–64
-  chars (`manifest.rs:164`). The `{count}` token (only in `confirm`) is missing.
-- **Website:** `features.html:451` says four sample plugins; there are five (`resize-images`).
-- **Architecture docs:** the provider list omits `Archive` (ARCHITECTURE:66). "Every feature has
-  view.rs" and "never thread::spawn" need the clarifications above. ARCHITECTURE:166 should give
-  the full path `ui/fonts.rs`.
-- **PRIVACY.md** doesn't mention that Markdown Quick Look can download a remote image (after
-  per-image approval, via `System32\curl.exe`).
-- **README** settings list omits Behavior and Files. FEATURE_GUIDE omits the SMART/health window,
-  network discovery, checksum list files, Properties unblock/attributes, case-only renames,
-  Ctrl+Shift+F2 batch rename and multiple windows.
-- Release workflow text calls the tagging workflow "Auto-tag". Its name is "After merge to
-  master".
+Still open from that review:
+
+- `release.yml` and the `start-release.yml` PR body call the tagging workflow "Auto-tag". Its name
+  is "After merge to master". This is workflow text, so it needs a code change.
+- `services/update/delivery.rs` runs a bare `curl.exe`. The Markdown image loader pins
+  `%SystemRoot%\System32\curl.exe`. Pinning it in both places would be consistent hardening.
 
 Other open items, recorded in PROGRESS and not yet scheduled:
 

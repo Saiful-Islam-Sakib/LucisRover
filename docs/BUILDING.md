@@ -1,6 +1,6 @@
 # Building
 
-Windows only. The toolchain uses Rust's **GNU** target because this machine has no Visual Studio / MSVC build tools.
+Windows only. The project builds with Rust's **GNU** target (`x86_64-pc-windows-gnu`), locally and in CI; no Visual Studio / MSVC build tools are needed.
 
 ## One-time setup
 
@@ -10,13 +10,15 @@ Windows only. The toolchain uses Rust's **GNU** target because this machine has 
    rustup set default-host x86_64-pc-windows-gnu
    rustup default stable
    rustup component add clippy rustfmt
+   rustup target add wasm32-unknown-unknown   # only for scripts\build-plugins.ps1 (sample plugins)
    ```
 2. **MinGW binutils (dlltool, as, windres).** The `windows` crate's raw-dylib imports need a real `dlltool` and the `as` assembler, and the build scripts use `windres` to embed the application icon. Rust's bundled `dlltool` lacks `as`, so install WinLibs (GCC UCRT build):
    - Download the WinLibs UCRT x86_64 zip (posix threads, without LLVM) from <https://winlibs.com/> or its GitHub releases, and check its SHA-256 against the published value.
    - Extract to `%LOCALAPPDATA%\Programs\winlibs` so that `%LOCALAPPDATA%\Programs\winlibs\mingw64\bin\dlltool.exe` exists.
    - Add `%LOCALAPPDATA%\Programs\winlibs\mingw64\bin` to the user `PATH`.
    - (`winget install BrechtSanders.WinLibs.POSIX.UCRT` also works when winget downloads aren't stalled.)
-3. `.cargo/config.toml` sets `-C link-self-contained=yes` so binaries link Rust's bundled MinGW runtime; WinLibs is only used for `dlltool`/`as`/`windres`. Set `WINDRES` if `windres` isn't on `PATH`.
+   - Alternatively, MSYS2's UCRT64 binutils (`mingw-w64-ucrt-x86_64-binutils`, with `ucrt64\bin` on `PATH`) work too; that is what CI installs (`.github/actions/setup`).
+3. `.cargo/config.toml` sets `-C link-self-contained=yes` so binaries link Rust's bundled MinGW runtime; the binutils are only used for `dlltool`/`as`/`windres`. Set `WINDRES` if `windres` isn't on `PATH`.
 
 If a shell was opened before PATH changed:
 
@@ -30,24 +32,39 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\winlibs\ming
 cargo build --workspace --locked          # app and adjacent elevated helper
 cargo build --workspace --locked --release
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 .\target\release\LucisRover.exe "C:\some\folder"   # optional start folder
 .\target\release\LucisRover.exe --dump-storage $env:TEMP\lucis-rover-storage.json
 ```
 
-The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` for mount-point actions. Its launch prompts for UAC only when an action requires it.
+The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` for elevated storage actions (mount points, WSL disk attach/detach, the NTFS MFT index, drive health and disk management). Its launch prompts for UAC only when an action requires it.
 
 ## Environment switches
 
 | Variable | Effect |
 |---|---|
 | `LUCIS_ROVER_RENDERER=glow` or `wgpu` | Override the saved/automatic renderer for diagnostics or tests |
-| `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only with `LUCIS_ROVER_RENDERER=wgpu`; default DX12 + low power) |
+| `WGPU_BACKEND`, `WGPU_POWER_PREF` | wgpu backend / GPU choice (only when wgpu is used: `LUCIS_ROVER_RENDERER=wgpu`, the DirectX 12 renderer setting, or automatically in Windows Sandbox and RDP sessions; default DX12 + low power) |
 | `LUCIS_ROVER_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
 | `LUCIS_ROVER_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
 | `LUCIS_ROVER_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
-| `LUCIS_ROVER_CONFIG_DIR=dir` | Use another folder for `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
+| `LUCIS_ROVER_CONFIG_DIR=dir` | Use another folder for configuration, data and cache, including `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
+| `LUCIS_ROVER_TEST_SCENE`, `LUCIS_ROVER_TEST_ENTRIES`, `LUCIS_ROVER_TEST_VIEWPORT` | Expected scene, entry count and viewport asserted by the snapshot (set by `scripts\ui-smoke.ps1`) |
+| `LUCIS_ROVER_INDEX_ROOTS=dir;dir` | Index only these `;`-separated folders instead of every fixed drive |
+| `LUCIS_ROVER_RCLONE=path` | Use this `rclone.exe` instead of the bundled copy or `PATH`; if it isn't a file, rclone counts as not found |
+| `LUCIS_ROVER_WINFSP=1` | Treat WinFsp as installed (any other value: not installed), instead of detecting it |
+| `LUCIS_ROVER_NO_BROWSER` (any value) | Cloud sign-in passes `--auth-no-open-browser` to `rclone authorize` instead of opening a browser |
+| `LUCIS_ROVER_UPDATE_KEY=hex` | Debug builds only: use this root public key for update verification (tests) |
+| `LUCIS_ROVER_LAUNCHER_QUIET` (any value) | The launcher logs its messages without showing a message box (tests) |
+
+Build-time variables (read when compiling):
+
+| Variable | Effect |
+|---|---|
+| `LUCIS_ROVER_UPDATE_REPO=owner/repo` | Default GitHub repository for update checks; the Release workflow sets it to its own repository. Empty when unset |
+| `LUCIS_ROVER_BUILD_ID=<commit>` | Build commit shown in **Settings → About** and its diagnostics; otherwise `GITHUB_SHA`, then the local `git` HEAD |
+| `WINDRES=path` | `windres` used to embed the icon when it isn't on `PATH` |
 
 ## UI smoke test
 
@@ -71,7 +88,7 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs fourteen scenes with fresh
+`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs seventeen scenes with fresh
 configuration and owned fixture folders. It checks the **initialized** renderer, intended
 scene, completed listing count, idle work and stable frames; accepting scripted input alone
 is not a successful smoke test. Both panes use the fixture, and environment overrides apply
@@ -156,6 +173,12 @@ need installed services, owned indexed folders, or explicit permission to change
 | Everything | Service running; `LUCIS_ROVER_EVERYTHING_TEST_ROOT` is an owned, nonempty indexed folder | `platform::everything::tests::live_everything` |
 | Windows Search | Service running; `LUCIS_ROVER_WINDOWS_SEARCH_TEST_ROOT` is an owned, nonempty indexed folder | `platform::winsearch::tests::queries_the_live_index` |
 | Scoped content refresh | `LUCIS_ROVER_OWNED_100K` is an owned corpus of exactly 100,000 empty supported files | `services::content_svc::tests::retained_owned_100k_keeps_a_single_watched_body_refresh_scoped` |
+| CSV/TSV row-count benchmark (prints timings; writes and then deletes a 256 MiB CSV in `%TEMP%`) | None; run with `--release -- --ignored --nocapture` | `services::preview::table::tests::table_count_speed` |
+
+Child entrypoints, run only by their parent test (never select them yourself):
+`services::terminal::tests::owned_native_console_probe` (app crate),
+`updates::tests::owned_usage_child` (services crate) and `owned_app_entrypoint`
+(launcher crate, `tests/rollback.rs`).
 
 After obtaining permission for that integration, select only its exact test, for example:
 

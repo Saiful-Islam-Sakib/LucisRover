@@ -9,7 +9,7 @@ Inspired by File Pilot's speed and Windows Explorer's integration; not a clone o
 |---|---|
 | Platform | Windows only (Windows 11 first; Windows 10 22H2 best effort) |
 | Linux filesystems | Direct access to Linux partitions, **including write access** |
-| Storage management | Mount/unmount first; formatting and repartitioning in a later, gated milestone |
+| Storage management | Mount/unmount first; formatting and repartitioning followed as an opt-in, gated feature (shipped) |
 | Shell replacement | No. Standalone app; can be set as default folder handler later |
 | Telemetry | None by default |
 
@@ -75,7 +75,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [EX] Mount/unmount Windows volumes (assign/remove drive letter or folder mount point), safe eject
 - [NEW] Mount ISO/VHD/VHDX from the UI; show which process blocks eject
 - [NEW] SMART health summary for physical disks
-- Later milestone: format and repartition (create/delete/resize/label), behind the safety gates below
+- Format and repartition (create/delete/resize, label on format) and initialize blank disks, behind the safety gates below — shipped, off by default behind the Storage "Disk management" checkbox
 
 ### Linux filesystem support (required: read **and** write)
 - ext4 first; then Btrfs, XFS, others as the backend allows
@@ -88,7 +88,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 
 ### Customization & accessibility
 - [FP] Themes, font size, spacing, animations off, layouts
-- [LX] User-defined custom actions ("service menus"/scripts) with placeholders (`{selected}`, `{dir}`)
+- [LX] User-defined custom actions ("service menus"/scripts) with placeholders (`{path}`, `{paths}`, `{dir}`, `{name}`)
 - [EX] Screen-reader support (UI Automation), high contrast, DPI scaling, full keyboard use
 - Portable mode: settings next to the executable
 

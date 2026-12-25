@@ -8,16 +8,16 @@ is the running log of what is done and what is still open.
 Rust toolchain and Windows SDK requirements are in `docs/BUILDING.md`. Before every commit:
 
 ```powershell
-cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo fmt --all                         # CI checks with: cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 Content- and name-index tests can time out under heavy parallel load; rerun them with
 `-- --test-threads=1` before treating a timeout as a failure. For UI changes also run:
 
 ```powershell
-cargo build -p lucis-rover
+cargo build -p lucis-rover --locked
 ./scripts/ui-smoke.ps1                    # scripted scenes with asserted readiness
 ./scripts/perf-gate.ps1                   # coarse index performance budgets
 ```
@@ -29,15 +29,20 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 
 ## Rules
 
-- **Dependencies point one way:** app → services/features → ops/index/content/storage →
-  platform/core. Nothing imports the app; a feature never imports another feature's view.
+- **Dependencies point one way.** Inside the app: features/views → app-side `services/` →
+  library crates (`services/` never imports `ui`, `views`, `features` or `app`). Between crates:
+  app → launcher → services → ops/index/content/plugins → platform → storage → core (platform
+  uses storage only on Windows); the `helper` (index, launcher, platform, storage) and `release`
+  (launcher) binaries also sit on top. The exact edges are the crate table in
+  `docs/ARCHITECTURE.md`. Nothing imports the app; a feature never imports another feature's view.
 - **No `unsafe` outside `lucis-rover-platform`.** Add a safe platform API with a `// SAFETY:`
   comment on each unsafe block, then call it from an unsafe-free facade.
 - **Keep paths lossless.** Use `PathBuf`/`OsString`; convert to text only for display. Persist
   paths with `lucis_rover_core::path_serde`. Use `ops::names::same_entry` (not lexical
   comparison) when deciding whether a mutation touches the same file.
 - **Background work uses owned named tasks** (`lucis_rover_core::tasks`; `LatestQuery` for
-  reads). Never `thread::spawn` directly, never drop a result silently, and make accepted
+  reads). Never call a bare `thread::spawn` outside tests (`thread::scope`/`spawn_scoped`
+  inside an owned task body is fine), never drop a result silently, and make accepted
   mutations visible to `app/shutdown` and `app/admission`.
 - **JSON configuration goes through the protected store** in `lucis-rover-services`
   (`persistence`). Never overwrite an unreadable file with defaults.
@@ -50,9 +55,10 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 
 1. Create `crates/lucis-rover/src/features/<name>/` with:
    - `state.rs`: renderer-free state and logic, with its tests;
-   - `view.rs`: the egui view. It receives bounded state and returns a typed outcome enum;
+   - `view.rs`, only if the feature draws its own view (`box_search` has none): the egui view.
+     It receives bounded state and returns a typed outcome enum;
    - `controller.rs`: `impl App` integration (opening, applying outcomes, polling tasks);
-   - `mod.rs` declaring them.
+   - `mod.rs` declaring them. Larger features may split these into subfolders.
 2. Register the module in `features/mod.rs`.
 3. Add the state field to `app/state/features.rs` (and its initial value in `app/bootstrap.rs`).
 4. If it is a dialog or window, add one line to the table in `app/overlays.rs`; that also gives

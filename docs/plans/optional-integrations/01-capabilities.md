@@ -50,11 +50,19 @@ layout is detected:
 Exact versions are detected at runtime, not pinned in this goal. License/notice review and
 per-artifact integrity policy are explicit release blockers for Goals 02, 05 and 06; no
 binary is newly bundled or installed by this change.
+*(superseded 2026-12-25: the rclone row is out of date. `scripts\package.ps1` now verifies the
+release asset against rclone's signed `SHA256SUMS` with a pinned key (`b29d5ac`), and Settings
+installs a missing rclone with the signed on-demand downloader in
+`crates/lucis-rover/src/services/tools/rclone.rs`, not WinGet. WinGet `Rclone.Rclone` remains
+only for updating a non-bundled rclone; a bundled copy updates with `rclone selfupdate`
+(`services/tools/install.rs`). Goal 06 added the offline notices (`2fa060f`).)*
 
 **Scope boundary:** setup's choices, persistent feature preferences, installer re-detection,
 runtime toggles and Windows-setting behavior are not wired to this contract yet. Those
 consumer integrations belong to Goals 02–04; this goal delivers their shared foundation and
 updates the existing Components/install-planning consumers only.
+*(superseded 2026-12-25: Goals 02-04 have since wired these consumers, in `b29d5ac` and
+`54c8cab`.)*
 
 **Verification:** `cargo test --locked --offline -p lucis-rover-services -p lucis-rover`
 passes: app 727 passed / 10 ignored; services 86 passed / 1 ignored. Strict all-target

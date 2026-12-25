@@ -84,7 +84,8 @@ copies.
 - **First run:** creates the root key and release key #1.
 - **Every later run:** rotates the release key. It makes key #N+1 and certifies it with the
   root key, which must be present for this step. The old key is kept as `release-<N>.key`.
-  Commit the new `release\` files, then update the GitHub secret.
+  The script commits the new `release\` files on a branch; update the GitHub secret as
+  described under **Rotating the release key** below.
 
 `update.json` carries the certificate (`release_key: {serial, key, signature}`). The app:
 1. checks that the built-in root key signed the certificate (`"Lucis Rover release key\n<N>\n<key>"`);
@@ -97,8 +98,8 @@ copies.
 A manifest without a certificate must be signed by the root key itself, which is useful in an
 emergency.
 
-**If the release key leaks:** run `release-key.ps1` (it needs the root key), commit, update the
-secret, and publish a release. Installed copies refuse the old key as soon as they check for
+**If the release key leaks:** run `release-key.ps1` (it needs the root key; it commits the new
+public files and opens a pull request), merge it, update the secret, and publish a release. Installed copies refuse the old key as soon as they check for
 updates.
 **If the root key leaks or is lost:** installed copies can't be moved to a new root key. Users
 must install a build with a new `update-key.pub`. Guard the root key accordingly.
@@ -108,9 +109,10 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 
 ## Building a release
 
-1. Bump the stable `x.y.z` version in `crates/lucis-rover/Cargo.toml`, then run
-   `cargo update --workspace` to record the workspace-version change in `Cargo.lock`.
-   Commit both before pushing a version tag.
+1. Set the stable `x.y.z` version with `scripts\set-version.ps1 -Version x.y.z`, which updates
+   `crates/lucis-rover/Cargo.toml` and its `Cargo.lock` entry. Normally the **Start release**
+   workflow does this on the new `release/x.y.z` branch, and **After merge to master** creates
+   the `vX.Y.Z` tag that starts the Release workflow (see [Publishing](#publishing)).
 2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
    Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
    `ISCC` can specify its executable path. Packaging uses the committed Cargo lockfile and
@@ -158,9 +160,10 @@ Workflows (the branching model is in CONTRIBUTING.md, "Branches and releases"):
 - `.github/workflows/after-merge.yml` (**After merge to master**): tags a merged `release/*` or
   `hotfix/*` branch `vX.Y.Z` (which starts Release) and opens the back-merge pull request
   from master into dev.
-- `.github/workflows/pages.yml` (**Website**): checks the site's local links and assets
-  (`scripts/check-website.ps1`) on pull requests and on master, and deploys `website/` to
-  GitHub Pages only from master.
+- `.github/workflows/pages.yml` (**Website**): when website files change, checks the site's
+  local links and assets (`scripts/check-website.ps1`) on pull requests and on pushes to master,
+  and deploys `website/` to GitHub Pages on pushes to master or when run manually (Run
+  workflow); pull requests never deploy.
 - `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache). CI
   builds without debug info (`CARGO_PROFILE_DEV_DEBUG=0`) to keep builds and caches small.
   Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only Checks

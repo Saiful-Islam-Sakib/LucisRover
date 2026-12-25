@@ -42,7 +42,10 @@ recording its commit and verification there, and updating this index after compl
   preview-before-copy version/diagnostic information. Keep Updates in its current section;
   do not move or duplicate its controls. Goal 06 applied the approved Apache-2.0 license and
   generated offline dependency notices; production release verification remains Goal 05.
-  The supplied logo and project/support/issue links are deferred; see Goal 06 for the record.
+  The logo was supplied and shipped in `2515717` (executables, app window icon, installer,
+  website and README), but Settings > About does not show it. Settings > About also has no
+  project/support/issue links yet; the installer's Add/Remove Programs entry links to the
+  public repository, issues and releases. See Goal 06 for the record.
 
 Current boundary: the shared capability model and conservative presence classification
 are in `crates\lucis-rover-services\src\capabilities.rs` and

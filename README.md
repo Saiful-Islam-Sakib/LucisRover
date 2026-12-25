@@ -48,9 +48,9 @@
 | 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
 | 🖼️ **Inspect** | Quick Look (including rendered Markdown and paged CSV/TSV tables for files of any size), details/properties, metadata and previews, folder sizes, Git status when available. |
-| 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, and explicitly mount supported Linux partitions through WSL 2. |
+| 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, explicitly mount supported Linux partitions through WSL 2, and (once enabled) format, partition or initialize non-system disks. |
 | 🌐 **Connect** | Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
-| 🎛️ **Personalize** | Appearance, renderer, views, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
+| 🎛️ **Personalize** | Appearance, renderer, files and folders, views, behavior, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
 
 Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows, prerequisites, limitations, and the distinction between implemented code and verified hardware behavior.
 
@@ -81,7 +81,7 @@ flowchart LR
     H --> D["Approved mount / disk operations"]
 ```
 
-The UI never elevates itself; mutations and background reads have explicit ownership and failure states. Linux partition access requires WSL 2 and a supported separate disk; **a Linux partition on the Windows system disk is not supported by this backend**. No disk formatting/repartitioning is shipped as a general-purpose capability.
+The UI never elevates itself for privileged work; that goes to the elevated helper. The one exception is the explicit **Open a new window as administrator** command, which relaunches the UI elevated. Mutations and background reads have explicit ownership and failure states. Linux partition access requires WSL 2 and a supported separate disk; **a Linux partition on the Windows system disk is not supported by this backend**. Disk management (format, create/delete/resize partitions, initialize blank disks) stays off until you enable it in the Storage window, never offers the disk Windows runs from, and requires typing `ERASE` before anything is erased.
 
 ## 📚 Documentation
 

@@ -93,9 +93,9 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   their budget, or when the item/result counts are wrong. Budgets are roughly 10-25x the local
   debug baseline, so only order-of-magnitude regressions fail on slower CI runners.
   Local debug check when the gate was added: walk 276.7 ms, cache 39.5/79.2 ms, query + sort 82.9 ms.
-- `scripts/ui-smoke.ps1` runs fourteen scripted scenes (main, command palette, Settings, About,
-  narrow About, dual pane, Go to folder, and seven archive listing/navigation/restoration
-  scenarios) against owned fixtures and fresh configuration per scene. It asserts a zero
+- `scripts/ui-smoke.ps1` runs seventeen scripted scenes by default (main, command palette,
+  Settings, About, narrow About, dual pane, Go to folder, Markdown Quick Look, CSV table and raw
+  table views, and seven archive listing/navigation/restoration scenarios) against owned fixtures and fresh configuration per scene. It asserts a zero
   exit code, that every scripted step parsed and was injected, that listing and icon work
   finished, that the resulting scene and entry count are correct, that the requested renderer
   actually initialized, and that two consecutive frames were identical. Both panes use owned
@@ -119,7 +119,7 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   viewport mismatch: the runner realized 1024x760 while the harness expected 1200x760.
   Commit `4146b72` requests the measured 1024x760 viewport; hosted Checks `49642857751` and
   Regression `49642857676` passed. The uploaded reports confirm all fourteen scenes are idle
-  and stable, with the narrow About scene at 640x400. The harness waits for in-flight work and
+  and stable (superseded 2026-12-25: the default list now has seventeen scenes), with the narrow About scene at 640x400. The harness waits for in-flight work and
   two completed frames between steps because the runner's software renderer can make a single
   frame slower than the step gap.
 

@@ -38,7 +38,7 @@ the latest interrupted request without overlapping its old worker.
 ## Manifest
 
 ```toml
-id = "my-plugin"            # unique; letters, digits, - and _
+id = "my-plugin"            # unique; 1-64 lowercase letters, digits, - and _
 name = "My plugin"
 version = "1.0.0"
 description = "What it does."
@@ -80,14 +80,16 @@ max_bytes = 65536           # default 64 KiB, max 16 MiB
 | Token | Value |
 |---|---|
 | `{paths}` | Alone in an argument: one argument per item. Inside a longer argument: the quoted paths joined with spaces. |
-| `{path}` | First item |
+| `{path}` | First item (the current folder when there are no items) |
 | `{name}` / `{stem}` / `{ext}` | File name, name without extension, extension of the first item |
 | `{dir}` | Current folder (also the working directory) |
 | `{plugin}` | The plugin's folder |
 
+`{count}` (the number of items, at least 1) is replaced only in `confirm`, not in `args`.
+
 An action started from the palette, toolbar, or a shortcut works on the selection, or on the current folder when nothing is selected. Background-menu actions always get the current folder.
 
-Errors come from stderr (or the exit code) and are shown in the status bar. PowerShell scripts run with `-NoProfile -ExecutionPolicy Bypass` and without PowerShell 7's `PSModulePath`.
+Errors come from the first non-empty line of stderr (then stdout, or the exit code) and are shown in the status bar. PowerShell scripts run with `-NoProfile -ExecutionPolicy Bypass` and without PowerShell 7's `PSModulePath`.
 
 ### Icons
 
@@ -102,12 +104,12 @@ The module must have **no imports**. It must export:
 - `preview(name_ptr, name_len, data_ptr, data_len: i32) -> i64`, if the plugin has `[[preview]]`.
 - `column(id_ptr, id_len, name_ptr, name_len, data_ptr, data_len: i32) -> i64`, if it has `[[column]]`.
 
-The return value packs `(ptr << 32) | len` of a UTF-8 result; `0` means "nothing". `data` is the first `max_bytes` of the file.
+The return value packs `(ptr << 32) | len` of a UTF-8 result. For `column`, a zero length means "no value"; `preview` must return valid JSON (an empty result is reported as an error). `data` is the first `max_bytes` of the file.
 
 - `column` returns plain text; only the first line is used.
 - `preview` returns JSON: `{"title": "…", "text": "…", "mono": true, "table": [["Key", "Value"], …]}`. Every field is optional.
 
-Each call gets a fresh instance, so modules may leak memory freely. Column values are computed on a background thread, newest rows first, and cached until the plugin set changes.
+Each call gets a fresh instance, so modules may leak memory freely. Column values are computed on a background thread, newest rows first, and cached until the file changes or the plugin set changes.
 
 When enabled plugins change, open previews refresh automatically without changing the file selection.
 

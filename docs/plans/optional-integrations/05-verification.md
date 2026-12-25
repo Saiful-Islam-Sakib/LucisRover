@@ -26,6 +26,9 @@ Completion commit: pending.
   retains exact project and dependency-notice hashes. This does not execute the installer.
 - `BUILDING.md`, `UPDATES.md`, `ARCHITECTURE.md`, `PERF.md` and `PROGRESS.md` document the
   optional-component, delivery and offline-notice behavior. No production package was signed.
+  *(superseded 2026-12-25: the Release workflow has since built and signed the update
+  packages of v0.1.0, v0.1.1 and v0.1.2; see `docs/PROGRESS.md`. Binaries are still not
+  Authenticode-signed.)*
 - Imported Sandbox evidence now covers a subset of real installer scenarios; see the
   assessment below. Remaining live scenarios still require a disposable Windows environment.
   No installer or imported script was executed on the shared host.
@@ -44,6 +47,10 @@ GitHub Release automation now handles both tag and default-branch version-bump n
 only exact assets and publishes only after draft download/hash verification. Same-run retries
 retain their original version tag; foreign tags and published-asset replacement are refused.
 The repository remains private. No version release or tag has been created by this follow-up.
+*(superseded 2026-12-25: the repository has been public since 2026-12-17, and v0.1.0, v0.1.1
+and v0.1.2 were published through the Release workflow; see `docs/PROGRESS.md` "Public
+open-source publication", "First public release", "Release v0.1.1" and the git-flow entry's
+stable release run `50300262003`)*
 A real production build now produces the 33,740,027-byte `LucisRover-0.1.0-setup.exe` and
 16,642,259-byte signed update ZIP in `dist`. The installer SHA-256 is
 `eb02b34bd78cc1aeb38cce9e762d4b73459ba4667e4040b762794eff89172af6`; ZIP SHA-256 is
@@ -53,6 +60,8 @@ MIT notice. Independent Ed25519 verification confirms the update certificate/pac
 and exact ZIP/staged/built executable and legal-file bytes, x64 PE targets and release checksums
 match. No installer was executed; installed notice/About readback and live update acceptance
 remain separate. No Authenticode certificate or public repository visibility was configured.
+*(superseded 2026-12-25: the repository became public on 2026-12-17; Authenticode signing is
+still not configured, see `CODE_SIGNING.md`)*
 
 ## Imported Sandbox evidence (2026-12-16)
 
@@ -142,8 +151,9 @@ running-WSL termination, disk attachment/mount or Recycle Bin mutation was attem
 
 ### Remaining acceptance work
 
-- Use the newly verified production payload and correct upstream license text in the remaining
-  installed scenarios; retain build/source identity, payload hashes and installed notice readback.
+- Use a published production payload (v0.1.0, v0.1.1 and v0.1.2 have been released) and correct
+  upstream license text in the remaining installed scenarios; retain build/source identity,
+  payload hashes and installed notice readback.
 - Capture each independent opt-out with visible unchecked state plus process/network and
   installed-file evidence. Replace the contradictory all-unchecked screenshot.
 - Exercise already-equipped and partially-equipped states, disabled install choices and

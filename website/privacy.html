@@ -41,9 +41,10 @@
           <table>
             <thead><tr><th scope="col">Purpose</th><th scope="col">When it happens</th><th scope="col">Who receives the request</th></tr></thead>
             <tbody>
-              <tr><td>Lucis Rover update check</td><td>At startup by default. Choose <strong>Manual</strong> under <strong>Settings → Updates</strong> to check only when you ask.</td><td>GitHub, or the update URL/folder you configure</td></tr>
-              <tr><td>Update download</td><td>When you install an update, or automatically if you choose <strong>Install automatically</strong></td><td>GitHub, or your configured update source</td></tr>
+              <tr><td>Lucis Rover update check</td><td>At startup by default. Choose <strong>Only when I ask</strong> under <strong>Settings → Updates</strong> to check only when you ask.</td><td>GitHub, or the update URL/folder you configure</td></tr>
+              <tr><td>Update download</td><td>When you install an update, or automatically if you choose <strong>Automatically</strong></td><td>GitHub, or your configured update source</td></tr>
               <tr><td>Optional components (Everything, Git, rclone, WinFsp)</td><td>Only when you select them in setup or choose install/update/check actions in <strong>Settings → Components</strong></td><td>Windows Package Manager (WinGet) sources and GitHub</td></tr>
+              <tr><td>Remote images in Markdown previews</td><td>Only when you click <strong>Load image</strong> for an image in a Markdown preview; Lucis Rover downloads it with Windows' <code>curl.exe</code></td><td>The web server named in the image address</td></tr>
               <tr><td>Locations and services you use</td><td>When you open network shares or mapped drives, or connect cloud storage</td><td>The servers or cloud providers you choose</td></tr>
             </tbody>
           </table>

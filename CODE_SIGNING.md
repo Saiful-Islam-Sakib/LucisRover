@@ -41,8 +41,9 @@ committer. Repository and signing accounts use multi-factor authentication.
 ## Privacy
 
 See the [privacy policy](PRIVACY.md). Lucis Rover contains no telemetry, analytics or crash
-reporting. It contacts network services only for update checks, optional component installs
-and locations you choose to open or configure.
+reporting. It contacts network services only for update checks, optional component installs and
+update checks, remote Markdown preview images you approve, and locations you choose to open or
+configure.
 
 ## Separate update signatures
 

@@ -1,7 +1,7 @@
 # Goal 02: installer choices and packaging
 
 Status: **implemented; live installation-flow validation deferred**. Depends on: 01.
-Commit: pending. Verification: `scripts\test-installer.ps1` passed.
+Commit: `b29d5ac` (hardened in `033324d`). Verification: `scripts\test-installer.ps1` passed.
 
 1. Detect existing Everything, Git, rclone and WinFsp before setup choices are shown.
    Disable installation of anything already present; do not upgrade/reconfigure it.
