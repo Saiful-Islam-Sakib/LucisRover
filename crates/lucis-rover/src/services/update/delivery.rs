@@ -4,7 +4,7 @@ use lucis_rover_platform::{
     process,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
 };
@@ -31,6 +31,14 @@ pub(crate) fn download(url: &str, secs: u64, limit: usize) -> Result<Vec<u8>, St
     })
 }
 
+/// Windows' own curl, by full path, so a `curl.exe` next to the app or earlier on `PATH` is
+/// never run (the Markdown image loader does the same).
+fn system_curl() -> Result<PathBuf, String> {
+    let system =
+        std::env::var_os("SystemRoot").ok_or("Windows system directory is unavailable.")?;
+    Ok(PathBuf::from(system).join(r"System32\curl.exe"))
+}
+
 fn download_using(
     url: &str,
     secs: u64,
@@ -40,6 +48,7 @@ fn download_using(
     if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('\0') {
         return Err("Update downloads require an HTTP or HTTPS URL without NUL.".into());
     }
+    let curl = system_curl()?;
     let started = Instant::now();
     let timeout = Duration::from_secs(secs);
     for attempt in 0..3 {
@@ -47,7 +56,7 @@ fn download_using(
         if remaining.is_zero() {
             return Err("The update download deadline expired.".into());
         }
-        let mut command = Command::new("curl.exe");
+        let mut command = Command::new(&curl);
         command
             .args([
                 "--disable",
@@ -101,6 +110,23 @@ fn download_using(
 mod tests {
     use super::*;
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn downloads_run_windows_own_curl_by_full_path() {
+        let result = download_using(
+            "https://example.invalid/package.zip",
+            10,
+            1024,
+            |command, _, _| {
+                let program = Path::new(command.get_program());
+                assert!(program.is_absolute(), "curl must be run by full path");
+                let system = std::env::var_os("SystemRoot").unwrap();
+                assert_eq!(program, Path::new(&system).join(r"System32\curl.exe"));
+                Err("stop".into())
+            },
+        );
+        assert!(result.is_err());
+    }
 
     #[test]
     fn binary_retry_discards_partial_output_and_never_uses_writable_curl_paths() {
