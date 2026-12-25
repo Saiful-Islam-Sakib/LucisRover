@@ -305,10 +305,15 @@ fn terminal_commands(dir: &Path) -> Result<(Command, Command), String> {
     let text = native.to_str().ok_or(
         "Windows Terminal's UTF-8 command interface can't represent this native UTF-16 folder. The folder has not been opened.",
     )?;
+    use crate::system_info::{SystemTool, system_tool};
     let shell: Vec<String> = match wsl_location(dir) {
         // Long option names so Windows Terminal doesn't mistake `-d` for its own option.
+        // WSL runs by full path, so a `wsl.exe` next to the app is never started.
         Some((distro, linux)) => vec![
-            "wsl.exe".into(),
+            system_tool(SystemTool::Wsl)?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "Windows' WSL path isn't valid Unicode.".to_owned())?,
             "--distribution".into(),
             distro,
             "--cd".into(),
@@ -324,7 +329,7 @@ fn terminal_commands(dir: &Path) -> Result<(Command, Command), String> {
         wt.args(shell.iter().map(|a| a.replace(';', r"\;")));
     }
     let fallback = if shell.is_empty() {
-        let mut c = Command::new("powershell.exe");
+        let mut c = Command::new(system_tool(SystemTool::PowerShell)?);
         // Filenames are data, not PowerShell source; curly quotes are also delimiters.
         c.env("LUCIS_ROVER_TERMINAL_DIR", text).args([
             "-NoExit",

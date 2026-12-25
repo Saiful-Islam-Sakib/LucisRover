@@ -152,6 +152,10 @@ fn terminal_fallback_treats_curly_quotes_and_metacharacters_as_path_data() {
     ] {
         let (_, fallback) = terminal_commands(Path::new(folder)).unwrap();
         let source = fallback.get_args().last().unwrap();
+        assert_eq!(
+            fallback.get_program(),
+            crate::system_info::system_tool(crate::system_info::SystemTool::PowerShell).unwrap()
+        );
         let program = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let mut command = Command::new(program);
@@ -202,10 +206,11 @@ fn terminal_preparation_preserves_wsl_distribution_and_literal_folder() {
             "--cd",
             "/home/a'b; c. ",
         ];
-        assert_eq!(fallback.get_program(), "wsl.exe");
+        let wsl = crate::system_info::system_tool(crate::system_info::SystemTool::Wsl).unwrap();
+        assert_eq!(fallback.get_program(), wsl);
         assert_eq!(fallback.get_args().collect::<Vec<_>>(), expected);
         let args = terminal.get_args().collect::<Vec<_>>();
-        assert_eq!(args[0], "wsl.exe");
+        assert_eq!(args[0], wsl);
         assert_eq!(args[4], r"/home/a'b\; c. ");
     }
 }
