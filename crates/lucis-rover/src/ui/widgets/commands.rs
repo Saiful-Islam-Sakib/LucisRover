@@ -106,13 +106,7 @@ pub fn command_button(
         t.text
     };
     let lab = galley(ui, label, font, text_color, f32::INFINITY);
-    let mut w = 20.0 + lab.size().x;
-    if g.is_some() {
-        w += 16.0 + if label.is_empty() { 0.0 } else { 7.0 };
-    }
-    if chevron {
-        w += 15.0;
-    }
+    let w = command_width(lab.size().x, !label.is_empty(), g.is_some(), chevron);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -142,6 +136,43 @@ pub fn command_button(
         );
     }
     resp
+}
+
+/// The width [`command_button`] allocates for this icon, label and chevron, so a layout can
+/// decide what fits before adding the buttons.
+pub fn command_button_width(ui: &Ui, has_glyph: bool, label: &str, chevron: bool) -> f32 {
+    let t = Theme::get(ui.ctx());
+    let label_width = galley(
+        ui,
+        label,
+        FontId::proportional(t.label()),
+        t.text,
+        f32::INFINITY,
+    )
+    .size()
+    .x;
+    command_width(label_width, !label.is_empty(), has_glyph, chevron)
+}
+
+fn command_width(label_width: f32, has_label: bool, has_glyph: bool, chevron: bool) -> f32 {
+    let mut w = 20.0 + label_width;
+    if has_glyph {
+        w += 16.0 + if has_label { 7.0 } else { 0.0 };
+    }
+    if chevron {
+        w += 15.0;
+    }
+    w
+}
+
+/// The width a [`group_break`] adds between two command groups, beyond item spacing.
+pub(crate) fn group_break_width(ui: &Ui) -> f32 {
+    if Theme::get(ui.ctx()).liquid.is_some() {
+        // End padding, the gap and the next group's start padding.
+        3.0 + 4.0 + 3.0
+    } else {
+        15.0
+    }
 }
 
 /// A thin vertical divider between command groups.

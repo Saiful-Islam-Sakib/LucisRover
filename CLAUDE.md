@@ -207,8 +207,10 @@ Code changes from that review, merged into `dev` on 2026-12-25:
 Other open items, recorded in PROGRESS and not yet scheduled:
 
 - Goal 05 live installer, update, cloud and Recycle Bin scenarios, which need a disposable VM.
-- UI follow-ups: toolbar overlap on narrow panes, a crash-report dialog, high-DPI and
-  accessibility passes, Settings glass contrast.
+- `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated
+  helper, the narrow toolbar and disk management on a throwaway VHD. None has been run yet.
+- UI follow-ups: a crash-report dialog, high-DPI and accessibility passes, Settings glass
+  contrast.
 - WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
 - SignPath Authenticode signing.
 - Disk management: no live run on a disposable VHD or spare disk is recorded yet.

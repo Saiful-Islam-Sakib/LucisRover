@@ -17,12 +17,59 @@ use crate::{
     services::snippets::Snippet,
     settings::ViewMode,
     theme::{self, Theme, glyph},
+    ui::widgets::{command_button_width, group_break_width},
+    views::strip_fit::Fit,
 };
 
 const COMMANDS_H: f32 = 49.0;
 const TITLE_H: f32 = 54.0;
 const STATUS_H: f32 = 32.0;
 pub(crate) const DETAILS_W: f32 = 256.0;
+
+/// The edit commands: on the strip, or in the More menu when the pane is too narrow.
+const EDIT_COMMANDS: [(char, &str, Cmd); 5] = [
+    (glyph::CUT, "Cut", Cmd::CutItems),
+    (glyph::COPY, "Copy", Cmd::CopyItems),
+    (glyph::PASTE, "Paste", Cmd::Paste),
+    (glyph::RENAME, "Rename", Cmd::Rename),
+    (glyph::DELETE, "Delete", Cmd::Trash),
+];
+
+/// Picks the [`Fit`] step for a strip as wide as `ui`, from the same widths the buttons use.
+fn strip_fit(ui: &Ui, plugins: usize) -> Fit {
+    const GAP: f32 = 3.0;
+    // Room kept between the left and right parts, so they never touch.
+    const SEPARATION: f32 = 16.0;
+    let icon = 32.0 + GAP;
+    let group = group_break_width(ui) + GAP;
+    let pads = if Theme::get(ui.ctx()).liquid.is_some() {
+        2.0 * 3.0
+    } else {
+        0.0
+    };
+    let command = |label: &str, chevron: bool| command_button_width(ui, true, label, chevron) + GAP;
+    let needed = |fit: Fit| {
+        let primary = |l: &'static str| if fit.primary_labels() { l } else { "" };
+        let secondary = |l: &'static str| if fit.secondary_labels() { l } else { "" };
+        let mut left = pads + command(primary("New folder"), false);
+        if fit.edit_inline() {
+            left += group + EDIT_COMMANDS.len() as f32 * icon;
+        }
+        if fit.tools_inline() {
+            left += group + command(secondary("Terminal"), false);
+            if plugins > 0 {
+                left += group + plugins as f32 * icon;
+            }
+        }
+        let mut right =
+            pads + icon + command(primary("View"), true) + command(primary("Sort"), true);
+        if fit.details_button() {
+            right += command(secondary("Details"), false);
+        }
+        left + SEPARATION + right
+    };
+    Fit::choose(ui.max_rect().width(), needed)
+}
 
 enum StripAction {
     Cmd(Cmd),
@@ -116,9 +163,6 @@ impl App {
     // ---- command strip ----------------------------------------------------------------
 
     fn command_strip(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let narrow = ui.max_rect().width() < 640.0;
-        // Secondary labels go first when space runs short (wider fonts, split panes).
-        let medium = ui.max_rect().width() < 1120.0;
         let has_dir = self.current(s).is_some();
         let has_sel = self.pane(s).selection_summary().0 > 0;
         let source = Source::Toolbar {
@@ -143,14 +187,16 @@ impl App {
             lucis_rover_plugins::Place::Toolbar,
             None,
         );
+        const PILL_H: f32 = 37.0;
+        const GAP: f32 = 3.0;
+        let fit = strip_fit(ui, plugin_buttons.len());
         let mut layout = Layout::left_to_right(Align::Center);
         layout.main_wrap = false;
-        const PILL_H: f32 = 37.0;
         ui.with_layout(layout, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().item_spacing.x = GAP;
             let mut slot = theme::GlassSlot::begin(ui);
-            let label = |l: &'static str| if narrow { "" } else { l };
-            let label2 = |l: &'static str| if medium { "" } else { l };
+            let label = |l: &'static str| if fit.primary_labels() { l } else { "" };
+            let label2 = |l: &'static str| if fit.secondary_labels() { l } else { "" };
             if theme::command_button(
                 ui,
                 Some(glyph::NEW_FOLDER),
@@ -164,36 +210,34 @@ impl App {
             {
                 action = Some(StripAction::Cmd(Cmd::NewFolder));
             }
-            theme::group_break(ui, &mut slot, PILL_H);
-            for (g, name, cmd) in [
-                (glyph::CUT, "Cut", Cmd::CutItems),
-                (glyph::COPY, "Copy", Cmd::CopyItems),
-                (glyph::PASTE, "Paste", Cmd::Paste),
-                (glyph::RENAME, "Rename", Cmd::Rename),
-                (glyph::DELETE, "Delete", Cmd::Trash),
-            ] {
-                if theme::icon_button(ui, g, info(cmd).enabled(source))
-                    .on_hover_text(tip(name, cmd))
-                    .clicked()
-                {
-                    action = Some(StripAction::Cmd(cmd));
+            if fit.edit_inline() {
+                theme::group_break(ui, &mut slot, PILL_H);
+                for (g, name, cmd) in EDIT_COMMANDS {
+                    if theme::icon_button(ui, g, info(cmd).enabled(source))
+                        .on_hover_text(tip(name, cmd))
+                        .clicked()
+                    {
+                        action = Some(StripAction::Cmd(cmd));
+                    }
                 }
             }
-            theme::group_break(ui, &mut slot, PILL_H);
-            if theme::command_button(
-                ui,
-                Some(glyph::TERMINAL),
-                label2("Terminal"),
-                false,
-                false,
-                info(Cmd::Terminal).enabled(source),
-            )
-            .on_hover_text(tip("Open terminal here", Cmd::Terminal))
-            .clicked()
-            {
-                action = Some(StripAction::Cmd(Cmd::Terminal));
+            if fit.tools_inline() {
+                theme::group_break(ui, &mut slot, PILL_H);
+                if theme::command_button(
+                    ui,
+                    Some(glyph::TERMINAL),
+                    label2("Terminal"),
+                    false,
+                    false,
+                    info(Cmd::Terminal).enabled(source),
+                )
+                .on_hover_text(tip("Open terminal here", Cmd::Terminal))
+                .clicked()
+                {
+                    action = Some(StripAction::Cmd(Cmd::Terminal));
+                }
             }
-            if !plugin_buttons.is_empty() && !narrow {
+            if !plugin_buttons.is_empty() && fit.tools_inline() {
                 theme::group_break(ui, &mut slot, PILL_H);
                 for b in &plugin_buttons {
                     let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
@@ -217,6 +261,37 @@ impl App {
                 let more = theme::icon_button(ui, glyph::MORE, true).on_hover_text("More");
                 Popup::menu(&more).show(|ui| {
                     ui.set_min_width(230.0);
+                    // Commands the strip folded away for lack of width.
+                    if !fit.edit_inline() {
+                        for (_, l, cmd) in EDIT_COMMANDS {
+                            let button = Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd));
+                            if ui.add_enabled(info(cmd).enabled(source), button).clicked() {
+                                action = Some(StripAction::Cmd(cmd));
+                            }
+                        }
+                    }
+                    if !fit.tools_inline() {
+                        let button = Button::new("Open terminal here")
+                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal));
+                        if ui
+                            .add_enabled(info(Cmd::Terminal).enabled(source), button)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(Cmd::Terminal));
+                        }
+                        for b in &plugin_buttons {
+                            if ui
+                                .add_enabled(has_dir, Button::new(&b.title))
+                                .on_hover_text(format!("{} plugin", b.plugin_name))
+                                .clicked()
+                            {
+                                action = Some(StripAction::Plugin(b.r.clone()));
+                            }
+                        }
+                    }
+                    if !fit.edit_inline() || !fit.tools_inline() {
+                        ui.separator();
+                    }
                     for (l, cmd) in [
                         ("Select all", Cmd::SelectAll),
                         ("Copy path", Cmd::CopyPath),
@@ -261,16 +336,17 @@ impl App {
                     }
                 });
                 let details_on = self.preferences.settings.details_pane;
-                if theme::command_button(
-                    ui,
-                    Some(glyph::PANE),
-                    label2("Details"),
-                    false,
-                    details_on,
-                    true,
-                )
-                .on_hover_text(tip("Details pane", Cmd::ToggleDetailsPane))
-                .clicked()
+                if fit.details_button()
+                    && theme::command_button(
+                        ui,
+                        Some(glyph::PANE),
+                        label2("Details"),
+                        false,
+                        details_on,
+                        true,
+                    )
+                    .on_hover_text(tip("Details pane", Cmd::ToggleDetailsPane))
+                    .clicked()
                 {
                     action = Some(StripAction::Cmd(Cmd::ToggleDetailsPane));
                 }
