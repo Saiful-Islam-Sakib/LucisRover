@@ -101,7 +101,7 @@ hard links are handled correctly. Paths stay `PathBuf`/`OsString` end to end; pe
 Windows has no in-box ext4/Btrfs driver, so access goes through pluggable backends that each report capabilities:
 
 1. **WSL 2 mount backend (first).** The elevated helper attaches `\\.\PHYSICALDRIVEn` with `wsl --mount ... --bare`; inside a selected, normal WSL distribution, the app identifies the disk and partition using `lsblk` JSON and mounts only an exact, unambiguous match under `/mnt/lucis-rover` with filesystem-specific read-only/no-recovery options. Windows opens it at `\\wsl.localhost\<distro>\mnt\lucis-rover\...`. Do not pass `--options ro` to `wsl --mount`: generic read-only options are unsupported there. Mounts are read-only by default; read-write is an explicit, per-mount choice after a warning (other OS/hibernation, Linux permissions), mounted with `rw,noatime` so the kernel replays journals normally, and can be switched back with an unmount/mount cycle that restores the previous mode on failure.
-   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. It never takes a disk offline, formats, or repartitions it.
+   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. The mount path never formats or repartitions a disk; the whole disk is attached to WSL, and so unavailable to Windows, only while it is mounted. Formatting and partitioning are the separate, opt-in disk management feature.
 2. **Userspace library backend (research spike).** Read/write ext4 directly from the raw partition via a library such as `lwext4` (FFI). Targets the same-disk dual-boot case. Write stays disabled until it passes journal/consistency testing on disposable images.
 3. **Third-party drivers (detect only).** If WinBtrfs or a commercial ext4 driver is installed, treat its drive letter as a normal volume and report it.
 
@@ -124,7 +124,10 @@ Write access is enabled per backend only after randomized operation runs on disp
   repaints through a shared wake callback.
 - Listing changes are tracked as revisions (`services::listing_changes`) and operation effects as
   scopes (`services::operation_changes`), so caches invalidate only related paths.
-- Folder watching uses `ReadDirectoryChangesW` (`services::watch`); the index uses the USN journal.
+- Folder watching uses `ReadDirectoryChangesW` (`services::watch`); the name index's
+  optional first scan enumerates the NTFS MFT through USN data (`FSCTL_ENUM_USN_DATA`, via the
+  helper), and later changes reach the index through its `notify` file watcher
+  (`services/index_svc/worker.rs`). The USN change journal is not read for ongoing tracking.
 
 ## Persistence
 
@@ -177,4 +180,6 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
 5. **Linux partitions** — elevated helper, WSL mount backend (ro → rw), Linux metadata/permission editing; userspace backend spike.
 6. **Search & preview** — MFT index, content search, quick look, archives, tags, duplicates, treemap.
 7. **Formatting & repartitioning** — gated; tested only on disposable VHDs before release.
+   *(superseded 2026-12-25: shipped as opt-in disk management in `b367cea`; no live run on a
+   disposable VHD or spare disk is recorded yet, so that test is still open.)*
 8. **Remote locations, custom actions, accessibility polish, packaging.**

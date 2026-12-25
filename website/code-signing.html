@@ -43,7 +43,7 @@
           <li><code>lucis-rover-helper.exe</code> (storage helper)</li>
         </ul>
         <p>The installer can include an unmodified, upstream-verified <code>rclone.exe</code>. Lucis Rover does not sign it with this project's certificate; it keeps its upstream signing status and MIT license notice.</p>
-        <p>Every release is built in CI from a tagged commit, and each signing request is manually approved before signing.</p>
+        <p>Every release is built in CI from a tagged commit, and each signing request will be manually approved before signing.</p>
 
         <h2>Team roles</h2>
         <p>Lucis Rover is maintained by one person.</p>
@@ -59,7 +59,7 @@
         <p>Changes from other contributors are accepted only through pull requests reviewed by a committer. Repository and signing accounts use multi-factor authentication.</p>
 
         <h2>Privacy</h2>
-        <p>See the <a href="privacy.html">privacy policy</a>. Lucis Rover contains no telemetry, analytics or crash reporting. It contacts network services only for update checks, optional component installs and locations you choose to open or configure.</p>
+        <p>See the <a href="privacy.html">privacy policy</a>. Lucis Rover contains no telemetry, analytics or crash reporting. It contacts network services only for update checks, optional component installs, locations you choose to open or configure, and images you choose to load in Markdown previews.</p>
 
         <h2>Separate update signatures</h2>
         <p>In-app update packages are also verified with Lucis Rover's own Ed25519 signing keys (see <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/UPDATES.md">UPDATES.md</a>). Those signatures protect updates inside the app; they are not Windows Authenticode signatures.</p>

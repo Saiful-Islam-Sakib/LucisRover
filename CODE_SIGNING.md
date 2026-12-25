@@ -23,7 +23,7 @@ The installer can include an unmodified, upstream-verified `rclone.exe`. Lucis R
 sign it with this project's certificate; it keeps its upstream signing status and MIT license
 notice.
 
-Every release is built in CI from a tagged commit, and each signing request is manually
+Every release is built in CI from a tagged commit, and each signing request will be manually
 approved before signing.
 
 ## Team roles

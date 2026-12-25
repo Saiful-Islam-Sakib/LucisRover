@@ -58,7 +58,7 @@ targets = "any"             # any | files | folders | none (current folder only)
 extensions = ["png", "jpg"] # empty = any
 mode = "all"                # all = one run with every item; each = one run per item
 window = false              # true = show the console window instead of capturing output
-refresh = false             # refresh the folder when it ends
+refresh = false             # refresh the folder when it ends (a failed action always refreshes)
 confirm = "Process {count} items?"
 output = "none"             # none | notify (first line) | clipboard
 
@@ -69,11 +69,21 @@ max_bytes = 1048576         # bytes handed to the module (default 1 MiB, max 16 
 [[column]]
 id = "dims"
 title = "Dimensions"
-width = 110
+width = 110                 # default 110, clamped to 50-400
 extensions = ["png"]        # empty = every file; folders never get a value
 align = "left"              # left | right
 max_bytes = 65536           # default 64 KiB, max 16 MiB
 ```
+
+**Required fields.** Every manifest needs `id` and a non-empty `name`. Each `[[action]]` needs
+`id`, `title`, exactly one of `run` or `powershell`, and a non-empty `show`. Each `[[column]]`
+needs `id` and `title`, and each `[[preview]]` needs a non-empty `extensions`. Previews and
+columns need `wasm`. Action ids and column ids must each be unique within the plugin. Unknown
+keys are rejected. When two plugin folders use the same `id`, the later folder in folder-name
+order is shown as broken.
+
+A plugin preview takes precedence: the first enabled plugin with a `[[preview]]` matching the
+file's extension handles it, instead of the built-in image, PDF or text preview.
 
 ### Argument tokens
 
@@ -136,4 +146,4 @@ that requested it. These requests serialize with file mutations and plugin actio
 | `copy-sha256` | PowerShell; SHA-256 of the selected files to the clipboard |
 | `resize-images` | PowerShell + System.Drawing; half-size copies, with confirm and refresh |
 
-Rebuild the WASM samples (they are also checked in) with `scripts\build-plugins.ps1`. This needs the `wasm32-unknown-unknown` target.
+Rebuild the WASM samples (they are also checked in) with `scripts\build-plugins.ps1`. This needs the `wasm32-unknown-unknown` target. The samples are embedded in the app at compile time, so rebuild the app afterwards; until then, **Install sample plugins** still writes the old copies.

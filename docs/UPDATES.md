@@ -109,12 +109,17 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 
 ## Building a release
 
+Normal releases go through the **Start release** → **Release** → **After merge to master**
+workflows (see [Publishing](#publishing)); the Release workflow runs `scripts\package.ps1` itself.
+The steps below describe what it does, and how to package locally as a manual alternative.
+
 1. Set the stable `x.y.z` version with `scripts\set-version.ps1 -Version x.y.z`, which updates
    `crates/lucis-rover/Cargo.toml` and its `Cargo.lock` entry. Normally the **Start release**
    workflow does this on the new `release/x.y.z` branch, and **After merge to master** creates
    the `vX.Y.Z` tag that starts the Release workflow (see [Publishing](#publishing)).
-2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
-   Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+2. Local/manual alternative only: run `scripts\package.ps1`. Options: `-KeyFile <path>`, and
+   `-SkipInstaller` to skip the Inno Setup step. This requires Inno Setup 6
+   (`winget install JRSoftware.InnoSetup`).
    `ISCC` can specify its executable path. Packaging uses the committed Cargo lockfile and
    verifies that the private signing key and certificate match the root public key embedded
    in this app before building/staging the app payload. It never rotates keys.

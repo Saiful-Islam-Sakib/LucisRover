@@ -145,11 +145,6 @@ the installer/update payload also carries `LICENSE`, `NOTICE` and
 upstream MIT text is `tools\rclone-LICENSE.txt`. Optional applications installed separately
 remain under their publishers' licenses.
 
-To browse manually, select an archive and choose **Browse archive in tab** from its context menu
-or the command palette. Ctrl+Enter also opens selected archives in background tabs. Existing
-double-click and **Browse archive** keep the standalone browser. Tabs are read-only; Enter or
-double-click opens a guarded temporary file copy, not an editable archive member.
-
 If the older single-shot script ends in `TIMEOUT`, a job may still be running (the app asks
 before quitting); a BMP alone does not establish a successful run.
 

@@ -49,7 +49,7 @@
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
 | 🖼️ **Inspect** | Quick Look (including rendered Markdown and paged CSV/TSV tables for files of any size), details/properties, metadata and previews, folder sizes, Git status when available. |
 | 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, explicitly mount supported Linux partitions through WSL 2, and (once enabled) format, partition or initialize non-system disks. |
-| 🌐 **Connect** | Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
+| 🌐 **Connect** | Network computer discovery (the Network page finds computers and lists their shared folders); Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
 | 🎛️ **Personalize** | Appearance, renderer, files and folders, views, behavior, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
 
 Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows, prerequisites, limitations, and the distinction between implemented code and verified hardware behavior.
@@ -99,7 +99,7 @@ The UI never elevates itself for privileged work; that goes to the elevated help
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 

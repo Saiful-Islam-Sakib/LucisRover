@@ -354,7 +354,7 @@
               <li><b>Mount ISO/VHD/VHDX</b> images and <b>eject safely</b> with lock-holder reports</li>
               <li>Add or remove <b>folder mount points</b> and drive letters</li>
               <li>Detects ext2/3/4, Btrfs, XFS, swap and LUKS from their superblocks</li>
-              <li>Optional <b>disk management</b>: format, create, delete and resize partitions and initialize blank disks — off until you turn it on, never offers the Windows disk, and asks you to type ERASE</li>
+              <li><b>Disk management</b> <span class="badge opt">Off by default</span>: format, create, delete and resize partitions and initialize blank disks — never offers the Windows disk, and asks you to type ERASE</li>
               <li>Privileged steps run in a small, validated helper — the main window never elevates</li>
             </ul>
           </div>
@@ -363,7 +363,7 @@
         <div class="checks cols-4">
           <div><h4>Linux partitions via WSL 2 <span class="badge info">WSL 2 + admin</span></h4><p>Mount supported Linux partitions from a separate disk and browse them in Lucis Rover and every other app. <b>Read-only by default</b>; read-write is an explicit, warned choice.</p></div>
           <div><h4>WSL distributions</h4><p>Browse your Linux distributions under the sidebar’s Linux section, with Linux permissions in Properties.</p></div>
-          <div><h4>Safety rails</h4><p>Mounting a Linux partition never formats, repartitions or takes disks offline. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
+          <div><h4>Safety rails</h4><p>Mounting a Linux partition never formats or repartitions; the disk is attached to WSL, and unavailable to Windows, only while mounted. Formatting is the separate, opt-in disk management. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
           <div><h4>Honest limits</h4><p>WSL attaches whole disks, so a Linux partition on the same disk as Windows (typical dual boot) isn’t covered yet.</p></div>
         </div>
       </div>

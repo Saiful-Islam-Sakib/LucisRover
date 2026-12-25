@@ -6414,7 +6414,7 @@ All five audit gaps are fixed (`g1`–`g5`); the untested hardware/admin paths b
 - Untested here (no hardware, admin rights or WSL distro): elevated SMART, disk management
   on a real spare disk, WSL Linux mounts and chmod/chown, UAC ISO/VHD and eject, elevated
   fast MFT index, symlink creation without Developer Mode, Windows Search index path. *(superseded 2026-12-25, in part: WSL Linux mounts, a VHDX mount/eject and Windows Search queries were run live on 2026-12-15/16, see "Live integrations" and "Live WSL checks" near the top.)*
-- User's manual steps: push to GitHub, add the `RELEASE_KEY` secret, move `root.key` offline. *(superseded 2026-12-25, in part: the repository is on GitHub and `RELEASE_KEY` is configured as an Actions secret, see "Installer and GitHub Releases" near the top.)*
+- User's manual steps: push to GitHub, add the `RELEASE_KEY` secret, move `root.key` offline. *(superseded 2026-12-25, in part: the repository is on GitHub and `RELEASE_KEY` is configured as an Actions secret, see "Installer and GitHub Releases" near the top.)* *(superseded 2026-12-25: `root.key` has been moved offline (owner confirmed))*
 - `target\` is ~100 GB; `cargo clean` frees it.
 
 ### 23 · Live compare badges (done)
@@ -7223,7 +7223,7 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
   milestone notes. Native recycling uses `IFileOperation` plus an extended/special-path direct
   adapter, not the older `SHFileOperation` 260-character-only path. Real long/special-path and
   `subst` recycle/restore still need authorized live verification; a passing owned-adapter test
-  is not proof of those integrations. *(superseded 2026-12-25: both were verified live on 2026-12-15, and the `subst` run found and fixed a defect, see "Live integrations" near the top.)* Folder lock-holder reporting also remains a live check.
+  is not proof of those integrations. *(superseded 2026-12-25: both were verified live on 2026-12-15, and the `subst` run found and fixed a defect, see "Live integrations" near the top.)* Folder lock-holder reporting also remains a live check. *(superseded 2026-12-25: folder lock-holder reporting was verified live (owner confirmed))*
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - Native shell icons/thumbnails are implemented in `ui/icons.rs` and the bounded headless
   `services/icon_loader` (built-in glyphs remain the loading/unavailable fallback).
@@ -7297,6 +7297,8 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 - Live Recycle Bin interaction, Windows system-setting changes, installer/UAC and WSL
   distribution actions remain deferred. The fallback tests exercise report-to-prompt
   selection/queueing rather than an end-to-end injected native recycle flow.
+  *(superseded 2026-12-25: the live Recycle Bin interaction, including the Delete fallback, was
+  exercised end to end (owner confirmed); the other items remain deferred.)*
 
 ## How to resume
 

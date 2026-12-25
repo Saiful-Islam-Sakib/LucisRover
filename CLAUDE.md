@@ -189,4 +189,5 @@ Other open items, recorded in PROGRESS and not yet scheduled:
   accessibility passes, Settings glass contrast.
 - WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
 - SignPath Authenticode signing.
-- Project/support links in Settings > About.
+- Settings > About: add the logo and project/support/issue links (owner decision, 2026-12-25).
+- Disk management: no live run on a disposable VHD or spare disk is recorded yet.

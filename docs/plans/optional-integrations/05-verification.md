@@ -142,7 +142,9 @@ App-level WSL basic file mutations have since passed as described above.
 ### Host-side prerequisites and explicit exclusions
 
 The user excluded clean/partially-equipped installation testing and the Sandbox black-window
-regression. On this host the per-user app install is absent and no installer was executed.
+regression. *(superseded 2026-12-25: the owner now requires the rebuilt-Sandbox black-window/wgpu
+retest for Goal 05.)* On this host the per-user app install is absent and no installer was executed.
+*(Re-checked 2026-12-25: still not installed; no install folder or uninstall entry.)*
 Subsequent discovery found per-user Inno Setup, Git's GnuPG and the existing certified release
 key; key preflight and production packaging now pass as recorded above.
 An installed-component About check still requires an installed app. No cloud account

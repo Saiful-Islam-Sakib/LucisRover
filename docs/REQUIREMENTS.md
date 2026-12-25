@@ -66,9 +66,9 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [NEW] "Why can't I delete/eject this?" — Windows Restart Manager lists locking processes, with an option to close them
 - [NEW] Handle names Explorer struggles with: reserved names (`CON`, `aux.txt`), trailing dots/spaces, >260-char paths (via `\\?\` paths)
 
-### Remote & virtual locations (later)
-- [LX] SFTP, SMB, WebDAV as first-class locations (KIO/GVFS-style), credentials in Windows Credential Manager
-- [EX] WSL distro filesystems (`\\wsl.localhost\...`) with Linux metadata shown
+### Remote & virtual locations
+- [LX] SFTP, SMB, WebDAV as first-class locations (KIO/GVFS-style), credentials in Windows Credential Manager. Partly shipped: SMB shares (network computer discovery, share listing, sign-in) and `https://` WebDAV folders open through Windows; SFTP, FTP and WebDAV can be mounted as drive letters through the optional rclone cloud drives; `ftp://` addresses open in Explorer. A native SFTP location is still later.
+- [EX] WSL distro filesystems (`\\wsl.localhost\...`) with Linux metadata shown (shipped)
 
 ### Storage management
 - [LX] Devices sidebar: all disks, partitions, filesystems, labels, free space, mount state (udisks/GNOME Disks-style)

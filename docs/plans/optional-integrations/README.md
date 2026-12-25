@@ -72,7 +72,7 @@ Updates retains its existing page and update controls.
 | [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
 | [02: installer choices and packaging](02-installer.md) | Implemented; partial Sandbox evidence in Goal 05 | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
-| [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
+| [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live Recycle Bin/Delete fallback confirmed by the owner 2026-12-25; live Windows-setting validation deferred | 01, 03 | See goal record |
 | [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | `2fa060f`; see goal record |
 | [05: release and regression verification](05-verification.md) | In progress; partial Sandbox evidence, remaining live scenarios blocked | 02, 03, 04, 06 | Pending; see evidence assessment |
 
