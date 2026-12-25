@@ -90,7 +90,7 @@ jobs:
             '1. Optional: add `docs/release-notes/v' + $version + '.md` on this branch.',
             '2. Build a release candidate for testers: Actions > **Release** > Run workflow on `' + $branch + '`.',
             '3. Fix problems on this branch (or on branches merged into it) and build another RC.',
-            '4. Merge with a **merge commit** (not squash). Auto-tag then publishes v' + $version + ' and opens the back-merge into dev.'
+            '4. Merge with a **merge commit** (not squash). **After merge to master** then tags v' + $version + ' (which starts the Release workflow) and opens the back-merge into dev.'
           ) -join "`n"
           gh pr create --base master --head $branch --title "Release v$version" --body $body
           if ($LASTEXITCODE) { throw 'Opening the pull request failed.' }

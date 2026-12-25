@@ -1,7 +1,7 @@
 # Builds, signs and publishes a release (see docs/UPDATES.md and CONTRIBUTING.md). Two ways to start it:
-#   - Stable release: a vX.Y.Z tag on a master commit. The Auto-tag workflow creates it when a
-#     release/* or hotfix/* pull request is merged into master; the tag must match the version in
-#     crates/lucis-rover/Cargo.toml. Published as the latest release.
+#   - Stable release: a vX.Y.Z tag on a master commit. The "After merge to master" workflow
+#     creates it when a release/* or hotfix/* pull request is merged into master; the tag must
+#     match the version in crates/lucis-rover/Cargo.toml. Published as the latest release.
 #   - Release candidate for testers: Actions > Release > Run workflow on a release/x.y.z or
 #     hotfix/x.y.z branch ("Build RC"), or push a vX.Y.Z-rc.N tag. Published as a GitHub
 #     pre-release vX.Y.Z-rc.N; in-app updates never offer pre-releases.
