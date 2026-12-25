@@ -39,7 +39,7 @@ folders, not by bare name. Each step checks one launch still works.
 
 | # | Do this | Expect |
 |---|---|---|
-| 2.1 | **Storage and drives** → a physical disk → **Health…**, and approve UAC. | Temperature, wear and error counters appear, or a clear message that Windows reports none for this drive. |
+| 2.1 | **Storage and drives** → a physical disk → **Health…** → **Read more (administrator)…**, and approve UAC. | Temperature, wear and error counters appear, or a clear message that Windows reports none for this drive. |
 | 2.2 | Cancel the UAC prompt in 2.1 instead. | A cancelled message; nothing else happens. |
 | 2.3 | With the throwaway disk from section 4 formatted ext4 inside WSL (or the gated test in BUILDING.md), Storage → the disk → **Mount read-only**. | The disk is attached to WSL and its files open under **Open Linux**. Unmount afterwards. |
 
@@ -53,8 +53,8 @@ folders, not by bare name. Each step checks one launch still works.
 
 ## 4. Disk management on a throwaway virtual disk
 
-Disk management has shipped but has never been run live. Do this only on a virtual disk you
-create for the purpose.
+Disk management was first run live on 2026-12-26, in a Hyper-V VM (see `docs/PROGRESS.md`). Do
+this only on a virtual disk you create for the purpose.
 
 1. Create and attach a 1 GB virtual disk (administrator PowerShell):
    ```powershell
@@ -71,7 +71,7 @@ create for the purpose.
 | # | Do this | Expect |
 |---|---|---|
 | 4.1 | Look for the Windows system disk in the list. | It offers no Format, Partition or Delete actions. |
-| 4.2 | The virtual disk (check number and 1 GB size) → **Initialize disk…**, type `ERASE`, approve UAC. | The disk becomes GPT and shows unallocated space. |
+| 4.2 | The virtual disk (check number and 1 GB size; it shows **Not initialized**) → **Initialize disk…**, type `ERASE`, approve UAC. | The disk becomes GPT with a 16 MB Microsoft reserved partition and unallocated space, and still offers **New partition…**. |
 | 4.3 | **New partition…** using all space. | A new partition appears. |
 | 4.4 | **Format…** as NTFS with a label. | The volume gets a drive letter and the label; it opens and accepts a file. |
 | 4.5 | **Resize…** smaller, then larger again. | The partition size changes each time and the file is still there. |

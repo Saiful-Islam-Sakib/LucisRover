@@ -12,6 +12,36 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Live checklist sections 2 and 4, and two disk-management fixes (2026-12-26):** host UAC is set
+to elevate without prompting, so the elevated steps ran in a Hyper-V VM (`LucisTest`: Windows 11
+Pro 26300, unactivated, local account, Windows Update off) on a release build, through the same
+scripted-input harness, with the owner clicking each UAC prompt in the VM window.
+
+- Passed on `5692b70`: 2.1 (UAC, helper started, "No problems reported", wear 0%; NVMe log and
+  temperature unsupported on a virtual disk), 2.2 (UAC declined: "Couldn't start the elevated
+  storage helper: The operation was canceled by the user.", no helper), 4.1 (the Windows disk
+  says "Windows runs from this disk, so it can't be changed here." and offers no actions).
+- Failed on `5692b70`, fixed here: 4.2. A blank 1 GB VHDX, which `Get-Disk` calls RAW, showed as
+  "MBR" with **New partition…** and no **Initialize disk…**: `IOCTL_DISK_GET_DRIVE_LAYOUT_EX`
+  answers MBR, no entries, signature 0 for a blank disk. `layout()` in the platform `storage.rs`
+  now reads that as RAW.
+- Failed after that fix, fixed here: once initialized, the disk was treated as the Windows disk,
+  because `is_windows_disk` counted the Microsoft reserved partition that Windows adds to every
+  GPT disk. `marks_windows_disk` now leaves MSR out (EFI system, recovery, MBR 0x27/0xEF and the
+  Windows volume still count); WSL mounting uses the same rule. The helper's own check (the
+  disks under the Windows volume, `windows_system_disks`) was already right. Unit tests cover
+  both fixes.
+- Passed on the fixed build: 4.2 (GPT, 16 MB MSR plus free space), 4.3 (1,003 MB NTFS `LUCISTEST`,
+  D:), 4.4 (reformatted `FORMATTED`; a marker file written and read back), 4.5 (shrunk to 512 MB,
+  grown to 921 MB, marker kept each time), 4.6 (partition deleted, only MSR left), 4.7 (`erase`
+  in lower case leaves the button disabled; UAC declined on Delete leaves the partition and file
+  unchanged). Disk 0 kept its four partitions throughout. The VHD was detached and deleted.
+- Seen once: the first 2.1 attempt in the fresh VM ended with "It took too long and was
+  stopped." because the helper's 30-second limit on the `Get-StorageReliabilityCounter` PowerShell
+  read ran out on a cold machine; the retry answered in 4 s. On the host, one Health click
+  caused two silent elevations about 30 s apart, possibly the same limit. Not changed yet.
+- Not run: 1.9 and 2.3 (needs WSL and an ext4 disk in the VM). Goal 05 is unchanged.
+
 **Live checklist run and 640-pixel toolbar fix (2026-12-25):** `docs/LIVE_TESTS.md` was run on
 `dev` at `5e499c8` (debug build), through the app's scripted-input harness (owned config and
 fixtures, process log per step), not by hand:

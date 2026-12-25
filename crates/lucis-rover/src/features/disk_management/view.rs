@@ -8,7 +8,8 @@ use lucis_rover_core::format::format_size;
 use lucis_rover_storage::helper::FsChoice;
 
 pub(crate) use super::state::{
-    CONFIRM_WORD, DiskOp, DiskOpKind, aligned_free, disk_ref, free_after, is_windows_disk, part_ref,
+    CONFIRM_WORD, DiskOp, DiskOpKind, aligned_free, disk_ref, free_after, is_windows_disk,
+    marks_windows_disk, part_ref,
 };
 
 pub(super) struct Outcome {

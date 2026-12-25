@@ -209,9 +209,11 @@ Other open items, recorded in PROGRESS and not yet scheduled:
 - Goal 05 live installer, update, cloud and Recycle Bin scenarios, which need a disposable VM.
 - `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated
   helper, the narrow toolbar and disk management on a throwaway VHD. Sections 1 and 3 were run
-  on 2026-12-25 (see PROGRESS); the elevated helper (section 2) and disk management (section 4)
-  still need a run with UAC and an administrator shell.
+  on 2026-12-25 on the host; 2.1, 2.2 and section 4 on 2026-12-26 in the Hyper-V VM
+  `LucisTest` (host UAC elevates silently, so prompts need the VM). Still open: 1.9 and 2.3
+  (WSL plus an ext4 disk). See PROGRESS.
 - UI follow-ups: a crash-report dialog, high-DPI and accessibility passes.
 - WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
 - SignPath Authenticode signing.
-- Disk management: no live run on a disposable VHD or spare disk is recorded yet.
+- The helper's 30-second limit on the drive-health PowerShell read can run out on a cold
+  machine (seen once in the fresh VM; the retry took 4 s).
