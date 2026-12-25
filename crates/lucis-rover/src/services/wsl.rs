@@ -10,7 +10,10 @@ use std::{
 use lucis_rover_storage::{Disk, Partition};
 use serde::Deserialize;
 
-use crate::platform::process::{MAX_OUTPUT, RunError, capture_bytes};
+use crate::platform::{
+    process::{MAX_OUTPUT, RunError, capture_bytes},
+    system_info::{SystemTool, system_tool},
+};
 
 mod mounts;
 pub(crate) use mounts::MountOutcome;
@@ -40,7 +43,7 @@ fn distributions_with(
     stop: &AtomicBool,
     run: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
 ) -> Result<Vec<String>, String> {
-    let mut command = Command::new("wsl.exe");
+    let mut command = Command::new(system_tool(SystemTool::Wsl)?);
     command.args(["--list", "--quiet"]);
     let output = run(&mut command, READ_TIMEOUT, Some(stop), MAX_OUTPUT)
         .map_err(|error| format!("Couldn't query WSL distributions: {error}"))?;
@@ -318,7 +321,7 @@ fn linux_meta_with(
     run: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
 ) -> Result<LinuxMeta, String> {
     validate_property_target(distro, path)?;
-    let mut command = property_command(distro, true, &["sh", "-c", META_SCRIPT, "sh", path]);
+    let mut command = property_command(distro, true, &["sh", "-c", META_SCRIPT, "sh", path])?;
     let output = run(&mut command, READ_TIMEOUT, Some(stop), MAX_OUTPUT)
         .map_err(|error| format!("Couldn't read Linux metadata: {error}"))?;
     if !output.status.success() {
@@ -336,14 +339,14 @@ fn validate_property_target(distro: &str, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn property_command(distro: &str, as_root: bool, args: &[&str]) -> Command {
-    let mut command = Command::new("wsl.exe");
+fn property_command(distro: &str, as_root: bool, args: &[&str]) -> Result<Command, String> {
+    let mut command = Command::new(system_tool(SystemTool::Wsl)?);
     command.args(["--distribution", distro]);
     if as_root {
         command.args(["--user", "root"]);
     }
     command.arg("--exec").args(args);
-    command
+    Ok(command)
 }
 
 fn parse_meta(out: &str) -> Option<LinuxMeta> {
@@ -518,7 +521,7 @@ fn set_linux_meta_with(
             &owner,
             if recursive { "1" } else { "0" },
         ],
-    );
+    )?;
     let output = run(&mut command, EDIT_TIMEOUT, None, MAX_OUTPUT).map_err(|error| {
         if matches!(&error, RunError::Start { .. }) {
             format!("WSL couldn't start the permission change: {error} No permission or owner command was started.")
@@ -612,7 +615,7 @@ mod tests {
     fn distribution_discovery_preserves_unicode_and_uses_bounded_cancellable_capture() {
         let stop = AtomicBool::new(false);
         let names = distributions_with(&stop, |command, timeout, cancel, limit| {
-            assert_eq!(command.get_program(), "wsl.exe");
+            assert_eq!(command.get_program(), system_tool(SystemTool::Wsl).unwrap());
             let args: Vec<_> = command
                 .get_args()
                 .map(|arg| arg.to_str().unwrap())
@@ -663,7 +666,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let path = "/owned/a b;$(not-a-command)";
         let metadata = linux_meta_with("Ubuntu", path, &stop, |cmd, timeout, cancel, limit| {
-            assert_eq!(cmd.get_program(), "wsl.exe");
+            assert_eq!(cmd.get_program(), system_tool(SystemTool::Wsl).unwrap());
             let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
             assert_eq!(
                 args,

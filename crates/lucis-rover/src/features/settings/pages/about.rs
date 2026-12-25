@@ -10,12 +10,37 @@ use eframe::egui::{self, RichText, Ui};
 pub(in crate::features::settings) const DESCRIPTION: &str = "Lucis means clear and glowing with light—reflecting our sleek, frosted-glass design and clutter-free layout—while also carrying the initials of creator Saiful Islam Sakib (SIS). Rover stands for fast, effortless exploration, helping you find and organize any file on your Windows PC in an instant.";
 
 const SUMMARY_LIMIT: usize = 8192;
+/// The project's home; the installer's Add/Remove Programs entry links to the same pages.
+const PROJECT_URL: &str = "https://github.com/Saiful-Islam-Sakib/LucisRover";
+const LINKS: [(&str, &str); 3] = [
+    ("Project page", ""),
+    ("Report an issue", "/issues"),
+    ("Releases", "/releases"),
+];
+const LOGO_SIZE: f32 = 48.0;
 const APACHE_LICENSE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE"));
 const PROJECT_NOTICE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../NOTICE"));
 const THIRD_PARTY_NOTICES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../THIRD-PARTY-NOTICES.md"
 ));
+
+/// The app logo as a texture, decoded once per context from the embedded window icon.
+fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("settings-about-logo");
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let icon = crate::ui::app_icon::app_icon()?;
+    let size = [icon.width as usize, icon.height as usize];
+    let texture = ctx.load_texture(
+        "settings-about-logo",
+        egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba),
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    Some(texture)
+}
 
 pub(in crate::features::settings) enum Outcome {
     Refresh,
@@ -34,11 +59,36 @@ pub(in crate::features::settings) fn page(
     let mut outcome = None;
     section(ui, "ABOUT LUCIS ROVER", t);
     if shown(ui, t, &format!("Lucis Rover {}", DESCRIPTION)) {
+        ui.horizontal(|ui| {
+            if let Some(logo) = logo(ui.ctx()) {
+                ui.image((logo.id(), egui::vec2(LOGO_SIZE, LOGO_SIZE)));
+            }
+            ui.label(
+                RichText::new("Lucis Rover")
+                    .size(t.small() + 8.0)
+                    .strong()
+                    .color(t.text),
+            );
+        });
+        ui.add_space(4.0);
         ui.label(
             RichText::new(DESCRIPTION)
                 .size(t.small() + 1.0)
                 .color(t.text),
         );
+        ui.add_space(8.0);
+    }
+    if shown(
+        ui,
+        t,
+        "Project page website GitHub source Report an issue bug support Releases download",
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, path) in LINKS {
+                ui.hyperlink_to(label, format!("{PROJECT_URL}{path}"))
+                    .on_hover_text(format!("Open {PROJECT_URL}{path} in your browser"));
+            }
+        });
         ui.add_space(8.0);
     }
 
@@ -299,6 +349,60 @@ mod tests {
     use crate::tools::{Comp, Info, State};
 
     use super::*;
+
+    #[test]
+    fn project_links_open_the_projects_https_pages() {
+        let urls: Vec<String> = LINKS
+            .iter()
+            .map(|(_, path)| format!("{PROJECT_URL}{path}"))
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://github.com/Saiful-Islam-Sakib/LucisRover",
+                "https://github.com/Saiful-Islam-Sakib/LucisRover/issues",
+                "https://github.com/Saiful-Islam-Sakib/LucisRover/releases",
+            ]
+        );
+        let labels: std::collections::HashSet<_> = LINKS.iter().map(|(label, _)| label).collect();
+        assert_eq!(labels.len(), LINKS.len());
+    }
+
+    #[test]
+    fn about_logo_is_decoded_once_per_context_and_reused() {
+        let context = egui::Context::default();
+        let first = logo(&context).expect("the embedded logo decodes");
+        let second = logo(&context).expect("the cached logo is returned");
+        assert_eq!(first.id(), second.id());
+        assert_eq!(first.resolution(), [256, 256]);
+    }
+
+    #[test]
+    fn about_page_renders_the_logo_and_links_without_an_outcome() {
+        let context = egui::Context::default();
+        let components = State::default();
+        let mut outcome = None;
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            let theme = Theme::get(ui.ctx());
+            outcome = page(
+                ui,
+                &theme,
+                &components,
+                &Ok("10.0.26300".into()),
+                None,
+                "x86_64",
+                &mut false,
+            );
+        });
+        output.textures_delta.clear();
+        assert!(outcome.is_none());
+        let id = egui::Id::unique("settings-about-logo");
+        assert!(
+            context
+                .data(|d| d.get_temp::<egui::TextureHandle>(id))
+                .is_some()
+        );
+    }
 
     #[test]
     fn summary_includes_verified_versions_without_paths_or_raw_diagnostics() {

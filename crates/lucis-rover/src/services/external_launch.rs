@@ -4,6 +4,7 @@ use super::{
     tasks::{self, CancelToken, Task},
     wake::Wake,
 };
+use crate::platform::system_info::{SystemTool, system_tool};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -35,7 +36,7 @@ impl Request {
                 .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
                 .map(|_| ())
                 .map_err(|error| error.to_string()),
-            Self::Explorer(path) => std::process::Command::new("explorer.exe")
+            Self::Explorer(path) => std::process::Command::new(system_tool(SystemTool::Explorer)?)
                 .arg(path)
                 .spawn()
                 .map(|_| ())
@@ -43,7 +44,7 @@ impl Request {
             Self::Reveal(path) => {
                 crate::win::reveal_in_explorer(path).map_err(|error| error.to_string())
             }
-            Self::SharingSettings => std::process::Command::new("control.exe")
+            Self::SharingSettings => std::process::Command::new(system_tool(SystemTool::Control)?)
                 .args([
                     "/name",
                     "Microsoft.NetworkAndSharingCenter",
