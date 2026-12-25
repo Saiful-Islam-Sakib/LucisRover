@@ -12,6 +12,16 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Narrow pane toolbar and live checklist (2026-12-25):** pane toolbars no longer overlap in
+narrow panes. `views/strip_fit.rs` measures the strip with the same widths the buttons use and
+picks the first step that fits: all labels, short labels, icons only, no Details button (the
+View menu still toggles it), Terminal and plugin buttons in More, then the edit commands in
+More too. Unit tests cover the steps; the `main` and `dual` smoke scenes were checked by eye at
+the default size and at 1024x760, and the website's `dual.jpg` was regenerated. The More menu
+entries were not opened in a smoke scene. `docs/LIVE_TESTS.md` is the manual pre-release
+checklist for the full-path launches (#17), the elevated helper, this toolbar and disk
+management on a throwaway VHD; none of it has been run yet.
+
 **Rust version pinned (2026-12-25):** `rust-toolchain.toml` pins Rust 1.101.0 (GNU host, clippy,
 rustfmt, wasm32 target). CI's setup action sets the GNU default host and installs exactly that
 file's toolchain instead of the latest stable, after Rust 1.101.0 failed every PR with a new
@@ -150,6 +160,7 @@ https://saiful-islam-sakib.github.io/LucisRover/. Screenshots come from the real
 `scripts\website-screenshots.ps1` (release build, wgpu, fresh configs, generic sample on a
 temporary SUBST drive so no personal paths appear; JPEG output). Re-run it after UI changes.
 Known UI issue visible in `dual.jpg`: narrow per-pane toolbars overlap the terminal/sort icons.
+*(superseded 2026-12-25: fixed; narrow toolbars now fold buttons into More, see Status.)*
 **Website feature coverage (2026-12-17):** `features.html` now has eight chapters (navigate,
 find, safe operations, archives, storage/Linux, network/cloud, customize, plugins/updates)
 with availability badges, a sticky chapter bar and an Explorer comparison; new
