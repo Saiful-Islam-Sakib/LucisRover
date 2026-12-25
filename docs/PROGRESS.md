@@ -17,6 +17,15 @@ and local git history, and clear errors were fixed. Dated claims in this log tha
 longer true were kept and annotated with `*(superseded 2026-12-25: …)*` notes rather than
 rewritten. The root `CLAUDE.md` was added as the onboarding file for Claude Code (`d3d041d`).
 
+**Code follow-ups from the review (2026-12-25):** three branches from `dev`, each waiting for a
+PR. `feature/workflow-names` (`9db00a5`) names the tagging workflow "After merge to master" in
+`release.yml` and the release PR body. `feature/pin-system-curl` (`fd6cca7`) makes the update
+downloader run `%SystemRoot%\System32\curl.exe` by full path, with a test. `feature/about-logo-links`
+(`ffbecdd`) shows the logo and project/issues/releases links in Settings > About, with tests;
+the about and about-narrow smoke scenes pass on glow and wgpu. On the code branches, strict
+Clippy and `cargo test --workspace --locked` pass (1,363 passed, 0 failed, 17 ignored on the
+About branch) and all 17 smoke scenes pass on wgpu at 1024x760.
+
 **CSV/TSV table in Quick Look (2026-12-18):** Space opens `.csv` and `.tsv` files as a
 paged table with a Raw text toggle. TSV uses tabs; CSV picks comma or semicolon from the
 first rows. There is no header row: columns are labelled "Column 1", "Column 2", and so on.

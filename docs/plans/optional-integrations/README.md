@@ -45,7 +45,8 @@ recording its commit and verification there, and updating this index after compl
   The logo was supplied and shipped in `2515717` (executables, app window icon, installer,
   website and README), but Settings > About does not show it. Settings > About also has no
   project/support/issue links yet; the installer's Add/Remove Programs entry links to the
-  public repository, issues and releases. See Goal 06 for the record.
+  public repository, issues and releases. The logo and links are added to About on
+  `feature/about-logo-links` (`ffbecdd`), pending merge. See Goal 06 for the record.
 
 Current boundary: the shared capability model and conservative presence classification
 are in `crates\lucis-rover-services\src\capabilities.rs` and

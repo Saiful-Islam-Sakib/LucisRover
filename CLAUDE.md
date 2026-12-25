@@ -175,12 +175,19 @@ dated claims in `docs/PROGRESS.md` and the plans were annotated `*(superseded 20
 instead of being rewritten. ADRs keep their original decision text, with a dated note added where
 the code has moved on. Keep the docs accurate as you change code (see the working agreement).
 
-Still open from that review:
+Code changes from that review, each committed on its own branch from `dev` and waiting for a PR:
 
-- `release.yml` and the `start-release.yml` PR body call the tagging workflow "Auto-tag". Its name
-  is "After merge to master". This is workflow text, so it needs a code change.
-- `services/update/delivery.rs` runs a bare `curl.exe`. The Markdown image loader pins
-  `%SystemRoot%\System32\curl.exe`. Pinning it in both places would be consistent hardening.
+- `feature/workflow-names` (`9db00a5`): the tagging workflow is called "After merge to master" in
+  `release.yml` and the release PR body (it was "Auto-tag").
+- `feature/pin-system-curl` (`fd6cca7`): the update downloader runs
+  `%SystemRoot%\System32\curl.exe` by full path.
+- `feature/about-logo-links` (`ffbecdd`): Settings > About shows the logo and links to the
+  project page, issues and releases.
+
+Found during that work and not yet decided: several other places start Windows tools by bare
+name (`powershell.exe` and `wsl.exe` in the elevated helper, `wsl.exe`, `explorer.exe`,
+`control.exe`, `wt.exe` in the app and platform crates). Windows looks in the application folder
+before System32 for those.
 
 Other open items, recorded in PROGRESS and not yet scheduled:
 
@@ -189,5 +196,4 @@ Other open items, recorded in PROGRESS and not yet scheduled:
   accessibility passes, Settings glass contrast.
 - WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
 - SignPath Authenticode signing.
-- Settings > About: add the logo and project/support/issue links (owner decision, 2026-12-25).
 - Disk management: no live run on a disposable VHD or spare disk is recorded yet.
