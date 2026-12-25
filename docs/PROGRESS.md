@@ -12,6 +12,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Settings glass contrast (2026-12-25):** with Liquid Glass, the Settings sheet's fill was
+92–95% opaque, so the file list behind it showed through as ghost text ("New folder", "Sort",
+file names and dates) under the settings text, at every glass level. The sheet now paints its
+own opaque backing: its glass fill over the wallpaper as the window shows it there
+(`theme::paint_glass_sheet`), plus its border, so it keeps the wallpaper's colours without the
+text behind it. Classic (non-glass) Settings are unchanged. Unit tests cover the compositing;
+Settings captures in light and dark with Strong glass over the Sunset wallpaper, the default
+dark look and classic light were compared before and after by eye (classic light: 0.05% of
+panel pixels differ, from pointer hover). Other glass popups and dialogs keep their
+translucent fill.
+
 **Narrow pane toolbar and live checklist (2026-12-25):** pane toolbars no longer overlap in
 narrow panes. `views/strip_fit.rs` measures the strip with the same widths the buttons use and
 picks the first step that fits: all labels, short labels, icons only, no Details button (the
@@ -348,6 +359,7 @@ this host and the corrected archive layout.
 Still open: a modern crash-report dialog for fatal UI-thread panics (panics in workers are
 already caught and now readable); high-DPI and keyboard/accessibility passes; Settings glass
 contrast; and confirmation in a rebuilt Sandbox install. Goal 05 remains open.
+*(superseded 2026-12-25: Settings glass contrast is fixed, see Status.)*
 
 **Sandbox renderer compatibility (2026-12-16):** after the imported installer run, the user
 reported that the installed app opened as a black window with its default OpenGL renderer and
