@@ -39,15 +39,16 @@ use windows::{
             IO::DeviceIoControl,
             Ioctl::{
                 DEVICE_SEEK_PENALTY_DESCRIPTOR, DISK_EXTENT, DISK_GEOMETRY_EX,
-                DRIVE_LAYOUT_INFORMATION_EX, DRIVE_LAYOUT_INFORMATION_GPT, GUID_DEVINTERFACE_CDROM,
-                GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
-                IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_STORAGE_GET_DEVICE_NUMBER,
-                IOCTL_STORAGE_QUERY_PROPERTY, PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT,
-                PARTITION_STYLE_MBR, PARTITION_STYLE_RAW, PropertyStandardQuery,
-                STORAGE_DEVICE_DESCRIPTOR, STORAGE_DEVICE_ID_DESCRIPTOR, STORAGE_DEVICE_NUMBER,
-                STORAGE_IDENTIFIER, STORAGE_PROPERTY_QUERY, StorageDeviceIdProperty,
-                StorageDeviceProperty, StorageDeviceSeekPenaltyProperty, StorageIdAssocDevice,
-                StorageIdCodeSetBinary, StorageIdTypeFCPHName, VOLUME_DISK_EXTENTS,
+                DRIVE_LAYOUT_INFORMATION_EX, DRIVE_LAYOUT_INFORMATION_GPT,
+                DRIVE_LAYOUT_INFORMATION_MBR, GUID_DEVINTERFACE_CDROM, GUID_DEVINTERFACE_DISK,
+                IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX,
+                IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY,
+                PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT, PARTITION_STYLE_MBR,
+                PARTITION_STYLE_RAW, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
+                STORAGE_DEVICE_ID_DESCRIPTOR, STORAGE_DEVICE_NUMBER, STORAGE_IDENTIFIER,
+                STORAGE_PROPERTY_QUERY, StorageDeviceIdProperty, StorageDeviceProperty,
+                StorageDeviceSeekPenaltyProperty, StorageIdAssocDevice, StorageIdCodeSetBinary,
+                StorageIdTypeFCPHName, VOLUME_DISK_EXTENTS,
             },
             Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
             Threading::{
@@ -681,6 +682,17 @@ fn layout(b: &[u8], disk: &mut Disk) -> Result<(), ProbeError> {
         disk.style = PartitionStyle::Gpt;
         disk.usable = (start, end);
     } else if style == PARTITION_STYLE_MBR.0 as u32 {
+        let m = read::<DRIVE_LAYOUT_INFORMATION_MBR>(
+            b,
+            std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, Anonymous),
+        )
+        .ok_or_else(truncated)?;
+        // A blank disk reads as MBR with no partitions and no disk signature; Windows (Get-Disk,
+        // Disk Management) calls that RAW, and so must we, or it can never be initialized.
+        if m.Signature == 0 && count == 0 {
+            disk.style = PartitionStyle::Raw;
+            return Ok(());
+        }
         disk.style = PartitionStyle::Mbr;
         disk.usable = (disk.sector_size as u64, disk.size);
     } else if style == PARTITION_STYLE_RAW.0 as u32 {
@@ -1671,6 +1683,19 @@ mod tests {
         layout(&layout_reply(mbr, 2, 2), &mut disk).unwrap();
         assert_eq!(disk.style, PartitionStyle::Mbr);
         assert_eq!(disk.partitions.len(), 2);
+        // A brand-new blank disk: Windows answers MBR, no entries, signature 0 (seen live on a
+        // fresh VHDX that Get-Disk reports as RAW).
+        let mut disk = unread_disk();
+        layout(&layout_reply(mbr, 0, 0), &mut disk).unwrap();
+        assert_eq!(disk.style, PartitionStyle::Raw);
+        assert!(disk.partitions.is_empty());
+        // An initialized but empty MBR disk has a signature and stays MBR.
+        let mut signed = layout_reply(mbr, 0, 0);
+        let signature = std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, Anonymous);
+        signed[signature..signature + 4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        let mut disk = unread_disk();
+        layout(&signed, &mut disk).unwrap();
+        assert_eq!(disk.style, PartitionStyle::Mbr);
         for reply in [
             layout_reply(mbr, 3, 2),
             layout_reply(99, 0, 0),

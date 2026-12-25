@@ -107,7 +107,11 @@ pub(super) fn linux_mount_block(
     if disk.removable || matches!(disk.bus, BusKind::Usb | BusKind::Sd | BusKind::Mmc) {
         return Some("WSL disk mounting does not support USB/SD removable devices.");
     }
-    if disk.partitions.iter().any(|part| part.ptype.is_system()) {
+    if disk
+        .partitions
+        .iter()
+        .any(|part| crate::diskmgmt_ui::marks_windows_disk(&part.ptype))
+    {
         return Some("A disk containing a Windows system partition is protected.");
     }
     if snap.volumes.iter().any(|volume| {

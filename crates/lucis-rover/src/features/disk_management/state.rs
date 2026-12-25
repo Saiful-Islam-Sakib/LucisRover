@@ -1,6 +1,7 @@
 //! Feature state and non-rendering logic.
 
 use lucis_rover_core::format::format_size;
+use lucis_rover_storage::parttype::PartType;
 use lucis_rover_storage::{
     Disk, Partition, Segment, Snapshot,
     helper::{DiskRef, FsChoice, HelperAction, PartRef, label_problem},
@@ -105,6 +106,12 @@ pub(crate) fn part_ref(d: &Disk, p: &Partition) -> PartRef {
     }
 }
 
+/// Partitions that mark the disk Windows boots from. Not the Microsoft reserved partition: Windows
+/// adds one to every GPT disk it initializes, data disks included.
+pub(crate) fn marks_windows_disk(ptype: &PartType) -> bool {
+    ptype.is_system() && *ptype != PartType::Gpt(lucis_rover_storage::parttype::GPT_MS_RESERVED)
+}
+
 /// The disk Windows runs from: it holds the Windows folder's volume or an EFI/recovery
 /// partition. Disk management never touches it.
 pub(crate) fn is_windows_disk(snap: &Snapshot, disk: &Disk) -> bool {
@@ -113,7 +120,7 @@ pub(crate) fn is_windows_disk(snap: &Snapshot, disk: &Disk) -> bool {
         .and_then(|r| r.get(..3).map(str::to_ascii_uppercase))
         .unwrap_or_else(|| r"C:\".into());
     disk.partitions.iter().any(|p| {
-        p.ptype.is_system()
+        marks_windows_disk(&p.ptype)
             || snap.volume_of(disk, p).is_some_and(|v| {
                 v.mount_points
                     .iter()
@@ -212,6 +219,56 @@ mod tests {
             offset: MIB,
             length: 10 << 30,
         }
+    }
+
+    fn disk_with(types: &[PartType]) -> Disk {
+        Disk {
+            number: 1,
+            device_id: "TEST\\DISK1".into(),
+            model: String::new(),
+            serial: String::new(),
+            bus: lucis_rover_storage::BusKind::FileBacked,
+            media: lucis_rover_storage::MediaKind::Unknown,
+            removable: false,
+            size: 1 << 30,
+            sector_size: 512,
+            style: lucis_rover_storage::PartitionStyle::Gpt,
+            usable: (MIB, 1 << 30),
+            partitions: types
+                .iter()
+                .enumerate()
+                .map(|(i, ptype)| Partition {
+                    number: i as u32 + 1,
+                    offset: (i as u64 + 1) * 16 * MIB,
+                    length: 16 * MIB,
+                    ptype: *ptype,
+                    name: String::new(),
+                    probed: None,
+                })
+                .collect(),
+            health: lucis_rover_storage::Health::Unknown,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn a_freshly_initialized_data_disk_is_not_the_windows_disk() {
+        use lucis_rover_storage::parttype::{GPT_EFI_SYSTEM, GPT_MS_RESERVED, GPT_WIN_RECOVERY};
+        let snap = Snapshot::default();
+        // What Initialize-Disk -PartitionStyle GPT leaves: one Microsoft reserved partition.
+        assert!(!is_windows_disk(
+            &snap,
+            &disk_with(&[PartType::Gpt(GPT_MS_RESERVED)])
+        ));
+        assert!(is_windows_disk(
+            &snap,
+            &disk_with(&[PartType::Gpt(GPT_EFI_SYSTEM)])
+        ));
+        assert!(is_windows_disk(
+            &snap,
+            &disk_with(&[PartType::Gpt(GPT_WIN_RECOVERY)])
+        ));
+        assert!(is_windows_disk(&snap, &disk_with(&[PartType::Mbr(0x27)])));
     }
 
     #[test]
