@@ -1,6 +1,7 @@
 # Goal 04: Windows integration and Delete safety
 
-Status: **implemented; live validation deferred**. Depends on: 01, 03. Commit: `54c8cab`.
+Status: **implemented; live Recycle Bin/Delete fallback validation confirmed by the owner on
+2026-12-25; live Windows-setting validation deferred**. Depends on: 01, 03. Commit: `54c8cab`.
 Verification: 745 app tests passed / 10 ignored; strict app Clippy, build, formatting,
 whitespace check and 12-scene glow/wgpu UI smoke passed. No live Recycle Bin or system
 setting action was performed.
@@ -28,3 +29,5 @@ setting action was performed.
  tests assert read-only discovery and sidebar-only visibility, with This PC, Command
  Palette and Storage availability unchanged. Long-path tests preserve exact native names
  and existing operation safety. Live Recycle Bin and Windows-setting validation is deferred.
+ *(superseded 2026-12-25: live Recycle Bin/Delete fallback validation was confirmed by the owner;
+ Windows-setting validation remains deferred.)*

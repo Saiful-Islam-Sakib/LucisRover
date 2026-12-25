@@ -4,11 +4,33 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Working agreement
 
-- Built autonomously, milestone by milestone (see the list in ARCHITECTURE.md).
-- Usage limit: pause at 50% of the monthly plan, but finish a task already in progress. The agent can't read the plan-usage figure from inside a session, so it keeps working milestone after milestone and **commits + updates this log at the end of every milestone** — each commit is a safe point to stop or resume. The user watches usage with `/settings footer.showQuota on` (or `/usage`) and interrupts when it reaches 50%.
-- Decisions already made (don't re-ask): Windows only; direct Linux partition access with read **and** write; formatting/repartitioning included later behind safety gates.
+- The agent is now Claude Code (most of this log was written by GitHub Copilot CLI). Its onboarding file is the root [`CLAUDE.md`](../CLAUDE.md); read it before this log.
+- Built autonomously, milestone by milestone (see the list in ARCHITECTURE.md). **Commit and update this log at the end of every milestone**, so each commit is a safe point to stop or resume.
+- Decisions already made (don't re-ask): Windows only; Linux partitions are read and written through WSL 2, read-only by default and read-write as an explicit choice per mount. Disk management (format, create/delete/resize partition, initialize disk) has **shipped** behind the off-by-default Storage "Disk management" setting; it never offers the Windows system disk, requires typing `ERASE`, and runs through the elevated helper (`crates/lucis-rover/src/features/disk_management/`, `crates/lucis-rover-helper/src/diskadmin.rs`).
+- **Keep all documents current with every change** (user request, 2026-12-19): each feature/fix PR updates, where relevant, `README.md`, `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/PLUGINS.md`, `website/` pages and this log.
+- Ask the user before any push, PR creation or merge.
 
 ## Status
+
+**Documentation accuracy review (2026-12-25):** all documents were checked against the code
+and local git history, and clear errors were fixed. Dated claims in this log that are no
+longer true were kept and annotated with `*(superseded 2026-12-25: …)*` notes rather than
+rewritten. The root `CLAUDE.md` was added as the onboarding file for Claude Code (`d3d041d`).
+
+**Code follow-ups from the review (2026-12-25):** merged into `dev` as #13, #14, #15, #17 and #18.
+Rust 1.101.0 (2026-12-22) added a Clippy lint that failed CI on every PR; #18 fixed the one
+existing hit. #17 starts Windows' own programs (PowerShell, WSL, Explorer, Control Panel,
+`reg.exe`) by full path, including in the elevated helper, and adds the rule to
+`CONTRIBUTING.md`; 1,362 workspace tests passed and CI passed, but the terminal, WSL mounts and
+helper drive health were not exercised live. Commits from here on use Gitmoji subjects, checked
+by `.githooks/commit-msg`, and are proposed for approval first.
+The original three branches: `feature/workflow-names` (`9db00a5`) names the tagging workflow
+"After merge to master" in `release.yml` and the release PR body. `feature/pin-system-curl` (`fd6cca7`) makes the update
+downloader run `%SystemRoot%\System32\curl.exe` by full path, with a test. `feature/about-logo-links`
+(`ffbecdd`) shows the logo and project/issues/releases links in Settings > About, with tests;
+the about and about-narrow smoke scenes pass on glow and wgpu. On the code branches, strict
+Clippy and `cargo test --workspace --locked` pass (1,363 passed, 0 failed, 17 ignored on the
+About branch) and all 17 smoke scenes pass on wgpu at 1024x760.
 
 **CSV/TSV table in Quick Look (2026-12-18):** Space opens `.csv` and `.tsv` files as a
 paged table with a Raw text toggle. TSV uses tabs; CSV picks comma or semicolon from the
@@ -149,13 +171,13 @@ The privacy policy reflects the code: no telemetry/analytics/crash reporting; th
 startup update check contacts GitHub (Manual disables it); WinGet/GitHub component requests run
 only after explicit setup/Components choices. The signing page states the application is
 pending and that no published binary is Authenticode-signed yet. Remaining SignPath prerequisites
-outside the code: a published release, verifiable project reputation, GitHub/SignPath MFA, and
+outside the code: a published release *(superseded 2026-12-25: v0.1.0, v0.1.1 and v0.1.2 are published, see the release entries above)*, verifiable project reputation, GitHub/SignPath MFA, and
 after approval Windows product name/version metadata in each signed executable plus a CI signing step.
 
 **Public open-source publication (2026-12-17):** at the user's explicit request,
 `Saiful-Islam-Sakib/LucisRover` is now a **public** GitHub repository under the existing
 Apache-2.0 license and approved copyright notice. README and delivery instructions now reflect
-public source/download access. No binary release was published and Authenticode signing has
+public source/download access. No binary release was published *(superseded 2026-12-25: v0.1.0 was published later the same day, run `50000703199`; v0.1.1 and v0.1.2 followed, see the entries above)* and Authenticode signing has
 not been enabled; making the source public does not itself obtain SignPath approval.
 
 Before changing visibility, a local redacted Gitleaks scan covered all 771 commits. Its two
@@ -178,7 +200,7 @@ tags, fixes tag-triggered release notes, uploads only exact current-version asse
 downloaded draft assets before publishing. Failed dispatch retries recognize only their own
 already-created release tag. The existing matching release key is now configured as the
 repository's encrypted `RELEASE_KEY` Actions secret; the root private key was not uploaded.
-The repository remains private, and no version/tag/release has been published for this task.
+The repository remains private, and no version/tag/release has been published for this task. *(superseded 2026-12-25: the repository became public on 2026-12-17 and v0.1.0, v0.1.1 and v0.1.2 were published, see the entries above; the current version is 0.1.2 in `crates/lucis-rover/Cargo.toml`.)*
 README, BUILDING and UPDATES document downloads, operation, visibility and Authenticode limits.
 
 The expanded installer suite passes, compiling a 2,131,838-byte stand-in installer and
@@ -234,6 +256,8 @@ and distinct across share roots, file indexes and lossless UTF-16 names.
 
 ### Current priorities after the refactor (2026-12-11)
 
+*(superseded 2026-12-25: this table is historical. It predates the releases, CI release gating, git-flow and the Quick Look preview work recorded above. Current priorities are in the root `CLAUDE.md` under "Current priority".)*
+
 **History rewrite (2026-12-14):** before the first GitHub push, every commit's author and
 committer were changed to `Saiful Islam Sakib <saifulislam.sakib96@gmail.com>`; file contents are
 unchanged. All commit hashes changed, and the hashes recorded in this log and `PERF.md` were
@@ -247,9 +271,9 @@ work authorized by the user, not a claim that untested integrations are finished
 |---|---|---|
 | P0 | Trustworthy validation: actual renderer/scene/listing assertions, isolated fixtures and process environment | Implemented; app/index gate and both actual renderers pass |
 | P0 | Explicit gates for shared-state native tests and disposable-media policy | Implemented; missing-permission rejection verified without shared-state changes |
-| P1 | Hosted Regression workflow | Checks and Regression pass on `4146b72`; all 14 hosted scenes use the measured viewport |
-| P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Symbolic-link round trip passes on the hosted runner; the rest still need prerequisites and authorization |
-| P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified |
+| P1 | Hosted Regression workflow | Checks and Regression pass on `4146b72`; all 14 hosted scenes use the measured viewport *(superseded 2026-12-25: `scripts/ui-smoke.ps1` now has 17 scenes, and Release needs both Checks and Regression, `.github/workflows/release.yml`)* |
+| P1 | Real symlink/case-sensitive/WSL/storage/network/cloud/Bin integrations | Symbolic-link round trip passes on the hosted runner; the rest still need prerequisites and authorization *(superseded 2026-12-25: Recycle Bin, clipboard, case-sensitive folders, SMB share, VHDX storage and WSL ext4 mounts were verified live on 2026-12-15/16, see "Live integrations" and "Live WSL checks"; cloud backends were not)* |
+| P2 | Reconcile historical file-operation gaps, then fix confirmed defects | Code audit completed; stale claims corrected below, live alias/Bin behavior remains unverified *(superseded 2026-12-25: `subst` and long/special-path Recycle Bin round trips were verified live on 2026-12-15, see "Live integrations")* |
 | P3 | Typed provider locations and read-only archive tabs | Complete for the selected archive slice; fresh workspace/system gate passes |
 
 **Documentation checkpoint (2026-12-16):** the repository root now has a GitHub README
@@ -337,7 +361,7 @@ the installer with owned stand-in binaries. `cargo test -p lucis-rover --bin Luc
 (four tests), strict app Clippy, app build, `cargo fmt --all -- --check`, `git diff --check`,
 and About/About-narrow smoke on both glow and wgpu pass.
 No signed production release or installer execution is claimed. Logo and support/project
-links remain deferred. Goal 05 remains the final release/regression gate.
+links remain deferred. *(superseded 2026-12-25: the logo shipped in `2515717`; Settings > About still has no project/support links, `features/settings/pages/about.rs`.)* Goal 05 remains the final release/regression gate.
 
 **Goal 05 remains active:** the first hosted Regression exposed a 1200x760 versus 1024x760
 viewport mismatch. Commit `4146b72` fixes the runner request; hosted Checks `49642857751`
@@ -403,11 +427,11 @@ to it. Writable archives and remote protocols are separate product work, not pen
 in this selected slice. Temporary-file launches are injected in lifecycle tests; actual
 associations and the remaining P1 integrations are not certified. Real
 Bin/clipboard/WSL/admin/storage/network/cloud and case-sensitive-folder checks remain blocked
-on their prerequisites. No such
+on their prerequisites. *(superseded 2026-12-25: all of these except cloud were run live on 2026-12-15/16, see "Live integrations" below and "Live WSL checks" above.)* No such
 mutations, service installation or Developer Mode changes were performed. Passive startup
 can request read-only WSL discovery.
 
-**Hosted CI (2026-12-15):** the repository is private at
+**Hosted CI (2026-12-15):** the repository is private *(superseded 2026-12-25: public since 2026-12-17, see "Public open-source publication")* at
 `github.com/Saiful-Islam-Sakib/LucisRover`, pushed over the `github.com-Saiful-Islam-Sakib` SSH
 alias. The first two hosted rounds exposed three runner-only defects, all in tests, none in the
 app: launcher fixtures hard-linked executables into `%TEMP%` on another drive (now
@@ -418,7 +442,7 @@ delete-sharing handle open, so the removed name lingered (a local junction probe
 the handle is now released first). At `34c9da9`, Checks passes with **1,291 tests, zero
 failures, ten ignored**, and Regression passes all twelve wgpu UI scenes and the index budget.
 The hosted runner can create symbolic links, so the privileged create/copy/Undo/Redo round trip
-really ran there; this machine still can't. Regression is not yet a release gate.
+really ran there; this machine still can't. Regression is not yet a release gate. *(superseded 2026-12-25: Release needs both Checks and Regression since `bfa3134`, `.github/workflows/release.yml`.)*
 Evidence: session `files\post-refactor\ci-*`.
 
 **Live integrations (2026-12-15, user-authorized, elevated shell):** the opt-in Recycle Bin
@@ -6039,6 +6063,8 @@ and the probe was removed. Strict app Clippy and formatting pass.
 
 ### Deterministic UI smoke and performance gates (complete; CI run not yet observed)
 
+*(superseded 2026-12-25: hosted Regression ran and passed, e.g. on `34c9da9` and `4146b72`; see "Hosted CI" and "Goal 05 remains active" near the top.)*
+
 - The self-snapshot harness now asserts its own readiness: every scripted step is parsed up
   front (an unknown step aborts with no image), clicks move the pointer in a separate frame
   before pressing, the capture waits for all steps plus a settle period, for the app's listing
@@ -6307,7 +6333,7 @@ Run after every planned refactor item was finished (evidence in the session arti
 - Did not enable these lints in workspace manifests: CI currently runs Clippy with `-D warnings`,
   so adding warning-level lints would turn existing debt into build failures. Keep the existing
   CI gate intact; roll these out after reducing the baseline or adding an explicit baseline-aware
-  CI check.
+  CI check. *(superseded 2026-12-25, in part: the workspace now sets `unsafe_code = "deny"` and Clippy `large_enum_variant = "warn"` (root `Cargo.toml`, added in `d421211` and `a2180de`), and `lucis-rover-platform/src/lib.rs` denies `clippy::undocumented_unsafe_blocks`. `unwrap_used`, `expect_used` and `too_many_lines` are still not enabled.)*
 
 ### Pre-release legacy-name cleanup (done)
 - Removed former-name settings-folder and cloud-key migration code and the legacy backup
@@ -6402,8 +6428,8 @@ All five audit gaps are fixed (`g1`–`g5`); the untested hardware/admin paths b
   - F3 never toggles dual pane: Filter is listed first in `COMMANDS` and consumes it.
 - Untested here (no hardware, admin rights or WSL distro): elevated SMART, disk management
   on a real spare disk, WSL Linux mounts and chmod/chown, UAC ISO/VHD and eject, elevated
-  fast MFT index, symlink creation without Developer Mode, Windows Search index path.
-- User's manual steps: push to GitHub, add the `RELEASE_KEY` secret, move `root.key` offline.
+  fast MFT index, symlink creation without Developer Mode, Windows Search index path. *(superseded 2026-12-25, in part: WSL Linux mounts, a VHDX mount/eject and Windows Search queries were run live on 2026-12-15/16, see "Live integrations" and "Live WSL checks" near the top.)*
+- User's manual steps: push to GitHub, add the `RELEASE_KEY` secret, move `root.key` offline. *(superseded 2026-12-25, in part: the repository is on GitHub and `RELEASE_KEY` is configured as an Actions secret, see "Installer and GitHub Releases" near the top.)* *(superseded 2026-12-25: `root.key` has been moved offline (owner confirmed))*
 - `target\` is ~100 GB; `cargo clean` frees it.
 
 ### 23 · Live compare badges (done)
@@ -6649,7 +6675,7 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 | 2. Navigation productivity (tabs, split pane, favorites, command palette, terminal-here, folder watching) | **Done** |
 | 3. Safe file operations | **Done** |
 | 4. Storage dashboard & Windows mounts | **Implemented and verified without disk mutations**; hardware/UAC validation pending |
-| 5. Linux partitions (WSL backend; read-write since item 15, Linux metadata/chmod/chown since item 4) | **Implemented**; hardware validation pending (no WSL distro or Linux disk here) |
+| 5. Linux partitions (WSL backend; read-write since item 15, Linux metadata/chmod/chown since item 4) | **Implemented**; hardware validation pending (no WSL distro or Linux disk here) *(superseded 2026-12-25: Ubuntu was installed and a disposable ext4 VHDX was mounted read-only, remounted read-write and detached through the helper on 2026-12-15; app file operations in WSL were checked on 2026-12-16, see "Live WSL checks")* |
 | 6. Search & preview | **Done** (index, content search, quick look with code/PDF/media, archives, tags, duplicates, treemap) |
 | 7. Formatting & repartitioning (gated) | **Implemented** (item 14); not yet tried on a real spare disk |
 | 8. Remote locations, custom actions, accessibility, packaging | **Implemented**: Network page + cloud connections, plugin script actions (`{dir}`/selection tokens), installer + signed updates + rollback, High contrast palette, zoom, AccessKit semantics for custom controls. Windows UI Automation tree verified; Narrator-specific interaction remains untested. |
@@ -6676,7 +6702,7 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 - Added a UAC helper with versioned JSON protocol over a random, local-only, one-use named pipe. The app verifies the connected process ID against the helper launched by UAC and times out connection after 30 seconds. It supports drive-letter and folder mount points, rejects invalid paths/volume IDs, and blocks changing/removing the Windows system-drive root. UI requires confirmation before removing a mount point and hides mount-point controls on system partitions.
 - Resumed after interruption: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**51 passed, 1 ignored**), and `cargo build --workspace --release` passed. Release `--dump-storage` returned 1 disk, 3 volumes, 1 `subst` alias; the storage-dashboard screenshot rendered correctly at 1800 × 1140 (~40 MB private memory).
 - Exercised the **actual helper process and named-pipe protocol** with an invalid volume identifier; it returned a structured error without touching a disk. Unit tests cover malformed/versioned requests and mount-point path validation. Corrected mount-point enumeration to grow the buffer and unused-letter detection to consult Windows' actual drive mask.
-- **Not yet verified:** an actual UAC elevation/mount/unmount cycle on a disposable VHD, ISO/VHD mount or detach, and USB/optical safe eject. Do not treat these as hardware-certified. Test only with expendable media, with the user's authorization; never mutate the shared machine's real partitions.
+- **Not yet verified:** an actual UAC elevation/mount/unmount cycle on a disposable VHD, ISO/VHD mount or detach, and USB/optical safe eject. *(superseded 2026-12-25, in part: on 2026-12-15 a disposable VHDX was mounted at a folder, unmounted, shell-mounted and ejected live from an elevated shell, which fixed two defects; see "Live integrations". ISO images, USB/optical eject and the helper's UAC mount path were not covered.)* Do not treat these as hardware-certified. Test only with expendable media, with the user's authorization; never mutate the shared machine's real partitions.
 - Milestone 5 came next; its first (read-only) design and verification limits are recorded below. It became read-write later (item 15).
 
 ## Milestone 5 — Linux partitions through WSL 2 (implemented; manual validation pending)
@@ -6685,7 +6711,7 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 - The WSL helper protocol is now version 2 and adds only validated physical-disk attach (`wsl --mount ... --bare`) and detach operations. The helper independently blocks the Windows system disk and disks with Windows-mounted volumes; it never offlines, formats, or repartitions disks.
 - The dashboard discovers/selects normal WSL distributions, explains when none are installed, blocks removable USB/SD devices and Windows-mounted/system partitions, and exposes read-only mount/open/unmount actions for Linux partitions.
 - The WSL provider verifies a WSL 2 kernel before elevation, uses argument-separated commands, exact disk-size plus partition-number/size matching, supported filesystem allowlisting, read-only/no-recovery options (ext2 `ro`; ext3/4 `ro,noload`; Btrfs `ro,nologreplay`; XFS/F2FS `ro,norecovery`), and collision checks for its mount path. Disk attach is undone after failed mount attempts only when the provider can verify that the disk is unused. Successful mounts are recorded by disk number, size, serial, partition, and distro so the UI can safely offer unmount after restart when the same disk is still present.
-- **Not yet verified:** this machine has no normal WSL distro, and no disposable Linux disk/image was attached or mounted. UAC disk operations, filesystem mount behavior, and UNC navigation therefore remain for the user’s manual test. Do not test against the Windows disk or valuable media.
+- **Not yet verified:** this machine has no normal WSL distro, and no disposable Linux disk/image was attached or mounted. *(superseded 2026-12-25: see "Live integrations" (2026-12-15) and "Live WSL checks" (2026-12-16) near the top; Ubuntu is installed and an ext4 VHDX was mounted through the helper.)* UAC disk operations, filesystem mount behavior, and UNC navigation therefore remain for the user’s manual test. Do not test against the Windows disk or valuable media.
 - Verified: WSL distribution parsing, internal-distro filtering, WSL 2 kernel identification, exact `lsblk` disk/partition matching, Linux device/path validation, filesystem option selection, helper protocol round trips, and all workspace tests. `cargo fmt --all`, strict workspace Clippy, `cargo test --workspace` (**54 passed, 1 ignored**), and `cargo build --workspace --release` pass. The release storage inventory smoke test reports 1 disk and 3 volumes; the release dashboard screenshot shows the expected “install a normal WSL 2 distribution” state.
 - Safe-point note: no physical disk was attached, mounted, detached, formatted, or repartitioned. Proceed to Milestone 6 while leaving hardware/UAC validation for the user's manual test.
 
@@ -6731,7 +6757,7 @@ Finishes Milestone 6 (the MFT/USN index, tags and duplicate finder were already 
 
 ## UI v2 — approved design + settings + Explorer features (done; awaiting user's manual test)
 
-The user approved the mockup ("looks good") and asked for everything below in one pass. **Ask before adding any Explorer feature not on this list** (Libraries and OneDrive overlays were explicitly not selected; partition modification is deferred).
+The user approved the mockup ("looks good") and asked for everything below in one pass. **Ask before adding any Explorer feature not on this list** (Libraries and OneDrive overlays were explicitly not selected; partition modification is deferred *(superseded 2026-12-25: disk management shipped in `b367cea`, behind the off-by-default Storage "Disk management" setting, `features/disk_management/`)*).
 
 Work items (session todo ids in brackets), roughly in order:
 
@@ -7139,7 +7165,7 @@ is GitHub Releases (default) or a custom URL/folder; Ed25519-signed packages; ke
   release. Tested locally: the bump logic, notes generation, and a rotation to key #2 in a
   throwaway clone (chain verified independently; a stale key is refused by `sign --cert`).
   Fixed the key-file permissions to (R,W,D) so retiring a key can rename it. Not tested: the
-  workflows on GitHub (no remote yet).
+  workflows on GitHub (no remote yet). *(superseded 2026-12-25: the workflows have run on GitHub and published v0.1.0-v0.1.2; under git-flow the version bump moved to Start release / `scripts\set-version.ps1`, and `release-key.ps1` opens a PR instead of pushing, see "git-flow branching model" near the top.)*
 
 ## Milestone 1 — Browsing foundation (done)
 
@@ -7205,14 +7231,14 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 ## Known issues / follow-ups
 
 - The `Y:` folder alias now shows its target path instead of duplicating `C:` capacity.
-- The elevated helper has no end-to-end privileged test on a disposable volume yet. Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
+- The elevated helper has no end-to-end privileged test on a disposable volume yet. *(superseded 2026-12-25, in part: on 2026-12-15 the helper attached, mounted, remounted writable and detached a disposable ext4 VHDX for WSL, `live_ext4_partition_mounts_reads_remounts_writes_and_detaches` in `services/wsl/mounts/tests.rs`. The VHDX folder-mount test, `live_disposable_vhd_is_listed_mounted_at_a_folder_and_ejected` in `lucis-rover-platform/src/storage.rs`, calls the platform API from an elevated shell, not through the helper, so the helper's drive-letter/mount-point requests still lack a live test.)* Do not exercise mount removal on the system disk; test on a disposable VHD with explicit authorization and verify reconnect/undo.
 - File-operation audit (2026-12-11): redo is implemented (`features/jobs/controller.rs::redo_last`),
   unfinished transfers are persisted in protected `queue.json` and replanned on explicit Resume,
   and external drops use folder-row/tab/breadcrumb targets. Do not reimplement these from older
   milestone notes. Native recycling uses `IFileOperation` plus an extended/special-path direct
   adapter, not the older `SHFileOperation` 260-character-only path. Real long/special-path and
   `subst` recycle/restore still need authorized live verification; a passing owned-adapter test
-  is not proof of those integrations. Folder lock-holder reporting also remains a live check.
+  is not proof of those integrations. *(superseded 2026-12-25: both were verified live on 2026-12-15, and the `subst` run found and fixed a defect, see "Live integrations" near the top.)* Folder lock-holder reporting also remains a live check. *(superseded 2026-12-25: folder lock-holder reporting was verified live (owner confirmed))*
 - Automated real-input tests need `scripts/sendkeys.py` (SendInput can't reach the window when the desktop is locked).
 - Native shell icons/thumbnails are implemented in `ui/icons.rs` and the bounded headless
   `services/icon_loader` (built-in glyphs remain the loading/unavailable fallback).
@@ -7271,7 +7297,7 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 ## Optional integrations — Goal 04 (implemented; live validation deferred)
 
 - Goals 03-04 implementation checkpoint: `54c8cab`. Next implementation goal is
-  Goal 06 (Settings > About); Goal 05 remains the final release-verification gate.
+  Goal 06 (Settings > About); Goal 05 remains the final release-verification gate. *(superseded 2026-12-25: Goal 06 was completed in `2fa060f`; only Goal 05 remains.)*
 - Scope decision: the Linux toggle remains sidebar-only. Goal 04 will not add a global WSL
   enable/disable control or change This PC, Command Palette, Storage, or Linux mount behavior
   when sidebar visibility changes.
@@ -7286,9 +7312,19 @@ Design: new crate `crates/lucis-rover-storage` (platform-neutral: model + filesy
 - Live Recycle Bin interaction, Windows system-setting changes, installer/UAC and WSL
   distribution actions remain deferred. The fallback tests exercise report-to-prompt
   selection/queueing rather than an end-to-end injected native recycle flow.
+  *(superseded 2026-12-25: the live Recycle Bin interaction, including the Delete fallback, was
+  exercised end to end (owner confirmed); the other items remain deferred.)*
 
 ## How to resume
 
-1. Set up the toolchain per BUILDING.md (already installed on the original machine).
-2. `cargo test; cargo clippy --all-targets` to confirm a clean state.
-3. Continue with the next pending optional-integration goal in `docs\plans\optional-integrations\README.md`, then record and verify it here.
+1. Read the root `CLAUDE.md`, then the Working agreement and Status sections at the top of this log.
+2. Set up the toolchain per BUILDING.md (already installed on the original machine).
+3. Confirm a clean state with the CI checks plus `--locked`: `cargo fmt --all -- --check`,
+   `cargo clippy --workspace --all-targets --locked -- -D warnings` and
+   `cargo test --workspace --locked`.
+4. Unless the owner says otherwise, continue with the current priority listed in `CLAUDE.md`
+   (fixing outdated documents). Optional-integration Goals 01-04 and 06 are implemented; only
+   Goal 05 (release and regression verification) remains, and its remaining live installer,
+   update, cloud and Recycle Bin scenarios are blocked until a disposable Windows VM is
+   available (`docs\plans\optional-integrations\README.md`). Don't mark Goal 05 complete
+   without live evidence. Record and verify each milestone here.

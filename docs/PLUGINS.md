@@ -38,7 +38,7 @@ the latest interrupted request without overlapping its old worker.
 ## Manifest
 
 ```toml
-id = "my-plugin"            # unique; letters, digits, - and _
+id = "my-plugin"            # unique; 1-64 lowercase letters, digits, - and _
 name = "My plugin"
 version = "1.0.0"
 description = "What it does."
@@ -58,7 +58,7 @@ targets = "any"             # any | files | folders | none (current folder only)
 extensions = ["png", "jpg"] # empty = any
 mode = "all"                # all = one run with every item; each = one run per item
 window = false              # true = show the console window instead of capturing output
-refresh = false             # refresh the folder when it ends
+refresh = false             # refresh the folder when it ends (a failed action always refreshes)
 confirm = "Process {count} items?"
 output = "none"             # none | notify (first line) | clipboard
 
@@ -69,25 +69,37 @@ max_bytes = 1048576         # bytes handed to the module (default 1 MiB, max 16 
 [[column]]
 id = "dims"
 title = "Dimensions"
-width = 110
+width = 110                 # default 110, clamped to 50-400
 extensions = ["png"]        # empty = every file; folders never get a value
 align = "left"              # left | right
 max_bytes = 65536           # default 64 KiB, max 16 MiB
 ```
+
+**Required fields.** Every manifest needs `id` and a non-empty `name`. Each `[[action]]` needs
+`id`, `title`, exactly one of `run` or `powershell`, and a non-empty `show`. Each `[[column]]`
+needs `id` and `title`, and each `[[preview]]` needs a non-empty `extensions`. Previews and
+columns need `wasm`. Action ids and column ids must each be unique within the plugin. Unknown
+keys are rejected. When two plugin folders use the same `id`, the later folder in folder-name
+order is shown as broken.
+
+A plugin preview takes precedence: the first enabled plugin with a `[[preview]]` matching the
+file's extension handles it, instead of the built-in image, PDF or text preview.
 
 ### Argument tokens
 
 | Token | Value |
 |---|---|
 | `{paths}` | Alone in an argument: one argument per item. Inside a longer argument: the quoted paths joined with spaces. |
-| `{path}` | First item |
+| `{path}` | First item (the current folder when there are no items) |
 | `{name}` / `{stem}` / `{ext}` | File name, name without extension, extension of the first item |
 | `{dir}` | Current folder (also the working directory) |
 | `{plugin}` | The plugin's folder |
 
+`{count}` (the number of items, at least 1) is replaced only in `confirm`, not in `args`.
+
 An action started from the palette, toolbar, or a shortcut works on the selection, or on the current folder when nothing is selected. Background-menu actions always get the current folder.
 
-Errors come from stderr (or the exit code) and are shown in the status bar. PowerShell scripts run with `-NoProfile -ExecutionPolicy Bypass` and without PowerShell 7's `PSModulePath`.
+Errors come from the first non-empty line of stderr (then stdout, or the exit code) and are shown in the status bar. PowerShell scripts run with `-NoProfile -ExecutionPolicy Bypass` and without PowerShell 7's `PSModulePath`.
 
 ### Icons
 
@@ -102,12 +114,12 @@ The module must have **no imports**. It must export:
 - `preview(name_ptr, name_len, data_ptr, data_len: i32) -> i64`, if the plugin has `[[preview]]`.
 - `column(id_ptr, id_len, name_ptr, name_len, data_ptr, data_len: i32) -> i64`, if it has `[[column]]`.
 
-The return value packs `(ptr << 32) | len` of a UTF-8 result; `0` means "nothing". `data` is the first `max_bytes` of the file.
+The return value packs `(ptr << 32) | len` of a UTF-8 result. For `column`, a zero length means "no value"; `preview` must return valid JSON (an empty result is reported as an error). `data` is the first `max_bytes` of the file.
 
 - `column` returns plain text; only the first line is used.
 - `preview` returns JSON: `{"title": "…", "text": "…", "mono": true, "table": [["Key", "Value"], …]}`. Every field is optional.
 
-Each call gets a fresh instance, so modules may leak memory freely. Column values are computed on a background thread, newest rows first, and cached until the plugin set changes.
+Each call gets a fresh instance, so modules may leak memory freely. Column values are computed on a background thread, newest rows first, and cached until the file changes or the plugin set changes.
 
 When enabled plugins change, open previews refresh automatically without changing the file selection.
 
@@ -134,4 +146,4 @@ that requested it. These requests serialize with file mutations and plugin actio
 | `copy-sha256` | PowerShell; SHA-256 of the selected files to the clipboard |
 | `resize-images` | PowerShell + System.Drawing; half-size copies, with confirm and refresh |
 
-Rebuild the WASM samples (they are also checked in) with `scripts\build-plugins.ps1`. This needs the `wasm32-unknown-unknown` target.
+Rebuild the WASM samples (they are also checked in) with `scripts\build-plugins.ps1`. This needs the `wasm32-unknown-unknown` target. The samples are embedded in the app at compile time, so rebuild the app afterwards; until then, **Install sample plugins** still writes the old copies.

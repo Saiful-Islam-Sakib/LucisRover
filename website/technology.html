@@ -59,7 +59,7 @@
       <div class="stats">
         <div><strong>100% Rust</strong><span>12-crate Cargo workspace</span></div>
         <div><strong>1 crate</strong><span>allowed to use <code>unsafe</code></span></div>
-        <div><strong>1,300+</strong><span>automated tests on every push</span></div>
+        <div><strong>1,300+</strong><span>automated tests on every pull request</span></div>
         <div><strong>0</strong><span>telemetry or tracking</span></div>
       </div>
     </div>
@@ -75,7 +75,7 @@
           <div class="card"><span class="icon" aria-hidden="true">🧭</span><h3>Plan before acting</h3><p>Operations are planned as a dry run, conflicts are resolved up front, and execution follows the reviewed plan — never a guess made halfway.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🪪</span><h3>Identity, not names</h3><p>Mutations check native file identity (volume serial + file ID), so a file replaced behind your back is never the one that gets moved, recycled or undone.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🧾</span><h3>Report the truth</h3><p>Partial results, unknown effects and late failures are surfaced explicitly. Nothing is called “done” until it actually finished.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🔒</span><h3>Least privilege</h3><p>The UI never elevates. Privileged work goes through a tiny helper that accepts only a validated allow-list of requests.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🔒</span><h3>Least privilege</h3><p>The UI never elevates itself for privileged work — only “Open a new window as administrator”, at your request, runs it elevated. Privileged work goes through a tiny helper that accepts only a validated allow-list of requests.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🧵</span><h3>Never block the UI</h3><p>All I/O runs on owned, cancellable background tasks with bounded queues; the renderer only draws accepted snapshots.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🗂️</span><h3>Never lose settings</h3><p>Configuration is written atomically and versioned; corrupt or newer files are kept for recovery instead of being reset.</p></div>
         </div>
@@ -87,7 +87,7 @@
         <div class="chapter-head">
           <span class="eyebrow">Process model</span>
           <h2>An unelevated UI and a validated helper</h2>
-          <p>Disk, mount and MFT operations need administrator rights. Instead of elevating the whole app, Lucis Rover starts a small helper on demand — through UAC — and talks to it over a private channel.</p>
+          <p>Disk, mount, drive-health and MFT operations need administrator rights. Instead of elevating the whole app, Lucis Rover starts a small helper on demand — through UAC — and talks to it over a private channel.</p>
         </div>
         <div class="diagram">
           <div class="process">
@@ -102,7 +102,7 @@
             </div>
             <div class="proc priv">
               <h4>Storage helper (elevated)</h4>
-              <p>Started only when needed, exits when idle. Re-validates every volume GUID and mount path; accepts mount/remove/WSL-disk/MFT requests only — never arbitrary commands.</p>
+              <p>Started only when needed; handles one request (or streams the MFT tables), then exits. Re-validates every volume GUID and mount path; accepts only mount-point, WSL-disk, drive-health, disk-management and MFT requests — never arbitrary commands.</p>
             </div>
           </div>
         </div>
@@ -223,7 +223,7 @@
             <li><b>Browse.</b> Windows reaches it at <code>\\wsl.localhost\&lt;distro&gt;\mnt\lucis-rover\…</code> — in Lucis Rover and in every other app.</li>
           </ol>
         </div>
-        <p class="section-lead" style="margin-top:1.25rem">It never takes disks offline, formats or repartitions. Removable media, the Windows system disk and Windows-mounted volumes are rejected. A userspace ext4 backend for same-disk dual-boot setups is a research item.</p>
+        <p class="section-lead" style="margin-top:1.25rem">This path never formats or repartitions; the whole disk is attached to WSL, and unavailable to Windows, only while mounted. Formatting and partitioning are the separate, opt-in disk management feature. Removable media, the Windows system disk and Windows-mounted volumes are rejected. A userspace ext4 backend for same-disk dual-boot setups is a research item.</p>
       </div>
     </section>
 
@@ -231,13 +231,13 @@
       <div class="wrap">
         <div class="chapter-head">
           <span class="eyebrow">Quality gates</span>
-          <h2>Every push is checked on Windows</h2>
+          <h2>Every pull request is checked on Windows</h2>
           <p>GitHub Actions runs the same gates used locally, on hosted Windows runners.</p>
         </div>
         <div class="grid">
-          <div class="card"><h3>Lint &amp; format</h3><p><code>cargo fmt --check</code> and <code>cargo clippy --workspace --all-targets -D warnings</code>, including the documented-unsafe rule.</p></div>
+          <div class="card"><h3>Lint &amp; format</h3><p><code>cargo fmt --all -- --check</code> and <code>cargo clippy --workspace --all-targets -- -D warnings</code>, including the documented-unsafe rule.</p></div>
           <div class="card"><h3>Test suite</h3><p>Over 1,300 unit and integration tests, many against real owned files and native handles — never your data, Recycle Bin or devices.</p></div>
-          <div class="card"><h3>UI smoke</h3><p>Scripted scenes drive the real app through its snapshot harness on both the OpenGL (glow) and DirectX 12 (wgpu) renderers, with asserted readiness.</p></div>
+          <div class="card"><h3>UI smoke</h3><p>Scripted scenes drive the real app through its snapshot harness with asserted readiness — on DirectX 12 (wgpu) in CI, and on OpenGL (glow) as well when run locally.</p></div>
           <div class="card"><h3>Performance gate</h3><p>Index build, cache and query budgets are enforced on a synthetic 100,000-file corpus.</p></div>
         </div>
       </div>

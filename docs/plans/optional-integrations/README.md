@@ -42,7 +42,11 @@ recording its commit and verification there, and updating this index after compl
   preview-before-copy version/diagnostic information. Keep Updates in its current section;
   do not move or duplicate its controls. Goal 06 applied the approved Apache-2.0 license and
   generated offline dependency notices; production release verification remains Goal 05.
-  The supplied logo and project/support/issue links are deferred; see Goal 06 for the record.
+  The logo was supplied and shipped in `2515717` (executables, app window icon, installer,
+  website and README), but Settings > About does not show it. Settings > About also has no
+  project/support/issue links yet; the installer's Add/Remove Programs entry links to the
+  public repository, issues and releases. The logo and links were added to About in
+  #15 (`ffbecdd`, merged 2026-12-25). See Goal 06 for the record.
 
 Current boundary: the shared capability model and conservative presence classification
 are in `crates\lucis-rover-services\src\capabilities.rs` and
@@ -69,7 +73,7 @@ Updates retains its existing page and update controls.
 | [01: capability and state contract](01-capabilities.md) | Complete (foundation) | None | See goal record |
 | [02: installer choices and packaging](02-installer.md) | Implemented; partial Sandbox evidence in Goal 05 | 01 | See goal record |
 | [03: Settings install and enablement](03-settings.md) | Implemented; live validation deferred | 01, 02 | See goal record |
-| [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live validation deferred | 01, 03 | See goal record |
+| [04: Windows integration and delete safety](04-windows-delete.md) | Implemented; live Recycle Bin/Delete fallback confirmed by the owner 2026-12-25; live Windows-setting validation deferred | 01, 03 | See goal record |
 | [06: About and software information](06-about.md) | Complete; release gate pending | 01, 03 | `2fa060f`; see goal record |
 | [05: release and regression verification](05-verification.md) | In progress; partial Sandbox evidence, remaining live scenarios blocked | 02, 03, 04, 06 | Pending; see evidence assessment |
 

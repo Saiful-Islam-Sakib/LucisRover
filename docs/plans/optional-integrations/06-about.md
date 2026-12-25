@@ -1,7 +1,9 @@
 # Goal 06: About and software information
 
-Status: **complete**; Apache-2.0 copyright and authority are confirmed; logo and
-project/support links remain deferred.
+Status: **complete**; Apache-2.0 copyright and authority are confirmed. The logo shipped
+app-wide in `2515717` (executables, window icon, installer, website, README) but is not shown
+in Settings > About. Project/support/issue links are still absent from Settings > About.
+The logo and project/issues/releases links were added in #15 (`ffbecdd`, merged 2026-12-25).
 Depends on: 01, 03. Implementation commit: `2fa060f`. Verification: recorded below.
 
 ## Approved scope and copy
@@ -31,9 +33,9 @@ Depends on: 01, 03. Implementation commit: `2fa060f`. Verification: recorded bel
 
 | Item | User decision so far | Action before publishing |
 |---|---|---|
-| App logo | User will supply it later | Ask for the asset; do not generate or substitute branding |
+| App logo | User will supply it later *(superseded 2026-12-25: the logo was designed with the user and shipped in `2515717`, see `assets/brand/`; Settings > About does not display it)* | Ask for the asset; do not generate or substitute branding |
 | Copyright | `Copyright 2026 Saiful Islam Sakib`; user confirmed authority to apply Apache-2.0 | Apply to original project code; retain third-party terms |
-| Project/support/issues links | Skip for now; ask later | Omit links until approved; do not expose private-repo links as public support |
+| Project/support/issues links | Skip for now; ask later | Omit links until approved; do not expose private-repo links as public support *(superseded 2026-12-25: the repository has been public since 2026-12-17, `docs/PROGRESS.md` "Public open-source publication"; the installer links to the repository, issues and releases in `installer/lucis-rover.iss`; Settings > About still has no links)* |
 
 Also ask if implementation reveals a design or behavior decision not covered here.
 Questions must use the TUI and include a concrete example. Deferred content must not
@@ -118,3 +120,6 @@ offline notice generation and final verification; Goal 05 remains the release ga
   `about` and 640x400 `about-narrow` scenes passed on both actual glow and wgpu renderers.
 - Not claimed: a production signed release, a real installer execution, or a full Goal 05
   regression gate. Logo and support/project links remain deferred as approved.
+  *(superseded 2026-12-25: the logo shipped in `2515717` outside Settings > About; About still
+  shows neither the logo nor project/support links, see
+  `crates/lucis-rover/src/features/settings/pages/about.rs`)*

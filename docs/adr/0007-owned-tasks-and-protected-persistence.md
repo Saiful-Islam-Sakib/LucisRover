@@ -15,3 +15,6 @@ unsupported or competing inputs block with an explicit recovery choice and are n
 ## Consequences
 More code per worker, but no lost results, no silent data loss and an honest close. Arbitrary
 external writers and power loss are not guaranteed against.
+
+Note (2026-12-25): `thread::scope` / `spawn_scoped` inside an owned task body (for example the
+index rebuild and folder readers) is allowed; only a bare `thread::spawn` outside tests is banned.

@@ -9,7 +9,7 @@ Inspired by File Pilot's speed and Windows Explorer's integration; not a clone o
 |---|---|
 | Platform | Windows only (Windows 11 first; Windows 10 22H2 best effort) |
 | Linux filesystems | Direct access to Linux partitions, **including write access** |
-| Storage management | Mount/unmount first; formatting and repartitioning in a later, gated milestone |
+| Storage management | Mount/unmount first; formatting and repartitioning followed as an opt-in, gated feature (shipped) |
 | Shell replacement | No. Standalone app; can be set as default folder handler later |
 | Telemetry | None by default |
 
@@ -46,6 +46,8 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 
 ### Preview & inspection
 - [FP] Spacebar quick look: text, code (syntax highlighted), images, PDF, audio/video metadata, folders
+- [NEW] Rendered Markdown preview with a Source toggle; remote images and embedded HTML only after approval
+- [NEW] CSV/TSV table preview for files of any size: paged, quote-aware, background row count with jump-to-page, Raw text toggle
 - [LX] Archives browsable as folders (zip, 7z, tar, tar.gz/xz/zst) — read first, write later
 - [NEW] Properties that tell the truth: real size vs size on disk, hard-link count, reparse-point target, alternate data streams, compression/sparse flags, locking process
 - [LX] Linux metadata view: mode bits, uid/gid, symlink targets, xattrs, case sensitivity
@@ -64,16 +66,16 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [NEW] "Why can't I delete/eject this?" — Windows Restart Manager lists locking processes, with an option to close them
 - [NEW] Handle names Explorer struggles with: reserved names (`CON`, `aux.txt`), trailing dots/spaces, >260-char paths (via `\\?\` paths)
 
-### Remote & virtual locations (later)
-- [LX] SFTP, SMB, WebDAV as first-class locations (KIO/GVFS-style), credentials in Windows Credential Manager
-- [EX] WSL distro filesystems (`\\wsl.localhost\...`) with Linux metadata shown
+### Remote & virtual locations
+- [LX] SFTP, SMB, WebDAV as first-class locations (KIO/GVFS-style), credentials in Windows Credential Manager. Partly shipped: SMB shares (network computer discovery, share listing, sign-in) and `https://` WebDAV folders open through Windows; SFTP, FTP and WebDAV can be mounted as drive letters through the optional rclone cloud drives; `ftp://` addresses open in Explorer. A native SFTP location is still later.
+- [EX] WSL distro filesystems (`\\wsl.localhost\...`) with Linux metadata shown (shipped)
 
 ### Storage management
 - [LX] Devices sidebar: all disks, partitions, filesystems, labels, free space, mount state (udisks/GNOME Disks-style)
 - [EX] Mount/unmount Windows volumes (assign/remove drive letter or folder mount point), safe eject
 - [NEW] Mount ISO/VHD/VHDX from the UI; show which process blocks eject
 - [NEW] SMART health summary for physical disks
-- Later milestone: format and repartition (create/delete/resize/label), behind the safety gates below
+- Format and repartition (create/delete/resize, label on format) and initialize blank disks, behind the safety gates below — shipped, off by default behind the Storage "Disk management" checkbox
 
 ### Linux filesystem support (required: read **and** write)
 - ext4 first; then Btrfs, XFS, others as the backend allows
@@ -86,7 +88,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 
 ### Customization & accessibility
 - [FP] Themes, font size, spacing, animations off, layouts
-- [LX] User-defined custom actions ("service menus"/scripts) with placeholders (`{selected}`, `{dir}`)
+- [LX] User-defined custom actions ("service menus"/scripts) with placeholders (`{path}`, `{paths}`, `{dir}`, `{name}`)
 - [EX] Screen-reader support (UI Automation), high contrast, DPI scaling, full keyboard use
 - Portable mode: settings next to the executable
 

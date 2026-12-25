@@ -19,8 +19,9 @@ to copy them after previewing them.
 |---|---|---|
 | Lucis Rover update check | At startup by default. Choose **Manual** under **Settings → Updates** to check only when you ask. | GitHub, or the update URL/folder you configure |
 | Update download | When you install an update, or automatically if you choose **Install automatically** | GitHub, or your configured update source |
-| Optional components (Everything, Git, rclone, WinFsp) | Only when you select them in setup or choose install/update/check actions in **Settings → Components** | Windows Package Manager (WinGet) sources and GitHub |
-| Locations and services you use | When you open network shares or mapped drives, or connect cloud storage | The servers or cloud providers you choose |
+| Optional components (Everything, Git, rclone, WinFsp, WSL) | Only when you select them in setup or choose install/update/check actions in **Settings → Components** | Windows Package Manager (WinGet) sources and GitHub; rclone's own update check/self-update for a bundled rclone; Microsoft, through `wsl.exe`, for the WSL install/update action |
+| Remote images in Markdown previews | Only when you choose **Load image** or **Load all images** in Quick Look for a Markdown file whose images have web addresses; the download uses Windows' `curl.exe` | The web server named in each image address |
+| Locations and services you use | When you open network shares or mapped drives, WebDAV folders (`https://` addresses opened from the network dialog) or FTP sites (`ftp://` addresses, which open in Windows Explorer), or connect cloud storage | The servers or cloud providers you choose |
 
 These requests include standard connection information, such as your IP address, received by
 the services above under their own privacy policies; see GitHub's

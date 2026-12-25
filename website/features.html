@@ -176,6 +176,8 @@
             <p>Preview without opening another app — just like on a Mac.</p>
             <ul>
               <li><b>Syntax-highlighted</b> code and text</li>
+              <li><b>Rendered Markdown</b> with a Source toggle</li>
+              <li><b>CSV/TSV tables</b> of any size — paged, with jump-to-page and a Raw text view</li>
               <li>Images, PDFs, media and documents</li>
               <li>Hex view and image dimensions through <b>sample plugins</b></li>
               <li>Bounded, cancellable reads — big files never freeze the UI</li>
@@ -352,6 +354,7 @@
               <li><b>Mount ISO/VHD/VHDX</b> images and <b>eject safely</b> with lock-holder reports</li>
               <li>Add or remove <b>folder mount points</b> and drive letters</li>
               <li>Detects ext2/3/4, Btrfs, XFS, swap and LUKS from their superblocks</li>
+              <li><b>Disk management</b> <span class="badge opt">Off by default</span>: format, create, delete and resize partitions and initialize blank disks — never offers the Windows disk, and asks you to type ERASE</li>
               <li>Privileged steps run in a small, validated helper — the main window never elevates</li>
             </ul>
           </div>
@@ -360,7 +363,7 @@
         <div class="checks cols-4">
           <div><h4>Linux partitions via WSL 2 <span class="badge info">WSL 2 + admin</span></h4><p>Mount supported Linux partitions from a separate disk and browse them in Lucis Rover and every other app. <b>Read-only by default</b>; read-write is an explicit, warned choice.</p></div>
           <div><h4>WSL distributions</h4><p>Browse your Linux distributions under the sidebar’s Linux section, with Linux permissions in Properties.</p></div>
-          <div><h4>Safety rails</h4><p>Never formats, repartitions or takes disks offline. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
+          <div><h4>Safety rails</h4><p>Mounting a Linux partition never formats or repartitions; the disk is attached to WSL, and unavailable to Windows, only while mounted. Formatting is the separate, opt-in disk management. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
           <div><h4>Honest limits</h4><p>WSL attaches whole disks, so a Linux partition on the same disk as Windows (typical dual boot) isn’t covered yet.</p></div>
         </div>
       </div>
@@ -446,7 +449,7 @@
             <div class="badges"><span class="badge built">Built in</span></div>
             <p>Previews and columns run as <b>WebAssembly</b> in a sandbox with a fuel limit — they can’t touch your files, the network or other programs. Script actions are opt-in and clearly labeled.</p>
             <ul>
-              <li>Four sample plugins: hex viewer, image dimensions, SHA-256, open in VS Code</li>
+              <li>Five sample plugins: hex viewer, image dimensions, SHA-256, open in VS Code, resize images</li>
               <li>Drop a folder with a <code>plugin.toml</code> into the plugins folder</li>
             </ul>
           </div>
@@ -500,6 +503,7 @@
               <tr><td>Duplicate finder and disk-usage charts</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Folder/file compare and checksums</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Quick Look preview on Space</td><td class="part">Preview pane</td><td class="yes">✓</td></tr>
+              <tr><td>Rendered Markdown and paged CSV tables for huge files</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Disk health, partitions and image mounting in one view</td><td class="part">Separate tools</td><td class="yes">✓</td></tr>
               <tr><td>Mount Linux partitions without a command line</td><td class="no">—</td><td class="yes">✓ <small>(WSL 2)</small></td></tr>
               <tr><td>Cloud accounts as drive letters</td><td class="part">Per-vendor apps</td><td class="yes">✓ <small>(rclone)</small></td></tr>

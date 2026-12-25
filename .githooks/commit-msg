@@ -1,0 +1,76 @@
+#!/bin/sh
+# Checks the commit subject against the official Gitmoji list in .claude/gitmojis.json.
+# Enable in a new clone with: git config core.hooksPath .githooks
+
+msg_file=$1
+root=$(git rev-parse --show-toplevel) || exit 1
+definitions=$root/.claude/gitmojis.json
+
+# The subject is the first non-blank line, because git strips leading blank lines.
+subject=$(sed -n '/[^[:space:]]/{p;q;}' "$msg_file" | tr -d '\r')
+
+case $subject in
+    'Merge '* | 'Revert '* | 'Reapply '* | 'fixup! '* | 'squash! '*) exit 0 ;;
+esac
+
+# Both validators exit 0 (valid), 10 (no official emoji), 11 (no message) or 12 (too long).
+# Length is counted in Unicode code points. U+FE0F, the invisible emoji variation selector, is
+# ignored when comparing, because some keyboards and editors leave it out.
+if node -e '' >/dev/null 2>&1; then
+    printf '%s' "$subject" | node -e '
+        const fs = require("fs");
+        const strip = s => s.replace(/\uFE0F/g, "");
+        const subject = fs.readFileSync(0, "utf8");
+        const list = JSON.parse(fs.readFileSync(process.argv[1], "utf8")).gitmojis;
+        const space = subject.indexOf(" ");
+        const first = space < 0 ? subject : subject.slice(0, space);
+        if (!list.some(g => strip(g.emoji) === strip(first))) process.exit(10);
+        if (space < 0 || !subject.slice(space).trim()) process.exit(11);
+        if ([...subject].length > 72) process.exit(12);
+    ' "$definitions"
+    status=$?
+elif python3 -c '' >/dev/null 2>&1; then
+    printf '%s' "$subject" | python3 -c '
+import json, sys
+strip = lambda s: s.replace("\ufe0f", "")
+subject = sys.stdin.buffer.read().decode("utf-8", "replace")
+with open(sys.argv[1], encoding="utf-8") as f:
+    emojis = {strip(g["emoji"]) for g in json.load(f)["gitmojis"]}
+first, _, rest = subject.partition(" ")
+if strip(first) not in emojis:
+    sys.exit(10)
+if not rest.strip():
+    sys.exit(11)
+if len(subject) > 72:
+    sys.exit(12)
+' "$definitions"
+    status=$?
+else
+    echo 'commit-msg: node or python3 is required to check the commit message.' >&2
+    exit 1
+fi
+
+case $status in
+    0) exit 0 ;;
+    10) reason='it must start with an official Gitmoji (Unicode, not a :shortcode:) and a space' ;;
+    11) reason='the emoji must be followed by a space and a message' ;;
+    12) reason='it must be 72 characters or fewer' ;;
+    *)
+        echo "commit-msg: could not check the message against $definitions (see above)." >&2
+        exit 1
+        ;;
+esac
+
+cat >&2 <<MSG
+ERROR: invalid commit subject: $reason.
+
+  Yours:   $subject
+
+  Format:  <emoji> [optional-scope]: <imperative summary>
+  Valid:   ✨ Add login flow
+           🐛 auth: Fix token expiry
+           📝 Update the build guide
+
+Official emojis: .claude/gitmojis.json or https://gitmoji.dev
+MSG
+exit 1

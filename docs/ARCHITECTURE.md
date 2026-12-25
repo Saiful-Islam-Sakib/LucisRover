@@ -7,12 +7,13 @@
 |  app (unelevated, UI)   | <-------------------------------------------------> |  storage-helper (elevated) |
 |  eframe/egui front end  |                                                     |  started on demand via UAC |
 +-------------------------+                                                     +----------------------------+
-  services, features, operations,                                     disk/volume enumeration, mount,
-  index, platform adapters                                            wsl --mount, MFT reads
+  services, features, operations,                                     mount points, wsl --mount,
+  index, platform adapters                                            MFT reads, drive health,
+                                                                      disk management
 ```
 
-- **UI never elevates.** The helper starts only when a privileged action is requested and exits when idle.
-- The helper re-validates volume GUIDs and mount-point paths; it accepts only mount/remove requests, never arbitrary commands.
+- **UI never elevates** for privileged work. The helper starts only when a privileged action is requested and exits after serving it. The one accepted exception is the user command "Open a new window as administrator" (`Cmd::RunAsAdmin`), which relaunches the whole UI elevated at the user's explicit request (ADR 0004 note).
+- The helper re-validates volume GUIDs, mount-point paths and disk/partition identity; it accepts only the typed requests of the versioned protocol (`lucis-rover-storage::helper`: mount-point set/remove, WSL disk attach/detach, drive health, disk management, plus MFT index reads), never arbitrary commands.
 - The app creates a one-use, random, local-only named pipe before prompting for UAC. The protocol is versioned; the app checks the connecting process ID against the helper it launched, and the connection has a 30-second timeout.
 
 ## Workspace layout
@@ -33,9 +34,9 @@ a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 | `lucis-rover-storage` | Disk/partition/volume model, filesystem detection, helper protocol | core |
 | `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin, shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |
 | `lucis-rover-core` | Panes, tabs, history, sort/filter, path parsing, location providers, tasks; no UI or Win32 | — |
-| `lucis-rover-helper` | Elevated binary for validated mount-point, WSL disk and MFT requests | index, launcher, platform, storage |
+| `lucis-rover-helper` | Elevated binary for validated mount-point, WSL disk, MFT, drive-health and disk-management requests | index, launcher, platform, storage |
 | `lucis-rover-launcher` | Version selection, rollback and lifecycle leases for installed updates | platform, services |
-| `lucis-rover-release` | Release packaging and signing tool | launcher |
+| `lucis-rover-release` | Release key, certificate and package-signing tool | launcher |
 
 ### Inside the app crate
 
@@ -45,8 +46,9 @@ app/        App root (nine composed fields), frame pipeline, command dispatch, o
   state/    Navigation, Services, Features, Preferences, Presentation, Persistence
 ui/         widgets/ (reusable controls), theme/, fonts, accessibility, icons, images
 views/      file list, columns, details, navigation tree, sidebar, top bar, palette, terminal
-features/   one folder per feature: state.rs (renderer-free), view.rs (egui), controller.rs
-            (App integration). Views receive bounded state and return typed outcomes.
+features/   one folder per feature: state.rs (renderer-free), view.rs (egui; only when the
+            feature draws its own view), controller.rs (App integration); larger features use
+            subfolders. Views receive bounded state and return typed outcomes.
 services/   app-side services and adapters (index, content, cloud, places, launches, ...)
 platform/   thin unsafe-free facades over lucis-rover-platform
 ```
@@ -64,6 +66,7 @@ platform/   thin unsafe-free facades over lucis-rover-platform
 
 `lucis_rover_core::provider::classify(path)` maps every address, losslessly, to a provider:
 `LocalFs`, `Wsl`, `RemoteShare` (UNC/WebDAV), `ThisPc`, `NetworkPage`, `ServerPage` or `Ftp`.
+The `Archive` provider is never inferred from a path; it belongs to typed `Location::Archive` values.
 `Provider::capabilities()` reports listing/read/mutation support, `filesystem`, `app_page`,
 `explorer_only` and a `case_sensitive_hint`. These describe implemented operations, not a
 permission or mounted-volume writability probe. The native lister refuses non-filesystem
@@ -98,7 +101,7 @@ hard links are handled correctly. Paths stay `PathBuf`/`OsString` end to end; pe
 Windows has no in-box ext4/Btrfs driver, so access goes through pluggable backends that each report capabilities:
 
 1. **WSL 2 mount backend (first).** The elevated helper attaches `\\.\PHYSICALDRIVEn` with `wsl --mount ... --bare`; inside a selected, normal WSL distribution, the app identifies the disk and partition using `lsblk` JSON and mounts only an exact, unambiguous match under `/mnt/lucis-rover` with filesystem-specific read-only/no-recovery options. Windows opens it at `\\wsl.localhost\<distro>\mnt\lucis-rover\...`. Do not pass `--options ro` to `wsl --mount`: generic read-only options are unsupported there. Mounts are read-only by default; read-write is an explicit, per-mount choice after a warning (other OS/hibernation, Linux permissions), mounted with `rw,noatime` so the kernel replays journals normally, and can be switched back with an unmount/mount cycle that restores the previous mode on failure.
-   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. It never takes a disk offline, formats, or repartitions it.
+   Constraints (Microsoft docs): admin + WSL 2 required; attaches the **whole disk**; cannot attach a disk Windows is using — so a Linux partition on the **same disk as Windows** (typical dual boot) is not covered. The app rejects removable USB/SD media, Windows-mounted volumes, the Windows system disk, ambiguous disk/partition matches, and unsupported filesystems. The mount path never formats or repartitions a disk; the whole disk is attached to WSL, and so unavailable to Windows, only while it is mounted. Formatting and partitioning are the separate, opt-in disk management feature.
 2. **Userspace library backend (research spike).** Read/write ext4 directly from the raw partition via a library such as `lwext4` (FFI). Targets the same-disk dual-boot case. Write stays disabled until it passes journal/consistency testing on disposable images.
 3. **Third-party drivers (detect only).** If WinBtrfs or a commercial ext4 driver is installed, treat its drive letter as a normal volume and report it.
 
@@ -106,10 +109,10 @@ Write access is enabled per backend only after randomized operation runs on disp
 
 ## Storage service
 
-- Enumerate disks, partitions, volumes via the Windows Storage Management API (`MSFT_Disk`, `MSFT_Partition`, `MSFT_Volume`) and IOCTLs.
+- Enumerate disks, partitions, volumes via SetupAPI device interfaces and IOCTLs (`lucis-rover-platform::storage`).
 - Detect filesystems Windows can't read from superblocks (ext2/3/4, Btrfs, XFS, swap, LUKS).
 - Windows volumes: drive letters and folder mount points, ISO/VHD(X) mount, safe eject with lock-holder reporting.
-- Later: format/partition via Storage Management API, behind the safety gates in `REQUIREMENTS.md`.
+- Disk management (format, create/delete/resize partition, initialize disk) through the elevated helper's Storage cmdlets (`lucis-rover-helper/src/diskadmin.rs`), off until enabled in Storage and behind the safety gates in `REQUIREMENTS.md`.
 
 ## Concurrency
 
@@ -121,7 +124,10 @@ Write access is enabled per backend only after randomized operation runs on disp
   repaints through a shared wake callback.
 - Listing changes are tracked as revisions (`services::listing_changes`) and operation effects as
   scopes (`services::operation_changes`), so caches invalidate only related paths.
-- Folder watching uses `ReadDirectoryChangesW` (`services::watch`); the index uses the USN journal.
+- Folder watching uses `ReadDirectoryChangesW` (`services::watch`); the name index's
+  optional first scan enumerates the NTFS MFT through USN data (`FSCTL_ENUM_USN_DATA`, via the
+  helper), and later changes reach the index through its `notify` file watcher
+  (`services/index_svc/worker.rs`). The USN change journal is not read for ongoing tracking.
 
 ## Persistence
 
@@ -151,7 +157,7 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
 ## Testing and regression
 
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` and
-  `cargo fmt --check` gate every pull request and push to master and dev (`.github/workflows/ci.yml`).
+  `cargo fmt --all -- --check` gate every pull request and push to master and dev (`.github/workflows/ci.yml`).
 - `scripts/ui-smoke.ps1` runs scripted UI scenes through the self-snapshot harness with asserted
   readiness; `scripts/perf-gate.ps1` enforces coarse index budgets. Both run in
   `.github/workflows/regression.yml`, which also gates releases. See `docs/PERF.md`.
@@ -163,7 +169,7 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
   window. Settings can force either renderer after restart; `LUCIS_ROVER_RENDERER=glow|wgpu`
   remains a diagnostic override. wgpu prefers DX12 and the low-power GPU because an Intel
   Vulkan driver crashed during device creation.
-- Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
+- Fonts: egui's bundled fonts + Segoe UI + Segoe UI Symbol. CJK / Hangul / Indic / Thai / Ethiopic fallbacks load lazily the first time a visible name needs them (`ui/fonts.rs`). eframe's `system_fonts` feature is off because it loads every system font.
 
 ## Milestones
 
@@ -174,4 +180,6 @@ offline-notice matrix is in [UPDATES.md](UPDATES.md).
 5. **Linux partitions** — elevated helper, WSL mount backend (ro → rw), Linux metadata/permission editing; userspace backend spike.
 6. **Search & preview** — MFT index, content search, quick look, archives, tags, duplicates, treemap.
 7. **Formatting & repartitioning** — gated; tested only on disposable VHDs before release.
+   *(superseded 2026-12-25: shipped as opt-in disk management in `b367cea`; no live run on a
+   disposable VHD or spare disk is recorded yet, so that test is still open.)*
 8. **Remote locations, custom actions, accessibility polish, packaging.**
