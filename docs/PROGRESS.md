@@ -12,6 +12,31 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Live checklist run and 640-pixel toolbar fix (2026-12-25):** `docs/LIVE_TESTS.md` was run on
+`dev` at `5e499c8` (debug build), through the app's scripted-input harness (owned config and
+fixtures, process log per step), not by hand:
+
+- Passed: 1.1 (`C:\Program Files\PowerShell\7\pwsh.exe`), 1.2 (Windows PowerShell 5.1 from
+  System32 with `pwsh` off `PATH`), 1.3 (`wt.exe -d <folder>`), 1.4 (`C:\WINDOWS\system32\wsl.exe
+  --distribution Ubuntu --cd <folder>`), 1.5 (distros listed; no `wsl.exe` start involved),
+  1.6 (LINUX section: kind, `rwxr-xr--` 0754, owner, inode, ext2/ext3; no `wsl.exe` start),
+  1.7 (`C:\WINDOWS\explorer.exe ftp://127.0.0.1/`), 1.8 (`C:\WINDOWS\system32\control.exe
+  /name Microsoft.NetworkAndSharingCenter /page Advanced`, which Windows 11 forwards to Settings
+  › Advanced sharing settings), 3.2 (More lists the folded commands, enabled; no plugins
+  installed, so plugin entries were not seen).
+- Failed: 3.1 at the 640-pixel minimum window width: in dual pane, New folder drew over Sort in
+  both panes. Fixed here with a last `Fit::FoldNew` step that moves New folder into More and
+  draws no left pill; a unit test and the new `dual-narrow` smoke scene (640x400) cover it.
+  Because the strip keeps 16 points between its halves, New folder now also folds at 700 pixels,
+  where it previously sat about 5 points from Sort.
+- 3.3: the View menu sets the setting, but the details pane needs a pane wider than 556 points
+  (`pane_view.rs`), which is never the case while the Details button is hidden. Not a
+  regression; the checklist now says so.
+- Skipped: 1.9 (long paths already on; needs UAC). Not run: all of section 2 and section 4,
+  which need UAC approval and an administrator shell. Goal 05 is unchanged.
+- One first run of 1.1 logged four `pwsh` processes under one parent; the parent was not
+  recorded as the app, and a rerun with the app's process id showed one shell. Not reproduced.
+
 **Settings glass contrast (2026-12-25):** with Liquid Glass, the Settings sheet's fill was
 92–95% opaque, so the file list behind it showed through as ghost text ("New folder", "Sort",
 file names and dates) under the settings text, at every glass level. The sheet now paints its
@@ -32,6 +57,7 @@ the default size and at 1024x760, and the website's `dual.jpg` was regenerated. 
 entries were not opened in a smoke scene. `docs/LIVE_TESTS.md` is the manual pre-release
 checklist for the full-path launches (#17), the elevated helper, this toolbar and disk
 management on a throwaway VHD; none of it has been run yet.
+*(superseded 2026-12-25: sections 1 and 3 were run, see the entry above.)*
 
 **Rust version pinned (2026-12-25):** `rust-toolchain.toml` pins Rust 1.101.0 (GNU host, clippy,
 rustfmt, wasm32 target). CI's setup action sets the GNU default host and installs exactly that

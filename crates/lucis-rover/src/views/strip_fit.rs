@@ -21,16 +21,20 @@ pub(crate) enum Fit {
     FoldTools,
     /// Cut, Copy, Paste, Rename and Delete also move into the More menu.
     FoldEdit,
+    /// New folder moves into the More menu too, so the left part is empty. A dual pane at the
+    /// window's minimum width needs this.
+    FoldNew,
 }
 
 impl Fit {
-    const STEPS: [Fit; 6] = [
+    const STEPS: [Fit; 7] = [
         Fit::Full,
         Fit::ShortLabels,
         Fit::NoLabels,
         Fit::NoDetails,
         Fit::FoldTools,
         Fit::FoldEdit,
+        Fit::FoldNew,
     ];
 
     /// "New folder", "View" and "Sort".
@@ -57,13 +61,18 @@ impl Fit {
         self < Fit::FoldEdit
     }
 
+    /// New folder on the strip rather than in the More menu.
+    pub(crate) fn new_inline(self) -> bool {
+        self < Fit::FoldNew
+    }
+
     /// The first step whose strip needs no more than `available` points, or the most compact
     /// step when none does.
     pub(crate) fn choose(available: f32, needed: impl Fn(Fit) -> f32) -> Fit {
         Self::STEPS
             .into_iter()
             .find(|&fit| needed(fit) <= available)
-            .unwrap_or(Fit::FoldEdit)
+            .unwrap_or(Fit::FoldNew)
     }
 }
 
@@ -81,10 +90,12 @@ mod tests {
             assert!(fit.details_button() <= previous.details_button());
             assert!(fit.tools_inline() <= previous.tools_inline());
             assert!(fit.edit_inline() <= previous.edit_inline());
+            assert!(fit.new_inline() <= previous.new_inline());
             previous = fit;
         }
         assert!(Fit::Full.primary_labels() && Fit::Full.secondary_labels());
         assert!(!Fit::FoldEdit.edit_inline() && !Fit::FoldEdit.tools_inline());
+        assert!(Fit::FoldEdit.new_inline());
     }
 
     #[test]
@@ -96,6 +107,7 @@ mod tests {
             Fit::NoDetails => 560.0,
             Fit::FoldTools => 500.0,
             Fit::FoldEdit => 300.0,
+            Fit::FoldNew => 200.0,
         };
         assert_eq!(Fit::choose(2000.0, widths), Fit::Full);
         assert_eq!(Fit::choose(900.0, widths), Fit::Full);
@@ -103,6 +115,15 @@ mod tests {
         assert_eq!(Fit::choose(580.0, widths), Fit::NoDetails);
         assert_eq!(Fit::choose(510.0, widths), Fit::FoldTools);
         assert_eq!(Fit::choose(320.0, widths), Fit::FoldEdit);
-        assert_eq!(Fit::choose(10.0, widths), Fit::FoldEdit);
+        assert_eq!(Fit::choose(250.0, widths), Fit::FoldNew);
+        assert_eq!(Fit::choose(10.0, widths), Fit::FoldNew);
+    }
+
+    #[test]
+    fn the_most_compact_step_leaves_nothing_on_the_left() {
+        // A dual pane at the window's 640-point minimum has no room for any left-side button
+        // next to Sort, View and More; anything left there overlapped them.
+        let compact = *Fit::STEPS.last().unwrap();
+        assert!(!compact.new_inline() && !compact.edit_inline() && !compact.tools_inline());
     }
 }

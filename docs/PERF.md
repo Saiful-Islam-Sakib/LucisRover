@@ -93,8 +93,8 @@ Evidence: session `refactor-index-workers/walk-verification.json`, shell 2617.
   their budget, or when the item/result counts are wrong. Budgets are roughly 10-25x the local
   debug baseline, so only order-of-magnitude regressions fail on slower CI runners.
   Local debug check when the gate was added: walk 276.7 ms, cache 39.5/79.2 ms, query + sort 82.9 ms.
-- `scripts/ui-smoke.ps1` runs seventeen scripted scenes by default (main, command palette,
-  Settings, About, narrow About, dual pane, Go to folder, Markdown Quick Look, CSV table and raw
+- `scripts/ui-smoke.ps1` runs eighteen scripted scenes by default (main, command palette,
+  Settings, About, narrow About, dual pane, dual pane at the 640x400 minimum, Go to folder, Markdown Quick Look, CSV table and raw
   table views, and seven archive listing/navigation/restoration scenarios) against owned fixtures and fresh configuration per scene. It asserts a zero
   exit code, that every scripted step parsed and was injected, that listing and icon work
   finished, that the resulting scene and entry count are correct, that the requested renderer

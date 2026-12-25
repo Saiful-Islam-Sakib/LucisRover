@@ -89,7 +89,7 @@ Injected keys skip the Win32 message path. To exercise it (and `keyhook.rs`) wit
 python scripts\sendkeys.py <pid> down ctrl+c ctrl+v ctrl+z shift+del
 ```
 
-`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs seventeen scenes with fresh
+`scripts\ui-smoke.ps1 -Renderer glow` or `-Renderer wgpu` runs eighteen scenes with fresh
 configuration and owned fixture folders. It checks the **initialized** renderer, intended
 scene, completed listing count, idle work and stable frames; accepting scripted input alone
 is not a successful smoke test. Both panes use the fixture, and environment overrides apply
