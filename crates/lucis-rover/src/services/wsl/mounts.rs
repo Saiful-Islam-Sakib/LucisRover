@@ -22,7 +22,7 @@ pub(super) struct Native;
 impl Bridge for Native {
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
         capture_bytes(
-            &mut property_command(distro, true, args),
+            &mut native_command(distro, args)?,
             READ_TIMEOUT,
             None,
             MAX_OUTPUT,
@@ -30,7 +30,7 @@ impl Bridge for Native {
     }
 
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError> {
-        capture_mutation(&mut property_command(distro, true, args), MAX_OUTPUT)
+        capture_mutation(&mut native_command(distro, args)?, MAX_OUTPUT)
     }
 
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String> {
@@ -47,6 +47,15 @@ impl Bridge for Native {
             crate::winstorage::validate_disk_identity(disk.number, disk.size, &disk.device_id)
         }
     }
+}
+
+/// The root WSL command for a mount step. If Windows' own `wsl.exe` can't be located, nothing
+/// is started and the step reports a start failure.
+fn native_command(distro: &str, args: &[&str]) -> Result<Command, RunError> {
+    property_command(distro, true, args).map_err(|message| RunError::Start {
+        program: SystemTool::Wsl.file_name().into(),
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, message),
+    })
 }
 
 struct Problem {

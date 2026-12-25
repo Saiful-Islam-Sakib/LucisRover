@@ -41,6 +41,11 @@ See `docs/BUILDING.md` before running any ignored native integration test.
   mutations visible to `app/shutdown` and `app/admission`.
 - **JSON configuration goes through the protected store** in `lucis-rover-services`
   (`persistence`). Never overwrite an unreadable file with defaults.
+- **Start Windows' own programs by full path.** Windows looks in the application's folder
+  before System32 for a bare name like `wsl.exe`, so use
+  `lucis_rover_platform::system_info::system_tool` (add a `SystemTool` variant for a new one).
+  Programs the user installs (`winget`, `git`, Windows Terminal) have no fixed folder and are
+  still started by name; the in-app terminal starts `pwsh.exe` from the `PATH` entry it found.
 - **Reusable widgets live in `ui/widgets`.** Keep visual variants as parameters.
 - **Bug fixes and refactors are separate commits.** A refactor commit must not change behavior.
 - **Tests:** add focused cases that fail without your change; use owned temporary folders and
