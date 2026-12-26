@@ -206,17 +206,23 @@ Code changes from that review, merged into `dev` on 2026-12-25:
 
 Other open items, recorded in PROGRESS and not yet scheduled:
 
-- Goal 05: clean install, signed in-app update, repair and uninstall passed on 2026-12-26 in the
-  Hyper-V VM `LucisTest`; offline, already-equipped, accepted optional installs, About against
-  installed components, cloud and Recycle Bin scenarios remain.
-- After an in-app update, Windows' uninstall entry keeps the old `DisplayVersion`.
+- Goal 05: clean install, signed in-app update, repair, uninstall, offline install,
+  already-equipped machine, accepted optional installs, About and Recycle Bin passed on
+  2026-12-26 in the Hyper-V VM `LucisTest`. Cloud accounts remain (they need the owner).
+- Findings from those runs, not fixed (see PROGRESS): the installer's clipped Cloud task label,
+  the raw WinGet exit code when offline, "Update download failed" for a failed release check,
+  "Not verified" before the first recheck, "Folder exists" on reinstall, the bundled rclone left
+  after uninstall, the `NOTICE` section name, the search box cut off at 640 px, and UIA roles
+  (buttons report Custom, the search box has no name).
 - `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated
   helper, the narrow toolbar and disk management on a throwaway VHD. Sections 1 and 3 were run
   on 2026-12-25 on the host; 2.1, 2.2 and section 4 on 2026-12-26 in the Hyper-V VM
-  `LucisTest` (host UAC elevates silently, so prompts need the VM), 1.9 there too. Still open:
-  2.3 (WSL plus an ext4 disk). See PROGRESS.
-- UI follow-ups: a crash-report dialog, high-DPI and accessibility passes.
-- WSL gaps: POSIX mode isn't preserved, `wsl --mount` and distro auto-start.
+  `LucisTest` (host UAC elevates silently, so prompts need the VM), 1.9 and 2.3 there too. Every
+  section has now passed. See PROGRESS.
+- UI follow-ups: a crash-report dialog and a Narrator pass (the high-DPI pass and a keyboard and
+  UI Automation pass were run on 2026-12-26).
+- WSL gaps: POSIX permissions on copies between Windows and Linux. Copies within one
+  distribution keep them, `wsl --mount` passed 2.3, and a stopped distro is started (2026-12-26).
 - SignPath Authenticode signing.
 - The helper's 30-second limit on the drive-health PowerShell read ran out once, on the VM's
   first boot after setup; a later cold boot took 6.7 s, so the limit was kept.

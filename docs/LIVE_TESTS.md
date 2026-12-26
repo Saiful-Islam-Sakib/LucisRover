@@ -41,7 +41,7 @@ folders, not by bare name. Each step checks one launch still works.
 |---|---|---|
 | 2.1 | **Storage and drives** → a physical disk → **Health…** → **Read more (administrator)…**, and approve UAC. | Temperature, wear and error counters appear, or a clear message that Windows reports none for this drive. |
 | 2.2 | Cancel the UAC prompt in 2.1 instead. | A cancelled message; nothing else happens. |
-| 2.3 | With the throwaway disk from section 4 formatted ext4 inside WSL (or the gated test in BUILDING.md), Storage → the disk → **Mount read-only**. | The disk is attached to WSL and its files open under **Open Linux**. Unmount afterwards. |
+| 2.3 | With the throwaway disk from section 4 formatted ext4 inside WSL (or the gated test in BUILDING.md), Storage → the disk → **Mount read-only**. | The disk is attached to WSL and its files open under **Open Linux**; if the distribution was stopped, the first mount waits for it to start. **Unmount** stays inside the dialog. Unmount afterwards. |
 
 ## 3. Narrow pane toolbar
 
