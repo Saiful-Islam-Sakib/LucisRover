@@ -12,6 +12,17 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Live checks of the crash dialog's Yes path and the DirectX restart (2026-12-26):**
+
+- Crash dialog, on the host: with `LUCIS_ROVER_TEST_PANIC=1` and an isolated config folder,
+  Yes opened File Explorer on `crash-reports` with the new report selected, and the app exited.
+- DirectX restart, in `LucisTest`'s basic console session (VM Connect's enhanced session
+  turned off, setup rebuilt from the merged code): forcing OpenGL with
+  `LUCIS_ROVER_RENDERER=glow` showed "Lucis Rover couldn't open its window" instead of exiting
+  silently (a forced renderer isn't retried); a normal start through the launcher opened the
+  window, with `d3d12.dll` loaded and its parent process already gone, which only the
+  restart with DirectX 12 can do in that session.
+
 **VM checks: cold mount, write mode, silent uninstall, renderer fallback (2026-12-26):** in
 `LucisTest` (the owner removed tester's password and allowed blank-password network sign-in in
 the VM), with this branch's release build staged into a setup compiled there and a throwaway
