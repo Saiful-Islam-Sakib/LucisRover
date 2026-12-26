@@ -250,6 +250,11 @@ impl App {
                     self.notify(error);
                 }
             }
+            CloudAction::DisconnectAnyway(id) => {
+                if let Err(error) = self.features.cloud.mounts.disconnect_anyway(&id) {
+                    self.notify(error);
+                }
+            }
             CloudAction::Edit(id) => self.open_cloud_dialog(Some(&id)),
             CloudAction::Remove(id) => self.features.cloud.remove = Some(id),
             CloudAction::Add => self.open_cloud_dialog(None),

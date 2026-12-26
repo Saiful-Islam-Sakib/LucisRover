@@ -18,7 +18,7 @@ const POLL: Duration = Duration::from_millis(250);
 trait Process {
     fn poll(&mut self) -> Result<Option<Exit>, String>;
     fn ready(&mut self) -> Result<bool, String>;
-    fn stop(&mut self) -> Result<control::Stop, String>;
+    fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String>;
     fn letter(&self) -> char;
 }
 
@@ -57,8 +57,12 @@ impl Process for Native {
         }
     }
 
-    fn stop(&mut self) -> Result<control::Stop, String> {
-        control::stop(&mut self.control.remote(&self.process), self.read_only)
+    fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String> {
+        control::stop(
+            &mut self.control.remote(&self.process),
+            self.read_only,
+            accept_open_writers,
+        )
     }
 
     fn letter(&self) -> char {
@@ -219,7 +223,8 @@ fn drive(
             stopping = true;
         }
         if stopping {
-            match process.stop() {
+            // No program can have a file open on a drive that never appeared.
+            match process.stop(control.open_writers_accepted() || !on) {
                 Ok(control::Stop::Pending { queued, uploading }) => {
                     if progress != Some((queued, uploading)) {
                         publish(Status::Draining { queued, uploading }, updates)?;

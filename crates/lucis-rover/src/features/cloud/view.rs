@@ -255,6 +255,11 @@ pub(super) fn section(
                         if ui.button(theme::mi("Retry disconnect")).clicked() {
                             action = Some(CloudAction::Disconnect(c.id.clone()));
                         }
+                        if ui.button(theme::mi("Disconnect anyway")).on_hover_text(
+                            "Waits for uploads to finish, then stops the drive. Save and close files open on this drive first: a program still writing to it would lose those changes."
+                        ).clicked() {
+                            action = Some(CloudAction::DisconnectAnyway(c.id.clone()));
+                        }
                     }
                     _ => {
                         if ui

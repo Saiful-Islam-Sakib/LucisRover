@@ -50,14 +50,21 @@ pub(super) trait Api {
     fn quit_started(&self) -> bool;
 }
 
-pub(super) fn stop(api: &mut impl Api, read_only: bool) -> Result<Stop, String> {
+/// Asks rclone to stop once its upload cache is clean and drained. rclone can't tell whether a
+/// program still has a file open for writing on a writable drive, so that needs
+/// `accept_open_writers`: the user's explicit "Disconnect anyway", or a drive that never appeared.
+pub(super) fn stop(
+    api: &mut impl Api,
+    read_only: bool,
+    accept_open_writers: bool,
+) -> Result<Stop, String> {
     if api.quit_started() {
         return Ok(Stop::Requested);
     }
     let snapshot = api.snapshot()?;
-    if !read_only || !snapshot.opt.read_only {
+    if (!read_only || !snapshot.opt.read_only) && !accept_open_writers {
         return Err(format!(
-            "Safe writable disconnect cannot be confirmed: rclone does not expose an open-writer barrier ({} queued, {} uploading). The process and cache were retained. Keep running; no forced disconnect was performed.",
+            "Safe writable disconnect cannot be confirmed: rclone does not expose an open-writer barrier ({} queued, {} uploading). The process and cache were retained; no forced disconnect was performed. Save and close files open on this drive, then choose Disconnect anyway.",
             snapshot.cache.queued, snapshot.cache.uploading
         ));
     }
