@@ -12,6 +12,47 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Cloud errors in plain language (2026-12-27):** the owner's OneDrive sign-in worked, but rclone's
+`config create` then failed with Microsoft's `invalidRequest: "ObjectHandle is Invalid"`. A probe
+of rclone's own setup in the VM showed why: the account lists six drives, the first a hidden
+system drive (`ODCMetadataArchive`), and the app always took rclone's default, the first. It now
+picks the drive named OneDrive (`protocol.rs`). rclone had already saved the entry, so the app
+paused cloud again, and the
+sidebar showed raw rclone text and internal wording ("requires reconciliation", "receipt",
+"accepted snapshot") with the only way out in a hidden dialog. Owner: "the UI is also really bad
+for human". Changes:
+
+- When rclone's own `config create` fails for a new connection, the entry it saved under the fresh
+  ID is deleted and the change settles as unchanged ("Adding the connection didn't work, and
+  nothing was kept"). A create that finished but reads back differently, and any edit, are never
+  deleted. Other remotes may change meanwhile (token refresh); only the delete is checked.
+- `features/cloud/advice.rs`: known errors (Microsoft refusing the drive, denied
+  consent, expired sign-in, cancel, rate limits, no network) get a plain first line with the next
+  step; the raw text moves under Details. Added only when the change left nothing behind, so a
+  saved or unresolved change is never told to "try again"; drive notices are left as they are.
+- The cloud dialog's error stacks its Details under the message (they were squeezed into a
+  narrow column beside it).
+- Rewrote the sidebar notice, its buttons (Check again, Use the known result, Sort out this
+  change…), the review dialog ("Sort out cloud settings", "Remove these connections from Lucis
+  Rover") and the result messages in plain words.
+- `primary_button` and `ghost_button` now give screen readers and UI Automation their names (the
+  review dialog's main button was invisible to them).
+
+- Sidebar cloud notices are one line each, with the full text on hover; the disconnect and
+  closing messages for writable drives no longer talk about an "open-writer barrier".
+
+**Verified live (VM `LucisTest`, owner's personal OneDrive, 2026-12-27):** the connection now
+picks the OneDrive drive and mounts as Z:; a 256 KB file copied up and back matched its hash;
+Disconnect on the read-write drive offered Disconnect anyway, which stopped rclone. The test
+folder was deleted afterwards. The review dialog's buttons are found by name through UI
+Automation. Goal 05's cloud-account check is done. Not live-checked: the one-line sidebar and
+the new disconnect wording (unit-tested; the VM ran the build before them).
+
+Reviewed twice by an independent code review before committing; it found six problems (a
+contradictory retry message, a checkbox that hid that it removes the connection, cleanup also
+deleting a create that only read back differently, advice on saved changes, cleanup blocked by
+another drive's token refresh, a network hint hiding an upload warning), all fixed with tests.
+
 **Cloud sign-in cancel and other dead ends fixed (2026-12-26):** the owner cancelled the
 browser sign-in during the live cloud test, and cloud stayed paused with "A cloud configuration
 request requires reconciliation": the cancelled `rclone authorize` returned before reporting the
