@@ -398,15 +398,19 @@ impl App {
                 self.dispatch_refresh(s, Cmd::Refresh);
             }
             ui.add_space(12.0);
-            let search_w = if narrow { 150.0 } else { 244.0 };
-            let tools_w = 2.0 * 32.0 + 2.0 + 10.0;
-            let address_w = (ui.available_width() - search_w - tools_w - 14.0).max(120.0);
-            self.address_box(ui, s, address_w, &t);
+            let widths = nav_widths(ui.available_width(), narrow);
+            self.address_box(ui, s, widths.address, &t);
             ui.add_space(14.0);
             if self.navigation.sides[s].tabs.active().archive.is_some() {
-                ui.add_sized([search_w, 34.0], egui::Label::new("Archive · read-only"));
+                ui.add_sized(
+                    [widths.search, 34.0],
+                    egui::Label::new("Archive · read-only"),
+                );
             } else {
-                self.filter_box(ui, s, search_w, &t);
+                self.filter_box(ui, s, widths.search, &t);
+            }
+            if !widths.tools {
+                return;
             }
             ui.add_space(8.0);
             let slot = theme::GlassSlot::begin(ui);
@@ -806,6 +810,38 @@ impl App {
     }
 }
 
+const ADDRESS_MIN: f32 = 120.0;
+const SEARCH_MIN: f32 = 100.0;
+/// The 8-point gap, the item spacing and the two-button pill (32 each, spacing and padding).
+const TOOLS_W: f32 = 80.0;
+/// The item spacing before the address and the search box, and the 14-point gap between them.
+const FIELD_GAPS: f32 = 18.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NavWidths {
+    address: f32,
+    search: f32,
+    /// False when the row is too narrow for the content-search and palette buttons; both stay
+    /// available through their shortcuts and the command palette.
+    tools: bool,
+}
+
+/// Splits the space after the history buttons so nothing runs past the right edge: the search
+/// box shrinks first, then the two tool buttons are left out, then the address box gives way.
+fn nav_widths(available: f32, narrow: bool) -> NavWidths {
+    let preferred = if narrow { 150.0 } else { 244.0 };
+    let tools = available >= ADDRESS_MIN + SEARCH_MIN + TOOLS_W + FIELD_GAPS;
+    let rest = (available - FIELD_GAPS - if tools { TOOLS_W } else { 0.0 }).max(0.0);
+    let search = (rest - ADDRESS_MIN)
+        .min(preferred)
+        .max(SEARCH_MIN.min(rest * 0.45));
+    NavWidths {
+        address: rest - search,
+        search,
+        tools,
+    }
+}
+
 /// The address and search field background: a glass pill with Liquid Glass, otherwise a
 /// rounded box; the accent border shows focus.
 /// Breadcrumb spacing, as drawn: padding around a label, the gap after it, the chevron before
@@ -903,6 +939,42 @@ mod tests {
                 last_max: None
             }
         );
+    }
+
+    fn total(w: NavWidths) -> f32 {
+        w.address + w.search + FIELD_GAPS + if w.tools { TOOLS_W } else { 0.0 }
+    }
+
+    #[test]
+    fn the_navigation_row_never_runs_past_its_space() {
+        for available in (0..=1400).step_by(5).map(|w| w as f32) {
+            for narrow in [false, true] {
+                let w = nav_widths(available, narrow);
+                assert!(
+                    total(w) <= available.max(FIELD_GAPS) + 0.01,
+                    "{available} {narrow}: {w:?}"
+                );
+                assert!(w.address >= 0.0 && w.search >= 0.0, "{available}: {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wide_rows_keep_every_control_and_narrow_rows_drop_the_tool_buttons_first() {
+        let wide = nav_widths(900.0, false);
+        assert!(wide.tools);
+        assert_eq!(wide.search, 244.0);
+        assert_eq!(wide.address, 900.0 - 244.0 - TOOLS_W - FIELD_GAPS);
+
+        // About what is left at the 640-point minimum window with the sidebar open.
+        let minimum = nav_widths(245.0, true);
+        assert!(!minimum.tools);
+        assert_eq!(minimum.address, ADDRESS_MIN);
+        assert!(minimum.search >= SEARCH_MIN);
+
+        let roomy = nav_widths(ADDRESS_MIN + SEARCH_MIN + TOOLS_W + FIELD_GAPS, true);
+        assert!(roomy.tools);
+        assert_eq!((roomy.address, roomy.search), (ADDRESS_MIN, SEARCH_MIN));
     }
 
     #[test]
