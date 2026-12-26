@@ -12,6 +12,7 @@ struct Fake {
     reply: String,
     replies: VecDeque<String>,
     authorize_error: Option<String>,
+    dump_error: Option<String>,
 }
 
 fn connection(kind: Kind) -> Conn {
@@ -97,6 +98,7 @@ impl Fake {
             reply: r#"{"State":"","Error":""}"#.into(),
             replies: VecDeque::new(),
             authorize_error: None,
+            dump_error: None,
         }
     }
 
@@ -128,6 +130,9 @@ impl Fake {
 impl Backend for Fake {
     fn read(&mut self, args: &[&str], _: u64, _: Option<&AtomicBool>) -> Result<String, String> {
         match args {
+            ["config", "dump"] if self.dump_error.is_some() => {
+                Err(self.dump_error.take().unwrap())
+            }
             ["config", "dump"] => Ok(self.dumps.pop_front().expect("unexpected configuration read")),
             ["config", "providers"] => Ok(self.providers.clone()),
             ["obscure", value] => {
@@ -239,6 +244,35 @@ fn a_cancelled_or_failed_browser_sign_in_reports_the_backend_unchanged() {
         assert!(backend.writes.is_empty());
         assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
     }
+}
+
+#[test]
+fn a_failed_configuration_read_before_any_write_reports_the_backend_unchanged() {
+    let conn = connection(Kind::Sftp);
+    let before = dump(&conn, &[("host", "fixture.invalid")]);
+    let failure = "rclone timed out.";
+    for previous in [None, Some(&conn)] {
+        let mut backend = Fake::new(conn.kind, &before, &before);
+        backend.dump_error = Some(failure.into());
+        let receipts = RefCell::new(Vec::new());
+        let error = backend
+            .save(&conn, previous, Remote::new(), &receipts)
+            .unwrap_err();
+        assert_eq!(error, failure);
+        assert!(backend.writes.is_empty());
+        assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+    }
+    let mut backend = Fake::new(conn.kind, &before, &before);
+    backend.dump_error = Some(failure.into());
+    let receipts = RefCell::new(Vec::new());
+    let error = remove(&mut backend, &conn, &|receipt| {
+        receipts.borrow_mut().push(receipt);
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error, failure);
+    assert!(backend.writes.is_empty());
+    assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
 }
 
 #[test]

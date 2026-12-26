@@ -201,6 +201,19 @@ fn expected_remote<'a>(
     Ok(remote)
 }
 
+/// Passes on a read-only step's result. Nothing has been written when one fails, so the request
+/// is reported unchanged and the user can simply try again; a read that only happens after a write
+/// must not use this.
+pub(super) fn before_write<T>(
+    step: Result<T, String>,
+    receipt: &impl Fn(Receipt) -> Result<(), String>,
+) -> Result<T, String> {
+    step.or_else(|error| {
+        receipt(Receipt::Unchanged)?;
+        Err(error)
+    })
+}
+
 fn other_remotes_unchanged(before: &Configuration, after: &Configuration, id: &str) -> bool {
     before
         .iter()
@@ -329,8 +342,8 @@ pub(super) fn save(
         receipt(Receipt::Unchanged)?;
         return Err("The connection contains an unsupported field or a null/newline value. No remote was changed.".into());
     }
-    let before = configuration(backend, None)?;
-    let options = options(backend, conn.kind, None)?;
+    let before = before_write(configuration(backend, None), receipt)?;
+    let options = before_write(options(backend, conn.kind, None), receipt)?;
     if let Some(previous) = previous {
         expected_remote(&before, previous, &options)?;
     } else if before.contains_key(&conn.id) {
@@ -490,12 +503,12 @@ pub(super) fn remove(
     conn: &Conn,
     receipt: &impl Fn(Receipt) -> Result<(), String>,
 ) -> Result<(), String> {
-    let before = configuration(backend, None)?;
+    let before = before_write(configuration(backend, None), receipt)?;
     if !before.contains_key(&conn.id) {
         receipt(Receipt::Deleted)?;
         return Ok(());
     }
-    let options = options(backend, conn.kind, None)?;
+    let options = before_write(options(backend, conn.kind, None), receipt)?;
     expected_remote(&before, conn, &options)?;
     let reply = backend.mutate(&["config", "delete", &conn.id])?;
     let after = configuration(backend, None)?;
