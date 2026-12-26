@@ -71,8 +71,11 @@ that entry needs administrator rights.
 
 Uninstall removes setup-tracked application files and shortcuts, not entire `app`/`downloads`
 trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
-for manual review, as can the app's user configuration. Separately installed tools and the
-preserved bundled rclone payload are not removed. Setup does not erase unknown files merely
+for manual review, as can the app's user configuration. An interactive uninstall asks about the
+optional packages that came with Lucis Rover: the bundled rclone in `tools\` (default Yes) and
+each WinGet package that setup itself installed and recorded in `optional-installs.ini`
+(default No; removed with `winget uninstall --exact --id`). Tools that were already on the PC
+are never offered, and a silent uninstall keeps everything. Setup does not erase unknown files merely
 because they sit under the install directory. Reinstalling into a folder that still holds
 these leftovers doesn't warn that the folder exists; any other existing folder still asks first.
 

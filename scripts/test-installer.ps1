@@ -68,7 +68,12 @@ Assert-Contains $installerText 'install --exact --id .* --source winget' 'Option
 Assert-Contains $installerText 'voidtools\.Everything' 'The Everything WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'Git\.Git' 'The Git WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'WinFsp\.WinFsp' 'The WinFsp WinGet package ID changed unexpectedly.'
-Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload must survive uninstall.'
+Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload is removed only when the user agrees.'
+Assert-Contains $installerText 'if UninstallSilent then begin\s+Log\(''Silent uninstall keeps the optional packages\.''\);\s+Exit;' `
+    'Silent uninstall must not remove optional packages.'
+Assert-Contains $installerText 'SetIniString\(InstalledBySetupSection, ComponentName, PackageId' `
+    'Only packages that setup installed may be offered for removal.'
+Assert-Contains $installerText 'uninstall --exact --id .* --source winget' 'Package removal must use the exact WinGet package ID.'
 Assert-Contains $installerText 'rclone-LICENSE\.txt' 'The bundled rclone license notice is missing.'
 Assert-Contains $installerText 'RclonePayloadDecisionMade and RclonePayloadDecision' 'The rclone license should only be staged with a newly bundled binary.'
 Assert-Contains $installerText 'onlyifdoesntexist' 'Optional files must not replace existing files.'

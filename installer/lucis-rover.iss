@@ -73,6 +73,7 @@ Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\launcher.log"
+Type: files; Name: "{app}\optional-installs.ini"
 
 [Code]
 // Only offer the long-path switch when it isn't already on.
@@ -101,6 +102,9 @@ const
   EverythingTaskCaption = 'Everything: instant whole-PC search';
   GitTaskCaption = 'Git: repository status badges';
   CloudTaskCaption = 'Cloud drives: rclone and WinFsp';
+  // Which WinGet packages this setup installed, so uninstall can offer to remove only those.
+  InstalledBySetupSection = 'Installed by setup';
+  NL = #13#10;
 
 function PreviousInstallDir: String;
 var
@@ -452,6 +456,11 @@ begin
   Result := Result + '.';
 end;
 
+function OptionalRecordPath: String;
+begin
+  Result := ExpandConstant('{app}\optional-installs.ini');
+end;
+
 procedure InstallFromWinget(const ComponentName, PackageId: String);
 var
   State: TOptionalComponentState;
@@ -490,8 +499,11 @@ begin
   else if State <> csInstalled then
     AddOptionalDiagnostic(ComponentName +
       ': Windows Package Manager returned success, but the component could not be confirmed. No automatic retry was made.')
-  else
+  else begin
     Log(ComponentName + ' installation was re-detected successfully.');
+    if not SetIniString(InstalledBySetupSection, ComponentName, PackageId, OptionalRecordPath) then
+      Log('Could not record that setup installed ' + ComponentName + '.');
+  end;
 end;
 
 procedure InstallSelectedComponents;
@@ -533,7 +545,8 @@ begin
     FileExists(AddBackslash(Dir) + 'update-artifacts.json') or
     FileExists(AddBackslash(Dir) + 'versions.json') or
     FileExists(AddBackslash(Dir) + 'tools\rclone.exe') or
-    FileExists(AddBackslash(Dir) + 'LucisRover.exe');
+    FileExists(AddBackslash(Dir) + 'LucisRover.exe') or
+    FileExists(AddBackslash(Dir) + 'optional-installs.ini');
 end;
 
 // Inno's "Folder exists" warning, except for a folder Lucis Rover already used.
@@ -590,4 +603,99 @@ begin
         'recovery data were not reset. Repair the app version metadata before retrying.');
     InstallSelectedComponents;
   end;
+end;
+
+// Uninstall asks about each optional package that came with Lucis Rover: the bundled rclone
+// (kept by default for a reinstall, see uninsneveruninstall) and the WinGet packages this setup
+// installed. Packages that were already on the PC are never offered. A silent uninstall keeps them.
+function AskToRemove(const Question: String; const DefaultYes: Boolean): Boolean;
+var
+  Flags: Integer;
+begin
+  Flags := MB_YESNO;
+  if not DefaultYes then
+    Flags := Flags or MB_DEFBUTTON2;
+  Result := MsgBox(Question, mbConfirmation, Flags) = IDYES;
+end;
+
+procedure AddUninstallNote(var Notes: String; const Message: String);
+begin
+  Log('Optional package removal: ' + Message);
+  Notes := Notes + NL + '- ' + Message;
+end;
+
+procedure RemoveBundledRclone(var Notes: String);
+var
+  Tools: String;
+begin
+  Tools := ExpandConstant('{app}\tools');
+  if not FileExists(Tools + '\rclone.exe') then
+    Exit;
+  if not AskToRemove('Setup placed its own copy of rclone, used for cloud drives, in:' + NL +
+    Tools + NL + NL + 'Remove it too? Keep it if you plan to reinstall Lucis Rover.', True) then begin
+    Log('The bundled rclone was kept.');
+    Exit;
+  end;
+  if not DeleteFile(Tools + '\rclone.exe') then begin
+    AddUninstallNote(Notes, 'rclone: ' + Tools + '\rclone.exe could not be deleted; a cloud ' +
+      'drive may still be using it. Delete the folder after unmounting it.');
+    Exit;
+  end;
+  DeleteFile(Tools + '\rclone-LICENSE.txt');
+  RemoveDir(Tools);
+  Log('The bundled rclone was removed.');
+end;
+
+procedure RemoveWingetPackage(const ComponentName: String; var Notes: String);
+var
+  PackageId, WingetPath: String;
+  ResultCode: Integer;
+begin
+  PackageId := GetIniString(InstalledBySetupSection, ComponentName, '', OptionalRecordPath);
+  if PackageId = '' then
+    Exit;
+  if DetectComponent(ComponentName) <> csInstalled then begin
+    Log(ComponentName + ' was installed by setup but is no longer present.');
+    Exit;
+  end;
+  if not AskToRemove(ComponentName + ' was installed together with Lucis Rover.' + NL + NL +
+    'Remove ' + ComponentName + ' too? Keep it if you use it with other programs.', False) then begin
+    Log(ComponentName + ' was kept.');
+    Exit;
+  end;
+  WingetPath := FindWinget;
+  if WingetPath = '' then begin
+    AddUninstallNote(Notes, ComponentName + ': Windows Package Manager was not found. Remove it ' +
+      'from Settings > Apps.');
+    Exit;
+  end;
+  if not Exec(WingetPath, 'uninstall --exact --id ' + PackageId + ' --source winget',
+    '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+    AddUninstallNote(Notes, ComponentName + ': Windows Package Manager could not start (' +
+      SysErrorMessage(ResultCode) + ').')
+  else if ResultCode <> 0 then
+    AddUninstallNote(Notes, ComponentName + ': ' + WingetFailureText(ResultCode) +
+      ' Remove it from Settings > Apps.')
+  else
+    Log(ComponentName + ' was removed.');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Notes: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  if UninstallSilent then begin
+    Log('Silent uninstall keeps the optional packages.');
+    Exit;
+  end;
+  Notes := '';
+  RemoveBundledRclone(Notes);
+  RemoveWingetPackage('Everything', Notes);
+  RemoveWingetPackage('Git', Notes);
+  RemoveWingetPackage('WinFsp', Notes);
+  if Notes <> '' then
+    MsgBox('Lucis Rover was removed, but some optional packages were not:' + NL + Notes,
+      mbInformation, MB_OK);
 end;
