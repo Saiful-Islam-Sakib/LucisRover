@@ -12,9 +12,20 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Uninstall asks about optional packages (2026-12-26):** the owner's decision on the bundled
+rclone kept after uninstall: ask. Setup records each WinGet package it installed and confirmed
+(`optional-installs.ini` in the install folder, `[Installed by setup]`). An interactive uninstall
+asks about the bundled `tools\rclone.exe` (default Yes) and about each recorded package that is
+still present (default No, removed with `winget uninstall --exact --id <id> --source winget`),
+then lists anything it could not remove. Packages that were already present are never offered;
+a silent uninstall keeps everything. Live in `LucisTest`: setup over the existing install with
+Everything ticked installed it and wrote `Everything=voidtools.Everything`; uninstall asked about
+rclone, then Everything; answering Yes to both removed `tools\` and `Everything.exe` and left only
+the update data (`trust.json`, config backups). The silent path was checked only by a static
+assertion in `scripts/test-installer.ps1`.
+
 **Fixes for the VM-test findings (2026-12-26):** after PR #24, the findings recorded below were
-fixed, except the bundled rclone kept after uninstall, which `docs/UPDATES.md` documents as
-deliberate and which stays an owner decision.
+fixed; the bundled rclone kept after uninstall is handled by the entry above.
 
 - Installer, checked live in `LucisTest` with a setup compiled there (Inno Setup 6 per-user,
   `/DAppVersion=0.1.2`, staged from the installed v0.1.2 files):
