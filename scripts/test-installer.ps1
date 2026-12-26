@@ -53,6 +53,11 @@ Assert-Contains $cloudTaskSelection.Value `
 Assert-Contains $installerText `
     'if WizardSilent then begin\s+Log\(''Silent setup does not install optional software without visible user choices\.''\);\s+Exit;\s+end;' `
     'Silent setup must not install optional software.'
+Assert-Contains $installerText 'DirExistsWarning=no' 'Setup replaces the built-in folder warning with its own check.'
+Assert-Contains $installerText 'if \(CurPageID = wpSelectDir\) and not WizardSilent then begin\s+Result := ConfirmExistingDir\(WizardDirValue\);' `
+    'An existing folder that Lucis Rover never used must still be confirmed.'
+Assert-Contains $installerText 'if DirExists\(Dir\) and not UsedByLucisRover\(Dir\) then' `
+    'The folder warning must be skipped only for a folder Lucis Rover used.'
 Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
 Assert-Contains $installerText 'Name: "longpaths".*Flags: unchecked' 'OS long-path changes must require an explicit selection.'
 Assert-Contains $installerText 'LicenseFile=\{#Stage\}\\app\\LICENSE' 'Setup must display the actual project license.'
@@ -63,7 +68,12 @@ Assert-Contains $installerText 'install --exact --id .* --source winget' 'Option
 Assert-Contains $installerText 'voidtools\.Everything' 'The Everything WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'Git\.Git' 'The Git WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'WinFsp\.WinFsp' 'The WinFsp WinGet package ID changed unexpectedly.'
-Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload must survive uninstall.'
+Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload is removed only when the user agrees.'
+Assert-Contains $installerText 'if UninstallSilent then begin\s+Log\(''Silent uninstall keeps the optional packages\.''\);\s+Exit;' `
+    'Silent uninstall must not remove optional packages.'
+Assert-Contains $installerText 'SetIniString\(InstalledBySetupSection, ComponentName, PackageId' `
+    'Only packages that setup installed may be offered for removal.'
+Assert-Contains $installerText 'uninstall --exact --id .* --source winget' 'Package removal must use the exact WinGet package ID.'
 Assert-Contains $installerText 'rclone-LICENSE\.txt' 'The bundled rclone license notice is missing.'
 Assert-Contains $installerText 'RclonePayloadDecisionMade and RclonePayloadDecision' 'The rclone license should only be staged with a newly bundled binary.'
 Assert-Contains $installerText 'onlyifdoesntexist' 'Optional files must not replace existing files.'

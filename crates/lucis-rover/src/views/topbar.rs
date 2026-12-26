@@ -2,6 +2,7 @@
 //! sidebar) and the navigation row (history buttons, breadcrumb address box, filter box). Both
 //! show the active side, like Files' dual-pane mode.
 
+use crate::ui::widgets::ButtonRole;
 use eframe::egui::{
     self, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui,
     UiBuilder, Vec2,
@@ -263,7 +264,7 @@ impl App {
             "New tab ({}). Drop a tab here to move it to the end",
             shortcut_text(ui.ctx(), Cmd::NewTab)
         ))
-        .accessible_name("New tab");
+        .button_role("New tab");
         if drop_on.is_some() {
             self.navigation.drop_hover = drop_on;
         }
@@ -398,15 +399,19 @@ impl App {
                 self.dispatch_refresh(s, Cmd::Refresh);
             }
             ui.add_space(12.0);
-            let search_w = if narrow { 150.0 } else { 244.0 };
-            let tools_w = 2.0 * 32.0 + 2.0 + 10.0;
-            let address_w = (ui.available_width() - search_w - tools_w - 14.0).max(120.0);
-            self.address_box(ui, s, address_w, &t);
+            let widths = nav_widths(ui.available_width(), narrow);
+            self.address_box(ui, s, widths.address, &t);
             ui.add_space(14.0);
             if self.navigation.sides[s].tabs.active().archive.is_some() {
-                ui.add_sized([search_w, 34.0], egui::Label::new("Archive · read-only"));
+                ui.add_sized(
+                    [widths.search, 34.0],
+                    egui::Label::new("Archive · read-only"),
+                );
             } else {
-                self.filter_box(ui, s, search_w, &t);
+                self.filter_box(ui, s, widths.search, &t);
+            }
+            if !widths.tools {
+                return;
             }
             ui.add_space(8.0);
             let slot = theme::GlassSlot::begin(ui);
@@ -447,7 +452,7 @@ impl App {
                         .desired_width(inner.width()),
                 )
             });
-            let resp = resp.inner;
+            let resp = resp.inner.accessible_name("Address");
             if std::mem::take(&mut self.navigation.sides[s].focus_address) {
                 resp.request_focus();
                 // Like Explorer: the whole path is selected, so typing replaces it.
@@ -540,7 +545,7 @@ impl App {
                 },
                 shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
             ))
-            .accessible_name(if fav {
+            .button_role(if fav {
                 "Edit this bookmark"
             } else {
                 "Bookmark this location"
@@ -631,7 +636,7 @@ impl App {
             ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
             let resp = resp
                 .on_hover_text(display_path(&path))
-                .accessible_name(format!("Open {}", display_path(&path)));
+                .button_role(format!("Open {}", display_path(&path)));
             if resp.middle_clicked() {
                 new_tab = Some(path);
             } else if resp.clicked() {
@@ -645,7 +650,8 @@ impl App {
         let edit = bg.clicked();
         bg.on_hover_text(
             "Click to type a path (Ctrl+L). Middle-click a folder to open it in a new tab",
-        );
+        )
+        .button_role("Type a path");
         if star_clicked {
             self.navigation.active = s;
             self.run(Cmd::ToggleFavorite);
@@ -726,6 +732,11 @@ impl App {
                     shortcut_text(ui.ctx(), Cmd::Search)
                 )
             })
+            .button_role(if has_text {
+                "Clear search"
+            } else {
+                "Search inside files"
+            })
             .clicked();
 
         let inner =
@@ -748,7 +759,8 @@ impl App {
                         .desired_width(inner.width()),
                 )
             })
-            .inner;
+            .inner
+            .accessible_name("Search this folder and subfolders");
         if std::mem::take(&mut self.navigation.sides[s].focus_filter) {
             resp.request_focus();
         }
@@ -803,6 +815,38 @@ impl App {
                 format!("File-name indexing failed: {error}. Cached results may be stale.")
             }
         }
+    }
+}
+
+const ADDRESS_MIN: f32 = 120.0;
+const SEARCH_MIN: f32 = 100.0;
+/// The 8-point gap, the item spacing and the two-button pill (32 each, spacing and padding).
+const TOOLS_W: f32 = 80.0;
+/// The item spacing before the address and the search box, and the 14-point gap between them.
+const FIELD_GAPS: f32 = 18.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NavWidths {
+    address: f32,
+    search: f32,
+    /// False when the row is too narrow for the content-search and palette buttons; both stay
+    /// available through their shortcuts and the command palette.
+    tools: bool,
+}
+
+/// Splits the space after the history buttons so nothing runs past the right edge: the search
+/// box shrinks first, then the two tool buttons are left out, then the address box gives way.
+fn nav_widths(available: f32, narrow: bool) -> NavWidths {
+    let preferred = if narrow { 150.0 } else { 244.0 };
+    let tools = available >= ADDRESS_MIN + SEARCH_MIN + TOOLS_W + FIELD_GAPS;
+    let rest = (available - FIELD_GAPS - if tools { TOOLS_W } else { 0.0 }).max(0.0);
+    let search = (rest - ADDRESS_MIN)
+        .min(preferred)
+        .max(SEARCH_MIN.min(rest * 0.45));
+    NavWidths {
+        address: rest - search,
+        search,
+        tools,
     }
 }
 
@@ -891,6 +935,42 @@ fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn total(w: NavWidths) -> f32 {
+        w.address + w.search + FIELD_GAPS + if w.tools { TOOLS_W } else { 0.0 }
+    }
+
+    #[test]
+    fn the_navigation_row_never_runs_past_its_space() {
+        for available in (0..=1400).step_by(5).map(|w| w as f32) {
+            for narrow in [false, true] {
+                let w = nav_widths(available, narrow);
+                assert!(
+                    total(w) <= available.max(FIELD_GAPS) + 0.01,
+                    "{available} {narrow}: {w:?}"
+                );
+                assert!(w.address >= 0.0 && w.search >= 0.0, "{available}: {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wide_rows_keep_every_control_and_narrow_rows_drop_the_tool_buttons_first() {
+        let wide = nav_widths(900.0, false);
+        assert!(wide.tools);
+        assert_eq!(wide.search, 244.0);
+        assert_eq!(wide.address, 900.0 - 244.0 - TOOLS_W - FIELD_GAPS);
+
+        // About what is left at the 640-point minimum window with the sidebar open.
+        let minimum = nav_widths(245.0, true);
+        assert!(!minimum.tools);
+        assert_eq!(minimum.address, ADDRESS_MIN);
+        assert!(minimum.search >= SEARCH_MIN);
+
+        let roomy = nav_widths(ADDRESS_MIN + SEARCH_MIN + TOOLS_W + FIELD_GAPS, true);
+        assert!(roomy.tools);
+        assert_eq!((roomy.address, roomy.search), (ADDRESS_MIN, SEARCH_MIN));
+    }
 
     #[test]
     fn breadcrumbs_that_fit_are_all_shown() {

@@ -12,6 +12,53 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Uninstall asks about optional packages (2026-12-26):** the owner's decision on the bundled
+rclone kept after uninstall: ask. Setup records each WinGet package it installed and confirmed
+(`optional-installs.ini` in the install folder, `[Installed by setup]`). An interactive uninstall
+asks about the bundled `tools\rclone.exe` (default Yes) and about each recorded package that is
+still present (default No, removed with `winget uninstall --exact --id <id> --source winget`),
+then lists anything it could not remove. Packages that were already present are never offered;
+a silent uninstall keeps everything. Live in `LucisTest`: setup over the existing install with
+Everything ticked installed it and wrote `Everything=voidtools.Everything`; uninstall asked about
+rclone, then Everything; answering Yes to both removed `tools\` and `Everything.exe` and left only
+the update data (`trust.json`, config backups). The silent path was checked only by a static
+assertion in `scripts/test-installer.ps1`.
+
+**Fixes for the VM-test findings (2026-12-26):** after PR #24, the findings recorded below were
+fixed; the bundled rclone kept after uninstall is handled by the entry above.
+
+- Installer, checked live in `LucisTest` with a setup compiled there (Inno Setup 6 per-user,
+  `/DAppVersion=0.1.2`, staged from the installed v0.1.2 files):
+  - The Cloud task's status is short ("rclone detected, WinFsp detected"; "…; installs only what
+    is missing" when something is missing), so its checkbox and caption stay in view.
+  - A WinGet failure is shown in hex, and WinGet's offline codes (0x8A15000F source data missing,
+    0x8A150045 source open failed, 0x8A150008 download failed, descriptions from
+    `winget error`) and WinINet's 0x80072EE0–0x80072F8F range add "it could not reach its package
+    source or download the installer; check the internet connection". Offline, Everything
+    failed with 0x80072EE7 and the dialog showed that text.
+  - `DirExistsWarning=no` with `ConfirmExistingDir`: the old install folder, holding only
+    uninstall leftovers, went straight to the next page; `C:\LucisTest\fixture` still asked
+    "already exists. Would you like to install to that folder anyway?". New static assertions in
+    `scripts/test-installer.ps1` pass locally; the compile step needs Inno Setup, so CI runs it.
+- Updates: curl exit codes 5, 6, 7 and 28 read "Couldn't reach the server. Check the internet
+  connection." and other failures "The download failed (curl exit code N)", instead of "Update
+  download failed" for every request (`curl_failure` in `services/update/delivery.rs`, unit test).
+- Components: "Not checked yet. Press Recheck components." replaces "Not verified" before the
+  first recheck.
+- `NOTICE` points to Settings > About > Licenses & credits > Compiled Rust dependency notices.
+- Top bar: at narrow widths the search box shrinks to 100 points and the content-search and
+  palette buttons are left out (both keep their shortcuts and palette entries) before anything
+  runs past the edge (`nav_widths` in `views/topbar.rs`, unit tests; captured at 640 and 1000
+  points). New smoke scene `main-narrow` (640x400).
+- Accessibility: hand-drawn buttons now report the Button role through `ButtonRole` and
+  `icon_button`/`command_button` (caption buttons, New tab, Workspaces, Settings, the bookmark
+  star, breadcrumbs, the address area, the search box's side button), and the search box and
+  address field have names. UI Automation on the host: 106 buttons, every named Custom element
+  gone; 12 unnamed Custom elements remain (layout regions).
+- Found while testing: the VM reported a battery, and scheduled tasks default to not starting on
+  battery and stopping when power changes, which stalled the test helpers until they allowed it.
+- Checks: fmt, Clippy, 1,382 workspace tests, UI smoke (19 scenes) with wgpu and glow, perf gate.
+
 **Remaining Goal 05 scenarios, live check 2.3, DPI and accessibility passes in the VM, and
 fixes for the uninstall entry and two WSL gaps (2026-12-26):** in the Hyper-V VM `LucisTest`
 (Windows 11 Pro 26300, WSL 3.0.5.0, Ubuntu 24.04 imported offline from the cloud-images rootfs

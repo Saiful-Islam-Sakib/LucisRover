@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -90,6 +90,7 @@ This is **formatted** and ~~crossed out~~.
 
     $scripts = @{
         main = ""
+        "main-narrow" = ""
         palette = "ctrl+shift+p|text:settings"
         settings = "ctrl+comma"
         about = "ctrl+comma"
@@ -111,8 +112,8 @@ This is **formatted** and ~~crossed out~~.
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($isArchive) { "archive" } else { $scene }
-        $expectedViewport = if ($scene -eq "about-narrow" -or $scene -eq "dual-narrow") { "640x400" } else { $Viewport }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -eq "main-narrow") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null

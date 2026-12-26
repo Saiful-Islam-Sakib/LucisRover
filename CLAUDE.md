@@ -209,11 +209,8 @@ Other open items, recorded in PROGRESS and not yet scheduled:
 - Goal 05: clean install, signed in-app update, repair, uninstall, offline install,
   already-equipped machine, accepted optional installs, About and Recycle Bin passed on
   2026-12-26 in the Hyper-V VM `LucisTest`. Cloud accounts remain (they need the owner).
-- Findings from those runs, not fixed (see PROGRESS): the installer's clipped Cloud task label,
-  the raw WinGet exit code when offline, "Update download failed" for a failed release check,
-  "Not verified" before the first recheck, "Folder exists" on reinstall, the bundled rclone left
-  after uninstall, the `NOTICE` section name, the search box cut off at 640 px, and UIA roles
-  (buttons report Custom, the search box has no name).
+- The findings from those runs were fixed on 2026-12-26 (see PROGRESS). Uninstall now asks
+  about the bundled `tools\rclone.exe` and the WinGet packages setup installed (owner decision).
 - `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated
   helper, the narrow toolbar and disk management on a throwaway VHD. Sections 1 and 3 were run
   on 2026-12-25 on the host; 2.1, 2.2 and section 4 on 2026-12-26 in the Hyper-V VM

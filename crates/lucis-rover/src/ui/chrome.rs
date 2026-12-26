@@ -3,6 +3,7 @@
 //! strip move the window, and resizes from the window edges.
 #![forbid(unsafe_code)]
 
+use crate::ui::widgets::ButtonRole;
 use eframe::egui::{
     self, Color32, CursorIcon, Pos2, Rect, ResizeDirection, Sense, Ui, Vec2, ViewportCommand,
 };
@@ -61,7 +62,8 @@ pub fn caption_buttons(ui: &mut Ui, strip: Rect) {
         );
         let resp = ui
             .interact(rect, ui.scope_id().with(("caption", i)), Sense::click())
-            .on_hover_text(tip);
+            .on_hover_text(tip)
+            .button_role(tip);
         let close = i == 2;
         let (fill, fg) = if close && resp.hovered() {
             let red = if resp.is_pointer_button_down_on() {

@@ -40,6 +40,8 @@ SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\assets\brand\lucis-rover.ico
 UninstallDisplayIcon={app}\LucisRover.exe
+; Replaced by ConfirmExistingDir, which stays quiet for files an earlier uninstall left behind.
+DirExistsWarning=no
 CloseApplications=yes
 RestartApplications=no
 
@@ -71,6 +73,7 @@ Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\launcher.log"
+Type: files; Name: "{app}\optional-installs.ini"
 
 [Code]
 // Only offer the long-path switch when it isn't already on.
@@ -99,6 +102,9 @@ const
   EverythingTaskCaption = 'Everything: instant whole-PC search';
   GitTaskCaption = 'Git: repository status badges';
   CloudTaskCaption = 'Cloud drives: rclone and WinFsp';
+  // Which WinGet packages this setup installed, so uninstall can offer to remove only those.
+  InstalledBySetupSection = 'Installed by setup';
+  NL = #13#10;
 
 function PreviousInstallDir: String;
 var
@@ -293,6 +299,17 @@ begin
   end;
 end;
 
+// Short enough to keep the Cloud row's caption and checkbox in view on the tasks page.
+function ShortStateText(const State: TOptionalComponentState): String;
+begin
+  case State of
+    csUnknown: Result := 'not checked';
+    csMissing: Result := 'missing';
+    csInstalled: Result := 'detected';
+    csFailed: Result := 'unverified';
+  end;
+end;
+
 function FindTaskIndex(const Caption: String): Integer;
 var
   I: Integer;
@@ -360,10 +377,10 @@ begin
   else
     WizardForm.TasksList.Checked[I] := WasChecked;
 
-  StatusText := 'rclone: ' + ComponentStateText(PreviousRcloneState) +
-    ' WinFsp: ' + ComponentStateText(PreviousWinFspState);
+  StatusText := 'rclone ' + ShortStateText(PreviousRcloneState) +
+    ', WinFsp ' + ShortStateText(PreviousWinFspState);
   if CanInstall then
-    StatusText := StatusText + ' Select to install only the missing, verifiable parts.';
+    StatusText := StatusText + '; installs only what is missing';
   WizardForm.TasksList.ItemSubItem[I] := StatusText;
 end;
 
@@ -426,6 +443,24 @@ begin
   OptionalDiagnostics := OptionalDiagnostics + '- ' + Message;
 end;
 
+// WinGet's own descriptions (`winget error <code>`) of the failures seen without a connection.
+function WingetFailureText(const Code: Integer): String;
+begin
+  Result := Format('Windows Package Manager returned exit code 0x%.8x', [Code]);
+  // WinGet: 0x8A15000F source data missing, 0x8A150045 source open failed, 0x8A150008 download
+  // failed. 0x80072EE0-0x80072F8F: WinINet errors such as name not resolved or no connection.
+  if (Code = -1978335217) or (Code = -1978335163) or (Code = -1978335224) or
+    ((Code >= -2147012896) and (Code <= -2147012721)) then
+    Result := Result + ' (it could not reach its package source or download the installer; ' +
+      'check the internet connection)';
+  Result := Result + '.';
+end;
+
+function OptionalRecordPath: String;
+begin
+  Result := ExpandConstant('{app}\optional-installs.ini');
+end;
+
 procedure InstallFromWinget(const ComponentName, PackageId: String);
 var
   State: TOptionalComponentState;
@@ -458,14 +493,17 @@ begin
 
   State := DetectComponent(ComponentName);
   if ResultCode <> 0 then
-    AddOptionalDiagnostic(ComponentName + ': Windows Package Manager returned exit code ' +
-      IntToStr(ResultCode) + '. Presence after the attempt: ' +
+    AddOptionalDiagnostic(ComponentName + ': ' + WingetFailureText(ResultCode) +
+      ' Presence after the attempt: ' +
       ComponentStateText(State) + ' No automatic retry was made.')
   else if State <> csInstalled then
     AddOptionalDiagnostic(ComponentName +
       ': Windows Package Manager returned success, but the component could not be confirmed. No automatic retry was made.')
-  else
+  else begin
     Log(ComponentName + ' installation was re-detected successfully.');
+    if not SetIniString(InstalledBySetupSection, ComponentName, PackageId, OptionalRecordPath) then
+      Log('Could not record that setup installed ' + ComponentName + '.');
+  end;
 end;
 
 procedure InstallSelectedComponents;
@@ -500,11 +538,36 @@ begin
     RefreshOptionalTasks(not OptionalChoicesInitialized);
 end;
 
+// Files an earlier install or uninstall of Lucis Rover leaves in its folder.
+function UsedByLucisRover(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + 'trust.json') or
+    FileExists(AddBackslash(Dir) + 'update-artifacts.json') or
+    FileExists(AddBackslash(Dir) + 'versions.json') or
+    FileExists(AddBackslash(Dir) + 'tools\rclone.exe') or
+    FileExists(AddBackslash(Dir) + 'LucisRover.exe') or
+    FileExists(AddBackslash(Dir) + 'optional-installs.ini');
+end;
+
+// Inno's "Folder exists" warning, except for a folder Lucis Rover already used.
+function ConfirmExistingDir(const Dir: String): Boolean;
+begin
+  Result := True;
+  if DirExists(Dir) and not UsedByLucisRover(Dir) then
+    Result := MsgBox('The folder:' + #13#10#13#10 + Dir + #13#10#13#10 +
+      'already exists. Would you like to install to that folder anyway?',
+      mbConfirmation, MB_YESNO) = IDYES;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   WasEverythingSelected, WasGitSelected, WasCloudSelected: Boolean;
 begin
   Result := True;
+  if (CurPageID = wpSelectDir) and not WizardSilent then begin
+    Result := ConfirmExistingDir(WizardDirValue);
+    Exit;
+  end;
   if (CurPageID = wpSelectTasks) and not WizardSilent then begin
     WasEverythingSelected := WizardIsTaskSelected('everything');
     WasGitSelected := WizardIsTaskSelected('git');
@@ -540,4 +603,99 @@ begin
         'recovery data were not reset. Repair the app version metadata before retrying.');
     InstallSelectedComponents;
   end;
+end;
+
+// Uninstall asks about each optional package that came with Lucis Rover: the bundled rclone
+// (kept by default for a reinstall, see uninsneveruninstall) and the WinGet packages this setup
+// installed. Packages that were already on the PC are never offered. A silent uninstall keeps them.
+function AskToRemove(const Question: String; const DefaultYes: Boolean): Boolean;
+var
+  Flags: Integer;
+begin
+  Flags := MB_YESNO;
+  if not DefaultYes then
+    Flags := Flags or MB_DEFBUTTON2;
+  Result := MsgBox(Question, mbConfirmation, Flags) = IDYES;
+end;
+
+procedure AddUninstallNote(var Notes: String; const Message: String);
+begin
+  Log('Optional package removal: ' + Message);
+  Notes := Notes + NL + '- ' + Message;
+end;
+
+procedure RemoveBundledRclone(var Notes: String);
+var
+  Tools: String;
+begin
+  Tools := ExpandConstant('{app}\tools');
+  if not FileExists(Tools + '\rclone.exe') then
+    Exit;
+  if not AskToRemove('Setup placed its own copy of rclone, used for cloud drives, in:' + NL +
+    Tools + NL + NL + 'Remove it too? Keep it if you plan to reinstall Lucis Rover.', True) then begin
+    Log('The bundled rclone was kept.');
+    Exit;
+  end;
+  if not DeleteFile(Tools + '\rclone.exe') then begin
+    AddUninstallNote(Notes, 'rclone: ' + Tools + '\rclone.exe could not be deleted; a cloud ' +
+      'drive may still be using it. Delete the folder after unmounting it.');
+    Exit;
+  end;
+  DeleteFile(Tools + '\rclone-LICENSE.txt');
+  RemoveDir(Tools);
+  Log('The bundled rclone was removed.');
+end;
+
+procedure RemoveWingetPackage(const ComponentName: String; var Notes: String);
+var
+  PackageId, WingetPath: String;
+  ResultCode: Integer;
+begin
+  PackageId := GetIniString(InstalledBySetupSection, ComponentName, '', OptionalRecordPath);
+  if PackageId = '' then
+    Exit;
+  if DetectComponent(ComponentName) <> csInstalled then begin
+    Log(ComponentName + ' was installed by setup but is no longer present.');
+    Exit;
+  end;
+  if not AskToRemove(ComponentName + ' was installed together with Lucis Rover.' + NL + NL +
+    'Remove ' + ComponentName + ' too? Keep it if you use it with other programs.', False) then begin
+    Log(ComponentName + ' was kept.');
+    Exit;
+  end;
+  WingetPath := FindWinget;
+  if WingetPath = '' then begin
+    AddUninstallNote(Notes, ComponentName + ': Windows Package Manager was not found. Remove it ' +
+      'from Settings > Apps.');
+    Exit;
+  end;
+  if not Exec(WingetPath, 'uninstall --exact --id ' + PackageId + ' --source winget',
+    '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+    AddUninstallNote(Notes, ComponentName + ': Windows Package Manager could not start (' +
+      SysErrorMessage(ResultCode) + ').')
+  else if ResultCode <> 0 then
+    AddUninstallNote(Notes, ComponentName + ': ' + WingetFailureText(ResultCode) +
+      ' Remove it from Settings > Apps.')
+  else
+    Log(ComponentName + ' was removed.');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Notes: String;
+begin
+  if CurUninstallStep <> usUninstall then
+    Exit;
+  if UninstallSilent then begin
+    Log('Silent uninstall keeps the optional packages.');
+    Exit;
+  end;
+  Notes := '';
+  RemoveBundledRclone(Notes);
+  RemoveWingetPackage('Everything', Notes);
+  RemoveWingetPackage('Git', Notes);
+  RemoveWingetPackage('WinFsp', Notes);
+  if Notes <> '' then
+    MsgBox('Lucis Rover was removed, but some optional packages were not:' + NL + Notes,
+      mbInformation, MB_OK);
 end;

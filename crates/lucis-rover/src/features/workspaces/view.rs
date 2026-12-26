@@ -3,6 +3,7 @@
 //! that weren't in a workspace are kept as "Previous tabs" when you switch, so nothing is lost.
 //! Stored in `workspaces.json`.
 
+use crate::ui::widgets::ButtonRole;
 use egui::{FontId, Id, Modal, Pos2, Rect, RichText, Sense, TextEdit, Ui, Vec2};
 
 use crate::theme::{self, Theme, glyph};
@@ -165,7 +166,9 @@ pub(super) fn switcher(
         ui.interact(pill, Id::unique("admin-pill"), Sense::hover())
             .on_hover_text("This window runs as administrator: file changes aren't limited by your normal permissions");
     }
-    let resp = resp.on_hover_text("Workspaces (Alt+Shift+1…9)");
+    let resp = resp
+        .on_hover_text("Workspaces (Alt+Shift+1…9)")
+        .button_role("Workspaces");
     let mut action = None;
     egui::Popup::menu(&resp)
         .width(260.0)

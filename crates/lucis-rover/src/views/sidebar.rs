@@ -1,5 +1,6 @@
 //! The left sidebar: bookmarks, quick access, recent folders, drives and WSL distros.
 
+use crate::ui::widgets::ButtonRole;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Layout, Response, ScrollArea, Ui};
@@ -739,6 +740,7 @@ impl App {
             None,
         )
         .on_hover_text("Settings (Ctrl+,)")
+        .button_role("Settings")
         .clicked()
         {
             action = Some(PlaceAction::Settings);
