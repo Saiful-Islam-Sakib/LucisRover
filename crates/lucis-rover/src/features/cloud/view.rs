@@ -151,18 +151,6 @@ pub(super) fn section(
     {
         action = Some(CloudAction::ReviewRecovery);
     }
-    if let Some(files) = cloud.snapshot_archives() {
-        let primary = files.primary.as_ref().map_or_else(
-            || "previously missing".into(),
-            |path| path.display().to_string(),
-        );
-        if ui.button("Show backup copies").on_hover_text(format!(
-            "Copies kept the last time you chose which settings to keep.\nEarlier settings: {primary}\nRecovery copy: {}\nKept settings: {}",
-            files.recovery.display(), files.live.display()
-        )).clicked() {
-            action = Some(CloudAction::ShowRecovery);
-        }
-    }
     if cloud.conns.is_empty() {
         let (resp, _) = crate::navtree::tree_row(
             ui,
