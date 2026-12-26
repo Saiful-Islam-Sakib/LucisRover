@@ -239,9 +239,7 @@ fn drive(
                 Err(error) => {
                     stopping = false;
                     report(
-                        format!(
-                            "Cloud disconnect is unconfirmed: {error}. Ownership and cache were retained; retry disconnect after inspection."
-                        ),
+                        format!("{error} The drive and its cached files were kept."),
                         &mut diagnostic,
                         updates,
                     )?;

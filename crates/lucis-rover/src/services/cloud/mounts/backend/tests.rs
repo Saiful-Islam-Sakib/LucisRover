@@ -169,7 +169,7 @@ fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     let Status::Error(error) = updates.recv_timeout(Duration::from_secs(10)).unwrap() else {
         panic!("An unconfirmed stop was not reported");
     };
-    assert!(error.contains("Ownership and cache were retained"));
+    assert!(error.contains("The drive and its cached files were kept"));
     assert!(task.try_take().is_none());
     thread::sleep(POLL + Duration::from_millis(20));
     assert_eq!(state.stop_calls.load(Ordering::Acquire), 1);

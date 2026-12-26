@@ -67,6 +67,8 @@ struct Prompt {
 #[serde(rename_all = "PascalCase")]
 struct Example {
     value: String,
+    #[serde(default)]
+    help: String,
 }
 
 // Derived structs alone also accept arrays; rclone's wire format requires objects.
@@ -118,8 +120,22 @@ fn parse_question(out: &str) -> Result<Step, String> {
         .ok_or(
             "rclone returned a continuation without a valid question. Configuration completion was not acknowledged.",
         )?;
+    // rclone offers a OneDrive account's drives in Microsoft's order, which can start with hidden
+    // system drives ("ODCMetadataArchive") that can't be opened; the user's own drive is named
+    // OneDrive.
+    let own_drive = (prompt.name == "config_driveid")
+        .then_some(prompt.examples.as_ref())
+        .flatten()
+        .and_then(|examples| {
+            examples
+                .iter()
+                .find(|Object(example)| example.help.starts_with("OneDrive ("))
+        })
+        .map(|Object(example)| example.value.clone());
     let answer = if prompt.name == "config_refresh_token" {
         "false".to_owned()
+    } else if let Some(drive) = own_drive {
+        drive
     } else if !prompt.default_str.is_empty() {
         prompt.default_str
     } else {
@@ -169,6 +185,30 @@ mod tests {
                 answer: "abc".into(),
             }
         );
+    }
+
+    #[test]
+    fn a_onedrive_account_uses_its_own_drive_not_the_first_system_drive() {
+        let q = parse_question(
+            r#"{"State":"s","Option":{"Name":"config_driveid","DefaultStr":"b!meta","Examples":[
+            {"Value":"b!meta","Help":"ODCMetadataArchive (personal)"},
+            {"Value":"A104","Help":"OneDrive (personal)"},
+            {"Value":"A104","Help":"Bundles_b896 (personal)"}]},"Error":""}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            q,
+            Step::Question {
+                state: "s".into(),
+                answer: "A104".into(),
+            }
+        );
+        let q = parse_question(
+            r#"{"State":"s","Option":{"Name":"config_driveid","DefaultStr":"b!docs","Examples":[
+            {"Value":"b!docs","Help":"Documents (business)"}]},"Error":""}"#,
+        )
+        .unwrap();
+        assert!(matches!(q, Step::Question { answer, .. } if answer == "b!docs"));
     }
 
     #[test]

@@ -41,6 +41,22 @@ impl Reconciliation {
     }
 }
 
+/// What a check of rclone's settings found, for a change whose result is still unknown.
+fn describe(inspection: &Inspection) -> String {
+    let found = if inspection.remote_absent {
+        "rclone has no settings for this connection."
+    } else if inspection.saved_fields_match {
+        "rclone has the new settings, but whether the sign-in or password works can't be checked from them."
+    } else if inspection.previous_fields_match {
+        "rclone still has the earlier settings."
+    } else {
+        "rclone's settings match neither the earlier nor the new ones."
+    };
+    format!(
+        "{found} Nothing was changed. To move on, choose Sort out this change…, remove the connection and add it again."
+    )
+}
+
 /// An unconfirmed request to add a connection that rclone has no remote for created nothing:
 /// the app's own list only gains a connection once a request is confirmed, so clearing it loses
 /// nothing. Any other unconfirmed outcome stays for the user to resolve.
@@ -136,10 +152,12 @@ impl CloudState {
         let mut notice = None;
         if errors.is_empty() {
             match inspection {
-                None => notice = Some(
-                    "Cloud verification was cancelled; its request and receipt remain unresolved."
-                        .into(),
-                ),
+                None => {
+                    notice = Some(
+                        "Checking was cancelled. Nothing changed; the change is still unfinished."
+                            .into(),
+                    )
+                }
                 Some(inspection)
                     if !pending.apply && created_nothing(&pending.record, &inspection) =>
                 {
@@ -165,24 +183,7 @@ impl CloudState {
                     }
                 }
                 Some(inspection) if !pending.apply => {
-                    notice = Some(format!(
-                        "Backend check: requested public settings {}; previous public settings {}; remote {}. Passwords and the signed-in account were not verified. The retained receipt was not changed.",
-                        if inspection.saved_fields_match {
-                            "match"
-                        } else {
-                            "do not match"
-                        },
-                        if inspection.previous_fields_match {
-                            "match"
-                        } else {
-                            "do not match"
-                        },
-                        if inspection.remote_absent {
-                            "is absent"
-                        } else {
-                            "exists"
-                        },
-                    ));
+                    notice = Some(describe(&inspection));
                 }
                 Some(inspection) => {
                     if pending
@@ -206,11 +207,11 @@ impl CloudState {
                             });
                         self.persistence_error = result.as_ref().err().cloned();
                         match result {
-                            Ok(()) => notice = Some("The known cloud outcome was applied offline. Automatic connections are off; connect explicitly when ready. Passwords/accounts were not reverified and no backend write was replayed.".into()),
+                            Ok(()) => notice = Some("The finished change was recorded. Cloud drives stay disconnected until you connect them.".into()),
                             Err(error) => errors.push(format!("The known outcome is retained, but its offline metadata could not be saved: {error}")),
                         }
                     } else {
-                        errors.push("Fresh backend readback disagrees with the known receipt. The request and receipt were kept; no metadata or backend change was applied.".into());
+                        errors.push("rclone's settings don't match the result this change reported, so nothing was recorded. Choose Sort out this change… to move on.".into());
                     }
                 }
             }

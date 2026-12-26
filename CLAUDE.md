@@ -209,7 +209,7 @@ Other open items, recorded in PROGRESS and not yet scheduled:
 
 - Goal 05: clean install, signed in-app update, repair, uninstall, offline install,
   already-equipped machine, accepted optional installs, About and Recycle Bin passed on
-  2026-12-26 in the Hyper-V VM `LucisTest`. Cloud accounts remain (they need the owner).
+  2026-12-26 in the Hyper-V VM `LucisTest`. Cloud accounts (OneDrive) passed on 2026-12-27 there too.
 - The findings from those runs were fixed on 2026-12-26 (see PROGRESS). Uninstall now asks
   about the bundled `tools\rclone.exe` and the WinGet packages setup installed (owner decision).
 - `docs/LIVE_TESTS.md`: manual pre-release checks for the full-path launches (#17), the elevated

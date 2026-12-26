@@ -78,7 +78,8 @@ pub(super) fn section(
         .as_ref()
         .and_then(cloud::Metadata::recovery_warning)
     {
-        ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).wrap());
+        // One line in the narrow sidebar; egui shows the whole text on hover.
+        ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).truncate());
     }
     if let Some(progress) = cloud.configuration_progress() {
         ui.horizontal_wrapped(|ui| {
@@ -92,50 +93,42 @@ pub(super) fn section(
     if let Some(record) = cloud.pending_change()
         && !cloud.configuration_running()
     {
-        ui.add(egui::Label::new(RichText::new(
-            "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
-        ).color(t.warn)).wrap());
-        if ui.button("Recheck backend").on_hover_text(
-            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts. An unfinished new connection that rclone has no trace of is cleared."
+        let name = &record.change.connection().name;
+        ui.add(egui::Label::new(RichText::new(format!("{name}: last change unconfirmed")).color(t.warn)).truncate())
+            .on_hover_text(format!(
+                "Lucis Rover couldn't confirm whether your last change to {name} finished. Cloud drives won't connect automatically, and connections can't be added, until this is sorted out."
+            ));
+        if ui.button("Check again").on_hover_text(
+            "Looks at rclone's saved settings without changing anything. If a new connection left nothing behind, the change is cleared."
         ).clicked() {
             action = Some(CloudAction::Recheck);
         }
         if matches!(record.receipt, Some(cloud::Receipt::Saved | cloud::Receipt::Deleted | cloud::Receipt::Unchanged))
             && cloud.recovery_path().is_none()
-            && ui.button("Apply known receipt offline").on_hover_text(
-                "Recheck the known outcome, apply metadata only, and disable automatic connections. Backend writes are never replayed."
+            && ui.button("Use the known result").on_hover_text(
+                "The change is known to have finished: check rclone's settings once more and record it here. Drives stay disconnected until you connect them."
             ).clicked()
         {
             action = Some(CloudAction::ResolveKnown);
         }
-        ui.add(
-            egui::Label::new(
-                RichText::new(
-                    "Checks compare public settings, not passwords or the signed-in account.",
-                )
-                .color(t.muted),
-            )
-            .wrap(),
-        );
     }
     if let Some(message) = cloud.reconciliation_message() {
-        ui.add(egui::Label::new(RichText::new(message).color(t.muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(message).color(t.muted)).truncate());
     }
     if let Some(error) = &cloud.persistence_error {
         crate::ui::widgets::error_text(ui, t.danger, error);
         if ui.button("Retry saving cloud connections").clicked() {
             action = Some(CloudAction::RetrySave);
         }
-        if ui.button("Preserve a recovery snapshot").on_hover_text(
-            "Keep pending settings beside cloud.json without replacing it. Reconciliation is still required; exporting does not bypass live close protection."
+        if ui.button("Save a copy of the changes").on_hover_text(
+            "Saves the unsaved cloud settings in a separate file next to cloud.json, without replacing it. You still choose which settings to keep afterwards."
         ).clicked() {
             action = Some(CloudAction::RecoverSave);
         }
     }
     if let Some(path) = cloud.recovery_path() {
-        ui.add(egui::Label::new(RichText::new(
-            "Cloud recovery is pending. Automatic connections and configuration changes are paused."
-        ).color(t.warn)).wrap());
+        ui.add(egui::Label::new(RichText::new("Two versions of cloud settings").color(t.warn)).truncate())
+            .on_hover_text("Two versions of the cloud settings exist. Choose which to keep; until then, cloud drives won't connect automatically and connections can't be changed.");
         if ui
             .button("Show recovery folder")
             .on_hover_text(path.display().to_string())
@@ -148,8 +141,12 @@ pub(super) fn section(
         || cloud.pending_change().is_some()
         || cloud.persistence_pending())
         && !cloud.configuration_running()
-        && ui.button("Review retained snapshots").on_hover_text(
-            "Choose a version with immutable archives of all inputs, or explicitly remove unresolved shortcuts without changing the backend."
+        && ui.button(if cloud.recovery_path().is_some() || cloud.persistence_pending() {
+            "Choose which settings to keep…"
+        } else {
+            "Sort out this change…"
+        }).on_hover_text(
+            "Opens a window to choose which cloud settings to keep, or to remove the connection whose change didn't finish from Lucis Rover. Copies of every version are kept, and nothing in rclone or in the cloud is changed."
         ).clicked()
     {
         action = Some(CloudAction::ReviewRecovery);
@@ -159,8 +156,8 @@ pub(super) fn section(
             || "previously missing".into(),
             |path| path.display().to_string(),
         );
-        if ui.button("Show preserved snapshots").on_hover_text(format!(
-            "Last confirmed recovery.\nOriginal primary: {primary}\nRecovery copy: {}\nAccepted snapshot: {}",
+        if ui.button("Show backup copies").on_hover_text(format!(
+            "Copies kept the last time you chose which settings to keep.\nEarlier settings: {primary}\nRecovery copy: {}\nKept settings: {}",
             files.recovery.display(), files.live.display()
         )).clicked() {
             action = Some(CloudAction::ShowRecovery);
@@ -443,7 +440,8 @@ pub(super) fn dialog(
                         t.danger,
                     );
                     ui.add_space(20.0);
-                    crate::ui::widgets::error_text(ui, t.danger, e);
+                    // Stacked, so Details opens full width under the message, not in a column.
+                    ui.vertical(|ui| crate::ui::widgets::error_text(ui, t.danger, e));
                 });
                 if scroll_to_error {
                     r.response.scroll_to_me(Some(egui::Align::Max));

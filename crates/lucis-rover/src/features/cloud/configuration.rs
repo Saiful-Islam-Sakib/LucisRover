@@ -353,7 +353,16 @@ impl CloudState {
             }
         }
         self.configuration.progress.clear();
-        self.configuration.error = (!pending.errors.is_empty()).then(|| pending.errors.join("\n"));
+        let error = pending.errors.join("\n");
+        // Advice says what to do next, so it's only added when the change is known to have left
+        // nothing behind; a saved or unresolved change keeps its own words first.
+        self.configuration.error = (!pending.errors.is_empty()).then(|| {
+            if pending.receipt == Some(Receipt::Unchanged) {
+                super::advice::explain_change(&error)
+            } else {
+                error
+            }
+        });
         self.resume_cloud_connections_if_ready();
         Some(Update {
             completed,
