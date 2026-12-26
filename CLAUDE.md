@@ -220,8 +220,8 @@ Other open items, recorded in PROGRESS and not yet scheduled:
 - UI: the crash-report dialog shipped on 2026-12-26; a Narrator pass is not wanted (owner).
 - WSL: copies within or between distributions keep Linux permissions, renamed copies included;
   Windows files have none to keep. Read-only, read-write and cold-start mounts passed in the VM.
-- When OpenGL can't open the window, the app restarts itself with DirectX 12 (`main.rs`); seen
-  failing in a Hyper-V basic console, where the fallback itself wasn't exercised yet.
+- When OpenGL can't open the window, the app restarts itself with DirectX 12 (`main.rs`);
+  checked live in a Hyper-V basic console session on 2026-12-26.
 - SignPath Authenticode signing.
 - The helper's 30-second limit on the drive-health PowerShell read ran out once, on the VM's
   first boot after setup; a later cold boot took 6.7 s, so the limit was kept.
