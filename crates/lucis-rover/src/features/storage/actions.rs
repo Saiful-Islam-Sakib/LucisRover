@@ -381,6 +381,45 @@ impl Storage {
         }
     }
 
+    /// Drops a Linux mount record the app can no longer check or unmount, for example because
+    /// its partition or distribution is gone. No Linux command runs; the user confirms the disk
+    /// is no longer attached to WSL.
+    pub(super) fn forget_linux_record(&mut self, record: &LinuxMount) -> Result<(), String> {
+        if self.actions_running() {
+            return Err(
+                "Wait for the current storage request before forgetting a Linux mount record."
+                    .into(),
+            );
+        }
+        let before = self.linux_mounts.len();
+        self.linux_mounts.retain(|existing| existing != record);
+        if before == self.linux_mounts.len() {
+            return Err("That Linux mount record no longer exists.".into());
+        }
+        self.mounts_dirty = true;
+        Ok(())
+    }
+
+    /// Records with no present Linux partition to show their Check and Unmount buttons on.
+    pub(super) fn orphaned_linux_records(&self, snapshot: &Snapshot) -> Vec<LinuxMount> {
+        self.linux_mounts
+            .iter()
+            .filter(|record| {
+                !snapshot.disks.iter().any(|disk| {
+                    disk.number == record.disk_number
+                        && disk.size == record.disk_size
+                        && disk.serial == record.disk_serial
+                        && disk.partitions.iter().any(|part| {
+                            part.number == record.partition_number
+                                && (part.ptype.is_linux()
+                                    || part.probed.as_ref().is_some_and(|fs| fs.kind.is_linux()))
+                        })
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     fn forget_mount(&mut self, target: &LinuxTarget) {
         let before = self.linux_mounts.len();
         self.linux_mounts.retain(|record| !record.matches(target));
