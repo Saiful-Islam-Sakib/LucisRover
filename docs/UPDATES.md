@@ -63,6 +63,11 @@ shortcuts and an optional desktop shortcut. The long-path Windows setting is **u
 changing it requires explicit selection and administrator approval, and only affects
 applications that support long paths.
 
+After an in-app update, the new version updates the version and name shown in Windows' Apps &
+features once it has started, for a per-user install whose recorded folder is the one it runs
+from. Per-machine installs keep the version setup wrote until setup runs again, because changing
+that entry needs administrator rights.
+
 Uninstall removes setup-tracked application files and shortcuts, not entire `app`/`downloads`
 trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
 for manual review, as can the app's user configuration. Separately installed tools and the
