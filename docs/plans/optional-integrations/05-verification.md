@@ -153,6 +153,10 @@ running-WSL termination, disk attachment/mount or Recycle Bin mutation was attem
 
 ### Remaining acceptance work
 
+*(2026-12-26: clean per-user install with every preselected option unticked, signed in-app
+update 0.1.1 → 0.1.2, repair with the 0.1.2 setup and uninstall passed in a Hyper-V VM with the
+published installers; see PROGRESS. The items below are otherwise unchanged.)*
+
 - Use a published production payload (v0.1.0, v0.1.1 and v0.1.2 have been released) and correct
   upstream license text in the remaining installed scenarios; retain build/source identity,
   payload hashes and installed notice readback.

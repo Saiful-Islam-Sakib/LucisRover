@@ -12,6 +12,47 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Goal 05 install/update/uninstall in a VM, live check 1.9, and the address-bar star
+(2026-12-26):** run in the Hyper-V VM `LucisTest` (clean Windows 11 Pro 26300, WinGet present,
+no PowerShell 7 or Git) with the published v0.1.1 and v0.1.2 installers, whose SHA-256 matched
+each release's `SHA256SUMS.txt`. Setup pages were driven through UI Automation, the app through
+the scripted-input harness, with a screenshot and process log for each step.
+
+- Clean per-user install of v0.1.1, every option unticked: setup preselects Everything, Git and
+  rclone/WinFsp in v0.1.1 and v0.1.2 (the `.iss` on `dev` now leaves them unticked); all three
+  and the desktop shortcut were unticked, and the Ready page listed no tasks. Result: launcher,
+  `versions.json` and `app\0.1.1` (app, helper, LICENSE, NOTICE, THIRD-PARTY-NOTICES) under
+  `%LOCALAPPDATA%\Programs\LucisRover`, a per-user uninstall entry and a Start-menu shortcut,
+  no desktop shortcut. No `winget`, `msiexec` or download process started during setup, and
+  Everything, Git, rclone and WinFsp stayed absent.
+- Signed in-app update: v0.1.1 offered 0.1.2 by itself; **Install 0.1.2** read the release,
+  `update.json` and signatures with `curl.exe` and downloaded the package (512 MiB limit), then
+  staged `app\0.1.2` and set `versions.json` `current` to 0.1.2 ("Restart to start using it").
+  The next start ran `app\0.1.2` ("You have the latest version"); 0.1.1 was kept. v0.1.1 starts
+  `curl.exe` by bare name (pinned to System32 since #14).
+- Repair/upgrade with the v0.1.2 setup: it kept the per-user mode, re-ticked the three optional
+  components (unticked again), and only ran `LucisRover.exe --select-installed-version "0.1.2"`.
+  The uninstall entry then read 0.1.2.
+- Uninstall: removed the programs, both versions' binaries and notices, `versions.json`, the
+  uninstall entry and Start-menu folder. Left, as `docs/UPDATES.md` allows: `trust.json`,
+  `update-artifacts.json`, `.started-ok` markers and the 0.1.1 configuration backup. Other
+  software (OneDrive, WSL, Edge, WebView2, Copilot) and the long-path setting were untouched.
+- Found: after an in-app update the Windows uninstall entry keeps the old `DisplayVersion`
+  (0.1.1 until setup ran again); nothing in the app writes it. Not fixed.
+- Live check 1.9 passed: UAC, `reg.exe` started by the app, `LongPathsEnabled=1`, Settings shows
+  "On in Windows".
+- Drive-health follow-ups: on a cold boot of the VM the helper's health query took 6.7 s, then
+  3–5 s, so the earlier 30-second timeout was the VM's first boot after setup, not a cold start;
+  the limit stays. Opening Health without **Read more** started no helper and no UAC prompt in
+  two minutes; the host's two helper launches from one Health click did not reproduce.
+- Fixed: at narrow widths the address bar's current folder ran under the bookmark star, because
+  the deepest breadcrumb was always kept even when wider than the box and the "…" marker was not
+  counted. `fit_crumbs` in `views/topbar.rs` now measures with the drawn spacing and, when even
+  the current folder does not fit, shows it alone, shortened, without the marker. Unit tests;
+  captures at 700x500, 640x420 dual pane and 1200x760 were checked by eye.
+- Not run yet: offline install, already-equipped machine, accepted optional installs, Settings
+  › About against installed components, Recycle Bin, cloud accounts, 2.3. Goal 05 stays open.
+
 **Live checklist sections 2 and 4, and two disk-management fixes (2026-12-26):** host UAC is set
 to elevate without prompting, so the elevated steps ran in a Hyper-V VM (`LucisTest`: Windows 11
 Pro 26300, unactivated, local account, Windows Update off) on a release build, through the same
