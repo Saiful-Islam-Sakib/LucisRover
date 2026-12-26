@@ -62,6 +62,21 @@ pub(crate) fn group_break(ui: &mut Ui, slot: &mut GlassSlot, h: f32) {
     }
 }
 
+/// For click areas drawn by hand: tells assistive technology the area is a button with this
+/// name, instead of an unnamed custom element.
+pub(crate) trait ButtonRole {
+    fn button_role(self, name: impl Into<String>) -> Self;
+}
+
+impl ButtonRole for Response {
+    fn button_role(self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        let enabled = self.enabled();
+        self.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+        self.accessible_name(name)
+    }
+}
+
 /// A 32 × 32 borderless icon button (navigation row, command strip).
 pub fn icon_button(ui: &mut Ui, g: char, enabled: bool) -> Response {
     icon_button_sized(ui, g, enabled, 32.0, 16.0)
@@ -84,6 +99,8 @@ pub fn icon_button_sized(ui: &mut Ui, g: char, enabled: bool, side: f32, size: f
         t.faint.gamma_multiply(0.6)
     };
     paint_glyph(ui, rect.center(), g, size, color);
+    // Reported to assistive technology as a button; callers add the name.
+    resp.widget_info(|| egui::WidgetInfo::new(egui::Role::Button));
     resp
 }
 
@@ -135,6 +152,7 @@ pub fn command_button(
             t.muted,
         );
     }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
 

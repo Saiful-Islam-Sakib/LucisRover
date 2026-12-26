@@ -2,6 +2,7 @@
 //! sidebar) and the navigation row (history buttons, breadcrumb address box, filter box). Both
 //! show the active side, like Files' dual-pane mode.
 
+use crate::ui::widgets::ButtonRole;
 use eframe::egui::{
     self, CornerRadius, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui,
     UiBuilder, Vec2,
@@ -263,7 +264,7 @@ impl App {
             "New tab ({}). Drop a tab here to move it to the end",
             shortcut_text(ui.ctx(), Cmd::NewTab)
         ))
-        .accessible_name("New tab");
+        .button_role("New tab");
         if drop_on.is_some() {
             self.navigation.drop_hover = drop_on;
         }
@@ -451,7 +452,7 @@ impl App {
                         .desired_width(inner.width()),
                 )
             });
-            let resp = resp.inner;
+            let resp = resp.inner.accessible_name("Address");
             if std::mem::take(&mut self.navigation.sides[s].focus_address) {
                 resp.request_focus();
                 // Like Explorer: the whole path is selected, so typing replaces it.
@@ -544,7 +545,7 @@ impl App {
                 },
                 shortcut_text(ui.ctx(), Cmd::ToggleFavorite)
             ))
-            .accessible_name(if fav {
+            .button_role(if fav {
                 "Edit this bookmark"
             } else {
                 "Bookmark this location"
@@ -635,7 +636,7 @@ impl App {
             ui.painter().galley(Pos2::new(x + 5.0, y), g, t.text);
             let resp = resp
                 .on_hover_text(display_path(&path))
-                .accessible_name(format!("Open {}", display_path(&path)));
+                .button_role(format!("Open {}", display_path(&path)));
             if resp.middle_clicked() {
                 new_tab = Some(path);
             } else if resp.clicked() {
@@ -649,7 +650,8 @@ impl App {
         let edit = bg.clicked();
         bg.on_hover_text(
             "Click to type a path (Ctrl+L). Middle-click a folder to open it in a new tab",
-        );
+        )
+        .button_role("Type a path");
         if star_clicked {
             self.navigation.active = s;
             self.run(Cmd::ToggleFavorite);
@@ -730,6 +732,11 @@ impl App {
                     shortcut_text(ui.ctx(), Cmd::Search)
                 )
             })
+            .button_role(if has_text {
+                "Clear search"
+            } else {
+                "Search inside files"
+            })
             .clicked();
 
         let inner =
@@ -752,7 +759,8 @@ impl App {
                         .desired_width(inner.width()),
                 )
             })
-            .inner;
+            .inner
+            .accessible_name("Search this folder and subfolders");
         if std::mem::take(&mut self.navigation.sides[s].focus_filter) {
             resp.request_focus();
         }
@@ -928,19 +936,6 @@ fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn breadcrumbs_that_fit_are_all_shown() {
-        let fit = fit_crumbs(&[20.0, 30.0, 40.0], 500.0);
-        assert_eq!(
-            fit,
-            CrumbFit {
-                first: 0,
-                truncated: false,
-                last_max: None
-            }
-        );
-    }
-
     fn total(w: NavWidths) -> f32 {
         w.address + w.search + FIELD_GAPS + if w.tools { TOOLS_W } else { 0.0 }
     }
@@ -975,6 +970,19 @@ mod tests {
         let roomy = nav_widths(ADDRESS_MIN + SEARCH_MIN + TOOLS_W + FIELD_GAPS, true);
         assert!(roomy.tools);
         assert_eq!((roomy.address, roomy.search), (ADDRESS_MIN, SEARCH_MIN));
+    }
+
+    #[test]
+    fn breadcrumbs_that_fit_are_all_shown() {
+        let fit = fit_crumbs(&[20.0, 30.0, 40.0], 500.0);
+        assert_eq!(
+            fit,
+            CrumbFit {
+                first: 0,
+                truncated: false,
+                last_max: None
+            }
+        );
     }
 
     #[test]
