@@ -84,8 +84,10 @@ pub fn launch_exe() -> io::Result<PathBuf> {
     }
 }
 
-/// Called every frame; after the second one, tells the launcher this version starts fine.
-pub fn frame_drawn() -> Result<(), String> {
+/// Called every frame; after the second one, tells the launcher this version starts fine and
+/// points the installer's Apps & features entry at it. Returns a notice when only that entry
+/// couldn't be updated.
+pub fn frame_drawn() -> Result<Option<String>, String> {
     static FRAMES: AtomicU32 = AtomicU32::new(0);
     if FRAMES.fetch_add(1, AtomicOrdering::Relaxed) == 2
         && let Some(l) = layout()
@@ -93,8 +95,13 @@ pub fn frame_drawn() -> Result<(), String> {
         l.mark_healthy(VERSION).map_err(|error| {
             format!("Startup health acknowledgment failed: {error}. Existing files were kept; the launcher may not recognize this version as having started.")
         })?;
+        if let Err(error) = l.sync_uninstall_entry(VERSION) {
+            return Ok(Some(format!(
+                "Couldn't update the version shown in Windows' Apps & features: {error}"
+            )));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub fn retain_running_version() -> io::Result<()> {

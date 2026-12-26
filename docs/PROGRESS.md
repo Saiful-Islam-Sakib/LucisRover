@@ -12,6 +12,132 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Remaining Goal 05 scenarios, live check 2.3, DPI and accessibility passes in the VM, and
+fixes for the uninstall entry and two WSL gaps (2026-12-26):** in the Hyper-V VM `LucisTest`
+(Windows 11 Pro 26300, WSL 3.0.5.0, Ubuntu 24.04 imported offline from the cloud-images rootfs
+with a verified SHA-256), with the published v0.1.2 installer, a release build of the address-bar
+fix and debug builds of this branch, through the scripted-input harness and UI Automation, with
+the owner clicking each UAC prompt.
+
+- **2.3 passed.** A 1 GB VHDX added to the VM as a SCSI disk, GPT with a Linux partition
+  formatted ext4 inside WSL. **Mount read-only**: UAC, the helper ran `wsl --mount --bare`, the
+  app mounted the exact partition with `ro,noload` (`findmnt`: `ro,norecovery`; `touch` failed
+  with "Read-only file system"), a tab opened at `physicaldrive1-part1` and Quick Look read the
+  test file. **Unmount** ran `umount`, then UAC, then the helper detached the disk; Windows
+  showed it Online again. A cancelled Unmount UAC prompt was handled safely (state unknown, no
+  retry). The disk was removed and deleted afterwards.
+- Fixed (found in 2.3): the first mount failed with "Couldn't read WSL mount state: It took too
+  long" when Ubuntu was stopped on a freshly booted VM, because the `uname -r` check that wakes
+  WSL had the 30-second read limit. Mount changes now begin with a separate start step with a
+  3-minute limit (`Bridge::start`, `START_TIMEOUT` in `services/wsl.rs`); the test bridge fails
+  any test whose kernel check uses the ordinary read. A warm restart now took 8.4 s
+  (`wsl --shutdown`) and 5.2 s (distro only). The full mount was not repeated on a cold VM.
+- Fixed (found in 2.3): in the Storage dialog the partition buttons sat in one row, so
+  **Unmount** of a mounted Linux partition was pushed past the right edge. The row now wraps
+  (`partition_row` in `features/storage/view.rs`); checked live in the VM.
+- Fixed: copies within one WSL distribution lost their Linux permissions (9P creates files with
+  default modes). After a copy whose sources and top-level results are all in one
+  distribution, the app copies each source's permission bits onto its copy inside Linux
+  (`chmod --reference`, folders recursively, symbolic links skipped), as the distribution's
+  default user, in chunks well under the command-line limit; a failure is a warning on the
+  finished copy (`keep_linux_modes` in `features/jobs/controller.rs`, `linux_copy_pairs` and
+  `copy_linux_modes` in `services/wsl.rs`). Renamed copies ("x - Copy") and copies between
+  Windows and Linux are left as before. Live in the VM, the same copy of a 600 file, a 755
+  script and a 700 folder holding a 640 file gave 644/644/755/644 with the release build and
+  600/755/700/640 with this branch.
+- Fixed: after an in-app update Windows' Apps & features entry kept the old version. After the
+  startup health acknowledgement the app now sets `DisplayVersion` and, when it is still the
+  name setup wrote, `DisplayName` of the per-user entry
+  `{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1`, but only when its `InstallLocation` resolves to
+  the running install's folder (`lucis-rover-launcher/src/uninstall_entry.rs`, registry access
+  in `lucis-rover-platform/src/uninstall_entry.rs`). It never creates an entry; per-machine
+  entries (HKLM) need elevation and are left to setup. A failure is a notice. Live in the VM:
+  after a silent per-user install of v0.1.2, the entry was set back to 0.1.1 and this branch's
+  build put in `app\0.1.2`; one start changed it to 0.1.2. The same build started from another
+  folder left the entry alone.
+- **Offline install passed.** With the VM's network adapter disconnected, v0.1.2 setup with all
+  three optional components ticked installed the app and the bundled rclone, started WinGet three
+  times and listed each failure with exit code -1978335217 (0x8A15000F) and "No automatic retry
+  was made". The app ran offline; Updates reported curl's "Could not resolve host"; Components
+  showed "Not verified" until **Recheck components**, then rclone 1.76.1 managed by Lucis Rover
+  and the others with Install buttons.
+- **Already-equipped machine and accepted optional installs passed.** Settings › Components ›
+  Install Git ran WinGet and installed Git 2.56.1 (the close guard showed "A component request is
+  still running" meanwhile). Setup then greyed out the Git row ("Already detected; setup will
+  leave it unchanged"); with Cloud ticked, WinGet installed WinFsp 2.2.26323. Uninstall removed
+  the app and kept Git and WinFsp.
+- **Settings › About passed:** version 0.1.2, build `45b054d7cd6d` (the `v0.1.2` tag's commit),
+  x86_64, Windows 10.0.26300; installed components rclone 1.76.1 (bundled), WinFsp 2.2.26323.0,
+  Git 2.56.1, WSL 3.0.5.0; the system-information preview appears before copying; the notices
+  are present.
+- **Recycle Bin passed:** Delete sent a file to the Bin (checked through `Shell.Application`);
+  Ctrl+Z after an app restart restored it with its content and left the Bin empty;
+  Shift+Delete asked for confirmation, Cancel kept the file and confirming removed it without
+  using the Bin.
+- **High-DPI pass:** Windows scaling set through `LogPixels` and a VM reboot at 125 %, 150 %
+  and 200 %: the main window, Settings, Storage and the 640-pixel dual pane lay out correctly;
+  at 200 % the Settings sidebar scrolls.
+- **Accessibility pass:** UI Automation shows the AccessKit tree: window title, tabs, the
+  Navigation tree with expand buttons, toolbar buttons named with their shortcuts, breadcrumbs,
+  column headers and the Files list with named items. Keyboard only: Tab moves focus visibly,
+  arrows and Enter open folders, Ctrl+L takes a typed path, Shift+F10 opens the context menu.
+  Narrator was not run.
+- Found, not fixed: the installer's Cloud task label is too long, so its checkbox scrolls out of
+  view on the partly-equipped page; setup shows WinGet's raw exit code instead of "no internet";
+  Updates says "Update download failed" for a failed release check; Components shows "Not
+  verified" before the first recheck; a reinstall warns "Folder exists" because of files
+  uninstall leaves; the bundled `tools\rclone.exe` (84 MB) and its licence stay after uninstall
+  (`uninsneveruninstall`); `NOTICE` names "Third-party notices" but About calls the section
+  "Compiled Rust dependency notices"; at the 640-pixel minimum width the search box is cut off
+  at the right edge; most buttons have the UIA role Custom rather than Button and the search box
+  has no accessible name; the VM's inventory warns "Disk 0 media type is unavailable
+  (0x8007001F)".
+- Goal 05 still needs cloud accounts. Checks: fmt, Clippy, the workspace tests, UI smoke with
+  wgpu and glow, and the perf gate pass.
+
+**Goal 05 install/update/uninstall in a VM, live check 1.9, and the address-bar star
+(2026-12-26):** run in the Hyper-V VM `LucisTest` (clean Windows 11 Pro 26300, WinGet present,
+no PowerShell 7 or Git) with the published v0.1.1 and v0.1.2 installers, whose SHA-256 matched
+each release's `SHA256SUMS.txt`. Setup pages were driven through UI Automation, the app through
+the scripted-input harness, with a screenshot and process log for each step.
+
+- Clean per-user install of v0.1.1, every option unticked: setup preselects Everything, Git and
+  rclone/WinFsp in v0.1.1 and v0.1.2 (the `.iss` on `dev` now leaves them unticked); all three
+  and the desktop shortcut were unticked, and the Ready page listed no tasks. Result: launcher,
+  `versions.json` and `app\0.1.1` (app, helper, LICENSE, NOTICE, THIRD-PARTY-NOTICES) under
+  `%LOCALAPPDATA%\Programs\LucisRover`, a per-user uninstall entry and a Start-menu shortcut,
+  no desktop shortcut. No `winget`, `msiexec` or download process started during setup, and
+  Everything, Git, rclone and WinFsp stayed absent.
+- Signed in-app update: v0.1.1 offered 0.1.2 by itself; **Install 0.1.2** read the release,
+  `update.json` and signatures with `curl.exe` and downloaded the package (512 MiB limit), then
+  staged `app\0.1.2` and set `versions.json` `current` to 0.1.2 ("Restart to start using it").
+  The next start ran `app\0.1.2` ("You have the latest version"); 0.1.1 was kept. v0.1.1 starts
+  `curl.exe` by bare name (pinned to System32 since #14).
+- Repair/upgrade with the v0.1.2 setup: it kept the per-user mode, re-ticked the three optional
+  components (unticked again), and only ran `LucisRover.exe --select-installed-version "0.1.2"`.
+  The uninstall entry then read 0.1.2.
+- Uninstall: removed the programs, both versions' binaries and notices, `versions.json`, the
+  uninstall entry and Start-menu folder. Left, as `docs/UPDATES.md` allows: `trust.json`,
+  `update-artifacts.json`, `.started-ok` markers and the 0.1.1 configuration backup. Other
+  software (OneDrive, WSL, Edge, WebView2, Copilot) and the long-path setting were untouched.
+- Found: after an in-app update the Windows uninstall entry keeps the old `DisplayVersion`
+  (0.1.1 until setup ran again); nothing in the app writes it. Not fixed. *(superseded
+  2026-12-26: fixed, see the entry above.)*
+- Live check 1.9 passed: UAC, `reg.exe` started by the app, `LongPathsEnabled=1`, Settings shows
+  "On in Windows".
+- Drive-health follow-ups: on a cold boot of the VM the helper's health query took 6.7 s, then
+  3–5 s, so the earlier 30-second timeout was the VM's first boot after setup, not a cold start;
+  the limit stays. Opening Health without **Read more** started no helper and no UAC prompt in
+  two minutes; the host's two helper launches from one Health click did not reproduce.
+- Fixed: at narrow widths the address bar's current folder ran under the bookmark star, because
+  the deepest breadcrumb was always kept even when wider than the box and the "…" marker was not
+  counted. `fit_crumbs` in `views/topbar.rs` now measures with the drawn spacing and, when even
+  the current folder does not fit, shows it alone, shortened, without the marker. Unit tests;
+  captures at 700x500, 640x420 dual pane and 1200x760 were checked by eye.
+- Not run yet: offline install, already-equipped machine, accepted optional installs, Settings
+  › About against installed components, Recycle Bin, cloud accounts, 2.3. Goal 05 stays open.
+  *(superseded 2026-12-26: all but cloud accounts passed, see the entry above.)*
+
 **Live checklist sections 2 and 4, and two disk-management fixes (2026-12-26):** host UAC is set
 to elevate without prompting, so the elevated steps ran in a Hyper-V VM (`LucisTest`: Windows 11
 Pro 26300, unactivated, local account, Windows Update off) on a release build, through the same
@@ -330,7 +456,9 @@ matched, but mode 0600 became 0644, so POSIX-mode preservation is not claimed. A
 external-drop attempt and app symlink-following remain unverified. Ubuntu was not stopped and
 no disk was mounted; distro auto-start and `wsl --mount` remain open. WSL refresh is manual
 (F5). Focused platform tests and the evidence/scope are at
-[live WSL checks](plans/optional-integrations/evidence/2026-12-16-wsl/README.md).
+[live WSL checks](plans/optional-integrations/evidence/2026-12-16-wsl/README.md). *(superseded
+2026-12-26: copies within one distribution now keep their permissions, `wsl --mount` passed live
+check 2.3, and mount changes wait up to 3 minutes for a stopped distro; see the Status entry.)*
 
 The final WSL fallback worktree passes `cargo fmt --all -- --check`, strict locked
 workspace Clippy, locked workspace build and locked workspace tests (**1,341 passed, zero

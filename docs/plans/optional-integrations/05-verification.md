@@ -138,6 +138,11 @@ The stopped docker-desktop distro was not started to avoid interfering with Dock
 physical disk was attached or mounted. Thus stopped-distro auto-start and Linux partition
 mounting remain open acceptance work.
 App-level WSL basic file mutations have since passed as described above.
+*(2026-12-26: in the Hyper-V VM `LucisTest`, a read-only mount of an ext4 partition on a
+separate virtual disk passed (live check 2.3), mount changes now wait up to 3 minutes for a
+stopped distribution, and copies within one distribution keep their permissions (600/755/700/640
+kept, against 644/644/755/644 before). The offline, already-equipped, accepted-install, About
+and Recycle Bin scenarios also passed there; see PROGRESS. Cloud accounts remain.)*
 
 ### Host-side prerequisites and explicit exclusions
 
@@ -152,6 +157,10 @@ or approved disposable physical disk was supplied; no shared-host network interr
 running-WSL termination, disk attachment/mount or Recycle Bin mutation was attempted.
 
 ### Remaining acceptance work
+
+*(2026-12-26: clean per-user install with every preselected option unticked, signed in-app
+update 0.1.1 → 0.1.2, repair with the 0.1.2 setup and uninstall passed in a Hyper-V VM with the
+published installers; see PROGRESS. The items below are otherwise unchanged.)*
 
 - Use a published production payload (v0.1.0, v0.1.1 and v0.1.2 have been released) and correct
   upstream license text in the remaining installed scenarios; retain build/source identity,

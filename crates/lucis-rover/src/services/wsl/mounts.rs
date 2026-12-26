@@ -11,6 +11,8 @@ pub(crate) struct MountOutcome<T> {
 }
 
 pub(super) trait Bridge {
+    /// Runs `uname -r`, starting WSL and the distribution first if they are stopped.
+    fn start(&mut self, distro: &str) -> Result<Output, RunError>;
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError>;
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError>;
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String>;
@@ -20,6 +22,15 @@ pub(super) trait Bridge {
 pub(super) struct Native;
 
 impl Bridge for Native {
+    fn start(&mut self, distro: &str) -> Result<Output, RunError> {
+        capture_bytes(
+            &mut native_command(distro, &["uname", "-r"])?,
+            START_TIMEOUT,
+            None,
+            MAX_OUTPUT,
+        )
+    }
+
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
         capture_bytes(
             &mut native_command(distro, args)?,
@@ -122,7 +133,14 @@ impl<B: Bridge> Session<'_, B> {
 
     fn verify(&mut self) -> Result<(), Problem> {
         validate_distro(self.distro)?;
-        let release = self.text(&["uname", "-r"])?;
+        let output = self
+            .bridge
+            .start(self.distro)
+            .map_err(|error| format!("Couldn't start the WSL distribution: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("WSL read command failed: {}", process_message(&output)).into());
+        }
+        let release = decode_output(&output.stdout);
         if !is_wsl2_kernel(&release) {
             return Err(format!(
                 "The selected distribution is not running a verifiable WSL 2 kernel ({}).",

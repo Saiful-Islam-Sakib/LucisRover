@@ -106,8 +106,10 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if let Err(issue) = crate::update::frame_drawn() {
-            self.services.updater.report_health_issue(issue);
+        match crate::update::frame_drawn() {
+            Ok(None) => {}
+            Ok(Some(notice)) => self.notify(notice),
+            Err(issue) => self.services.updater.report_health_issue(issue),
         }
         self.poll_configuration();
         let update = self.services.updater.poll();

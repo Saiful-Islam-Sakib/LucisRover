@@ -566,28 +566,30 @@ impl App {
             t.muted,
         );
         // Lay out from the deepest folder back, so long paths keep the current folder visible.
-        let sep_w = 22.0;
-        let mut items = Vec::new();
-        let mut used = 0.0;
-        let mut truncated = false;
-        for (i, (label, path)) in crumbs.iter().enumerate().rev() {
-            let last = i + 1 == crumbs.len();
-            let g = theme::galley(
-                ui,
-                label,
-                if last { bold.clone() } else { font.clone() },
-                t.text,
-                260.0,
-            );
-            let w = g.size().x + 10.0 + if i > 0 { sep_w } else { 0.0 };
-            if used + w > avail.width() && !items.is_empty() {
-                truncated = true;
-                break;
-            }
-            used += w;
-            items.push((i, g, path.clone()));
+        let galleys: Vec<_> = crumbs
+            .iter()
+            .enumerate()
+            .map(|(i, (label, _))| {
+                let font = if i + 1 == crumbs.len() { &bold } else { &font };
+                theme::galley(ui, label, font.clone(), t.text, 260.0)
+            })
+            .collect();
+        let widths: Vec<f32> = galleys.iter().map(|g| g.size().x).collect();
+        let fit = fit_crumbs(&widths, avail.width());
+        let truncated = fit.truncated;
+        let mut items: Vec<_> = galleys
+            .into_iter()
+            .zip(&crumbs)
+            .enumerate()
+            .skip(fit.first)
+            .map(|(i, (g, (_, path)))| (i, g, path.clone()))
+            .collect();
+        if let (Some(max), Some(last)) = (fit.last_max, items.last_mut()) {
+            // Even the current folder alone is too wide: shorten its name instead of running
+            // under the bookmark star.
+            last.1 = theme::galley(ui, &crumbs[last.0].0, bold.clone(), t.text, max);
         }
-        items.reverse();
+        let sep_w = CRUMB_GAP + CRUMB_CHEVRON;
         let mut x = avail.left();
         let mut target = None;
         let mut new_tab = None;
@@ -806,6 +808,66 @@ impl App {
 
 /// The address and search field background: a glass pill with Liquid Glass, otherwise a
 /// rounded box; the accent border shows focus.
+/// Breadcrumb spacing, as drawn: padding around a label, the gap after it, the chevron before
+/// it and the leading "…" when outer folders are hidden.
+const CRUMB_PAD: f32 = 10.0;
+const CRUMB_GAP: f32 = 8.0;
+const CRUMB_CHEVRON: f32 = 14.0;
+const CRUMB_ELLIPSIS: f32 = 18.0;
+
+/// Which breadcrumbs fit: the first one shown, whether outer ones are hidden behind "…", and a
+/// maximum label width for the deepest one when even it alone does not fit.
+#[derive(Debug, PartialEq)]
+struct CrumbFit {
+    first: usize,
+    truncated: bool,
+    last_max: Option<f32>,
+}
+
+/// Width taken by the breadcrumbs from `first` to the end, label widths given in `widths`.
+fn crumb_span(widths: &[f32], first: usize) -> f32 {
+    let truncated = first > 0;
+    let mut x = if truncated { CRUMB_ELLIPSIS } else { 0.0 };
+    for (k, w) in widths.iter().enumerate().skip(first) {
+        if k > 0 && (k > first || truncated) {
+            x += CRUMB_CHEVRON;
+        }
+        x += w + CRUMB_PAD;
+        if k + 1 < widths.len() {
+            x += CRUMB_GAP;
+        }
+    }
+    x
+}
+
+/// Keeps as many breadcrumbs as fit in `avail` points, from the deepest folder back. When even
+/// the current folder does not fit, it is shown alone, without the "…" marker, and shortened.
+fn fit_crumbs(widths: &[f32], avail: f32) -> CrumbFit {
+    let Some(last) = widths.len().checked_sub(1) else {
+        return CrumbFit {
+            first: 0,
+            truncated: false,
+            last_max: None,
+        };
+    };
+    let mut first = last;
+    while first > 0 && crumb_span(widths, first - 1) <= avail {
+        first -= 1;
+    }
+    if crumb_span(widths, first) > avail {
+        return CrumbFit {
+            first: last,
+            truncated: false,
+            last_max: Some((avail - CRUMB_PAD).max(0.0)),
+        };
+    }
+    CrumbFit {
+        first,
+        truncated: first > 0,
+        last_max: None,
+    }
+}
+
 fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
     if t.liquid.is_some() {
         let r = t.card_radius().min(rect.height() / 2.0);
@@ -823,5 +885,60 @@ fn field_frame(ui: &Ui, rect: Rect, focused: bool, t: &Theme) {
             Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breadcrumbs_that_fit_are_all_shown() {
+        let fit = fit_crumbs(&[20.0, 30.0, 40.0], 500.0);
+        assert_eq!(
+            fit,
+            CrumbFit {
+                first: 0,
+                truncated: false,
+                last_max: None
+            }
+        );
+    }
+
+    #[test]
+    fn outer_breadcrumbs_hide_behind_an_ellipsis_that_is_counted() {
+        // 3 crumbs of 50: all = 3*(50+10) + 2*8 + 2*14 = 224; the last two behind "…" =
+        // 18 + 14 + 60 + 8 + 14 + 60 = 174.
+        assert_eq!(crumb_span(&[50.0; 3], 0), 224.0);
+        assert_eq!(crumb_span(&[50.0; 3], 1), 174.0);
+        let fit = fit_crumbs(&[50.0; 3], 200.0);
+        assert_eq!(
+            fit,
+            CrumbFit {
+                first: 1,
+                truncated: true,
+                last_max: None
+            }
+        );
+        // Without counting the ellipsis, 164 points looked enough for two crumbs.
+        assert_eq!(fit_crumbs(&[50.0; 3], 164.0).first, 2);
+    }
+
+    #[test]
+    fn a_current_folder_wider_than_the_box_is_shortened_not_overflowed() {
+        // Deepest crumb alone after "…": 18 + 14 + 80 + 10 = 122 > 60, so it is shown alone,
+        // without the marker that would leave its name no room, and shortened to 60 - 10.
+        let fit = fit_crumbs(&[30.0, 80.0], 60.0);
+        assert_eq!(
+            fit,
+            CrumbFit {
+                first: 1,
+                truncated: false,
+                last_max: Some(50.0)
+            }
+        );
+        // A single crumb (a drive root) only loses its padding.
+        assert_eq!(fit_crumbs(&[80.0], 50.0).last_max, Some(40.0));
+        assert_eq!(fit_crumbs(&[], 50.0).last_max, None);
     }
 }

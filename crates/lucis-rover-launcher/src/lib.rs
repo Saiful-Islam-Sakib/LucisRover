@@ -22,6 +22,8 @@ use lucis_rover_platform::fs::os_path;
 pub use lucis_rover_services::updates::valid_version;
 
 mod state;
+#[cfg(windows)]
+pub mod uninstall_entry;
 pub use state::State;
 #[cfg(windows)]
 pub use state::VersionStore;
