@@ -7,6 +7,7 @@ impl App {
             Save,
             Discard,
             Finish,
+            CloudAnyway,
             Keep,
         }
         let work = self.work_status();
@@ -144,7 +145,7 @@ impl App {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
             if cloud_mounts {
-                ui.label("Closing waits for confirmed read-only VFS uploads, graceful stop and actual process exit. Writable drives remain running when open-writer safety cannot be proved; no forced disconnect is performed. Cached data is retained and a failure pauses closing.");
+                ui.label("Closing waits for confirmed read-only VFS uploads, graceful stop and actual process exit. Writable drives remain running when open-writer safety cannot be proved; save and close files open on them, then choose Disconnect drives anyway. Uploads still finish first, cached data is retained and a failure pauses closing.");
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
@@ -211,6 +212,14 @@ impl App {
                 )).clicked() {
                     choice = Some(Choice::Finish);
                 }
+                if cloud_mounts
+                    && self.features.cloud.disconnect_refused()
+                    && ui.button("Disconnect drives anyway and close").on_hover_text(
+                        "Waits for uploads to finish, then stops writable cloud drives. Save and close files open on them first: a program still writing to one would lose those changes."
+                    ).clicked()
+                {
+                    choice = Some(Choice::CloudAnyway);
+                }
                 if ui.button("Keep running").clicked() {
                     choice = Some(Choice::Keep);
                 }
@@ -228,6 +237,10 @@ impl App {
                 self.quit_cancelling_jobs();
             }
             Some(Choice::Finish) => self.quit_cancelling_jobs(),
+            Some(Choice::CloudAnyway) => {
+                self.features.cloud.disconnect_all_anyway();
+                self.quit_cancelling_jobs();
+            }
             Some(Choice::Keep) => self.cancel_quit(),
             None if r.should_close() => self.cancel_quit(),
             None => {}

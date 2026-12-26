@@ -775,7 +775,7 @@ impl Cloud {
             return Err("The cloud request was cancelled before starting backend work.".into());
         }
         progress("Preparing encrypted cloud configuration...");
-        let mut rc = Rc::open()?;
+        let mut rc = backend::before_write(Rc::open(), receipt)?;
         match change {
             Change::Save {
                 previous,

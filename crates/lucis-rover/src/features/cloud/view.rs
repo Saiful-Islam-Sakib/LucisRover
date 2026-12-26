@@ -96,7 +96,7 @@ pub(super) fn section(
             "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
         ).color(t.warn)).wrap());
         if ui.button("Recheck backend").on_hover_text(
-            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts."
+            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts. An unfinished new connection that rclone has no trace of is cleared."
         ).clicked() {
             action = Some(CloudAction::Recheck);
         }
@@ -254,6 +254,11 @@ pub(super) fn section(
                     Status::Error(_) if cloud.mounts.retained(&c.id) => {
                         if ui.button(theme::mi("Retry disconnect")).clicked() {
                             action = Some(CloudAction::Disconnect(c.id.clone()));
+                        }
+                        if ui.button(theme::mi("Disconnect anyway")).on_hover_text(
+                            "Waits for uploads to finish, then stops the drive. Save and close files open on this drive first: a program still writing to it would lose those changes."
+                        ).clicked() {
+                            action = Some(CloudAction::DisconnectAnyway(c.id.clone()));
                         }
                     }
                     _ => {

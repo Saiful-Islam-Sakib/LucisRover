@@ -18,11 +18,20 @@ mod control;
 const MAX_MOUNTS: usize = 26;
 
 #[derive(Clone, Default)]
-struct Control(Arc<AtomicBool>, Arc<AtomicU32>);
+struct Control(Arc<AtomicBool>, Arc<AtomicU32>, Arc<AtomicBool>);
 
 impl Control {
     fn stop(&self) {
         self.0.store(true, Ordering::Release);
+    }
+
+    /// The user chose to stop a writable drive even if a program may still have a file open.
+    fn accept_open_writers(&self) {
+        self.2.store(true, Ordering::Release);
+    }
+
+    fn open_writers_accepted(&self) -> bool {
+        self.2.load(Ordering::Acquire)
     }
 
     fn take_stop(&self) -> bool {
@@ -194,6 +203,31 @@ impl Mounts {
         pending.stopping = true;
         self.status.insert(id.to_owned(), Status::Disconnecting);
         Ok(())
+    }
+
+    /// Disconnects even if a program may still have a file open for writing; uploads still
+    /// finish first, and a cache with errors still keeps the drive.
+    pub fn disconnect_anyway(&mut self, id: &str) -> Result<(), String> {
+        let Some(pending) = self.pending.get(id) else {
+            return Err("This connection has no retained cloud process or preparation.".into());
+        };
+        pending.control.accept_open_writers();
+        self.disconnect(id)
+    }
+
+    /// Whether a drive is still held because its disconnect couldn't be confirmed.
+    pub fn disconnect_refused(&self) -> bool {
+        self.pending
+            .keys()
+            .any(|id| matches!(self.status.get(id), Some(Status::Error(_))))
+    }
+
+    /// "Disconnect anyway" for every drive, from the close screen.
+    pub fn disconnect_all_anyway(&mut self) {
+        let ids: Vec<_> = self.pending.keys().cloned().collect();
+        for id in ids {
+            let _ = self.disconnect_anyway(&id);
+        }
     }
 
     pub fn block_new(&mut self) {

@@ -335,6 +335,16 @@ impl App {
                         self.notify(error);
                     }
                 }
+                Action::ForgetLinux(record) => {
+                    if let Err(error) = self
+                        .features
+                        .storage
+                        .forget_linux_record(&record)
+                        .and_then(|()| self.save_linux_mounts())
+                    {
+                        self.notify(error);
+                    }
+                }
             }
         }
         self.storage_dialog(ctx);

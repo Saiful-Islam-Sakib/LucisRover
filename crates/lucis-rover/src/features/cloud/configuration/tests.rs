@@ -398,6 +398,71 @@ fn known_reconciliation_waits_for_exit_then_persists_offline_without_backend_rep
 }
 
 #[test]
+fn a_recheck_clears_an_unfinished_new_connection_only_when_rclone_has_no_trace_of_it() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[]);
+    pending_receipt(&mut state, Receipt::Unconfirmed);
+    let wake = Wake::new(|_| {});
+    state
+        .start_reconciliation_using(false, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(finish(&mut state).notice.unwrap().contains("not verified"));
+    assert!(state.pending_change().is_some());
+    state
+        .start_reconciliation_using(false, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                previous_fields_match: true,
+                remote_absent: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    let update = finish(&mut state);
+    assert!(update.error.is_none());
+    assert!(update.notice.unwrap().contains("cleared"));
+    assert!(state.pending_change().is_none());
+    assert!(state.conns.is_empty());
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert!(restarted.ready().is_ok());
+    assert!(restarted.connections().is_empty());
+}
+
+#[test]
+fn an_unconfirmed_edit_or_removal_is_never_cleared_by_a_recheck() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[connection()]);
+    let metadata = state.metadata.as_mut().unwrap();
+    metadata
+        .begin_change(
+            Change::Remove {
+                connection: connection(),
+            },
+            &state.conns,
+        )
+        .unwrap();
+    metadata.record_receipt(Receipt::Unconfirmed).unwrap();
+    state
+        .start_reconciliation_using(false, &Wake::new(|_| {}), |_| {
+            Ok(Some(crate::cloud::Inspection {
+                remote_absent: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(finish(&mut state).notice.unwrap().contains("not verified"));
+    assert_eq!(
+        state.pending_change().unwrap().receipt,
+        Some(Receipt::Unconfirmed)
+    );
+    assert_eq!(state.conns.len(), 1);
+}
+
+#[test]
 fn public_rechecks_cannot_upgrade_unknown_receipts_or_apply_mismatched_known_outcomes() {
     let fixture = Fixture::new();
     let mut state = fixture.state(&[]);

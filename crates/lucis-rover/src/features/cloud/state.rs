@@ -85,6 +85,14 @@ impl CloudState {
         self.mounts.begin_shutdown();
     }
 
+    pub(crate) fn disconnect_refused(&self) -> bool {
+        self.mounts.disconnect_refused()
+    }
+
+    pub(crate) fn disconnect_all_anyway(&mut self) {
+        self.mounts.disconnect_all_anyway();
+    }
+
     pub(super) fn status(&self, id: &str) -> Status {
         self.mounts.status(id)
     }
@@ -308,6 +316,7 @@ pub(crate) enum CloudAction {
     Open(String),
     Connect(String),
     Disconnect(String),
+    DisconnectAnyway(String),
     Edit(String),
     Remove(String),
     Add,

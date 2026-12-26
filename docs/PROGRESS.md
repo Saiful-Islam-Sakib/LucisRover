@@ -12,6 +12,35 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Cloud sign-in cancel and other dead ends fixed (2026-12-26):** the owner cancelled the
+browser sign-in during the live cloud test, and cloud stayed paused with "A cloud configuration
+request requires reconciliation": the cancelled `rclone authorize` returned before reporting the
+backend unchanged, so the request was recorded as unconfirmed, and the only exit (Review retained
+snapshots → remove unresolved shortcuts) was hard to find. A read-only audit for similar dead
+ends then found three more, now fixed:
+
+- Cloud: every read-only step before rclone's `config create`/`update`/`delete` (configuration
+  and option reads, starting rclone, browser sign-in, password obscuring) now reports the
+  backend unchanged when it fails or is cancelled, so the request clears and can be retried. A
+  remote that "no longer matches" still stays unresolved on purpose. Recheck backend clears an
+  already stuck request to add a connection when rclone has no trace of it; edits and removals
+  are never cleared that way. Live in `LucisTest`: the stuck request cleared with the fixed build.
+- Writable cloud drives could never be disconnected (rclone has no open-writer barrier), which
+  also blocked closing the app and editing connections. Disconnect still stops there, and the
+  drive's menu and the close screen now offer **Disconnect anyway**, which still waits for
+  uploads and keeps a cache with errors. A drive that never appeared (Cancel while connecting,
+  the 45-second timeout) stops without asking.
+- Linux mount records whose partition is gone, or whose check keeps failing because the
+  distribution was removed, blocked eject and disk changes on that disk with no way to clear
+  them. The Storage window lists such records and offers **Forget record**, which runs no Linux
+  command and advises restarting Windows or `wsl --shutdown` first.
+
+The audit found the general configuration stores, the operations journal and saved transfers,
+updater restore, component installs and the close screen safe. Not fixed (lower risk): a
+corrupt `cloud.json` with no recovery copy, a leftover launcher recovery file, and elevated
+helper commands without a time limit. New unit tests for each fix; live checks of Disconnect
+anyway and Forget record are still to come.
+
 **Live checks of the crash dialog's Yes path and the DirectX restart (2026-12-26):**
 
 - Crash dialog, on the host: with `LUCIS_ROVER_TEST_PANIC=1` and an isolated config folder,

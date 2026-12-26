@@ -32,6 +32,7 @@ pub(super) enum Action {
     UnmountLinux(Disk, Partition, String),
     CheckLinux(Disk, Partition, String),
     RetrySave,
+    ForgetLinux(LinuxMount),
     /// Ask before mounting (or switching) read-write; the last field: already mounted.
     ConfirmWritable(Disk, Partition, String, bool),
 }
@@ -192,6 +193,7 @@ pub(super) fn show(
                         disk_card(ui, snap, disk, storage, &mut actions);
                         ui.add_space(10.0);
                     }
+                    orphaned_records(ui, snap, storage, &mut actions);
                     other_volumes(ui, snap, storage, &mut actions);
                     aliases(ui, snap, &mut actions);
                 });
@@ -591,6 +593,13 @@ fn partition_row(
                             .small()
                             .color(ui.visuals().warn_fg_color),
                     );
+                    if ui
+                        .add_enabled(available, egui::Button::new("Forget record").small())
+                        .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
+                        .clicked()
+                    {
+                        actions.push(Action::ForgetLinux(mount.clone()));
+                    }
                     return;
                 }
                 let path = crate::wsl::mount_path(&distro, disk.number, part.number);
@@ -859,6 +868,37 @@ fn partition_bar(
 }
 
 /// Optical drives and mounted ISO images (not part of any listed disk).
+fn orphaned_records(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<Action>) {
+    let records = st.orphaned_linux_records(snap);
+    if records.is_empty() {
+        return;
+    }
+    ui.strong("Linux mount records without a partition");
+    ui.label(
+        RichText::new(
+            "These partitions were mounted in WSL but are no longer on this computer as recorded, so they can't be checked or unmounted here. Until a record is forgotten, its disk can't be ejected or changed.",
+        )
+        .small()
+        .weak(),
+    );
+    for record in records {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Disk {} partition {} in {}",
+                record.disk_number, record.partition_number, record.distro
+            ));
+            if ui
+                .add_enabled(!st.actions_running(), egui::Button::new("Forget record").small())
+                .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
+                .clicked()
+            {
+                actions.push(Action::ForgetLinux(record.clone()));
+            }
+        });
+    }
+    ui.add_space(10.0);
+}
+
 fn other_volumes(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<Action>) {
     let others: Vec<&Volume> = snap
         .volumes

@@ -40,6 +40,40 @@ fn saved_linux_mounts_do_not_follow_reused_disk_or_partition_numbers() {
 }
 
 #[test]
+fn a_record_whose_partition_is_gone_can_be_forgotten_and_then_stops_blocking_the_disk() {
+    let target = target();
+    let record = LinuxMount::at(&target, false, true);
+    let mut storage = Storage {
+        linux_mounts: vec![record.clone()],
+        ..Storage::default()
+    };
+    let present = Snapshot {
+        disks: vec![target.disk.clone()],
+        ..Snapshot::default()
+    };
+    assert!(storage.orphaned_linux_records(&present).is_empty());
+    let mut wiped = target.disk.clone();
+    wiped.partitions.clear();
+    let gone = Snapshot {
+        disks: vec![wiped],
+        ..Snapshot::default()
+    };
+    assert_eq!(
+        storage.orphaned_linux_records(&gone),
+        std::slice::from_ref(&record)
+    );
+    let eject = Request::Eject(crate::winstorage::EjectTarget {
+        letter: 'E',
+        number: target.disk.number,
+        device_id: target.disk.device_id.clone(),
+    });
+    assert!(storage.ensure_action_allowed(&eject).is_err());
+    storage.forget_linux_record(&record).unwrap();
+    assert!(storage.linux_mounts.is_empty() && storage.persistence_pending());
+    assert!(storage.forget_linux_record(&record).is_err());
+}
+
+#[test]
 fn delayed_disk_changes_and_ejects_are_blocked_by_saved_physical_identity_without_a_snapshot() {
     let target = target();
     let storage = Storage {

@@ -51,7 +51,7 @@ fn fake() -> Fake {
 fn zero_upload_counters_do_not_prove_writable_handles_are_quiescent() {
     let mut api = fake();
     api.snapshot.opt.read_only = false;
-    let error = match stop(&mut api, false) {
+    let error = match stop(&mut api, false, false) {
         Err(error) => error,
         Ok(_) => panic!("Writable zero counters were promoted to safe shutdown"),
     };
@@ -59,21 +59,42 @@ fn zero_upload_counters_do_not_prove_writable_handles_are_quiescent() {
     assert!(error.contains("no forced disconnect"));
     assert_eq!(api.quit_calls, 0);
     api.snapshot.opt.read_only = true;
-    assert!(stop(&mut api, false).is_err());
+    assert!(stop(&mut api, false, false).is_err());
     assert_eq!(api.quit_calls, 0);
+}
+
+#[test]
+fn disconnect_anyway_still_drains_uploads_and_keeps_a_cache_with_errors() {
+    let mut api = fake();
+    api.snapshot.opt.read_only = false;
+    api.snapshot.cache.errored = 1;
+    assert!(matches!(stop(&mut api, false, true), Err(error) if error.contains("errored")));
+    api.snapshot.cache.errored = 0;
+    api.snapshot.cache.queued = 2;
+    assert!(matches!(
+        stop(&mut api, false, true).unwrap(),
+        Stop::Pending { queued: 2, .. }
+    ));
+    assert_eq!(api.quit_calls, 0);
+    api.snapshot.cache.queued = 0;
+    assert!(matches!(
+        stop(&mut api, false, true).unwrap(),
+        Stop::Requested
+    ));
+    assert_eq!(api.quit_calls, 1);
 }
 
 #[test]
 fn read_only_cache_must_drain_without_errors_before_one_graceful_request() {
     let mut api = fake();
     api.snapshot.opt.read_only = false;
-    assert!(stop(&mut api, true).is_err());
+    assert!(stop(&mut api, true, false).is_err());
     assert_eq!(api.quit_calls, 0);
     api.snapshot.opt.read_only = true;
     api.snapshot.cache.queued = 2;
     api.snapshot.cache.uploading = 1;
     assert!(matches!(
-        stop(&mut api, true).unwrap(),
+        stop(&mut api, true, false).unwrap(),
         Stop::Pending {
             queued: 2,
             uploading: 1
@@ -83,13 +104,19 @@ fn read_only_cache_must_drain_without_errors_before_one_graceful_request() {
     api.snapshot.cache.queued = 0;
     api.snapshot.cache.uploading = 0;
     api.snapshot.cache.errored = 1;
-    assert!(stop(&mut api, true).is_err());
+    assert!(stop(&mut api, true, false).is_err());
     api.snapshot.cache.errored = 0;
     api.snapshot.cache.out_of_space = true;
-    assert!(stop(&mut api, true).is_err());
+    assert!(stop(&mut api, true, false).is_err());
     api.snapshot.cache.out_of_space = false;
-    assert!(matches!(stop(&mut api, true).unwrap(), Stop::Requested));
-    assert!(matches!(stop(&mut api, true).unwrap(), Stop::Requested));
+    assert!(matches!(
+        stop(&mut api, true, false).unwrap(),
+        Stop::Requested
+    ));
+    assert!(matches!(
+        stop(&mut api, true, false).unwrap(),
+        Stop::Requested
+    ));
     assert_eq!(api.quit_calls, 1);
 }
 
@@ -148,8 +175,11 @@ fn startup_endpoints_and_command_credentials_stay_private_and_bounded() {
 fn uncertain_quit_acknowledgments_cannot_replay_a_possibly_sent_stop() {
     let mut api = fake();
     api.quit_error = true;
-    assert!(stop(&mut api, true).is_err());
-    assert!(matches!(stop(&mut api, true).unwrap(), Stop::Requested));
+    assert!(stop(&mut api, true, false).is_err());
+    assert!(matches!(
+        stop(&mut api, true, false).unwrap(),
+        Stop::Requested
+    ));
     assert_eq!(api.quit_calls, 1);
 
     let mut client = Client::with_password("owned:".into(), "owned-control-only".into());

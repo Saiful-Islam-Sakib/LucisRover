@@ -15,6 +15,7 @@ struct State {
     allow_stop: AtomicBool,
     stopped: AtomicBool,
     dropped_running: AtomicBool,
+    writers_accepted: AtomicBool,
 }
 
 struct Fake {
@@ -47,8 +48,11 @@ impl Process for Fake {
         }
     }
 
-    fn stop(&mut self) -> Result<control::Stop, String> {
+    fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String> {
         self.state.stop_calls.fetch_add(1, Ordering::AcqRel);
+        self.state
+            .writers_accepted
+            .store(accept_open_writers, Ordering::Release);
         if !self.state.allow_stop.load(Ordering::Acquire) {
             return Err("injected process exit cannot be confirmed".into());
         }
@@ -176,6 +180,51 @@ fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     assert_eq!(state.stop_calls.load(Ordering::Acquire), 2);
     assert!(state.stopped.load(Ordering::Acquire));
     assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_visible_drive_accepts_open_writers_only_after_disconnect_anyway() {
+    let state = Arc::new(State::default());
+    let (control, updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: true,
+        },
+        Duration::from_secs(45),
+    );
+    assert_eq!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On('Z')
+    );
+    control.stop();
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Error(_)
+    ));
+    assert!(!state.writers_accepted.load(Ordering::Acquire));
+    state.allow_stop.store(true, Ordering::Release);
+    control.accept_open_writers();
+    control.stop();
+    finish(&mut task).unwrap();
+    assert!(state.writers_accepted.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_drive_that_never_appeared_stops_without_waiting_for_open_writers() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    let (control, _updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: false,
+        },
+        Duration::from_secs(45),
+    );
+    control.stop();
+    finish(&mut task).unwrap();
+    assert!(state.writers_accepted.load(Ordering::Acquire));
 }
 
 #[test]
