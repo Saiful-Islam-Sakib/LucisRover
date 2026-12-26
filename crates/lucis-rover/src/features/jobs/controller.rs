@@ -1202,18 +1202,18 @@ impl App {
 }
 
 /// Copies through Windows' WSL file sharing get default Linux permissions, so an executable script
-/// loses its execute bit and a private key becomes readable by others. When source and copy are in
-/// the same distribution, the source's permissions are copied inside Linux afterwards. A failure
-/// is a warning: the copy itself succeeded.
+/// loses its execute bit and a private key becomes readable by others. When sources and copies are
+/// in WSL distributions (one or two), the sources' permissions are copied onto the copies inside
+/// Linux afterwards. A failure is a warning: the copy itself succeeded.
 fn keep_linux_modes(sources: &[PathBuf], report: &mut Report, control: &exec::Control) {
     if report.cancelled || report.results.is_empty() {
         return;
     }
-    let Some((distro, pairs)) = crate::wsl::linux_copy_pairs(sources, &report.results) else {
+    let Some(copy) = crate::wsl::linux_copy_pairs(sources, &report.results) else {
         return;
     };
     let token = control.cancel_token();
-    if let Err(error) = crate::wsl::copy_linux_modes(&distro, &pairs, token.flag()) {
+    if let Err(error) = crate::wsl::copy_linux_modes(&copy, token.flag()) {
         report.warnings.push(worker::failure(
             report.results[0].clone(),
             format!("{error} The copies have default Linux permissions."),
