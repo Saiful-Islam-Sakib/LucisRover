@@ -55,8 +55,8 @@ fn zero_upload_counters_do_not_prove_writable_handles_are_quiescent() {
         Err(error) => error,
         Ok(_) => panic!("Writable zero counters were promoted to safe shutdown"),
     };
-    assert!(error.contains("open-writer barrier"));
-    assert!(error.contains("no forced disconnect"));
+    assert!(error.contains("Disconnect anyway"));
+    assert!(error.contains("Still connected"));
     assert_eq!(api.quit_calls, 0);
     api.snapshot.opt.read_only = true;
     assert!(stop(&mut api, false, false).is_err());

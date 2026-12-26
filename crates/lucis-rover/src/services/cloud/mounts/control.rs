@@ -64,7 +64,7 @@ pub(super) fn stop(
     let snapshot = api.snapshot()?;
     if (!read_only || !snapshot.opt.read_only) && !accept_open_writers {
         return Err(format!(
-            "Safe writable disconnect cannot be confirmed: rclone does not expose an open-writer barrier ({} queued, {} uploading). The process and cache were retained; no forced disconnect was performed. Save and close files open on this drive, then choose Disconnect anyway.",
+            "Still connected: Lucis Rover can't tell whether a program has a file open on this drive ({} waiting to upload, {} uploading). Save and close files on it, then choose Disconnect anyway.",
             snapshot.cache.queued, snapshot.cache.uploading
         ));
     }

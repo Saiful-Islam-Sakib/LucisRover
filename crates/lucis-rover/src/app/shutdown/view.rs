@@ -145,7 +145,7 @@ impl App {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
             if cloud_mounts {
-                ui.label("Closing waits for confirmed read-only VFS uploads, graceful stop and actual process exit. Writable drives remain running when open-writer safety cannot be proved; save and close files open on them, then choose Disconnect drives anyway. Uploads still finish first, cached data is retained and a failure pauses closing.");
+                ui.label("Closing waits for cloud drives to finish uploading and disconnect. Lucis Rover can't tell whether a program has a file open on a writable drive, so those stay connected: save and close files on them, then choose Disconnect drives anyway. Uploads still finish first, cached files are kept, and a failure pauses closing.");
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
