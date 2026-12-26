@@ -16,7 +16,8 @@ against the code, with the owner's decisions where the docs disagreed.
 
 1. This file.
 2. `docs/PROGRESS.md`: the **Working agreement** and **Status** sections at the top (about the
-   first 240 lines) are the latest state. Search the rest by topic. Don't read all 7,300 lines.
+   first 500 lines) are the latest state. Older entries are in
+   `docs/archive/PROGRESS-to-2026-12-25.md`; search that by topic, don't read it through.
 3. `docs/ARCHITECTURE.md`: its crate table is the accurate dependency graph. Also read the ADRs
    in `docs/adr/`.
 4. `CONTRIBUTING.md`: rules, how to add a feature, git-flow.
@@ -33,7 +34,7 @@ list, not a status list. `design/*.html` are historical mockups, not the current
 - **Work milestone by milestone.** At the end of each milestone, append a dated entry to
   `docs/PROGRESS.md` and propose a commit (see Git commits), so that every commit is a safe point
   to stop or resume. Never commit without the owner's approval.
-  `PROGRESS.md` stays the running log. Pruning its stale sections is a separate, later task.
+  `PROGRESS.md` stays the running log; older entries move to `docs/archive/` when it grows long.
 - **Keep every affected document current in the same PR.** That means `README.md`,
   `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
   `docs/ARCHITECTURE.md`, `docs/PLUGINS.md`, the `website/` pages and `docs/PROGRESS.md`. The
@@ -216,10 +217,11 @@ Other open items, recorded in PROGRESS and not yet scheduled:
   on 2026-12-25 on the host; 2.1, 2.2 and section 4 on 2026-12-26 in the Hyper-V VM
   `LucisTest` (host UAC elevates silently, so prompts need the VM), 1.9 and 2.3 there too. Every
   section has now passed. See PROGRESS.
-- UI follow-ups: a crash-report dialog and a Narrator pass (the high-DPI pass and a keyboard and
-  UI Automation pass were run on 2026-12-26).
-- WSL gaps: POSIX permissions on copies between Windows and Linux. Copies within one
-  distribution keep them, `wsl --mount` passed 2.3, and a stopped distro is started (2026-12-26).
+- UI: the crash-report dialog shipped on 2026-12-26; a Narrator pass is not wanted (owner).
+- WSL: copies within or between distributions keep Linux permissions, renamed copies included;
+  Windows files have none to keep. Read-only, read-write and cold-start mounts passed in the VM.
+- When OpenGL can't open the window, the app restarts itself with DirectX 12 (`main.rs`); seen
+  failing in a Hyper-V basic console, where the fallback itself wasn't exercised yet.
 - SignPath Authenticode signing.
 - The helper's 30-second limit on the drive-health PowerShell read ran out once, on the VM's
   first boot after setup; a later cold boot took 6.7 s, so the limit was kept.
