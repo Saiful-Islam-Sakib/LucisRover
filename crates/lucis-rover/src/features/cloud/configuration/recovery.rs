@@ -203,8 +203,9 @@ impl CloudState {
                     } else {
                         "Cloud settings sorted out; copies of every version were kept. Cloud drives stay disconnected until you connect them."
                     };
+                    let folder = files.live.parent().unwrap_or(&files.live).display();
+                    notice = Some(format!("{message}\nCopies are in {folder}"));
                     self.configuration.recovery.archived = Some(files);
-                    notice = Some(message.into());
                     applied = true;
                 }
                 Some(_) => errors.push("The cloud recovery worker returned the wrong response kind. Original live settings were kept; review retained files.".into()),
