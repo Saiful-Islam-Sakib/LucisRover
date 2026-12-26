@@ -283,8 +283,19 @@ impl App {
         job.phase = Phase::Running;
         job.started = Some(Instant::now());
         let (control, options) = (job.control.clone(), job.options);
+        let copied_from = match &job.what {
+            What::Transfer {
+                kind: Kind::Copy,
+                sources,
+                ..
+            } => Some(sources.clone()),
+            _ => None,
+        };
         self.launch_job_worker(i, WorkerKind::Execution, move |observer| {
-            let report = exec::execute(steps, &WinPlatform, options, &control, observer);
+            let mut report = exec::execute(steps, &WinPlatform, options, &control, observer);
+            if let Some(sources) = copied_from {
+                keep_linux_modes(&sources, &mut report, &control);
+            }
             Outcome::Finished(Box::new(report))
         });
     }
@@ -1187,5 +1198,25 @@ impl App {
             return;
         };
         self.start_history(pending);
+    }
+}
+
+/// Copies through Windows' WSL file sharing get default Linux permissions, so an executable script
+/// loses its execute bit and a private key becomes readable by others. When source and copy are in
+/// the same distribution, the source's permissions are copied inside Linux afterwards. A failure
+/// is a warning: the copy itself succeeded.
+fn keep_linux_modes(sources: &[PathBuf], report: &mut Report, control: &exec::Control) {
+    if report.cancelled || report.results.is_empty() {
+        return;
+    }
+    let Some((distro, pairs)) = crate::wsl::linux_copy_pairs(sources, &report.results) else {
+        return;
+    };
+    let token = control.cancel_token();
+    if let Err(error) = crate::wsl::copy_linux_modes(&distro, &pairs, token.flag()) {
+        report.warnings.push(worker::failure(
+            report.results[0].clone(),
+            format!("{error} The copies have default Linux permissions."),
+        ));
     }
 }

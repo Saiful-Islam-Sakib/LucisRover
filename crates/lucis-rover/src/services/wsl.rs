@@ -19,6 +19,9 @@ mod mounts;
 pub(crate) use mounts::MountOutcome;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The first command of a mount change may have to boot WSL and the distribution, which took
+/// about 30 seconds on a cold virtual machine, so it gets longer than an ordinary read.
+const START_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const EDIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
@@ -302,6 +305,118 @@ pub fn linux_location(path: &std::path::Path) -> Option<(String, String)> {
         distro.to_owned(),
         format!("/{}", tail.trim_end_matches('\\').replace('\\', "/")),
     ))
+}
+
+/// Copies made through Windows' WSL file sharing get default Linux permissions. When every source
+/// and every copied top-level item is in one distribution, pairs each copy with its source by name
+/// so the permissions can be copied inside Linux. Renamed copies ("x - Copy") are left out.
+pub fn linux_copy_pairs(
+    sources: &[PathBuf],
+    results: &[PathBuf],
+) -> Option<(String, Vec<(String, String)>)> {
+    fn locate(path: &std::path::Path) -> Option<(&std::ffi::OsStr, (String, String))> {
+        path.to_str()?;
+        Some((path.file_name()?, linux_location(path)?))
+    }
+    let sources = sources
+        .iter()
+        .map(|p| locate(p))
+        .collect::<Option<Vec<_>>>()?;
+    let results = results
+        .iter()
+        .map(|p| locate(p))
+        .collect::<Option<Vec<_>>>()?;
+    let distro = sources.first()?.1.0.clone();
+    if sources
+        .iter()
+        .chain(&results)
+        .any(|(_, (d, _))| !d.eq_ignore_ascii_case(&distro))
+    {
+        return None;
+    }
+    let pairs: Vec<_> = results
+        .iter()
+        .filter_map(|(name, (_, copy))| {
+            let (_, (_, source)) = sources.iter().find(|(n, _)| n == name)?;
+            (source != copy).then(|| (source.clone(), copy.clone()))
+        })
+        .collect();
+    (!pairs.is_empty()).then_some((distro, pairs))
+}
+
+/// For each source/copy pair: the copy (and, for a folder, everything in it that came from the
+/// source) takes the source's permission bits. Symbolic links are skipped, because chmod would
+/// follow them. Runs as the distribution's default user, who owns the new copies.
+const MODE_SCRIPT: &str = r#"fail=0
+while [ "$#" -ge 2 ]; do
+  s=$1; d=$2; shift 2
+  if [ -L "$s" ] || [ -L "$d" ]; then continue; fi
+  if [ -d "$s" ]; then
+    (cd -- "$s" && D=$d find . ! -type l -exec sh -c 'for p do chmod --reference="$p" -- "$D/$p" || exit 1; done' sh {} +) || fail=1
+  else
+    chmod --reference="$s" -- "$d" || fail=1
+  fi
+done
+exit $fail"#;
+
+/// Keeps each command line well under Windows' 32,767-character limit.
+const MODE_ARGS_BUDGET: usize = 16_000;
+
+pub fn copy_linux_modes(
+    distro: &str,
+    pairs: &[(String, String)],
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    copy_linux_modes_with(distro, pairs, stop, capture_bytes)
+}
+
+fn copy_linux_modes_with(
+    distro: &str,
+    pairs: &[(String, String)],
+    stop: &AtomicBool,
+    mut run: impl FnMut(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
+) -> Result<(), String> {
+    validate_distro(distro)?;
+    if pairs
+        .iter()
+        .flat_map(|(s, d)| [s, d])
+        .any(|p| !p.starts_with('/') || p.contains('\0'))
+    {
+        return Err("A Linux path for copying permissions isn't absolute.".into());
+    }
+    for chunk in mode_chunks(pairs) {
+        let mut args = vec!["sh", "-c", MODE_SCRIPT, "sh"];
+        for (source, copy) in chunk {
+            args.push(source);
+            args.push(copy);
+        }
+        let mut command = property_command(distro, false, &args)?;
+        let output = run(&mut command, EDIT_TIMEOUT, Some(stop), MAX_OUTPUT)
+            .map_err(|error| format!("Couldn't copy Linux permissions: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Some Linux permissions weren't copied: {}",
+                process_message(&output)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn mode_chunks(pairs: &[(String, String)]) -> Vec<&[(String, String)]> {
+    let (mut chunks, mut start, mut size) = (Vec::new(), 0, 0);
+    for (i, (source, copy)) in pairs.iter().enumerate() {
+        let len = source.len() + copy.len() + 8;
+        if i > start && size + len > MODE_ARGS_BUDGET {
+            chunks.push(&pairs[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += len;
+    }
+    if start < pairs.len() {
+        chunks.push(&pairs[start..]);
+    }
+    chunks
 }
 
 const META_SCRIPT: &str = r#"stat -c '%f|%F|%u|%U|%g|%G|%i|%h|%d' -- "$1" || exit 1
@@ -913,6 +1028,107 @@ mod tests {
         assert!(safe_device_name("../../etc/passwd").is_err());
         assert!(validate_distro("../Ubuntu").is_err());
         assert!(validate_distro(r"..\Ubuntu").is_err());
+    }
+
+    #[test]
+    fn linux_copies_pair_with_their_sources_only_inside_one_distribution() {
+        let wsl = |p: &str| PathBuf::from(format!(r"\\wsl.localhost\Ubuntu\{p}"));
+        let (distro, pairs) = linux_copy_pairs(
+            &[wsl(r"home\me\a.sh"), wsl(r"home\me\dir")],
+            &[wsl(r"tmp\a.sh"), wsl(r"tmp\dir"), wsl(r"tmp\a - Copy.sh")],
+        )
+        .unwrap();
+        assert_eq!(distro, "Ubuntu");
+        assert_eq!(
+            pairs,
+            [
+                ("/home/me/a.sh".to_owned(), "/tmp/a.sh".to_owned()),
+                ("/home/me/dir".to_owned(), "/tmp/dir".to_owned()),
+            ]
+        );
+        let other = PathBuf::from(r"\\wsl$\Debian\tmp\a.sh");
+        assert_eq!(linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[other]), None);
+        let windows = PathBuf::from(r"C:\Users\me\a.sh");
+        assert_eq!(
+            linux_copy_pairs(std::slice::from_ref(&windows), &[wsl(r"tmp\a.sh")]),
+            None
+        );
+        assert_eq!(linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[windows]), None);
+        assert_eq!(
+            linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[wsl(r"home\me\a - Copy.sh")]),
+            None
+        );
+    }
+
+    #[test]
+    fn linux_permissions_are_copied_by_the_default_user_in_bounded_chunks() {
+        let stop = AtomicBool::new(false);
+        let pairs = vec![("/home/me/a".to_owned(), "/tmp/a".to_owned())];
+        let mut calls = 0;
+        copy_linux_modes_with(
+            "Ubuntu",
+            &pairs,
+            &stop,
+            |command, timeout, cancel, limit| {
+                calls += 1;
+                let args: Vec<_> = command
+                    .get_args()
+                    .map(|arg| arg.to_str().unwrap())
+                    .collect();
+                assert_eq!(
+                    args,
+                    [
+                        "--distribution",
+                        "Ubuntu",
+                        "--exec",
+                        "sh",
+                        "-c",
+                        MODE_SCRIPT,
+                        "sh",
+                        "/home/me/a",
+                        "/tmp/a"
+                    ]
+                );
+                assert_eq!((timeout, limit), (EDIT_TIMEOUT, MAX_OUTPUT));
+                assert!(std::ptr::eq(cancel.unwrap(), &stop));
+                Ok(reply(0, Vec::new(), Vec::new()))
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+
+        let error = copy_linux_modes_with("Ubuntu", &pairs, &stop, |_, _, _, _| {
+            Ok(reply(
+                1,
+                Vec::new(),
+                b"chmod: Operation not permitted".to_vec(),
+            ))
+        })
+        .unwrap_err();
+        assert!(error.contains("weren't copied") && error.contains("not permitted"));
+
+        let relative = vec![("home/me/a".to_owned(), "/tmp/a".to_owned())];
+        assert!(
+            copy_linux_modes_with(
+                "Ubuntu",
+                &relative,
+                &stop,
+                |_, _, _, _| -> Result<Output, RunError> {
+                    panic!("no command may start for a relative path")
+                }
+            )
+            .is_err()
+        );
+
+        let long = "/".to_owned() + &"x".repeat(5_000);
+        let many: Vec<_> = (0..5).map(|_| (long.clone(), long.clone())).collect();
+        let chunks = mode_chunks(&many);
+        assert!(chunks.len() > 1 && chunks.iter().map(|c| c.len()).sum::<usize>() == 5);
+        assert!(
+            chunks.iter().all(
+                |c| c.iter().map(|(s, d)| s.len() + d.len()).sum::<usize>() <= MODE_ARGS_BUDGET
+            )
+        );
     }
 
     #[test]
