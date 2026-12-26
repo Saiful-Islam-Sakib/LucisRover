@@ -556,7 +556,8 @@ fn partition_row(
         }
     }
     ui.label(status(snap, disk, part, vol));
-    ui.horizontal(|ui| {
+    // Wraps so the last button (Unmount for a mounted Linux partition) stays inside the dialog.
+    ui.horizontal_wrapped(|ui| {
         let linux =
             part.ptype.is_linux() || part.probed.as_ref().is_some_and(|fs| fs.kind.is_linux());
         if linux {
