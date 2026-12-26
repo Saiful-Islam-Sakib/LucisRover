@@ -42,8 +42,9 @@ verifiable is left untouched; the Cloud task may still install its other missing
 Users can uncheck any selected task. Silent setup does not install optional software.
 
 If WinGet or network access is unavailable for a selected missing component, the main
-application still installs and setup reports the optional component as unconfirmed; it does
-not silently retry. The checked rclone payload is staged while building the installer, so
+application still installs and setup reports the optional component as unconfirmed, with
+WinGet's exit code and, for the codes WinGet and Windows use when there is no connection, a
+note to check the internet connection; it does not silently retry. The checked rclone payload is staged while building the installer, so
 producing the installer requires network access to verify/download that payload. Uncheck the
 Cloud task to skip installing its bundled payload. Missing components can be installed later from
 Settings > Components.
@@ -72,7 +73,8 @@ Uninstall removes setup-tracked application files and shortcuts, not entire `app
 trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
 for manual review, as can the app's user configuration. Separately installed tools and the
 preserved bundled rclone payload are not removed. Setup does not erase unknown files merely
-because they sit under the install directory.
+because they sit under the install directory. Reinstalling into a folder that still holds
+these leftovers doesn't warn that the folder exists; any other existing folder still asks first.
 
 ## Signing keys (two levels)
 

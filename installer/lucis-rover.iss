@@ -40,6 +40,8 @@ SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\assets\brand\lucis-rover.ico
 UninstallDisplayIcon={app}\LucisRover.exe
+; Replaced by ConfirmExistingDir, which stays quiet for files an earlier uninstall left behind.
+DirExistsWarning=no
 CloseApplications=yes
 RestartApplications=no
 
@@ -293,6 +295,17 @@ begin
   end;
 end;
 
+// Short enough to keep the Cloud row's caption and checkbox in view on the tasks page.
+function ShortStateText(const State: TOptionalComponentState): String;
+begin
+  case State of
+    csUnknown: Result := 'not checked';
+    csMissing: Result := 'missing';
+    csInstalled: Result := 'detected';
+    csFailed: Result := 'unverified';
+  end;
+end;
+
 function FindTaskIndex(const Caption: String): Integer;
 var
   I: Integer;
@@ -360,10 +373,10 @@ begin
   else
     WizardForm.TasksList.Checked[I] := WasChecked;
 
-  StatusText := 'rclone: ' + ComponentStateText(PreviousRcloneState) +
-    ' WinFsp: ' + ComponentStateText(PreviousWinFspState);
+  StatusText := 'rclone ' + ShortStateText(PreviousRcloneState) +
+    ', WinFsp ' + ShortStateText(PreviousWinFspState);
   if CanInstall then
-    StatusText := StatusText + ' Select to install only the missing, verifiable parts.';
+    StatusText := StatusText + '; installs only what is missing';
   WizardForm.TasksList.ItemSubItem[I] := StatusText;
 end;
 
@@ -426,6 +439,19 @@ begin
   OptionalDiagnostics := OptionalDiagnostics + '- ' + Message;
 end;
 
+// WinGet's own descriptions (`winget error <code>`) of the failures seen without a connection.
+function WingetFailureText(const Code: Integer): String;
+begin
+  Result := Format('Windows Package Manager returned exit code 0x%.8x', [Code]);
+  // WinGet: 0x8A15000F source data missing, 0x8A150045 source open failed, 0x8A150008 download
+  // failed. 0x80072EE0-0x80072F8F: WinINet errors such as name not resolved or no connection.
+  if (Code = -1978335217) or (Code = -1978335163) or (Code = -1978335224) or
+    ((Code >= -2147012896) and (Code <= -2147012721)) then
+    Result := Result + ' (it could not reach its package source or download the installer; ' +
+      'check the internet connection)';
+  Result := Result + '.';
+end;
+
 procedure InstallFromWinget(const ComponentName, PackageId: String);
 var
   State: TOptionalComponentState;
@@ -458,8 +484,8 @@ begin
 
   State := DetectComponent(ComponentName);
   if ResultCode <> 0 then
-    AddOptionalDiagnostic(ComponentName + ': Windows Package Manager returned exit code ' +
-      IntToStr(ResultCode) + '. Presence after the attempt: ' +
+    AddOptionalDiagnostic(ComponentName + ': ' + WingetFailureText(ResultCode) +
+      ' Presence after the attempt: ' +
       ComponentStateText(State) + ' No automatic retry was made.')
   else if State <> csInstalled then
     AddOptionalDiagnostic(ComponentName +
@@ -500,11 +526,35 @@ begin
     RefreshOptionalTasks(not OptionalChoicesInitialized);
 end;
 
+// Files an earlier install or uninstall of Lucis Rover leaves in its folder.
+function UsedByLucisRover(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + 'trust.json') or
+    FileExists(AddBackslash(Dir) + 'update-artifacts.json') or
+    FileExists(AddBackslash(Dir) + 'versions.json') or
+    FileExists(AddBackslash(Dir) + 'tools\rclone.exe') or
+    FileExists(AddBackslash(Dir) + 'LucisRover.exe');
+end;
+
+// Inno's "Folder exists" warning, except for a folder Lucis Rover already used.
+function ConfirmExistingDir(const Dir: String): Boolean;
+begin
+  Result := True;
+  if DirExists(Dir) and not UsedByLucisRover(Dir) then
+    Result := MsgBox('The folder:' + #13#10#13#10 + Dir + #13#10#13#10 +
+      'already exists. Would you like to install to that folder anyway?',
+      mbConfirmation, MB_YESNO) = IDYES;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   WasEverythingSelected, WasGitSelected, WasCloudSelected: Boolean;
 begin
   Result := True;
+  if (CurPageID = wpSelectDir) and not WizardSilent then begin
+    Result := ConfirmExistingDir(WizardDirValue);
+    Exit;
+  end;
   if (CurPageID = wpSelectTasks) and not WizardSilent then begin
     WasEverythingSelected := WizardIsTaskSelected('everything');
     WasGitSelected := WizardIsTaskSelected('git');

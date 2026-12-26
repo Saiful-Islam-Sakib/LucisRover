@@ -53,6 +53,11 @@ Assert-Contains $cloudTaskSelection.Value `
 Assert-Contains $installerText `
     'if WizardSilent then begin\s+Log\(''Silent setup does not install optional software without visible user choices\.''\);\s+Exit;\s+end;' `
     'Silent setup must not install optional software.'
+Assert-Contains $installerText 'DirExistsWarning=no' 'Setup replaces the built-in folder warning with its own check.'
+Assert-Contains $installerText 'if \(CurPageID = wpSelectDir\) and not WizardSilent then begin\s+Result := ConfirmExistingDir\(WizardDirValue\);' `
+    'An existing folder that Lucis Rover never used must still be confirmed.'
+Assert-Contains $installerText 'if DirExists\(Dir\) and not UsedByLucisRover\(Dir\) then' `
+    'The folder warning must be skipped only for a folder Lucis Rover used.'
 Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
 Assert-Contains $installerText 'Name: "longpaths".*Flags: unchecked' 'OS long-path changes must require an explicit selection.'
 Assert-Contains $installerText 'LicenseFile=\{#Stage\}\\app\\LICENSE' 'Setup must display the actual project license.'
