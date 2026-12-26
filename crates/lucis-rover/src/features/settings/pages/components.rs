@@ -128,7 +128,7 @@ pub(in crate::features::settings) fn components_page(
                 if busy.is_some() {
                     "Checking…".to_owned()
                 } else {
-                    "Not verified".to_owned()
+                    "Not checked yet. Press Recheck components.".to_owned()
                 }
             }
             crate::tools::Presence::Failed(error) => format!("Could not verify: {error}"),
@@ -216,7 +216,8 @@ pub(in crate::features::settings) fn components_page(
             ),
             None if busy.is_some() => "Checking the Windows Search service…".to_owned(),
             None => {
-                "Not verified. Recheck components to inspect the Windows Search service.".to_owned()
+                "Not checked yet. Press Recheck components to inspect the Windows Search service."
+                    .to_owned()
             }
         };
         row(ui, t, "Windows Search", &desc, |_| {});
