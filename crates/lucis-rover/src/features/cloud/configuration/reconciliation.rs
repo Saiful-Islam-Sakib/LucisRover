@@ -1,5 +1,5 @@
 use crate::{
-    cloud::{ChangeRecord, Inspection, Receipt},
+    cloud::{Change, ChangeRecord, Inspection, Receipt},
     services::tasks::{self, CancelToken, Task, Wake},
 };
 
@@ -39,6 +39,15 @@ impl Reconciliation {
     pub(super) fn clear_message(&mut self) {
         self.message = None;
     }
+}
+
+/// An unconfirmed request to add a connection that rclone has no remote for created nothing:
+/// the app's own list only gains a connection once a request is confirmed, so clearing it loses
+/// nothing. Any other unconfirmed outcome stays for the user to resolve.
+fn created_nothing(record: &ChangeRecord, inspection: &Inspection) -> bool {
+    matches!(record.receipt, None | Some(Receipt::Unconfirmed))
+        && matches!(record.change, Change::Save { previous: None, .. })
+        && inspection.remote_absent
 }
 
 impl CloudState {
@@ -131,6 +140,30 @@ impl CloudState {
                     "Cloud verification was cancelled; its request and receipt remain unresolved."
                         .into(),
                 ),
+                Some(inspection)
+                    if !pending.apply && created_nothing(&pending.record, &inspection) =>
+                {
+                    let result = self
+                        .metadata
+                        .as_mut()
+                        .ok_or_else(|| {
+                            "Cloud metadata is unavailable; the unfinished request was kept."
+                                .to_owned()
+                        })
+                        .and_then(|metadata| {
+                            let result = metadata
+                                .record_receipt(Receipt::Unchanged)
+                                .and_then(|()| metadata.finish_change(false))
+                                .map_err(|error| error.to_string());
+                            self.conns = metadata.connections().to_vec();
+                            result
+                        });
+                    self.persistence_error = result.as_ref().err().cloned();
+                    match result {
+                        Ok(()) => notice = Some("The unfinished request to add a cloud connection created nothing in rclone, so it was cleared. Add the connection again when ready.".into()),
+                        Err(error) => errors.push(format!("The unfinished request created nothing, but clearing it could not be saved: {error}")),
+                    }
+                }
                 Some(inspection) if !pending.apply => {
                     notice = Some(format!(
                         "Backend check: requested public settings {}; previous public settings {}; remote {}. Passwords and the signed-in account were not verified. The retained receipt was not changed.",

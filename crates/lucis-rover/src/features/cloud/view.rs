@@ -96,7 +96,7 @@ pub(super) fn section(
             "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
         ).color(t.warn)).wrap());
         if ui.button("Recheck backend").on_hover_text(
-            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts."
+            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts. An unfinished new connection that rclone has no trace of is cleared."
         ).clicked() {
             action = Some(CloudAction::Recheck);
         }

@@ -337,63 +337,75 @@ pub(super) fn save(
         receipt(Receipt::Unchanged)?;
         return Err("That backend remote ID already exists. It was not replaced; choose a fresh connection ID.".into());
     }
-    let mut all = conn.values.clone();
-    all.extend(
-        secrets
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone())),
-    );
-    let mut expected = pairs(conn, &all, previous.is_some())?;
-    if conn.kind.oauth() && (previous.is_none() || sign_in) {
-        progress("Finish signing in in your browser, then return here.");
-        let mut args = vec!["authorize", conn.kind.rclone_type()];
-        if std::env::var_os("LUCIS_ROVER_NO_BROWSER").is_some() {
-            args.push("--auth-no-open-browser");
-        }
-        let output = backend.read(&args, 600, Some(cancel))?;
-        let token = parse_token(&output).ok_or("Signing in did not return a token.")?;
-        let token_json: serde_json::Value =
-            serde_json::from_str(&token).map_err(|_| "Signing in returned an invalid token.")?;
-        if token_json
-            .get("access_token")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(str::is_empty)
-        {
-            return Err("Signing in did not return a usable access token.".into());
-        }
-        expected.insert("token".into(), token);
-    }
-    for (key, value) in &mut expected {
-        let option = options
-            .get(key)
-            .ok_or("rclone did not describe a required configuration option.")?;
-        if option.is_password && !value.is_empty() {
-            let output = backend.read(&["obscure", value], 30, None)?;
-            let obscured = output.trim();
-            let expected_len = value
-                .len()
-                .checked_add(16)
-                .and_then(|length| length.checked_mul(4))
-                .and_then(|length| length.checked_add(2))
-                .map(|length| length / 3)
-                .ok_or("The password is too large to obscure safely.")?;
-            if obscured.len() != expected_len
-                || !obscured
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            {
-                return Err(
-                    "rclone did not return a valid obscured password. No remote was changed."
-                        .into(),
-                );
+    // Signing in and preparing passwords only read: nothing is written before `config create` or
+    // `update`, so any failure here, including a browser sign-in cancelled by the user, leaves
+    // the backend unchanged and must say so, or the request would stay unresolved.
+    let prepared = (|| {
+        let mut all = conn.values.clone();
+        all.extend(
+            secrets
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        let mut expected = pairs(conn, &all, previous.is_some())?;
+        if conn.kind.oauth() && (previous.is_none() || sign_in) {
+            progress("Finish signing in in your browser, then return here.");
+            let mut args = vec!["authorize", conn.kind.rclone_type()];
+            if std::env::var_os("LUCIS_ROVER_NO_BROWSER").is_some() {
+                args.push("--auth-no-open-browser");
             }
-            *value = obscured.to_owned();
+            let output = backend.read(&args, 600, Some(cancel))?;
+            let token = parse_token(&output).ok_or("Signing in did not return a token.")?;
+            let token_json: serde_json::Value = serde_json::from_str(&token)
+                .map_err(|_| "Signing in returned an invalid token.")?;
+            if token_json
+                .get("access_token")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return Err("Signing in did not return a usable access token.".into());
+            }
+            expected.insert("token".into(), token);
         }
-    }
-    if cancel.load(std::sync::atomic::Ordering::Acquire) {
-        receipt(Receipt::Unchanged)?;
-        return Err("Configuration was cancelled before the remote write. Browser sign-in may have completed independently.".into());
-    }
+        for (key, value) in &mut expected {
+            let option = options
+                .get(key)
+                .ok_or("rclone did not describe a required configuration option.")?;
+            if option.is_password && !value.is_empty() {
+                let output = backend.read(&["obscure", value], 30, None)?;
+                let obscured = output.trim();
+                let expected_len = value
+                    .len()
+                    .checked_add(16)
+                    .and_then(|length| length.checked_mul(4))
+                    .and_then(|length| length.checked_add(2))
+                    .map(|length| length / 3)
+                    .ok_or("The password is too large to obscure safely.")?;
+                if obscured.len() != expected_len
+                    || !obscured
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                {
+                    return Err(
+                        "rclone did not return a valid obscured password. No remote was changed."
+                            .into(),
+                    );
+                }
+                *value = obscured.to_owned();
+            }
+        }
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Configuration was cancelled before the remote write. Browser sign-in may have completed independently.".to_owned());
+        }
+        Ok(expected)
+    })();
+    let expected = match prepared {
+        Ok(expected) => expected,
+        Err(error) => {
+            receipt(Receipt::Unchanged)?;
+            return Err(error);
+        }
+    };
     progress("Saving and verifying the backend configuration...");
     let mut args = vec![
         "config".to_owned(),

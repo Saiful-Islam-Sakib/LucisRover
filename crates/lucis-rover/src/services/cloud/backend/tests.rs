@@ -11,6 +11,7 @@ struct Fake {
     warning: Option<String>,
     reply: String,
     replies: VecDeque<String>,
+    authorize_error: Option<String>,
 }
 
 fn connection(kind: Kind) -> Conn {
@@ -95,6 +96,7 @@ impl Fake {
             warning: None,
             reply: r#"{"State":"","Error":""}"#.into(),
             replies: VecDeque::new(),
+            authorize_error: None,
         }
     }
 
@@ -131,6 +133,9 @@ impl Backend for Fake {
             ["obscure", value] => {
                 self.obscured.push((*value).into());
                 Ok(opaque(value))
+            }
+            ["authorize", ..] if self.authorize_error.is_some() => {
+                Err(self.authorize_error.take().unwrap())
             }
             ["authorize", ..] => Ok(r#"{"access_token":"owned-token-not-a-credential","refresh_token":"owned-refresh"}"#.into()),
             ["lsjson", ..] => self.check_error.take().map_or_else(|| Ok(self.check_reply.clone()), Err),
@@ -215,6 +220,24 @@ fn mount_preflight_does_not_adopt_legacy_private_key_aliases_or_mutate_configura
         assert_eq!(result.is_ok(), matches, "{result:?}");
         assert!(backend.writes.is_empty());
         assert!(backend.obscured.is_empty());
+    }
+}
+
+#[test]
+fn a_cancelled_or_failed_browser_sign_in_reports_the_backend_unchanged() {
+    let conn = connection(Kind::OneDrive);
+    for failure in ["The command was cancelled.", "rclone exited with code 1."] {
+        let mut backend = Fake::new(conn.kind, "{}", "{}");
+        backend.authorize_error = Some(failure.into());
+        let receipts = RefCell::new(Vec::new());
+        assert_eq!(
+            backend
+                .save(&conn, None, Remote::new(), &receipts)
+                .unwrap_err(),
+            failure
+        );
+        assert!(backend.writes.is_empty());
+        assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
     }
 }
 
