@@ -4,6 +4,7 @@
 mod app;
 mod build_metadata;
 mod commands;
+mod crash;
 mod features;
 mod keymap;
 mod platform;
@@ -43,6 +44,7 @@ use settings::RendererChoice;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
+    crash::install();
     if let Err(error) = update::retain_running_version() {
         win::show_error("Lucis Rover startup paused", &error.to_string());
         return Err(error.into());
@@ -108,18 +110,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(icon) = ui::app_icon::app_icon() {
         viewport = viewport.with_icon(icon);
     }
+    let renderer = renderer();
     let options = eframe::NativeOptions {
         viewport,
-        renderer: renderer(),
+        renderer,
         wgpu_options: renderer_config(),
         ..Default::default()
     };
-    eframe::run_native(
-        "Lucis Rover File Manager",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
-    )?;
-    Ok(())
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eframe::run_native(
+            "Lucis Rover File Manager",
+            options,
+            Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
+        )
+    }));
+    match run {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            let override_set = std::env::var_os("LUCIS_ROVER_RENDERER").is_some();
+            if retry_with_wgpu(renderer, override_set) && relaunch_with_wgpu() {
+                return Ok(());
+            }
+            win::show_error(
+                "Lucis Rover couldn't open its window",
+                &format!(
+                    "The graphics driver couldn't create the window: {error}\n\nUpdating the \
+                     graphics driver may help."
+                ),
+            );
+            Err(error.into())
+        }
+        Err(_) => {
+            crash::report_fatal_panic();
+            std::process::exit(101);
+        }
+    }
+}
+
+/// OpenGL isn't always usable: a Hyper-V console session, for one, offers only OpenGL 1.1, and
+/// the window then fails to open. A window event loop can't be created twice in one process, so
+/// the app starts itself again with DirectX 12, once, unless the renderer was forced for
+/// diagnostics with `LUCIS_ROVER_RENDERER`.
+fn retry_with_wgpu(renderer: eframe::Renderer, override_set: bool) -> bool {
+    matches!(renderer, eframe::Renderer::Glow) && !override_set
+}
+
+fn relaunch_with_wgpu() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("LUCIS_ROVER_RENDERER", "wgpu")
+        .spawn()
+        .is_ok()
 }
 
 /// Automatic mode keeps OpenGL's lower memory use on ordinary desktops and avoids it in
@@ -200,6 +244,19 @@ fn renderer_config() -> eframe::egui_wgpu::WgpuConfiguration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opengl_window_that_fails_retries_once_with_directx_unless_forced() {
+        assert!(retry_with_wgpu(eframe::Renderer::Glow, false));
+        assert!(
+            !retry_with_wgpu(eframe::Renderer::Glow, true),
+            "a forced renderer is kept"
+        );
+        assert!(
+            !retry_with_wgpu(eframe::Renderer::Wgpu, false),
+            "DirectX doesn't retry itself"
+        );
+    }
 
     #[test]
     fn automatic_renderer_avoids_opengl_in_sandbox_and_remote_sessions() {

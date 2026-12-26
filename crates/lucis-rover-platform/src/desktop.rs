@@ -17,7 +17,8 @@ use windows::{
                 SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems, ShellExecuteExW,
             },
             WindowsAndMessaging::{
-                MB_ICONERROR, MB_ICONWARNING, MB_OK, MESSAGEBOX_STYLE, MessageBoxW, SW_SHOWNORMAL,
+                IDYES, MB_DEFBUTTON1, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+                MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW, SW_SHOWNORMAL,
             },
         },
     },
@@ -89,18 +90,32 @@ pub fn show_warning(title: &str, message: &str) {
     show_message(title, message, MB_ICONWARNING);
 }
 
+/// An error with a Yes/No question; true when the user chose Yes (the default button).
+pub fn ask_error(title: &str, message: &str) -> bool {
+    message_box(
+        title,
+        message,
+        MB_YESNO | MB_DEFBUTTON1 | MB_ICONERROR | MB_SETFOREGROUND,
+    ) == IDYES.0
+}
+
 fn show_message(title: &str, message: &str, icon: MESSAGEBOX_STYLE) {
+    message_box(title, message, MB_OK | icon);
+}
+
+fn message_box(title: &str, message: &str, style: MESSAGEBOX_STYLE) -> i32 {
     let title = wide(std::ffi::OsStr::new(title));
     let message = wide(std::ffi::OsStr::new(message));
     // SAFETY: Both terminated strings stay live until the modal native call returns.
     unsafe {
-        let _ = MessageBoxW(
+        MessageBoxW(
             None,
             PCWSTR(message.as_ptr()),
             PCWSTR(title.as_ptr()),
-            MB_OK | icon,
-        );
+            style,
+        )
     }
+    .0
 }
 
 /// Opens a file with its default application. Blocking; call from a worker thread.

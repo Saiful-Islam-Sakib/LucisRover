@@ -307,16 +307,30 @@ pub fn linux_location(path: &std::path::Path) -> Option<(String, String)> {
     ))
 }
 
+/// What `copy_linux_modes` needs: the distributions holding the sources and the copies (the same
+/// one, or two different ones) and each copy's Linux path paired with its source's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinuxModeCopy {
+    pub source_distro: String,
+    pub target_distro: String,
+    pub pairs: Vec<(String, String)>,
+}
+
+impl LinuxModeCopy {
+    fn one_distribution(&self) -> bool {
+        self.source_distro.eq_ignore_ascii_case(&self.target_distro)
+    }
+}
+
 /// Copies made through Windows' WSL file sharing get default Linux permissions. When every source
-/// and every copied top-level item is in one distribution, pairs each copy with its source by name
-/// so the permissions can be copied inside Linux. Renamed copies ("x - Copy") are left out.
-pub fn linux_copy_pairs(
-    sources: &[PathBuf],
-    results: &[PathBuf],
-) -> Option<(String, Vec<(String, String)>)> {
-    fn locate(path: &std::path::Path) -> Option<(&std::ffi::OsStr, (String, String))> {
+/// is in one distribution and every copied top-level item is in one distribution (the same or
+/// another), pairs each copy with its source so the permissions can be copied afterwards: by name,
+/// or for a renamed copy ("x - Copy.sh", "x - Copy (2).sh", "x (2).sh") by the name it came from.
+/// Windows files have no Linux permissions, so copies to or from Windows are left out.
+pub fn linux_copy_pairs(sources: &[PathBuf], results: &[PathBuf]) -> Option<LinuxModeCopy> {
+    fn locate(path: &std::path::Path) -> Option<(&str, (String, String))> {
         path.to_str()?;
-        Some((path.file_name()?, linux_location(path)?))
+        Some((path.file_name()?.to_str()?, linux_location(path)?))
     }
     let sources = sources
         .iter()
@@ -326,22 +340,56 @@ pub fn linux_copy_pairs(
         .iter()
         .map(|p| locate(p))
         .collect::<Option<Vec<_>>>()?;
-    let distro = sources.first()?.1.0.clone();
-    if sources
-        .iter()
-        .chain(&results)
-        .any(|(_, (d, _))| !d.eq_ignore_ascii_case(&distro))
-    {
+    let source_distro = sources.first()?.1.0.clone();
+    let target_distro = results.first()?.1.0.clone();
+    let spread = |items: &[(&str, (String, String))], distro: &str| {
+        items
+            .iter()
+            .any(|(_, (d, _))| !d.eq_ignore_ascii_case(distro))
+    };
+    if spread(&sources, &source_distro) || spread(&results, &target_distro) {
         return None;
     }
+    let same = source_distro.eq_ignore_ascii_case(&target_distro);
     let pairs: Vec<_> = results
         .iter()
         .filter_map(|(name, (_, copy))| {
-            let (_, (_, source)) = sources.iter().find(|(n, _)| n == name)?;
-            (source != copy).then(|| (source.clone(), copy.clone()))
+            let source = |wanted: &str| sources.iter().find(|(n, _)| *n == wanted);
+            let (_, (_, source)) = source(name)
+                .or_else(|| copy_origins(name).iter().find_map(|origin| source(origin)))?;
+            (!same || source != copy).then(|| (source.clone(), copy.clone()))
         })
         .collect();
-    (!pairs.is_empty()).then_some((distro, pairs))
+    (!pairs.is_empty()).then_some(LinuxModeCopy {
+        source_distro,
+        target_distro,
+        pairs,
+    })
+}
+
+/// The names a renamed copy may have come from: `ops::names::unique_path` adds " - Copy",
+/// " - Copy (n)" or " (n)" before a file's extension, or at the end of a folder's name.
+fn copy_origins(name: &str) -> Vec<String> {
+    fn strip(stem: &str) -> Option<&str> {
+        if let Some(base) = stem.strip_suffix(" - Copy") {
+            return Some(base);
+        }
+        let open = stem.strip_suffix(')')?.rfind(" (")?;
+        let number = &stem[open + 2..stem.len() - 1];
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let base = &stem[..open];
+        Some(base.strip_suffix(" - Copy").unwrap_or(base))
+    }
+    let mut origins: Vec<String> = strip(name).map(str::to_owned).into_iter().collect();
+    if let Some(dot) = name.rfind('.').filter(|&dot| dot > 0)
+        && let Some(base) = strip(&name[..dot])
+    {
+        origins.push(format!("{base}{}", &name[dot..]));
+    }
+    origins.retain(|origin| !origin.is_empty());
+    origins
 }
 
 /// For each source/copy pair: the copy (and, for a folder, everything in it that came from the
@@ -362,33 +410,55 @@ exit $fail"#;
 /// Keeps each command line well under Windows' 32,767-character limit.
 const MODE_ARGS_BUDGET: usize = 16_000;
 
-pub fn copy_linux_modes(
-    distro: &str,
-    pairs: &[(String, String)],
-    stop: &AtomicBool,
-) -> Result<(), String> {
-    copy_linux_modes_with(distro, pairs, stop, capture_bytes)
+pub fn copy_linux_modes(copy: &LinuxModeCopy, stop: &AtomicBool) -> Result<(), String> {
+    copy_linux_modes_with(copy, stop, capture_bytes)
 }
 
+type Runner<'a> =
+    dyn FnMut(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError> + 'a;
+
 fn copy_linux_modes_with(
-    distro: &str,
-    pairs: &[(String, String)],
+    copy: &LinuxModeCopy,
     stop: &AtomicBool,
     mut run: impl FnMut(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
 ) -> Result<(), String> {
-    validate_distro(distro)?;
-    if pairs
+    validate_distro(&copy.source_distro)?;
+    validate_distro(&copy.target_distro)?;
+    if copy
+        .pairs
         .iter()
         .flat_map(|(s, d)| [s, d])
         .any(|p| !p.starts_with('/') || p.contains('\0'))
     {
         return Err("A Linux path for copying permissions isn't absolute.".into());
     }
+    if copy.one_distribution() {
+        run_mode_script(
+            &copy.target_distro,
+            MODE_SCRIPT,
+            &copy.pairs,
+            stop,
+            &mut run,
+        )
+    } else {
+        let modes = read_linux_modes(copy, stop, &mut run)?;
+        run_mode_script(&copy.target_distro, APPLY_SCRIPT, &modes, stop, &mut run)
+    }
+}
+
+/// Runs `script` with the pairs as arguments, in chunks, as the distribution's default user.
+fn run_mode_script(
+    distro: &str,
+    script: &str,
+    pairs: &[(String, String)],
+    stop: &AtomicBool,
+    run: &mut Runner<'_>,
+) -> Result<(), String> {
     for chunk in mode_chunks(pairs) {
-        let mut args = vec!["sh", "-c", MODE_SCRIPT, "sh"];
-        for (source, copy) in chunk {
-            args.push(source);
-            args.push(copy);
+        let mut args = vec!["sh", "-c", script, "sh"];
+        for (first, second) in chunk {
+            args.push(first);
+            args.push(second);
         }
         let mut command = property_command(distro, false, &args)?;
         let output = run(&mut command, EDIT_TIMEOUT, Some(stop), MAX_OUTPUT)
@@ -401,6 +471,93 @@ fn copy_linux_modes_with(
         }
     }
     Ok(())
+}
+
+/// Between distributions: lists each source's permission bits (folders recursively, symbolic
+/// links skipped) as NUL-terminated "<pair index> <octal mode> <relative path>" records.
+const READ_MODES_SCRIPT: &str = r#"fail=0
+while [ "$#" -ge 2 ]; do
+  i=$1; s=$2; shift 2
+  if [ -L "$s" ]; then continue; fi
+  if [ -d "$s" ]; then
+    (cd -- "$s" && find . ! -type l -printf "$i %m %P\0") || fail=1
+  else
+    m=$(stat -c %a -- "$s") && printf '%s %s \0' "$i" "$m" || fail=1
+  fi
+done
+exit $fail"#;
+
+/// Sets each "<octal mode> <path>" pair, skipping symbolic links and entries that weren't copied.
+const APPLY_SCRIPT: &str = r#"fail=0
+while [ "$#" -ge 2 ]; do
+  m=$1; d=$2; shift 2
+  if [ -L "$d" ] || [ ! -e "$d" ]; then continue; fi
+  chmod -- "$m" "$d" || fail=1
+done
+exit $fail"#;
+
+/// Reads the sources' modes in their distribution and maps them onto the copies' paths.
+fn read_linux_modes(
+    copy: &LinuxModeCopy,
+    stop: &AtomicBool,
+    run: &mut Runner<'_>,
+) -> Result<Vec<(String, String)>, String> {
+    let indexed: Vec<(String, String)> = copy
+        .pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (source, _))| (i.to_string(), source.clone()))
+        .collect();
+    let mut modes = Vec::new();
+    for chunk in mode_chunks(&indexed) {
+        let mut args = vec!["sh", "-c", READ_MODES_SCRIPT, "sh"];
+        for (index, source) in chunk {
+            args.push(index);
+            args.push(source);
+        }
+        let mut command = property_command(&copy.source_distro, false, &args)?;
+        let output = run(&mut command, EDIT_TIMEOUT, Some(stop), MAX_OUTPUT)
+            .map_err(|error| format!("Couldn't read Linux permissions: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Some Linux permissions couldn't be read: {}",
+                process_message(&output)
+            ));
+        }
+        modes.extend(parse_mode_records(&output.stdout, &copy.pairs)?);
+    }
+    Ok(modes)
+}
+
+fn parse_mode_records(
+    stdout: &[u8],
+    pairs: &[(String, String)],
+) -> Result<Vec<(String, String)>, String> {
+    let unexpected = || "Unexpected output while reading Linux permissions.".to_string();
+    stdout
+        .split(|&b| b == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            let record = std::str::from_utf8(record).map_err(|_| unexpected())?;
+            let mut parts = record.splitn(3, ' ');
+            let (index, mode, relative) = (parts.next(), parts.next(), parts.next());
+            let (_, copy) = index
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| pairs.get(i))
+                .ok_or_else(unexpected)?;
+            let mode = mode
+                .filter(|m| {
+                    (1..=4).contains(&m.len()) && m.bytes().all(|b| (b'0'..=b'7').contains(&b))
+                })
+                .ok_or_else(unexpected)?;
+            let relative = relative.ok_or_else(unexpected)?;
+            let path = match relative {
+                "" => copy.clone(),
+                relative => format!("{}/{relative}", copy.trim_end_matches('/')),
+            };
+            Ok((mode.to_owned(), path))
+        })
+        .collect()
 }
 
 fn mode_chunks(pairs: &[(String, String)]) -> Vec<&[(String, String)]> {
@@ -1030,24 +1187,59 @@ mod tests {
         assert!(validate_distro(r"..\Ubuntu").is_err());
     }
 
+    fn one_copy(pairs: Vec<(String, String)>) -> LinuxModeCopy {
+        LinuxModeCopy {
+            source_distro: "Ubuntu".into(),
+            target_distro: "Ubuntu".into(),
+            pairs,
+        }
+    }
+
     #[test]
-    fn linux_copies_pair_with_their_sources_only_inside_one_distribution() {
+    fn linux_copies_pair_with_their_sources_by_name_or_the_name_they_came_from() {
         let wsl = |p: &str| PathBuf::from(format!(r"\\wsl.localhost\Ubuntu\{p}"));
-        let (distro, pairs) = linux_copy_pairs(
+        let copy = linux_copy_pairs(
             &[wsl(r"home\me\a.sh"), wsl(r"home\me\dir")],
-            &[wsl(r"tmp\a.sh"), wsl(r"tmp\dir"), wsl(r"tmp\a - Copy.sh")],
+            &[
+                wsl(r"tmp\a.sh"),
+                wsl(r"tmp\dir"),
+                wsl(r"home\me\a - Copy.sh"),
+                wsl(r"home\me\dir - Copy (2)"),
+                wsl(r"tmp\a (3).sh"),
+                wsl(r"tmp\unrelated.txt"),
+            ],
         )
         .unwrap();
-        assert_eq!(distro, "Ubuntu");
         assert_eq!(
-            pairs,
+            (copy.source_distro.as_str(), copy.target_distro.as_str()),
+            ("Ubuntu", "Ubuntu")
+        );
+        let pair = |s: &str, d: &str| (s.to_owned(), d.to_owned());
+        assert_eq!(
+            copy.pairs,
             [
-                ("/home/me/a.sh".to_owned(), "/tmp/a.sh".to_owned()),
-                ("/home/me/dir".to_owned(), "/tmp/dir".to_owned()),
+                pair("/home/me/a.sh", "/tmp/a.sh"),
+                pair("/home/me/dir", "/tmp/dir"),
+                pair("/home/me/a.sh", "/home/me/a - Copy.sh"),
+                pair("/home/me/dir", "/home/me/dir - Copy (2)"),
+                pair("/home/me/a.sh", "/tmp/a (3).sh"),
             ]
         );
+
         let other = PathBuf::from(r"\\wsl$\Debian\tmp\a.sh");
-        assert_eq!(linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[other]), None);
+        let across =
+            linux_copy_pairs(&[wsl(r"home\me\a.sh")], std::slice::from_ref(&other)).unwrap();
+        assert_eq!(
+            (across.source_distro.as_str(), across.target_distro.as_str()),
+            ("Ubuntu", "Debian")
+        );
+        assert_eq!(across.pairs, [pair("/home/me/a.sh", "/tmp/a.sh")]);
+        assert_eq!(
+            linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[wsl(r"tmp\a.sh"), other]),
+            None,
+            "copies spread over two distributions are left alone"
+        );
+
         let windows = PathBuf::from(r"C:\Users\me\a.sh");
         assert_eq!(
             linux_copy_pairs(std::slice::from_ref(&windows), &[wsl(r"tmp\a.sh")]),
@@ -1055,9 +1247,23 @@ mod tests {
         );
         assert_eq!(linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[windows]), None);
         assert_eq!(
-            linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[wsl(r"home\me\a - Copy.sh")]),
-            None
+            linux_copy_pairs(&[wsl(r"home\me\a.sh")], &[wsl(r"home\me\a.sh")]),
+            None,
+            "an item isn't paired with itself"
         );
+    }
+
+    #[test]
+    fn copy_names_lead_back_to_their_origin() {
+        assert_eq!(copy_origins("a - Copy.sh"), ["a.sh"]);
+        assert_eq!(copy_origins("dir - Copy"), ["dir"]);
+        assert_eq!(copy_origins("dir - Copy (12)"), ["dir"]);
+        // `unique_path` splits at the last dot, as `Path::file_stem` does.
+        assert_eq!(copy_origins("report.tar (2).gz"), ["report.tar.gz"]);
+        assert_eq!(copy_origins("my.dir - Copy"), ["my.dir"]);
+        assert!(copy_origins("plain.txt").is_empty());
+        assert!(copy_origins("x (beta).txt").is_empty());
+        assert!(copy_origins(" - Copy").is_empty());
     }
 
     #[test]
@@ -1066,8 +1272,7 @@ mod tests {
         let pairs = vec![("/home/me/a".to_owned(), "/tmp/a".to_owned())];
         let mut calls = 0;
         copy_linux_modes_with(
-            "Ubuntu",
-            &pairs,
+            &one_copy(pairs.clone()),
             &stop,
             |command, timeout, cancel, limit| {
                 calls += 1;
@@ -1097,7 +1302,7 @@ mod tests {
         .unwrap();
         assert_eq!(calls, 1);
 
-        let error = copy_linux_modes_with("Ubuntu", &pairs, &stop, |_, _, _, _| {
+        let error = copy_linux_modes_with(&one_copy(pairs), &stop, |_, _, _, _| {
             Ok(reply(
                 1,
                 Vec::new(),
@@ -1110,8 +1315,7 @@ mod tests {
         let relative = vec![("home/me/a".to_owned(), "/tmp/a".to_owned())];
         assert!(
             copy_linux_modes_with(
-                "Ubuntu",
-                &relative,
+                &one_copy(relative),
                 &stop,
                 |_, _, _, _| -> Result<Output, RunError> {
                     panic!("no command may start for a relative path")
@@ -1129,6 +1333,76 @@ mod tests {
                 |c| c.iter().map(|(s, d)| s.len() + d.len()).sum::<usize>() <= MODE_ARGS_BUDGET
             )
         );
+    }
+
+    #[test]
+    fn between_distributions_modes_are_read_from_the_source_and_set_on_the_copy() {
+        let stop = AtomicBool::new(false);
+        let copy = LinuxModeCopy {
+            source_distro: "Ubuntu".into(),
+            target_distro: "Debian".into(),
+            pairs: vec![
+                ("/home/me/key".into(), "/srv/key".into()),
+                ("/home/me/dir".into(), "/srv/dir/".into()),
+            ],
+        };
+        let mut seen = Vec::new();
+        copy_linux_modes_with(&copy, &stop, |command, _, _, _| {
+            let args: Vec<String> = command
+                .get_args()
+                .map(|arg| arg.to_str().unwrap().to_owned())
+                .collect();
+            let distro = args[1].clone();
+            let script = args[5].clone();
+            seen.push((distro.clone(), args[7..].to_vec()));
+            if distro == "Ubuntu" {
+                assert_eq!(script, READ_MODES_SCRIPT);
+                Ok(reply(
+                    0,
+                    b"0 600 \x001 700 \x001 640 notes/a b.txt\x00".to_vec(),
+                    Vec::new(),
+                ))
+            } else {
+                assert_eq!(script, APPLY_SCRIPT);
+                Ok(reply(0, Vec::new(), Vec::new()))
+            }
+        })
+        .unwrap();
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "Ubuntu".into(),
+                    strings(&["0", "/home/me/key", "1", "/home/me/dir"])
+                ),
+                (
+                    "Debian".into(),
+                    strings(&[
+                        "600",
+                        "/srv/key",
+                        "700",
+                        "/srv/dir/",
+                        "640",
+                        "/srv/dir/notes/a b.txt"
+                    ])
+                ),
+            ]
+        );
+
+        let error = copy_linux_modes_with(&copy, &stop, |_, _, _, _| {
+            Ok(reply(0, b"7 600 \x00".to_vec(), Vec::new()))
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("Unexpected output"),
+            "an unknown pair index is refused"
+        );
+        let error = copy_linux_modes_with(&copy, &stop, |_, _, _, _| {
+            Ok(reply(0, b"0 6x0 \x00".to_vec(), Vec::new()))
+        })
+        .unwrap_err();
+        assert!(error.contains("Unexpected output"), "a mode must be octal");
     }
 
     #[test]

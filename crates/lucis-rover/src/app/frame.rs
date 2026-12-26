@@ -111,6 +111,10 @@ impl eframe::App for App {
             Ok(Some(notice)) => self.notify(notice),
             Err(issue) => self.services.updater.report_health_issue(issue),
         }
+        // After frame_drawn, so the launcher doesn't treat the deliberate crash as a bad version.
+        if crate::crash::test_panic_requested() {
+            panic!("Deliberate panic requested by LUCIS_ROVER_TEST_PANIC");
+        }
         self.poll_configuration();
         let update = self.services.updater.poll();
         if update.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {

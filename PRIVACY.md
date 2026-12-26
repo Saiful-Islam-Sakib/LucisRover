@@ -9,6 +9,11 @@ Settings, session state, bookmarks, tags, workspaces, saved searches, operation 
 search indexes are stored locally in your Windows user profile, or beside the app in portable
 mode. Lucis Rover does not upload them.
 
+If Lucis Rover stops because of an internal error, it saves a crash report (version, Windows
+build, the error and where it happened) in `%LOCALAPPDATA%\LucisRover\crash-reports` and offers
+to show it. The report is never sent; you can attach it to an issue yourself. The newest ten are
+kept.
+
 Cloud connection settings stay on your PC. Their encryption key is stored in Windows Credential
 Manager. Diagnostics in **Settings → About** are copied to the clipboard only when you choose
 to copy them after previewing them.
