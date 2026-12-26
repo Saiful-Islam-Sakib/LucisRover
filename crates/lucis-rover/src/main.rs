@@ -4,6 +4,7 @@
 mod app;
 mod build_metadata;
 mod commands;
+mod crash;
 mod features;
 mod keymap;
 mod platform;
@@ -43,6 +44,7 @@ use settings::RendererChoice;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     win::suppress_critical_error_dialogs();
+    crash::install();
     if let Err(error) = update::retain_running_version() {
         win::show_error("Lucis Rover startup paused", &error.to_string());
         return Err(error.into());
@@ -114,12 +116,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wgpu_options: renderer_config(),
         ..Default::default()
     };
-    eframe::run_native(
-        "Lucis Rover File Manager",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
-    )?;
-    Ok(())
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eframe::run_native(
+            "Lucis Rover File Manager",
+            options,
+            Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home)))),
+        )
+    }));
+    match run {
+        Ok(result) => Ok(result?),
+        Err(_) => {
+            crash::report_fatal_panic();
+            std::process::exit(101);
+        }
+    }
 }
 
 /// Automatic mode keeps OpenGL's lower memory use on ordinary desktops and avoids it in
