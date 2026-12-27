@@ -367,6 +367,14 @@ pub(super) fn show(
         d.insert_temp(rect_id, win);
         d.insert_temp(query_id, query.clone());
     });
+    // Leaving the Keyboard page ends a shortcut recording; otherwise every key, global shortcuts
+    // included, keeps going to it from another page.
+    if ctx
+        .data(|d| d.get_temp::<Page>(page_id))
+        .is_some_and(|before| before != page)
+    {
+        shortcuts.capturing = None;
+    }
     ctx.data_mut(|d| d.insert_temp(page_id, page));
     ctx.data_mut(|d| d.insert_temp(about_preview_id, about_preview));
     if esc && had_query {
