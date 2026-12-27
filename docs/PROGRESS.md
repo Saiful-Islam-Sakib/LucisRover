@@ -12,6 +12,35 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Hangs and dead ends (2026-12-27):** an audit for freezes and states with no way out, checked
+against the code. Fixed:
+
+- Basket: the sidebar no longer checks each item on disk every frame (an item on an offline share
+  or a stopped WSL froze the app repeatedly, also at every launch). A background check refreshes
+  when the basket changes and when the window regains focus (no timer, so an idle app never
+  wakes WSL or a sleeping disk); Copy/Move here no longer checks the disk first and leaves
+  missing items to the transfer, which reports them.
+- Bookmark popup: File/Folder is worked out once when it opens, not every frame.
+- Checksum lists: entries are checked by the hashing task, not on the UI thread when the list opens.
+- WSL mount, unmount and folder steps (app side and the elevated helper) now stop after the existing
+  5-minute edit limit, reported as unconfirmed, so a hung WSL no longer blocks Storage and closing
+  forever. Disk formatting and partitioning keep no limit on purpose.
+- Unreadable `cloud.json` with no recovery copy: the sidebar adds Show settings folder and Start
+  over…, which archives the unreadable bytes (never overwritten) and saves an empty list. A file
+  too large to read, or a folder in its place, can't be archived that way; the message then says
+  to move it from the settings folder and Retry.
+- Uninstall also removes `versions.json.recovery.json`, which otherwise blocked a reinstall.
+- Settings: leaving the Keyboard page ends a shortcut recording.
+
+Deferred, with reasons: one-off disk checks on click (open bookmark, Make link, Diff, Disk usage
+and others) freeze once per click on an offline share, not repeatedly; component installs
+(`winget`, `rclone selfupdate`) still wait for their whole process tree, because a limit or not
+waiting could cut an installer off partway; no "Close anyway" for a stuck storage request yet,
+since exiting would also end processes the app owns. The launcher still stops (with a message)
+at a version an interrupted cleanup left retired: skipping it was tried and reverted, because the
+update code requires a busy version to be an explicit startup failure, and cleanup and Settings ›
+Updates would still treat the skipped version as the one that starts.
+
 **Cloud errors in plain language (2026-12-27):** the owner's OneDrive sign-in worked, but rclone's
 `config create` then failed with Microsoft's `invalidRequest: "ObjectHandle is Invalid"`. A probe
 of rclone's own setup in the VM showed why: the account lists six drives, the first a hidden
