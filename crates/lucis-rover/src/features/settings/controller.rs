@@ -106,6 +106,18 @@ impl App {
         if let Some(action) = outcome.component {
             self.component_action(action);
         }
+        if outcome.open_logs
+            && let Some(dir) = crate::platform::dirs::AppDirs::discover().cache
+        {
+            let logs = dir.join("logs");
+            if let Err(error) = std::fs::create_dir_all(&logs) {
+                self.notify(format!("Couldn't open the logs folder: {error}"));
+            } else {
+                self.presentation.settings_open = false;
+                let side = self.navigation.active;
+                self.open_folder(side, logs);
+            }
+        }
         if let Some(summary) = outcome.about_copy {
             match crate::winops::set_clipboard_text(&summary) {
                 Ok(()) => self.notify("The reviewed system-information preview was copied."),

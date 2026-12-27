@@ -50,6 +50,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     update::before_start();
+    if let Some(dir) = platform::dirs::AppDirs::discover().cache {
+        // Default detail until settings load; `apply_settings` applies the chosen level.
+        lucis_rover_services::logging::init(dir.join("logs"), "LucisRover", Default::default());
+    }
+    lucis_rover_services::log!(
+        LogAlways,
+        "Lucis Rover {} started (pid {})",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id()
+    );
     let mut arguments = std::env::args_os().skip(1);
     let first = arguments.next();
     // Diagnostics for bug reports: `LucisRover --dump-storage out.json`.
@@ -141,8 +151,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(Err(error)) => {
             let override_set = std::env::var_os("LUCIS_ROVER_RENDERER").is_some();
             if retry_with_wgpu(renderer, override_set) && relaunch_with_wgpu() {
+                lucis_rover_services::log!(
+                    Warning,
+                    "OpenGL couldn't open the window ({error}); restarted with DirectX 12"
+                );
                 return Ok(());
             }
+            lucis_rover_services::log!(Critical, "Couldn't open the window: {error}");
             win::show_error(
                 "Lucis Rover couldn't open its window",
                 &format!(

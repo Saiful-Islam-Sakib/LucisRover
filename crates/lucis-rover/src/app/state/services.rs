@@ -19,4 +19,6 @@ pub(crate) struct Services {
     pub(crate) details: [crate::details::DetailsState; 2],
     pub(crate) icons: crate::icons::Icons,
     pub(crate) shell: crate::shellmenu::ShellHost,
+    /// Archiving and pruning log files, started when logging settings apply.
+    pub(crate) log_maintenance: Option<crate::services::tasks::Task<Vec<String>>>,
 }

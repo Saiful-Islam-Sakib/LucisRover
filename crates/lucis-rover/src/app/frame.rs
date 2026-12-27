@@ -169,6 +169,7 @@ impl eframe::App for App {
         self.compare_tick();
         self.folder_sizes_tick(&ctx);
         self.cloud_tick();
+        self.poll_log_maintenance();
         self.overlay_keys(&ctx);
         self.update_title(&ctx);
 

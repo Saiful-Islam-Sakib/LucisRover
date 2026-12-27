@@ -60,6 +60,7 @@ pub(super) struct Outcome {
     pub(super) rebuild_content: bool,
     pub(super) about_copy: Option<String>,
     pub(super) about_page: bool,
+    pub(super) open_logs: bool,
 }
 
 pub(super) fn show(
@@ -96,6 +97,7 @@ pub(super) fn show(
     let mut update_action = None;
     let mut component_action = None;
     let mut about_copy = None;
+    let mut open_logs = false;
     let mut check_everything = false;
     let backdrop_active = env.backdrop_active;
     let screen = ctx.content_rect();
@@ -295,7 +297,7 @@ pub(super) fn show(
                             ),
                             Page::Files => files(ui, s, &t, env.components),
                             Page::Views => views(ui, s, &t),
-                            Page::Behavior => behavior(ui, s, &t),
+                            Page::Behavior => open_logs |= behavior(ui, s, &t),
                             Page::Keyboard => keyboard(ui, s, &t, &mut *shortcuts),
                             Page::Search => {
                                 let outcome =
@@ -394,6 +396,7 @@ pub(super) fn show(
         rebuild_content,
         about_copy,
         about_page: page == Page::About && query.trim().is_empty(),
+        open_logs,
     }
 }
 

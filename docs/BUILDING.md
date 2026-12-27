@@ -50,7 +50,7 @@ The helper is `lucis-rover-helper.exe` and must remain beside `LucisRover.exe` f
 | `LUCIS_ROVER_SNAPSHOT=out.bmp` | Capture the window after start (3 s, or after injected keys), write a BMP, exit (smoke tests) |
 | `LUCIS_ROVER_SNAPSHOT_DELAY=ms` | Override the snapshot delay |
 | `LUCIS_ROVER_TEST_KEYS=steps` | Inject keys, steps separated by `\|`: `ctrl+shift+p`, `text:abc`, `down`, `enter`, `escape`, `f6` … |
-| `LUCIS_ROVER_CONFIG_DIR=dir` | Use another folder for configuration, data and cache, including `session.json` and `journal.json` (keeps tests away from the real session and undo history) |
+| `LUCIS_ROVER_CONFIG_DIR=dir` | Use another folder for configuration, data and cache, including `session.json`, `journal.json` and the `logs` folder (keeps tests away from the real session, undo history and logs) |
 | `LUCIS_ROVER_TEST_SCENE`, `LUCIS_ROVER_TEST_ENTRIES`, `LUCIS_ROVER_TEST_VIEWPORT` | Expected scene, entry count and viewport asserted by the snapshot (set by `scripts\ui-smoke.ps1`) |
 | `LUCIS_ROVER_INDEX_ROOTS=dir;dir` | Index only these `;`-separated folders instead of every fixed drive |
 | `LUCIS_ROVER_RCLONE=path` | Use this `rclone.exe` instead of the bundled copy or `PATH`; if it isn't a file, rclone counts as not found |

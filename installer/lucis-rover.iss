@@ -73,6 +73,7 @@ Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\versions.json.recovery.json"
+; Left by versions before the shared logs folder (%LOCALAPPDATA%\LucisRover\logs)
 Type: files; Name: "{app}\launcher.log"
 Type: files; Name: "{app}\optional-installs.ini"
 Type: files; Name: "{app}\trust.json"

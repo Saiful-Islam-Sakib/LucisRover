@@ -373,6 +373,9 @@ pub struct Settings {
     pub history_entries: u16,
     pub history_mb: u8,
     pub history_days: u16,
+    /// Log detail and how many months monthly log archives are kept.
+    pub log_level: lucis_rover_services::logging::Level,
+    pub log_archive_months: u8,
     pub frequent_folders: bool,
     /// Sidebar sections.
     pub side_bookmarks: bool,
@@ -444,6 +447,14 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn log_config(&self) -> lucis_rover_services::logging::Config {
+        lucis_rover_services::logging::Config {
+            level: self.log_level,
+            archive_months: u32::from(self.log_archive_months.clamp(1, 120)),
+            ..Default::default()
+        }
+    }
+
     pub fn history_limits(&self) -> lucis_rover_ops::journal::Limits {
         lucis_rover_ops::journal::Limits {
             entries: usize::from(self.history_entries.clamp(10, 1000)),
@@ -509,6 +520,8 @@ impl Default for Settings {
             history_entries: 200,
             history_mb: 32,
             history_days: 30,
+            log_level: lucis_rover_services::logging::Level::Information,
+            log_archive_months: 12,
             frequent_folders: true,
             side_bookmarks: true,
             side_quick: true,

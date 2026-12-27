@@ -57,6 +57,12 @@ impl App {
             .as_ref()
             .map(|settings| settings.cloud_enabled);
         let changed = self.preferences.applied.as_ref() != Some(&self.preferences.settings);
+        if self.preferences.applied.as_ref().map(|a| a.log_config())
+            != Some(self.preferences.settings.log_config())
+        {
+            lucis_rover_services::logging::set_config(self.preferences.settings.log_config());
+            self.start_log_maintenance();
+        }
         let limits = self.preferences.settings.history_limits();
         if self
             .preferences
@@ -188,5 +194,43 @@ impl App {
         self.services.column_cache.invalidate();
         let ctx = self.ctx.clone();
         self.apply_settings(&ctx);
+    }
+}
+
+impl App {
+    /// Archives earlier months' logs and prunes old ones, once per settings change.
+    fn start_log_maintenance(&mut self) {
+        if self.services.log_maintenance.is_some() {
+            return;
+        }
+        match crate::services::tasks::spawn(
+            "log-maintenance",
+            &crate::ui::repaint::wake(&self.ctx),
+            Default::default(),
+            lucis_rover_services::logging::maintain,
+        ) {
+            Ok(task) => self.services.log_maintenance = Some(task),
+            Err(error) => self.notify(format!("Couldn't tidy the log files: {error}")),
+        }
+    }
+
+    pub(crate) fn poll_log_maintenance(&mut self) {
+        let Some(outcome) = self
+            .services
+            .log_maintenance
+            .as_mut()
+            .and_then(|task| task.try_take())
+        else {
+            return;
+        };
+        self.services.log_maintenance = None;
+        match outcome {
+            Ok(problems) => {
+                for problem in problems {
+                    lucis_rover_services::log!(Warning, "{problem}");
+                }
+            }
+            Err(error) => self.notify(format!("Couldn't tidy the log files: {error}")),
+        }
     }
 }

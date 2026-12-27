@@ -10,7 +10,7 @@ The Cargo workspace (`Cargo.toml`) builds twelve crates. Only `lucis-rover-platf
 |---|---|
 | [`lucis-rover`](../crates/lucis-rover/src/main.rs) | Windows eframe/egui binary; composed `App` state, views, features, startup and renderer selection. |
 | [`lucis-rover-core`](../crates/lucis-rover-core/src/lib.rs) | Lossless path/provider model, panes, tabs, sorting, history, cancellation and named tasks. |
-| [`lucis-rover-services`](../crates/lucis-rover-services/src/lib.rs) | Headless state/changed-scope and protected persistence/update infrastructure. |
+| [`lucis-rover-services`](../crates/lucis-rover-services/src/lib.rs) | Headless state/changed-scope and protected persistence/update infrastructure, and rolling log files (`logging`: daily/10 MB files, monthly zip archives, retention and path redaction). |
 | [`lucis-rover-ops`](../crates/lucis-rover-ops/src/lib.rs) | File-operation planning/execution, journal, comparison, duplicate and usage algorithms. |
 | [`lucis-rover-index`](../crates/lucis-rover-index/src/lib.rs) | MFT/directory-walk name index, queries and cache. |
 | [`lucis-rover-content`](../crates/lucis-rover-content/src/lib.rs) | Decoding and Tantivy-backed document/content index. |

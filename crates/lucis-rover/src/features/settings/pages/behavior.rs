@@ -6,7 +6,8 @@ use crate::theme::Theme;
 use eframe::egui;
 use eframe::egui::Ui;
 
-pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
+/// Returns whether Open logs folder was chosen.
+pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) -> bool {
     section(ui, "Opening items", t);
     choice(
         ui,
@@ -91,6 +92,35 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
             );
         },
     );
+    section(ui, "Logs", t);
+    let levels = lucis_rover_services::logging::Level::ALL.map(|level| (level, level.label()));
+    choice(
+        ui,
+        t,
+        "Log detail",
+        "What goes into the log files used to investigate problems. File paths are written only at Verbose.",
+        &mut s.log_level,
+        &levels,
+    );
+    slider_row(
+        ui,
+        t,
+        "Keep monthly log archives for",
+        "Each month's logs are zipped; older archives are deleted. Logs and archives stay under 500 MB.",
+        &mut s.log_archive_months,
+        1..=120,
+        " months",
+    );
+    let mut open_logs = false;
+    row(
+        ui,
+        t,
+        "Log files",
+        "LucisRover_<date>.log in %LOCALAPPDATA%\\LucisRover\\logs",
+        |ui| {
+            open_logs = ui.button("Open logs folder").clicked();
+        },
+    );
     section(ui, "Windows behavior", t);
     toggle(
         ui,
@@ -99,4 +129,5 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Show a one-time notice that external programs may not support paths over 260 characters",
         &mut s.warn_long_paths,
     );
+    open_logs
 }

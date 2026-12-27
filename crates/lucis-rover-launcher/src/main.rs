@@ -73,8 +73,9 @@ fn run() -> std::io::Result<()> {
         };
         return layout.select_installed_version(&version);
     }
-    LOG.set(layout.root.join("launcher.log")).ok();
-    let _ = std::fs::write(LOG.get().unwrap(), "");
+    if let Some(dir) = lucis_rover_services::logging::default_dir() {
+        lucis_rover_services::logging::init(dir, "LucisRover.Launcher", Default::default());
+    }
     let mut state = layout.load()?;
     let mut failed: Vec<String> = Vec::new();
     loop {
@@ -174,18 +175,12 @@ fn started_ok(layout: &Layout, v: &str, mut child: Child) -> std::io::Result<boo
     Ok(true)
 }
 
-static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
 fn log(line: &str) {
-    use std::io::Write;
-    if let Some(p) = LOG.get()
-        && let Ok(mut f) = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(p)
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    lucis_rover_services::logging::write(
+        lucis_rover_services::logging::Level::Information,
+        "launcher",
+        line,
+    );
 }
 
 /// Shows a message box, unless `LUCIS_ROVER_LAUNCHER_QUIET` is set (tests); always logged.
