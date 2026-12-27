@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use egui::{Align, FontId, Id, Key, Layout, Modifiers, RichText, Ui};
+use egui::{Align, FontId, Layout, RichText, Ui};
 use lucis_rover_core::format::format_size;
 
 use crate::checksum::Algo;
@@ -27,20 +27,15 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Checksums) -> Option<Act> {
     let t = Theme::get(ctx);
     c.poll();
     let mut act = None;
-    if !ctx.egui_wants_keyboard_input()
-        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-    {
-        act = Some(Act::Close);
-    }
-    let mut open = true;
-    egui::Window::new("Checksums")
-        .id(Id::unique("checksums"))
-        .open(&mut open)
-        .default_size([760.0, 460.0])
-        .min_size([520.0, 300.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| body(ui, c, &t, &mut act));
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "checksums",
+        "Checksums",
+        [760.0, 460.0],
+        [520.0, 300.0],
+        None,
+        |ui| body(ui, c, &t, &mut act),
+    );
     if !open {
         act = Some(Act::Close);
     }

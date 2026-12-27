@@ -36,7 +36,7 @@ pub use metadata::{
     start_over,
 };
 pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
-pub(crate) use mounts::Mounts;
+pub(crate) use mounts::{Mounts, stop_left_running};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";

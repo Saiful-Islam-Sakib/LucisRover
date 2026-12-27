@@ -23,18 +23,20 @@ pub(super) fn show(ctx: &egui::Context, archive: &ArchiveState) -> Outcome {
     if !archive.open {
         return Outcome::default();
     }
-    let mut open = true;
     let mut action = None;
     let kind = archive
         .path()
         .and_then(crate::archive::format)
         .map_or("archive", |f| f.label());
-    egui::Window::new(format!("Browse {kind} archive"))
-        .id(egui::Id::unique("archive-browser"))
-        .open(&mut open)
-        .default_size([760.0, 620.0])
-        .resizable(true)
-        .show(ctx, |ui| action = contents(ui, archive, false));
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "archive-browser",
+        &format!("Browse {kind} archive"),
+        [760.0, 620.0],
+        [480.0, 360.0],
+        None,
+        |ui| action = contents(ui, archive, false),
+    );
     Outcome {
         close: !open,
         action,

@@ -5,7 +5,7 @@ use windows::{
         Foundation::ERROR_NOT_FOUND,
         Security::Credentials::{
             CRED_FLAGS, CRED_MAX_CREDENTIAL_BLOB_SIZE, CRED_PERSIST_LOCAL_MACHINE,
-            CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW, CredWriteW,
+            CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
         },
     },
     core::{PCWSTR, PWSTR},
@@ -101,6 +101,17 @@ pub fn write(target: &OsStr, secret: &[u8]) -> io::Result<()> {
     };
     // SAFETY: all inputs have retained storage throughout this synchronous copy operation.
     unsafe { CredWriteW(&credential, 0) }.map_err(crate::error::io_error)
+}
+
+/// Removes a generic credential; one that doesn't exist is already removed.
+pub fn delete(target: &OsStr) -> io::Result<()> {
+    let target = crate::wstr::wide_checked(target)?;
+    // SAFETY: target has retained, terminated storage for this synchronous call.
+    match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == ERROR_NOT_FOUND.to_hresult() => Ok(()),
+        Err(error) => Err(crate::error::io_error(error)),
+    }
 }
 
 /// Serializes this application's credential initialization across processes/logon sessions.

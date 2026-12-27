@@ -73,6 +73,7 @@ Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\versions.json.recovery.json"
+; Left by versions before the shared logs folder (%LOCALAPPDATA%\LucisRover\logs)
 Type: files; Name: "{app}\launcher.log"
 Type: files; Name: "{app}\optional-installs.ini"
 Type: files; Name: "{app}\trust.json"
@@ -686,17 +687,37 @@ begin
     Log(ComponentName + ' was removed.');
 end;
 
+// Cloud drives can keep running after the app closes (Settings: keep connected). Stop them
+// before files go; uploads get a minute, then anything unsent stays in the cache.
+procedure StopCloudDrives(var Notes: String);
+var
+  ResultCode: Integer;
+begin
+  if not FileExists(ExpandConstant('{app}\LucisRover.exe')) then
+    Exit;
+  if not Exec(ExpandConstant('{app}\LucisRover.exe'), '--disconnect-cloud-drives', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    AddUninstallNote(Notes, 'Cloud drives: could not stop drives left running (' +
+      SysErrorMessage(ResultCode) + '). Restart Windows to end them.')
+  else if ResultCode <> 0 then
+    AddUninstallNote(Notes, 'Cloud drives: some drives left running could not be stopped. ' +
+      'Restart Windows to end them.');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Notes: String;
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
+  Notes := '';
+  StopCloudDrives(Notes);
   if UninstallSilent then begin
     Log('Silent uninstall keeps the optional packages.');
+    if Notes <> '' then
+      Log(Notes);
     Exit;
   end;
-  Notes := '';
   RemoveBundledRclone(Notes);
   RemoveWingetPackage('Everything', Notes);
   RemoveWingetPackage('Git', Notes);

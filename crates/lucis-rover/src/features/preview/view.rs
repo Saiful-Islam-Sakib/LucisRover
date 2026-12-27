@@ -34,13 +34,15 @@ pub(super) fn show(
     if !preview.state.open {
         return Vec::new();
     }
-    let mut open = true;
     let mut actions = Vec::new();
-    egui::Window::new("Quick Look")
-        .open(&mut open)
-        .default_size([760.0, 620.0])
-        .resizable(true)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "quick-look",
+        "Quick Look",
+        [760.0, 620.0],
+        [420.0, 300.0],
+        None,
+        |ui| {
             if preview.state.loading {
                 ui.spinner();
                 ui.label("Loading preview…");
@@ -65,9 +67,12 @@ pub(super) fn show(
                 });
                 if let Some(modified) = data.modified {
                     ui.label(
-                        RichText::new(format!("Modified: {}", crate::ui::formatting::format_time(modified)))
-                            .small()
-                            .weak(),
+                        RichText::new(format!(
+                            "Modified: {}",
+                            crate::ui::formatting::format_time(modified)
+                        ))
+                        .small()
+                        .weak(),
                     );
                 }
                 if !data.props.is_empty() {
@@ -84,14 +89,19 @@ pub(super) fn show(
                 }
                 ui.separator();
                 if let Some(table) = &mut preview.state.table {
-                    let remembered = layouts.iter().find(|(p, _)| *p == data.path).map(|(_, l)| l);
+                    let remembered = layouts
+                        .iter()
+                        .find(|(p, _)| *p == data.path)
+                        .map(|(_, l)| l);
                     if let Some(layout) = super::table::view::show(ui, table, remembered) {
                         actions.push(Action::TableLayout(data.path.clone(), layout));
                     }
                     return;
                 }
                 if let Some(markdown) = &mut preview.state.markdown {
-                    preview.markdown.show(ui, markdown, &data.path, &mut actions);
+                    preview
+                        .markdown
+                        .show(ui, markdown, &data.path, &mut actions);
                     if !markdown.is_source() {
                         return;
                     }
@@ -150,7 +160,11 @@ pub(super) fn show(
                                 });
                             ui.add_space(6.0);
                         }
-                        ui.label(RichText::new(format!("Preview by the {source} plugin")).small().weak());
+                        ui.label(
+                            RichText::new(format!("Preview by the {source} plugin"))
+                                .small()
+                                .weak(),
+                        );
                         egui::ScrollArea::both().show(ui, |ui| {
                             let mut text = out.text.as_str();
                             let edit = egui::TextEdit::multiline(&mut text)
@@ -175,7 +189,8 @@ pub(super) fn show(
                     }
                 }
             }
-        });
+        },
+    );
     if !open {
         preview.close();
     }

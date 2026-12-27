@@ -190,7 +190,7 @@ fn refresh_close_and_reopen_keep_one_live_slot_and_reject_same_path_old_facts() 
         )
         .unwrap();
     state.close();
-    assert!(!state.is_open() && state.query.is_busy());
+    assert!(state.window.is_none() && state.query.is_busy());
     state
         .open(vec![fixture.file()], &Wake::new(|_| {}))
         .unwrap();
@@ -233,7 +233,7 @@ fn closed_reads_cancel_before_native_collection_and_retain_late_failures() {
     let notices = finish(&mut state);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].contains("closed Properties final wake failure"));
-    assert!(!state.is_open() && state.poll().is_empty());
+    assert!(state.window.is_none() && state.poll().is_empty());
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn linux_edits_capture_immutable_intent_and_preserve_domain_and_late_exit_errors
             && notice.contains("partial changes")
             && notice.contains("late wake failure")
     );
-    assert!(!state.is_open() && !state.is_editing());
+    assert!(state.window.is_none() && !state.is_editing());
 }
 
 #[test]

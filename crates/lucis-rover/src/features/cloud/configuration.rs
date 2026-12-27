@@ -66,7 +66,14 @@ impl CloudState {
     pub(crate) fn resume_configuration(&mut self) {
         self.configuration.closing = false;
         self.discovery.keep_running();
-        self.mounts.keep_running();
+        // Drives left running for the next launch are taken back.
+        for id in self.mounts.keep_running() {
+            if let Some(conn) = self.get(&id).cloned()
+                && let Err(error) = self.connect(conn, None)
+            {
+                self.configuration.error = Some(error);
+            }
+        }
         self.resume_cloud_connections_if_ready();
     }
 

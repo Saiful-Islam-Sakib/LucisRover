@@ -3289,6 +3289,7 @@ dependencies = [
  "lucis-rover-index",
  "lucis-rover-launcher",
  "lucis-rover-platform",
+ "lucis-rover-services",
  "lucis-rover-storage",
  "serde_json",
 ]
@@ -3370,10 +3371,12 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
+ "chrono",
  "lucis-rover-core",
  "lucis-rover-ops",
  "lucis-rover-platform",
  "notify",
+ "regex",
  "serde",
  "serde_json",
  "windows 0.101.0",

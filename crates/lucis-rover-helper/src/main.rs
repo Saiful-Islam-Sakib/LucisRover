@@ -22,9 +22,13 @@ use lucis_rover_storage::helper::{
 mod diskadmin;
 
 fn main() -> std::process::ExitCode {
+    if let Some(dir) = lucis_rover_services::logging::default_dir() {
+        lucis_rover_services::logging::init(dir, "LucisRover.Helper", Default::default());
+    }
     match serve() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
+            lucis_rover_services::log!(Error, "{error}");
             eprintln!("{error}");
             std::process::ExitCode::FAILURE
         }
@@ -90,9 +94,17 @@ fn connect_pipe(pipe_name: &OsStr) -> Result<File, String> {
 
 fn serve_request(file: &mut File) -> Result<(), String> {
     let response = match request_from_reader(&mut *file) {
-        Ok(request) => process_request(request),
+        Ok(request) => {
+            lucis_rover_services::log!(Information, "Request: {:?}", request.action);
+            process_request(request)
+        }
         Err(message) => HelperResponse { ok: false, message },
     };
+    if response.ok {
+        lucis_rover_services::log!(Information, "Done: {}", response.message);
+    } else {
+        lucis_rover_services::log!(Error, "Failed: {}", response.message);
+    }
     let bytes = response_bytes(response)?;
     file.write_all(&bytes)
         .map_err(|e| format!("Couldn't send the result to the app: {e}"))?;

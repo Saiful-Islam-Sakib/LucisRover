@@ -168,6 +168,7 @@ impl App {
                 details: Default::default(),
                 icons: Default::default(),
                 shell,
+                log_maintenance: None,
             },
             features: Features {
                 bookmarks,

@@ -8,6 +8,7 @@ impl App {
             Discard,
             Finish,
             CloudAnyway,
+            CloudForce,
             WhenDone,
             Keep,
         }
@@ -45,7 +46,11 @@ impl App {
         let mut running: Vec<String> = self.features.ops.active().map(|job| job.title()).collect();
         running.extend(work.labels().into_iter().map(str::to_owned));
         if cloud_mounts {
-            running.push("Cloud drives: uploads finish, then they disconnect".to_owned());
+            running.push(if self.preferences.settings.cloud_keep_connected {
+                "Cloud drive being disconnected".to_owned()
+            } else {
+                "Cloud drives: uploads finish, then they disconnect".to_owned()
+            });
         }
         if terminal {
             running.push("Terminal session".to_owned());
@@ -187,7 +192,11 @@ impl App {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
             if cloud_mounts {
-                ui.label("Closing waits for cloud drives to finish uploading and disconnect. Lucis Rover can't tell whether a program has a file open on a writable drive, so those stay connected: save and close files on them, then choose Disconnect drives anyway. Uploads still finish first, cached files are kept, and a failure pauses closing.");
+                if self.preferences.settings.cloud_keep_connected {
+                    ui.label("Other cloud drives stay connected after closing. This one is disconnecting or couldn't be kept running; closing waits for it. If it takes too long, Force disconnect ends it now.");
+                } else {
+                    ui.label("Closing waits for cloud drives to finish uploading and disconnect. Lucis Rover can't tell whether a program has a file open on a writable drive, so those stay connected: save and close files on them, then choose Disconnect drives anyway. Uploads still finish first, cached files are kept, and a failure pauses closing. To leave drives connected instead, turn on Settings › Appearance › Keep cloud drives connected after closing.");
+                }
                 if let Some(problem) = self.features.cloud.disconnect_problem() {
                     ui.colored_label(ui.visuals().warn_fg_color, problem);
                 }
@@ -269,6 +278,15 @@ impl App {
                 {
                     choice = Some(Choice::CloudAnyway);
                 }
+                if cloud_mounts
+                    && self.features.cloud.can_force_disconnect()
+                    && ui
+                        .button("Force disconnect and close")
+                        .on_hover_text(crate::features::cloud::view::FORCE_HINT)
+                        .clicked()
+                {
+                    choice = Some(Choice::CloudForce);
+                }
                 if ui.button("Keep running").clicked() {
                     choice = Some(Choice::Keep);
                 }
@@ -288,6 +306,10 @@ impl App {
             Some(Choice::Finish) => self.quit_cancelling_jobs(),
             Some(Choice::CloudAnyway) => {
                 self.features.cloud.disconnect_all_anyway();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::CloudForce) => {
+                self.features.cloud.force_disconnect_all();
                 self.quit_cancelling_jobs();
             }
             Some(Choice::WhenDone) => self.close_when_done(ctx),

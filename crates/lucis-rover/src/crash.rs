@@ -29,6 +29,7 @@ pub fn install() {
                 .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
                 .unwrap_or_else(|| "unknown".into());
             let backtrace = Backtrace::force_capture().to_string();
+            lucis_rover_services::log!(Critical, "Panic at {location}: {message}\n{backtrace}");
             if let Ok(mut pending) = PENDING.lock() {
                 pending.get_or_insert_with(|| report_text(message, &location, &backtrace));
             }

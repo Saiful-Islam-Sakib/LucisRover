@@ -63,6 +63,8 @@ impl App {
     }
 
     pub(crate) fn notify(&mut self, text: impl Into<String>) {
-        self.presentation.notice = Some((text.into(), Instant::now()));
+        let text = text.into();
+        lucis_rover_services::log!(Information, "Notice: {text}");
+        self.presentation.notice = Some((text, Instant::now()));
     }
 }

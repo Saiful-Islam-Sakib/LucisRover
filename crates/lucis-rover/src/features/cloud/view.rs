@@ -240,6 +240,14 @@ pub(super) fn section(
         }
         resp.on_hover_text(format!("{}\n{}", c.summary(), status_text(&st)))
             .context_menu(|ui| {
+                if cloud.mounts.can_force(&c.id)
+                    && ui
+                        .button(theme::mi("Force disconnect"))
+                        .on_hover_text(FORCE_HINT)
+                        .clicked()
+                {
+                    action = Some(CloudAction::ForceDisconnect(c.id.clone()));
+                }
                 match st {
                     Status::On(_) => {
                         if ui.button(theme::mi("Open")).clicked() {
@@ -296,6 +304,8 @@ pub(super) fn section(
     }
     action
 }
+
+pub(crate) const FORCE_HINT: &str = "Ends the drive now. Files that haven't uploaded stay in the cache and upload the next time it connects; a program still writing to the drive loses unsaved changes.";
 
 pub(super) enum RemoveAction {
     Remove,

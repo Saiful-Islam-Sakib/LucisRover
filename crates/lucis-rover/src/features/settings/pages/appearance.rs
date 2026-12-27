@@ -520,6 +520,13 @@ pub(in crate::features::settings) fn appearance(
     toggle(
         ui,
         t,
+        "Keep cloud drives connected after closing",
+        "Drives stay available to other programs and keep uploading; Lucis Rover takes them back when it starts. Off: closing disconnects them first.",
+        &mut s.cloud_keep_connected,
+    );
+    toggle(
+        ui,
+        t,
         "Workspaces",
         "Saved sets of tabs (shown once you save one)",
         &mut s.side_workspaces,
