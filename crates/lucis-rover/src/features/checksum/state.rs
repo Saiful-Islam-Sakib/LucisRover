@@ -117,6 +117,10 @@ pub(crate) struct Checksums {
 }
 
 impl Checksums {
+    pub(crate) fn running(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub(super) fn new(rows: Vec<Row>, on: [bool; 6], list: Option<PathBuf>, wake: &Wake) -> Self {
         let mut c = Checksums {
             rows,

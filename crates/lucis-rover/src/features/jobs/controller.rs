@@ -22,6 +22,7 @@ use lucis_rover_ops::{
 use crate::{
     app::{App, Mutation},
     services::operation_changes::Changes,
+    ui::widgets::Severity,
     winops::{self, WinPlatform},
 };
 
@@ -695,6 +696,22 @@ impl App {
                     .map(|warning| format!("Warning: {}", warning.message())),
             )
             .collect();
+        let failed = !report.errors.is_empty();
+        let severity = if failed {
+            Severity::Error
+        } else if report.cancelled || report.skipped > 0 || !report.warnings.is_empty() {
+            Severity::Warning
+        } else {
+            Severity::Success
+        };
+        self.features.activity.push(text.clone(), severity);
+        if failed && self.features.activity.close_when_done {
+            // Keep the window so the failure can be read instead of closing over it.
+            self.features.activity.close_when_done = false;
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.notify("Close when done was cancelled because a file operation failed.");
+        }
         self.features.ops.toast = Some(Toast {
             text,
             sticky: !details.is_empty(),

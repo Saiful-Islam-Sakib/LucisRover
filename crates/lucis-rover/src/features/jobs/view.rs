@@ -2,8 +2,7 @@
 //! dialogs, the result toast with Undo, the drop overlay, and the inline rename field.
 
 use eframe::egui::{
-    self, Align, Align2, Area, Button, Color32, Id, Key, Layout, Modal, ProgressBar, RichText,
-    TextEdit, Ui,
+    self, Align, Align2, Area, Button, Color32, Id, Key, Layout, Modal, RichText, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 use lucis_rover_core::{format::format_size, path::display_path};
@@ -15,7 +14,7 @@ use lucis_rover_ops::{
 
 use crate::{
     jobs::{Phase, Rename, TOAST_TIME, What, items},
-    ui::formatting::format_time,
+    ui::{formatting::format_time, widgets::ButtonRole},
 };
 
 const MAX_LISTED: usize = 6;
@@ -124,14 +123,24 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
         ui.horizontal(|ui| {
             ui.label(RichText::new(job.title()).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("✕").on_hover_text("Cancel").clicked() {
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Cancel")
+                    .button_role("Cancel")
+                    .clicked()
+                {
                     cancel = Some(job.id);
                 }
                 if job.phase == Phase::Running {
                     let paused = job.control.is_paused();
                     let label = if paused { "▶" } else { "⏸" };
                     let tip = if paused { "Resume" } else { "Pause" };
-                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                    if ui
+                        .small_button(label)
+                        .on_hover_text(tip)
+                        .button_role(tip)
+                        .clicked()
+                    {
                         job.control.set_paused(!paused);
                     }
                 }
@@ -147,6 +156,7 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                         if ui
                             .add_enabled(nth < queued, Button::new("▼").small())
                             .on_hover_text("Later in the queue")
+                            .button_role("Later in the queue")
                             .clicked()
                         {
                             reorder = Some((job.id, false));
@@ -154,6 +164,7 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                         if ui
                             .add_enabled(nth > 1, Button::new("▲").small())
                             .on_hover_text("Earlier in the queue")
+                            .button_role("Earlier in the queue")
                             .clicked()
                         {
                             reorder = Some((job.id, true));
@@ -207,7 +218,8 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 } else if p.verifying {
                     info.push_str(" — verifying");
                 }
-                ui.add(ProgressBar::new(fraction.clamp(0.0, 1.0)).text(info));
+                crate::ui::widgets::progress_bar(ui, Some(fraction.clamp(0.0, 1.0)));
+                ui.label(RichText::new(info).small().weak());
                 if !p.current.as_os_str().is_empty() {
                     ui.add(
                         egui::Label::new(RichText::new(display_path(&p.current)).weak().small())
@@ -608,11 +620,11 @@ pub(super) fn programs_dialog(
         if let Some(error) = programs.error() {
             egui::ScrollArea::vertical().id_salt("program-close-error")
                 .max_height(160.0).show(ui, |ui| {
-                    crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
                 });
         }
         if let Some(error) = guard {
-            crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -735,7 +747,7 @@ pub(super) fn toast(
                     }
                 });
                 for d in t.details.iter().take(MAX_LISTED) {
-                    crate::ui::widgets::error_text(ui, ui.visuals().warn_fg_color, d);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, d);
                 }
                 if t.details.len() > MAX_LISTED {
                     ui.label(format!("…and {} more", t.details.len() - MAX_LISTED));

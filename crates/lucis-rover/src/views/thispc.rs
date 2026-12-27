@@ -182,7 +182,9 @@ impl App {
             if self.services.places.error().is_none() {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.2);
-                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
+                    ui.allocate_ui(egui::vec2(280.0, 0.0), |ui| {
+                        crate::ui::widgets::progress_row(ui, "Reading the drives…", None, "")
+                    });
                 });
             }
             return;

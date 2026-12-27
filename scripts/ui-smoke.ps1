@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud")]
-    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -110,11 +110,12 @@ This is **formatted** and ~~crossed out~~.
         "archive-workspace" = "alt+shift+1"
         columns = ""
         cloud = "ctrl+shift+p|text:Add cloud connection|enter|click:373,342"
+        activity = "ctrl+shift+p|text:Show activity|enter"
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity") { "main" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"

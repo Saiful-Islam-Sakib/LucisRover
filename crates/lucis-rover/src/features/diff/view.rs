@@ -242,10 +242,10 @@ fn body(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
             "Type or paste two file paths, then press Compare.",
         );
     } else if matches!(d.content, Content::Loading(_)) {
-        ui.put(
-            Rect::from_center_size(rect.center(), Vec2::splat(28.0)),
-            egui::Spinner::new(),
-        );
+        let area = Rect::from_center_size(rect.center(), Vec2::new(260.0, 40.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            crate::ui::widgets::progress_row(ui, "Loading the files…", None, "")
+        });
     } else if matches!(d.content, Content::Text(_)) {
         text_body(ui, rect, d, t, act);
     } else {

@@ -106,15 +106,10 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.add(
-                egui::ProgressBar::new(frac.min(1.0))
-                    .desired_width(ui.available_width() - 90.0)
-                    .text(format!(
-                        "{name} · {} of {}",
-                        format_size(done),
-                        format_size(j.total)
-                    )),
-            );
+            let label = format!("{name} · {} of {}", format_size(done), format_size(j.total));
+            ui.allocate_ui(egui::vec2(ui.available_width() - 90.0, 0.0), |ui| {
+                crate::ui::widgets::progress_row(ui, &label, Some(frac.min(1.0)), "")
+            });
             if ui.button("Cancel").clicked() {
                 *act = Some(Act::Cancel);
             }
@@ -176,7 +171,11 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                             }
                             None => {
                                 if let Some(e) = &r.error {
-                                    crate::ui::widgets::error_text(ui, red(t), e);
+                                    crate::ui::widgets::message_bar(
+                                        ui,
+                                        crate::ui::widgets::Severity::Error,
+                                        e,
+                                    );
                                 }
                             }
                         }

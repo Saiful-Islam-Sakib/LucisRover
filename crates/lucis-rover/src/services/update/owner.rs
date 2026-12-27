@@ -54,6 +54,8 @@ struct Pending {
     task: Task<Completion>,
     events: Receiver<Event>,
     kind: Kind,
+    /// Startup housekeeping and background checks the user didn't start.
+    quiet: bool,
 }
 
 #[derive(Default)]
@@ -104,6 +106,11 @@ impl Updater {
 
     pub fn is_busy(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Busy with a request the user started, as opposed to startup or background upkeep.
+    pub fn user_busy(&self) -> bool {
+        self.pending.as_ref().is_some_and(|pending| !pending.quiet)
     }
 
     pub fn report_health_issue(&mut self, issue: String) {
@@ -173,6 +180,11 @@ impl Updater {
             ),
             Work::Restore(false) => (Kind::Restore, "Preserving the cancelled restore request…"),
         };
+        let quiet = match &work {
+            Work::Housekeeping(_) => true,
+            Work::Check(request) => request.background && !request.install,
+            _ => false,
+        };
         let (sender, events) = mpsc::sync_channel(8);
         let task = match spawn(work, sender, &self.wake) {
             Ok(task) => task,
@@ -182,7 +194,12 @@ impl Updater {
                 return Err(error);
             }
         };
-        self.pending = Some(Pending { task, events, kind });
+        self.pending = Some(Pending {
+            task,
+            events,
+            kind,
+            quiet,
+        });
         self.state.message = None;
         self.state.busy = Some(label.into());
         Ok(())

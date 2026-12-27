@@ -22,6 +22,9 @@ pub struct Theme {
     pub folder: Color32,
     pub danger: Color32,
     pub warn: Color32,
+    pub success: Color32,
+    /// Edges of fields, buttons, cards and progress tracks (3:1); `line` is for dividers.
+    pub stroke: Color32,
     pub compressed: Color32,
     pub encrypted: Color32,
     /// Details-view row height.
@@ -156,8 +159,11 @@ impl Theme {
 
     /// Text on an accent-filled background.
     pub fn on_accent(&self) -> Color32 {
-        if self.dark {
-            hex(0x0f1520)
+        let ink = hex(0x0f1520);
+        if super::colors::contrast(ink, self.accent)
+            > super::colors::contrast(Color32::WHITE, self.accent)
+        {
+            ink
         } else {
             Color32::WHITE
         }

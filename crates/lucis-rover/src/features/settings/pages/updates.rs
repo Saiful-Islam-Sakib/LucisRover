@@ -156,7 +156,7 @@ pub(in crate::features::settings) fn updates_page(
                         ui.label(RichText::new(b).size(t.small()).color(t.text));
                     });
                 } else if let Some(Err(e)) = &message {
-                    crate::ui::widgets::error_text(ui, t.danger, e);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
                 }
                 if !up.state.cleanup_notes.is_empty() {
                     ui.collapsing("Version cleanup details", |ui| {

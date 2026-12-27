@@ -196,6 +196,7 @@ impl eframe::App for App {
         if !plugin_notices.is_empty() {
             self.notify(plugin_notices.join("\n"));
         }
+        self.update_activity(&ctx);
         self.show_overlays(&ctx);
         self.finish_quit();
         self.toast(&ctx);

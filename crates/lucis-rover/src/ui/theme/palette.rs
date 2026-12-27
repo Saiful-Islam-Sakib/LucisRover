@@ -134,6 +134,7 @@ impl Theme {
                 Color32::from_black_alpha(22)
             };
         }
+        super::contrast::solve(&mut t, &look);
         t
     }
 
@@ -165,6 +166,8 @@ impl Theme {
                 folder: hex(0xe4b553),
                 danger: hex(0xff7b72),
                 warn: hex(0xe3b341),
+                success: hex(0x6ccb5f),
+                stroke: hex(0x6b6e74),
                 compressed: hex(0x8bbaff),
                 encrypted: hex(0x7fd18b),
                 row,
@@ -195,6 +198,8 @@ impl Theme {
                 folder: hex(0xd59820),
                 danger: hex(0xc62828),
                 warn: hex(0x9a6700),
+                success: hex(0x0f7b0f),
+                stroke: hex(0x898a8c),
                 compressed: hex(0x1f5fd1),
                 encrypted: hex(0x2e7d32),
                 row,

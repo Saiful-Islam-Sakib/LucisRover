@@ -26,6 +26,7 @@ fn dialog(open: bool) -> Option<Keyboard> {
 }
 
 overlay_registry! {
+    Activity: |_| None => Some(App::activity_panel),
     Bookmark: |_| None => Some(App::bookmark_popup),
     Settings: |_| None => Some(App::settings_window),
     Storage: |_| None => Some(App::storage_window),

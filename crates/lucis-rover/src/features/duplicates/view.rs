@@ -54,7 +54,7 @@ pub(super) fn show(
         options_row(ui, d, &t);
         ui.add_space(10.0);
         if let Some(error) = &d.error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         } else if let Some(scan) = &d.scan {
             scanning(ui, scan, &t);
         } else if d.groups.is_empty() {
@@ -126,18 +126,8 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     card(ui, t, 140.0, |ui| {
         ui.add_space(30.0);
         ui.vertical_centered(|ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label(RichText::new(label).color(t.text));
-            });
-            ui.add_space(10.0);
-            let bar = egui::ProgressBar::new(frac.unwrap_or(0.0))
-                .desired_width(420.0)
-                .fill(t.accent);
-            ui.add(if frac.is_none() {
-                bar.animate(true)
-            } else {
-                bar
+            ui.allocate_ui(egui::vec2(420.0, 0.0), |ui| {
+                crate::ui::widgets::progress_row(ui, &label, frac, "")
             });
         });
     });

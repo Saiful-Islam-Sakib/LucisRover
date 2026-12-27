@@ -120,12 +120,12 @@ impl Theme {
         w.noninteractive.corner_radius = r5;
         w.inactive.bg_fill = self.chrome;
         w.inactive.weak_bg_fill = self.chrome;
-        w.inactive.bg_stroke = Stroke::new(1.0, self.line);
+        w.inactive.bg_stroke = Stroke::new(1.0, self.stroke);
         w.inactive.fg_stroke = Stroke::new(1.0, self.text);
         w.inactive.corner_radius = r5;
         w.hovered.bg_fill = self.pressed;
         w.hovered.weak_bg_fill = self.pressed;
-        w.hovered.bg_stroke = Stroke::new(1.0, self.faint);
+        w.hovered.bg_stroke = Stroke::new(1.0, self.stroke);
         w.hovered.fg_stroke = Stroke::new(1.5, self.text);
         w.hovered.corner_radius = r5;
         w.hovered.expansion = 0.0;
@@ -137,7 +137,7 @@ impl Theme {
         w.active.expansion = 0.0;
         w.open.bg_fill = self.hover;
         w.open.weak_bg_fill = self.hover;
-        w.open.bg_stroke = Stroke::new(1.0, self.line);
+        w.open.bg_stroke = Stroke::new(1.0, self.stroke);
         w.open.fg_stroke = Stroke::new(1.0, self.text);
         w.open.corner_radius = r5;
         if liquid {
@@ -155,7 +155,7 @@ impl Theme {
             let w = &mut v.widgets;
             w.inactive.bg_fill = chip;
             w.inactive.weak_bg_fill = chip;
-            w.inactive.bg_stroke = Stroke::new(1.0, self.line);
+            w.inactive.bg_stroke = Stroke::new(1.0, self.stroke);
             w.noninteractive.bg_fill = field;
         }
         s.visuals = v;

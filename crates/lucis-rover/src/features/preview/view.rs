@@ -46,7 +46,7 @@ pub(super) fn show(
                 ui.label("Loading preview…");
             }
             if let Some(error) = &preview.state.error {
-                crate::ui::widgets::error_text(ui, egui::Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
             }
             if let Some(data) = &mut preview.state.data {
                 ui.horizontal(|ui| {

@@ -598,7 +598,7 @@ impl App {
             }
             if search.busy {
                 dot(ui);
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(text("Searching…".to_owned()));
             }
             if let Some(note) = st.and_then(|status| status.note.as_deref()) {
@@ -724,7 +724,7 @@ impl App {
         match pane.state() {
             LoadState::Loading => {
                 dot(ui);
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(text(format!("Loading… {total}")));
             }
             LoadState::Ready { elapsed, skipped } => {
@@ -812,7 +812,11 @@ impl App {
                 ui.label(RichText::new(display_path(&err.path)).color(t.muted));
                 ui.scope(|ui| {
                     ui.set_max_width(ui.available_width().min(520.0));
-                    crate::ui::widgets::error_text(ui, t.faint, &err.detail);
+                    crate::ui::widgets::message_bar(
+                        ui,
+                        crate::ui::widgets::Severity::Info,
+                        &err.detail,
+                    );
                 });
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -866,30 +870,30 @@ impl App {
                     }
                 }
             });
-            ui.vertical_centered(|ui| {
-                ui.add_space(rect.height() * 0.2);
-                if loading {
-                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-                    return;
-                }
-                let (g, msg) = if !filter.is_empty() {
-                    (glyph::FILTER, format!("No items match \"{filter}\""))
-                } else if total > 0 {
-                    (
-                        glyph::INFO,
-                        "Only hidden items here — press Ctrl+H to show them".to_owned(),
-                    )
-                } else {
-                    (glyph::FOLDER, "This folder is empty".to_owned())
-                };
-                ui.label(
-                    RichText::new(g.to_string())
-                        .font(theme::icon_font(34.0))
-                        .color(t.faint),
-                );
-                ui.add_space(10.0);
-                ui.label(RichText::new(msg).color(t.muted));
-            });
+            if loading {
+                crate::ui::widgets::placeholder_rows(ui, "Loading this folder…");
+            } else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(rect.height() * 0.2);
+                    let (g, msg) = if !filter.is_empty() {
+                        (glyph::FILTER, format!("No items match \"{filter}\""))
+                    } else if total > 0 {
+                        (
+                            glyph::INFO,
+                            "Only hidden items here — press Ctrl+H to show them".to_owned(),
+                        )
+                    } else {
+                        (glyph::FOLDER, "This folder is empty".to_owned())
+                    };
+                    ui.label(
+                        RichText::new(g.to_string())
+                            .font(theme::icon_font(34.0))
+                            .color(t.faint),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(msg).color(t.muted));
+                });
+            }
             if let Some(c) = cmd {
                 self.navigation.active = s;
                 self.run(c);

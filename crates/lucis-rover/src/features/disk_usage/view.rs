@@ -35,6 +35,10 @@ pub(crate) struct DiskUsage {
 }
 
 impl DiskUsage {
+    pub(crate) fn scanning(&self) -> bool {
+        self.state.scan.is_some()
+    }
+
     pub(crate) fn snapshot(&self) -> Option<u64> {
         self.state.snapshot()
     }
@@ -122,7 +126,7 @@ fn body(
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
     if let Some(error) = &d.state.error {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         return;
     }
     if let Some(scan) = &d.state.scan {
@@ -235,25 +239,15 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     let current = p.current_path();
     ui.add_space(60.0);
     ui.vertical_centered(|ui| {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new());
-            ui.label(
-                RichText::new(format!(
-                    "Scanning… {} in {} files, {} folders",
-                    format_size(p.bytes.load(Ordering::Relaxed)),
-                    p.files.load(Ordering::Relaxed),
-                    p.dirs.load(Ordering::Relaxed)
-                ))
-                .color(t.text),
-            );
-        });
-        ui.add_space(8.0);
-        ui.add(
-            egui::ProgressBar::new(0.0)
-                .desired_width(460.0)
-                .fill(t.accent)
-                .animate(true),
+        let label = format!(
+            "Scanning… {} in {} files, {} folders",
+            format_size(p.bytes.load(Ordering::Relaxed)),
+            p.files.load(Ordering::Relaxed),
+            p.dirs.load(Ordering::Relaxed)
         );
+        ui.allocate_ui(egui::vec2(460.0, 0.0), |ui| {
+            crate::ui::widgets::progress_row(ui, &label, None, "")
+        });
         ui.add_space(6.0);
         match current {
             Ok(path) => {
@@ -264,7 +258,7 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
                 );
             }
             Err(error) => {
-                crate::ui::widgets::error_text(ui, t.warn, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
             }
         }
     });

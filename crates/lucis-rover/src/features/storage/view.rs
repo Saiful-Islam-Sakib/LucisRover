@@ -156,19 +156,19 @@ pub(super) fn show(
                 }
             });
             if let Some(error) = storage.inventory_error() {
-                crate::ui::widgets::error_text(ui, Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
             }
             if let Some(error) = storage.action_error() {
-                crate::ui::widgets::error_text(ui, Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
             }
             if let Some(error) = storage.persistence_error() {
-                crate::ui::widgets::error_text(ui, Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
                 if ui.button("Retry saving mount state").clicked() {
                     actions.push(Action::RetrySave);
                 }
             }
             if let Some(error) = &storage.wsl_error {
-                crate::ui::widgets::error_text(ui, Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
             } else if !storage.distributions_loading() && storage.wsl_distros.is_empty() {
                 ui.label(
                     RichText::new(
