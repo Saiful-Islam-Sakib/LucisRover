@@ -4,6 +4,7 @@ pub(crate) struct Services {
     pub(crate) places: crate::services::places::Places,
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::services::column_listings::ColumnCache,
+    pub(crate) column_facts: crate::services::column_facts::ColumnFacts,
     pub(crate) git: crate::git::Git,
     pub(crate) folder_sizes: crate::foldersize::FolderSizes,
     pub(crate) components: crate::tools::Components,

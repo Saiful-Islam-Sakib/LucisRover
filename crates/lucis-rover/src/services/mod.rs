@@ -4,6 +4,7 @@ pub(crate) mod archive;
 pub(crate) mod change_log;
 pub(crate) mod checksum;
 pub(crate) mod cloud;
+pub(crate) mod column_facts;
 pub(crate) mod column_listings;
 pub(crate) mod content_candidates;
 pub(crate) mod content_svc;

@@ -411,6 +411,12 @@ pub struct Settings {
     pub keep_versions: u8,
     /// Widths of the Date modified, Type and Size columns in Details view.
     pub columns: [f32; 3],
+    /// Details-view columns after Name, in order, with widths; `None` is the original three
+    /// (Date modified, Type, Size) sized by `columns`.
+    pub detail_columns: Option<Vec<ColumnWidth>>,
+    /// Quick Look table layouts of recently previewed CSV/TSV files, newest first.
+    #[serde(with = "lucis_rover_core::path_serde::pairs")]
+    pub table_layouts: Vec<(std::path::PathBuf, TableLayout)>,
     /// Whether we've already pointed out that Windows' long-path switch is off.
     pub long_paths_offered: bool,
     /// Algorithms ticked in the Checksums window, by name ("SHA-256", "BLAKE3", …).
@@ -512,6 +518,8 @@ impl Default for Settings {
             update_check: UpdateCheck::Notify,
             keep_versions: 3,
             columns: DEFAULT_COLUMNS,
+            detail_columns: None,
+            table_layouts: Vec::new(),
             long_paths_offered: false,
             checksum_algos: vec!["SHA-256".to_owned()],
             folder_sizes: true,
@@ -527,6 +535,111 @@ impl Default for Settings {
 
 pub const DEFAULT_COLUMNS: [f32; 3] = [160.0, 130.0, 90.0];
 
+/// A Details-view column after Name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DetailColumn {
+    Modified,
+    Type,
+    Size,
+    Created,
+    Accessed,
+    Attributes,
+    Extension,
+    Owner,
+    Dimensions,
+    Length,
+    /// The containing folder; shown in search results only.
+    Folder,
+}
+
+impl DetailColumn {
+    pub const ALL: [DetailColumn; 11] = [
+        DetailColumn::Modified,
+        DetailColumn::Type,
+        DetailColumn::Size,
+        DetailColumn::Created,
+        DetailColumn::Accessed,
+        DetailColumn::Attributes,
+        DetailColumn::Extension,
+        DetailColumn::Owner,
+        DetailColumn::Dimensions,
+        DetailColumn::Length,
+        DetailColumn::Folder,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DetailColumn::Modified => "Date modified",
+            DetailColumn::Type => "Type",
+            DetailColumn::Size => "Size",
+            DetailColumn::Created => "Date created",
+            DetailColumn::Accessed => "Date accessed",
+            DetailColumn::Attributes => "Attributes",
+            DetailColumn::Extension => "Extension",
+            DetailColumn::Owner => "Owner",
+            DetailColumn::Dimensions => "Dimensions",
+            DetailColumn::Length => "Length",
+            DetailColumn::Folder => "Folder",
+        }
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            DetailColumn::Modified | DetailColumn::Created | DetailColumn::Accessed => 160.0,
+            DetailColumn::Type | DetailColumn::Owner => 130.0,
+            DetailColumn::Folder => 200.0,
+            DetailColumn::Dimensions => 110.0,
+            DetailColumn::Size
+            | DetailColumn::Attributes
+            | DetailColumn::Extension
+            | DetailColumn::Length => 90.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColumnWidth {
+    pub column: DetailColumn,
+    pub width: f32,
+}
+
+impl Settings {
+    /// The Details columns after Name, in order.
+    pub fn details_columns(&self) -> Vec<ColumnWidth> {
+        self.detail_columns.clone().unwrap_or_else(|| {
+            [
+                DetailColumn::Modified,
+                DetailColumn::Type,
+                DetailColumn::Size,
+            ]
+            .into_iter()
+            .zip(self.columns)
+            .map(|(column, width)| ColumnWidth { column, width })
+            .collect()
+        })
+    }
+}
+
+/// Remembered Quick Look table layouts.
+pub const TABLE_LAYOUTS: usize = 30;
+
+/// How a CSV/TSV file is shown in Quick Look: column widths and whether row 1 names the columns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableLayout {
+    pub header: bool,
+    pub widths: Vec<f32>,
+}
+
+impl Default for TableLayout {
+    fn default() -> Self {
+        Self {
+            header: true,
+            widths: Vec::new(),
+        }
+    }
+}
+
 impl Settings {
     pub const VERSION: u32 = 1;
 
@@ -540,6 +653,29 @@ impl Settings {
         for (w, d) in self.columns.iter_mut().zip(DEFAULT_COLUMNS) {
             if !w.is_finite() || !(40.0..=800.0).contains(w) {
                 *w = d;
+            }
+        }
+        if let Some(columns) = &mut self.detail_columns {
+            let mut seen = Vec::new();
+            columns.retain(|c| {
+                let new = !seen.contains(&c.column);
+                seen.push(c.column);
+                new
+            });
+            for c in columns.iter_mut() {
+                if !c.width.is_finite() || !(40.0..=800.0).contains(&c.width) {
+                    c.width = c.column.default_width();
+                }
+            }
+        }
+        self.table_layouts.truncate(TABLE_LAYOUTS);
+        for (_, layout) in &mut self.table_layouts {
+            layout.widths.truncate(4096);
+            for w in &mut layout.widths {
+                if !w.is_finite() {
+                    *w = 120.0;
+                }
+                *w = w.clamp(30.0, 1200.0);
             }
         }
         self.opacity = self.opacity.clamp(50, 100);

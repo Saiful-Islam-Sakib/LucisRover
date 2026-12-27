@@ -7,11 +7,23 @@ use crate::services::{
     preview::table::{MAX_RAW, PAGE_SIZES},
     wake::Wake,
 };
+use crate::settings::TableLayout;
 
 const FOOTER: f32 = 34.0;
 const COPIED_FOR: Duration = Duration::from_millis(1500);
 
-pub(in crate::features::preview) fn show(ui: &mut egui::Ui, session: &mut Session) {
+/// Draws the table; returns the layout to remember for this file when the user changed it.
+pub(in crate::features::preview) fn show(
+    ui: &mut egui::Ui,
+    session: &mut Session,
+    remembered: Option<&TableLayout>,
+) -> Option<TableLayout> {
+    if !session.layout_loaded {
+        session.layout_loaded = true;
+        if let Some(layout) = remembered {
+            session.layout = layout.clone();
+        }
+    }
     let wake = crate::ui::repaint::wake(ui.ctx());
     session.poll();
     if session.busy() {
@@ -34,16 +46,25 @@ pub(in crate::features::preview) fn show(ui: &mut egui::Ui, session: &mut Sessio
     } else if session.raw {
         raw(ui, area, session);
     } else {
-        area.show(ui, |ui| grid(ui, session));
+        grid(ui, area, session);
     }
     ui.separator();
     footer(ui, session, &wake);
+    std::mem::take(&mut session.layout_changed).then(|| session.layout.clone())
 }
 
 fn toolbar(ui: &mut egui::Ui, session: &mut Session) {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut session.raw, false, "Table");
         ui.selectable_value(&mut session.raw, true, "Raw text");
+        if !session.raw
+            && ui
+                .checkbox(&mut session.layout.header, "First row is header")
+                .on_hover_text("Use the file's first row as column names")
+                .changed()
+        {
+            session.layout_changed = true;
+        }
         ui.label(
             RichText::new(format!("{}-separated", session.delimiter()))
                 .small()
@@ -115,27 +136,190 @@ fn raw(ui: &mut egui::Ui, area: egui::ScrollArea, session: &Session) {
     ui.spacing_mut().item_spacing.y = previous;
 }
 
-fn grid(ui: &mut egui::Ui, session: &Session) {
-    let page = &session.page;
-    egui::Grid::new("quick-look-table-grid")
-        .striped(true)
-        .min_col_width(40.0)
-        .max_col_width(300.0)
-        .spacing([14.0, 4.0])
-        .show(ui, |ui| {
-            ui.label(RichText::new("#").weak());
-            for column in 1..=page.columns {
-                ui.label(RichText::new(format!("Column {column}")).strong());
+const MIN_COL: f32 = 30.0;
+const MAX_FIT: f32 = 400.0;
+const PAD: f32 = 8.0;
+
+/// Width that fits a column's widest cell on this page, header included.
+fn fit_width(
+    ui: &egui::Ui,
+    font: &egui::FontId,
+    header: &str,
+    rows: &[Vec<String>],
+    column: usize,
+) -> f32 {
+    let measure = |text: &str| {
+        crate::theme::galley(ui, text, font.clone(), egui::Color32::WHITE, f32::INFINITY)
+            .size()
+            .x
+    };
+    let widest = rows
+        .iter()
+        .take(200)
+        .filter_map(|row| row.get(column))
+        .map(|cell| measure(cell))
+        .fold(measure(header), f32::max);
+    (widest + 2.0 * PAD).clamp(MIN_COL + 20.0, MAX_FIT)
+}
+
+/// Rows as a virtual table: a sticky header with drag-to-resize edges (double-click fits) and
+/// only the visible rows painted.
+fn grid(ui: &mut egui::Ui, area: egui::ScrollArea, session: &mut Session) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let row_h = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+    let (text, weak) = (ui.visuals().text_color(), ui.visuals().weak_text_color());
+    let stripe = ui.visuals().faint_bg_color;
+    let header_bg = ui.visuals().extreme_bg_color;
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    let columns = session.page.columns;
+    let header_row = session.header_row.clone().filter(|_| session.layout.header);
+    let names: Vec<String> = (0..columns)
+        .map(|c| match &header_row {
+            Some(row) => row.get(c).cloned().unwrap_or_default(),
+            None => format!("Column {}", c + 1),
+        })
+        .collect();
+    // The header row is not data when it names the columns.
+    let skip = usize::from(header_row.is_some() && session.page.first == 0);
+    let first = session.page.first;
+    if session.layout.widths.len() < columns {
+        let measured: Vec<f32> = (session.layout.widths.len()..columns)
+            .map(|c| fit_width(ui, &font, &names[c], &session.page.rows, c).min(300.0))
+            .collect();
+        session.layout.widths.extend(measured);
+    }
+    let gutter = {
+        let digits = grouped(first + session.page.rows.len() as u64);
+        crate::theme::galley(ui, &digits, font.clone(), weak, f32::INFINITY)
+            .size()
+            .x
+            + 2.0 * PAD
+    };
+    let rows = &session.page.rows[skip.min(session.page.rows.len())..];
+    let widths = session.layout.widths.clone();
+    let total_w = gutter + widths.iter().take(columns).sum::<f32>();
+    let mut resized: Option<(usize, f32)> = None;
+    let mut fit: Option<usize> = None;
+    let mut copy: Option<String> = None;
+    area.show_viewport(ui, |ui, viewport| {
+        ui.set_min_size(egui::vec2(total_w, row_h * (rows.len() + 1) as f32));
+        let origin = ui.max_rect().min;
+        let first_row = ((viewport.top() / row_h).floor() as usize)
+            .saturating_sub(1)
+            .min(rows.len());
+        let last_row = ((viewport.bottom() / row_h).ceil() as usize).min(rows.len());
+        let x_of = |c: usize| origin.x + gutter + widths[..c].iter().sum::<f32>();
+        for (i, row) in rows.iter().enumerate().take(last_row).skip(first_row) {
+            let y = origin.y + row_h * (i + 1) as f32;
+            let rect =
+                egui::Rect::from_min_size(egui::pos2(origin.x, y), egui::vec2(total_w, row_h));
+            if i % 2 == 1 {
+                ui.painter().rect_filled(rect, 0, stripe);
             }
-            ui.end_row();
-            for (i, row) in page.rows.iter().enumerate() {
-                ui.label(RichText::new(grouped(page.first + i as u64 + 1)).weak());
-                for cell in row {
-                    ui.label(cell.as_str());
+            let number = grouped(first + (i + skip) as u64 + 1);
+            let r = egui::Rect::from_min_size(rect.min, egui::vec2(gutter - PAD, row_h));
+            crate::theme::paint_text(ui, r, &number, font.clone(), weak, true);
+            let mut clipped = Vec::new();
+            for (c, cell) in row.iter().enumerate().take(columns) {
+                let r =
+                    egui::Rect::from_x_y_ranges(x_of(c) + PAD..=x_of(c + 1) - PAD, rect.y_range());
+                // Rows are one line high; a line break inside a cell shows as a space.
+                let shown = cell.replace("\r\n", " ").replace(['\n', '\r'], " ");
+                if crate::theme::paint_text(ui, r, &shown, font.clone(), text, false)
+                    || shown != *cell
+                {
+                    clipped.push(c);
                 }
-                ui.end_row();
             }
-        });
+            let resp = ui.interact(
+                rect,
+                ui.scope_id().with(("table-row", i)),
+                egui::Sense::click(),
+            );
+            let pointer_column =
+                |p: egui::Pos2| (0..columns).find(|&c| p.x >= x_of(c) && p.x < x_of(c + 1));
+            if let Some(c) = resp
+                .hover_pos()
+                .and_then(pointer_column)
+                .filter(|c| clipped.contains(c))
+                && let Some(cell) = row.get(c)
+            {
+                resp.clone().on_hover_text_at_pointer(cell.as_str());
+            }
+            resp.context_menu(|ui| {
+                let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
+                let column = pointer
+                    .and_then(|p| (0..columns).find(|&c| p.x >= x_of(c) && p.x < x_of(c + 1)));
+                if let Some(cell) = column.and_then(|c| row.get(c))
+                    && ui.button("Copy cell").clicked()
+                {
+                    copy = Some(cell.clone());
+                    ui.close();
+                }
+                if ui.button("Copy row").clicked() {
+                    copy = Some(row.join("\t"));
+                    ui.close();
+                }
+            });
+        }
+        // Sticky header, painted last so it covers rows scrolled beneath it.
+        let top = origin.y + viewport.top();
+        let header =
+            egui::Rect::from_min_size(egui::pos2(origin.x, top), egui::vec2(total_w, row_h));
+        ui.painter().rect_filled(header, 0, header_bg);
+        ui.painter().hline(header.x_range(), header.bottom(), line);
+        for (c, name) in names.iter().enumerate() {
+            let r =
+                egui::Rect::from_x_y_ranges(x_of(c) + PAD..=x_of(c + 1) - PAD, header.y_range());
+            let strong = egui::FontId::new(font.size, crate::ui::fonts::semibold());
+            if crate::theme::paint_text(ui, r, name, strong, text, false) {
+                ui.interact(
+                    r,
+                    ui.scope_id().with(("table-head", c)),
+                    egui::Sense::hover(),
+                )
+                .on_hover_text(name);
+            }
+            let edge = egui::Rect::from_center_size(
+                egui::pos2(x_of(c + 1), header.center().y),
+                egui::vec2(8.0, row_h),
+            );
+            let handle = ui.interact(
+                edge,
+                ui.scope_id().with(("table-resize", c)),
+                egui::Sense::click_and_drag(),
+            );
+            crate::accessibility::set_node(
+                ui,
+                handle.id,
+                egui::accesskit::Role::Splitter,
+                format!("Resize {name}"),
+                None,
+                None,
+            );
+            if handle.hovered() || handle.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                ui.painter().vline(x_of(c + 1), header.y_range(), line);
+            }
+            if handle.dragged() {
+                resized = Some((c, (widths[c] + handle.drag_delta().x).max(MIN_COL)));
+            }
+            if handle.double_clicked() {
+                fit = Some(c);
+            }
+        }
+    });
+    if let Some((c, w)) = resized {
+        session.layout.widths[c] = w;
+        session.layout_changed = true;
+    }
+    if let Some(c) = fit {
+        session.layout.widths[c] = fit_width(ui, &font, &names[c], rows, c);
+        session.layout_changed = true;
+    }
+    if let Some(text) = copy {
+        ui.ctx().copy_text(text);
+    }
 }
 
 fn footer(ui: &mut egui::Ui, session: &mut Session, wake: &Wake) {

@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -108,16 +108,17 @@ This is **formatted** and ~~crossed out~~.
         "archive-reopen" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter|ctrl+w|ctrl+shift+t"
         "archive-leave" = "home|ctrl+shift+p|text:Browse archive in tab|enter|alt+up"
         "archive-workspace" = "alt+shift+1"
+        columns = ""
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -eq "main-narrow") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns") { "main" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null
-        @{
+        $settings = @{
             git_status = $false
             content_index = $false
             remember_views = $false
@@ -127,7 +128,19 @@ This is **formatted** and ~~crossed out~~.
             everything_ipc = $false
             windows_search = $false
             folder_sizes = $false
-        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config "settings.json")
+        }
+        if ($scene -eq "columns") {
+            # Chosen Details columns, including ones read in the background.
+            $settings.detail_columns = @(
+                @{ column = "Modified"; width = 150 },
+                @{ column = "Created"; width = 150 },
+                @{ column = "Attributes"; width = 80 },
+                @{ column = "Extension"; width = 80 },
+                @{ column = "Owner"; width = 120 },
+                @{ column = "Size"; width = 90 }
+            )
+        }
+        $settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $config "settings.json")
         $session = @{
             version = 1
             sides = @(
