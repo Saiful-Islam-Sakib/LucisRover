@@ -17,8 +17,9 @@ use windows::{
             SetupDiGetDeviceInterfaceDetailW,
         },
         Foundation::{
-            CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA,
-            ERROR_NO_MORE_FILES, ERROR_NO_MORE_ITEMS, ERROR_NOT_READY, ERROR_NOT_SUPPORTED, HANDLE,
+            CloseHandle, ERROR_GEN_FAILURE, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
+            ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_NO_MORE_ITEMS, ERROR_NOT_READY,
+            ERROR_NOT_SUPPORTED, HANDLE,
         },
         NetworkManagement::WNet::WNetGetConnectionW,
         Storage::FileSystem::{
@@ -71,6 +72,12 @@ use crate::wstr::{from_wide, from_wide_os, wide};
 pub mod admin;
 mod health;
 pub use health::drive_health;
+
+/// Hyper-V virtual disks answer the optional seek-penalty probe with ERROR_GEN_FAILURE rather
+/// than "not supported"; the disk itself is fine, so it only means the media type is unknown.
+fn seek_penalty_unsupported(error: &ProbeError) -> bool {
+    error.kind == ReadIssueKind::Unsupported || error.code == Some(ERROR_GEN_FAILURE.to_hresult())
+}
 
 #[derive(Clone, Debug)]
 struct ProbeError {
@@ -586,7 +593,7 @@ fn disk_checked(dev: &Device, diagnostics: &mut Vec<ReadIssue>) -> Option<Disk> 
         Ok(s) if s.IncursSeekPenalty != 0 => MediaKind::Hdd,
         Ok(_) => MediaKind::Ssd,
         // Many USB and virtual disks don't implement this optional probe; Unknown says so.
-        Err(error) if error.kind == ReadIssueKind::Unsupported => MediaKind::Unknown,
+        Err(error) if seek_penalty_unsupported(&error) => MediaKind::Unknown,
         Err(error) => {
             note(diagnostics, source("media type"), error);
             MediaKind::Unknown
@@ -1490,6 +1497,23 @@ mod tests {
         out[4..8].copy_from_slice(&size.to_le_bytes());
         out[8..12].copy_from_slice(&(records.len() as u32).to_le_bytes());
         out
+    }
+
+    #[test]
+    fn a_seek_penalty_general_failure_means_unknown_media_not_an_inventory_error() {
+        let native = |code: windows::core::HRESULT| {
+            ProbeError::native(windows::core::Error::from_hresult(code))
+        };
+        assert!(seek_penalty_unsupported(&native(
+            ERROR_GEN_FAILURE.to_hresult()
+        )));
+        assert!(seek_penalty_unsupported(&native(
+            ERROR_NOT_SUPPORTED.to_hresult()
+        )));
+        assert!(!seek_penalty_unsupported(&native(
+            ERROR_NOT_READY.to_hresult()
+        )));
+        assert!(!seek_penalty_unsupported(&ProbeError::invalid("truncated")));
     }
 
     #[test]
