@@ -1,5 +1,5 @@
 use super::*;
-use crate::platform::process::{MutationOutput, capture_mutation};
+use crate::platform::process::{MutationOutput, capture_mutation_within};
 use lucis_rover_storage::helper::{DiskRef, HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest};
 
 #[derive(Debug)]
@@ -41,7 +41,8 @@ impl Bridge for Native {
     }
 
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError> {
-        capture_mutation(&mut native_command(distro, args)?, MAX_OUTPUT)
+        // A hung WSL (a disk unplugged while mounted) must not block Storage and closing forever.
+        capture_mutation_within(&mut native_command(distro, args)?, MAX_OUTPUT, EDIT_TIMEOUT)
     }
 
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String> {

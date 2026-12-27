@@ -229,6 +229,10 @@ fn run_mutating_command(command: &mut Command) -> Result<MutationOutput, String>
     run_mutating_command_using(command, process::capture_mutation)
 }
 
+/// `wsl --mount/--unmount` can hang with WSL itself; stopping the Windows client is reported as
+/// unconfirmed, so it gets a limit. Disk formatting and partitioning never do.
+const WSL_DISK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 fn run_mutating_command_using(
     command: &mut Command,
     run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
@@ -264,12 +268,13 @@ fn change_linux_disk(
 ) -> Result<String, String> {
     validate_linux_disk(disk.number, disk.size, &disk.device_id)?;
     let path = format!(r"\\.\PHYSICALDRIVE{}", disk.number);
-    let captured =
-        run_mutating_command(&mut linux_disk_command(disk.number, attach)?).map_err(|error| {
-            format!(
-                "{error} Stopping a Windows WSL client does not prove a Linux-side action stopped."
-            )
-        })?;
+    let captured = run_mutating_command_using(
+        &mut linux_disk_command(disk.number, attach)?,
+        |command, limit| process::capture_mutation_within(command, limit, WSL_DISK_TIMEOUT),
+    )
+    .map_err(|error| {
+        format!("{error} Stopping a Windows WSL client does not prove a Linux-side action stopped.")
+    })?;
     if captured.output.status.success() {
         let message = if attach {
             "The physical disk is attached to WSL."

@@ -151,6 +151,10 @@ impl App {
         if !matches!(
             a,
             CloudAction::Reload
+                | CloudAction::ShowSettings
+                | CloudAction::AskStartOver
+                | CloudAction::CancelStartOver
+                | CloudAction::StartOver
                 | CloudAction::RecheckTools
                 | CloudAction::RetrySave
                 | CloudAction::RecoverSave
@@ -172,6 +176,23 @@ impl App {
                     self.notify(error);
                 }
             }
+            CloudAction::ShowSettings => match cloud::settings_file() {
+                Ok(file) => {
+                    if let Some(dir) = file.parent() {
+                        self.navigate(s, dir.to_owned());
+                    }
+                }
+                Err(error) => self.notify(error),
+            },
+            CloudAction::AskStartOver => self.features.cloud.confirm_start_over = true,
+            CloudAction::CancelStartOver => self.features.cloud.confirm_start_over = false,
+            CloudAction::StartOver => match self.features.cloud.start_over() {
+                Ok(folder) => self.notify(format!(
+                    "Started over with no cloud connections. The unreadable file was kept in {}.",
+                    folder.display()
+                )),
+                Err(error) => self.notify(error),
+            },
             CloudAction::Reload => match self.features.cloud.reload() {
                 Ok(()) => self.notify("Cloud connections reloaded. Connect a drive when ready."),
                 Err(error) => self.notify(error),

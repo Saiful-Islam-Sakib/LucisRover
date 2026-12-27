@@ -185,6 +185,7 @@ impl App {
                 checksums: None,
                 pack: None,
                 basket: saved.basket.clone(),
+                basket_probe: Default::default(),
                 search_folders,
                 props: Default::default(),
                 network_places: saved.network_places.clone(),

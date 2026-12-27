@@ -244,6 +244,27 @@ pub fn capture_mutation(cmd: &mut Command, max_output: usize) -> Result<Mutation
     )
 }
 
+/// Like [`capture_mutation`], but stopped after `timeout`. Only for commands whose result is
+/// already reported as unconfirmed when stopped (a WSL client whose Linux-side action may go on):
+/// never for a disk format or an installer, where stopping partway is worse than waiting.
+pub fn capture_mutation_within(
+    cmd: &mut Command,
+    max_output: usize,
+    timeout: Duration,
+) -> Result<MutationOutput, RunError> {
+    capture_using(
+        cmd,
+        Policy {
+            timeout: Some(timeout),
+            cancel: None,
+            max_output,
+            drain_excess: true,
+            wait_descendants: true,
+        },
+        |_, _| Ok(()),
+    )
+}
+
 #[derive(Clone, Copy)]
 struct Policy<'a> {
     timeout: Option<Duration>,
@@ -470,6 +491,15 @@ mod tests {
             "Start-Sleep -Seconds 30",
         ]);
         cmd
+    }
+
+    #[test]
+    fn a_limited_mutation_is_stopped_at_its_deadline() {
+        let started = Instant::now();
+        let error = capture_mutation_within(&mut sleep_command(), 1024, Duration::from_millis(500))
+            .unwrap_err();
+        assert!(matches!(error, RunError::TimedOut), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub(crate) struct CloudState {
     /// Last seen statuses, to notice drives coming and going.
     pub(super) seen: HashMap<String, Status>,
     pub(super) connections_enabled: bool,
+    /// "Start over" was clicked once and waits for confirmation.
+    pub(super) confirm_start_over: bool,
 }
 
 impl CloudState {
@@ -54,6 +56,7 @@ impl CloudState {
             open_when_ready: None,
             seen: HashMap::new(),
             connections_enabled: true,
+            confirm_start_over: false,
         }
     }
 
@@ -255,6 +258,23 @@ impl CloudState {
         self.reload_using(cloud::load)
     }
 
+    /// Archives the unreadable cloud settings and loads an empty list; returns the folder with
+    /// the copies.
+    pub(super) fn start_over(&mut self) -> Result<std::path::PathBuf, String> {
+        self.start_over_at(&cloud::settings_file()?)
+    }
+
+    fn start_over_at(&mut self, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.confirm_start_over = false;
+        if self.load_error.is_none() {
+            return Err("Cloud connections are already loaded; nothing was set aside.".into());
+        }
+        let folder = cloud::start_over(path)?;
+        let path = path.to_path_buf();
+        self.reload_using(|| cloud::Metadata::open(&path))?;
+        Ok(folder)
+    }
+
     fn reload_using(
         &mut self,
         load: impl FnOnce() -> Result<cloud::Metadata, String>,
@@ -306,6 +326,10 @@ pub(crate) struct CloudDialog {
 
 pub(crate) enum CloudAction {
     Reload,
+    ShowSettings,
+    AskStartOver,
+    CancelStartOver,
+    StartOver,
     RecheckTools,
     RetrySave,
     RecoverSave,
@@ -362,6 +386,23 @@ mod tests {
             }
             fs::remove_dir(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn an_unreadable_file_with_no_recovery_can_be_set_aside_and_is_kept_as_a_copy() {
+        let fixture = Fixture::new();
+        fs::write(fixture.path(), b"{ not json").unwrap();
+        let mut state =
+            CloudState::from_loaded(&Wake::new(|_| {}), cloud::Metadata::open(&fixture.path()));
+        assert!(state.load_error.is_some());
+        let folder = state.start_over_at(&fixture.path()).unwrap();
+        assert!(state.load_error.is_none() && state.conns.is_empty());
+        let kept = fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| fs::read(e.unwrap().path()).ok())
+            .any(|bytes| bytes == b"{ not json");
+        assert!(kept, "the unreadable bytes must be archived, not lost");
+        assert!(state.start_over_at(&fixture.path()).is_err());
     }
 
     #[test]

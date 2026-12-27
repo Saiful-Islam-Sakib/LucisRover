@@ -39,23 +39,15 @@ impl App {
             self.notify("The basket is empty. Right-click files and choose Add to basket.");
             return;
         }
-        let (present, gone): (Vec<PathBuf>, Vec<PathBuf>) = self
+        // No disk check here (an offline share would freeze the app) and no trust in an older
+        // background result: the transfer runs off the UI thread and reports anything missing.
+        let sources: Vec<PathBuf> = self
             .features
             .basket
             .iter()
-            .cloned()
-            .partition(|p| p.exists());
-        let sources: Vec<PathBuf> = present
-            .into_iter()
             .filter(|p| p.parent() != Some(dest.as_path()))
+            .cloned()
             .collect();
-        if !gone.is_empty() {
-            self.features.basket.retain(|p| !gone.contains(p));
-            self.notify(format!(
-                "{} no longer exist and left the basket.",
-                items(gone.len())
-            ));
-        }
         if sources.is_empty() {
             self.notify("Everything in the basket is already in this folder.");
             return;
@@ -68,7 +60,21 @@ impl App {
 
     /// Sidebar section; also a drop target while files are dragged.
     pub(crate) fn basket_section(&mut self, ui: &mut Ui) -> Option<BasketAction> {
-        let outcome = view::section(ui, &self.features.basket, self.navigation.drag.is_some());
+        let wake = crate::ui::repaint::wake(&self.ctx);
+        let focused = self.ctx.input(|i| i.focused);
+        if let Some(error) =
+            self.features
+                .basket_probe
+                .refresh(&self.features.basket, focused, &wake)
+        {
+            self.notify(error);
+        }
+        let outcome = view::section(
+            ui,
+            &self.features.basket,
+            &self.features.basket_probe.found,
+            self.navigation.drag.is_some(),
+        );
         self.presentation.basket_rect = outcome.rect;
         outcome.action
     }
@@ -76,7 +82,16 @@ impl App {
     pub(crate) fn basket_action(&mut self, a: BasketAction) {
         let s = self.navigation.active;
         match a {
-            BasketAction::Open(p) if p.is_dir() => self.navigate(s, p),
+            BasketAction::Open(p)
+                if self
+                    .features
+                    .basket_probe
+                    .found
+                    .get(&p)
+                    .map_or_else(|| p.is_dir(), |found| *found == Found::Folder) =>
+            {
+                self.navigate(s, p)
+            }
             BasketAction::Open(p) => self.open_files(vec![p]),
             BasketAction::Reveal(p) => {
                 if let Some(dir) = p.parent() {
