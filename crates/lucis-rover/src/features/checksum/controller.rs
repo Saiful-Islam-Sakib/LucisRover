@@ -43,7 +43,7 @@ impl App {
                 Ok(entries) if !entries.is_empty() => {
                     let rows = entries
                         .into_iter()
-                        .map(|(p, a, h)| Row::new(p, Some((a, h))))
+                        .map(|(p, a, h)| Row::listed(p, (a, h)))
                         .collect();
                     self.features.checksums = Some(Checksums::new(
                         rows,

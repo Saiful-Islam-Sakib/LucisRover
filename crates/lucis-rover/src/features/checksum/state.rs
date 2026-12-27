@@ -18,6 +18,8 @@ use lucis_rover_ops::{names, osfs};
 pub(super) type Done = (usize, Vec<Algo>, Result<Vec<String>, String>);
 
 enum ScanEvent {
+    /// A listed file's size, read by the worker instead of the UI thread.
+    Sized(usize, u64),
     Hashed(Done),
     /// Shares the digest FIFO so completion cannot overtake the last result.
     Finished,
@@ -78,6 +80,18 @@ impl Row {
         }
     }
 
+    /// A row from a checksum list. Lists can hold thousands of entries on a slow share, so the
+    /// worker checks each file instead of the UI thread.
+    pub(super) fn listed(path: PathBuf, expected: (Algo, String)) -> Row {
+        Row {
+            size: None,
+            path,
+            hex: Default::default(),
+            expected: Some(expected),
+            error: None,
+        }
+    }
+
     pub(super) fn verdict(&self) -> Option<Verdict> {
         let (algo, want) = self.expected.as_ref()?;
         Some(if self.error.is_some() {
@@ -127,13 +141,13 @@ impl Checksums {
     pub(super) fn start(&mut self, wake: &Wake) {
         self.cancel();
         let on = self.on;
-        let work: Vec<(usize, PathBuf, Vec<Algo>)> = self
+        let work: Vec<(usize, PathBuf, Vec<Algo>, bool)> = self
             .rows
             .iter()
             .enumerate()
             .filter_map(|(i, r)| {
                 let want: Vec<Algo> = Algo::ALL.into_iter().filter(|a| r.needs(*a, &on)).collect();
-                (!want.is_empty()).then(|| (i, r.path.clone(), want))
+                (!want.is_empty()).then(|| (i, r.path.clone(), want, r.size.is_none()))
             })
             .collect();
         if work.is_empty() {
@@ -159,7 +173,37 @@ impl Checksums {
                 }
                 sent
             };
-            for (i, path, algos) in work {
+            // Size every listed file first, so the progress total is known before hashing starts.
+            let mut work = work;
+            let mut unusable = Vec::new();
+            for (i, path, algos, unchecked) in &work {
+                if !*unchecked {
+                    continue;
+                }
+                if sh.cancel.is_cancelled() {
+                    break;
+                }
+                sh.current.store(i + 1, Ordering::Relaxed);
+                let event = match osfs::metadata(path) {
+                    Ok(m) if m.is_file() => ScanEvent::Sized(*i, m.len()),
+                    checked => {
+                        unusable.push(*i);
+                        let error = match checked {
+                            Ok(_) => "Not a file".to_owned(),
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                "Missing".to_owned()
+                            }
+                            Err(e) => e.to_string(),
+                        };
+                        ScanEvent::Hashed((*i, algos.clone(), Err(error)))
+                    }
+                };
+                if !send(event) {
+                    return;
+                }
+            }
+            work.retain(|(i, ..)| !unusable.contains(i));
+            for (i, path, algos, _) in work {
                 if sh.cancel.is_cancelled() {
                     break;
                 }
@@ -211,6 +255,10 @@ impl Checksums {
         }
         loop {
             match j.rx.try_recv() {
+                Ok(ScanEvent::Sized(i, len)) => {
+                    self.rows[i].size = Some(len);
+                    j.total += len;
+                }
                 Ok(ScanEvent::Hashed((i, algos, result))) => {
                     let row = &mut self.rows[i];
                     match result {
@@ -531,6 +579,32 @@ mod tests {
                 .as_deref()
                 .is_some_and(|e| e.contains("checksum-test"))
         );
+    }
+
+    #[test]
+    fn listed_rows_are_checked_by_the_worker_not_when_the_list_opens() {
+        let dir =
+            std::env::temp_dir().join(format!("lucis-checksum-listed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        let rows = vec![
+            Row::listed(file, (Algo::Sha256, "x".into())),
+            Row::listed(dir.join("gone.bin"), (Algo::Sha256, "x".into())),
+        ];
+        assert!(rows.iter().all(|r| r.size.is_none() && r.error.is_none()));
+        let mut c = Checksums::new(rows, [false; 6], None, &Wake::new(|_| {}));
+        for _ in 0..500 {
+            c.poll();
+            if c.job.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(c.rows[0].size, Some(3));
+        assert!(c.rows[0].hex[Algo::Sha256.index()].is_some());
+        assert_eq!(c.rows[1].error.as_deref(), Some("Missing"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

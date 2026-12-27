@@ -21,6 +21,7 @@ pub(crate) struct Features {
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
     pub(crate) pack: Option<crate::pack_ui::PackDialog>,
     pub(crate) basket: Vec<PathBuf>,
+    pub(crate) basket_probe: crate::features::basket::state::Probe,
     pub(crate) search_folders: crate::searchfolders::SearchFolders,
     pub(crate) props: crate::props_ui::Properties,
     pub(crate) network_places: Vec<session::NetPlace>,

@@ -19,6 +19,7 @@ impl App {
                 return;
             }
         }
+        let is_file = path.is_file();
         let state = BookmarkDraft::new(path, &mut self.features.bookmarks);
         let anchor = if anchor.is_finite() && anchor.is_positive() {
             anchor
@@ -34,6 +35,7 @@ impl App {
             anchor,
             opened: self.ctx.cumulative_pass_nr(),
             focus_name: true,
+            is_file,
         });
     }
 

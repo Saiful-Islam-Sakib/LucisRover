@@ -21,6 +21,8 @@ pub(crate) struct BmPopup {
     pub(super) anchor: Rect,
     pub(super) opened: u64,
     pub(super) focus_name: bool,
+    /// Checked once when the popup opens; the view redraws every frame and must not stat.
+    pub(super) is_file: bool,
 }
 
 pub(crate) fn tag_color(tag: Tag) -> Color32 {
@@ -103,11 +105,7 @@ fn editor(
                 .font(FontId::new(t.font + 2.0, fonts::semibold()))
                 .color(t.text),
             );
-            let kind = if p.state.path.is_file() {
-                "File"
-            } else {
-                "Folder"
-            };
+            let kind = if p.is_file { "File" } else { "Folder" };
             let (r, _) = ui.allocate_exact_size(Vec2::new(WIDTH - 90.0, 16.0), Sense::hover());
             theme::paint_text(
                 ui,
