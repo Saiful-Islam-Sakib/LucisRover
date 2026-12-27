@@ -12,6 +12,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Tool windows as real OS windows, icon pass (2026-12-28):**
+Step 3 of the owner's observations of 2026-12-27 (Activity was an in-app panel fixed under its button, with a scrollbar and clipped text, covering controls).
+- `ui/widgets/windows.rs` `tool_window`: an egui immediate viewport with a native title bar in the app's light or dark theme, opened centred over the app (Activity under its button) and kept in place while the app runs; Escape (when not typing) or the close button closes it. egui shows it inside the main window where a backend can't open a second one (tests).
+- Converted: Activity, Storage, Drive health, Properties, Quick Look, Archive browser, Checksums, Compare files, Disk usage. Settings (its own glass sheet), confirmations and small dialogs stay in the main window. Converted windows no longer block the main window's keyboard (`app/overlays.rs`), their main-window Escape handlers are gone, and Compare files reads F7/F8/Ctrl+S/Ctrl+Z from its own window.
+- Icons: every icon-only button already had a tooltip (egui's 0.5 s delay, shown while the pointer is still), which UI Automation reports as its name. Text labels with Unicode symbols ("⟳ Rescan", "⟳ Refresh", "✕") now use the app's glyphs; the Undo notice's close button gained a "Dismiss" tooltip. Text buttons stay text.
+- Checks: fmt, clippy `-D warnings` clean; `cargo test --workspace --locked` all passed (app 842); ui-smoke 1024x760 on wgpu and glow; perf gate within budget. The smoke screenshots capture the main window only, so the `activity` scene doesn't show the Activity window itself.
+- Live in `LucisTest` (debug build): Activity opened as its own window under the button with a dark title bar and closed with Escape; Storage opened centred as its own window and closed with Escape; Properties opened as "Apps — Properties" and closed with Escape; the app kept responding. Drive health, Quick Look, Archive browser, Checksums, Compare files and Disk usage were only unit-tested and linted; moving windows to a second monitor wasn't tried (the VM has one).
+
 **Reliability: undo limits, cloud drives stay connected, log files (2026-12-28):**
 From the owner's observations of 2026-12-27; one PR (`feature/reliability-and-windows`), one commit per step.
 - Undo history limits (`ops/journal.rs` `Limits`): Settings › Behavior › Undo history sets operations (10–1000, default 200), size (1–48 MB, default 32) and age (days, default 30, 0 = never). Lowering a limit trims and saves at once; the newest entry is always kept.

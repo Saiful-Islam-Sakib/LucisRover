@@ -11,7 +11,7 @@ use crate::services::{
 };
 use crate::theme::{Theme, file_type_color, glyph};
 use crate::ui::widgets::ghost_button;
-use egui::{Align, Align2, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
+use egui::{Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::du::{Kind, Node};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
@@ -100,18 +100,16 @@ pub(super) fn show(
     if d.state.scan.is_some() {
         ctx.request_repaint_after(Duration::from_millis(150));
     }
-    let mut open = true;
     let mut act = None;
-    egui::Window::new("Disk usage")
-        .id(Id::unique("disk-usage"))
-        .open(&mut open)
-        .default_size([1100.0, 700.0])
-        .min_size([640.0, 420.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            body(ui, d, &t, show_recycle_bin_controls, &mut act)
-        });
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "disk-usage",
+        "Disk usage",
+        [1100.0, 700.0],
+        [640.0, 420.0],
+        None,
+        |ui| body(ui, d, &t, show_recycle_bin_controls, &mut act),
+    );
 
     if open { act } else { Some(Act::Close) }
 }

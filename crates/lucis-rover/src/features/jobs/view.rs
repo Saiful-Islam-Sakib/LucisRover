@@ -123,8 +123,7 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
         ui.horizontal(|ui| {
             ui.label(RichText::new(job.title()).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .small_button("✕")
+                if crate::theme::icon_button_sized(ui, crate::theme::glyph::CLOSE, true, 24.0, 10.0)
                     .on_hover_text("Cancel")
                     .button_role("Cancel")
                     .clicked()
@@ -284,8 +283,7 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
             ui.add(egui::Label::new(RichText::new(text).weak()).truncate())
                 .on_hover_text(display_path(&t.dest));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .small_button("✕")
+                if crate::theme::icon_button_sized(ui, crate::theme::glyph::CLOSE, true, 24.0, 10.0)
                     .on_hover_text("Forget this one")
                     .clicked()
                 {
@@ -742,7 +740,16 @@ pub(super) fn toast(
                     {
                         undo = Some(id);
                     }
-                    if ui.small_button("✕").clicked() {
+                    if crate::theme::icon_button_sized(
+                        ui,
+                        crate::theme::glyph::CLOSE,
+                        true,
+                        24.0,
+                        10.0,
+                    )
+                    .on_hover_text("Dismiss")
+                    .clicked()
+                    {
                         close = true;
                     }
                 });

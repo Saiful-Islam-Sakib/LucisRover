@@ -89,17 +89,18 @@ pub(super) fn show(
     if !storage.open {
         return None;
     }
-    let mut open = true;
     let mut actions = Vec::new();
     storage.manage = *disk_management;
-    egui::Window::new("Storage")
-        .open(&mut open)
-        .default_size([820.0, 560.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "storage",
+        "Storage",
+        [820.0, 560.0],
+        [560.0, 360.0],
+        None,
+        |ui| {
             ui.horizontal(|ui| {
-                if ui.button("⟳ Rescan").clicked() {
+                if crate::ui::widgets::ghost_button(ui, &crate::theme::Theme::get(ui.ctx()), Some(crate::theme::glyph::REFRESH), "Rescan", false).clicked() {
                     actions.push(Action::Rescan);
                 }
                 if storage.inventory_loading() {
@@ -148,10 +149,8 @@ pub(super) fn show(
                     );
                 if *disk_management {
                     ui.label(
-                        RichText::new(
-                            "Formatting and deleting erase data. Back up first.",
-                        )
-                        .color(ui.visuals().warn_fg_color),
+                        RichText::new("Formatting and deleting erase data. Back up first.")
+                            .color(ui.visuals().warn_fg_color),
                     );
                 }
             });
@@ -197,7 +196,8 @@ pub(super) fn show(
                     other_volumes(ui, snap, storage, &mut actions);
                     aliases(ui, snap, &mut actions);
                 });
-        });
+        },
+    );
     if !open {
         storage.open = false;
     }

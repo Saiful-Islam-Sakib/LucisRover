@@ -8,7 +8,7 @@ use crate::{
 };
 use eframe::egui::{self, Align2, RichText, Ui, vec2};
 
-const WIDTH: f32 = 380.0;
+const WIDTH: f32 = 400.0;
 
 impl App {
     /// The toolbar button: a count badge while work runs; a click opens the panel.
@@ -47,157 +47,137 @@ impl App {
         resp
     }
 
-    /// The panel listing running work (transfers with progress, Pause and Cancel), then the
-    /// work that ended since it was last cleared.
+    /// Activity's own window: running work (transfers with progress, Pause and Cancel), then the
+    /// work that ended since it was last cleared. A real OS window, so it moves, resizes and
+    /// never covers the file list; Escape or its close button closes it.
     pub(crate) fn activity_panel(&mut self, ctx: &egui::Context) {
         if !self.features.activity.open {
             return;
         }
         let t = Theme::get(ctx);
-        let screen = ctx.content_rect();
-        let anchor = self
-            .features
-            .activity
-            .anchor
-            .unwrap_or_else(|| egui::Rect::from_min_size(screen.right_top(), egui::Vec2::ZERO));
-        let x = (anchor.right() - WIDTH).clamp(
-            screen.left() + 8.0,
-            (screen.right() - WIDTH - 8.0).max(screen.left()),
+        // First opened under the toolbar button; after that the user moves it.
+        let window = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or(egui::Rect::ZERO);
+        let anchor = self.features.activity.anchor.unwrap_or(egui::Rect::ZERO);
+        let under_button = egui::pos2(
+            window.left() + (anchor.right() - WIDTH).max(8.0),
+            window.top() + anchor.bottom() + 6.0,
         );
+        self.features.activity.open = crate::ui::widgets::tool_window(
+            ctx,
+            "activity",
+            "Activity - Lucis Rover",
+            [WIDTH, 460.0],
+            [300.0, 200.0],
+            Some(under_button),
+            |ui| self.activity_contents(ui, &t),
+        );
+    }
+
+    fn activity_contents(&mut self, ui: &mut Ui, t: &Theme) {
         let labels = self.work_status().labels();
         let mut clear = false;
-        let area = egui::Area::new(egui::Id::unique("activity-panel"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(x, anchor.bottom() + 6.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
-                    .fill(t.glass_fill().to_opaque())
-                    .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.set_width(WIDTH - 28.0);
-                        let running = labels.len() + self.features.ops.active().count();
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("Activity")
-                                    .size(15.0)
-                                    .family(crate::ui::fonts::semibold())
-                                    .color(t.text),
-                            );
-                            if running > 0 {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let s = if running == 1 { "" } else { "s" };
-                                        ui.label(
-                                            RichText::new(format!("{running} task{s} running"))
-                                                .small()
-                                                .color(t.muted),
-                                        );
-                                    },
-                                );
+        let running = labels.len() + self.features.ops.active().count();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Activity")
+                    .size(15.0)
+                    .family(crate::ui::fonts::semibold())
+                    .color(t.text),
+            );
+            if running > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let s = if running == 1 { "" } else { "s" };
+                    ui.label(
+                        RichText::new(format!("{running} task{s} running"))
+                            .small()
+                            .color(t.muted),
+                    );
+                });
+            }
+        });
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .max_height(ui.available_height() - 40.0)
+            .show(ui, |ui| {
+                for job in self.features.ops.jobs.iter_mut() {
+                    if job.phase == Phase::Review {
+                        continue;
+                    }
+                    ui.separator();
+                    let p = &job.progress;
+                    let fraction = if p.bytes_total > 0 {
+                        Some(p.bytes_done as f32 / p.bytes_total as f32)
+                    } else if p.steps_total > 0 {
+                        Some(p.steps_done as f32 / p.steps_total as f32)
+                    } else {
+                        None
+                    };
+                    let paused = job.control.is_paused();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(job.title()).color(t.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Cancel").clicked() {
+                                job.cancel();
+                            }
+                            if job.phase == Phase::Running
+                                && ui
+                                    .small_button(if paused { "Resume" } else { "Pause" })
+                                    .clicked()
+                            {
+                                job.control.set_paused(!paused);
                             }
                         });
-                        ui.add_space(4.0);
-                        egui::ScrollArea::vertical()
-                            .max_height(420.0)
-                            .show(ui, |ui| {
-                                for job in self.features.ops.jobs.iter_mut() {
-                                    if job.phase == Phase::Review {
-                                        continue;
-                                    }
-                                    ui.separator();
-                                    let p = &job.progress;
-                                    let fraction = if p.bytes_total > 0 {
-                                        Some(p.bytes_done as f32 / p.bytes_total as f32)
-                                    } else if p.steps_total > 0 {
-                                        Some(p.steps_done as f32 / p.steps_total as f32)
-                                    } else {
-                                        None
-                                    };
-                                    let paused = job.control.is_paused();
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(job.title()).color(t.text));
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui.small_button("Cancel").clicked() {
-                                                    job.cancel();
-                                                }
-                                                if job.phase == Phase::Running
-                                                    && ui
-                                                        .small_button(if paused {
-                                                            "Resume"
-                                                        } else {
-                                                            "Pause"
-                                                        })
-                                                        .clicked()
-                                                {
-                                                    job.control.set_paused(!paused);
-                                                }
-                                            },
-                                        );
-                                    });
-                                    progress_bar(ui, fraction);
-                                    let detail = match (job.phase, fraction) {
-                                        (Phase::Queued, _) => "Waiting in the queue".to_owned(),
-                                        (_, _) if paused => "Paused".to_owned(),
-                                        (_, Some(f)) => format!("{:.0}%", f * 100.0),
-                                        (_, None) => "Preparing".to_owned(),
-                                    };
-                                    ui.label(RichText::new(detail).small().color(t.muted));
-                                }
-                                for label in &labels {
-                                    ui.separator();
-                                    progress_row(ui, label, None, "");
-                                }
-                                if running == 0 {
-                                    ui.separator();
-                                    ui.label(RichText::new("Nothing is running.").color(t.muted));
-                                }
-                                let ended = &self.features.activity.ended;
-                                if !ended.is_empty() {
-                                    ui.separator();
-                                    for row in ended {
-                                        let (icon, color, text) = match row.severity {
-                                            Severity::Error => (glyph::CLOSE, t.danger, t.text),
-                                            Severity::Warning => (glyph::WARNING, t.warn, t.text),
-                                            Severity::Success => (glyph::CHECK, t.success, t.muted),
-                                            Severity::Info => (glyph::CHECK, t.muted, t.muted),
-                                        };
-                                        ui.horizontal(|ui| {
-                                            theme::paint_glyph(
-                                                ui,
-                                                ui.cursor().left_center() + vec2(8.0, 0.0),
-                                                icon,
-                                                12.0,
-                                                color,
-                                            );
-                                            ui.add_space(20.0);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&row.text).color(text),
-                                                )
-                                                .wrap(),
-                                            );
-                                        });
-                                    }
-                                }
-                            });
-                        if !self.features.activity.ended.is_empty() {
-                            ui.add_space(6.0);
-                            clear = ui.button("Clear ended").clicked();
-                        }
                     });
+                    progress_bar(ui, fraction);
+                    let detail = match (job.phase, fraction) {
+                        (Phase::Queued, _) => "Waiting in the queue".to_owned(),
+                        (_, _) if paused => "Paused".to_owned(),
+                        (_, Some(f)) => format!("{:.0}%", f * 100.0),
+                        (_, None) => "Preparing".to_owned(),
+                    };
+                    ui.label(RichText::new(detail).small().color(t.muted));
+                }
+                for label in &labels {
+                    ui.separator();
+                    progress_row(ui, label, None, "");
+                }
+                if running == 0 {
+                    ui.separator();
+                    ui.label(RichText::new("Nothing is running.").color(t.muted));
+                }
+                let ended = &self.features.activity.ended;
+                if !ended.is_empty() {
+                    ui.separator();
+                    for row in ended {
+                        let (icon, color, text) = match row.severity {
+                            Severity::Error => (glyph::CLOSE, t.danger, t.text),
+                            Severity::Warning => (glyph::WARNING, t.warn, t.text),
+                            Severity::Success => (glyph::CHECK, t.success, t.muted),
+                            Severity::Info => (glyph::CHECK, t.muted, t.muted),
+                        };
+                        ui.horizontal(|ui| {
+                            theme::paint_glyph(
+                                ui,
+                                ui.cursor().left_center() + vec2(8.0, 0.0),
+                                icon,
+                                12.0,
+                                color,
+                            );
+                            ui.add_space(20.0);
+                            ui.add(egui::Label::new(RichText::new(&row.text).color(text)).wrap());
+                        });
+                    }
+                }
             });
+        if !self.features.activity.ended.is_empty() {
+            ui.add_space(6.0);
+            clear = ui.button("Clear ended").clicked();
+        }
         if clear {
             self.features.activity.ended.clear();
-        }
-        let outside = ctx.input(|i| i.pointer.any_pressed())
-            && ctx
-                .pointer_interact_pos()
-                .is_some_and(|p| !area.response.rect.contains(p) && !anchor.contains(p));
-        if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.features.activity.open = false;
         }
     }
 }

@@ -29,10 +29,6 @@ pub(crate) struct PropsWindow {
 }
 
 impl Properties {
-    pub(crate) fn is_open(&self) -> bool {
-        self.window.is_some()
-    }
-
     pub(super) fn open(&mut self, paths: Vec<PathBuf>, wake: &Wake) -> Result<(), String> {
         self.open_with(paths, wake, |paths, cancel, publish| {
             props::gather(paths, cancel.flag(), publish)

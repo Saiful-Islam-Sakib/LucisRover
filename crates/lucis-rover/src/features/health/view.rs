@@ -26,16 +26,16 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
     let Some(v) = &health.window else {
         return None;
     };
-    let mut open = true;
     let mut read_more = false;
     let mut refresh = false;
-    egui::Window::new("Drive health")
-        .id(egui::Id::unique("drive-health"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(420.0)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "drive-health",
+        "Drive health",
+        [460.0, 420.0],
+        [360.0, 240.0],
+        None,
+        |ui| {
             let normal = ui.visuals().text_color();
             ui.label(RichText::new(&v.title).weak());
             ui.add_space(4.0);
@@ -105,11 +105,12 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                 {
                     read_more = true;
                 }
-                if ui.button("⟳ Refresh").clicked() {
+                if crate::ui::widgets::ghost_button(ui, &crate::theme::Theme::get(ui.ctx()), Some(crate::theme::glyph::REFRESH), "Refresh", false).clicked() {
                     refresh = true;
                 }
             });
-        });
+        },
+    );
 
     if !open {
         Some(Action::Close)
