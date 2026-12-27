@@ -319,6 +319,10 @@ pub(crate) struct CloudDialog {
     pub(super) root: String,
     pub(super) letter: Option<char>,
     pub(super) letters: Vec<char>,
+    /// Mount at a folder instead of a drive letter.
+    pub(super) use_folder: bool,
+    /// The folder as typed; empty means the default under `Cloud drives`.
+    pub(super) folder: String,
     pub(super) automount: bool,
     pub(super) read_only: bool,
     pub(super) sign_in: bool,
@@ -433,6 +437,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: false,
             read_only: false,
         };
@@ -467,6 +472,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: Some('R'),
+            folder: None,
             automount: true,
             read_only: false,
         };
@@ -488,6 +494,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: true,
             read_only: false,
         };
@@ -525,6 +532,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: true,
             read_only: false,
         };

@@ -37,7 +37,7 @@ fn status_text(s: &Status) -> String {
         Status::Draining { queued, uploading } => {
             format!("Waiting for cached uploads: {queued} queued, {uploading} active")
         }
-        Status::On(l) => format!("Connected as {l}:"),
+        Status::On(root) => format!("Connected at {}", cloud::root_label(root)),
         Status::Error(e) => e.clone(),
     }
 }
@@ -184,7 +184,7 @@ pub(super) fn section(
         );
         if resp
             .on_hover_text(
-                "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive or Dropbox as a drive letter",
+                "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive or Dropbox as a folder or drive",
             )
             .clicked()
         {
@@ -192,17 +192,21 @@ pub(super) fn section(
         }
         return action;
     }
-    let cur_letter = current.and_then(|p| cloud::letter_of(p));
     for c in &cloud.conns {
         let st = cloud.status(&c.id);
         let badge = match &st {
-            Status::On(l) => Some(format!("{l}:")),
+            Status::On(root)
+                if cloud::letter_of(root).is_some() && root.components().count() <= 2 =>
+            {
+                Some(cloud::root_label(root))
+            }
             Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {
                 Some("…".to_owned())
             }
             _ => None,
         };
-        let active = matches!(st, Status::On(l) if Some(l) == cur_letter);
+        let active =
+            matches!(&st, Status::On(root) if current.is_some_and(|p| cloud::is_under(p, root)));
         let (resp, _) = crate::navtree::tree_row(
             ui,
             0,
@@ -378,7 +382,7 @@ pub(super) fn dialog(
         });
         ui.label(
             RichText::new(
-                "It shows up as a drive letter, in this app and in every other program.",
+                "It shows up as a folder or a drive letter, in this app and in every other program.",
             )
             .color(t.muted),
         );
@@ -711,6 +715,29 @@ fn form(ui: &mut Ui, t: &Theme, d: &mut CloudDialog) {
             label_cell(ui, t, root_label);
             field(ui, t, "cloud-root", &mut d.root, root_hint, None, FIELD_W);
             ui.end_row();
+            label_cell(ui, t, "Show it as");
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.radio_value(&mut d.use_folder, true, "A folder");
+                ui.add_space(8.0);
+                ui.radio_value(&mut d.use_folder, false, "A drive letter");
+            });
+            ui.end_row();
+            if d.use_folder {
+                label_cell(ui, t, "Local folder");
+                let hint = cloud::default_folder(&d.name)
+                    .map_or_else(String::new, |f| f.display().to_string());
+                field(ui, t, "cloud-folder", &mut d.folder, &hint, None, FIELD_W);
+                ui.end_row();
+                ui.label("");
+                ui.label(
+                    RichText::new("A new or empty folder. Files download when they're opened.")
+                        .size(t.small())
+                        .color(t.faint),
+                );
+                ui.end_row();
+                return;
+            }
             label_cell(ui, t, "Drive letter");
             let shown = d
                 .letter

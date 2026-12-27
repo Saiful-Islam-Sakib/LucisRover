@@ -53,6 +53,7 @@ fn connection() -> Conn {
         values: [("host".into(), "fixture.invalid".into())].into(),
         root: String::new(),
         letter: None,
+        folder: None,
         automount: true,
         read_only: false,
     }
