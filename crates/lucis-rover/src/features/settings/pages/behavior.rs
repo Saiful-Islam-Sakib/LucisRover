@@ -1,8 +1,9 @@
 //! Settings pages/behavior.
 
-use super::super::widgets::{choice, section, toggle};
+use super::super::widgets::{choice, row, section, slider_row, toggle};
 use crate::settings::{ClickMode, OpenFolders, Settings};
 use crate::theme::Theme;
+use eframe::egui;
 use eframe::egui::Ui;
 
 pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: &Theme) {
@@ -51,6 +52,44 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Confirm permanent deletion",
         "Ask before Shift+Delete; disabling this does not disable Recycle Bin fallback prompts",
         &mut s.confirm_permanent_delete,
+    );
+    section(ui, "Undo history", t);
+    row(
+        ui,
+        t,
+        "Operations to keep",
+        "The oldest are forgotten first",
+        |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            ui.add(egui::Slider::new(&mut s.history_entries, 10..=1000));
+        },
+    );
+    slider_row(
+        ui,
+        t,
+        "Largest saved size",
+        "Undo information for very large operations is dropped first",
+        &mut s.history_mb,
+        1..=48,
+        " MB",
+    );
+    row(
+        ui,
+        t,
+        "Forget operations after",
+        "Slide to 0 to keep them however old",
+        |ui| {
+            ui.spacing_mut().slider_width = 150.0;
+            ui.add(
+                egui::Slider::new(&mut s.history_days, 0..=365).custom_formatter(|days, _| {
+                    match days as u16 {
+                        0 => "Never".into(),
+                        1 => "1 day".into(),
+                        n => format!("{n} days"),
+                    }
+                }),
+            );
+        },
     );
     section(ui, "Windows behavior", t);
     toggle(

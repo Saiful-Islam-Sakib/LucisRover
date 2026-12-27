@@ -369,6 +369,10 @@ pub struct Settings {
     pub show_recycle_bin_controls: bool,
     pub confirm_permanent_delete: bool,
     pub warn_long_paths: bool,
+    /// Undo history limits: operations kept, saved size in MB, and age in days (0 = forever).
+    pub history_entries: u16,
+    pub history_mb: u8,
+    pub history_days: u16,
     pub frequent_folders: bool,
     /// Sidebar sections.
     pub side_bookmarks: bool,
@@ -437,6 +441,16 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, Vec<String>>,
 }
 
+impl Settings {
+    pub fn history_limits(&self) -> lucis_rover_ops::journal::Limits {
+        lucis_rover_ops::journal::Limits {
+            entries: usize::from(self.history_entries.clamp(10, 1000)),
+            bytes: usize::from(self.history_mb.clamp(1, 48)) * 1024 * 1024,
+            max_age: (self.history_days > 0).then(|| u64::from(self.history_days) * 24 * 60 * 60),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -490,6 +504,9 @@ impl Default for Settings {
             show_recycle_bin_controls: true,
             confirm_permanent_delete: true,
             warn_long_paths: true,
+            history_entries: 200,
+            history_mb: 32,
+            history_days: 30,
             frequent_folders: true,
             side_bookmarks: true,
             side_quick: true,

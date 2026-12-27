@@ -57,6 +57,20 @@ impl App {
             .as_ref()
             .map(|settings| settings.cloud_enabled);
         let changed = self.preferences.applied.as_ref() != Some(&self.preferences.settings);
+        let limits = self.preferences.settings.history_limits();
+        if self
+            .preferences
+            .applied
+            .as_ref()
+            .map(|a| a.history_limits())
+            != Some(limits)
+            && self.features.ops.journal.set_limits(limits)
+            && let Err(error) = self.save_operation_history()
+        {
+            self.notify(format!(
+                "The shortened undo history couldn't be saved: {error}"
+            ));
+        }
         self.features
             .cloud
             .set_connections_enabled(self.preferences.settings.cloud_enabled);
