@@ -12,6 +12,30 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Findings from the hang tests (2026-12-27):** four problems seen in the VM during the PR #31
+tests.
+- Closing: when a cloud drive refused to disconnect, `cloud_tick` called `cancel_quit()`, which
+  hid the close screen; the reason was only a 6-second notice. The screen now stays up, names the
+  drive's error (`Mounts::disconnect_problem`) and offers **Disconnect drives anyway**.
+- WSL drops mounts when it stops (seen after an idle shutdown). After each Storage scan the app
+  runs the existing read-only Check on each remembered mount, one at a time and without a notice
+  when the mount is still there; a lost one is forgotten with "no longer mounted in WSL; WSL may
+  have stopped". The check starts WSL if it is stopped.
+- Hyper-V virtual disks answer the optional seek-penalty probe with `ERROR_GEN_FAILURE`, which
+  marked the inventory incomplete. That code now means "media type unknown" for this probe only.
+- Uninstall also removes `trust.json`, `update-artifacts.json` and the whole `app` folder (older
+  versions and their rollback settings snapshots). `%APPDATA%\LucisRover` is still untouched.
+- Not changed: the updater pauses closing the same silent way when an update download fails.
+- Live in the VM (this branch's release build from an unsigned test installer): with OneDrive
+  connected, the close screen stayed up with the drive's reason and **Disconnect drives anyway**
+  closed cleanly; a hot-added Hyper-V disk showed no "inventory incomplete" warning; mount, then
+  `wsl --shutdown`, then **Rescan** showed the "no longer mounted" notice and Mount buttons came
+  back; silent uninstall left only `tools\rclone*` and all 18 settings files; the address-bar
+  star stayed clear of the shortened folder name at 700 and 640 px (no change needed). The
+  message without the duplicated "Still connected" prefix was not rebuilt into the VM.
+- Seen, not fixed: the Storage window is wider than a 640–700 px main window and is cut off
+  (part of the planned dialog/redesign work).
+
 **CI on Node 24 (2026-12-27):** GitHub warned that `actions/checkout@v4` and
 `actions/upload-artifact@v4` target the deprecated Node.js 20. Every workflow now uses v7 of
 both (Node 24). No workflow uses `pull_request_target` or `workflow_run`, which checkout v7
