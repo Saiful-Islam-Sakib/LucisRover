@@ -126,6 +126,10 @@ fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
         Status::Error("injected stop is unconfirmed".into())
     );
     assert!(owner.is_busy() && owner.retained("owned"));
+    assert_eq!(
+        owner.disconnect_problem(),
+        Some("injected stop is unconfirmed")
+    );
     assert!(service.pause_configuration().is_err());
     owner.begin_shutdown();
     assert!(
@@ -137,6 +141,7 @@ fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
     owner.disconnect("owned").unwrap();
     assert!(!finish(&mut owner).failed);
     assert_eq!(owner.status("owned"), Status::Off);
+    assert_eq!(owner.disconnect_problem(), None);
     service.pause_configuration().unwrap();
 }
 

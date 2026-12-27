@@ -92,6 +92,10 @@ impl CloudState {
         self.mounts.disconnect_refused()
     }
 
+    pub(crate) fn disconnect_problem(&self) -> Option<&str> {
+        self.mounts.disconnect_problem()
+    }
+
     pub(crate) fn disconnect_all_anyway(&mut self) {
         self.mounts.disconnect_all_anyway();
     }
