@@ -121,7 +121,7 @@ mod tests {
 
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             assert!(Instant::now() < deadline, "listing did not complete");
             pane.poll();
             std::thread::sleep(Duration::from_millis(1));

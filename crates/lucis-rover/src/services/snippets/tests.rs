@@ -266,7 +266,7 @@ fn actual_pane_refresh_reloads_related_lines_and_retries_errors_without_losing_s
 
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             assert!(Instant::now() < deadline, "Listing did not finish");
             pane.poll();
             thread::sleep(Duration::from_millis(1));

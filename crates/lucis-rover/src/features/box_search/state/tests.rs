@@ -466,7 +466,7 @@ fn result_refresh_retains_query_selection_and_completed_listing_revision() {
 
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             assert!(Instant::now() < deadline, "Listing did not finish");
             pane.poll();
             thread::sleep(Duration::from_millis(1));

@@ -12,6 +12,19 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**List crash, refresh jitter, Activity without indexing (2026-12-28):**
+From the owner's report of a crash in `LucisTest` and a jittering list while copying.
+- Crash (`crash-20261228-025952.txt`, debug build): `index out of bounds: the len is 256 but the index is 2824` in `Pane::cursor_pos` (`pane.rs:554`). While a folder streams in, a re-selected item gets the cursor as its batch arrives, but the position map is rebuilt only every 150 ms, so the cursor pointed past it. `cursor_pos` and the Shift+click anchor now treat an index past the map as "not shown yet". Test: `cursor_on_an_entry_newer_than_the_view_is_not_a_crash`.
+- Jitter: every folder change (at most every 400 ms during a copy) re-listed the folder in place: the state went to Loading (tab spinner, "Loading… n" in the status bar), the list emptied on the first batch and refilled in 150 ms steps, so rows flickered. A refresh of the shown folder now collects the new listing aside (`staged`) and swaps it in when complete; state, selection and scroll stay as they were, and `Pane::is_listing` covers both kinds of listing. Navigating to a folder still shows Loading. Test: `refresh_keeps_the_shown_list_until_the_new_one_is_complete`; test helpers that waited for Loading now wait for `is_listing`.
+- Activity no longer lists search indexing (owner): `WorkStatus::activity_labels` leaves out the Background kind; the close prompt still names it.
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked` all passed; ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build), 20,000 × 4 KB copy into the open folder: the tab kept its folder icon, the status bar showed "Listed in … ms" and the count rose without the rows blanking; the transfer bar and Activity row matched. No new crash report.
+
+**Activity back as a panel (2026-12-28):**
+The owner found the separate Activity window out of keeping with the app's look and asked for the earlier panel, adjusted so no scrollbar appears for overflow. Activity is again the in-app panel under its toolbar button; its list now uses the room below the button down to the window's bottom (it was capped at 420 px), and each transfer's title wraps on its own line with its status and Pause/Cancel below, so nothing clips. The other tool windows stay separate windows.
+- Checks: fmt, clippy `-D warnings`; tests; ui-smoke `activity` scene shows the panel again.
+- Live in `LucisTest` (debug build): the panel showed "Indexing file contents" with progress and the wrapped "Copied 6 items to dst" row, with no scrollbar. A running transfer row wasn't seen live: the 24 GB same-disk copy finished in seconds.
+
 **Tool windows as real OS windows, icon pass (2026-12-28):**
 Step 3 of the owner's observations of 2026-12-27 (Activity was an in-app panel fixed under its button, with a scrollbar and clipped text, covering controls).
 - `ui/widgets/windows.rs` `tool_window`: an egui immediate viewport with a native title bar in the app's light or dark theme, opened centred over the app (Activity under its button) and kept in place while the app runs; Escape (when not typing) or the close button closes it. egui shows it inside the main window where a backend can't open a second one (tests).

@@ -206,7 +206,7 @@ impl eframe::App for App {
         crate::theme::glass_pass(&ctx);
 
         let loading = self.visible_sides().any(|s| {
-            matches!(self.pane(s).state(), LoadState::Loading)
+            self.pane(s).is_listing()
                 || self.navigation.sides[s]
                     .tabs
                     .active()
