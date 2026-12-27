@@ -31,7 +31,10 @@ pub use access::Cloud;
 pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
 pub(crate) use discovery::Discovery;
-pub use metadata::{Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load};
+pub use metadata::{
+    Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load, settings_file,
+    start_over,
+};
 pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
 pub(crate) use mounts::Mounts;
 

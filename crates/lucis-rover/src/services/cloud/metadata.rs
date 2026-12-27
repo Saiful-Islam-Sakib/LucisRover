@@ -39,10 +39,34 @@ pub struct Metadata {
 }
 
 pub fn load() -> Result<Metadata, String> {
+    Metadata::open(&settings_file()?)
+}
+
+pub fn settings_file() -> Result<PathBuf, String> {
     let dir = AppDirs::discover()
         .config
         .ok_or("The cloud settings folder is unavailable. Saved connections were not replaced.")?;
-    Metadata::open(&dir.join(FILE))
+    Ok(dir.join(FILE))
+}
+
+/// The way out when the cloud settings can't be read and there's no recovery copy: the unreadable
+/// file (and any recovery file) is archived beside it, never overwritten, and an empty list is
+/// saved. rclone's own settings are untouched. Returns the folder that holds the copies.
+pub fn start_over(path: &Path) -> Result<PathBuf, String> {
+    let empty = Document {
+        version: VERSION,
+        conns: Vec::new(),
+        change: None,
+    };
+    let fail = |error: io::Error| {
+        format!(
+            "Couldn't start over: {error} Existing files were kept. Choose Show settings folder, move {FILE} somewhere else, then choose Retry."
+        )
+    };
+    let (mut store, snapshot) =
+        JsonStore::review_unloaded(path, MAX_BYTES, empty.clone()).map_err(fail)?;
+    let files = store.resolve_snapshot(snapshot, empty).map_err(fail)?;
+    Ok(files.live.parent().unwrap_or(&files.live).to_path_buf())
 }
 
 impl Metadata {

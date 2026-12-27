@@ -54,6 +54,26 @@ pub(super) fn section(
         if ui.button("Retry cloud connections").clicked() {
             action = Some(CloudAction::Reload);
         }
+        if ui.button("Show settings folder").clicked() {
+            action = Some(CloudAction::ShowSettings);
+        }
+        if cloud.confirm_start_over {
+            ui.label(RichText::new(
+                "Start with no cloud connections? The unreadable file is kept as a copy in the settings folder; rclone's settings and your files in the cloud aren't touched."
+            ).color(t.warn));
+            ui.horizontal(|ui| {
+                if ui.button("Start over").clicked() {
+                    action = Some(CloudAction::StartOver);
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(CloudAction::CancelStartOver);
+                }
+            });
+        } else if ui.button("Start over…").on_hover_text(
+            "If Retry keeps failing: keep a copy of the unreadable file and start with no cloud connections."
+        ).clicked() {
+            action = Some(CloudAction::AskStartOver);
+        }
         return action;
     }
     if let Some(error) = cloud.discovery.error() {
