@@ -9,7 +9,10 @@ use lucis_rover_core::format::format_size;
 
 use crate::checksum::Algo;
 use crate::theme::{self, Theme, glyph};
-use crate::ui::theme::status::{green, red};
+use crate::ui::theme::{
+    space,
+    status::{green, red},
+};
 use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
 pub(crate) use super::state::Checksums;
@@ -182,7 +185,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         break;
                     }
                     ui.horizontal(|ui| {
-                        ui.add_space(12.0);
+                        ui.add_space(space::L);
                         ui.add_sized(
                             [64.0, 18.0],
                             egui::Label::new(RichText::new(a.name()).color(t.muted)),
@@ -212,7 +215,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         && *ea == a
                     {
                         ui.horizontal(|ui| {
-                            ui.add_space(12.0);
+                            ui.add_space(space::L);
                             ui.add_sized(
                                 [64.0, 18.0],
                                 egui::Label::new(RichText::new("expected").color(t.muted)),
@@ -221,7 +224,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         });
                     }
                 }
-                ui.add_space(6.0);
+                ui.add_space(space::S);
             }
         });
     ui.separator();
@@ -253,7 +256,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
             _ => {}
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     ui.horizontal(|ui| {
         if c.list.is_none() {
             if ghost_button(ui, t, Some(glyph::COPY), "Copy all", false).clicked() {

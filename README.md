@@ -92,6 +92,7 @@ The UI never elevates itself for privileged work; that goes to the elevated help
 | [Feature knowledge graph](docs/graphs/FEATURE_GRAPH.md) | User capabilities, dependencies and restrictions |
 | [Codebase knowledge graph](docs/graphs/CODE_GRAPH.md) | Crates, processes, control and data flows |
 | [Architecture](docs/ARCHITECTURE.md) · [ADRs](docs/adr/README.md) | Contracts and design decisions |
+| [Design system](docs/DESIGN_SYSTEM.md) | Which colours, spacing, widgets and windows new UI uses |
 | [Build](docs/BUILDING.md) · [Plugins](docs/PLUGINS.md) · [Updates](docs/UPDATES.md) | Contributor and operator instructions |
 | [Progress](docs/PROGRESS.md) · [Goal 05](docs/plans/optional-integrations/05-verification.md) | Current evidence and remaining work |
 
