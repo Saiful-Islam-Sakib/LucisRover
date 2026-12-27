@@ -22,6 +22,8 @@ pub mod glyph {
     pub const SEARCH: char = '\u{E721}';
     pub const ADD: char = '\u{E710}';
     pub const CLOSE: char = '\u{E8BB}';
+    pub const PAUSE: char = '\u{E769}';
+    pub const PLAY: char = '\u{E768}';
     pub const CUT: char = '\u{E8C6}';
     pub const COPY: char = '\u{E8C8}';
     pub const PASTE: char = '\u{E77F}';

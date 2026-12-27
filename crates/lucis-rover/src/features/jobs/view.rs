@@ -23,6 +23,33 @@ fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// A running transfer's status: percent, sizes, speed, time left and any pause or question.
+pub(crate) fn progress_text(job: &Job, fraction: f32) -> String {
+    let p = &job.progress;
+    let mut info = format!("{:.0}%", fraction * 100.0);
+    if p.bytes_total > 0 {
+        info.push_str(&format!(
+            " — {} of {}",
+            format_size(p.bytes_done),
+            format_size(p.bytes_total)
+        ));
+    }
+    if job.speed > 1.0 {
+        info.push_str(&format!(", {}/s", format_size(job.speed as u64)));
+    }
+    if let Some(eta) = job.eta() {
+        info.push_str(&format!(", {}", eta_text(eta)));
+    }
+    if job.control.is_paused() {
+        info.push_str(" — paused");
+    } else if job.has_question() {
+        info.push_str(" — waiting for your answer");
+    } else if p.verifying {
+        info.push_str(" — verifying");
+    }
+    info
+}
+
 fn eta_text(secs: f64) -> String {
     let s = secs.round() as u64;
     match s {
@@ -196,27 +223,7 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 } else {
                     0.0
                 };
-                let mut info = format!("{:.0}%", fraction * 100.0);
-                if p.bytes_total > 0 {
-                    info.push_str(&format!(
-                        " — {} of {}",
-                        format_size(p.bytes_done),
-                        format_size(p.bytes_total)
-                    ));
-                }
-                if job.speed > 1.0 {
-                    info.push_str(&format!(", {}/s", format_size(job.speed as u64)));
-                }
-                if let Some(eta) = job.eta() {
-                    info.push_str(&format!(", {}", eta_text(eta)));
-                }
-                if job.control.is_paused() {
-                    info.push_str(" — paused");
-                } else if job.has_question() {
-                    info.push_str(" — waiting for your answer");
-                } else if p.verifying {
-                    info.push_str(" — verifying");
-                }
+                let info = progress_text(job, fraction);
                 crate::ui::widgets::progress_bar(ui, Some(fraction.clamp(0.0, 1.0)));
                 ui.label(RichText::new(info).small().weak());
                 if !p.current.as_os_str().is_empty() {
