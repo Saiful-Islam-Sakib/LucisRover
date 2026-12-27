@@ -222,6 +222,16 @@ impl Mounts {
             .any(|id| matches!(self.status.get(id), Some(Status::Error(_))))
     }
 
+    /// Why a held drive couldn't disconnect, for the close screen.
+    pub fn disconnect_problem(&self) -> Option<&str> {
+        self.pending
+            .keys()
+            .find_map(|id| match self.status.get(id) {
+                Some(Status::Error(error)) => Some(error.as_str()),
+                _ => None,
+            })
+    }
+
     /// "Disconnect anyway" for every drive, from the close screen.
     pub fn disconnect_all_anyway(&mut self) {
         let ids: Vec<_> = self.pending.keys().cloned().collect();

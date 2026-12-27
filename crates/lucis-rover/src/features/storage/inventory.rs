@@ -82,6 +82,12 @@ impl Storage {
                         )
                     });
                     self.snap = Some(snapshot);
+                    self.recheck = self
+                        .linux_mounts
+                        .iter()
+                        .filter(|record| !record.uncertain)
+                        .cloned()
+                        .collect();
                     if let Some(error) = &error {
                         notices.push(error.clone());
                     }

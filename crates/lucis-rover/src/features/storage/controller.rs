@@ -61,6 +61,21 @@ impl App {
         self.start_linux_request(disk, partition, distro, LinuxOperation::Unmount);
     }
 
+    /// After a scan, quietly re-checks one remembered Linux mount at a time.
+    pub(crate) fn recheck_linux_mounts(&mut self) {
+        let Some(target) = self.features.storage.next_recheck() else {
+            return;
+        };
+        let request = Request::Linux {
+            target: Box::new(target),
+            operation: LinuxOperation::Check,
+        };
+        // A refused read-only check (closing, another change) just waits for the next scan.
+        if self.start_storage_request(request).is_ok() {
+            self.features.storage.quiet_check = true;
+        }
+    }
+
     pub(super) fn check_linux_mount(&mut self, disk: Disk, partition: Partition, distro: String) {
         self.start_linux_request(disk, partition, distro, LinuxOperation::Check);
     }

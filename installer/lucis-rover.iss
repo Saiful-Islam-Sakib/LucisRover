@@ -75,6 +75,11 @@ Type: files; Name: "{app}\versions.json"
 Type: files; Name: "{app}\versions.json.recovery.json"
 Type: files; Name: "{app}\launcher.log"
 Type: files; Name: "{app}\optional-installs.ini"
+Type: files; Name: "{app}\trust.json"
+Type: files; Name: "{app}\update-artifacts.json"
+; Versions added by in-app updates, their start markers and the settings snapshots they keep
+; for rolling back to them. Live settings in %APPDATA%\LucisRover are never touched.
+Type: filesandordirs; Name: "{app}\app"
 
 [Code]
 // Only offer the long-path switch when it isn't already on.

@@ -37,6 +37,8 @@ impl App {
         let mounts = self.features.cloud.mounts.poll();
         if mounts.failed && (self.features.ops.quitting || self.features.ops.confirm_quit) {
             self.cancel_quit();
+            // Keep the close screen up: it names the held drive and offers Disconnect anyway.
+            self.features.ops.confirm_quit = true;
         }
         for notice in mounts.notices {
             self.notify(notice);

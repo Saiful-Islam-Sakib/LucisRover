@@ -134,6 +134,7 @@ impl eframe::App for App {
         notices.extend(self.poll_shell());
         notices.extend(self.poll_storage_actions());
         notices.extend(self.features.storage.poll_inventory());
+        self.recheck_linux_mounts();
         notices.extend(self.poll_drive_health());
         notices.extend(self.poll_network_connections());
         notices.extend(self.poll_network_reads());

@@ -146,6 +146,9 @@ impl App {
             }
             if cloud_mounts {
                 ui.label("Closing waits for cloud drives to finish uploading and disconnect. Lucis Rover can't tell whether a program has a file open on a writable drive, so those stay connected: save and close files on them, then choose Disconnect drives anyway. Uploads still finish first, cached files are kept, and a failure pauses closing.");
+                if let Some(problem) = self.features.cloud.disconnect_problem() {
+                    ui.colored_label(ui.visuals().warn_fg_color, problem);
+                }
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
