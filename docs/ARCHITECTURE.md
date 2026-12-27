@@ -44,7 +44,7 @@ a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 app/        App root (nine composed fields), frame pipeline, command dispatch, overlays,
             shared admission, shutdown, persistence owners
   state/    Navigation, Services, Features, Preferences, Presentation, Persistence
-ui/         widgets/ (reusable controls), theme/, fonts, accessibility, icons, images
+ui/         widgets/ (reusable controls), theme/, fonts, accessibility, icons, images (which to use: DESIGN_SYSTEM.md)
 views/      file list, columns, details, navigation tree, sidebar, top bar, palette, terminal
 features/   one folder per feature: state.rs (renderer-free), view.rs (egui; only when the
             feature draws its own view), controller.rs (App integration); larger features use

@@ -1,6 +1,8 @@
 pub(crate) mod accessibility;
 pub(crate) mod app_icon;
 pub(crate) mod chrome;
+#[cfg(test)]
+mod design_rules;
 pub(crate) mod fonts;
 pub(crate) mod formatting;
 pub(crate) mod highlight;

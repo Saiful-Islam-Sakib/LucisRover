@@ -52,7 +52,10 @@ See `docs/BUILDING.md` before running any ignored native integration test.
   `lucis_rover_platform::system_info::system_tool` (add a `SystemTool` variant for a new one).
   Programs the user installs (`winget`, `git`, Windows Terminal) have no fixed folder and are
   still started by name; the in-app terminal starts `pwsh.exe` from the `PATH` entry it found.
-- **Reusable widgets live in `ui/widgets`.** Keep visual variants as parameters.
+- **UI follows `docs/DESIGN_SYSTEM.md`.** Read it before adding or changing a view. Reusable
+  widgets live in `ui/widgets`; keep visual variants as parameters. Colours, text sizes and
+  spacing come from `ui/theme`, and a test (`ui/design_rules.rs`) fails on new hard-coded colours
+  and font sizes.
 - **Bug fixes and refactors are separate commits.** A refactor commit must not change behavior.
 - **Tests:** add focused cases that fail without your change; use owned temporary folders and
   clean them up. Don't touch the real Recycle Bin, clipboard, disks or other processes in tests.
@@ -77,7 +80,8 @@ See `docs/BUILDING.md` before running any ignored native integration test.
    `scripts/ui-smoke.ps1`.
 9. Update every document the change affects in the same PR: `README.md` highlights,
    `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
-   `docs/ARCHITECTURE.md`, `docs/PLUGINS.md` and the `website/` pages.
+   `docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md` (new widget, token or UI pattern),
+   `docs/PLUGINS.md` and the `website/` pages.
 
 The checksum window is a compact example: `features/checksum/`, `app/state/features.rs`,
 `app/overlays.rs` (`Checksums`) and `commands.rs` (`Checksums`).

@@ -22,6 +22,8 @@ pub(crate) mod paint;
 
 pub(crate) mod glyphs;
 
+pub(crate) mod space;
+
 pub(crate) mod style;
 
 pub(crate) mod accent;
