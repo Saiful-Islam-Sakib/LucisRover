@@ -114,6 +114,7 @@ commands! {
     CompareFolders("Compare folders…", &[], true) => dispatch_compare_folders, Always;
     CompareFiles("Compare files…", &[], false) => dispatch_compare_files, Always;
     Checksums("Checksums…", &[], false) => dispatch_checksums, Always;
+    Activity("Show activity", &[], false) => dispatch_activity, Always;
     AddToBasket("Add to basket", &[k(CTRL, Key::B)], false) => dispatch_add_to_basket, Always;
     BasketCopyHere("Copy basket items here", &[], true) => dispatch_basket_copy_here, Always;
     BasketMoveHere("Move basket items here", &[], true) => dispatch_basket_move_here, Always;

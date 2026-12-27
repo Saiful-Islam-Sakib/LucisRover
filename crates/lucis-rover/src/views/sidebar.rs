@@ -372,7 +372,7 @@ impl App {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(
                             egui::RichText::new("Loading locations…")
                                 .size(t.small())
@@ -900,7 +900,7 @@ impl App {
                 edit.request_focus();
             }
             if let Some(e) = &r.error {
-                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {

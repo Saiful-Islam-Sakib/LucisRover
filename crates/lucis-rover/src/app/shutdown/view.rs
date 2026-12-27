@@ -8,6 +8,7 @@ impl App {
             Discard,
             Finish,
             CloudAnyway,
+            WhenDone,
             Keep,
         }
         let work = self.work_status();
@@ -39,10 +40,32 @@ impl App {
         let terminal = work.terminal;
         let persistence = work.persistence_pending();
         let closing = self.features.ops.quitting;
+        let t = crate::theme::Theme::get(ctx);
+        // Everything still running, in words, as Activity lists it.
+        let mut running: Vec<String> = self.features.ops.active().map(|job| job.title()).collect();
+        running.extend(work.labels().into_iter().map(str::to_owned));
+        if cloud_mounts {
+            running.push("Cloud drives: uploads finish, then they disconnect".to_owned());
+        }
+        if terminal {
+            running.push("Terminal session".to_owned());
+        }
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading(if saving { "Files are still saving" } else if unsaved {
+            ui.set_max_width(460.0);
+            let count = running.len();
+            let heading = if !closing && !unsaved && !persistence && count > 0 {
+                Some(if count == 1 {
+                    "1 task is still running".to_owned()
+                } else {
+                    format!("{count} tasks are still running")
+                })
+            } else {
+                None
+            };
+            if let Some(heading) = heading {
+                ui.heading(heading);
+            } else { ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
             } else if persistence { "Application data hasn't been saved" }
             else if programs { "A Windows program request is still running" }
@@ -67,7 +90,26 @@ impl App {
             else if component_reads && closing { "Stopping component checks" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
-            else { "Transfers are still running" });
+            else { "Transfers are still running" }); }
+            if count > 0 {
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, t.stroke))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (i, item) in running.iter().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
+                            ui.label(egui::RichText::new(item).color(t.text));
+                        }
+                    });
+                ui.add_space(4.0);
+            }
+            ui.scope(|ui| {
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+            ui.visuals_mut().override_text_color = Some(t.muted);
             if transfers {
                 ui.label(if closing {
                     "Waiting for file operations to finish and record their outcomes. Started native calls may need time to return. You can keep the app running without losing the saved transfer list."
@@ -185,8 +227,12 @@ impl App {
                     }
                 }
             }
+            });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && crate::ui::widgets::primary_button(ui, &t, crate::theme::glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
+                    choice = Some(Choice::WhenDone);
+                }
                 if unsaved && !saving {
                     if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, Button::new("Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
@@ -244,6 +290,7 @@ impl App {
                 self.features.cloud.disconnect_all_anyway();
                 self.quit_cancelling_jobs();
             }
+            Some(Choice::WhenDone) => self.close_when_done(ctx),
             Some(Choice::Keep) => self.cancel_quit(),
             None if r.should_close() => self.cancel_quit(),
             None => {}

@@ -19,6 +19,7 @@ pub(crate) struct Features {
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
+    pub(crate) activity: crate::features::activity::state::Activity,
     pub(crate) pack: Option<crate::pack_ui::PackDialog>,
     pub(crate) basket: Vec<PathBuf>,
     pub(crate) basket_probe: crate::features::basket::state::Probe,

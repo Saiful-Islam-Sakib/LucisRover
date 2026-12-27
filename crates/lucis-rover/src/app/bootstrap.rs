@@ -184,6 +184,7 @@ impl App {
                 compare: None,
                 file_diff: None,
                 checksums: None,
+                activity: Default::default(),
                 pack: None,
                 basket: saved.basket.clone(),
                 basket_probe: Default::default(),

@@ -28,7 +28,7 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
                         ui.label(path.display().to_string());
                     }
                     if let Some(error) = &issue.error {
-                        crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
+                        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
                     }
                     if issue.busy {
                         ui.spinner();

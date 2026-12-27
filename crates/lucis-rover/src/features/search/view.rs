@@ -75,7 +75,7 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
                 t.danger,
             );
             ui.add_space(20.0);
-            crate::ui::widgets::error_text(ui, t.danger, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         });
     }
     if has_results {
@@ -300,7 +300,7 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Ve
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         if search.running() {
-            ui.add(egui::Spinner::new().size(14.0).color(t.accent));
+            crate::ui::widgets::busy_ring(ui, 14.0);
             ui.label(
                 RichText::new(if search.stopping() {
                     "Stopping…"

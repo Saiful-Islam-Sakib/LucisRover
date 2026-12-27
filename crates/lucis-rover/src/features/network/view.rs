@@ -191,23 +191,23 @@ pub(super) fn page(
                 act = Some(Act::SharingSettings);
             }
             if let Some(label) = &connection_label {
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(RichText::new(label).size(t.small()).color(t.muted));
             }
         });
         if let Some(error) = &connection_error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         }
         ui.add_space(14.0);
 
         section(ui, "Computers", t, |ui| {
             if scanning {
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
             }
         });
         if let Some(error) = &discovery_error {
             ui.horizontal_wrapped(|ui| {
-                crate::ui::widgets::error_text(ui, t.warn, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
                 if ui.button("Retry").clicked() {
                     act = Some(Act::Cmd(Cmd::Refresh));
                 }
@@ -348,17 +348,16 @@ pub(super) fn server(
     let refreshing = network.shares_loading(server);
     let can_back = env.can_back;
     if let Some(error) = network.connection_error() {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
     }
     match network.servers.get(&key) {
         None | Some(ServerState::Loading) => {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.2);
-                ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("Getting the folders {server} shares…")).color(t.muted),
-                );
+                ui.allocate_ui(egui::vec2(320.0, 0.0), |ui| {
+                    let label = format!("Getting the folders {server} shares…");
+                    crate::ui::widgets::progress_row(ui, &label, None, "")
+                });
             });
         }
         Some(ServerState::Failed(e)) => {
@@ -444,11 +443,11 @@ pub(super) fn server(
                         act = Some(Act::SignIn(server_path.clone()));
                     }
                     if let Some(b) = &busy {
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(RichText::new(b).size(t.small()).color(t.muted));
                     }
                     if refreshing {
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(
                             RichText::new("Refreshing shared folders...")
                                 .size(t.small())
@@ -583,7 +582,7 @@ pub(super) fn map_dialog(
         );
         if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
             ui.add_space(6.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -601,7 +600,7 @@ pub(super) fn map_dialog(
                 close = true;
             }
             if let Some(b) = &busy {
-                ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 14.0);
                 ui.label(RichText::new(b).color(t.muted));
             }
         });
@@ -672,7 +671,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
         );
         if let Some(e) = &d.error {
             ui.add_space(6.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -722,7 +721,7 @@ pub(super) fn disconnect_dialog(
             ui.label(RichText::new(label).color(t.muted));
         }
         if let Some(error) = connection_error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         }
         ui.add_space(8.0);
         if mapped.is_empty() {
@@ -861,7 +860,7 @@ fn action_row(
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 220.0).max(0.0) / 2.0);
-            ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+            crate::ui::widgets::busy_ring(ui, 14.0);
             ui.label(RichText::new(b).color(t.muted));
         });
     }

@@ -2,6 +2,9 @@ use crate::{exec::Report, step::Step};
 use serde::{Deserialize, Serialize};
 
 const MAX_ENTRIES: usize = 200;
+/// Saved history stays well inside the app's 64 MiB limit for `journal.json`; past it the
+/// file can't be saved and closing pauses.
+const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 fn merged_inverse(report: &Report, previous: &mut Vec<Step>) -> Vec<Step> {
     let mut inverse = report.undo.clone();
@@ -160,7 +163,29 @@ impl Journal {
             partial: None,
         });
         self.trim();
+        self.trim_bytes(MAX_BYTES);
         Some(self.next_id)
+    }
+
+    /// Drops the oldest entries until the saved history fits in `budget` bytes. A newest entry
+    /// too large on its own stays listed but can't be undone.
+    fn trim_bytes(&mut self, budget: usize) {
+        // Indented like the saved file; nesting in the list adds a little more, inside the margin.
+        let size = |e: &Entry| serde_json::to_vec_pretty(e).map_or(usize::MAX, |b| b.len());
+        let mut sizes: Vec<usize> = self.entries.iter().map(size).collect();
+        let mut total = sizes.iter().fold(0usize, |a, &b| a.saturating_add(b));
+        while total > budget && self.entries.len() > 1 {
+            total -= sizes.remove(0);
+            self.entries.remove(0);
+        }
+        if total > budget
+            && let Some(last) = self.entries.last_mut()
+        {
+            last.undo.clear();
+            last.redo.clear();
+            last.undoable = false;
+            last.label.push_str(" (too large to undo)");
+        }
     }
 
     fn trim(&mut self) {
@@ -710,5 +735,29 @@ mod tests {
             j.record(format!("{i}"), &report(true));
         }
         assert_eq!(j.entries.len(), MAX_ENTRIES);
+    }
+
+    #[test]
+    fn history_is_bounded_by_size_and_an_oversized_operation_is_kept_but_not_undoable() {
+        let mut j = Journal::default();
+        let big = |n: usize| Report {
+            done: 1,
+            undoable: true,
+            undo: (0..n)
+                .map(|i| Step::MkDir(format!("dir{i:06}").into()))
+                .collect(),
+            ..Report::default()
+        };
+        j.record("a".into(), &big(10));
+        j.record("b".into(), &big(10));
+        let one = serde_json::to_vec_pretty(&j.entries[0]).unwrap().len();
+        j.trim_bytes(one + one / 2);
+        assert_eq!(j.entries.len(), 1, "the oldest entry goes first");
+        assert_eq!(j.entries[0].label, "b");
+        j.trim_bytes(one / 2);
+        let last = &j.entries[0];
+        assert!(!last.undoable && last.undo.is_empty());
+        assert!(last.label.ends_with("(too large to undo)"));
+        assert!(j.next_undo().is_none());
     }
 }

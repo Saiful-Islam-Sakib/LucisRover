@@ -251,7 +251,7 @@ impl App {
             }
             Some(Err(e)) => rows.push(("Error", e.clone())),
             None => {
-                ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+                crate::ui::widgets::busy_ring(&mut ui, 14.0);
             }
         }
         if let Some(parent) = path.parent() {

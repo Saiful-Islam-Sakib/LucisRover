@@ -164,7 +164,7 @@ fn body(
     let counting = w.reading;
     let spinner = |ui: &mut egui::Ui| {
         if counting {
-            ui.add(egui::Spinner::new().size(12.0));
+            crate::ui::widgets::busy_ring(ui, 12.0);
         }
     };
 
@@ -276,7 +276,7 @@ fn body(
 
     let Some(i) = item else {
         if single && w.reading {
-            ui.add(egui::Spinner::new());
+            crate::ui::widgets::busy_ring(ui, 16.0);
         }
         return;
     };

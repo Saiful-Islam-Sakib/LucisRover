@@ -415,6 +415,7 @@ impl App {
             }
             ui.add_space(8.0);
             let slot = theme::GlassSlot::begin(ui);
+            self.activity_button(ui);
             let content = theme::icon_button(ui, glyph::SEARCH_CONTENT, true)
                 .on_hover_text(format!(
                     "Search inside files ({})",
@@ -679,7 +680,7 @@ impl App {
             Vec2::splat(24.0),
         );
         if busy {
-            ui.put(icon.shrink(5.0), egui::Spinner::new().color(t.muted));
+            crate::ui::widgets::paint_ring(ui, icon.shrink(5.0));
         } else {
             theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
         }
@@ -820,8 +821,8 @@ impl App {
 
 const ADDRESS_MIN: f32 = 120.0;
 const SEARCH_MIN: f32 = 100.0;
-/// The 8-point gap, the item spacing and the two-button pill (32 each, spacing and padding).
-const TOOLS_W: f32 = 80.0;
+/// The 8-point gap, the item spacing and the three-button pill (32 each, spacing and padding).
+const TOOLS_W: f32 = 114.0;
 /// The item spacing before the address and the search box, and the 14-point gap between them.
 const FIELD_GAPS: f32 = 18.0;
 

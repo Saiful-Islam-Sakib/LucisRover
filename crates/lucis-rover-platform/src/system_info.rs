@@ -7,6 +7,9 @@ use windows::{
     Win32::System::SystemInformation::{
         GetSystemDirectoryW, GetSystemWindowsDirectoryW, OSVERSIONINFOW,
     },
+    Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    },
 };
 
 /// Windows' own programs that Lucis Rover starts. They are always run by full path, because
@@ -89,6 +92,22 @@ fn folder(query: impl Fn(&mut [u16]) -> u32, name: &str) -> Result<PathBuf, Stri
         }
         buffer.resize(length, 0);
     }
+}
+
+/// Whether Windows' "Animation effects" setting is on (true when it can't be read).
+pub fn animations_enabled() -> bool {
+    let mut on = windows::core::BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into the live `on`; no pointer is
+    // kept after the call returns.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(std::ptr::from_mut(&mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_err() || on.as_bool()
 }
 
 pub fn windows_version() -> Result<String, String> {

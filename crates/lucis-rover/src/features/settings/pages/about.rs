@@ -190,7 +190,7 @@ pub(in crate::features::settings) fn page(
                     ui.label(RichText::new(text).size(t.small()).color(t.muted));
                 }
                 Err(error) => {
-                    crate::ui::widgets::error_text(ui, t.danger, error);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
                 }
                 Ok(_) => {}
             }

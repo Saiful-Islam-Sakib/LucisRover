@@ -119,7 +119,7 @@ pub(super) fn show(ctx: &egui::Context, op: &mut DiskOp, busy: bool) -> Outcome 
                     .weak(),
             );
             if let Some(e) = &op.error {
-                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {

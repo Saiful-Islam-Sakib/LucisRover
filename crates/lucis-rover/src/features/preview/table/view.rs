@@ -31,7 +31,7 @@ pub(in crate::features::preview) fn show(
     }
     toolbar(ui, session);
     if let Some(error) = &session.error {
-        crate::ui::widgets::error_text(ui, egui::Color32::LIGHT_RED, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
     }
     if session.raw && session.page.raw_truncated {
         ui.colored_label(ui.visuals().warn_fg_color, truncation(session));

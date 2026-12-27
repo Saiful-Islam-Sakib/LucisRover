@@ -32,4 +32,6 @@ pub(crate) mod tokens;
 
 pub(crate) mod colors;
 
+pub(crate) mod contrast;
+
 pub(crate) mod status;
