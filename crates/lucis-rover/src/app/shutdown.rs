@@ -56,7 +56,8 @@ impl App {
                 .gate_close(work.close_work(), work.unsaved)
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if work.readers_running() {
+            } else if work.readers_running() || self.features.cloud.mounts_running() {
+                // Drives kept for the next launch still need releasing before the app exits.
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
             }
@@ -162,13 +163,22 @@ impl App {
             self.save_session(true);
         }
         let work = self.work_status();
+        let keep = self.preferences.settings.cloud_keep_connected;
         if self.features.ops.quitting && work.can_stop_mounts() {
-            self.features.cloud.stop_mounts();
+            self.features.cloud.stop_mounts(keep);
         }
         // Stopping can settle a mount immediately; use its post-stop state.
         let finishing = work.accepted_running() || self.features.cloud.mounts_running();
         if self.features.ops.quitting && (work.operations || finishing) {
-            self.features.ops.confirm_quit = true;
+            // Releasing kept drives takes a moment and needs no screen.
+            if work.operations
+                || work.accepted_running()
+                || self.features.cloud.mounts_block_close(keep)
+            {
+                self.features.ops.confirm_quit = true;
+            } else {
+                self.ctx.request_repaint_after(Duration::from_millis(100));
+            }
             return;
         }
         if self.features.ops.quitting

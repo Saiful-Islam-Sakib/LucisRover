@@ -115,7 +115,12 @@ impl Discovery {
                         && !cancel.load(std::sync::atomic::Ordering::Acquire)
                     {
                         update.startup = Some((
-                            conns.into_iter().filter(|conn| conn.automount).collect(),
+                            conns
+                                .into_iter()
+                                .filter(|conn| {
+                                    conn.automount || super::mounts::left_running(&conn.id)
+                                })
+                                .collect(),
                             cancel,
                         ));
                     }

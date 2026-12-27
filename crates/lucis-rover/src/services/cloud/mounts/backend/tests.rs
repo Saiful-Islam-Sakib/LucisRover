@@ -16,6 +16,8 @@ struct State {
     stopped: AtomicBool,
     dropped_running: AtomicBool,
     writers_accepted: AtomicBool,
+    released: AtomicBool,
+    killed: AtomicBool,
 }
 
 struct Fake {
@@ -69,6 +71,17 @@ impl Process for Fake {
 
     fn root(&self) -> std::path::PathBuf {
         crate::cloud::drive_root('Z')
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        self.state.released.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn kill(&mut self) -> Result<(), String> {
+        self.state.killed.store(true, Ordering::Release);
+        self.state.stopped.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
@@ -420,4 +433,59 @@ fn a_mount_folder_must_be_new_or_empty_and_its_parent_is_created() {
     );
     assert!(target.join("kept.txt").exists());
     assert!(prepare_folder(std::path::Path::new("relative")).is_err());
+}
+
+#[test]
+fn a_kept_drive_is_released_without_stopping_and_force_ends_a_draining_one() {
+    let state = Arc::new(State::default());
+    let fake = |state: &Arc<State>| Fake {
+        state: state.clone(),
+        ready_error: false,
+        visible: true,
+    };
+    let (control, updates, mut task) = start(fake(&state), Duration::from_secs(45));
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.release();
+    assert_eq!(finish(&mut task), Ok(Ended::Released));
+    assert!(state.released.load(Ordering::Acquire));
+    assert_eq!(state.stop_calls.load(Ordering::Acquire), 0);
+
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    state.queued.store(3, Ordering::Release);
+    let (control, updates, mut task) = start(fake(&state), Duration::from_secs(45));
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.accept_open_writers();
+    control.stop();
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Draining { queued: 3, .. }
+    ));
+    control.force();
+    assert_eq!(finish(&mut task), Ok(Ended::Forced));
+    assert!(state.killed.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_drive_that_never_appeared_is_stopped_rather_than_kept() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    let (control, _updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: false,
+        },
+        Duration::from_secs(45),
+    );
+    control.release();
+    assert_eq!(finish(&mut task), Ok(Ended::Stopped));
+    assert!(!state.released.load(Ordering::Acquire));
+    assert!(state.writers_accepted.load(Ordering::Acquire));
 }

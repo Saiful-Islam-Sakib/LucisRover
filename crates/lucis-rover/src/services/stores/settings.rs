@@ -383,6 +383,8 @@ pub struct Settings {
     pub side_cloud: bool,
     /// Allow new cloud connections and automatic startup connections.
     pub cloud_enabled: bool,
+    /// Cloud drives keep running after the app closes and are taken back at the next launch.
+    pub cloud_keep_connected: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
     pub windows_search: bool,
@@ -514,6 +516,7 @@ impl Default for Settings {
             side_tags: true,
             side_cloud: true,
             cloud_enabled: true,
+            cloud_keep_connected: true,
             side_workspaces: true,
             side_linux: true,
             windows_search: true,

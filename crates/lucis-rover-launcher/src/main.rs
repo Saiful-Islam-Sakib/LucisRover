@@ -38,7 +38,25 @@ fn run() -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other("The launcher has no installation folder."))?;
     let layout = Layout::new(root);
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().as_deref() == Some(std::ffi::OsStr::new("--select-installed-version")) {
+    let first = arguments.next();
+    // The uninstaller stops cloud drives left running; it waits, and there's no window to see.
+    if first.as_deref() == Some(std::ffi::OsStr::new("--disconnect-cloud-drives")) {
+        let state = layout.load()?;
+        let Some(v) = layout.choose(state.state())? else {
+            return Ok(());
+        };
+        let status = Command::new(layout.version_exe(&v))
+            .arg("--disconnect-cloud-drives")
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "Some cloud drives couldn't be stopped ({status})."
+            )))
+        };
+    }
+    if first.as_deref() == Some(std::ffi::OsStr::new("--select-installed-version")) {
         let version = match (arguments.next(), arguments.next()) {
             (Some(version), None) => version.into_string().map_err(|_| {
                 std::io::Error::new(

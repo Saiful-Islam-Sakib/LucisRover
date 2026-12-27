@@ -84,8 +84,21 @@ impl CloudState {
         self.mounts.ensure_programs_can_close(pids)
     }
 
-    pub(crate) fn stop_mounts(&mut self) {
-        self.mounts.begin_shutdown();
+    /// Closing: stops drives, or with `keep` leaves them running for the next launch.
+    pub(crate) fn stop_mounts(&mut self, keep: bool) {
+        self.mounts.begin_shutdown(keep);
+    }
+
+    pub(crate) fn mounts_block_close(&self, keep: bool) -> bool {
+        self.mounts.blocks_close(keep)
+    }
+
+    pub(crate) fn can_force_disconnect(&self) -> bool {
+        self.mounts.can_force_any()
+    }
+
+    pub(crate) fn force_disconnect_all(&mut self) {
+        self.mounts.force_all();
     }
 
     pub(crate) fn disconnect_refused(&self) -> bool {
@@ -349,6 +362,7 @@ pub(crate) enum CloudAction {
     Connect(String),
     Disconnect(String),
     DisconnectAnyway(String),
+    ForceDisconnect(String),
     Edit(String),
     Remove(String),
     Add,

@@ -1,16 +1,20 @@
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::mpsc::SyncSender,
     thread,
     time::{Duration, Instant},
 };
 
+use lucis_rover_platform::process::OwnedProcess;
+use serde::{Deserialize, Serialize};
+
 use crate::{
     platform::{dirs::AppDirs, process::RunningProcess},
     services::tasks::CancelToken,
 };
 
-use super::{Completion, Control, control};
+use super::{Completion, Control, Ended, control};
 use crate::cloud::{Conn, Rc, Status, Tools, access::MountPermit, clean_error};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -20,6 +24,10 @@ trait Process {
     fn ready(&mut self) -> Result<bool, String>;
     fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String>;
     fn root(&self) -> PathBuf;
+    /// Lets the drive outlive the app; the next launch takes it back.
+    fn release(&mut self) -> Result<(), String>;
+    /// Ends the process without waiting for uploads.
+    fn kill(&mut self) -> Result<(), String>;
 }
 
 struct Exit {
@@ -27,26 +35,85 @@ struct Exit {
     message: String,
 }
 
+/// The rclone process: started by this run, or taken back from an earlier one.
+enum Child {
+    Started(Box<RunningProcess>),
+    Reclaimed(OwnedProcess),
+    /// Only while switching from one to the other.
+    Gone,
+}
+
 struct Native {
-    process: RunningProcess,
+    id: String,
+    process: Child,
+    pid: u32,
     root: PathBuf,
     control: control::Client,
     read_only: bool,
 }
 
+/// What a later launch needs to take back a released drive. Kept in Windows Credential Manager
+/// because it holds the drive's private control password.
+#[derive(Serialize, Deserialize)]
+struct Survivor {
+    pid: u32,
+    created: u64,
+    port: u16,
+    password: String,
+    #[serde(with = "lucis_rover_core::path_serde")]
+    root: PathBuf,
+}
+
+fn survivor_target(id: &str) -> OsString {
+    format!("LucisRover/cloud-drive/{id}").into()
+}
+
+/// Whether a drive of this connection was left running by an earlier run.
+pub(super) fn left_running(id: &str) -> bool {
+    matches!(
+        lucis_rover_platform::credentials::read(&survivor_target(id)),
+        Ok(Some(_))
+    )
+}
+
+fn forget_survivor(id: &str) -> Result<(), String> {
+    lucis_rover_platform::credentials::delete(&survivor_target(id))
+        .map_err(|error| format!("Couldn't clear the saved cloud drive record: {error}"))
+}
+
 impl Process for Native {
     fn poll(&mut self) -> Result<Option<Exit>, String> {
-        if let Some(status) = self.process.poll().map_err(|error| error.to_string())? {
-            return Ok(Some(Exit {
-                success: status.success(),
-                message: format!(
-                    "rclone exited ({status}): {}. Upload completion is not inferred; cached data was kept.",
-                    clean_error(&String::from_utf8_lossy(self.process.recent_stderr()))
-                ),
-            }));
+        let exit = match &mut self.process {
+            Child::Started(process) => {
+                match process.poll().map_err(|error| error.to_string())? {
+                    Some(status) => Some(Exit {
+                        success: status.success(),
+                        message: format!(
+                            "rclone exited ({status}): {}. Upload completion is not inferred; cached data was kept.",
+                            clean_error(&String::from_utf8_lossy(process.recent_stderr()))
+                        ),
+                    }),
+                    None => {
+                        self.control.observe(process.recent_stderr())?;
+                        None
+                    }
+                }
+            }
+            Child::Reclaimed(process) => process
+                .poll()
+                .map_err(|error| error.to_string())?
+                .map(|code| Exit {
+                    success: code == 0,
+                    message: format!(
+                        "rclone exited (code {code}). Upload completion is not inferred; cached data was kept."
+                    ),
+                }),
+            Child::Gone => return Err("The cloud process handle was lost.".into()),
+        };
+        if exit.is_some() {
+            forget_survivor(&self.id)?;
         }
-        self.control.observe(self.process.recent_stderr())?;
-        Ok(None)
+        Ok(exit)
     }
 
     fn ready(&mut self) -> Result<bool, String> {
@@ -59,7 +126,7 @@ impl Process for Native {
 
     fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String> {
         control::stop(
-            &mut self.control.remote(&self.process),
+            &mut self.control.remote(self.pid),
             self.read_only,
             accept_open_writers,
         )
@@ -67,6 +134,48 @@ impl Process for Native {
 
     fn root(&self) -> PathBuf {
         self.root.clone()
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        let Child::Started(_) = &self.process else {
+            // Taken back from an earlier run: its record is still saved.
+            return Ok(());
+        };
+        let port = self.control.port().ok_or(
+            "The cloud drive's control isn't ready yet, so it can't keep running after closing.",
+        )?;
+        let Child::Started(running) = std::mem::replace(&mut self.process, Child::Gone) else {
+            unreachable!()
+        };
+        let released = (*running)
+            .release()
+            .map_err(|error| format!("Couldn't keep the cloud drive running: {error}"))?;
+        let created = released.creation_time();
+        self.process = Child::Reclaimed(released);
+        let record = Survivor {
+            pid: self.pid,
+            created: created
+                .map_err(|error| format!("Couldn't identify the cloud process: {error}"))?,
+            port,
+            password: self.control.password().to_owned(),
+            root: self.root.clone(),
+        };
+        let bytes = serde_json::to_vec(&record)
+            .map_err(|error| format!("Couldn't save the cloud drive record: {error}"))?;
+        lucis_rover_platform::credentials::write(&survivor_target(&self.id), &bytes)
+            .map_err(|error| format!("Couldn't save the cloud drive record: {error}"))
+    }
+
+    fn kill(&mut self) -> Result<(), String> {
+        match &mut self.process {
+            Child::Started(process) => process
+                .terminate_and_wait()
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            Child::Reclaimed(process) => process.terminate().map_err(|e| e.to_string()),
+            Child::Gone => Err("The cloud process handle was lost.".into()),
+        }
+        .map_err(|error| format!("Couldn't end the cloud process: {error}"))
     }
 }
 
@@ -77,8 +186,12 @@ pub(super) fn run(
     updates: SyncSender<Status>,
     cancel: CancelToken,
 ) -> Completion {
-    let Some(process) = prepare(&conn, &permit, &control, &cancel)? else {
-        return Ok(());
+    let process = match reclaim(&conn, &control)? {
+        Some(process) => process,
+        None => match prepare(&conn, &permit, &control, &cancel)? {
+            Some(process) => process,
+            None => return Ok(Ended::Stopped),
+        },
     };
     drive(
         process,
@@ -89,17 +202,60 @@ pub(super) fn run(
     )
 }
 
+/// Stops a drive an earlier run left running, for the uninstaller. `control` already asks to
+/// stop; force it to give up waiting for uploads.
+pub(super) fn stop_survivor(
+    conn: &Conn,
+    control: &Control,
+    updates: &SyncSender<Status>,
+) -> Completion {
+    match reclaim(conn, control)? {
+        Some(process) => drive(
+            process,
+            control,
+            updates,
+            &CancelToken::default(),
+            Duration::from_secs(45),
+        ),
+        None => Ok(Ended::Stopped),
+    }
+}
+
+/// Takes back a drive an earlier run left running. A record whose process has ended, or whose
+/// process ID now names another program, is cleared.
+fn reclaim(conn: &Conn, control: &Control) -> Result<Option<Native>, String> {
+    let target = survivor_target(&conn.id);
+    let Some(bytes) = lucis_rover_platform::credentials::read(&target)
+        .map_err(|error| format!("Couldn't read the saved cloud drive record: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let Ok(record) = serde_json::from_slice::<Survivor>(&bytes) else {
+        forget_survivor(&conn.id)?;
+        return Ok(None);
+    };
+    let Ok(process) = OwnedProcess::reclaim_verified(record.pid, record.created) else {
+        forget_survivor(&conn.id)?;
+        return Ok(None);
+    };
+    control.process_started(record.pid);
+    Ok(Some(Native {
+        id: conn.id.clone(),
+        process: Child::Reclaimed(process),
+        pid: record.pid,
+        root: record.root,
+        control: control::Client::resume(conn.remote(), record.password, record.port),
+        read_only: conn.read_only,
+    }))
+}
+
 fn prepare(
     conn: &Conn,
     permit: &MountPermit,
     control: &Control,
     cancel: &CancelToken,
 ) -> Result<Option<Native>, String> {
-    let cancelled = || {
-        permit.cancelled()
-            || cancel.is_cancelled()
-            || control.0.load(std::sync::atomic::Ordering::Acquire)
-    };
+    let cancelled = || permit.cancelled() || cancel.is_cancelled() || control.stop_requested();
     if cancelled() {
         return Ok(None);
     }
@@ -160,9 +316,12 @@ fn prepare(
     }
     let process = RunningProcess::start(&mut command, 16_384)
         .map_err(|error| format!("Couldn't start the contained cloud process: {error}"))?;
-    control.process_started(process.id());
+    let pid = process.id();
+    control.process_started(pid);
     Ok(Some(Native {
-        process,
+        id: conn.id.clone(),
+        process: Child::Started(Box::new(process)),
+        pid,
         root: match target {
             Target::Letter(letter) => crate::cloud::drive_root(letter),
             Target::Folder(folder) => folder,
@@ -180,7 +339,7 @@ enum Target {
 
 /// rclone mounts at a folder that doesn't exist yet, inside one that does. An empty folder left
 /// from an earlier mount is removed; anything else there is refused rather than hidden.
-fn prepare_folder(folder: &Path) -> Completion {
+fn prepare_folder(folder: &Path) -> Result<(), String> {
     let parent = folder
         .parent()
         .filter(|parent| folder.is_absolute() && !parent.as_os_str().is_empty())
@@ -276,10 +435,31 @@ fn drive(
     let mut requested = None;
     let mut progress = None;
     let mut wait_reported = false;
+    let mut forced = false;
     loop {
+        if control.take_force() && !forced {
+            forced = true;
+            stopping = false;
+            if let Err(error) = process.kill() {
+                forced = false;
+                report(error, &mut diagnostic, updates)?;
+            }
+        }
+        if control.take_release() && !forced {
+            if on && !stopping && requested.is_none() {
+                match process.release() {
+                    Ok(()) => return Ok(Ended::Released),
+                    // Closing pauses on this error and offers Disconnect instead.
+                    Err(error) => report(error, &mut diagnostic, updates)?,
+                }
+            } else if !on {
+                // Nothing to keep: no program can use a drive that never appeared.
+                stopping = true;
+            }
+        }
         let new_cancel = cancel.is_cancelled() && !cancelled;
         cancelled |= new_cancel;
-        let stop = control.take_stop() || new_cancel;
+        let stop = (control.take_stop() || new_cancel) && !forced;
         let timed_out = !on && !timeout_handled && started.elapsed() >= startup_timeout;
         if stop || timed_out {
             timeout_handled |= timed_out;
@@ -310,11 +490,12 @@ fn drive(
             }
         }
         match process.poll() {
+            Ok(Some(_)) if forced => return Ok(Ended::Forced),
             Ok(Some(exit)) if requested.is_some() && exit.success => {
                 return if timeout_handled {
                     Err("The cloud drive didn't appear in time. Its contained process exited; cached data was kept, not claimed uploaded.".into())
                 } else {
-                    Ok(())
+                    Ok(Ended::Stopped)
                 };
             }
             Ok(Some(exit)) => return Err(exit.message),

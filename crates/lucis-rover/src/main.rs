@@ -71,6 +71,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    // The uninstaller stops cloud drives left running after closing (Settings: keep connected).
+    if first.as_deref() == Some(std::ffi::OsStr::new("--disconnect-cloud-drives")) {
+        let conns = cloud::load()
+            .map(|metadata| metadata.connections().to_vec())
+            .unwrap_or_default();
+        let problems = cloud::stop_left_running(&conns, std::time::Duration::from_secs(60));
+        return if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("\n").into())
+        };
+    }
     // `LucisRover "C:\"` arrives as `C:"` (the backslash escapes the quote); quotes can't be
     // part of a Windows path, so strip them.
     let open = first.map(|a| match a.to_str() {

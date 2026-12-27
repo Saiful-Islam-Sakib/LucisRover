@@ -5,7 +5,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::services::tasks::{self, CancelToken, Task, TaskError, Wake};
@@ -17,44 +17,148 @@ mod control;
 
 const MAX_MOUNTS: usize = 26;
 
+/// Whether a drive of this connection was left running by an earlier run.
+pub(crate) fn left_running(id: &str) -> bool {
+    backend::left_running(id)
+}
+/// How long a disconnect may wait before Force disconnect is offered.
+const FORCE_AFTER: Duration = Duration::from_secs(15);
+
+/// For the uninstaller: stops drives earlier runs left running. Waits up to `wait` for uploads,
+/// then ends them; files that hadn't uploaded stay in the cache. Returns what went wrong.
+pub(crate) fn stop_left_running(conns: &[Conn], wait: Duration) -> Vec<String> {
+    let mut problems = Vec::new();
+    for conn in conns.iter().filter(|conn| left_running(&conn.id)) {
+        let control = Control::default();
+        control.accept_open_writers();
+        control.stop();
+        let (sender, updates) = mpsc::sync_channel(8);
+        let (worker, owned) = (control.clone(), conn.clone());
+        let task = tasks::spawn(
+            "cloud-mount",
+            &Wake::new(|_| {}),
+            CancelToken::default(),
+            move || backend::stop_survivor(&owned, &worker, &sender),
+        );
+        let mut task = match task {
+            Ok(task) => task,
+            Err(error) => {
+                problems.push(format!("{}: {error}", conn.name));
+                continue;
+            }
+        };
+        let started = Instant::now();
+        let mut forced = false;
+        let outcome = loop {
+            updates.try_iter().for_each(drop);
+            if let Some(outcome) = task.try_take() {
+                break Some(outcome);
+            }
+            if !forced && started.elapsed() >= wait {
+                forced = true;
+                control.force();
+            }
+            if started.elapsed() >= wait + Duration::from_secs(30) {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        match outcome {
+            Some(Ok(Ok(_))) => {}
+            Some(Ok(Err(error))) => problems.push(format!("{}: {error}", conn.name)),
+            Some(Err(error)) => problems.push(format!("{}: {error}", conn.name)),
+            None => problems.push(format!("{}: the drive didn't stop in time.", conn.name)),
+        }
+    }
+    problems
+}
+
 #[derive(Clone, Default)]
-struct Control(Arc<AtomicBool>, Arc<AtomicU32>, Arc<AtomicBool>);
+struct Control {
+    stop: Arc<AtomicBool>,
+    process: Arc<AtomicU32>,
+    open_writers: Arc<AtomicBool>,
+    release: Arc<AtomicBool>,
+    force: Arc<AtomicBool>,
+}
 
 impl Control {
     fn stop(&self) {
-        self.0.store(true, Ordering::Release);
+        self.stop.store(true, Ordering::Release);
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
     }
 
     /// The user chose to stop a writable drive even if a program may still have a file open.
     fn accept_open_writers(&self) {
-        self.2.store(true, Ordering::Release);
+        self.open_writers.store(true, Ordering::Release);
     }
 
     fn open_writers_accepted(&self) -> bool {
-        self.2.load(Ordering::Acquire)
+        self.open_writers.load(Ordering::Acquire)
     }
 
     fn take_stop(&self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
+        self.stop.swap(false, Ordering::AcqRel)
+    }
+
+    /// The app is closing and the drive should keep running without it.
+    fn release(&self) {
+        self.release.store(true, Ordering::Release);
+    }
+
+    fn take_release(&self) -> bool {
+        self.release.swap(false, Ordering::AcqRel)
+    }
+
+    /// End the process now, even with uploads waiting; they stay in the cache.
+    fn force(&self) {
+        self.force.store(true, Ordering::Release);
+    }
+
+    fn take_force(&self) -> bool {
+        self.force.swap(false, Ordering::AcqRel)
     }
 
     fn process_started(&self, id: u32) {
-        self.1.store(id, Ordering::Release);
+        self.process.store(id, Ordering::Release);
     }
 
     fn process_id(&self) -> u32 {
-        self.1.load(Ordering::Acquire)
+        self.process.load(Ordering::Acquire)
     }
 }
 
-type Completion = Result<(), String>;
+/// How a drive's worker ended without an error.
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    Stopped,
+    /// Left running for the next launch to take back.
+    Released,
+    /// Ended without waiting for uploads.
+    Forced,
+}
+
+type Completion = Result<Ended, String>;
 
 struct Pending {
     task: Task<Completion>,
     updates: Receiver<Status>,
     control: Control,
     stopping: bool,
+    stopping_since: Option<Instant>,
     _permit: MountPermit,
+}
+
+impl Pending {
+    fn begin_stop(&mut self) {
+        self.control.stop();
+        self.task.cancel();
+        self.stopping = true;
+        self.stopping_since.get_or_insert_with(Instant::now);
+    }
 }
 
 impl Pending {
@@ -78,6 +182,8 @@ pub(crate) struct Mounts {
     wake: Wake,
     closing: bool,
     shutting_down: bool,
+    /// Drives left running at close, to take back if closing is cancelled.
+    released: Vec<String>,
 }
 
 #[derive(Default)]
@@ -94,6 +200,7 @@ impl Mounts {
             wake: wake.clone(),
             closing: false,
             shutting_down: false,
+            released: Vec::new(),
         }
     }
 
@@ -187,6 +294,7 @@ impl Mounts {
                 updates,
                 control,
                 stopping: false,
+                stopping_since: None,
                 _permit: retained,
             },
         );
@@ -198,11 +306,52 @@ impl Mounts {
         let Some(pending) = self.pending.get_mut(id) else {
             return Err("This connection has no retained cloud process or preparation.".into());
         };
-        pending.control.stop();
-        pending.task.cancel();
-        pending.stopping = true;
+        pending.begin_stop();
         self.status.insert(id.to_owned(), Status::Disconnecting);
         Ok(())
+    }
+
+    /// Ends a drive now without waiting for uploads; they stay in the cache and upload the next
+    /// time it connects.
+    pub fn force_disconnect(&mut self, id: &str) -> Result<(), String> {
+        let Some(pending) = self.pending.get_mut(id) else {
+            return Err("This connection has no retained cloud process or preparation.".into());
+        };
+        pending.begin_stop();
+        pending.control.force();
+        Ok(())
+    }
+
+    /// Whether a disconnect has waited long enough that Force disconnect is offered. Not at once
+    /// on a refusal: Disconnect anyway, which still finishes uploads, comes first.
+    pub fn can_force(&self, id: &str) -> bool {
+        self.pending.get(id).is_some_and(|pending| {
+            pending.control.process_id() != 0
+                && pending
+                    .stopping_since
+                    .is_some_and(|since| since.elapsed() >= FORCE_AFTER)
+        })
+    }
+
+    pub fn can_force_any(&self) -> bool {
+        self.pending.keys().any(|id| self.can_force(id))
+    }
+
+    pub fn force_all(&mut self) {
+        let ids: Vec<_> = self.pending.keys().cloned().collect();
+        for id in ids {
+            if self.can_force(&id) {
+                let _ = self.force_disconnect(&id);
+            }
+        }
+    }
+
+    /// Whether closing has to wait on a drive: always when drives disconnect on close, and
+    /// otherwise only for one the user is disconnecting or that couldn't be kept running.
+    pub fn blocks_close(&self, keep: bool) -> bool {
+        self.pending.iter().any(|(id, pending)| {
+            !keep || pending.stopping || matches!(self.status.get(id), Some(Status::Error(_)))
+        })
     }
 
     /// Disconnects even if a program may still have a file open for writing; uploads still
@@ -244,23 +393,32 @@ impl Mounts {
         self.closing = true;
     }
 
-    pub fn begin_shutdown(&mut self) {
+    /// Stops every drive for closing, or with `keep` leaves running drives for the next launch.
+    pub fn begin_shutdown(&mut self, keep: bool) {
         if self.shutting_down {
             return;
         }
         self.shutting_down = true;
         self.block_new();
         for (id, pending) in &mut self.pending {
-            pending.control.stop();
-            pending.task.cancel();
-            pending.stopping = true;
-            self.status.insert(id.clone(), Status::Disconnecting);
+            if keep && !pending.stopping && pending.control.process_id() != 0 {
+                pending.control.release();
+            } else {
+                pending.begin_stop();
+                self.status.insert(id.clone(), Status::Disconnecting);
+            }
         }
     }
 
-    pub fn keep_running(&mut self) {
+    /// Closing was cancelled. Returns drives that were left running, to take back.
+    pub fn keep_running(&mut self) -> Vec<String> {
         self.closing = false;
         self.shutting_down = false;
+        for pending in self.pending.values() {
+            // A release the worker hasn't acted on yet is withdrawn.
+            pending.control.take_release();
+        }
+        std::mem::take(&mut self.released)
     }
 
     pub fn poll(&mut self) -> Update {
@@ -273,8 +431,16 @@ impl Mounts {
             };
             pending.drain(id, &mut self.status, &mut update);
             match outcome.result {
-                Ok(Ok(())) => {
+                Ok(Ok(Ended::Stopped)) => {
                     self.status.insert(id.clone(), Status::Off);
+                }
+                Ok(Ok(Ended::Released)) => {
+                    self.status.insert(id.clone(), Status::Off);
+                    self.released.push(id.clone());
+                }
+                Ok(Ok(Ended::Forced)) => {
+                    self.status.insert(id.clone(), Status::Off);
+                    update.notices.push("Cloud drive force-disconnected. Files that hadn't uploaded stay in the cache and upload the next time it connects.".into());
                 }
                 Ok(Err(error)) => {
                     self.status.insert(id.clone(), Status::Error(error.clone()));

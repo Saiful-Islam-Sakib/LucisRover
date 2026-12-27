@@ -80,7 +80,7 @@ work_registry! {
     operations: Observation, "" => |app: &App| app.features.ops.busy(),
     transfers: Observation, "" => |app: &App| app.features.ops.jobs_running(),
     programs: Observation, "Windows program request" => |app: &App| app.features.ops.programs.is_busy(),
-    cloud_mounts: Observation, "" => |app: &App| app.features.cloud.mounts_running(),
+    cloud_mounts: Observation, "" => |app: &App| app.features.cloud.mounts_block_close(app.preferences.settings.cloud_keep_connected),
     unsaved: Observation, "" => |app: &App| app.file_diff_dirty(),
     storage_changes: Observation, "" => |app: &App| app.features.storage.changing_storage(),
     configuration_error: Observation, "" => |app: &App| app.persistence.failed(),
