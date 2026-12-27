@@ -244,7 +244,11 @@ impl Session {
     }
 
     pub fn exited(&self) -> bool {
-        self.shared.owned().exit.is_some()
+        self.exit_code().is_some()
+    }
+
+    pub fn exit_code(&self) -> Option<u32> {
+        self.shared.owned().exit
     }
 
     pub fn is_busy(&self) -> bool {
