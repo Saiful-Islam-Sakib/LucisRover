@@ -72,6 +72,7 @@ Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; 
 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"
+Type: files; Name: "{app}\versions.json.recovery.json"
 Type: files; Name: "{app}\launcher.log"
 Type: files; Name: "{app}\optional-installs.ini"
 
