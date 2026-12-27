@@ -12,6 +12,28 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Cloud drives as folders (2026-12-27):**
+
+- Each connection now has **Show it as: A folder / A drive letter**. New connections default to a
+  folder at `%USERPROFILE%\Cloud drives\<name>` (owner decision: the user chooses, folder by
+  default); connections saved before keep their drive letter (`Conn::folder` is `None`).
+- `mounts/backend.rs` mounts at a `Target`: a letter keeps `--network-mode --volname`; a folder
+  drops both, because network mode needs a drive letter. The folder's parent is created; an
+  empty leftover folder is removed for rclone; a folder with files is refused, never hidden.
+- `Status::On` carries the mount root (`Z:\` or the folder), so Open, the sidebar badge, the
+  "current location" highlight and the status line work for both.
+- New smoke scene `cloud` (Add cloud connection → SFTP form with the new rows).
+- Checks: fmt, clippy, 1,416 tests, ui-smoke 21/21 on wgpu and glow.
+- Live in the VM (release build): the existing OneDrive connection loaded unchanged and mounted
+  as Z:; switched to a folder (by editing the saved connection with the app closed), it mounted
+  as a junction at `Cloud drives\OneDrive` with no Z: and no network mode, the sidebar opened
+  it, its 12 top-level items listed, and the parent's folder size stayed 0 B (the size walker
+  skips junctions, so the cloud isn't crawled). Disconnect removed the mount folder. Restored to
+  Z: afterwards.
+- Not tested live: choosing Folder through the Edit dialog itself (UIA couldn't reach the
+  sidebar entry; the dialog was checked in the smoke scene), and other programs' handling of a
+  folder mount.
+
 **Columns and terminal (2026-12-27):** step 3 of the approved plan.
 - Details view: `Settings::detail_columns` (an ordered list with widths; `None` keeps the old
   three sized by `columns`). Header right-click → Choose columns, Move left/right, Hide,

@@ -127,9 +127,9 @@ impl App {
         }
         if let Some((side, id)) = self.features.cloud.open_when_ready.clone() {
             match self.features.cloud.status(&id) {
-                Status::On(l) => {
+                Status::On(root) => {
                     self.features.cloud.open_when_ready = None;
-                    self.navigate(side, cloud::drive_root(l));
+                    self.navigate(side, root);
                 }
                 Status::Error(_) | Status::Off => self.features.cloud.open_when_ready = None,
                 Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {}
@@ -237,8 +237,8 @@ impl App {
                 }
             }
             CloudAction::Open(id) => {
-                if let Status::On(l) = self.features.cloud.status(&id) {
-                    self.navigate(s, cloud::drive_root(l));
+                if let Status::On(root) = self.features.cloud.status(&id) {
+                    self.navigate(s, root);
                 }
             }
             CloudAction::Connect(id) => {
@@ -310,6 +310,12 @@ impl App {
                 root: c.root.clone(),
                 letter: c.letter,
                 letters,
+                use_folder: c.folder.is_some(),
+                folder: c
+                    .folder
+                    .as_ref()
+                    .map(|f| f.display().to_string())
+                    .unwrap_or_default(),
                 automount: c.automount,
                 read_only: c.read_only,
                 sign_in: false,
@@ -326,6 +332,9 @@ impl App {
                 root: String::new(),
                 letter: None,
                 letters,
+                // New connections mount as a folder, like OneDrive's own; a letter is a choice.
+                use_folder: true,
+                folder: String::new(),
                 automount: true,
                 read_only: false,
                 sign_in: false,
@@ -513,6 +522,26 @@ impl App {
                 }
             }
         };
+        let folder = if d.use_folder {
+            let typed = d.folder.trim();
+            let folder = if typed.is_empty() {
+                cloud::default_folder(&name)
+            } else {
+                Some(std::path::PathBuf::from(typed))
+            };
+            match folder {
+                Some(folder) if folder.is_absolute() && folder.parent().is_some() => Some(folder),
+                _ => {
+                    d.error = Some(
+                        "Enter a full folder path, such as C:\\Users\\you\\Cloud drives\\Files."
+                            .into(),
+                    );
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let conn = Conn {
             id,
             name,
@@ -520,6 +549,7 @@ impl App {
             values,
             root: d.root.trim().to_owned(),
             letter: d.letter,
+            folder,
             automount: d.automount,
             read_only: d.read_only,
         };

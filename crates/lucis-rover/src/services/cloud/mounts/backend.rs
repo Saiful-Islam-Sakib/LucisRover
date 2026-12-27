@@ -1,5 +1,5 @@
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::SyncSender,
     thread,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ trait Process {
     fn poll(&mut self) -> Result<Option<Exit>, String>;
     fn ready(&mut self) -> Result<bool, String>;
     fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String>;
-    fn letter(&self) -> char;
+    fn root(&self) -> PathBuf;
 }
 
 struct Exit {
@@ -29,7 +29,7 @@ struct Exit {
 
 struct Native {
     process: RunningProcess,
-    letter: char,
+    root: PathBuf,
     control: control::Client,
     read_only: bool,
 }
@@ -50,7 +50,7 @@ impl Process for Native {
     }
 
     fn ready(&mut self) -> Result<bool, String> {
-        match std::fs::metadata(crate::cloud::drive_root(self.letter)) {
+        match std::fs::metadata(&self.root) {
             Ok(metadata) => Ok(metadata.is_dir()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(format!("Couldn't inspect the cloud drive: {error}")),
@@ -65,8 +65,8 @@ impl Process for Native {
         )
     }
 
-    fn letter(&self) -> char {
-        self.letter
+    fn root(&self) -> PathBuf {
+        self.root.clone()
     }
 }
 
@@ -125,18 +125,26 @@ fn prepare(
             "WinFsp isn't installed; it's needed to show the connection as a drive.".into(),
         );
     }
-    let free = crate::network::free_letters();
-    let candidates = match conn.letter {
-        Some(letter) => {
-            let letter = letter.to_ascii_uppercase();
-            if !free.contains(&letter) {
-                return Err(format!("Drive {letter}: is already in use."));
-            }
-            vec![letter]
+    let target = match &conn.folder {
+        Some(folder) => {
+            prepare_folder(folder)?;
+            Target::Folder(folder.clone())
         }
-        None => free,
+        None => {
+            let free = crate::network::free_letters();
+            let candidates = match conn.letter {
+                Some(letter) => {
+                    let letter = letter.to_ascii_uppercase();
+                    if !free.contains(&letter) {
+                        return Err(format!("Drive {letter}: is already in use."));
+                    }
+                    vec![letter]
+                }
+                None => free,
+            };
+            Target::Letter(permit.reserve_letter(&candidates)?)
+        }
     };
-    let letter = permit.reserve_letter(&candidates)?;
     let controller = control::Client::new(conn.remote())?;
     let cache = AppDirs::discover()
         .data
@@ -145,7 +153,7 @@ fn prepare(
     let cache = crate::cloud::config::external_path(&cache, "the cloud cache path")?;
     let mut rc = Rc::open()?;
     crate::cloud::backend::confirm_connection(&mut rc, conn, cancel.flag())?;
-    let mut command = mount_command(&rc, conn, letter, cache)?;
+    let mut command = mount_command(&rc, conn, &target, cache)?;
     controller.configure(&mut command);
     if cancelled() {
         return Ok(None);
@@ -155,16 +163,63 @@ fn prepare(
     control.process_started(process.id());
     Ok(Some(Native {
         process,
-        letter,
+        root: match target {
+            Target::Letter(letter) => crate::cloud::drive_root(letter),
+            Target::Folder(folder) => folder,
+        },
         control: controller,
         read_only: conn.read_only,
     }))
 }
 
+/// Where rclone mounts a connection.
+enum Target {
+    Letter(char),
+    Folder(PathBuf),
+}
+
+/// rclone mounts at a folder that doesn't exist yet, inside one that does. An empty folder left
+/// from an earlier mount is removed; anything else there is refused rather than hidden.
+fn prepare_folder(folder: &Path) -> Completion {
+    let parent = folder
+        .parent()
+        .filter(|parent| folder.is_absolute() && !parent.as_os_str().is_empty())
+        .ok_or("The cloud drive folder must be a full path inside another folder, such as C:\\Users\\you\\Cloud drives\\Files.")?;
+    std::fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "Couldn't create the folder that holds the cloud drive ({}): {error}",
+            parent.display()
+        )
+    })?;
+    match std::fs::symlink_metadata(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Couldn't check the cloud drive folder: {error}")),
+        Ok(meta) if meta.is_dir() => {
+            match std::fs::read_dir(folder).map(|mut entries| entries.next().is_none()) {
+                Ok(true) => std::fs::remove_dir(folder).map_err(|error| {
+                    format!(
+                        "Couldn't prepare the empty cloud drive folder {}: {error}",
+                        folder.display()
+                    )
+                }),
+                Ok(false) => Err(format!(
+                    "{} already has files in it. Choose an empty or new folder for the cloud drive.",
+                    folder.display()
+                )),
+                Err(error) => Err(format!("Couldn't check the cloud drive folder: {error}")),
+            }
+        }
+        Ok(_) => Err(format!(
+            "{} is a file. Choose a new folder for the cloud drive.",
+            folder.display()
+        )),
+    }
+}
+
 fn mount_command(
     rc: &Rc,
     conn: &Conn,
-    letter: char,
+    target: &Target,
     cache: PathBuf,
 ) -> Result<std::process::Command, String> {
     let cache = crate::cloud::config::external_path(&cache, "the cloud cache path")?;
@@ -180,13 +235,21 @@ fn mount_command(
         })
         .collect();
     let mut command = rc.cmd();
+    command.arg("mount").arg(conn.remote());
+    match target {
+        // Network mode works only with drive letters.
+        Target::Letter(letter) => {
+            command
+                .arg(format!("{letter}:"))
+                .arg("--network-mode")
+                .arg("--volname")
+                .arg(format!(r"\\cloud\{}", volume.trim()));
+        }
+        Target::Folder(folder) => {
+            command.arg(folder);
+        }
+    }
     command
-        .arg("mount")
-        .arg(conn.remote())
-        .arg(format!("{letter}:"))
-        .arg("--network-mode")
-        .arg("--volname")
-        .arg(format!(r"\\cloud\{}", volume.trim()))
         .args(["--vfs-cache-mode", "full", "--dir-cache-time", "30s"])
         .args(["--log-level", "NOTICE"])
         .arg("--cache-dir")
@@ -277,7 +340,7 @@ fn drive(
         if !on && diagnostic.is_none() && !stopping && requested.is_none() {
             match process.ready() {
                 Ok(true) => {
-                    updates.send(Status::On(process.letter())).map_err(|_| {
+                    updates.send(Status::On(process.root())).map_err(|_| {
                         "The cloud connection result owner closed; process/cache completion is unconfirmed.".to_owned()
                     })?;
                     on = true;

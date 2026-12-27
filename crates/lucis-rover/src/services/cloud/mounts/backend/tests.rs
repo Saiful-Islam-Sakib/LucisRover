@@ -67,8 +67,8 @@ impl Process for Fake {
         Ok(control::Stop::Requested)
     }
 
-    fn letter(&self) -> char {
-        'Z'
+    fn root(&self) -> std::path::PathBuf {
+        crate::cloud::drive_root('Z')
     }
 }
 
@@ -123,11 +123,36 @@ fn native_cloud_cache_command_uses_the_literal_path_not_its_trimmed_alias() {
         values: Default::default(),
         root: String::new(),
         letter: Some('Z'),
+        folder: None,
         automount: false,
         read_only: true,
     };
-    let command = mount_command(&rc, &conn, 'Z', PathBuf::from(r"C:\owned\cache. ")).unwrap();
+    let command = mount_command(
+        &rc,
+        &conn,
+        &Target::Letter('Z'),
+        PathBuf::from(r"C:\owned\cache. "),
+    )
+    .unwrap();
     let args: Vec<_> = command.get_args().collect();
+    assert!(args.contains(&std::ffi::OsStr::new("Z:")));
+    assert!(args.contains(&std::ffi::OsStr::new("--network-mode")));
+    let folder = PathBuf::from(r"C:\owned\Cloud drives\Owned test");
+    let at_folder = mount_command(
+        &rc,
+        &conn,
+        &Target::Folder(folder.clone()),
+        PathBuf::from(r"C:\owned\cache"),
+    )
+    .unwrap();
+    let folder_args: Vec<_> = at_folder.get_args().collect();
+    // Network mode and volume names work only with drive letters.
+    assert!(folder_args.contains(&folder.as_os_str()));
+    assert!(
+        !folder_args
+            .iter()
+            .any(|a| *a == "--network-mode" || *a == "--volname" || *a == "Z:")
+    );
     let cache = args
         .windows(2)
         .find(|args| args[0] == "--cache-dir")
@@ -145,7 +170,7 @@ fn native_cloud_cache_command_uses_the_literal_path_not_its_trimmed_alias() {
             0xd800,
         ])),
     ] {
-        let error = mount_command(&rc, &conn, 'Z', cache).unwrap_err();
+        let error = mount_command(&rc, &conn, &Target::Letter('Z'), cache).unwrap_err();
         assert!(error.contains("cloud cache path"), "{error}");
     }
 }
@@ -163,7 +188,7 @@ fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     );
     assert_eq!(
         updates.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Status::On('Z')
+        Status::On(crate::cloud::drive_root('Z'))
     );
     control.stop();
     let Status::Error(error) = updates.recv_timeout(Duration::from_secs(10)).unwrap() else {
@@ -195,7 +220,7 @@ fn a_visible_drive_accepts_open_writers_only_after_disconnect_anyway() {
     );
     assert_eq!(
         updates.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Status::On('Z')
+        Status::On(crate::cloud::drive_root('Z'))
     );
     control.stop();
     assert!(matches!(
@@ -365,4 +390,34 @@ fn queued_uploads_keep_the_process_owned_until_drain_and_actual_exit() {
     finish(&mut task).unwrap();
     assert!(state.stopped.load(Ordering::Acquire));
     assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_mount_folder_must_be_new_or_empty_and_its_parent_is_created() {
+    struct Owned(PathBuf);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root =
+        Owned(std::env::temp_dir().join(format!("lucis-mount-folder-{}", std::process::id())));
+    let target = root.0.join("Cloud drives").join("Files");
+    prepare_folder(&target).unwrap();
+    assert!(root.0.join("Cloud drives").is_dir() && !target.exists());
+    std::fs::create_dir(&target).unwrap();
+    prepare_folder(&target).unwrap();
+    assert!(
+        !target.exists(),
+        "an empty leftover folder is removed for rclone"
+    );
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("kept.txt"), b"x").unwrap();
+    assert!(
+        prepare_folder(&target)
+            .unwrap_err()
+            .contains("already has files")
+    );
+    assert!(target.join("kept.txt").exists());
+    assert!(prepare_folder(std::path::Path::new("relative")).is_err());
 }

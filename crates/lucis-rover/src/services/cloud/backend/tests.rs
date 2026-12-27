@@ -27,6 +27,7 @@ fn connection(kind: Kind) -> Conn {
         },
         root: String::new(),
         letter: None,
+        folder: None,
         automount: true,
         read_only: false,
     }

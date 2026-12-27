@@ -374,9 +374,13 @@ fn validate_connections(conns: &[Conn]) -> Result<(), String> {
             || conn
                 .letter
                 .is_some_and(|letter| !letter.is_ascii_alphabetic())
+            || conn
+                .folder
+                .as_ref()
+                .is_some_and(|folder| !folder.is_absolute())
         {
             return Err(format!(
-                "{FILE} contains an invalid connection name or drive letter. The existing file was kept."
+                "{FILE} contains an invalid connection name, drive letter or folder. The existing file was kept."
             ));
         }
     }

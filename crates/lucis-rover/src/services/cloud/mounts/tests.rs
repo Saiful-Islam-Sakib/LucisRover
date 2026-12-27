@@ -57,7 +57,9 @@ fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_co
             tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
                 let _permit = permit;
                 control.process_started(77);
-                updates.send(Status::On('Z')).unwrap();
+                updates
+                    .send(Status::On(crate::cloud::drive_root('Z')))
+                    .unwrap();
                 Ok(())
             })
         })
