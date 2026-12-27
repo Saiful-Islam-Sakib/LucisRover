@@ -22,6 +22,10 @@ pub(crate) struct Storage {
     /// Disk management is switched on (mirrors `settings.disk_management`).
     pub(super) manage: bool,
     pub(super) disk_op: Option<crate::features::disk_management::state::DiskOp>,
+    /// Remembered Linux mounts to re-check after a scan: a stopped WSL drops them silently.
+    pub(super) recheck: Vec<LinuxMount>,
+    /// The running Linux check was started by a scan, so a confirmed mount needs no notice.
+    pub(super) quiet_check: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

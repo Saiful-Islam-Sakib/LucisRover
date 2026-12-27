@@ -725,3 +725,53 @@ fn eject_helper_and_image_dispatch_keep_receipts_without_claiming_an_image_is_mo
         matches!(failed.result, Err(error) if error == "Couldn't mount image.iso: injected dispatch failure")
     );
 }
+
+#[test]
+fn a_scan_quietly_rechecks_remembered_mounts_and_reports_one_wsl_dropped() {
+    let target = target();
+    let mut storage = Storage {
+        linux_mounts: vec![LinuxMount::at(&target, false, false)],
+        snap: Some(Snapshot {
+            disks: vec![target.disk.clone()],
+            ..Snapshot::default()
+        }),
+        ..Storage::default()
+    };
+    storage.recheck = storage.linux_mounts.clone();
+    let next = storage
+        .next_recheck()
+        .expect("the remembered mount is re-checked");
+    assert!(storage.linux_mounts[0].matches(&next));
+    assert!(
+        storage.next_recheck().is_none(),
+        "each record is checked once per scan"
+    );
+
+    for (mounted, lost) in [(Some(false), false), (None, true)] {
+        storage.quiet_check = true;
+        start(
+            &mut storage,
+            linux(LinuxOperation::Check),
+            &Wake::new(|_| {}),
+            move || Report::simple(Ok(Effect::Checked(mounted))),
+        )
+        .unwrap();
+        let update = finish(&mut storage);
+        assert!(!storage.quiet_check);
+        if lost {
+            assert!(storage.linux_mounts.is_empty());
+            assert!(
+                update
+                    .notices
+                    .iter()
+                    .any(|n| n.contains("no longer mounted in WSL"))
+            );
+        } else {
+            assert_eq!(storage.linux_mounts.len(), 1);
+            assert!(
+                update.notices.is_empty(),
+                "a confirmed mount needs no notice"
+            );
+        }
+    }
+}

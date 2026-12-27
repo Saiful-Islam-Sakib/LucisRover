@@ -336,6 +336,33 @@ impl Storage {
         self.actions.start_using(request, spawn)
     }
 
+    /// The next remembered mount on a present partition to re-check after a scan.
+    pub(super) fn next_recheck(&mut self) -> Option<LinuxTarget> {
+        if self.actions_running() {
+            return None;
+        }
+        let snapshot = self.snap.as_ref()?;
+        while let Some(record) = self.recheck.pop() {
+            if !self.linux_mounts.contains(&record) {
+                continue;
+            }
+            let target = snapshot.disks.iter().find_map(|disk| {
+                disk.partitions.iter().find_map(|partition| {
+                    let target = LinuxTarget {
+                        disk: disk.clone(),
+                        partition: partition.clone(),
+                        distro: record.distro.clone(),
+                    };
+                    record.matches(&target).then_some(target)
+                })
+            });
+            if target.is_some() {
+                return target;
+            }
+        }
+        None
+    }
+
     pub(crate) fn saved_mounts(&self) -> Vec<LinuxMount> {
         self.linux_mounts
             .iter()
@@ -428,6 +455,7 @@ impl Storage {
 
     pub(super) fn poll_actions(&mut self) -> Option<Update> {
         let (request, outcome) = self.actions.poll()?;
+        let quiet = std::mem::take(&mut self.quiet_check);
         let mut report = match outcome.result {
             Ok(report) => report,
             Err(error) => Report {
@@ -483,15 +511,22 @@ impl Storage {
             ) => {
                 if let Some(writable) = mounted {
                     self.remember_mount(LinuxMount::at(target, writable, false), target);
-                    update.notices.push(format!(
-                        "Checked Linux mount: {}.",
-                        if writable { "read-write" } else { "read-only" }
-                    ));
+                    if !quiet {
+                        update.notices.push(format!(
+                            "Checked Linux mount: {}.",
+                            if writable { "read-write" } else { "read-only" }
+                        ));
+                    }
                 } else {
                     self.forget_mount(target);
-                    update
-                        .notices
-                        .push("Checked Linux mount: this partition is not mounted here.".into());
+                    update.notices.push(if quiet {
+                        format!(
+                            "Linux partition {} on disk {} is no longer mounted in WSL; WSL may have stopped. Mount it again if you still need it.",
+                            target.partition.number, target.disk.number
+                        )
+                    } else {
+                        "Checked Linux mount: this partition is not mounted here.".into()
+                    });
                 }
             }
             (
