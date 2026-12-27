@@ -5,23 +5,20 @@ use super::{
     entry::{paint_icon, result_folder},
     geometry::ROW_PAD,
 };
+use crate::settings::DetailColumn as D;
 use crate::theme;
 use egui::{FontId, Pos2, Rect, Ui, Vec2};
 use lucis_rover_core::format::{format_size, format_time};
 
 pub(super) fn paint(ui: &Ui, env: &mut ListEnv<'_>, item: &ItemPaint<'_>) -> NameLayout {
-    let results = env.results;
     let base = env.base;
     let t = env.t;
     let icons = env.icons;
     let folder_sizes = env.folder_sizes;
-    let plugin_cols = env.plugin_cols;
     let plugin_cache = &mut *env.plugin_cache;
     let checkboxes = env.settings.checkboxes;
     let name_w = env.geometry.name_w;
-    let cols = &env.geometry.cols;
-    let show_date = env.geometry.show_date;
-    let show_type = env.geometry.show_type;
+    let wanted = env.geometry.facts;
     let ItemPaint {
         e,
         rect,
@@ -64,34 +61,96 @@ pub(super) fn paint(ui: &Ui, env: &mut ListEnv<'_>, item: &ItemPaint<'_>) -> Nam
     }
     let mut mx = rect.left() + ROW_PAD + name_w;
     let meta = FontId::proportional(t.font - 2.0);
-    if show_date {
-        let r = Rect::from_x_y_ranges(mx..=mx + cols[0] - 10.0, rect.y_range());
-        theme::paint_text(
-            ui,
-            r,
-            &e.modified.map(format_time).unwrap_or_default(),
-            meta.clone(),
-            t.muted,
-            false,
-        );
-        mx += cols[0];
-    }
-    if show_type {
-        let r = Rect::from_x_y_ranges(mx..=mx + cols[1] - 10.0, rect.y_range());
-        theme::paint_text(
-            ui,
-            r,
-            &if results {
-                result_folder(base, &e.path)
-            } else {
-                e.type_label()
+    let facts = if wanted.any() {
+        env.column_facts
+            .get(&e.path, e.modified, e.is_dir, wanted)
+            .cloned()
+    } else {
+        None
+    };
+    let last = env.geometry.shown.len().saturating_sub(1);
+    for (i, c) in env.geometry.shown.iter().enumerate() {
+        // Plugin columns sit before the last built-in column.
+        if i == last {
+            mx = plugin_columns(ui, env.plugin_cols, plugin_cache, e, rect, mx, &meta, t);
+        }
+        let text = match c.shows {
+            D::Modified => e.modified.map(format_time).unwrap_or_default(),
+            D::Type => e.type_label(),
+            D::Folder => result_folder(base, &e.path),
+            D::Size => match e.size {
+                Some(s) => format_size(s),
+                None if e.is_dir && folder_sizes.pending(&e.path) => "…".to_owned(),
+                None => String::new(),
             },
-            meta.clone(),
-            t.muted,
-            false,
-        );
-        mx += cols[1];
+            D::Created => facts
+                .as_ref()
+                .and_then(|f| f.created)
+                .map(format_time)
+                .unwrap_or_default(),
+            D::Accessed => facts
+                .as_ref()
+                .and_then(|f| f.accessed)
+                .map(format_time)
+                .unwrap_or_default(),
+            D::Attributes => attributes(e),
+            D::Extension if e.is_dir => String::new(),
+            D::Extension => e.extension.clone(),
+            D::Owner => facts
+                .as_ref()
+                .and_then(|f| f.owner.clone())
+                .unwrap_or_default(),
+            D::Dimensions => facts
+                .as_ref()
+                .and_then(|f| f.dimensions.clone())
+                .unwrap_or_default(),
+            D::Length => facts
+                .as_ref()
+                .and_then(|f| f.length.clone())
+                .unwrap_or_default(),
+        };
+        let right = matches!(c.shows, D::Size | D::Length);
+        let r = if right {
+            Rect::from_x_y_ranges(mx..=mx + c.width - 7.0, rect.y_range())
+        } else {
+            Rect::from_x_y_ranges(mx..=mx + c.width - 10.0, rect.y_range())
+        };
+        theme::paint_text(ui, r, &text, meta.clone(), t.muted, right);
+        mx += c.width;
     }
+    if env.geometry.shown.is_empty() {
+        plugin_columns(ui, env.plugin_cols, plugin_cache, e, rect, mx, &meta, t);
+    }
+
+    NameLayout { name_rect, elided }
+}
+
+/// Explorer-style attribute letters: Read-only, Hidden, System, Compressed, Encrypted, Link.
+fn attributes(e: &lucis_rover_core::entry::Entry) -> String {
+    [
+        (e.readonly, 'R'),
+        (e.hidden, 'H'),
+        (e.system, 'S'),
+        (e.compressed, 'C'),
+        (e.encrypted, 'E'),
+        (e.is_link, 'L'),
+    ]
+    .into_iter()
+    .filter_map(|(on, letter)| on.then_some(letter))
+    .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plugin_columns(
+    ui: &Ui,
+    plugin_cols: &[crate::plugins_ui::ColRef],
+    plugin_cache: &mut crate::services::plugins::ColumnCache,
+    e: &lucis_rover_core::entry::Entry,
+    rect: Rect,
+    mut mx: f32,
+    meta: &FontId,
+    t: &crate::theme::Theme,
+) -> f32 {
     for c in plugin_cols {
         if c.wants(e)
             && let Some(value) = plugin_cache.value(c, e)
@@ -114,19 +173,5 @@ pub(super) fn paint(ui: &Ui, env: &mut ListEnv<'_>, item: &ItemPaint<'_>) -> Nam
         }
         mx += c.width;
     }
-    let r = Rect::from_x_y_ranges(mx..=rect.right() - ROW_PAD - 7.0, rect.y_range());
-    theme::paint_text(
-        ui,
-        r,
-        &match e.size {
-            Some(s) => format_size(s),
-            None if e.is_dir && folder_sizes.pending(&e.path) => "…".to_owned(),
-            None => String::new(),
-        },
-        meta,
-        t.muted,
-        true,
-    );
-
-    NameLayout { name_rect, elided }
+    mx
 }

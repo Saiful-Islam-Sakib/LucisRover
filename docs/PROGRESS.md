@@ -12,6 +12,33 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Columns and terminal (2026-12-27):** step 3 of the approved plan.
+- Details view: `Settings::detail_columns` (an ordered list with widths; `None` keeps the old
+  three sized by `columns`). Header right-click → Choose columns, Move left/right, Hide,
+  Reset columns. New columns: Date created, Date accessed, Attributes, Extension, Owner,
+  Dimensions, Length and Folder (search results). Without Folder chosen, search results still
+  show the folder in the Type column. Slow values come from `services/column_facts.rs`: batches
+  of 48 visible rows on an owned task, re-read when the listing's modified time changes, capped
+  at 20,000 entries. Narrow panes drop columns from the right but keep the last one.
+  New columns don't sort (core `SortKey` unchanged).
+- CSV/TSV Quick Look: the grid is now a virtual table with a sticky header, drag-to-resize
+  edges, double-click to fit, **First row is header**, and Copy cell/Copy row. Widths and the
+  header choice are kept in `Settings::table_layouts` for the 30 most recent files.
+- Terminal: exit code 0 closes the panel; another code keeps it open with "ended with an error".
+  The 16 ANSI colours (Campbell, a dark scheme) are moved toward black or white until they reach
+  4.5:1 against the panel (`theme::colors::legible_on`), which fixes white text in light mode.
+- New smoke scene `columns`.
+- Checks: fmt, clippy, 1,415 tests, ui-smoke 20/20 on wgpu and glow (new `columns` scene; the
+  table scenes showed a line break inside a cell as a box, now a space with a tooltip).
+- Live in the VM (release build, unsigned test installer): in light mode White/Yellow/Gray/Cyan/
+  Green `Write-Host` text was readable; `exit` closed the panel, `exit 3` kept it with the error
+  line; Choose columns added Owner (BUILTIN\Administrators), Dimensions (3840 x 2400 on the
+  wallpapers), Length (00:00:05 on a .wav) and Date created (dropped for width, as designed);
+  Move left reordered; the CSV table used row 1 as names, double-click fitted a long column (to
+  the 400 px cap) and both choices were in `settings.json` after closing.
+- Known limits: a right-click on a header's resize edge doesn't open the menu; double-click
+  fit stops at 400 px.
+
 **Findings from the hang tests (2026-12-27):** four problems seen in the VM during the PR #31
 tests.
 - Closing: when a cloud drive refused to disconnect, `cloud_tick` called `cancel_quit()`, which

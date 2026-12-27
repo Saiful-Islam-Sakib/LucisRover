@@ -22,6 +22,13 @@ pub(in crate::features::preview) struct Session {
     loading: Option<(u64, Task<Result<Page, String>>)>,
     count: Counting,
     pub(super) error: Option<String>,
+    /// Column widths and header choice; empty widths are measured from the first page shown.
+    pub(super) layout: crate::settings::TableLayout,
+    /// Set when the user changed `layout`, so it is remembered for this file.
+    pub(super) layout_changed: bool,
+    /// The file's first row, used as column names when `layout.header` is on.
+    pub(super) header_row: Option<Vec<String>>,
+    pub(super) layout_loaded: bool,
 }
 
 enum Counting {
@@ -43,6 +50,9 @@ impl Session {
         size: usize,
         wake: &Wake,
     ) -> Self {
+        let header_row = (page.first == 0)
+            .then(|| page.rows.first().cloned())
+            .flatten();
         let mut positions = BTreeMap::from([(0, table.start)]);
         if let Some(next) = page.next {
             positions.insert(page.first + page.rows.len() as u64, next);
@@ -71,6 +81,10 @@ impl Session {
                 Err(error) => Counting::Failed(error.to_string()),
             },
             error: None,
+            layout: crate::settings::TableLayout::default(),
+            layout_changed: false,
+            header_row,
+            layout_loaded: false,
         }
     }
 

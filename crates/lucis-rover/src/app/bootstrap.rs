@@ -154,6 +154,7 @@ impl App {
                 places: Default::default(),
                 tree,
                 column_cache: Default::default(),
+                column_facts: Default::default(),
                 git: Default::default(),
                 folder_sizes: Default::default(),
                 components,

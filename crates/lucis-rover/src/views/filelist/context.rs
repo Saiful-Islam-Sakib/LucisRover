@@ -27,9 +27,8 @@ pub(super) struct RowGeometry {
     pub columns: bool,
     pub one_line: bool,
     pub name_w: f32,
-    pub cols: [f32; 3],
-    pub show_date: bool,
-    pub show_type: bool,
+    pub shown: Vec<super::geometry::Shown>,
+    pub facts: crate::services::column_facts::Wanted,
     pub icon: f32,
 }
 
@@ -45,6 +44,7 @@ pub(super) struct ListEnv<'a> {
     pub plugin_cols: &'a [ColRef],
     pub plugins: &'a Snapshot,
     pub plugin_cache: &'a mut ColumnCache,
+    pub column_facts: &'a mut crate::services::column_facts::ColumnFacts,
     pub tags: &'a Tags,
     pub diff_pick: Option<&'a Path>,
     pub folder_sizes: &'a FolderSizes,
@@ -56,7 +56,6 @@ pub(super) struct ListEnv<'a> {
     pub tips: &'a FolderTips,
     pub any_selected: bool,
     pub cursor: Option<usize>,
-    pub results: bool,
     pub base: Option<&'a Path>,
 }
 

@@ -21,12 +21,14 @@ pub(super) enum Action {
     Open(PathBuf, bool),
     Web(url::Url),
     Report(String),
+    TableLayout(PathBuf, crate::settings::TableLayout),
 }
 
 pub(super) fn show(
     ctx: &egui::Context,
     preview: &mut PreviewState,
     plugins: &crate::services::plugins::Snapshot,
+    layouts: &[(PathBuf, crate::settings::TableLayout)],
 ) -> Vec<Action> {
     preview.poll(ctx, plugins);
     if !preview.state.open {
@@ -82,7 +84,10 @@ pub(super) fn show(
                 }
                 ui.separator();
                 if let Some(table) = &mut preview.state.table {
-                    super::table::view::show(ui, table);
+                    let remembered = layouts.iter().find(|(p, _)| *p == data.path).map(|(_, l)| l);
+                    if let Some(layout) = super::table::view::show(ui, table, remembered) {
+                        actions.push(Action::TableLayout(data.path.clone(), layout));
+                    }
                     return;
                 }
                 if let Some(markdown) = &mut preview.state.markdown {
