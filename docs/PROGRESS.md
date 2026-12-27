@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**CI on Node 24 (2026-12-27):** GitHub warned that `actions/checkout@v4` and
+`actions/upload-artifact@v4` target the deprecated Node.js 20. Every workflow now uses v7 of
+both (Node 24). No workflow uses `pull_request_target` or `workflow_run`, which checkout v7
+restricts. The tag and branch pushes in `after-merge.yml`, `release.yml` and `start-release.yml`
+rely on checkout's saved credentials (kept in a separate file since v6) and are only exercised
+by the next release.
+
 **Hangs and dead ends (2026-12-27):** an audit for freezes and states with no way out, checked
 against the code. Fixed:
 

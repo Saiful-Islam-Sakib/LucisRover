@@ -40,7 +40,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: startsWith(steps.merged.outputs.head, 'release/') || startsWith(steps.merged.outputs.head, 'hotfix/')
         with:
           fetch-depth: 0
@@ -82,7 +82,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.FLOW_TOKEN }}
