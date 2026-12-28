@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**WinGet prepared; SignPath dropped (2026-12-28):**
+- Owner decision: no code signing for now; SignPath is dropped. Releases stay unsigned, and WinGet becomes the recommended install once published. The owner submits the first version later.
+- `packaging/winget/` holds manifest templates (schema 1.9, `SaifulIslamSakib.LucisRover`, Inno Setup, per-user, Apps & features product code `{6F1C2B9E-…}_is1`). `scripts/winget-manifest.ps1 -Version x.y.z` fills them from a published release's `SHA256SUMS.txt` into `dist\winget\<version>` and runs `winget validate`; checked against v0.1.2 ("Manifest validation succeeded"). Nothing was submitted.
+- `docs/WINGET.md` has the first-submission and later-version steps. `CODE_SIGNING.md`, the README, `website/code-signing.html`, `website/download.html` and the footer links no longer mention SignPath; the README and download page say WinGet is coming and explain the SmartScreen prompt.
+- Not checked: that a WinGet install shows no SmartScreen prompt (needs the published package; step 3 of `docs/WINGET.md`).
+- "Restore previous tabs" (Settings › Startup, on by default) already controls whether tabs come back; no change.
+
 **Configuration recovery no longer traps the window (2026-12-28):**
 - The owner couldn't close the Configuration recovery dialog or the app while `session.json` had been changed by another window. The dialog had no close button, and closing waited for a save that can't succeed without Review recovery.
 - The dialog now has a close button; it stays hidden until the problem changes, and comes back when closing pauses on it.

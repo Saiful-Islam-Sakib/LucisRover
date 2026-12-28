@@ -228,6 +228,8 @@ Other open items, recorded in PROGRESS and not yet scheduled:
   Windows files have none to keep. Read-only, read-write and cold-start mounts passed in the VM.
 - When OpenGL can't open the window, the app restarts itself with DirectX 12 (`main.rs`);
   checked live in a Hyper-V basic console session on 2026-12-26.
-- SignPath Authenticode signing.
+- Code signing: not pursued for now (owner, 2026-12-28); SignPath is dropped. Distribution will be
+  the unsigned setup plus WinGet, prepared in `packaging/winget/` and `docs/WINGET.md`; the owner
+  submits the first version later.
 - The helper's 30-second limit on the drive-health PowerShell read ran out once, on the VM's
   first boot after setup; a later cold boot took 6.7 s, so the limit was kept.

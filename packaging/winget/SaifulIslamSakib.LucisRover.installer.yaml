@@ -1,0 +1,28 @@
+# Template: scripts\winget-manifest.ps1 fills {{VERSION}}, {{SHA256}} and {{RELEASE_DATE}}.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: SaifulIslamSakib.LucisRover
+PackageVersion: {{VERSION}}
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+# The app updates itself; the launcher keeps the Apps & features version current.
+UpgradeBehavior: install
+ProductCode: '{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1'
+ReleaseDate: {{RELEASE_DATE}}
+AppsAndFeaturesEntries:
+  - DisplayName: Lucis Rover
+    Publisher: Saiful Islam Sakib
+    ProductCode: '{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1'
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Saiful-Islam-Sakib/LucisRover/releases/download/v{{VERSION}}/LucisRover-{{VERSION}}-setup.exe
+    InstallerSha256: {{SHA256}}
+ManifestType: installer
+ManifestVersion: 1.9.0
