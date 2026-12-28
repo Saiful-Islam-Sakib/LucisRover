@@ -109,6 +109,9 @@ fn receive(stream: &mut (impl Read + Write)) -> io::Result<Option<PathBuf>> {
     let mut bytes = vec![0u8; units as usize * 2];
     stream.read_exact(&mut bytes)?;
     stream.write_all(&[1])?;
+    // Disconnecting discards unread data, so wait for the launch to read the answer and hang
+    // up (or the deadline); otherwise it sees a failure and opens a window of its own.
+    let _ = stream.read(&mut [0u8; 1]);
     Ok(decode(&bytes))
 }
 

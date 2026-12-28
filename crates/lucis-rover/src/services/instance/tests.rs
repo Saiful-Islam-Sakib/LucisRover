@@ -53,6 +53,17 @@ fn later_launches_reach_the_first_window_and_a_bad_one_does_not_stop_it() {
     assert_eq!(rx.recv().unwrap(), Some(folder));
     assert_eq!(rx.recv().unwrap(), None);
 
+    // A launch slow to read the answer still gets it: the window waits for it to hang up.
+    let mut slow = pipe::open_existing(&name, Duration::from_secs(3))
+        .unwrap()
+        .unwrap();
+    slow.write_all(&encode(None)).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut ack = [0u8; 1];
+    slow.read_exact(&mut ack).unwrap();
+    drop(slow);
+    assert_eq!(rx.recv().unwrap(), None);
+
     cancel.store(true, Ordering::Relaxed);
     listener.join().unwrap().unwrap();
     assert_eq!(hand_over(&name, None).unwrap(), HandOver::NoWindow);
