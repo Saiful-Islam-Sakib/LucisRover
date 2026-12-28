@@ -126,6 +126,46 @@ pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
     });
 }
 
+/// A choice shown as colour circles; the name shows on hover and after the description.
+pub(in crate::features::settings) fn color_choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut T,
+    options: &[(T, Color32, &str)],
+) {
+    let current = options
+        .iter()
+        .find(|(v, ..)| v == value)
+        .map_or("", |(_, _, l)| *l);
+    row(ui, t, title, &format!("{desc} \u{b7} {current}"), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        // Right to left, so the first option ends up leftmost.
+        for (v, color, label) in options.iter().rev() {
+            let (r, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+            let sel = v == value;
+            let p = ui.painter();
+            p.circle_filled(r.center(), 11.0, *color);
+            p.circle_stroke(r.center(), 11.0, Stroke::new(1.0, t.line));
+            if sel || resp.hovered() {
+                let ring = if sel { t.text } else { t.muted };
+                p.circle_stroke(r.center(), 14.0, Stroke::new(2.0, ring));
+            }
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *label)
+            });
+            if resp
+                .on_hover_text(*label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                *value = *v;
+            }
+        }
+    });
+}
+
 /// Large selectable cards, used for theme and density.
 pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
     ui: &mut Ui,
@@ -143,8 +183,23 @@ pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
             / options.len() as f32)
             .max(120.0);
         for (v, label, desc) in options {
-            let sel = v == value;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+            // One line; a longer description ends in "…" and shows whole on hover.
+            let desc_text = *desc;
+            let desc = crate::ui::widgets::trimmed(
+                ui,
+                desc_text,
+                FontId::proportional(t.small()),
+                t.muted,
+                w - 28.0,
+                1,
+            );
+            let resp = if desc.elided {
+                resp.on_hover_text(desc_text)
+            } else {
+                resp
+            };
+            let sel = v == value;
             let fill = if sel {
                 t.accent_soft
             } else if resp.hovered() {
@@ -171,13 +226,8 @@ pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
                 FontId::new(t.font, fonts::semibold()),
                 t.text,
             );
-            ui.painter().text(
-                rect.left_top() + Vec2::new(14.0, 36.0),
-                egui::Align2::LEFT_TOP,
-                *desc,
-                FontId::proportional(t.small()),
-                t.muted,
-            );
+            ui.painter()
+                .galley(rect.left_top() + Vec2::new(14.0, 36.0), desc, t.muted);
             if resp.clicked() {
                 *value = *v;
             }
@@ -229,10 +279,8 @@ pub(in crate::features::settings) fn slider_row(
 ) -> bool {
     let mut changed = false;
     row(ui, t, title, desc, |ui| {
-        ui.spacing_mut().slider_width = 150.0;
-        changed = ui
-            .add(egui::Slider::new(value, range).suffix(suffix))
-            .changed();
+        changed =
+            crate::ui::widgets::slider(ui, t, value, range, |v| format!("{v}{suffix}")).changed();
     });
     changed
 }

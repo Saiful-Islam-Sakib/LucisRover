@@ -245,7 +245,7 @@ pub(in crate::features::settings) fn updates_page(
         "Extra receipted versions are retired at the next start. Running, selected, legacy \
          and modified versions or files are kept.",
         |ui| {
-            ui.add(egui::Slider::new(&mut s.keep_versions, 1..=10));
+            crate::ui::widgets::slider(ui, t, &mut s.keep_versions, 1..=10, |n| n.to_string());
         },
     );
 
