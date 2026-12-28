@@ -71,6 +71,7 @@ impl App {
         self.save_session(true);
         if self.persistence.failed() {
             self.features.ops.confirm_quit = true;
+            self.persistence.hidden.clear();
             self.notify("Closing paused because configuration couldn't be saved. Inspect Configuration recovery; corrupt or externally changed files are retained.");
             return;
         }

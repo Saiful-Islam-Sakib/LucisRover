@@ -247,6 +247,7 @@ impl App {
                 linux_mounts: mounts_store,
                 last_save,
                 requested: false,
+                hidden: Vec::new(),
             },
             restart_on_exit: false,
             snapshot,

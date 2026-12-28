@@ -8,6 +8,7 @@ pub(super) enum Action {
     Cancel(ConfigId),
     Folder(ConfigId),
     Dismiss(ConfigId),
+    Hide,
 }
 
 pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action> {
@@ -15,11 +16,13 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
         return None;
     }
     let mut action = None;
+    let mut open = true;
     egui::Window::new("Configuration recovery")
         .id(egui::Id::unique("configuration-recovery"))
         .default_width(560.0)
+        .open(&mut open)
         .show(ctx, |ui| {
-            ui.label("Original files and your live changes are retained. Configuration errors must be resolved before normal close or restart.");
+            ui.label("Original files and your live changes are retained. Resolve this here, or close the app without saving these changes; the files on disk stay as they are.");
             ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
                 for issue in issues {
                     ui.separator();
@@ -69,5 +72,8 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
                 }
             });
         });
+    if !open {
+        action = Some(Action::Hide);
+    }
     action
 }

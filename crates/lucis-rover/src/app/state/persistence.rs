@@ -42,6 +42,8 @@ macro_rules! configuration_owners {
             $(pub(in crate::app) $field: Configuration<$model>),+,
             pub(in crate::app) last_save: Instant,
             pub(in crate::app) requested: bool,
+            /// The problems the recovery dialog was closed on; it reopens when they change.
+            pub(in crate::app) hidden: Vec<String>,
         }
 
         impl Persistence {
@@ -104,6 +106,22 @@ macro_rules! configuration_owners {
                     }
                 )+
                 issues
+            }
+
+            /// Only files the window saves on its own schedule failed (settings, session,
+            /// bookmarks and the like): closing without them loses nothing but this window's
+            /// unsaved changes. Undo history, transfers and Linux mounts never qualify.
+            pub(in crate::app) fn can_close_without_saving(&self) -> bool {
+                self.failed()
+                    $(&& (matches!(SaveMode::$mode, SaveMode::Scheduled) || self.$field.error().is_none()))+
+            }
+
+            pub(in crate::app) fn abandon_failed(&mut self) {
+                $(
+                    if matches!(SaveMode::$mode, SaveMode::Scheduled) && self.$field.error().is_some() {
+                        self.$field.abandon();
+                    }
+                )+
             }
 
             pub(in crate::app) fn dismiss(&mut self, id: ConfigId) {

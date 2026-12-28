@@ -504,3 +504,33 @@ fn confirmed_writes_retain_errors_until_retry_and_do_not_republish_unchanged_mod
     owner.save_confirmed(&live).unwrap();
     assert!(published.matches_path(&fixture.path()).unwrap());
 }
+
+#[test]
+fn closing_without_saving_leaves_a_newer_file_alone_and_stops_writing() {
+    let fixture = Fixture::new();
+    let (mut owner, mut live) = fixture.load();
+    live.text = "first".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    // Another window saves its own version.
+    let newer = Document {
+        version: 1,
+        text: "the other window".into(),
+    };
+    osfs::write(&fixture.path(), serde_json::to_vec(&newer).unwrap()).unwrap();
+    live.text = "this window".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_some() && owner.pending());
+
+    owner.abandon();
+    assert!(!owner.pending() && owner.error().is_none());
+    live.text = "after closing began".into();
+    owner.capture(&live);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(!owner.pending());
+    assert_eq!(fixture.read(), newer);
+}

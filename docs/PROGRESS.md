@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Configuration recovery no longer traps the window (2026-12-28):**
+- The owner couldn't close the Configuration recovery dialog or the app while `session.json` had been changed by another window. The dialog had no close button, and closing waited for a save that can't succeed without Review recovery.
+- The dialog now has a close button; it stays hidden until the problem changes, and comes back when closing pauses on it.
+- The close screen offers **Close without saving** when only files the window saves on its own schedule failed (settings, session, bookmarks, tags, workspaces, saved searches and search folders). It drops this window's unsaved changes to them and leaves the files on disk exactly as they are. Undo history, unfinished transfers, Linux mounts and cloud connections never qualify, so they still can't be lost this way.
+- Tests: `closing_without_saving_leaves_a_newer_file_alone_and_stops_writing` (store) and `closing_without_saving_is_offered_only_for_files_saved_on_schedule` (owners).
+- Live in `LucisTest`: changed `session.json` behind the window, the dialog appeared and closed with its button, Alt+F4 offered Close without saving, the app exited, the changed file was untouched, and the next start was clean.
+
 **Single instance hand-over race; the app is called Lucis Rover (2026-12-28):**
 - The owner saw two windows and Configuration recovery for `session.json` in `LucisTest`. The log showed a launch failing with "No process is on the other end of the pipe (os error 233)" twice, then opening its own window. Cause: the window wrote its one-byte answer and disconnected at once, and disconnecting discards unread data, so a launch that hadn't read the answer yet saw a failure (the window had taken the folder). The window now waits for the launch to hang up (within the 2-second limit) before disconnecting. A test with a client that reads the answer 300 ms late fails without the fix.
 - The two windows then both wrote `session.json`, which is what Configuration recovery reported; with one copy that can't happen.
