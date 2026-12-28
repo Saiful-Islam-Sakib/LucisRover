@@ -193,14 +193,10 @@ fn relaunch_with_wgpu() -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
     };
-    // This copy holds the hand-over pipe until it exits, so the retry opens its own window.
+    // The failed start never served its hand-over pipe and has closed it, so the retry is an
+    // ordinary launch: it hands over to a copy started meanwhile, or becomes the one copy.
     std::process::Command::new(exe)
-        .arg(services::instance::NEW_WINDOW)
-        .args(
-            std::env::args_os()
-                .skip(1)
-                .filter(|a| a != services::instance::NEW_WINDOW),
-        )
+        .args(std::env::args_os().skip(1))
         .env("LUCIS_ROVER_RENDERER", "wgpu")
         .spawn()
         .is_ok()
