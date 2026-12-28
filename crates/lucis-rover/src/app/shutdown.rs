@@ -44,6 +44,15 @@ impl App {
     /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
+            // Other windows stay open: only this one goes, as in Explorer.
+            // Not when quitting or restarting: those end every window.
+            if !self.features.ops.quitting
+                && !self.features.ops.confirm_quit
+                && !self.restart_on_exit
+                && self.hand_main_window_over(ctx)
+            {
+                return;
+            }
             self.block_accepted_work(CloseStage::Request);
             self.save_session(true);
             if let Err(error) = self.save_linux_mounts() {
@@ -71,6 +80,7 @@ impl App {
         self.save_session(true);
         if self.persistence.failed() {
             self.features.ops.confirm_quit = true;
+            self.persistence.hidden.clear();
             self.notify("Closing paused because configuration couldn't be saved. Inspect Configuration recovery; corrupt or externally changed files are retained.");
             return;
         }
@@ -100,6 +110,7 @@ impl App {
             ));
             return;
         }
+        self.stop_instance_listener();
         self.features.ops.programs.shutdown();
         self.stop_terminal();
         self.features.archive.cancel_openings();
@@ -155,6 +166,7 @@ impl App {
         {
             self.notify(error);
         }
+        self.resume_instance_listener();
         self.restart_on_exit = false;
     }
 
@@ -204,7 +216,8 @@ impl App {
             self.cancel_quit();
             self.notify("Closing paused because the file comparison still has unsaved changes.");
         } else {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.ctx
+                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
 }

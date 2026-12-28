@@ -21,4 +21,6 @@ pub(crate) struct Services {
     pub(crate) shell: crate::shellmenu::ShellHost,
     /// Archiving and pruning log files, started when logging settings apply.
     pub(crate) log_maintenance: Option<crate::services::tasks::Task<Vec<String>>>,
+    /// Serves later launches (Settings › Startup › Opening Lucis Rover again).
+    pub(crate) instance: Option<crate::app::instance::Listener>,
 }

@@ -15,7 +15,7 @@ mod presentation;
 mod services;
 
 pub(crate) use features::Features;
-pub(crate) use navigation::{Navigation, Side, Tab};
+pub(crate) use navigation::{Navigation, Side, Tab, WindowNav};
 pub(crate) use persistence::Persistence;
 pub(crate) use preferences::Preferences;
 pub(crate) use presentation::Presentation;
@@ -31,6 +31,8 @@ pub struct App {
     pub(crate) preferences: Preferences,
     pub(crate) presentation: Presentation,
     pub(super) persistence: Persistence,
+    /// File-manager windows besides the main one.
+    pub(crate) windows: crate::app::windows::Windows,
     /// Start the current version again once this window has closed (after an update).
     pub(crate) restart_on_exit: bool,
     pub(super) snapshot: Option<crate::snapshot::Snapshot>,

@@ -183,6 +183,18 @@ fn shell_execute_with(
     }
 }
 
+/// The Windows session (console or Remote Desktop) this process runs in.
+pub fn session_id() -> std::io::Result<u32> {
+    use windows::Win32::System::{
+        RemoteDesktop::ProcessIdToSessionId, Threading::GetCurrentProcessId,
+    };
+    let mut session = 0;
+    // SAFETY: GetCurrentProcessId has no preconditions and the output is writable.
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+        .map_err(crate::error::io_error)?;
+    Ok(session)
+}
+
 /// Whether this process runs with an elevated (administrator) token. Checked once.
 pub fn is_elevated() -> bool {
     use windows::Win32::{

@@ -1,7 +1,8 @@
 //! Settings pages/appearance.
 
 use super::super::widgets::{
-    cards, choice, color_picker, optional_toggle, row, section, shown, slider_row, toggle,
+    cards, choice, color_choice, color_picker, optional_toggle, row, section, shown, slider_row,
+    toggle,
 };
 use crate::settings::{
     AccentSource, Backdrop, Density, FileIcons, FolderTint, GlassLevel, IconSet, Palette,
@@ -311,16 +312,45 @@ pub(in crate::features::settings) fn appearance(
     section(ui, "Color scheme", t);
     palettes(ui, s, t);
     section(ui, "Colors", t);
-    choice(
+    // Each circle shows the colour it stands for in the current color scheme.
+    let scheme = |folder| {
+        Theme::build(crate::theme::Look {
+            dark: t.dark,
+            density: Density::Compact,
+            palette: s.palette,
+            accent: None,
+            folder,
+            opacity: 1.0,
+            gloss: 0.0,
+            backdrop: false,
+            simple_icons: false,
+            glass: GlassLevel::Off,
+            wallpaper: Default::default(),
+            tuning: Default::default(),
+        })
+    };
+    let (classic, neutral) = (scheme(FolderTint::Classic), scheme(FolderTint::Neutral));
+    let windows = Theme::accent_of(s, AccentSource::Windows);
+    let windows_label = if windows.is_some() {
+        "Windows accent"
+    } else {
+        "Windows accent (not available)"
+    };
+    let custom = Theme::accent_of(s, AccentSource::Custom).unwrap_or(t.accent);
+    color_choice(
         ui,
         t,
         "Accent color",
         "Highlights, selection and the active item",
         &mut s.accent,
         &[
-            (AccentSource::Palette, "From color scheme"),
-            (AccentSource::Windows, "Windows accent"),
-            (AccentSource::Custom, "Custom"),
+            (AccentSource::Palette, classic.accent, "From color scheme"),
+            (
+                AccentSource::Windows,
+                windows.unwrap_or(t.faint),
+                windows_label,
+            ),
+            (AccentSource::Custom, custom, "Custom"),
         ],
     );
     if s.accent == AccentSource::Custom {
@@ -328,16 +358,16 @@ pub(in crate::features::settings) fn appearance(
             color_picker(ui, t, &mut s.accent_color);
         });
     }
-    choice(
+    color_choice(
         ui,
         t,
         "Folder color",
         "Color of folder icons",
         &mut s.folder_tint,
         &[
-            (FolderTint::Classic, "Classic yellow"),
-            (FolderTint::Accent, "Accent color"),
-            (FolderTint::Neutral, "Neutral gray"),
+            (FolderTint::Classic, classic.folder, "Classic yellow"),
+            (FolderTint::Accent, t.accent, "Accent color"),
+            (FolderTint::Neutral, neutral.folder, "Neutral gray"),
         ],
     );
     section(ui, "Liquid Glass", t);
@@ -378,8 +408,7 @@ pub(in crate::features::settings) fn appearance(
         "Background opacity",
         "See the desktop or backdrop through the window; text stays solid",
         |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            ui.add(egui::Slider::new(&mut s.opacity, 50..=100).suffix("%"));
+            crate::ui::widgets::slider(ui, t, &mut s.opacity, 50..=100, |v| format!("{v}%"));
         },
     );
     row(
@@ -388,8 +417,7 @@ pub(in crate::features::settings) fn appearance(
         "Gloss",
         "Glass menus and popups plus a sheen on selections, buttons and tabs; 0% is matte",
         |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            ui.add(egui::Slider::new(&mut s.gloss, 0..=100).suffix("%"));
+            crate::ui::widgets::slider(ui, t, &mut s.gloss, 0..=100, |v| format!("{v}%"));
         },
     );
     section(ui, "Text and icons", t);

@@ -32,7 +32,9 @@ impl App {
     /// Closes this window and starts the current version (the launcher picks it).
     pub(crate) fn restart_app(&mut self) {
         self.restart_on_exit = true;
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        // The whole app, whichever window asked (see `app/windows.rs`).
+        self.ctx
+            .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
     }
 
     pub(super) fn run_as_admin(&mut self, s: usize) {
@@ -47,9 +49,9 @@ impl App {
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {
         let tab = self.navigation.sides[self.navigation.active].tabs.active();
         let app = if win::is_elevated() {
-            "Lucis Rover File Manager (Administrator)"
+            "Lucis Rover (Administrator)"
         } else {
-            "Lucis Rover File Manager"
+            "Lucis Rover"
         };
         let title = match tab.path() {
             Some(p) if self.preferences.settings.full_path_title => {

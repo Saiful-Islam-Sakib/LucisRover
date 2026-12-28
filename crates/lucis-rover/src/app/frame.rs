@@ -28,10 +28,15 @@ impl App {
     }
 
     fn begin_listing_caches(&mut self) {
-        let panes: Vec<_> = self
+        let shown = self
             .visible_sides()
+            .map(|side| &self.navigation.sides[side]);
+        // Every window's listings, so caches keep what each one shows.
+        let others = self.windows.sides();
+        let panes: Vec<_> = shown
+            .chain(others)
             .filter_map(|side| {
-                let tab = self.navigation.sides[side].tabs.active();
+                let tab = side.tabs.active();
                 let path = tab.pane.current().filter(|path| !is_page(path))?;
                 Some((
                     tab.view == ViewMode::Columns,
@@ -98,6 +103,65 @@ impl App {
     }
 }
 
+impl App {
+    /// One file-manager window's frame: `window` is `None` for the main window. Returns
+    /// whether its visible listings are still loading.
+    pub(super) fn window_frame(&mut self, ui: &mut Ui, window: Option<egui::ViewportId>) -> bool {
+        let ctx = ui.ctx().clone();
+        crate::chrome::edge_resize(&ctx);
+        self.activate_side_under_pointer(&ctx);
+        if window.is_none() {
+            if ctx.input(|i| i.viewport().focused == Some(true)) {
+                self.main_window_focused();
+            }
+            self.check_close(&ctx);
+        }
+        self.handle_drops(&ctx);
+        self.navigation.external_drag = ctx.input(|i| {
+            (!i.raw.hovered_files.is_empty()).then(|| {
+                i.raw
+                    .hovered_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .collect()
+            })
+        });
+        self.overlay_keys(&ctx);
+        self.update_title(&ctx);
+        self.navigation.drop_hover = None;
+        let t = Theme::get(&ctx);
+        crate::theme::paint_wallpaper(&ctx, &t);
+        if t.liquid.is_some() {
+            self.liquid_layout(ui, &t);
+        } else {
+            self.classic_layout(ui, &t);
+        }
+        if self.draws_shared(window) {
+            self.update_activity(&ctx);
+            self.show_overlays(&ctx);
+            self.toast(&ctx);
+        }
+        self.update_item_drag(&ctx);
+        self.external_drag_badge(&ctx);
+        crate::theme::glass_pass(&ctx);
+        let loading = self.visible_sides().any(|s| {
+            self.pane(s).is_listing()
+                || self.navigation.sides[s]
+                    .tabs
+                    .active()
+                    .archive
+                    .as_ref()
+                    .is_some_and(|archive| archive.loading())
+        });
+        if loading {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        } else if self.features.ops.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        loading
+    }
+}
+
 impl eframe::App for App {
     /// Transparent so a backdrop material or reduced opacity can show through the panels.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -126,7 +190,6 @@ impl eframe::App for App {
         if update.switched {
             self.restart_app();
         }
-        crate::chrome::edge_resize(&ctx);
         let mut notices = self.poll_plugin_work();
         notices.extend(self.features.search.poll());
         notices.extend(self.poll_properties());
@@ -150,42 +213,27 @@ impl eframe::App for App {
         self.poll_job_workers();
         self.poll_archive_workers();
         self.poll_indexers();
-        self.drive_box_search();
-        self.update_tabs();
-        self.activate_side_under_pointer(&ctx);
-        self.check_close(&ctx);
-        self.handle_drops(&ctx);
-        self.navigation.external_drag = ctx.input(|i| {
-            (!i.raw.hovered_files.is_empty()).then(|| {
-                i.raw
-                    .hovered_files
-                    .iter()
-                    .filter_map(|f| f.path.clone())
-                    .collect()
-            })
-        });
         self.watch_devices(&ctx);
         self.pump_queue();
         self.compare_tick();
         self.folder_sizes_tick(&ctx);
         self.cloud_tick();
         self.poll_log_maintenance();
-        self.overlay_keys(&ctx);
-        self.update_title(&ctx);
-
+        self.poll_instance();
         self.apply_settings(&ctx);
+        self.drive_box_search();
+        self.update_tabs();
+        self.each_extra_window(|app| {
+            app.drive_box_search();
+            app.update_tabs();
+        });
         self.begin_listing_caches();
         for error in self.services.icons.poll(&ctx) {
             self.notify(error);
         }
-        self.navigation.drop_hover = None;
-        let t = Theme::get(&ctx);
-        crate::theme::paint_wallpaper(&ctx, &t);
-        if t.liquid.is_some() {
-            self.liquid_layout(ui, &t);
-        } else {
-            self.classic_layout(ui, &t);
-        }
+        let loading = self.window_frame(ui, None);
+        self.draw_windows(&ctx);
+        self.finish_quit();
         self.services.column_cache.end_frame();
         self.end_details_frame();
         self.services.tips.end_frame();
@@ -197,32 +245,11 @@ impl eframe::App for App {
         if !plugin_notices.is_empty() {
             self.notify(plugin_notices.join("\n"));
         }
-        self.update_activity(&ctx);
-        self.show_overlays(&ctx);
-        self.finish_quit();
-        self.toast(&ctx);
-        self.update_item_drag(&ctx);
-        self.external_drag_badge(&ctx);
-        crate::theme::glass_pass(&ctx);
-
-        let loading = self.visible_sides().any(|s| {
-            self.pane(s).is_listing()
-                || self.navigation.sides[s]
-                    .tabs
-                    .active()
-                    .archive
-                    .as_ref()
-                    .is_some_and(|archive| archive.loading())
-        });
-        if loading {
-            ctx.request_repaint_after(Duration::from_millis(150));
-        } else if self.features.ops.busy() {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
         for error in self.services.icons.flush(&ctx) {
             self.notify(error);
         }
         self.save_session(false);
+        crate::keyhook::discard_keys();
         let busy = loading || self.services.icons.busy() || self.features.preview.loading();
         let scene = if self.presentation.settings_open && self.presentation.settings_about {
             crate::snapshot::Scene::About

@@ -18,9 +18,13 @@ impl App {
             self.features.activity.close_when_done = false;
             if work.cloud_mounts || work.unsaved {
                 // The close prompt still has a question; show the window for it.
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd_to(
+                    egui::ViewportId::ROOT,
+                    egui::ViewportCommand::Minimized(false),
+                );
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            // The app, not just the window this panel is drawn in.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
 
@@ -28,7 +32,10 @@ impl App {
     pub(crate) fn close_when_done(&mut self, ctx: &egui::Context) {
         self.cancel_quit();
         self.features.activity.close_when_done = true;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::ROOT,
+            egui::ViewportCommand::Minimized(true),
+        );
     }
 
     pub(crate) fn dispatch_activity(&mut self, _s: usize, _cmd: Cmd) {

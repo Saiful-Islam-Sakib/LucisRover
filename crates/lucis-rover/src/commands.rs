@@ -156,6 +156,7 @@ commands! {
     Reveal("Show in Windows Explorer", &[], false) => dispatch_reveal, Always;
     RescanDrives("Rescan drives", &[], false) => dispatch_rescan_drives, Always;
     OpenSettings("Settings", &[k(CTRL, Key::Comma)], true) => dispatch_open_settings, Always;
+    NewWindow("New window", &[k(CTRL, Key::N)], true) => dispatch_new_window, Always;
     RunAsAdmin("Open a new window as administrator", &[], true) => dispatch_run_as_admin, Always;
     SelectAll("Select all", &[k(CTRL, Key::A)], false) => dispatch_select_all, Always;
     Properties("Properties of selected items", &[k(ALT, Key::Enter)], false) => dispatch_properties, Always;

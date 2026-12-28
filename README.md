@@ -2,7 +2,7 @@
   <img src="assets/brand/lucis-rover.svg" alt="Lucis Rover logo" width="96" height="96">
 </p>
 
-<h1 align="center">Lucis Rover File Manager</h1>
+<h1 align="center">Lucis Rover</h1>
 
 <p align="center">
   An open-source file and storage manager for Windows, licensed under Apache-2.0.
@@ -43,7 +43,7 @@
 
 | Area | What you can do |
 |---|---|
-| 📂 **Navigate** | Tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
+| 📂 **Navigate** | Several windows (like Explorer), tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
 | 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
 | 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
@@ -56,7 +56,8 @@ Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows,
 
 ## 🚀 Getting started
 
-1. Download the installer from the **[website](https://saiful-islam-sakib.github.io/LucisRover/)** or **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest)**: get `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. Published releases are publicly downloadable. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
+1. **WinGet (recommended, coming soon):** once the package is published, `winget install SaifulIslamSakib.LucisRover` installs it without the SmartScreen warning that unsigned downloads get. Until then, use the setup download below. ([Publishing status](docs/WINGET.md).)
+   **Setup download:** get the installer from the **[website](https://saiful-islam-sakib.github.io/LucisRover/)** or **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest)**: get `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. The setup isn't code-signed, so if SmartScreen says "Windows protected your PC", choose **More info → Run anyway**. Published releases are publicly downloadable. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
 2. For a local **development** build, follow [Windows build prerequisites](docs/BUILDING.md), then run:
 
    ```powershell
@@ -106,8 +107,8 @@ cargo test --workspace --locked
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code; do not run ignored native integration tests or touch real disks without their documented prerequisites and explicit authorization. Please report issues through this repository's [Issues](https://github.com/Saiful-Islam-Sakib/LucisRover/issues), with Windows version, renderer, reproduction steps and redacted diagnostics.
 
-## 🔏 Code signing policy
+## 🔏 Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org), once the project's pending application is approved. Until then, published binaries are not Authenticode-signed. See the full [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
+Release binaries are not Authenticode-signed, so Windows SmartScreen may warn when you run the downloaded setup (choose **More info → Run anyway**). Installing with WinGet, once the package is published, avoids that prompt. Each release is built in CI from a tagged commit and lists SHA-256 checksums. See [code signing](CODE_SIGNING.md) and the [privacy policy](PRIVACY.md).
 
 **License:** [Apache-2.0](LICENSE). Offline [third-party notices](THIRD-PARTY-NOTICES.md) are included with packaged app/update payloads; separately installed components retain their publishers' licenses.

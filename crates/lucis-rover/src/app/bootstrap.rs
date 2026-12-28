@@ -16,7 +16,12 @@ use std::{path::PathBuf, time::Instant};
 
 impl App {
     /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        open: Option<PathBuf>,
+        home: PathBuf,
+        instance: Option<lucis_rover_platform::pipe::Server>,
+    ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let mut startup_notices = Vec::new();
         let input = match crate::keyhook::install(cc, &ctx) {
@@ -49,8 +54,8 @@ impl App {
             saved.sides.clear();
             saved.split = false;
         }
-        let placeholder = |ctx: &egui::Context| Side {
-            tabs: TabSet::new(Tab {
+        let placeholder = |ctx: &egui::Context| {
+            Side::new(Tab {
                 id: 0,
                 pane: Pane::new({
                     let c = ctx.clone();
@@ -63,16 +68,7 @@ impl App {
                 view_for: None,
                 search: Default::default(),
                 archive: None,
-            }),
-            address: None,
-            focus_address: false,
-            focus_filter: false,
-            filter_had_focus: false,
-            rect: Rect::NOTHING,
-            rename: None,
-            grid_cols: 1,
-            cursor_rect: None,
-            scroll: (0.0, 0.0),
+            })
         };
         crate::ui::widgets::restore_placements(&ctx, saved.tool_windows.clone());
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
@@ -170,6 +166,7 @@ impl App {
                 icons: Default::default(),
                 shell,
                 log_maintenance: None,
+                instance: None,
             },
             features: Features {
                 bookmarks,
@@ -241,8 +238,10 @@ impl App {
                 linux_mounts: mounts_store,
                 last_save,
                 requested: false,
+                hidden: Vec::new(),
             },
             restart_on_exit: false,
+            windows: Default::default(),
             snapshot,
             ctx,
         };
@@ -308,6 +307,7 @@ impl App {
                 None => app.open_tab(s, p, true),
             }
         }
+        app.start_instance_listener(instance);
         app.load_places();
         app.start_update_check();
         app.cloud_start();

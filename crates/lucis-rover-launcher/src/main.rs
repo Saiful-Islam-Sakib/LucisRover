@@ -189,5 +189,5 @@ fn message(text: &str) {
     if std::env::var_os("LUCIS_ROVER_LAUNCHER_QUIET").is_some() {
         return;
     }
-    lucis_rover_platform::desktop::show_warning("Lucis Rover File Manager", text);
+    lucis_rover_platform::desktop::show_warning("Lucis Rover", text);
 }

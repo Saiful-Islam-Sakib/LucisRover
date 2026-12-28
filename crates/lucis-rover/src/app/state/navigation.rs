@@ -113,6 +113,59 @@ pub(crate) struct Side {
     pub scroll: (f32, f32),
 }
 
+impl Side {
+    pub(crate) fn new(tab: Tab) -> Self {
+        Self {
+            tabs: TabSet::new(tab),
+            address: None,
+            focus_address: false,
+            focus_filter: false,
+            filter_had_focus: false,
+            rect: Rect::NOTHING,
+            rename: None,
+            grid_cols: 1,
+            cursor_rect: None,
+            scroll: (0.0, 0.0),
+        }
+    }
+}
+
+/// What each file-manager window has of its own. The rest of [`Navigation`] (recent folders,
+/// visits, folder views) is shared by every window.
+pub(crate) struct WindowNav {
+    sides: [Side; 2],
+    split: bool,
+    split_ratio: f32,
+    active: usize,
+    closed: Vec<lucis_rover_core::provider::Location>,
+    drop_hover: Option<PathBuf>,
+    external_drag: Option<Vec<PathBuf>>,
+    tab_spring: Option<(u64, Instant)>,
+    type_ahead: (String, Instant),
+}
+
+impl WindowNav {
+    pub(crate) fn visible_sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
+        let shown = if self.split { 2 } else { 1 };
+        self.sides.iter_mut().take(shown)
+    }
+
+    /// A window showing one tab, the right side ready for dual-pane mode.
+    pub(crate) fn new(left: Side, right: Side) -> Self {
+        Self {
+            sides: [left, right],
+            split: false,
+            split_ratio: 0.5,
+            active: 0,
+            closed: Vec::new(),
+            drop_hover: None,
+            external_drag: None,
+            tab_spring: None,
+            type_ahead: (String::new(), Instant::now()),
+        }
+    }
+}
+
 pub(crate) struct Navigation {
     pub(crate) sides: [Side; 2],
     pub(crate) split: bool,
@@ -130,7 +183,6 @@ pub(crate) struct Navigation {
     pub(crate) tab_spring: Option<(u64, Instant)>,
     pub(crate) folder_views: Vec<(PathBuf, FolderView)>,
     pub(in crate::app) closed: Vec<lucis_rover_core::provider::Location>,
-    pub(in crate::app) next_tab_id: u64,
     pub(in crate::app) type_ahead: (String, Instant),
 }
 
@@ -157,9 +209,27 @@ impl Navigation {
             tab_spring: None,
             folder_views: saved.folder_views.clone(),
             closed: Vec::new(),
-            next_tab_id: 1,
             type_ahead: (String::new(), Instant::now()),
         }
+    }
+
+    /// Makes `window` the one the app draws and acts on, keeping the shared parts.
+    pub(crate) fn swap_window(&mut self, window: &mut WindowNav) {
+        use std::mem::swap;
+        swap(&mut self.sides, &mut window.sides);
+        swap(&mut self.split, &mut window.split);
+        swap(&mut self.split_ratio, &mut window.split_ratio);
+        swap(&mut self.active, &mut window.active);
+        swap(&mut self.closed, &mut window.closed);
+        swap(&mut self.drop_hover, &mut window.drop_hover);
+        swap(&mut self.external_drag, &mut window.external_drag);
+        swap(&mut self.tab_spring, &mut window.tab_spring);
+        swap(&mut self.type_ahead, &mut window.type_ahead);
+    }
+
+    /// Every side of the window that isn't swapped in, for work that must see all windows.
+    pub(crate) fn window_sides(window: &WindowNav) -> &[Side; 2] {
+        &window.sides
     }
 
     pub(crate) fn pane(&self, side: usize) -> &Pane {
@@ -273,6 +343,28 @@ mod tests {
         navigation.close_tab(1, 0);
         assert_eq!(navigation.closed.pop(), Some(Location::Archive(location)));
         assert_eq!(navigation.location(1), Some("other".into()));
+    }
+
+    #[test]
+    fn a_second_window_has_its_own_tabs_and_shares_recent_folders() {
+        let saved = session::Session {
+            split: true,
+            ..Default::default()
+        };
+        let mut navigation =
+            Navigation::from_session([side(&["main"], 1), side(&["main right"], 2)], &saved);
+        navigation.recent.push(PathBuf::from("shared"));
+        let mut window = WindowNav::new(side(&["second"], 3), side(&["second right"], 4));
+        navigation.swap_window(&mut window);
+        assert_eq!(navigation.location(0), Some("second".into()));
+        assert!(!navigation.split, "a new window starts with one pane");
+        assert_eq!(navigation.recent, [PathBuf::from("shared")]);
+        navigation.close_tab(0, 0);
+        navigation.swap_window(&mut window);
+        assert_eq!(navigation.location(0), Some("main".into()));
+        assert!(navigation.split && navigation.closed.is_empty());
+        assert_eq!(Navigation::window_sides(&window)[0].tabs.len(), 1);
+        assert_eq!(window.visible_sides_mut().count(), 1);
     }
 
     #[test]

@@ -708,8 +708,10 @@ impl App {
         if failed && self.features.activity.close_when_done {
             // Keep the window so the failure can be read instead of closing over it.
             self.features.activity.close_when_done = false;
-            self.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
             self.notify("Close when done was cancelled because a file operation failed.");
         }
         self.features.ops.toast = Some(Toast {
@@ -1033,7 +1035,12 @@ impl App {
                 .first()
                 .and_then(|p| p.parent())
                 .map(Path::to_path_buf);
-            let drag = crate::dragdrop::ItemDrag { paths: files, from };
+            let drag = crate::dragdrop::ItemDrag {
+                paths: files,
+                from,
+                window: self.ctx.viewport_id(),
+                keys: egui::Modifiers::NONE,
+            };
             match crate::dragdrop::refuse(&drag, &dest, kind) {
                 Some("") => {}
                 Some(why) => self.notify(why),

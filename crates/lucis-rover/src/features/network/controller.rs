@@ -72,7 +72,7 @@ impl App {
         }
         self.features.network.start_connection(
             request,
-            network::DialogParent::new(crate::keyhook::main_window()),
+            network::DialogParent::new(crate::keyhook::current_window()),
             &wake(&self.ctx),
         )
     }

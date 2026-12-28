@@ -94,7 +94,9 @@ All are exported from `ui/widgets/mod.rs`.
 | Toolbar command, icon-only command | `command_button`, `icon_button` |
 | Divider between toolbar groups | `vsep`, or `group_break` with a `GlassSlot` |
 | Text input, password | `field`, `secret_field` |
-| On/off setting | `switch`; a full settings line is `setting_row` |
+| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`) |
+| A number in a range | `slider`: thin accent track, round thumb, the value as text on the right; arrow keys, Page Up/Down, Home/End. Not egui's `Slider` |
+| One of a few colours (accent, folder colour) | settings `color_choice`: circles in the colour each option gives, a ring on the chosen one, its name on hover and after the description. Not a drop-down |
 | Filter or toggle, read-only label | `chip`, `info_chip` |
 | Small status label, status with an icon | `pill`, `label_badge` |
 | Card, nothing to show | `card`, `empty_state` |
@@ -114,6 +116,7 @@ each draw a red one. Whoever needs the third should move it to `ui/widgets/butto
 | Tool the user works in beside the file list | Checksums, Storage, Compare files | `widgets::tool_window` |
 | Question or short form that must be answered first | Rename workspace, Compress | `egui::Modal` |
 | Quick look at status from a toolbar button | Activity (owner decision, 2026-12-28) | panel inside the app, under its button |
+| Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; dialogs and toasts draw in the window last used |
 
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
   the command palette, configuration recovery, and the storage and disk management dialogs.

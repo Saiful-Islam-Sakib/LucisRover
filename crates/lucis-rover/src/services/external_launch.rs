@@ -19,7 +19,6 @@ pub(crate) enum Request {
     OpenWith(PathBuf),
     Terminal(PathBuf),
     Elevated(Option<PathBuf>),
-    Window(PathBuf),
     Explorer(PathBuf),
     Reveal(PathBuf),
     SharingSettings,
@@ -32,10 +31,6 @@ impl Request {
             Self::OpenWith(path) => crate::win::shell_verb(path, "openas"),
             Self::Terminal(path) => crate::win::open_terminal(path),
             Self::Elevated(path) => crate::win::relaunch_elevated(path.as_deref()).map(|_| ()),
-            Self::Window(path) => crate::update::launch_exe()
-                .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
-                .map(|_| ())
-                .map_err(|error| error.to_string()),
             Self::Explorer(path) => std::process::Command::new(system_tool(SystemTool::Explorer)?)
                 .arg(path)
                 .spawn()
@@ -63,7 +58,6 @@ impl Request {
             Self::OpenWith(path) => format!("show Open with for \"{}\"", name(path)),
             Self::Terminal(path) => format!("open a terminal in {}", path.display()),
             Self::Elevated(_) => "start the app as administrator".into(),
-            Self::Window(path) => format!("open a new window for {}", path.display()),
             Self::Explorer(path) => format!("open {} in Windows Explorer", path.display()),
             Self::Reveal(path) => format!("select {} in Windows Explorer", path.display()),
             Self::SharingSettings => "open sharing settings".into(),
@@ -76,7 +70,6 @@ impl Request {
             Self::OpenWith(path) => {
                 format!("Couldn't show Open with for \"{}\": {error}", name(path))
             }
-            Self::Window(_) => format!("Couldn't open a new window: {error}"),
             Self::Terminal(_) | Self::Elevated(_) => error,
             Self::Explorer(path) => format!("Couldn't open {}: {error}", path.display()),
             Self::Reveal(path) => {

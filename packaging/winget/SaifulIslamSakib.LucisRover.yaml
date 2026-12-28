@@ -1,0 +1,8 @@
+# Template: scripts\winget-manifest.ps1 fills {{VERSION}}. See docs/WINGET.md.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+
+PackageIdentifier: SaifulIslamSakib.LucisRover
+PackageVersion: {{VERSION}}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0

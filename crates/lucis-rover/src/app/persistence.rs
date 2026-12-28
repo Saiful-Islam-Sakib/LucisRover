@@ -240,7 +240,15 @@ impl App {
     }
 
     pub(crate) fn configuration_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = view::show(ctx, &self.persistence.issues()) else {
+        let issues = self.persistence.issues();
+        let shown: Vec<String> = issues
+            .iter()
+            .map(|issue| format!("{}: {:?} {}", issue.name, issue.error, issue.reviewing))
+            .collect();
+        if !shown.is_empty() && shown == self.persistence.hidden {
+            return;
+        }
+        let Some(action) = view::show(ctx, &issues) else {
             return;
         };
         match action {
@@ -261,6 +269,7 @@ impl App {
             view::Action::Preserve(id) => self.preserve_configuration(id),
             view::Action::Cancel(id) => self.persistence.cancel_review(id),
             view::Action::Dismiss(id) => self.persistence.dismiss(id),
+            view::Action::Hide => self.persistence.hidden = shown,
             view::Action::Folder(id) => {
                 if let Some(folder) = self.persistence.folder(id) {
                     self.navigate(self.navigation.active, folder);

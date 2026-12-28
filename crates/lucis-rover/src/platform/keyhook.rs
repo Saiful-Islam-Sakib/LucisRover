@@ -5,13 +5,37 @@
 
 #![forbid(unsafe_code)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use eframe::egui::{self, Event, Key, Modifiers, RawInput};
 use lucis_rover_platform::window_input::{self as native, WindowInput};
 pub use lucis_rover_platform::window_input::{main_window, shift_held, take_device_change};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 static RELEASE: AtomicBool = AtomicBool::new(false);
+/// The file-manager window being drawn now; 0 means the main window.
+static CURRENT: AtomicIsize = AtomicIsize::new(0);
+
+/// The window this frame's UI belongs to: owner for shell dialogs and drags.
+pub fn current_window() -> windows::Win32::Foundation::HWND {
+    match CURRENT.load(Ordering::Relaxed) {
+        0 => main_window(),
+        hwnd => windows::Win32::Foundation::HWND(hwnd as *mut _),
+    }
+}
+
+/// Set while a second window draws (`None` for the main window).
+pub fn set_current_window(hwnd: Option<windows::Win32::Foundation::HWND>) {
+    CURRENT.store(hwnd.map_or(0, |h| h.0 as isize), Ordering::Relaxed);
+}
+
+/// File shortcuts for a second window; they reach that window while it has focus.
+pub fn install_secondary(
+    hwnd: windows::Win32::Foundation::HWND,
+    ctx: &egui::Context,
+) -> Result<WindowInput, String> {
+    WindowInput::install_secondary(hwnd.0 as isize, crate::ui::repaint::wake(ctx))
+        .map_err(|error| format!("Couldn't enable file shortcuts in the new window: {error}"))
+}
 
 pub fn install(window: &impl HasWindowHandle, ctx: &egui::Context) -> Result<WindowInput, String> {
     let handle = window.window_handle().map_err(|error| {
@@ -44,8 +68,22 @@ pub fn inject(ctx: &egui::Context, raw: &mut RawInput) {
         });
         raw.events.push(Event::PointerGone);
     }
+    // Another window has focus: its own pass takes the keys (see `inject_keys`).
+    if raw.focused {
+        inject_keys(ctx.egui_wants_keyboard_input(), &mut raw.events);
+    }
+}
+
+/// Drops shortcuts no window took (pressed while a tool window had focus), so they can't
+/// fire later somewhere else.
+pub fn discard_keys() {
+    native::take_keys();
+}
+
+/// Replays the recorded file shortcuts into `events` (the focused window's input).
+pub fn inject_keys(wants_keyboard: bool, events: &mut Vec<Event>) {
     let pending = native::take_keys();
-    if ctx.egui_wants_keyboard_input() {
+    if wants_keyboard {
         return;
     }
     let ctrl = Modifiers::CTRL.plus(Modifiers::COMMAND);
@@ -57,9 +95,8 @@ pub fn inject(ctx: &egui::Context, raw: &mut RawInput) {
     ] {
         if pressed {
             // Drop egui-winit's translation so nothing else reacts twice.
-            raw.events
-                .retain(|e| !matches!(e, Event::Copy | Event::Cut | Event::Paste(_)));
-            raw.events.push(Event::Key {
+            events.retain(|e| !matches!(e, Event::Copy | Event::Cut | Event::Paste(_)));
+            events.push(Event::Key {
                 key,
                 physical_key: None,
                 pressed: true,

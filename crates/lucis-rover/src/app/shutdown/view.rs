@@ -9,6 +9,7 @@ impl App {
             Finish,
             CloudAnyway,
             CloudForce,
+            WithoutSaving,
             WhenDone,
             Keep,
         }
@@ -287,6 +288,18 @@ impl App {
                 {
                     choice = Some(Choice::CloudForce);
                 }
+                if persistence
+                    && self.persistence.can_close_without_saving()
+                    && !work.operation_persistence
+                    && !storage_persistence
+                    && !cloud_persistence
+                    && ui
+                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close without saving"))
+                        .on_hover_text("The configuration files on disk stay exactly as they are; only this window's unsaved changes to them are lost.")
+                        .clicked()
+                {
+                    choice = Some(Choice::WithoutSaving);
+                }
                 if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
                     choice = Some(Choice::Keep);
                 }
@@ -310,6 +323,10 @@ impl App {
             }
             Some(Choice::CloudForce) => {
                 self.features.cloud.force_disconnect_all();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::WithoutSaving) => {
+                self.persistence.abandon_failed();
                 self.quit_cancelling_jobs();
             }
             Some(Choice::WhenDone) => self.close_when_done(ctx),

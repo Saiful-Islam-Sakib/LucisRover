@@ -816,7 +816,7 @@ pub(super) fn force_dialog(
         ui.set_max_width(420.0);
         ui.heading(format!("Disconnect {letter}: anyway?"));
         let target = display_path(remote);
-        ui.add(egui::Label::new(format!("Original target: {target}")).truncate())
+        ui.add(egui::Label::new(format!("Original target: {target}")).truncate().show_tooltip_when_elided(false))
             .on_hover_text(target);
         ui.label(msg);
         ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");

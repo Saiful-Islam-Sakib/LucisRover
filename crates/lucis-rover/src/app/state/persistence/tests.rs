@@ -48,6 +48,7 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
         linux_mounts: model(root, "linux-mounts.json", Vec::new()),
         last_save: Instant::now(),
         requested: true,
+        hidden: Vec::new(),
     };
     let wake = Wake::new(|_| {});
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -85,4 +86,36 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
         .unwrap();
     assert!(!persistence.pending() && !persistence.failed());
     assert!(root.join("journal.json").is_file() && root.join("queue.json").is_file());
+}
+
+#[test]
+fn closing_without_saving_is_offered_only_for_files_saved_on_schedule() {
+    let fixture = Fixture::new();
+    let root = &fixture.0;
+    let mut persistence = Persistence {
+        settings: model(root, "settings.json", Settings::default()),
+        bookmarks: model(root, "bookmarks.json", Bookmarks::default()),
+        tags: model(root, "tags.json", Tags::default()),
+        workspaces: model(root, "workspaces.json", Workspaces::default()),
+        search_folders: model(root, "search-folders.json", Vec::new()),
+        saved_searches: model(root, "saved-searches.json", Vec::new()),
+        session: model(root, "session.json", Session::default()),
+        journal: model(root, "journal.json", Journal::default()),
+        queue: model(root, "queue.json", Vec::new()),
+        linux_mounts: model(root, "linux-mounts.json", Vec::new()),
+        last_save: Instant::now(),
+        requested: false,
+        hidden: Vec::new(),
+    };
+    assert!(!persistence.can_close_without_saving());
+    persistence.session.fail_for_test("changed outside");
+    assert!(persistence.can_close_without_saving());
+    persistence.journal.fail_for_test("disk full");
+    assert!(
+        !persistence.can_close_without_saving(),
+        "undo history must not be dropped"
+    );
+    persistence.abandon_failed();
+    assert!(persistence.session.error().is_none());
+    assert!(persistence.journal.error().is_some());
 }

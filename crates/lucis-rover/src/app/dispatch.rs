@@ -253,6 +253,11 @@ impl App {
         self.open_storage();
     }
 
+    pub(crate) fn dispatch_new_window(&mut self, s: usize, _cmd: Cmd) {
+        let folder = self.current(s).unwrap_or_else(|| self.startup_folder());
+        self.open_window(folder);
+    }
+
     pub(crate) fn dispatch_run_as_admin(&mut self, s: usize, _cmd: Cmd) {
         self.run_as_admin(s);
     }

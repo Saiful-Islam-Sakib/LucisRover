@@ -3,7 +3,6 @@
 use super::super::widgets::{choice, row, section, slider_row, toggle};
 use crate::settings::{ClickMode, OpenFolders, Settings};
 use crate::theme::Theme;
-use eframe::egui;
 use eframe::egui::Ui;
 
 /// Returns whether Open logs folder was chosen.
@@ -61,8 +60,7 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Operations to keep",
         "The oldest are forgotten first",
         |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            ui.add(egui::Slider::new(&mut s.history_entries, 10..=1000));
+            crate::ui::widgets::slider(ui, t, &mut s.history_entries, 10..=1000, |n| n.to_string());
         },
     );
     slider_row(
@@ -80,16 +78,11 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Forget operations after",
         "Slide to 0 to keep them however old",
         |ui| {
-            ui.spacing_mut().slider_width = 150.0;
-            ui.add(
-                egui::Slider::new(&mut s.history_days, 0..=365).custom_formatter(|days, _| {
-                    match days as u16 {
-                        0 => "Never".into(),
-                        1 => "1 day".into(),
-                        n => format!("{n} days"),
-                    }
-                }),
-            );
+            crate::ui::widgets::slider(ui, t, &mut s.history_days, 0..=365, |days| match days {
+                0 => "Never".into(),
+                1 => "1 day".into(),
+                n => format!("{n} days"),
+            });
         },
     );
     section(ui, "Logs", t);

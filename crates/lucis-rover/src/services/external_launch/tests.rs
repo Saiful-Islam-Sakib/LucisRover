@@ -43,7 +43,7 @@ fn mixed_results_preserve_native_intent_and_late_exit_failure() {
         Request::OpenWith(PathBuf::from(r"C:\owned\chooser.txt")),
         Request::Terminal(native.clone()),
         Request::Elevated(Some(native.clone())),
-        Request::Window(native.clone()),
+        Request::Explorer(native.clone()),
         Request::Reveal(native),
     ];
     let original = requests.clone();

@@ -111,6 +111,8 @@ impl App {
                 self.navigation.drag = Some(crate::dragdrop::ItemDrag {
                     paths: vec![p],
                     from: None,
+                    window: self.ctx.viewport_id(),
+                    keys: egui::Modifiers::NONE,
                 });
             }
             BasketAction::DropHover => {

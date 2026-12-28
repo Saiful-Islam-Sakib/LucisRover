@@ -1,7 +1,7 @@
 //! Settings pages/startup.
 
 use super::super::widgets::{choice, section, toggle};
-use crate::settings::{Settings, Startup};
+use crate::settings::{Reopen, Settings, Startup};
 use crate::theme::Theme;
 use eframe::egui::Ui;
 
@@ -25,5 +25,16 @@ pub(in crate::features::settings) fn startup(ui: &mut Ui, s: &mut Settings, t: &
         "Restore previous tabs",
         "Reopen the tabs and split layout from last time",
         &mut s.restore_tabs,
+    );
+    choice(
+        ui,
+        t,
+        "Opening Lucis Rover again",
+        "While a window is open: from Start, a shortcut or another program",
+        &mut s.reopen,
+        &[
+            (Reopen::NewWindow, "New window"),
+            (Reopen::NewTab, "New tab"),
+        ],
     );
 }

@@ -72,9 +72,7 @@ impl App {
         match self.preferences.settings.open_folders {
             OpenFolders::SameTab => self.navigate(side, path),
             OpenFolders::NewTab => self.open_tab(side, path, true),
-            OpenFolders::NewWindow => {
-                self.launch_external(vec![Request::Window(path)]);
-            }
+            OpenFolders::NewWindow => self.open_window(path),
         }
     }
 
