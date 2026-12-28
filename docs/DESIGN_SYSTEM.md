@@ -36,6 +36,9 @@ Get the theme with `Theme::get(ctx)`. The fields are in `ui/theme/tokens.rs`.
 - `ui/theme/status.rs` (`green`, `red`, `amber`, `blue`) is for comparison results in the
   checksum and compare windows. It knows only light and dark, so use `danger`, `warn` and
   `success` elsewhere.
+- `ui/theme/segment.rs` (`color(index)`) tells items in a row of segments apart, such as the
+  partitions in Storage's disk bar and their table swatches. Neighbours always differ and each
+  colour keeps white labels at 4.5:1 (a test checks).
 - Never use colour alone to carry meaning. Add an icon or a word.
 - A literal colour is fine when it is data: a tag's colour, a chart segment, a terminal cell.
 

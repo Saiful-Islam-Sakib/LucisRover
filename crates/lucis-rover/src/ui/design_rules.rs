@@ -22,7 +22,7 @@ const KNOWN: &[(&str, usize, usize)] = &[
     ("features/settings/pages/updates.rs", 0, 1),
     ("features/settings/view.rs", 2, 2),
     ("features/settings/widgets.rs", 1, 0),
-    ("features/storage/view.rs", 12, 1),
+    ("features/storage/view.rs", 8, 1),
     ("features/tags/view.rs", 1, 1),
     ("views/columns.rs", 0, 2),
     ("views/details.rs", 1, 3),
