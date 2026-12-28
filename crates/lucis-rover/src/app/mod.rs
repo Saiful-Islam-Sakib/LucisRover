@@ -6,6 +6,7 @@ mod components;
 mod dispatch;
 mod folder_sizes;
 mod frame;
+mod instance;
 mod keyboard;
 mod launches;
 mod layout;

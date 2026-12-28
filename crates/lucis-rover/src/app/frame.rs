@@ -170,6 +170,7 @@ impl eframe::App for App {
         self.folder_sizes_tick(&ctx);
         self.cloud_tick();
         self.poll_log_maintenance();
+        self.poll_instance();
         self.overlay_keys(&ctx);
         self.update_title(&ctx);
 

@@ -240,6 +240,16 @@ pub enum OpenFolders {
     NewWindow,
 }
 
+/// What opening Lucis Rover again does while a window is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Reopen {
+    /// Hand the folder to the open window, as a new tab.
+    #[default]
+    NewTab,
+    /// Start another, separate window.
+    NewWindow,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Startup {
     #[default]
@@ -409,6 +419,7 @@ pub struct Settings {
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
+    pub reopen: Reopen,
     // Updates
     pub update_source: UpdateSource,
     /// GitHub repository (`owner/name`); empty = the one the build was made for.
@@ -545,6 +556,7 @@ impl Default for Settings {
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
+            reopen: Reopen::NewTab,
             update_source: UpdateSource::GitHub,
             update_repo: String::new(),
             update_custom: String::new(),
@@ -769,6 +781,7 @@ mod tests {
         assert!(old.confirm_permanent_delete && old.warn_long_paths);
         assert!(old.cloud_enabled);
         assert_eq!(old.renderer, RendererChoice::Automatic);
+        assert_eq!(old.reopen, Reopen::NewTab);
 
         let legacy_delete: Settings = serde_json::from_str(r#"{"use_recycle_bin":false}"#).unwrap();
         assert!(!legacy_delete.show_recycle_bin_controls);

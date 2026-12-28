@@ -247,7 +247,11 @@ fn resolve_restore(retry: bool) -> Result<bool, String> {
 
 /// Starts the launcher (the current version) for a restart; `on_exit` calls it after saving.
 pub fn spawn_launcher() -> io::Result<()> {
-    Command::new(launch_exe()?).spawn().map(drop)
+    // This window is still running while it saves, so the restart mustn't hand over to it.
+    Command::new(launch_exe()?)
+        .arg(crate::services::instance::NEW_WINDOW)
+        .spawn()
+        .map(drop)
 }
 
 // ---- update source and manifest -------------------------------------------------------

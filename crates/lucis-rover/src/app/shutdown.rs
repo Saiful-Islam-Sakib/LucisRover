@@ -100,6 +100,7 @@ impl App {
             ));
             return;
         }
+        self.stop_instance_listener();
         self.features.ops.programs.shutdown();
         self.stop_terminal();
         self.features.archive.cancel_openings();
@@ -155,6 +156,7 @@ impl App {
         {
             self.notify(error);
         }
+        self.resume_instance_listener();
         self.restart_on_exit = false;
     }
 

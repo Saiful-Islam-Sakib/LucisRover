@@ -16,7 +16,12 @@ use std::{path::PathBuf, time::Instant};
 
 impl App {
     /// `open` is a folder from the command line; it's added as a tab on top of the restored session.
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, home: PathBuf) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        open: Option<PathBuf>,
+        home: PathBuf,
+        instance: Option<lucis_rover_platform::pipe::Server>,
+    ) -> Self {
         let ctx = cc.egui_ctx.clone();
         let mut startup_notices = Vec::new();
         let input = match crate::keyhook::install(cc, &ctx) {
@@ -170,6 +175,7 @@ impl App {
                 icons: Default::default(),
                 shell,
                 log_maintenance: None,
+                instance: None,
             },
             features: Features {
                 bookmarks,
@@ -308,6 +314,7 @@ impl App {
                 None => app.open_tab(s, p, true),
             }
         }
+        app.start_instance_listener(instance);
         app.load_places();
         app.start_update_check();
         app.cloud_start();

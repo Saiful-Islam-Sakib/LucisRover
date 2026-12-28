@@ -12,6 +12,15 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Single instance, part 1 (2026-12-28):**
+The owner wants both one window (later launches open a tab) and several windows in one process, switchable in Settings. Part 1 makes one copy per user and session and adds the switch; several windows inside one copy is part 2.
+- Opening Lucis Rover again hands its folder (or nothing) to the running window over a local pipe; the window opens it in a new tab, un-minimizes and comes forward (the new launch allows that with `AllowSetForegroundWindow`). The pipe reuses `lucis-rover-platform::pipe::Server` (first-instance, local only, cancellable), now with `disconnect` so one server serves launch after launch.
+- The pipe name holds the app version, session, user SID and elevation: an updated version opens its own window instead of joining the old one (the launcher would take that quick exit for a failed start), and normal and administrator windows never meet.
+- `--new-window` (Open in new window, restart, the DirectX fallback restart) always opens a separate window. Settings › Startup › **Opening Lucis Rover again**: New tab (default) / New window (today's behaviour). Smoke scene `reopen` shows the row.
+- The window stops taking launches once closing is certain, so a launch during the close screen opens its own window; cancelling the close takes them again.
+- Checks: fmt, clippy `-D warnings`; tests (a pipe round trip with a malformed client, lossless non-Unicode paths, older settings default to a tab); ui-smoke wgpu and glow; perf gate.
+- Live in `LucisTest` (debug build, launches from a second scheduled task in the same session): a launch with a folder added a `many` tab to the open window and exited, one process left; a launch without a folder added a tab at the start folder; with New window, a second window opened (two processes). The DirectX fallback restart ran through `--new-window` and the restarted copy took the pipe. Not tested live: bringing a minimized window back, an administrator window, an update arriving while a window is open.
+
 **Tool window glass and Storage row actions (2026-12-28):**
 From the owner's annotated screenshot of the Storage window (items 1 and 2; item 3, space for network and cloud drive letters, was declined).
 - The tool window's content panel looked solid: it used `paint_glass_sheet`, the opaque backing meant for the Settings sheet. It now uses `glass_panel`, the same translucent panel as the main window's panes, and the content is clipped to the panel so nothing draws past its edge.

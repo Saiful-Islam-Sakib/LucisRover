@@ -33,7 +33,12 @@ impl Request {
             Self::Terminal(path) => crate::win::open_terminal(path),
             Self::Elevated(path) => crate::win::relaunch_elevated(path.as_deref()).map(|_| ()),
             Self::Window(path) => crate::update::launch_exe()
-                .and_then(|exe| std::process::Command::new(exe).arg(path).spawn())
+                .and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .arg(crate::services::instance::NEW_WINDOW)
+                        .arg(path)
+                        .spawn()
+                })
                 .map(|_| ())
                 .map_err(|error| error.to_string()),
             Self::Explorer(path) => std::process::Command::new(system_tool(SystemTool::Explorer)?)
