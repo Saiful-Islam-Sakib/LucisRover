@@ -30,7 +30,7 @@ pub(in crate::features::settings) fn startup(ui: &mut Ui, s: &mut Settings, t: &
         ui,
         t,
         "Opening Lucis Rover again",
-        "While a window is open: from Start, a shortcut or another program. Open in new window always opens one.",
+        "While a window is open: from Start, a shortcut or another program. Opening folders in a new window (Behavior) always opens one.",
         &mut s.reopen,
         &[
             (Reopen::NewTab, "New tab"),

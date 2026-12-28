@@ -16,7 +16,7 @@ use std::{
 
 use lucis_rover_platform::pipe::{self, Control, Server};
 
-/// Passed by the app itself (restart, renderer fallback, "Open in new window") so the new
+/// Passed by the app itself (restart, renderer fallback, folders opened in a new window) so the new
 /// copy opens its own window even when one is running.
 pub(crate) const NEW_WINDOW: &str = "--new-window";
 /// The longest path accepted, in UTF-16 units (Windows' own long-path limit).
