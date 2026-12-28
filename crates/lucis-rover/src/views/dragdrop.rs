@@ -226,24 +226,64 @@ fn badge(ctx: &egui::Context, p: egui::Pos2, line: String) {
 /// While files from another app hover over the window, Windows sends no mouse moves or key
 /// presses to it, so feed egui the real pointer position and Ctrl/Shift state each frame. The
 /// ordinary drop targets (folder rows, tabs, breadcrumbs, sidebar) then work for them too.
+/// Ctrl/Shift as of the last frame files hovered (bit 2 marks it as set).
+static HOVER_KEYS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The Ctrl/Shift state a drag acts on. While hovering it's the live state, which the copy/move
+/// hint shows; on the drop it's that last hover state, because the drop is read a frame later,
+/// when the key may already be up (a quick release turned a shown copy into a move).
+fn drag_keys(
+    last: &std::sync::atomic::AtomicU8,
+    hovering: bool,
+    ctrl: bool,
+    shift: bool,
+) -> (bool, bool) {
+    use std::sync::atomic::Ordering;
+    if hovering {
+        last.store(
+            4 | u8::from(ctrl) | (u8::from(shift) << 1),
+            Ordering::Relaxed,
+        );
+        return (ctrl, shift);
+    }
+    match last.swap(0, Ordering::Relaxed) {
+        0 => (ctrl, shift),
+        bits => (bits & 1 != 0, bits & 2 != 0),
+    }
+}
+
 pub(crate) fn track_external_drag(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    track_external_drag_in(ctx, raw, crate::keyhook::main_window());
+}
+
+/// [`track_external_drag`] for the window `hwnd` (each file-manager window has its own).
+pub(crate) fn track_external_drag_in(
+    ctx: &egui::Context,
+    raw: &mut egui::RawInput,
+    hwnd: windows::Win32::Foundation::HWND,
+) {
     if raw.hovered_files.is_empty() && raw.dropped_files.is_empty() {
         return;
     }
-    let Some(pointer) =
-        lucis_rover_platform::dragdrop::external_drag_pointer(crate::keyhook::main_window())
-    else {
+    let Some(pointer) = lucis_rover_platform::dragdrop::external_drag_pointer(hwnd) else {
         return;
     };
+    let hovering = !raw.hovered_files.is_empty();
+    let (ctrl, shift) = drag_keys(&HOVER_KEYS, hovering, pointer.ctrl, pointer.shift);
     let mut m = egui::Modifiers::NONE;
-    if pointer.ctrl {
+    if ctrl {
         m = m.plus(egui::Modifiers::CTRL).plus(egui::Modifiers::COMMAND);
     }
-    if pointer.shift {
+    if shift {
         m = m.plus(egui::Modifiers::SHIFT);
     }
     raw.events.push(egui::Event::ModifiersChanged(m));
-    let ppp = ctx.pixels_per_point();
+    // This runs before the pass, so take the scale from this window's own input.
+    let native = raw
+        .viewports
+        .get(&raw.viewport_id)
+        .and_then(|v| v.native_pixels_per_point);
+    let ppp = native.map_or_else(|| ctx.pixels_per_point(), |n| n * ctx.zoom_factor());
     raw.events.push(egui::Event::PointerMoved(egui::pos2(
         pointer.x as f32 / ppp,
         pointer.y as f32 / ppp,
@@ -259,18 +299,29 @@ fn ours_under_cursor() -> bool {
     if crate::snapshot::scripted() {
         return true;
     }
-    lucis_rover_platform::dragdrop::window_under_cursor(crate::keyhook::main_window())
+    lucis_rover_platform::dragdrop::window_under_cursor(crate::keyhook::current_window())
 }
 
 /// Starts a shell drag of `paths` (blocks until the drop; the shell supplies the drag image and
 /// the drop source). Returns what the target did.
 pub(crate) fn drag_out(paths: &[PathBuf]) -> Result<DROPEFFECT, String> {
-    lucis_rover_platform::dragdrop::drag_out(crate::keyhook::main_window(), paths)
+    lucis_rover_platform::dragdrop::drag_out(crate::keyhook::current_window(), paths)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_uses_the_keys_shown_while_hovering_even_if_released_just_before() {
+        let last = std::sync::atomic::AtomicU8::new(0);
+        // Hovering with Ctrl: the hint shows a copy.
+        assert_eq!(drag_keys(&last, true, true, false), (true, false));
+        // Ctrl is already up when the drop is read: still the copy that was shown.
+        assert_eq!(drag_keys(&last, false, false, false), (true, false));
+        // The next drag starts fresh: a drop without hovering reads the live keys.
+        assert_eq!(drag_keys(&last, false, false, true), (false, true));
+    }
 
     #[test]
     fn drop_effect_follows_explorer() {

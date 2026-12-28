@@ -243,10 +243,10 @@ pub enum OpenFolders {
 /// What opening Lucis Rover again does while a window is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Reopen {
-    /// Hand the folder to the open window, as a new tab.
-    #[default]
+    /// Open the folder as a new tab of the open window.
     NewTab,
-    /// Start another, separate window.
+    /// Open another window of the same copy, like Explorer.
+    #[default]
     NewWindow,
 }
 
@@ -556,7 +556,7 @@ impl Default for Settings {
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
-            reopen: Reopen::NewTab,
+            reopen: Reopen::NewWindow,
             update_source: UpdateSource::GitHub,
             update_repo: String::new(),
             update_custom: String::new(),
@@ -781,7 +781,7 @@ mod tests {
         assert!(old.confirm_permanent_delete && old.warn_long_paths);
         assert!(old.cloud_enabled);
         assert_eq!(old.renderer, RendererChoice::Automatic);
-        assert_eq!(old.reopen, Reopen::NewTab);
+        assert_eq!(old.reopen, Reopen::NewWindow);
 
         let legacy_delete: Settings = serde_json::from_str(r#"{"use_recycle_bin":false}"#).unwrap();
         assert!(!legacy_delete.show_recycle_bin_controls);

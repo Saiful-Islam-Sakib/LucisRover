@@ -107,6 +107,9 @@ impl App {
             {
                 let hwnd = crate::keyhook::main_window();
                 let active = crate::chrome::apply_backdrop(hwnd, s.backdrop, dark);
+                for other in self.windows.hwnds() {
+                    crate::chrome::apply_backdrop(other, s.backdrop, dark);
+                }
                 if !hwnd.0.is_null() {
                     self.preferences.backdrop = Some((s.backdrop, dark, active));
                 }

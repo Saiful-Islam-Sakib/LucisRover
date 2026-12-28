@@ -1,14 +1,6 @@
 //! The running window's side of single instance: later launches arrive here as new tabs.
 
-use std::{
-    io,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-};
+use std::{io, path::PathBuf, sync::mpsc};
 
 use eframe::egui;
 use lucis_rover_platform::pipe::Server;
@@ -20,8 +12,6 @@ use crate::settings::{Reopen, Startup};
 pub(crate) struct Listener {
     task: tasks::Task<io::Result<()>>,
     launches: mpsc::Receiver<Option<PathBuf>>,
-    /// The live "Opening Lucis Rover again: New window" setting, read by the listener.
-    separate: Arc<AtomicBool>,
 }
 
 impl App {
@@ -32,28 +22,20 @@ impl App {
         let (tx, launches) = mpsc::channel();
         let cancel = tasks::CancelToken::default();
         let flag = cancel.clone();
-        let separate = Arc::new(AtomicBool::new(self.opens_separately()));
-        let shared = separate.clone();
         let ctx = self.ctx.clone();
         match tasks::spawn(
             "launch-hand-over",
             &crate::ui::repaint::wake(&self.ctx),
             cancel,
             move || {
-                instance::listen(server, flag.flag(), &shared, |open| {
+                instance::listen(server, flag.flag(), |open| {
                     // The window may be closing; a lost launch is the only cost.
                     let _ = tx.send(open);
                     ctx.request_repaint();
                 })
             },
         ) {
-            Ok(task) => {
-                self.services.instance = Some(Listener {
-                    task,
-                    launches,
-                    separate,
-                })
-            }
+            Ok(task) => self.services.instance = Some(Listener { task, launches }),
             Err(error) => lucis_rover_services::log!(
                 Warning,
                 "Opening Lucis Rover again will open another window: {error}"
@@ -74,7 +56,7 @@ impl App {
     }
 
     /// Where a launch without a folder opens, as at start (Settings › Startup › Open to).
-    fn startup_folder(&self) -> PathBuf {
+    pub(crate) fn startup_folder(&self) -> PathBuf {
         let home = || {
             dirs::home_dir()
                 .map(crate::win::long_path)
@@ -87,16 +69,10 @@ impl App {
         }
     }
 
-    fn opens_separately(&self) -> bool {
-        self.preferences.settings.reopen == Reopen::NewWindow
-    }
-
     pub(crate) fn poll_instance(&mut self) {
-        let separate = self.opens_separately();
         let Some(listener) = &mut self.services.instance else {
             return;
         };
-        listener.separate.store(separate, Ordering::Relaxed);
         let launches: Vec<_> = listener.launches.try_iter().collect();
         if let Some(outcome) = listener.task.try_take() {
             self.services.instance = None;
@@ -115,13 +91,20 @@ impl App {
         if launches.is_empty() {
             return;
         }
+        let new_window = self.preferences.settings.reopen == Reopen::NewWindow;
         for open in launches {
-            let side = self.navigation.active;
             let path = open.unwrap_or_else(|| self.startup_folder());
-            self.open_tab(side, path, true);
+            if new_window {
+                self.open_window(path);
+            } else {
+                let side = self.navigation.active;
+                self.open_tab(side, path, true);
+            }
         }
-        self.ctx
-            .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if !new_window {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 }

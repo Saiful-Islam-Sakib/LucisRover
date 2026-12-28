@@ -44,6 +44,15 @@ impl App {
     /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
+            // Other windows stay open: only this one goes, as in Explorer.
+            // Not when quitting or restarting: those end every window.
+            if !self.features.ops.quitting
+                && !self.features.ops.confirm_quit
+                && !self.restart_on_exit
+                && self.hand_main_window_over(ctx)
+            {
+                return;
+            }
             self.block_accepted_work(CloseStage::Request);
             self.save_session(true);
             if let Err(error) = self.save_linux_mounts() {
@@ -207,7 +216,8 @@ impl App {
             self.cancel_quit();
             self.notify("Closing paused because the file comparison still has unsaved changes.");
         } else {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.ctx
+                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
 }

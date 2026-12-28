@@ -272,8 +272,7 @@ fn single_instance(
         return Some(None);
     }
     let name = instance::pipe_name();
-    // The open window decides tab or window from its live setting: one changed a moment ago
-    // may not be in settings.json yet.
+    // The open window decides tab or window from its live setting.
     let hand_over = || {
         if new_window {
             return HandOver::NoWindow;
@@ -294,7 +293,6 @@ fn single_instance(
             lucis_rover_services::log!(Information, "Handed the launch to the open window");
             return None;
         }
-        HandOver::OpenSeparately => return Some(None),
         HandOver::NoWindow => {}
     }
     match instance::claim(&name) {

@@ -43,7 +43,7 @@
 
 | Area | What you can do |
 |---|---|
-| 📂 **Navigate** | Tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
+| 📂 **Navigate** | Several windows (like Explorer), tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
 | 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
 | 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |

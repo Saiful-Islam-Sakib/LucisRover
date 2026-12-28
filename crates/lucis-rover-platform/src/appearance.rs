@@ -143,6 +143,13 @@ pub fn style_window(hwnd: HWND) {
 /// Gives this thread's top-level window titled `title` the captionless touches of
 /// [`style_window`] (rounded corners, drop shadow). Returns `false` while no such window exists.
 pub fn style_window_titled(title: &str) -> bool {
+    window_titled(title)
+        .inspect(|&hwnd| style_window(hwnd))
+        .is_some()
+}
+
+/// This thread's top-level window titled `title`, if it exists yet.
+pub fn window_titled(title: &str) -> Option<HWND> {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
     use windows::core::HSTRING;
@@ -152,15 +159,14 @@ pub fn style_window_titled(title: &str) -> bool {
         // SAFETY: `title` is a live terminated string; `after` is None or a handle FindWindowExW
         // returned, used only as the search's starting point.
         let Ok(hwnd) = (unsafe { FindWindowExW(None, after, None, &title) }) else {
-            return false;
+            return None;
         };
         if hwnd.is_invalid() {
-            return false;
+            return None;
         }
         // SAFETY: Reads the owning thread of a handle just returned; a stale handle yields 0.
         if unsafe { GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() } {
-            style_window(hwnd);
-            return true;
+            return Some(hwnd);
         }
         after = Some(hwnd);
     }

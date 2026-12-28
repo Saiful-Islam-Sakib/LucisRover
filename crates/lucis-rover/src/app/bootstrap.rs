@@ -54,8 +54,8 @@ impl App {
             saved.sides.clear();
             saved.split = false;
         }
-        let placeholder = |ctx: &egui::Context| Side {
-            tabs: TabSet::new(Tab {
+        let placeholder = |ctx: &egui::Context| {
+            Side::new(Tab {
                 id: 0,
                 pane: Pane::new({
                     let c = ctx.clone();
@@ -68,16 +68,7 @@ impl App {
                 view_for: None,
                 search: Default::default(),
                 archive: None,
-            }),
-            address: None,
-            focus_address: false,
-            focus_filter: false,
-            filter_had_focus: false,
-            rect: Rect::NOTHING,
-            rename: None,
-            grid_cols: 1,
-            cursor_rect: None,
-            scroll: (0.0, 0.0),
+            })
         };
         crate::ui::widgets::restore_placements(&ctx, saved.tool_windows.clone());
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
@@ -250,6 +241,7 @@ impl App {
                 hidden: Vec::new(),
             },
             restart_on_exit: false,
+            windows: Default::default(),
             snapshot,
             ctx,
         };

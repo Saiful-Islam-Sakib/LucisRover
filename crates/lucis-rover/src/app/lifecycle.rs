@@ -32,7 +32,9 @@ impl App {
     /// Closes this window and starts the current version (the launcher picks it).
     pub(crate) fn restart_app(&mut self) {
         self.restart_on_exit = true;
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        // The whole app, whichever window asked (see `app/windows.rs`).
+        self.ctx
+            .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
     }
 
     pub(super) fn run_as_admin(&mut self, s: usize) {

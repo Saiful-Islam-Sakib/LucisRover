@@ -114,6 +114,7 @@ each draw a red one. Whoever needs the third should move it to `ui/widgets/butto
 | Tool the user works in beside the file list | Checksums, Storage, Compare files | `widgets::tool_window` |
 | Question or short form that must be answered first | Rename workspace, Compress | `egui::Modal` |
 | Quick look at status from a toolbar button | Activity (owner decision, 2026-12-28) | panel inside the app, under its button |
+| Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; dialogs and toasts draw in the window last used |
 
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
   the command palette, configuration recovery, and the storage and disk management dialogs.

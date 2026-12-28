@@ -60,7 +60,18 @@ pub struct Keys {
 }
 
 impl WindowInput {
+    /// Installs on the main window, which [`main_window`] then reports.
     pub fn install(window: isize, wake: Wake) -> io::Result<Self> {
+        Self::attach(window, wake, true)
+    }
+
+    /// Installs on another of this thread's windows (a second file-manager window). Its keys
+    /// join the same queue [`take_keys`] drains.
+    pub fn install_secondary(window: isize, wake: Wake) -> io::Result<Self> {
+        Self::attach(window, wake, false)
+    }
+
+    fn attach(window: isize, wake: Wake, main: bool) -> io::Result<Self> {
         let hwnd = HWND(window as *mut _);
         // SAFETY: These queries do not dereference the supplied opaque window handle.
         let owned_here = unsafe {
@@ -73,13 +84,15 @@ impl WindowInput {
                 "The input window must be live and belong to this UI thread.",
             ));
         }
-        MAIN.compare_exchange(0, window, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "Another main-window input registration is still active.",
-                )
-            })?;
+        if main {
+            MAIN.compare_exchange(0, window, Ordering::AcqRel, Ordering::Acquire)
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "Another main-window input registration is still active.",
+                    )
+                })?;
+        }
         let state = Arc::new(State {
             wake,
             attached: AtomicBool::new(true),

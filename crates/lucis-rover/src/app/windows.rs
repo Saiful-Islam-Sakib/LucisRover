@@ -1,0 +1,285 @@
+//! Several file-manager windows in one copy, like Explorer: "Open folders in: A new window",
+//! and opening Lucis Rover again with Settings › Startup › "Opening Lucis Rover again: New
+//! window". The first window is eframe's root viewport. Each further window is an immediate
+//! viewport whose tabs are swapped into `App.navigation` while it draws, so every view and
+//! command works in it unchanged. Settings, bookmarks, undo history, transfers and dialogs are
+//! shared; dialogs and notices show in the window last used.
+
+use eframe::egui::{self, Rect, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportId};
+use lucis_rover_platform::window_input::WindowInput;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use windows::Win32::Foundation::HWND;
+
+use super::{App, Navigation, Side, WindowNav};
+
+/// Where a new window opens relative to the one it came from.
+const CASCADE: f32 = 32.0;
+
+pub(crate) struct ExtraWindow {
+    id: ViewportId,
+    nav: WindowNav,
+    /// This window's last title (the main window's is in `presentation.title`).
+    title: String,
+    builder: ViewportBuilder,
+    /// The unique title the window is created with, until its HWND has been found.
+    first_title: String,
+    hwnd: Option<HWND>,
+    /// Frames left to settle: it repaints and looks for its HWND until then.
+    searches: u8,
+    /// Keeps Ctrl+C/X/V and Shift+Delete working on files in this window.
+    input: Option<WindowInput>,
+    outer: Option<Rect>,
+    maximized: bool,
+    close: bool,
+}
+
+/// Feeds extra windows the pointer and Ctrl/Shift state while files from another app hover over
+/// them (Windows sends them no mouse moves then). The main window does this in
+/// `raw_input_hook`, which eframe calls only for the main window; egui plugins see every window.
+struct ExternalDrag(Handles);
+
+/// Each extra window's HWND (as `isize`, which is `Send`) by viewport.
+type Handles = Arc<Mutex<Vec<(ViewportId, isize)>>>;
+
+impl egui::Plugin for ExternalDrag {
+    fn debug_name(&self) -> &'static str {
+        "file-manager windows: external drag"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if input.hovered_files.is_empty() && input.dropped_files.is_empty() {
+            return;
+        }
+        let hwnd = self.0.lock().ok().and_then(|windows| {
+            windows
+                .iter()
+                .find(|(id, _)| *id == input.viewport_id)
+                .map(|(_, hwnd)| *hwnd)
+        });
+        if let Some(hwnd) = hwnd {
+            crate::dragdrop::track_external_drag_in(ctx, input, HWND(hwnd as *mut _));
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Windows {
+    list: Vec<ExtraWindow>,
+    /// Each extra window's HWND by viewport, for [`ExternalDrag`]; `None` until it's registered.
+    drag: Option<Handles>,
+    /// The window last used (`None`: the main one); dialogs and notices draw there.
+    focused: Option<ViewportId>,
+    next: u64,
+}
+
+impl Windows {
+    /// The native windows found so far, for theme changes.
+    pub(crate) fn hwnds(&self) -> Vec<HWND> {
+        self.list.iter().filter_map(|window| window.hwnd).collect()
+    }
+
+    /// The sides of every window other than the one swapped in.
+    pub(crate) fn sides(&self) -> impl Iterator<Item = &Side> {
+        self.list
+            .iter()
+            .flat_map(|window| Navigation::window_sides(&window.nav).iter())
+    }
+
+    /// The visible sides of every window other than the one swapped in.
+    pub(crate) fn visible_sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
+        self.list
+            .iter_mut()
+            .flat_map(|window| window.nav.visible_sides_mut())
+    }
+}
+
+impl App {
+    /// Opens `path` in a new window of this copy.
+    pub(crate) fn open_window(&mut self, path: PathBuf) {
+        let left = Side::new(self.make_tab(path.clone(), true));
+        let right = Side::new(self.make_tab(path, true));
+        let (at, size, maximized) = self.ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.outer_rect.map(|r| r.min + Vec2::splat(CASCADE)),
+                v.inner_rect.map(|r| r.size()),
+                v.maximized.unwrap_or(false),
+            )
+        });
+        self.windows.next += 1;
+        let first_title = format!("Lucis Rover \u{2060}{}", self.windows.next);
+        let mut builder = ViewportBuilder::default()
+            .with_title(first_title.clone())
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_min_inner_size([640.0, 400.0])
+            .with_inner_size(size.unwrap_or(Vec2::new(1200.0, 760.0)))
+            .with_maximized(maximized)
+            .with_active(true);
+        if let Some(at) = at {
+            builder = builder.with_position(at);
+        }
+        if let Some(icon) = crate::ui::app_icon::app_icon() {
+            builder = builder.with_icon(icon);
+        }
+        let id = ViewportId::from_hash_of(("file-manager-window", self.windows.next));
+        if self.windows.drag.is_none() {
+            let shared = Arc::new(Mutex::new(Vec::new()));
+            self.ctx.add_plugin(ExternalDrag(shared.clone()));
+            self.windows.drag = Some(shared);
+        }
+        self.windows.list.push(ExtraWindow {
+            id,
+            nav: WindowNav::new(left, right),
+            title: String::new(),
+            builder,
+            first_title,
+            hwnd: None,
+            searches: 30,
+            input: None,
+            outer: None,
+            maximized,
+            close: false,
+        });
+        self.windows.focused = Some(id);
+    }
+
+    /// Runs `work` once in each window other than the main one, with its tabs swapped in.
+    pub(super) fn each_extra_window(&mut self, mut work: impl FnMut(&mut Self)) {
+        let mut list = std::mem::take(&mut self.windows.list);
+        for window in &mut list {
+            self.navigation.swap_window(&mut window.nav);
+            work(self);
+            self.navigation.swap_window(&mut window.nav);
+        }
+        list.append(&mut self.windows.list);
+        self.windows.list = list;
+    }
+
+    /// The main window is the one last used again.
+    pub(super) fn main_window_focused(&mut self) {
+        self.windows.focused = None;
+    }
+
+    /// Whether dialogs and notices belong to the window drawing now.
+    pub(super) fn draws_shared(&self, window: Option<ViewportId>) -> bool {
+        let focused = self.windows.focused;
+        focused == window
+            || (window.is_none() && !self.windows.list.iter().any(|w| Some(w.id) == focused))
+    }
+
+    /// Draws every window but the main one.
+    pub(super) fn draw_windows(&mut self, ctx: &egui::Context) {
+        let mut list = std::mem::take(&mut self.windows.list);
+        for window in &mut list {
+            ctx.show_viewport_immediate(window.id, window.builder.clone(), |ui, class| {
+                if class == ViewportClass::EmbeddedWindow {
+                    return;
+                }
+                self.draw_window(ui, window);
+            });
+        }
+        list.retain(|window| !window.close);
+        // Windows opened while drawing (a folder opened in a new window) come after.
+        list.append(&mut self.windows.list);
+        self.windows.list = list;
+        if let Some(drag) = &self.windows.drag
+            && let Ok(mut known) = drag.lock()
+        {
+            *known = self
+                .windows
+                .list
+                .iter()
+                .filter_map(|w| w.hwnd.map(|hwnd| (w.id, hwnd.0 as isize)))
+                .collect();
+        }
+        if self
+            .windows
+            .focused
+            .is_some_and(|id| !self.windows.list.iter().any(|w| w.id == id))
+        {
+            self.windows.focused = None;
+        }
+    }
+
+    fn draw_window(&mut self, ui: &mut Ui, window: &mut ExtraWindow) {
+        let ctx = ui.ctx().clone();
+        if window.searches > 0 {
+            window.searches -= 1;
+            // A new window gets sized after its first frame; draw again so it fills at once.
+            ctx.request_repaint();
+        }
+        if window.hwnd.is_none()
+            && window.searches > 0
+            && let Some(hwnd) = lucis_rover_platform::appearance::window_titled(&window.first_title)
+        {
+            window.hwnd = Some(hwnd);
+            crate::chrome::style_window(hwnd);
+            if let Some((backdrop, dark, _)) = self.preferences.backdrop {
+                crate::chrome::apply_backdrop(hwnd, backdrop, dark);
+            }
+            match crate::keyhook::install_secondary(hwnd, &ctx) {
+                Ok(input) => window.input = Some(input),
+                Err(error) => self.notify(error),
+            }
+        }
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        if focused {
+            self.windows.focused = Some(window.id);
+            let wants = ctx.egui_wants_keyboard_input();
+            ctx.input_mut(|i| crate::keyhook::inject_keys(wants, &mut i.events));
+        }
+        crate::keyhook::set_current_window(window.hwnd);
+        self.navigation.swap_window(&mut window.nav);
+        std::mem::swap(&mut self.presentation.title, &mut window.title);
+        self.window_frame(ui, Some(window.id));
+        std::mem::swap(&mut self.presentation.title, &mut window.title);
+        if window.hwnd.is_none() && window.searches > 0 {
+            // Keep the unique title until the window has been found and styled.
+            window.title.clear();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(window.first_title.clone()));
+        }
+        self.navigation.swap_window(&mut window.nav);
+        crate::keyhook::set_current_window(None);
+        ctx.input(|i| {
+            let v = i.viewport();
+            window.close = v.close_requested();
+            window.outer = v.outer_rect.or(window.outer);
+            window.maximized = v.maximized.unwrap_or(window.maximized);
+        });
+    }
+
+    /// Closing the main window while others are open: the next window takes its place (the
+    /// main window moves to where that one was and shows its tabs), so the app keeps running.
+    /// Returns whether that happened.
+    pub(super) fn hand_main_window_over(&mut self, ctx: &egui::Context) -> bool {
+        if self.windows.list.is_empty() {
+            return false;
+        }
+        let mut next = self.windows.list.remove(0);
+        self.navigation.swap_window(&mut next.nav);
+        self.presentation.title.clear();
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if next.maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        } else if let Some(outer) = next.outer {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(outer.min));
+            let inner = ctx.input(|i| {
+                let v = i.viewport();
+                v.outer_rect.zip(v.inner_rect)
+            });
+            // Keep the frame difference so the window ends up exactly where the other was.
+            let frame = inner.map_or(Vec2::ZERO, |(o, i)| o.size() - i.size());
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(outer.size() - frame));
+        }
+        if self.windows.focused == Some(next.id) {
+            self.windows.focused = None;
+        }
+        // Dropping `next` ends its viewport; its old tabs (now the closed window's) go with it.
+        true
+    }
+}

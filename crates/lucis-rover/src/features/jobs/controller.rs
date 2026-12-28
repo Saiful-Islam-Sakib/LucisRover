@@ -708,8 +708,10 @@ impl App {
         if failed && self.features.activity.close_when_done {
             // Keep the window so the failure can be read instead of closing over it.
             self.features.activity.close_when_done = false;
-            self.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
             self.notify("Close when done was cancelled because a file operation failed.");
         }
         self.features.ops.toast = Some(Toast {
