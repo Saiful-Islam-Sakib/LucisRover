@@ -272,29 +272,35 @@ fn single_instance(
         return Some(None);
     }
     let name = instance::pipe_name();
-    let hand_over =
-        !new_window && saved_settings().is_none_or(|s| s.reopen == settings::Reopen::NewTab);
-    let handed_over = || {
-        hand_over
-            && match instance::hand_over(&name, open) {
-                Ok(outcome) => outcome == HandOver::Delivered,
-                Err(error) => {
-                    lucis_rover_services::log!(
-                        Warning,
-                        "Couldn't reach the open window, so this one opens separately: {error}"
-                    );
-                    false
-                }
+    // The open window decides tab or window from its live setting: one changed a moment ago
+    // may not be in settings.json yet.
+    let hand_over = || {
+        if new_window {
+            return HandOver::NoWindow;
+        }
+        match instance::hand_over(&name, open) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                lucis_rover_services::log!(
+                    Warning,
+                    "Couldn't reach the open window, so this one opens separately: {error}"
+                );
+                HandOver::NoWindow
             }
+        }
     };
-    if handed_over() {
-        lucis_rover_services::log!(Information, "Handed the launch to the open window");
-        return None;
+    match hand_over() {
+        HandOver::Delivered => {
+            lucis_rover_services::log!(Information, "Handed the launch to the open window");
+            return None;
+        }
+        HandOver::OpenSeparately => return Some(None),
+        HandOver::NoWindow => {}
     }
     match instance::claim(&name) {
         Some(server) => Some(Some(server)),
         // Another copy started at the same moment and claimed it first.
-        None if handed_over() => None,
+        None if hand_over() == HandOver::Delivered => None,
         None => Some(None),
     }
 }

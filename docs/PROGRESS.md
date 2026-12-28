@@ -12,6 +12,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**"New window" setting decided by the open window (2026-12-28):**
+- The owner set Settings › Startup › "Opening Lucis Rover again" to New window and the next launches still opened tabs (log: "Handed the launch to the open window" at 16:42:24 and 16:42:34). Cause: the launching copy read the choice from `settings.json`, and the open window writes settings only while it repaints. A change made just before switching to the Start menu could stay unsaved, so the launch still read New tab.
+- Now every launch asks the open window, which answers from its live setting: 1 = took it (new tab), 2 = open your own window. A failed hand-over still tries to become the main window, as before. The test covers the new answer, and a declined launch is never delivered.
+- The VM ran a debug build, which shows a console window (the app hides it only in release builds, `main.rs:1`) and is 1.1 GB against 38 MB for release, which made starts slow there. The OpenGL → DirectX 12 restart in the VM costs about 0.15 s per start; not changed.
+- Checks: clippy `-D warnings`; tests (app 850); ui-smoke wgpu 23/23 and glow 23/23.
+
 **WinGet prepared; SignPath dropped (2026-12-28):**
 - Owner decision: no code signing for now; SignPath is dropped. Releases stay unsigned, and WinGet becomes the recommended install once published. The owner submits the first version later.
 - `packaging/winget/` holds manifest templates (schema 1.9, `SaifulIslamSakib.LucisRover`, Inno Setup, per-user, Apps & features product code `{6F1C2B9E-…}_is1`). `scripts/winget-manifest.ps1 -Version x.y.z` fills them from a published release's `SHA256SUMS.txt` into `dist\winget\<version>` and runs `winget validate`; checked against v0.1.2 ("Manifest validation succeeded"). Nothing was submitted.

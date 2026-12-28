@@ -31,9 +31,13 @@ fn later_launches_reach_the_first_window_and_a_bad_one_does_not_stop_it() {
     assert!(claim(&name).is_none(), "a second copy can't claim the name");
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
+    let separate = Arc::new(AtomicBool::new(false));
     let listener = {
         let cancel = cancel.clone();
-        std::thread::spawn(move || listen(server, &cancel, |open| tx.send(open).unwrap()))
+        let separate = separate.clone();
+        std::thread::spawn(move || {
+            listen(server, &cancel, &separate, |open| tx.send(open).unwrap())
+        })
     };
 
     // A client claiming an over-long path is dropped without an answer.
@@ -50,7 +54,7 @@ fn later_launches_reach_the_first_window_and_a_bad_one_does_not_stop_it() {
         HandOver::Delivered
     );
     assert_eq!(hand_over(&name, None).unwrap(), HandOver::Delivered);
-    assert_eq!(rx.recv().unwrap(), Some(folder));
+    assert_eq!(rx.recv().unwrap(), Some(folder.clone()));
     assert_eq!(rx.recv().unwrap(), None);
 
     // A launch slow to read the answer still gets it: the window waits for it to hang up.
@@ -63,6 +67,20 @@ fn later_launches_reach_the_first_window_and_a_bad_one_does_not_stop_it() {
     slow.read_exact(&mut ack).unwrap();
     drop(slow);
     assert_eq!(rx.recv().unwrap(), None);
+
+    // With the window's setting at "New window", the launch is told to open its own.
+    separate.store(true, Ordering::Relaxed);
+    assert_eq!(
+        hand_over(&name, Some(&folder)).unwrap(),
+        HandOver::OpenSeparately
+    );
+    separate.store(false, Ordering::Relaxed);
+    assert_eq!(hand_over(&name, None).unwrap(), HandOver::Delivered);
+    assert_eq!(
+        rx.recv().unwrap(),
+        None,
+        "the declined launch was not delivered"
+    );
 
     cancel.store(true, Ordering::Relaxed);
     listener.join().unwrap().unwrap();
