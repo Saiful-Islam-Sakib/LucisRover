@@ -17,17 +17,19 @@
 
 [Setup]
 AppId={{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}
-AppName=Lucis Rover File Manager
+AppName=Lucis Rover
 AppVersion={#AppVersion}
-AppVerName=Lucis Rover File Manager {#AppVersion}
+AppVerName=Lucis Rover {#AppVersion}
 AppPublisher=Saiful Islam Sakib
 AppPublisherURL=https://github.com/Saiful-Islam-Sakib/LucisRover
 AppSupportURL=https://github.com/Saiful-Islam-Sakib/LucisRover/issues
 AppUpdatesURL=https://github.com/Saiful-Islam-Sakib/LucisRover/releases
 LicenseFile={#Stage}\app\LICENSE
 DefaultDirName={autopf}\LucisRover
-DefaultGroupName=Lucis Rover File Manager
+DefaultGroupName=Lucis Rover
 DisableProgramGroupPage=yes
+; Earlier versions used the longer name; their group gives way to the new one.
+UsePreviousGroup=no
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
@@ -63,12 +65,19 @@ Source: "{#Stage}\tools\rclone.exe"; DestDir: "{app}\tools"; Tasks: cloud; Check
 Source: "{#Stage}\tools\rclone-LICENSE.txt"; DestDir: "{app}\tools"; Tasks: cloud; Check: ShouldInstallRcloneNotice; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
-Name: "{group}\Lucis Rover File Manager"; Filename: "{app}\LucisRover.exe"
-Name: "{autodesktop}\Lucis Rover File Manager"; Filename: "{app}\LucisRover.exe"; Tasks: desktopicon
+Name: "{group}\Lucis Rover"; Filename: "{app}\LucisRover.exe"
+Name: "{autodesktop}\Lucis Rover"; Filename: "{app}\LucisRover.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\reg.exe"; Parameters: "add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f"; StatusMsg: "Allowing long paths…"; Tasks: longpaths; Verb: "runas"; Flags: shellexec runhidden waituntilterminated
-Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover File Manager"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\LucisRover.exe"; Description: "Open Lucis Rover"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+; Shortcuts from versions named "Lucis Rover File Manager".
+Type: files; Name: "{autoprograms}\Lucis Rover File Manager.lnk"
+Type: files; Name: "{autoprograms}\Lucis Rover File Manager\Lucis Rover File Manager.lnk"
+Type: dirifempty; Name: "{autoprograms}\Lucis Rover File Manager"
+Type: files; Name: "{autodesktop}\Lucis Rover File Manager.lnk"
 
 [UninstallDelete]
 Type: files; Name: "{app}\versions.json"

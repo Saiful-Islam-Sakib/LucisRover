@@ -9,7 +9,9 @@ use crate::Layout;
 /// The installer's `AppId` with Inno Setup's `_is1` suffix (`installer/lucis-rover.iss`).
 pub const UNINSTALL_ID: &str = "{6F1C2B9E-3D4A-4C8E-9B7F-2A5D8E1C4B60}_is1";
 /// The installer's `AppVerName` without the version.
-const DISPLAY_NAME: &str = "Lucis Rover File Manager";
+const DISPLAY_NAME: &str = "Lucis Rover";
+/// Names earlier setups wrote; an entry still showing one is renamed too.
+const EARLIER_NAMES: [&str; 1] = ["Lucis Rover File Manager"];
 
 /// The values of one uninstall entry.
 pub trait EntryValues {
@@ -63,11 +65,12 @@ pub fn sync_entry(entry: &impl EntryValues, root: &Path, version: &str) -> io::R
     let name = format!("{DISPLAY_NAME} {version}");
     if let Some(current) = entry.string("DisplayName")?
         && current != name.as_str()
-        && current
-            .to_str()
-            .and_then(|text| text.strip_prefix(DISPLAY_NAME))
-            .and_then(|rest| rest.strip_prefix(' '))
-            .is_some_and(crate::valid_version)
+        && current.to_str().is_some_and(|text| {
+            std::iter::once(DISPLAY_NAME)
+                .chain(EARLIER_NAMES)
+                .filter_map(|setup_name| text.strip_prefix(setup_name)?.strip_prefix(' '))
+                .any(crate::valid_version)
+        })
     {
         entry.set_string("DisplayName", &name)?;
         changed = true;
@@ -162,10 +165,7 @@ mod tests {
             EntrySync::Updated
         );
         assert_eq!(entry.get("DisplayVersion").unwrap(), "0.1.3");
-        assert_eq!(
-            entry.get("DisplayName").unwrap(),
-            "Lucis Rover File Manager 0.1.3"
-        );
+        assert_eq!(entry.get("DisplayName").unwrap(), "Lucis Rover 0.1.3");
         assert_eq!(
             sync_entry(&entry, root.path(), "0.1.3").unwrap(),
             EntrySync::AlreadyCurrent

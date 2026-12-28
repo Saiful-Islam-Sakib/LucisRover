@@ -12,6 +12,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Single instance hand-over race; the app is called Lucis Rover (2026-12-28):**
+- The owner saw two windows and Configuration recovery for `session.json` in `LucisTest`. The log showed a launch failing with "No process is on the other end of the pipe (os error 233)" twice, then opening its own window. Cause: the window wrote its one-byte answer and disconnected at once, and disconnecting discards unread data, so a launch that hadn't read the answer yet saw a failure (the window had taken the folder). The window now waits for the launch to hang up (within the 2-second limit) before disconnecting. A test with a client that reads the answer 300 ms late fails without the fix.
+- The two windows then both wrote `session.json`, which is what Configuration recovery reported; with one copy that can't happen.
+- The app's name is **Lucis Rover** (owner): window titles, the launcher's messages, the installer's Start menu and desktop shortcuts and the Apps & features entry. Setup removes shortcuts named "Lucis Rover File Manager" and stops reusing that Start menu group; the launcher renames an Apps & features entry that still shows the old name on the next in-app update.
+- Checks: fmt, clippy `-D warnings`; tests; ui-smoke; perf gate.
+
 **Single instance, part 1 (2026-12-28):**
 The owner wants both one window (later launches open a tab) and several windows in one process, switchable in Settings. Part 1 makes one copy per user and session and adds the switch; several windows inside one copy is part 2.
 - Opening Lucis Rover again hands its folder (or nothing) to the running window over a local pipe; the window opens it in a new tab, un-minimizes and comes forward (the new launch allows that with `AllowSetForegroundWindow`). The pipe reuses `lucis-rover-platform::pipe::Server` (first-instance, local only, cancellable), now with `disconnect` so one server serves launch after launch.

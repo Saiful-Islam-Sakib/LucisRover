@@ -131,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
         .unwrap_or([1200.0, 760.0]);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Lucis Rover File Manager")
+        .with_title("Lucis Rover")
         .with_decorations(false)
         .with_transparent(true)
         .with_inner_size(window_size)
@@ -148,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eframe::run_native(
-            "Lucis Rover File Manager",
+            "Lucis Rover",
             options,
             Box::new(move |cc| Ok(Box::new(app::App::new(cc, open, home, instance)))),
         )

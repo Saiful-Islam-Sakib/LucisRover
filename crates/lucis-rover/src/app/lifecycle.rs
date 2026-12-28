@@ -47,9 +47,9 @@ impl App {
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {
         let tab = self.navigation.sides[self.navigation.active].tabs.active();
         let app = if win::is_elevated() {
-            "Lucis Rover File Manager (Administrator)"
+            "Lucis Rover (Administrator)"
         } else {
-            "Lucis Rover File Manager"
+            "Lucis Rover"
         };
         let title = match tab.path() {
             Some(p) if self.preferences.settings.full_path_title => {

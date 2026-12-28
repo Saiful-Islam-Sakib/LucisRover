@@ -1,6 +1,6 @@
 # Requirements
 
-Name: **Lucis Rover File Manager** — an original, Windows-only file and storage manager written in Rust.
+Name: **Lucis Rover**, a file manager — an original, Windows-only file and storage manager written in Rust.
 Inspired by File Pilot's speed and Windows Explorer's integration; not a clone of either's branding or UI.
 
 ## Scope decisions

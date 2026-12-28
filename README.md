@@ -2,7 +2,7 @@
   <img src="assets/brand/lucis-rover.svg" alt="Lucis Rover logo" width="96" height="96">
 </p>
 
-<h1 align="center">Lucis Rover File Manager</h1>
+<h1 align="center">Lucis Rover</h1>
 
 <p align="center">
   An open-source file and storage manager for Windows, licensed under Apache-2.0.
