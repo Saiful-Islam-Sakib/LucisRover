@@ -39,6 +39,14 @@ The owner found the separate Activity window out of keeping with the app's look 
 - Checks: fmt, clippy `-D warnings`; tests; ui-smoke `activity` scene shows the panel again.
 - Live in `LucisTest` (debug build): the panel showed "Indexing file contents" with progress and the wrapped "Copied 6 items to dst" row, with no scrollbar. A running transfer row wasn't seen live: the 24 GB same-disk copy finished in seconds.
 
+**Design system documented (2026-12-28):**
+The owner asked for a design system that future UI work follows. The app already had one in code, so this writes it down and guards it instead of adding a second.
+- `docs/DESIGN_SYSTEM.md`: which colours, text sizes, spacing, widgets and window kinds to use, and a checklist. `CLAUDE.md` and `CONTRIBUTING.md` require reading it before UI work.
+- `ui/theme/space.rs`: spacing scale 4/6/8/12/16. The workspace dialog and Checksums use it with unchanged values; other views move over when they are next changed.
+- `ui/design_rules.rs`: a test that fails when hard-coded colours or font sizes in `app/`, `features/` or `views/` change from the per-file baseline (28 files).
+- Checks: fmt, clippy `-D warnings` clean; `cargo test --workspace --locked` all passed (app 844). ui-smoke and the perf gate were not run locally (no visual change intended); CI runs them on the PR.
+- Not done: a shared button for destructive actions, and restyling older views.
+
 **Tool windows as real OS windows, icon pass (2026-12-28):**
 Step 3 of the owner's observations of 2026-12-27 (Activity was an in-app panel fixed under its button, with a scrollbar and clipped text, covering controls).
 - `ui/widgets/windows.rs` `tool_window`: an egui immediate viewport with a native title bar in the app's light or dark theme, opened centred over the app (Activity under its button) and kept in place while the app runs; Escape (when not typing) or the close button closes it. egui shows it inside the main window where a backend can't open a second one (tests).

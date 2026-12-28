@@ -22,6 +22,8 @@ against the code, with the owner's decisions where the docs disagreed.
    in `docs/adr/`.
 4. `CONTRIBUTING.md`: rules, how to add a feature, git-flow.
 5. `docs/BUILDING.md`: toolchain, environment variables, gated integration tests.
+6. `docs/DESIGN_SYSTEM.md`: **before any UI work**. Which colours, text sizes, spacing, widgets and
+   window kinds to use.
 
 The docs were checked against the code on 2026-12-25 (see "Documentation state" below), but code
 moves faster than docs. Check a claim against the code before relying on it.
@@ -37,8 +39,8 @@ list, not a status list. `design/*.html` are historical mockups, not the current
   `PROGRESS.md` stays the running log; older entries move to `docs/archive/` when it grows long.
 - **Keep every affected document current in the same PR.** That means `README.md`,
   `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
-  `docs/ARCHITECTURE.md`, `docs/PLUGINS.md`, the `website/` pages and `docs/PROGRESS.md`. The
-  website needs updating when features change, not just the guides.
+  `docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md`, `docs/PLUGINS.md`, the `website/` pages and
+  `docs/PROGRESS.md`. The website needs updating when features change, not just the guides.
 - **Settled decisions; don't ask again:** Windows only. Linux partitions are read and written
   through WSL 2: read-only by default, read-write as an explicit choice per mount after a warning.
   Disk management (format and partitions) is a shipped feature (see below).
@@ -153,7 +155,11 @@ imports another feature's view, and nothing imports the app.
   Storage, never offers the Windows system disk, requires typing `ERASE` to format, delete or
   initialize (`disk_management/state.rs`), and runs through
   `lucis-rover-helper/src/diskadmin.rs`, which checks everything again. Keep those safety gates.
-- Reusable widgets live in `ui/widgets`. Keep visual variants as parameters.
+- **UI follows `docs/DESIGN_SYSTEM.md`.** Read it before adding or changing any view. Reuse
+  `ui/widgets` before drawing something new, keep visual variants as parameters, and take colours,
+  text sizes and spacing from `ui/theme`. Add a new token, widget or pattern to that page in the
+  same PR. The `ui/design_rules.rs` test fails on new hard-coded colours and font sizes. Generic
+  design skills (web, CSS, Tailwind) don't override that page.
 - Keep bug fixes and refactors in separate commits. A refactor must not change behaviour.
   Add focused tests that fail without the change.
 

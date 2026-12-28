@@ -6,7 +6,7 @@
 use crate::ui::widgets::ButtonRole;
 use egui::{FontId, Id, Modal, Pos2, Rect, RichText, Sense, TextEdit, Ui, Vec2};
 
-use crate::theme::{self, Theme, glyph};
+use crate::theme::{self, Theme, glyph, space};
 
 use super::state::*;
 
@@ -36,7 +36,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
                 .color(t.muted),
             );
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         ui.label(RichText::new("Name").color(t.muted));
         let field = ui.add(
             TextEdit::singleline(&mut d.name)
@@ -62,10 +62,10 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
             d.error = None;
         }
         if let Some(e) = &d.error {
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::ui::widgets::ghost_button(
                 ui,
@@ -78,7 +78,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
             {
                 close = true;
             }
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             if crate::ui::widgets::primary_button(
                 ui,
                 &t,
