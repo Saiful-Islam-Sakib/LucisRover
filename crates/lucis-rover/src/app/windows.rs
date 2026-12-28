@@ -50,9 +50,6 @@ impl egui::Plugin for ExternalDrag {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        if input.hovered_files.is_empty() && input.dropped_files.is_empty() {
-            return;
-        }
         let hwnd = self.0.lock().ok().and_then(|windows| {
             windows
                 .iter()
@@ -72,6 +69,11 @@ pub(crate) struct Windows {
     drag: Option<Handles>,
     /// The window last used (`None`: the main one); dialogs and notices draw there.
     focused: Option<ViewportId>,
+    /// Where an item drag from another window would drop, as the window under the pointer saw
+    /// it last frame.
+    pub(crate) foreign_drop: Option<std::path::PathBuf>,
+    /// When an item drag left the app's windows, if it's outside them now.
+    pub(crate) outside_since: Option<std::time::Instant>,
     next: u64,
 }
 
@@ -79,6 +81,15 @@ impl Windows {
     /// The native windows found so far, for theme changes.
     pub(crate) fn hwnds(&self) -> Vec<HWND> {
         self.list.iter().filter_map(|window| window.hwnd).collect()
+    }
+
+    /// Whether the pointer is over one of the app's windows other than the one drawing now.
+    pub(crate) fn under_cursor(&self) -> bool {
+        let current = crate::keyhook::current_window();
+        std::iter::once(crate::keyhook::main_window())
+            .chain(self.hwnds())
+            .filter(|hwnd| *hwnd != current)
+            .any(lucis_rover_platform::dragdrop::window_under_cursor)
     }
 
     /// The sides of every window other than the one swapped in.

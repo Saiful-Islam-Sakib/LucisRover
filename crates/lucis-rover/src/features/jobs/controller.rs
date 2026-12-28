@@ -1035,7 +1035,12 @@ impl App {
                 .first()
                 .and_then(|p| p.parent())
                 .map(Path::to_path_buf);
-            let drag = crate::dragdrop::ItemDrag { paths: files, from };
+            let drag = crate::dragdrop::ItemDrag {
+                paths: files,
+                from,
+                window: self.ctx.viewport_id(),
+                keys: egui::Modifiers::NONE,
+            };
             match crate::dragdrop::refuse(&drag, &dest, kind) {
                 Some("") => {}
                 Some(why) => self.notify(why),
