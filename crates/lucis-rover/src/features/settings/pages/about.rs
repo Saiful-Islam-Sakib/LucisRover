@@ -241,7 +241,13 @@ pub(in crate::features::settings) fn page(
             {
                 outcome = Some(Outcome::Copy(preview.clone()));
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 *preview_open = false;
             }
         });

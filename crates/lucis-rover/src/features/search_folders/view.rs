@@ -109,7 +109,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
             if primary_button(ui, &t, glyph::CHECK, "Save").clicked() {
                 save = true;
             }
-            if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                 close = true;
             }
         });

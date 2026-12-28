@@ -67,7 +67,15 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
         }
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if crate::ui::widgets::ghost_button(
+                ui,
+                &t,
+                Some(crate::theme::glyph::CLOSE),
+                "Cancel",
+                false,
+            )
+            .clicked()
+            {
                 close = true;
             }
             ui.add_space(6.0);

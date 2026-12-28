@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Icons on every button (2026-12-28):**
+The owner asked for more icons than text on buttons (clear, start, stop, close…).
+- `ui/widgets/buttons.rs` `icon_text(glyph, label)`: an ordinary egui `Button` with a painted Fluent glyph before the label (as context menus' `mi` does), so `.small()`, `.fill()`, `.shortcut_text()` and `add_enabled` keep working and UI Automation names it by the label alone; the label never wraps. New glyphs: Save, Stop, Clear, Previous, Next, Zoom in, Folder open, Unlock, Lock, Connect, Power, Resize, Remove.
+- About 160 text buttons across 40 files now use it, each label mapped to one glyph (Cancel/Close → ✕, Retry/Rescan/Rebuild → refresh, Clear… → clear, Open/Show folder → open, Stop, Start/Resume/Keep running → play, Save, Discard/Forget → delete, and so on); `ghost_button`s that had no icon got one. Icon-only with tooltips: the transfer bar's Pause/Resume and queue order (▲/▼ were Unicode text), the table preview's First/Previous/Next/Last page, and Keyboard shortcuts' add (+). "⏏ Eject", "▶ Run queue" and "⏸ Hold queue" lost their Unicode symbols for glyphs. The "More" menu's folded commands now carry menu icons.
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked --no-fail-fast` all passed (one run hung in the launcher's `rollback` test binary for 20 minutes; it passed alone in 3 s and on the rerun, so it looks intermittent); ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build): Storage showed Rescan, Health…, Open, Add mount point… and Open target with icons on one line; Settings › Search showed Rebuild with its icon, and UI Automation named it "Rebuild" (no glyph code point in any of 75 button names). Other dialogs were only compiled and linted.
+
 **List crash, refresh jitter, Activity without indexing (2026-12-28):**
 From the owner's report of a crash in `LucisTest` and a jittering list while copying.
 - Crash (`crash-20261228-025952.txt`, debug build): `index out of bounds: the len is 256 but the index is 2824` in `Pane::cursor_pos` (`pane.rs:554`). While a folder streams in, a re-selected item gets the cursor as its batch arrives, but the position map is rebuilt only every 150 ms, so the cursor pointed past it. `cursor_pos` and the Shift+click anchor now treat an index past the map as "not shown yet". Test: `cursor_on_an_entry_newer_than_the_view_is_not_a_crash`.

@@ -506,7 +506,7 @@ fn footer(ui: &mut Ui, c: &mut Compare, t: &Theme, close: &mut bool) {
                 }
             });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, t, None, "Close", false).clicked() {
+            if ghost_button(ui, t, Some(crate::theme::glyph::CLOSE), "Close", false).clicked() {
                 *close = true;
             }
             ui.add_space(6.0);

@@ -80,7 +80,13 @@ pub(super) fn section(
                     action = Some(BasketAction::Remove(i));
                 }
                 ui.separator();
-                if ui.button("Clear basket").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLEAR,
+                        "Clear basket",
+                    ))
+                    .clicked()
+                {
                     action = Some(BasketAction::Clear);
                 }
             });

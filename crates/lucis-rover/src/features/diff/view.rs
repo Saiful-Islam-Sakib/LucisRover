@@ -116,10 +116,19 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
                 {
                     choice = Some(true);
                 }
-                if ghost_button(ui, &t, None, "Don't save", false).clicked() {
+                if ghost_button(
+                    ui,
+                    &t,
+                    Some(crate::theme::glyph::DELETE),
+                    "Don't save",
+                    false,
+                )
+                .clicked()
+                {
                     choice = Some(false);
                 }
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked()
+                {
                     d.confirm = None;
                 }
             });
@@ -466,7 +475,10 @@ fn side_header(
         );
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         if child
-            .add_enabled(!saving, egui::Button::new("Save"))
+            .add_enabled(
+                !saving,
+                crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save"),
+            )
             .on_hover_text("Save this side (Ctrl+S saves both)")
             .clicked()
         {

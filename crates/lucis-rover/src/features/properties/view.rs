@@ -195,7 +195,7 @@ fn body(
         row(ui, t, "Location", |ui| {
             ui.add(egui::Label::new(&location).wrap());
             if ui
-                .small_button("Copy path")
+                .add(crate::ui::widgets::icon_text(crate::theme::glyph::COPY, "Copy path").small())
                 .on_hover_text("Copy the full path")
                 .clicked()
             {
@@ -315,7 +315,14 @@ fn body(
                             _ => target.resolved.parent().map(PathBuf::from),
                         };
                         if ui
-                            .add_enabled(directory.is_some(), egui::Button::new("Go there").small())
+                            .add_enabled(
+                                directory.is_some(),
+                                crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::FORWARD,
+                                    "Go there",
+                                )
+                                .small(),
+                            )
                             .clicked()
                             && let Some(directory) = directory
                         {
@@ -362,7 +369,14 @@ fn body(
                                 .color(t.muted),
                         );
                         if ui
-                            .add_enabled(can_edit, egui::Button::new("Unblock").small())
+                            .add_enabled(
+                                can_edit,
+                                crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::UNLOCK,
+                                    "Unblock",
+                                )
+                                .small(),
+                            )
                             .on_hover_text("Remove the mark so Windows stops warning about it")
                             .clicked()
                         {
@@ -521,7 +535,7 @@ fn linux_section(
             if ui
                 .add_enabled(
                     changed && accounts_ok && !editing,
-                    egui::Button::new("Apply"),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CHECK, "Apply"),
                 )
                 .on_disabled_hover_text(if accounts_ok {
                     "Nothing changed yet"

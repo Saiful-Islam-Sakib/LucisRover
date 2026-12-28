@@ -76,7 +76,11 @@ pub(super) fn program_banner(
                 "Windows program request has a retained outcome"
             });
             if ui
-                .add_enabled(!programs.is_reading(), Button::new("Show request").small())
+                .add_enabled(
+                    !programs.is_reading(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::DOCUMENT, "Show request")
+                        .small(),
+                )
                 .clicked()
             {
                 reopen = true;
@@ -109,15 +113,24 @@ pub(super) fn queue_header(ui: &mut Ui, ops: &Ops, queued: usize) -> Option<bool
             };
             ui.label(RichText::new(text).weak());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (label, tip) = if held {
-                    ("▶ Run queue", "Let waiting transfers start")
+                let (g, label, tip) = if held {
+                    (
+                        crate::theme::glyph::PLAY,
+                        "Run queue",
+                        "Let waiting transfers start",
+                    )
                 } else {
                     (
-                        "⏸ Hold queue",
+                        crate::theme::glyph::PAUSE,
+                        "Hold queue",
                         "Keep waiting transfers from starting; running ones go on",
                     )
                 };
-                if ui.small_button(label).on_hover_text(tip).clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(g, label).small())
+                    .on_hover_text(tip)
+                    .clicked()
+                {
                     change = Some(!held);
                 }
             });
@@ -159,10 +172,13 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 }
                 if job.phase == Phase::Running {
                     let paused = job.control.is_paused();
-                    let label = if paused { "▶" } else { "⏸" };
+                    let g = if paused {
+                        crate::theme::glyph::PLAY
+                    } else {
+                        crate::theme::glyph::PAUSE
+                    };
                     let tip = if paused { "Resume" } else { "Pause" };
-                    if ui
-                        .small_button(label)
+                    if crate::theme::icon_button_sized(ui, g, true, 24.0, 11.0)
                         .on_hover_text(tip)
                         .button_role(tip)
                         .clicked()
@@ -172,26 +188,39 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 }
                 if job.phase == Phase::Queued {
                     if ui
-                        .small_button("Start now")
+                        .add(
+                            crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Start now")
+                                .small(),
+                        )
                         .on_hover_text("Run at the same time as the transfer using this drive")
                         .clicked()
                     {
                         force = Some(job.id);
                     }
                     if queued > 1 {
-                        if ui
-                            .add_enabled(nth < queued, Button::new("▼").small())
-                            .on_hover_text("Later in the queue")
-                            .button_role("Later in the queue")
-                            .clicked()
+                        if crate::theme::icon_button_sized(
+                            ui,
+                            crate::theme::glyph::CHEVRON_DOWN,
+                            nth < queued,
+                            22.0,
+                            10.0,
+                        )
+                        .on_hover_text("Later in the queue")
+                        .button_role("Later in the queue")
+                        .clicked()
                         {
                             reorder = Some((job.id, false));
                         }
-                        if ui
-                            .add_enabled(nth > 1, Button::new("▲").small())
-                            .on_hover_text("Earlier in the queue")
-                            .button_role("Earlier in the queue")
-                            .clicked()
+                        if crate::theme::icon_button_sized(
+                            ui,
+                            crate::theme::glyph::CHEVRON_UP,
+                            nth > 1,
+                            22.0,
+                            10.0,
+                        )
+                        .on_hover_text("Earlier in the queue")
+                        .button_role("Earlier in the queue")
+                        .clicked()
                         {
                             reorder = Some((job.id, true));
                         }
@@ -266,14 +295,17 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .small_button("Discard")
+                .add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard").small())
                 .on_hover_text("Forget them")
                 .clicked()
             {
                 discard = Some(None);
             }
             if ui
-                .add_enabled(!ops.busy(), Button::new("Resume").small())
+                .add_enabled(
+                    !ops.busy(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Resume").small(),
+                )
                 .on_hover_text("Plan them again and start; files already copied are skipped")
                 .clicked()
             {
@@ -343,7 +375,7 @@ pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bo
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let del = if c.prompt == DeletePrompt::Recycle {
-                ui.add(Button::new("Move to Recycle Bin"))
+                ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Move to Recycle Bin"))
             } else {
                 ui.add(
                     Button::new(RichText::new("Delete permanently").color(Color32::WHITE))
@@ -453,7 +485,14 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if plan.is_empty() {
-                if ui.button("Close").clicked() || enter {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Close",
+                    ))
+                    .clicked()
+                    || enter
+                {
                     choice = Some(false);
                 }
                 return;
@@ -466,7 +505,13 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
             if ui.button(start).clicked() || enter {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 choice = Some(false);
             }
         });
@@ -542,23 +587,41 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let replace = ui
-                .add_enabled(!mixed, Button::new("Replace"))
+                .add_enabled(
+                    !mixed,
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SWAP, "Replace"),
+                )
                 .on_hover_text("The old one goes to the Recycle Bin when the drive has one")
                 .on_disabled_hover_text("A folder and a file can't replace each other");
             if replace.clicked() {
                 choice = Some(Resolution::Overwrite);
             }
-            if ui.button("Skip").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip",
+                ))
+                .clicked()
+            {
                 choice = Some(Resolution::Skip);
             }
             if ui
-                .button("Keep both")
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::COPY,
+                    "Keep both",
+                ))
                 .on_hover_text("The new one gets a numbered name")
                 .clicked()
             {
                 choice = Some(Resolution::KeepBoth);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 cancel = true;
             }
         });
@@ -646,10 +709,10 @@ pub(super) fn programs_dialog(
             )).on_hover_text("Stops reviewed programs without asking them to save").clicked() {
                 choice = Some(ProgramsAction::Close(true));
             }
-            if ui.add_enabled(!programs.is_busy(), Button::new("Review again")).clicked() {
+            if ui.add_enabled(!programs.is_busy(), crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Review again")).clicked() {
                 choice = Some(ProgramsAction::Review);
             }
-            if ui.add_enabled(!programs.is_closing(), Button::new("Back")).clicked() {
+            if ui.add_enabled(!programs.is_closing(), crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Back")).clicked() {
                 choice = Some(ProgramsAction::Back);
             }
         });
@@ -685,12 +748,21 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Try again").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::REFRESH,
+                    "Try again",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Retry);
             }
             if !e.holders.is_empty()
                 && ui
-                    .button("Close programs…")
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Close programs…",
+                    ))
                     .on_hover_text("Close the programs that have it open, then try again")
                     .clicked()
             {
@@ -699,17 +771,32 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
                     path: e.path.clone(),
                 });
             }
-            if ui.button("Skip").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Skip);
             }
             if ui
-                .button("Skip all")
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip all",
+                ))
                 .on_hover_text("Skip this and any later errors in this operation")
                 .clicked()
             {
                 choice = Some(ErrorChoice::SkipAll);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Cancel);
             }
         });
@@ -740,7 +827,10 @@ pub(super) fn toast(
                     ui.add(egui::Label::new(&message.summary).wrap());
                     if let Some(id) = t.undo
                         && ui
-                            .add_enabled(history_block_reason.is_none(), Button::new("Undo"))
+                            .add_enabled(
+                                history_block_reason.is_none(),
+                                crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Undo"),
+                            )
                             .on_hover_text("Ctrl+Z")
                             .on_disabled_hover_text(history_block_reason.unwrap_or_default())
                             .clicked()

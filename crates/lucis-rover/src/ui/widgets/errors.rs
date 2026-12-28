@@ -126,7 +126,16 @@ pub(crate) fn message_bar_with(
                             actions(ui);
                             if message.details.is_some() {
                                 let label = if open { "Hide details" } else { "Details" };
-                                if ui.small_button(label).clicked() {
+                                if ui
+                                    .add(
+                                        crate::ui::widgets::icon_text(
+                                            crate::theme::glyph::INFO,
+                                            label,
+                                        )
+                                        .small(),
+                                    )
+                                    .clicked()
+                                {
                                     open = !open;
                                     ui.data_mut(|d| d.insert_temp(open_id, open));
                                 }
@@ -157,7 +166,10 @@ fn details_box(ui: &mut Ui, details: &str) {
                     .selectable(true),
             );
         });
-    if ui.small_button("Copy details").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(crate::theme::glyph::COPY, "Copy details").small())
+        .clicked()
+    {
         ui.ctx().copy_text(details.to_owned());
     }
 }
@@ -180,7 +192,9 @@ pub(crate) fn inline_error(ui: &mut Ui, summary: &str, detail: &str) -> bool {
         format!("{summary}: {detail}")
     };
     message_bar_with(ui, Severity::Warning, text, |ui| {
-        retry = ui.small_button("Try again").clicked();
+        retry = ui
+            .add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Try again").small())
+            .clicked();
     });
     retry
 }

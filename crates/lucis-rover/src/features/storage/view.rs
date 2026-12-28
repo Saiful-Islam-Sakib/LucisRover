@@ -162,7 +162,13 @@ pub(super) fn show(
             }
             if let Some(error) = storage.persistence_error() {
                 crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
-                if ui.button("Retry saving mount state").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::REFRESH,
+                        "Retry saving mount state",
+                    ))
+                    .clicked()
+                {
                     actions.push(Action::RetrySave);
                 }
             }
@@ -265,7 +271,10 @@ pub(super) fn dialog(
                         .as_ref()
                         .is_some_and(|letters| letters.contains(letter));
                 if ui
-                    .add_enabled(target_ready, egui::Button::new("Mount"))
+                    .add_enabled(
+                        target_ready,
+                        crate::ui::widgets::icon_text(crate::theme::glyph::MAP_DRIVE, "Mount"),
+                    )
                     .clicked()
                 {
                     request = Some(HelperAction::SetMountPoint {
@@ -277,7 +286,13 @@ pub(super) fn dialog(
                         },
                     });
                 }
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Cancel",
+                    ))
+                    .clicked()
+                {
                     cancel = true;
                 }
             }
@@ -309,12 +324,24 @@ pub(super) fn dialog(
                     } else {
                         "Mount read-write"
                     };
-                    if ui.button(label).clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::UNLOCK,
+                            label,
+                        ))
+                        .clicked()
+                    {
                         linux_write =
                             Some((disk.clone(), partition.clone(), distro.clone(), *remount));
                         cancel = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::CLOSE,
+                            "Cancel",
+                        ))
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });
@@ -327,14 +354,26 @@ pub(super) fn dialog(
                     "Remove {path}? This does not delete the volume's data."
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button("Remove mount point").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::REMOVE,
+                            "Remove mount point",
+                        ))
+                        .clicked()
+                    {
                         request = Some(HelperAction::RemoveMountPoint {
                             volume_path: volume_path.clone(),
                             mount_point: path.clone(),
                         });
                         cancel = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::CLOSE,
+                            "Cancel",
+                        ))
+                        .clicked()
+                    {
                         cancel = true;
                     }
                 });
@@ -393,7 +432,10 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
             }
             if disk.bus != BusKind::FileBacked
                 && ui
-                    .small_button("Health…")
+                    .add(
+                        crate::ui::widgets::icon_text(crate::theme::glyph::SHIELD, "Health…")
+                            .small(),
+                    )
                     .on_hover_text("Temperature, wear, power-on time and error counters (SMART)")
                     .clicked()
             {
@@ -413,10 +455,13 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                     } else if busy {
                         "Ejecting…"
                     } else {
-                        "⏏ Eject"
+                        "Eject"
                     };
                     if ui
-                        .add_enabled(!st.actions_running(), egui::Button::new(label))
+                        .add_enabled(
+                            !st.actions_running(),
+                            crate::ui::widgets::icon_text(crate::theme::glyph::EJECT, label),
+                        )
                         .clicked()
                     {
                         actions.push(Action::Eject(l));
@@ -435,7 +480,12 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
         if managed
             && disk.style == PartitionStyle::Raw
             && disk.partitions.is_empty()
-            && ui.button("Initialize disk…").clicked()
+            && ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::DRIVE,
+                    "Initialize disk…",
+                ))
+                .clicked()
         {
             actions.push(Action::DiskOp(crate::diskmgmt_ui::DiskOpKind::Initialize {
                 disk: crate::diskmgmt_ui::disk_ref(disk),
@@ -469,7 +519,15 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
                                             disk.style,
                                             PartitionStyle::Gpt | PartitionStyle::Mbr
                                         )
-                                        && ui.small_button("New partition…").clicked() =>
+                                        && ui
+                                            .add(
+                                                crate::ui::widgets::icon_text(
+                                                    crate::theme::glyph::ADD,
+                                                    "New partition…",
+                                                )
+                                                .small(),
+                                            )
+                                            .clicked() =>
                                 {
                                     actions.push(Action::DiskOp(
                                         crate::diskmgmt_ui::DiskOpKind::Create {
@@ -594,7 +652,7 @@ fn partition_row(
                             .color(ui.visuals().warn_fg_color),
                     );
                     if ui
-                        .add_enabled(available, egui::Button::new("Forget record").small())
+                        .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Forget record").small())
                         .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
                         .clicked()
                     {
@@ -604,7 +662,7 @@ fn partition_row(
                 }
                 let path = crate::wsl::mount_path(&distro, disk.number, part.number);
                 if ui
-                    .add_enabled(available, egui::Button::new("Open Linux").small())
+                    .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::LINUX, "Open Linux").small())
                     .clicked()
                 {
                     actions.push(Action::Open(path));
@@ -620,7 +678,7 @@ fn partition_row(
                 );
                 if mount.writable {
                     if ui
-                        .add_enabled(available, egui::Button::new("Make read-only"))
+                        .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::LOCK, "Make read-only"))
                         .clicked()
                     {
                         actions.push(Action::RemountLinux(
@@ -631,7 +689,7 @@ fn partition_row(
                         ));
                     }
                 } else if ui
-                    .add_enabled(available, egui::Button::new("Make writable…"))
+                    .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::UNLOCK, "Make writable…"))
                     .clicked()
                 {
                     actions.push(Action::ConfirmWritable(
@@ -676,7 +734,7 @@ fn partition_row(
                 }
                 if !busy
                     && ui
-                        .add_enabled(enabled, egui::Button::new("Mount read-write…"))
+                        .add_enabled(enabled, crate::ui::widgets::icon_text(crate::theme::glyph::UNLOCK, "Mount read-write…"))
                         .on_disabled_hover_text(why)
                         .clicked()
                     && let Some(distro) = &st.selected_distro
@@ -693,13 +751,13 @@ fn partition_row(
         if st.manage && !part.ptype.is_system() && disk_change_block(snap, disk).is_none() {
             use crate::diskmgmt_ui::{DiskOpKind, free_after, part_ref};
             let pr = part_ref(disk, part);
-            if ui.small_button("Format…").clicked() {
+            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DRIVE, "Format…").small()).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Format {
                     part: pr.clone(),
                     name: name.clone(),
                 }));
             }
-            if ui.small_button("Resize…").clicked() {
+            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::RESIZE, "Resize…").small()).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Resize {
                     part: pr.clone(),
                     name: name.clone(),
@@ -707,7 +765,7 @@ fn partition_row(
                     max: part.length + free_after(disk, i),
                 }));
             }
-            if ui.small_button("Delete…").clicked() {
+            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Delete…").small()).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Delete {
                     part: pr,
                     name: name.clone(),
@@ -716,13 +774,13 @@ fn partition_row(
         }
         if let Some(v) = vol {
             if let Some(mp) = v.mount_points.first()
-                && ui.small_button("Open").clicked()
+                && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open").small()).clicked()
             {
                 actions.push(Action::Open(PathBuf::from(mp)));
             }
             if v.fs.is_some()
                 && !part.ptype.is_system()
-                && ui.small_button("Add mount point…").clicked()
+                && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::ADD, "Add mount point…").small()).clicked()
             {
                 actions.push(Action::AddMountPoint(v.path.clone()));
             }
@@ -737,7 +795,7 @@ fn partition_row(
                         .is_some_and(|letter| !letter.eq_ignore_ascii_case(&'C'))
                 {
                     if ui
-                        .small_button(format!("Remove {}:", mount_point.chars().next().unwrap()))
+                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::REMOVE, &format!("Remove {}:", mount_point.chars().next().unwrap())).small())
                         .clicked()
                     {
                         actions.push(Action::RemoveMountPoint {
@@ -745,7 +803,7 @@ fn partition_row(
                             mount_point: mount_point.clone(),
                         });
                     }
-                } else if mount_point.len() > 3 && ui.small_button("Remove folder mount").clicked()
+                } else if mount_point.len() > 3 && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REMOVE, "Remove folder mount").small()).clicked()
                 {
                     actions.push(Action::RemoveMountPoint {
                         volume_path: v.path.clone(),
@@ -888,7 +946,7 @@ fn orphaned_records(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Ve
                 record.disk_number, record.partition_number, record.distro
             ));
             if ui
-                .add_enabled(!st.actions_running(), egui::Button::new("Forget record").small())
+                .add_enabled(!st.actions_running(), crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Forget record").small())
                 .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
                 .clicked()
             {
@@ -929,13 +987,26 @@ fn other_volumes(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<A
                 ui.horizontal(|ui| {
                     if let Some(mp) = v.mount_points.first()
                         && v.fs.is_some()
-                        && ui.small_button("Open").clicked()
+                        && ui
+                            .add(
+                                crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open")
+                                    .small(),
+                            )
+                            .clicked()
                     {
                         actions.push(Action::Open(PathBuf::from(mp)));
                     }
                     if v.fs.is_some()
                         && v.drive_type != DriveType::Optical
-                        && ui.small_button("Add mount point…").clicked()
+                        && ui
+                            .add(
+                                crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::ADD,
+                                    "Add mount point…",
+                                )
+                                .small(),
+                            )
+                            .clicked()
                     {
                         actions.push(Action::AddMountPoint(v.path.clone()));
                     }
@@ -943,7 +1014,8 @@ fn other_volumes(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<A
                         && ui
                             .add_enabled(
                                 !st.actions_running(),
-                                egui::Button::new("⏏ Eject").small(),
+                                crate::ui::widgets::icon_text(crate::theme::glyph::EJECT, "Eject")
+                                    .small(),
                             )
                             .clicked()
                     {
@@ -980,7 +1052,14 @@ fn aliases(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<Action>) {
                     m.target.to_string_lossy()
                 });
                 ui.label(RichText::new(kind).weak());
-                if !m.target.as_os_str().is_empty() && ui.small_button("Open target").clicked() {
+                if !m.target.as_os_str().is_empty()
+                    && ui
+                        .add(
+                            crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open target")
+                                .small(),
+                        )
+                        .clicked()
+                {
                     actions.push(Action::Open(m.target.clone()));
                 }
                 ui.end_row();

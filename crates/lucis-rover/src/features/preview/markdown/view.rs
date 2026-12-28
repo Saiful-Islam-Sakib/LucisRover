@@ -33,12 +33,12 @@ impl View {
             if rendered.changed() || source.changed() {
                 ui.ctx().request_repaint();
             }
-            if !session.source && session.can_render_html() && ui.button("Render HTML").clicked() {
+            if !session.source && session.can_render_html() && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::GLOBE, "Render HTML")).clicked() {
                 session.render_html();
                 ui.ctx().request_repaint();
             }
             if !session.source && session.can_approve_all()
-                && ui.button("Load all images")
+                && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PICTURE, "Load all images"))
                     .on_hover_text("Allow this preview's images to contact their remote hosts or follow linked paths.")
                     .clicked()
             {
@@ -283,7 +283,10 @@ impl Render<'_> {
                         match self.session.slot(src) {
                             Some(Slot::AwaitingApproval) => {
                                 if ui
-                                    .button(format!("Load image: {alt}"))
+                                    .add(crate::ui::widgets::icon_text(
+                                        crate::theme::glyph::PICTURE,
+                                        &format!("Load image: {alt}"),
+                                    ))
                                     .on_hover_text(src)
                                     .clicked()
                                 {

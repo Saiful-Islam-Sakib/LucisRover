@@ -118,7 +118,12 @@ pub(in crate::features::settings) fn behavior(ui: &mut Ui, s: &mut Settings, t: 
         "Log files",
         "LucisRover_<date>.log in %LOCALAPPDATA%\\LucisRover\\logs",
         |ui| {
-            open_logs = ui.button("Open logs folder").clicked();
+            open_logs = ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::FOLDER_OPEN,
+                    "Open logs folder",
+                ))
+                .clicked();
         },
     );
     section(ui, "Windows behavior", t);

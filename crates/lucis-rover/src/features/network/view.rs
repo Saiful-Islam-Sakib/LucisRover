@@ -75,13 +75,31 @@ fn cards(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 
 fn open_menu(ui: &mut Ui, p: &Path, act: &mut Option<Act>) {
     ui.set_min_width(210.0);
-    if ui.button("Open").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::OPEN,
+            "Open",
+        ))
+        .clicked()
+    {
         *act = Some(Act::Open(p.to_path_buf()));
     }
-    if ui.button("Open in new tab").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::ADD,
+            "Open in new tab",
+        ))
+        .clicked()
+    {
         *act = Some(Act::NewTab(p.to_path_buf()));
     }
-    if ui.button("Open in other pane").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::SPLIT,
+            "Open in other pane",
+        ))
+        .clicked()
+    {
         *act = Some(Act::OtherSide(p.to_path_buf()));
     }
 }
@@ -208,7 +226,13 @@ pub(super) fn page(
         if let Some(error) = &discovery_error {
             ui.horizontal_wrapped(|ui| {
                 crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
-                if ui.button("Retry").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::REFRESH,
+                        "Retry",
+                    ))
+                    .clicked()
+                {
                     act = Some(Act::Cmd(Cmd::Refresh));
                 }
             });
@@ -411,7 +435,13 @@ pub(super) fn server(
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&error.message).color(t.warn));
                         ui.label(RichText::new("Previous rows may be out of date.").color(t.muted));
-                        if ui.button("Retry").clicked() {
+                        if ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::REFRESH,
+                                "Retry",
+                            ))
+                            .clicked()
+                        {
                             act = Some(Act::Retry(server.to_owned()));
                         }
                     });
@@ -588,13 +618,20 @@ pub(super) fn map_dialog(
         ui.horizontal(|ui| {
             let ok = d.remote().is_some() && busy.is_none();
             if ui
-                .add_enabled(ok, Button::new("Connect").fill(t.accent_soft))
+                .add_enabled(
+                    ok,
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CONNECT, "Connect")
+                        .fill(t.accent_soft),
+                )
                 .clicked()
             {
                 connect = true;
             }
             if ui
-                .add_enabled(busy.is_none(), Button::new("Cancel"))
+                .add_enabled(
+                    busy.is_none(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel"),
+                )
                 .clicked()
             {
                 close = true;
@@ -678,13 +715,20 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
             if ui
                 .add_enabled(
                     !d.address.text().trim().is_empty(),
-                    Button::new("Save").fill(t.accent_soft),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save")
+                        .fill(t.accent_soft),
                 )
                 .clicked()
             {
                 save = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -741,7 +785,7 @@ pub(super) fn disconnect_dialog(
                 ui.label(RichText::new(target).color(t.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add_enabled(busy.is_none(), Button::new("Disconnect"))
+                        .add_enabled(busy.is_none(), crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect"))
                         .clicked()
                     {
                         pick = Some(*letter);
@@ -750,7 +794,7 @@ pub(super) fn disconnect_dialog(
             });
         }
         ui.add_space(10.0);
-        if ui.button("Close").clicked() {
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close")).clicked() {
             close = true;
         }
     });
@@ -788,7 +832,7 @@ pub(super) fn force_dialog(
             {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel")).clicked() {
                 choice = Some(false);
             }
         });
@@ -844,15 +888,31 @@ fn action_row(
         ui.add_space((ui.available_width() - w).max(0.0) / 2.0);
         if sign_in
             && ui
-                .add_enabled(busy.is_none(), Button::new("Sign in…").fill(t.accent_soft))
+                .add_enabled(
+                    busy.is_none(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SIGN_IN, "Sign in…")
+                        .fill(t.accent_soft),
+                )
                 .clicked()
         {
             *act = Some(sign_in_act());
         }
-        if ui.button("Retry").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Retry(String::new()));
         }
-        if ui.add_enabled(can_back, Button::new("Go back")).clicked() {
+        if ui
+            .add_enabled(
+                can_back,
+                crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Go back"),
+            )
+            .clicked()
+        {
             *act = Some(Act::Back);
         }
     });

@@ -58,7 +58,13 @@ pub(super) fn show(
                     } else {
                         ui.label("Folder");
                     }
-                    if ui.button("Open").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::OPEN,
+                            "Open",
+                        ))
+                        .clicked()
+                    {
                         actions.push(Action::Open(
                             data.path.clone(),
                             matches!(&data.content, PreviewContent::Folder(_)),

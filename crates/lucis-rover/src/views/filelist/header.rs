@@ -208,7 +208,13 @@ fn column_menu(
             }
         }
         ui.separator();
-        if ui.button("Reset columns").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::UNDO,
+                "Reset columns",
+            ))
+            .clicked()
+        {
             *out = Some(
                 [
                     DetailColumn::Modified,
@@ -228,7 +234,10 @@ fn column_menu(
         && let Some(i) = chosen.iter().position(|c| c.column == column)
     {
         if ui
-            .add_enabled(i > 0, egui::Button::new("Move left"))
+            .add_enabled(
+                i > 0,
+                crate::ui::widgets::icon_text(crate::theme::glyph::CHEVRON_LEFT, "Move left"),
+            )
             .clicked()
         {
             let mut v = chosen.to_vec();
@@ -236,14 +245,23 @@ fn column_menu(
             *out = Some(v);
         }
         if ui
-            .add_enabled(i + 1 < chosen.len(), egui::Button::new("Move right"))
+            .add_enabled(
+                i + 1 < chosen.len(),
+                crate::ui::widgets::icon_text(crate::theme::glyph::CHEVRON_RIGHT, "Move right"),
+            )
             .clicked()
         {
             let mut v = chosen.to_vec();
             v.swap(i, i + 1);
             *out = Some(v);
         }
-        if ui.button(format!("Hide {}", column.label())).clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REMOVE,
+                &format!("Hide {}", column.label()),
+            ))
+            .clicked()
+        {
             *out = Some(toggled(chosen, column));
         }
     }

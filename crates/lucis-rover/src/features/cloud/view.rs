@@ -51,10 +51,22 @@ pub(super) fn section(
     let mut action = None;
     if let Some(error) = &cloud.load_error {
         crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
-        if ui.button("Retry cloud connections").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry cloud connections",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::Reload);
         }
-        if ui.button("Show settings folder").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show settings folder",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::ShowSettings);
         }
         if cloud.confirm_start_over {
@@ -62,14 +74,14 @@ pub(super) fn section(
                 "Start with no cloud connections? The unreadable file is kept as a copy in the settings folder; rclone's settings and your files in the cloud aren't touched."
             ).color(t.warn));
             ui.horizontal(|ui| {
-                if ui.button("Start over").clicked() {
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Start over")).clicked() {
                     action = Some(CloudAction::StartOver);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel")).clicked() {
                     action = Some(CloudAction::CancelStartOver);
                 }
             });
-        } else if ui.button("Start over…").on_hover_text(
+        } else if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Start over…")).on_hover_text(
             "If Retry keeps failing: keep a copy of the unreadable file and start with no cloud connections."
         ).clicked() {
             action = Some(CloudAction::AskStartOver);
@@ -78,7 +90,13 @@ pub(super) fn section(
     }
     if let Some(error) = cloud.discovery.error() {
         crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
-        if ui.button("Recheck cloud prerequisites").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Recheck cloud prerequisites",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::RecheckTools);
         }
     }
@@ -118,14 +136,14 @@ pub(super) fn section(
             .on_hover_text(format!(
                 "Lucis Rover couldn't confirm whether your last change to {name} finished. Cloud drives won't connect automatically, and connections can't be added, until this is sorted out."
             ));
-        if ui.button("Check again").on_hover_text(
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Check again")).on_hover_text(
             "Looks at rclone's saved settings without changing anything. If a new connection left nothing behind, the change is cleared."
         ).clicked() {
             action = Some(CloudAction::Recheck);
         }
         if matches!(record.receipt, Some(cloud::Receipt::Saved | cloud::Receipt::Deleted | cloud::Receipt::Unchanged))
             && cloud.recovery_path().is_none()
-            && ui.button("Use the known result").on_hover_text(
+            && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CHECK, "Use the known result")).on_hover_text(
                 "The change is known to have finished: check rclone's settings once more and record it here. Drives stay disconnected until you connect them."
             ).clicked()
         {
@@ -137,10 +155,16 @@ pub(super) fn section(
     }
     if let Some(error) = &cloud.persistence_error {
         crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
-        if ui.button("Retry saving cloud connections").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry saving cloud connections",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::RetrySave);
         }
-        if ui.button("Save a copy of the changes").on_hover_text(
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save a copy of the changes")).on_hover_text(
             "Saves the unsaved cloud settings in a separate file next to cloud.json, without replacing it. You still choose which settings to keep afterwards."
         ).clicked() {
             action = Some(CloudAction::RecoverSave);
@@ -150,7 +174,10 @@ pub(super) fn section(
         ui.add(egui::Label::new(RichText::new("Two versions of cloud settings").color(t.warn)).truncate())
             .on_hover_text("Two versions of the cloud settings exist. Choose which to keep; until then, cloud drives won't connect automatically and connections can't be changed.");
         if ui
-            .button("Show recovery folder")
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show recovery folder",
+            ))
             .on_hover_text(path.display().to_string())
             .clicked()
         {
@@ -161,11 +188,11 @@ pub(super) fn section(
         || cloud.pending_change().is_some()
         || cloud.persistence_pending())
         && !cloud.configuration_running()
-        && ui.button(if cloud.recovery_path().is_some() || cloud.persistence_pending() {
+        && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SHIELD, if cloud.recovery_path().is_some() || cloud.persistence_pending() {
             "Choose which settings to keep…"
         } else {
             "Sort out this change…"
-        }).on_hover_text(
+        })).on_hover_text(
             "Opens a window to choose which cloud settings to keep, or to remove the connection whose change didn't finish from Lucis Rover. Copies of every version are kept, and nothing in rclone or in the cloud is changed."
         ).clicked()
     {
@@ -263,10 +290,10 @@ pub(super) fn section(
                         }
                     }
                     Status::Disconnecting => {
-                        ui.add_enabled(false, egui::Button::new("Disconnecting…"));
+                        ui.add_enabled(false, crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnecting…"));
                     }
                     Status::Draining { .. } => {
-                        ui.add_enabled(false, egui::Button::new("Waiting for cached uploads…"));
+                        ui.add_enabled(false, crate::ui::widgets::icon_text(crate::theme::glyph::SYNC, "Waiting for cached uploads…"));
                     }
                     Status::Error(_) if cloud.mounts.retained(&c.id) => {
                         if ui.button(theme::mi("Retry disconnect")).clicked() {
@@ -327,7 +354,7 @@ pub(super) fn remove_dialog(ctx: &egui::Context, name: &str) -> Option<RemoveAct
         );
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                 no = true;
             }
             ui.add_space(6.0);
@@ -442,7 +469,7 @@ pub(super) fn dialog(
             }
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
             });
@@ -485,7 +512,7 @@ pub(super) fn dialog(
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if busy {
-                    if ghost_button(ui, &t, None, "Cancel remaining steps", false)
+                    if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel remaining steps", false)
                         .on_hover_text("Started configuration writes must finish. Cancelling remaining reads does not delete saved configuration.")
                         .clicked()
                     {
@@ -493,7 +520,7 @@ pub(super) fn dialog(
                     }
                     return;
                 }
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
                 ui.add_space(6.0);

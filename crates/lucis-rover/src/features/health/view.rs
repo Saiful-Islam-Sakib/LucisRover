@@ -92,7 +92,7 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                     && ui
                         .add_enabled(
                             !health.administrator_running(),
-                            egui::Button::new("Read more (administrator)…"),
+                            crate::ui::widgets::icon_text(crate::theme::glyph::INFO, "Read more (administrator)…"),
                         )
                         .on_hover_text(
                             "Error and cycle counters from Windows. Read-only; Windows asks \

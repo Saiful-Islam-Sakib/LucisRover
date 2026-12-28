@@ -85,3 +85,13 @@ pub(crate) fn ghost_button(
     }
     resp
 }
+
+/// A standard egui button led by an icon. The icon is painted, not text, so assistive
+/// technology names the button by its label alone.
+pub(crate) fn icon_text<'a>(g: char, label: &str) -> egui::Button<'a> {
+    let icon = egui::Atom::paint(Vec2::splat(14.0), move |ui, a| {
+        theme::paint_glyph(ui, a.rect.center(), g, 12.0, a.fallback_text_color);
+    });
+    // A button reads as one action: keep its label on one line.
+    egui::Button::new((icon, label.to_owned())).wrap_mode(egui::TextWrapMode::Extend)
+}

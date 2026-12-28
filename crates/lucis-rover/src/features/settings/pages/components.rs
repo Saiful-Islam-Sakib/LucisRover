@@ -2,7 +2,7 @@
 
 use super::super::widgets::{row, section, shown};
 use crate::theme::{self, Theme, glyph};
-use eframe::egui::{Button, RichText, Ui, Vec2};
+use eframe::egui::{RichText, Ui, Vec2};
 
 pub(in crate::features::settings) fn components_page(
     ui: &mut Ui,
@@ -238,7 +238,7 @@ pub(in crate::features::settings) fn components_page(
         row(ui, t, "Long paths", desc, |ui| {
             if can_enable {
                 if ui
-                    .add_enabled(idle, Button::new("Turn on"))
+                    .add_enabled(idle, crate::ui::widgets::icon_text(crate::theme::glyph::POWER, "Turn on"))
                     .on_hover_text("Changes a Windows system-wide setting; Windows will ask for administrator permission")
                     .clicked()
                 {
@@ -264,7 +264,10 @@ fn install_button(
     label: &str,
     enabled: bool,
 ) -> (eframe::egui::Response, Option<crate::tools::Action>) {
-    let response = ui.add_enabled(enabled, Button::new(label));
+    let response = ui.add_enabled(
+        enabled,
+        crate::ui::widgets::icon_text(crate::theme::glyph::DOWNLOAD, label),
+    );
     let action = response
         .clicked()
         .then_some(crate::tools::Action::Install(component));

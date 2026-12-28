@@ -205,7 +205,12 @@ impl App {
                             });
                         if !self.features.activity.ended.is_empty() {
                             ui.add_space(6.0);
-                            clear = ui.button("Clear ended").clicked();
+                            clear = ui
+                                .add(crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::CLEAR,
+                                    "Clear ended",
+                                ))
+                                .clicked();
                         }
                     });
             });

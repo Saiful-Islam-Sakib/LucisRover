@@ -243,10 +243,10 @@ impl App {
                     choice = Some(Choice::WhenDone);
                 }
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
-                    if ui.button("Discard changes and close").clicked() {
+                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard changes and close")).clicked() {
                         choice = Some(Choice::Discard);
                     }
                 } else if ui.add_enabled(!closing || persistence, Button::new(
@@ -272,7 +272,7 @@ impl App {
                 }
                 if cloud_mounts
                     && self.features.cloud.disconnect_refused()
-                    && ui.button("Disconnect drives anyway and close").on_hover_text(
+                    && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect drives anyway and close")).on_hover_text(
                         "Waits for uploads to finish, then stops writable cloud drives. Save and close files open on them first: a program still writing to one would lose those changes."
                     ).clicked()
                 {
@@ -281,13 +281,13 @@ impl App {
                 if cloud_mounts
                     && self.features.cloud.can_force_disconnect()
                     && ui
-                        .button("Force disconnect and close")
+                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Force disconnect and close"))
                         .on_hover_text(crate::features::cloud::view::FORCE_HINT)
                         .clicked()
                 {
                     choice = Some(Choice::CloudForce);
                 }
-                if ui.button("Keep running").clicked() {
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
                     choice = Some(Choice::Keep);
                 }
             });

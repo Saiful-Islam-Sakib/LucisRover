@@ -127,7 +127,13 @@ pub(super) fn show(ctx: &egui::Context, op: &mut DiskOp, busy: bool) -> Outcome 
                 if ui.add_enabled(ready, egui::Button::new(title)).clicked() {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Cancel",
+                    ))
+                    .clicked()
+                {
                     cancel = true;
                 }
             });

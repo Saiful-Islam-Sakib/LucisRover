@@ -77,7 +77,10 @@ fn toolbar(ui: &mut egui::Ui, session: &mut Session) {
             let copied = session.copied.is_some_and(|at| at.elapsed() < COPIED_FOR);
 
             let copy = ui
-                .add_enabled(!session.page.raw.is_empty(), egui::Button::new("Copy page"))
+                .add_enabled(
+                    !session.page.raw.is_empty(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::COPY, "Copy page"),
+                )
                 .on_hover_text("Copy this page's rows as they appear in the file");
             if copy.clicked() {
                 ui.ctx().copy_text(session.page.raw.clone());
@@ -251,12 +254,23 @@ fn grid(ui: &mut egui::Ui, area: egui::ScrollArea, session: &mut Session) {
                 let column = pointer
                     .and_then(|p| (0..columns).find(|&c| p.x >= x_of(c) && p.x < x_of(c + 1)));
                 if let Some(cell) = column.and_then(|c| row.get(c))
-                    && ui.button("Copy cell").clicked()
+                    && ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::COPY,
+                            "Copy cell",
+                        ))
+                        .clicked()
                 {
                     copy = Some(cell.clone());
                     ui.close();
                 }
-                if ui.button("Copy row").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::COPY,
+                        "Copy row",
+                    ))
+                    .clicked()
+                {
                     copy = Some(row.join("\t"));
                     ui.close();
                 }
@@ -327,30 +341,45 @@ fn footer(ui: &mut egui::Ui, session: &mut Session, wake: &Wake) {
     let pages = session.pages();
     let shown = session.page.rows.len() as u64;
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(index > 0, egui::Button::new("First"))
+        if crate::theme::icon_button_sized(ui, crate::theme::glyph::PREVIOUS, index > 0, 26.0, 12.0)
+            .on_hover_text("First page")
             .clicked()
         {
             session.go(0, wake);
         }
-        if ui
-            .add_enabled(index > 0, egui::Button::new("Previous"))
-            .clicked()
+        if crate::theme::icon_button_sized(
+            ui,
+            crate::theme::glyph::CHEVRON_LEFT,
+            index > 0,
+            26.0,
+            12.0,
+        )
+        .on_hover_text("Previous page")
+        .clicked()
         {
             session.go(index - 1, wake);
         }
-        if ui
-            .add_enabled(session.has_next(), egui::Button::new("Next"))
-            .clicked()
+        if crate::theme::icon_button_sized(
+            ui,
+            crate::theme::glyph::CHEVRON_RIGHT,
+            session.has_next(),
+            26.0,
+            12.0,
+        )
+        .on_hover_text("Next page")
+        .clicked()
         {
             session.go(index + 1, wake);
         }
-        if ui
-            .add_enabled(
-                pages.is_some_and(|p| index + 1 < p),
-                egui::Button::new("Last"),
-            )
-            .clicked()
+        if crate::theme::icon_button_sized(
+            ui,
+            crate::theme::glyph::NEXT,
+            pages.is_some_and(|p| index + 1 < p),
+            26.0,
+            12.0,
+        )
+        .on_hover_text("Last page")
+        .clicked()
             && let Some(pages) = pages
         {
             session.go(pages - 1, wake);

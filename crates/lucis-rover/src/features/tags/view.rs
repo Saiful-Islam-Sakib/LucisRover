@@ -166,7 +166,15 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
                 delete = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if crate::ui::widgets::ghost_button(
+                    ui,
+                    &t,
+                    Some(crate::theme::glyph::CLOSE),
+                    "Cancel",
+                    false,
+                )
+                .clicked()
+                {
                     close = true;
                 }
                 ui.add_space(6.0);

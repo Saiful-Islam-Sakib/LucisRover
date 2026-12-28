@@ -105,7 +105,13 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
             ui.allocate_ui(egui::vec2(ui.available_width() - 90.0, 0.0), |ui| {
                 crate::ui::widgets::progress_row(ui, &label, Some(frac.min(1.0)), "")
             });
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 *act = Some(Act::Cancel);
             }
         });

@@ -89,7 +89,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
             if primary_button(ui, &t, glyph::CHECK, "Compress").clicked() {
                 go = true;
             }
-            if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                 close = true;
             }
         });
