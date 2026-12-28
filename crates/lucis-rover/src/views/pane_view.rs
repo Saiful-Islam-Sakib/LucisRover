@@ -988,7 +988,8 @@ fn notice_label(ui: &mut Ui, text: &str, t: &Theme) {
                 .size(t.small())
                 .color(t.warn),
         )
-        .truncate(),
+        .truncate()
+        .show_tooltip_when_elided(false),
     )
     .on_hover_text(message.details.as_deref().unwrap_or(&message.summary));
 }

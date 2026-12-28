@@ -57,8 +57,12 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
         ui.heading("Read-only archive");
     }
     if let Some(path) = archive.path() {
-        ui.add(egui::Label::new(RichText::new(path.display().to_string()).strong()).truncate())
-            .on_hover_text(path.display().to_string());
+        ui.add(
+            egui::Label::new(RichText::new(path.display().to_string()).strong())
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(path.display().to_string());
     }
     ui.horizontal(|ui| {
         if ui
@@ -100,7 +104,8 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
                     egui::Label::new(
                         RichText::new(format!("/{prefix}")).color(ui.visuals().weak_text_color()),
                     )
-                    .truncate(),
+                    .truncate()
+                    .show_tooltip_when_elided(false),
                 )
                 .on_hover_text(format!("Folder inside the archive: /{prefix}"));
             });

@@ -258,8 +258,10 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 if !p.current.as_os_str().is_empty() {
                     ui.add(
                         egui::Label::new(RichText::new(display_path(&p.current)).weak().small())
-                            .truncate(),
-                    );
+                            .truncate()
+                            .show_tooltip_when_elided(false),
+                    )
+                    .on_hover_text(display_path(&p.current));
                 }
             }
         }
@@ -319,8 +321,12 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
             if t.interrupted {
                 text.push_str(" (interrupted)");
             }
-            ui.add(egui::Label::new(RichText::new(text).weak()).truncate())
-                .on_hover_text(display_path(&t.dest));
+            ui.add(
+                egui::Label::new(RichText::new(text).weak())
+                    .truncate()
+                    .show_tooltip_when_elided(false),
+            )
+            .on_hover_text(display_path(&t.dest));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if crate::theme::icon_button_sized(ui, crate::theme::glyph::CLOSE, true, 24.0, 10.0)
                     .on_hover_text("Forget this one")
@@ -655,7 +661,7 @@ pub(super) fn programs_dialog(
             "Close reviewed programs?"
         });
         if let Some(request) = request {
-            ui.add(egui::Label::new(display_path(&request.path)).truncate())
+            ui.add(egui::Label::new(display_path(&request.path)).truncate().show_tooltip_when_elided(false))
                 .on_hover_text(display_path(&request.path));
         }
         ui.label("Close programs asks the reviewed applications to close. End programs can lose unsaved work. Closing a console program may also affect other programs sharing its console.");
@@ -675,7 +681,7 @@ pub(super) fn programs_dialog(
                 .max_height(180.0)
                 .show_rows(ui, height, programs.labels().len(), |ui, rows| {
                     for row in rows {
-                        ui.add(egui::Label::new(&programs.labels()[row]).truncate())
+                        ui.add(egui::Label::new(&programs.labels()[row]).truncate().show_tooltip_when_elided(false))
                             .on_hover_text(&programs.labels()[row]);
                     }
                 });

@@ -117,7 +117,12 @@ pub(super) fn section(
         .and_then(cloud::Metadata::recovery_warning)
     {
         // One line in the narrow sidebar; egui shows the whole text on hover.
-        ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).truncate());
+        ui.add(
+            egui::Label::new(RichText::new(warning).color(t.warn))
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(warning);
     }
     if let Some(progress) = cloud.configuration_progress() {
         ui.horizontal_wrapped(|ui| {
@@ -132,7 +137,7 @@ pub(super) fn section(
         && !cloud.configuration_running()
     {
         let name = &record.change.connection().name;
-        ui.add(egui::Label::new(RichText::new(format!("{name}: last change unconfirmed")).color(t.warn)).truncate())
+        ui.add(egui::Label::new(RichText::new(format!("{name}: last change unconfirmed")).color(t.warn)).truncate().show_tooltip_when_elided(false))
             .on_hover_text(format!(
                 "Lucis Rover couldn't confirm whether your last change to {name} finished. Cloud drives won't connect automatically, and connections can't be added, until this is sorted out."
             ));
@@ -151,7 +156,12 @@ pub(super) fn section(
         }
     }
     if let Some(message) = cloud.reconciliation_message() {
-        ui.add(egui::Label::new(RichText::new(message).color(t.muted)).truncate());
+        ui.add(
+            egui::Label::new(RichText::new(message).color(t.muted))
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(message);
     }
     if let Some(error) = &cloud.persistence_error {
         crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
@@ -171,7 +181,7 @@ pub(super) fn section(
         }
     }
     if let Some(path) = cloud.recovery_path() {
-        ui.add(egui::Label::new(RichText::new("Two versions of cloud settings").color(t.warn)).truncate())
+        ui.add(egui::Label::new(RichText::new("Two versions of cloud settings").color(t.warn)).truncate().show_tooltip_when_elided(false))
             .on_hover_text("Two versions of the cloud settings exist. Choose which to keep; until then, cloud drives won't connect automatically and connections can't be changed.");
         if ui
             .add(crate::ui::widgets::icon_text(
