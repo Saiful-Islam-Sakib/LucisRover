@@ -20,19 +20,28 @@ impl Theme {
         }
     }
 
-    /// The theme for the user's settings. `backdrop` says whether a Windows backdrop material
-    /// is actually active (it needs Windows 11 22H2).
-    pub fn resolve(s: &crate::settings::Settings, backdrop: bool) -> Self {
-        use crate::settings::{AccentSource, FileIcons};
-        let dark = Self::is_dark(s.theme);
-        let accent = match s.accent {
+    /// The accent colour `source` gives with these settings; `None` means the color scheme's.
+    pub fn accent_of(
+        s: &crate::settings::Settings,
+        source: crate::settings::AccentSource,
+    ) -> Option<Color32> {
+        use crate::settings::AccentSource;
+        match source {
             AccentSource::Palette => None,
             AccentSource::Windows => windows_accent(),
             AccentSource::Custom => {
                 let [r, g, b] = s.accent_color;
                 Some(Color32::from_rgb(r, g, b))
             }
-        };
+        }
+    }
+
+    /// The theme for the user's settings. `backdrop` says whether a Windows backdrop material
+    /// is actually active (it needs Windows 11 22H2).
+    pub fn resolve(s: &crate::settings::Settings, backdrop: bool) -> Self {
+        use crate::settings::FileIcons;
+        let dark = Self::is_dark(s.theme);
+        let accent = Self::accent_of(s, s.accent);
         Self::build(Look {
             dark,
             density: s.density,
