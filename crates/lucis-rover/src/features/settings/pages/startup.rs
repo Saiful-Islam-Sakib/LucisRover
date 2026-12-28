@@ -23,7 +23,7 @@ pub(in crate::features::settings) fn startup(ui: &mut Ui, s: &mut Settings, t: &
         ui,
         t,
         "Restore previous tabs",
-        "Reopen the tabs and split layout from last time",
+        "Reopen the windows, their tabs and split layout from last time",
         &mut s.restore_tabs,
     );
     choice(

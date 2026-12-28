@@ -145,6 +145,11 @@ pub(crate) struct WindowNav {
 }
 
 impl WindowNav {
+    /// Dual-pane on, the left pane's share and the active side, for saving.
+    pub(crate) fn layout(&self) -> (bool, f32, usize) {
+        (self.split, self.split_ratio, self.active)
+    }
+
     pub(crate) fn visible_sides_mut(&mut self) -> impl Iterator<Item = &mut Side> {
         let shown = if self.split { 2 } else { 1 };
         self.sides.iter_mut().take(shown)
@@ -152,11 +157,26 @@ impl WindowNav {
 
     /// A window showing one tab, the right side ready for dual-pane mode.
     pub(crate) fn new(left: Side, right: Side) -> Self {
+        Self::restored(left, right, false, 0.5, 0)
+    }
+
+    /// A window with these sides and dual-pane layout, as a session saved it.
+    pub(crate) fn restored(
+        left: Side,
+        right: Side,
+        split: bool,
+        split_ratio: f32,
+        active: usize,
+    ) -> Self {
         Self {
             sides: [left, right],
-            split: false,
-            split_ratio: 0.5,
-            active: 0,
+            split,
+            split_ratio: if (0.1..=0.9).contains(&split_ratio) {
+                split_ratio
+            } else {
+                0.5
+            },
+            active: if split { active.min(1) } else { 0 },
             closed: Vec::new(),
             drop_hover: None,
             external_drag: None,

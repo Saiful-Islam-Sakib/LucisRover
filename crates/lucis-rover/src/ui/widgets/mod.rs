@@ -35,4 +35,4 @@ pub(crate) use sliders::slider;
 pub(crate) use surfaces::field_fill;
 pub(crate) use swatches::swatch;
 pub(crate) use switches::{plain_switch, switch};
-pub(crate) use windows::{placements, restore_placements, tool_window};
+pub(crate) use windows::{on_screen, placements, restore_placements, tool_window};
