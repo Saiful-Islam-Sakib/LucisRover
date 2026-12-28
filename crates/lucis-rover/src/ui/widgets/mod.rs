@@ -33,4 +33,4 @@ pub(crate) use sidebar::{capacity_bar, side_heading, side_item};
 pub(crate) use surfaces::field_fill;
 pub(crate) use swatches::swatch;
 pub(crate) use switches::{plain_switch, switch};
-pub(crate) use windows::tool_window;
+pub(crate) use windows::{placements, restore_placements, tool_window};

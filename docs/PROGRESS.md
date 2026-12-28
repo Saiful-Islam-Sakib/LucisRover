@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Tool windows in the app's look, placements kept (2026-12-28):**
+The owner found the separate windows' native title bars out of keeping with the app.
+- `ui/widgets/windows.rs` `tool_window`: the native frame is off; the window draws the app's title bar (app icon, title, drag to move, double-click to maximize, the main window's minimize/maximize/close from `chrome::caption_buttons`) and resizes from its edges (`chrome::edge_resize`). In the glass look the title bar sits on the wallpaper and the content on a glass sheet (`paint_glass_sheet`), as in the main window; the classic look keeps a solid fill. Rounded corners and the drop shadow come from `lucis_rover_platform::appearance::style_window_titled`, which finds this thread's window by its title.
+- Placements (outer position, inner size) are remembered per window and saved in `session.json` (`tool_windows`); a saved place is used only if `appearance::on_a_monitor` finds it on a connected monitor, else the window opens centred over the app. Older session files load without it (test `tool_window_places_round_trip_and_older_files_load`).
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked --no-fail-fast` all passed; ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build): Storage opened with the app's title bar, the wallpaper behind it and a glass sheet under its content; its place was written to `session.json` (268, 178, 820×560); after moving that entry to (900, 420) and restarting, Storage reopened there. Dragging and edge-resizing by mouse, minimize/maximize, other tool windows, and the rounded corners (the VM's display draws square corners for the main window too) weren't checked live.
+
 **Icons on every button (2026-12-28):**
 The owner asked for more icons than text on buttons (clear, start, stop, close…).
 - `ui/widgets/buttons.rs` `icon_text(glyph, label)`: an ordinary egui `Button` with a painted Fluent glyph before the label (as context menus' `mi` does), so `.small()`, `.fill()`, `.shortcut_text()` and `add_enabled` keep working and UI Automation names it by the label alone; the label never wraps. New glyphs: Save, Stop, Clear, Previous, Next, Zoom in, Folder open, Unlock, Lock, Connect, Power, Resize, Remove.
