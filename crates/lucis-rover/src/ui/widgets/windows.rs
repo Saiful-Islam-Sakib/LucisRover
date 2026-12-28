@@ -29,6 +29,12 @@ pub(crate) fn restore_placements(ctx: &Context, places: Placements) {
 /// A saved placement, if it still lands on a connected monitor.
 fn saved(ctx: &Context, key: &str) -> Option<[f32; 4]> {
     let p = *placements(ctx).get(key)?;
+    on_screen(ctx, p).then_some(p)
+}
+
+/// Whether a saved placement (left, top, width, height in points) still has its title bar on
+/// a connected monitor.
+pub(crate) fn on_screen(ctx: &Context, p: [f32; 4]) -> bool {
     let ppp = ctx
         .input(|i| i.viewport().native_pixels_per_point)
         .unwrap_or(1.0);
@@ -39,7 +45,6 @@ fn saved(ctx: &Context, key: &str) -> Option<[f32; 4]> {
         px(p[0] + p[2]),
         px(p[1] + TITLE_H),
     )
-    .then_some(p)
 }
 
 /// Shows `add` in its own OS window, so it moves, resizes and never covers the file list. It
@@ -102,7 +107,10 @@ pub(crate) fn tool_window(
             }
             // The main window's look: the title bar on the wallpaper and the content on the same
             // translucent glass panel as its panes, or a solid fill in the classic look.
-            crate::theme::paint_wallpaper(&ctx, &t);
+            // Shown inside the main window (tests, screenshots), the wallpaper would cover it.
+            if own {
+                crate::theme::paint_wallpaper(&ctx, &t);
+            }
             let glass = own && t.liquid.is_some();
             let fill = if glass {
                 egui::Color32::TRANSPARENT
@@ -113,6 +121,10 @@ pub(crate) fn tool_window(
                 ui.set_min_size(ui.available_size());
                 if own {
                     title_bar(ui, &t, title);
+                } else {
+                    // egui's own window has no title bar here (no decorations).
+                    ui.label(egui::RichText::new(title).size(t.label()).strong());
+                    ui.add_space(theme::space::S);
                 }
                 let gap = if glass { 8.0 } else { 0.0 };
                 let sheet = ui.available_rect_before_wrap();

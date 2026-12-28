@@ -8,48 +8,46 @@ mod view;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
+/// The tabs of one side, as the session saves them.
+pub(super) fn side_state(s: &super::Side) -> SideState {
+    let tabs: Vec<_> = s
+        .tabs
+        .iter()
+        .filter_map(|tab| tab.persisted_path().map(|path| (tab, path)))
+        .collect();
+    SideState {
+        tabs: tabs.iter().map(|(_, path)| path.clone()).collect(),
+        active: s.tabs.active_index(),
+        searches: tabs
+            .iter()
+            .map(|(t, _)| {
+                if t.search.label.is_some() {
+                    t.search.text.clone()
+                } else {
+                    String::new()
+                }
+            })
+            .collect(),
+        archives: if tabs.iter().any(|(tab, _)| tab.archive.is_some()) {
+            tabs.iter()
+                .map(|(tab, _)| {
+                    tab.archive
+                        .as_ref()
+                        .and_then(|archive| archive.location())
+                        .cloned()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
 impl App {
     pub(super) fn session(&self) -> Session {
         Session {
             version: Session::VERSION,
-            sides: self
-                .navigation
-                .sides
-                .iter()
-                .map(|s| {
-                    let tabs: Vec<_> = s
-                        .tabs
-                        .iter()
-                        .filter_map(|tab| tab.persisted_path().map(|path| (tab, path)))
-                        .collect();
-                    SideState {
-                        tabs: tabs.iter().map(|(_, path)| path.clone()).collect(),
-                        active: s.tabs.active_index(),
-                        searches: tabs
-                            .iter()
-                            .map(|(t, _)| {
-                                if t.search.label.is_some() {
-                                    t.search.text.clone()
-                                } else {
-                                    String::new()
-                                }
-                            })
-                            .collect(),
-                        archives: if tabs.iter().any(|(tab, _)| tab.archive.is_some()) {
-                            tabs.iter()
-                                .map(|(tab, _)| {
-                                    tab.archive
-                                        .as_ref()
-                                        .and_then(|archive| archive.location())
-                                        .cloned()
-                                })
-                                .collect()
-                        } else {
-                            Vec::new()
-                        },
-                    }
-                })
-                .collect(),
+            sides: self.navigation.sides.iter().map(side_state).collect(),
             split: self.navigation.split,
             split_ratio: self.navigation.split_ratio,
             active_side: self.navigation.active,
@@ -62,6 +60,9 @@ impl App {
             network_places: self.features.network_places.clone(),
             basket: self.features.basket.clone(),
             tool_windows: crate::ui::widgets::placements(&self.ctx),
+            place: self.windows.main_place,
+            maximized: self.windows.main_maximized,
+            windows: self.window_states(),
         }
     }
 

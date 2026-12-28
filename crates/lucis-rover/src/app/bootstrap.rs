@@ -53,6 +53,7 @@ impl App {
         if !settings.restore_tabs {
             saved.sides.clear();
             saved.split = false;
+            saved.windows.clear();
         }
         let placeholder = |ctx: &egui::Context| {
             Side::new(Tab {
@@ -264,33 +265,29 @@ impl App {
         };
         for i in 0..2 {
             let state = saved.sides.get(i).cloned().unwrap_or_default();
-            let tabs: Vec<Tab> = state
-                .tabs
-                .into_iter()
-                .enumerate()
-                .map(|(k, p)| {
-                    let query = state.searches.get(k).filter(|q| !q.is_empty());
-                    let label = query.and_then(|q| app.features.search_folders.name_of(&p, q));
-                    let mut tab =
-                        app.restored_tab(p, state.archives.get(k).and_then(Option::as_ref));
-                    if tab.archive.is_none()
-                        && let (Some(q), Some(label)) = (query, label)
-                    {
-                        tab.search.text = q.clone();
-                        tab.search.label = Some(label);
-                        tab.search.now();
-                    }
-                    tab
-                })
-                .collect();
-            let first = match (&open, fresh && i == 0) {
-                (Some(p), true) => p.clone(),
-                _ => home.clone(),
-            };
-            let tabs = TabSet::from_vec(tabs, state.active)
-                .unwrap_or_else(|| TabSet::new(app.make_tab(first, true)));
+            let tabs = app.restored_tabs(state).unwrap_or_else(|| {
+                let first = match (&open, fresh && i == 0) {
+                    (Some(p), true) => p.clone(),
+                    _ => home.clone(),
+                };
+                TabSet::new(app.make_tab(first, true))
+            });
             app.navigation.sides[i].tabs = tabs;
         }
+        if let Some(p) = saved
+            .place
+            .filter(|p| crate::ui::widgets::on_screen(&app.ctx, *p))
+        {
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(p[0], p[1])));
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(p[2], p[3])));
+        }
+        if saved.maximized {
+            app.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        app.restore_windows(&saved.windows, &home);
         // A folder from the command line goes to the active side, reusing a tab already showing it.
         if let Some(p) = open
             && !fresh
@@ -314,5 +311,33 @@ impl App {
         app.plugins_scan();
         app.load_storage();
         app
+    }
+}
+
+impl App {
+    /// The tabs a session saved for one side, or `None` if it saved none.
+    pub(super) fn restored_tabs(
+        &mut self,
+        state: crate::session::SideState,
+    ) -> Option<TabSet<Tab>> {
+        let tabs: Vec<Tab> = state
+            .tabs
+            .into_iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let query = state.searches.get(k).filter(|q| !q.is_empty());
+                let label = query.and_then(|q| self.features.search_folders.name_of(&p, q));
+                let mut tab = self.restored_tab(p, state.archives.get(k).and_then(Option::as_ref));
+                if tab.archive.is_none()
+                    && let (Some(q), Some(label)) = (query, label)
+                {
+                    tab.search.text = q.clone();
+                    tab.search.label = Some(label);
+                    tab.search.now();
+                }
+                tab
+            })
+            .collect();
+        TabSet::from_vec(tabs, state.active)
     }
 }

@@ -32,6 +32,7 @@ pub(crate) struct ExtraWindow {
     /// Keeps Ctrl+C/X/V and Shift+Delete working on files in this window.
     input: Option<WindowInput>,
     outer: Option<Rect>,
+    inner: Option<Rect>,
     maximized: bool,
     close: bool,
 }
@@ -74,7 +75,16 @@ pub(crate) struct Windows {
     pub(crate) foreign_drop: Option<std::path::PathBuf>,
     /// When an item drag left the app's windows, if it's outside them now.
     pub(crate) outside_since: Option<std::time::Instant>,
+    /// Where the main window is, for the session: left, top (outer), width, height (inner).
+    pub(crate) main_place: Option<[f32; 4]>,
+    pub(crate) main_maximized: bool,
     next: u64,
+}
+
+/// Left, top (outer, screen points), width, height (inner), as tool windows save theirs.
+fn place(outer: Option<Rect>, inner: Option<Rect>) -> Option<[f32; 4]> {
+    let (outer, inner) = (outer?, inner?);
+    Some([outer.min.x, outer.min.y, inner.width(), inner.height()])
 }
 
 impl Windows {
@@ -120,6 +130,53 @@ impl App {
                 v.maximized.unwrap_or(false),
             )
         });
+        self.push_window(WindowNav::new(left, right), at, size, maximized);
+        self.windows.focused = self.windows.list.last().map(|w| w.id);
+    }
+
+    /// Opens the windows a session saved besides the main one, where they were.
+    pub(super) fn restore_windows(
+        &mut self,
+        saved: &[crate::session::WindowState],
+        home: &std::path::Path,
+    ) {
+        for state in saved {
+            let mut side = |i: usize| {
+                let mut side = Side::new(self.make_tab(home.to_path_buf(), true));
+                if let Some(tabs) =
+                    self.restored_tabs(state.sides.get(i).cloned().unwrap_or_default())
+                {
+                    side.tabs = tabs;
+                }
+                side
+            };
+            let (left, right) = (side(0), side(1));
+            let nav = WindowNav::restored(
+                left,
+                right,
+                state.split,
+                state.split_ratio,
+                state.active_side,
+            );
+            let place = state
+                .place
+                .filter(|p| crate::ui::widgets::on_screen(&self.ctx, *p));
+            self.push_window(
+                nav,
+                place.map(|p| egui::pos2(p[0], p[1])),
+                place.map(|p| Vec2::new(p[2], p[3])),
+                state.maximized,
+            );
+        }
+    }
+
+    fn push_window(
+        &mut self,
+        nav: WindowNav,
+        at: Option<egui::Pos2>,
+        size: Option<Vec2>,
+        maximized: bool,
+    ) {
         self.windows.next += 1;
         let first_title = format!("Lucis Rover \u{2060}{}", self.windows.next);
         let mut builder = ViewportBuilder::default()
@@ -144,7 +201,7 @@ impl App {
         }
         self.windows.list.push(ExtraWindow {
             id,
-            nav: WindowNav::new(left, right),
+            nav,
             title: String::new(),
             builder,
             first_title,
@@ -152,10 +209,70 @@ impl App {
             searches: 30,
             input: None,
             outer: None,
+            inner: None,
             maximized,
             close: false,
         });
-        self.windows.focused = Some(id);
+    }
+
+    /// Every window besides the main one, for the session.
+    pub(super) fn window_states(&self) -> Vec<crate::session::WindowState> {
+        self.windows
+            .list
+            .iter()
+            .map(|w| {
+                let (split, split_ratio, active_side) = w.nav.layout();
+                crate::session::WindowState {
+                    sides: Navigation::window_sides(&w.nav)
+                        .iter()
+                        .map(super::persistence::side_state)
+                        .collect(),
+                    split,
+                    split_ratio,
+                    active_side,
+                    place: place(w.outer, w.inner),
+                    maximized: w.maximized,
+                }
+            })
+            .collect()
+    }
+
+    /// Notes where the main window is; call while drawing it.
+    pub(super) fn track_main_window(&mut self, ctx: &egui::Context) {
+        ctx.input(|i| {
+            let v = i.viewport();
+            if let Some(p) = place(v.outer_rect, v.inner_rect) {
+                self.windows.main_place = Some(p);
+            }
+            self.windows.main_maximized = v.maximized.unwrap_or(self.windows.main_maximized);
+        });
+    }
+
+    /// Opens `path` in a new tab of the window used last and brings that window forward.
+    pub(super) fn open_tab_in_last_used(&mut self, path: PathBuf) {
+        let at = self
+            .windows
+            .focused
+            .and_then(|id| self.windows.list.iter().position(|w| w.id == id));
+        let Some(i) = at else {
+            let side = self.navigation.active;
+            self.open_tab(side, path, true);
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            return;
+        };
+        let mut window = self.windows.list.remove(i);
+        self.navigation.swap_window(&mut window.nav);
+        let side = self.navigation.active;
+        self.open_tab(side, path, true);
+        self.navigation.swap_window(&mut window.nav);
+        let id = window.id;
+        self.windows.list.insert(i, window);
+        self.ctx
+            .send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
+        self.ctx
+            .send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
     }
 
     /// Runs `work` once in each window other than the main one, with its tabs swapped in.
@@ -259,6 +376,7 @@ impl App {
             let v = i.viewport();
             window.close = v.close_requested();
             window.outer = v.outer_rect.or(window.outer);
+            window.inner = v.inner_rect.or(window.inner);
             window.maximized = v.maximized.unwrap_or(window.maximized);
         });
     }

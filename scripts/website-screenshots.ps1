@@ -155,7 +155,7 @@ try {
         # the snapshot exits before it is confirmed, and the fixture guard verifies nothing changed.
         'delete'     = @{ keys = (Select-Item $file.notes) + '|shift+delete' }
         # The host profile prompt can show user/machine names, so start a profile-free shell.
-        'terminal'   = @{ keys = 'ctrl+backtick|' + ((@('move:5,5') * 12) -join '|') + '|text:pwsh -NoProfile -NoLogo|enter|' + ((@('move:5,5') * 8) -join '|') + '|text:Clear-Host|enter|' + ((@('move:5,5') * 3) -join '|') + '|text:Get-ChildItem -Name|enter'; delay = 5000 }
+        'terminal'   = @{ keys = 'ctrl+backtick|' + ((@('move:5,5') * 40) -join '|') + '|text:pwsh -NoProfile -NoLogo|enter|' + ((@('move:5,5') * 8) -join '|') + '|text:Clear-Host|enter|' + ((@('move:5,5') * 3) -join '|') + '|text:Get-ChildItem -Name|enter'; delay = 5000 }
         'storage'    = @{ keys = Palette 'Open storage dashboard'; cropHeight = 1050 }
         'cloud'      = @{ keys = Palette 'Add cloud connection' }
         'mapdrive'   = @{ keys = Palette 'Map network drive' }
@@ -198,6 +198,8 @@ try {
         $start.Arguments = "`"$left`""
         $start.Environment['LUCIS_ROVER_CONFIG_DIR'] = $config
         $start.Environment['LUCIS_ROVER_RENDERER'] = $Renderer
+        # Tool windows open as their own OS windows; the capture is one frame of the main window.
+        $start.Environment['LUCIS_ROVER_SNAPSHOT_EMBED'] = '1'
         $start.Environment['LUCIS_ROVER_SNAPSHOT'] = $bmpPath
         $start.Environment['LUCIS_ROVER_SNAPSHOT_DELAY'] = $(if ($s.delay) { "$($s.delay)" } else { '3500' })
         $start.Environment['LUCIS_ROVER_TEST_KEYS'] = "$($s['keys'])"

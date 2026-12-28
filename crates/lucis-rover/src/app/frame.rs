@@ -232,6 +232,7 @@ impl eframe::App for App {
             self.notify(error);
         }
         let loading = self.window_frame(ui, None);
+        self.track_main_window(&ctx);
         self.draw_windows(&ctx);
         self.finish_quit();
         self.services.column_cache.end_frame();

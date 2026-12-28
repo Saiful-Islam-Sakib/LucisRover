@@ -2,7 +2,6 @@
 
 use std::{io, path::PathBuf, sync::mpsc};
 
-use eframe::egui;
 use lucis_rover_platform::pipe::Server;
 
 use super::App;
@@ -97,14 +96,8 @@ impl App {
             if new_window {
                 self.open_window(path);
             } else {
-                let side = self.navigation.active;
-                self.open_tab(side, path, true);
+                self.open_tab_in_last_used(path);
             }
-        }
-        if !new_window {
-            self.ctx
-                .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
 }
