@@ -48,19 +48,6 @@ pub(crate) struct DriveLook {
     pub detail: Option<String>,
 }
 
-fn color_for(snap: &Snapshot, disk: &Disk, part: &Partition) -> Color32 {
-    let linux = part.ptype.is_linux() || part.probed.as_ref().is_some_and(|f| f.kind.is_linux());
-    if linux {
-        Color32::from_rgb(222, 132, 44)
-    } else if part.ptype.is_system() {
-        Color32::from_rgb(112, 116, 128)
-    } else if snap.volume_of(disk, part).is_some_and(|v| v.fs.is_some()) {
-        Color32::from_rgb(66, 125, 214)
-    } else {
-        Color32::from_rgb(140, 96, 190)
-    }
-}
-
 const FREE_COLOR: Color32 = Color32::from_rgb(70, 74, 80);
 
 pub(super) fn health_text(h: Health) -> (&'static str, Color32) {
@@ -500,7 +487,7 @@ fn disk_card(ui: &mut Ui, snap: &Snapshot, disk: &Disk, st: &Storage, actions: &
             .num_columns(6)
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
-                for h in ["Partition", "Type", "Size", "Used", "Status", ""] {
+                for h in ["Partition", "Type", "Size", "Used", "Status", "Actions"] {
                     ui.label(RichText::new(h).small().strong());
                 }
                 ui.end_row();
@@ -579,7 +566,7 @@ fn partition_row(
     let resp = ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
         ui.painter()
-            .rect_filled(r, 2.0, color_for(snap, disk, part));
+            .rect_filled(r, 2.0, crate::theme::segment::color(i));
         ui.selectable_label(selected, name.as_str())
     });
     if resp.inner.clicked() {
@@ -616,8 +603,10 @@ fn partition_row(
         }
     }
     ui.label(status(snap, disk, part, vol));
-    // Wraps so the last button (Unmount for a mounted Linux partition) stays inside the dialog.
-    ui.horizontal_wrapped(|ui| {
+    // Icon-only actions on one line keep the table inside the window; the last column takes
+    // the rest of the row so the table is as wide as the bar above it.
+    ui.horizontal(|ui| {
+        ui.set_min_width(ui.available_width());
         let linux =
             part.ptype.is_linux() || part.probed.as_ref().is_some_and(|fs| fs.kind.is_linux());
         if linux {
@@ -631,11 +620,12 @@ fn partition_row(
             });
             if let Some(mount) = mounted {
                 let distro = mount.distro.clone();
-                if ui
-                    .add_enabled(
-                        available,
-                        egui::Button::new(if busy { "Working…" } else { "Check mount" }).small(),
-                    )
+                if row_action(
+                    ui,
+                    crate::theme::glyph::SEARCH,
+                    if busy { "Working…" } else { "Check mount" },
+                    available,
+                )
                     .on_hover_text("Read-only check of the current source and access mode. This does not stop or prove the exit of an earlier Linux command.")
                     .clicked()
                 {
@@ -651,8 +641,7 @@ fn partition_row(
                             .small()
                             .color(ui.visuals().warn_fg_color),
                     );
-                    if ui
-                        .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Forget record").small())
+                    if row_action(ui, crate::theme::glyph::DELETE, "Forget record", available)
                         .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
                         .clicked()
                     {
@@ -661,8 +650,7 @@ fn partition_row(
                     return;
                 }
                 let path = crate::wsl::mount_path(&distro, disk.number, part.number);
-                if ui
-                    .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::LINUX, "Open Linux").small())
+                if row_action(ui, crate::theme::glyph::LINUX, "Open Linux", available)
                     .clicked()
                 {
                     actions.push(Action::Open(path));
@@ -677,8 +665,7 @@ fn partition_row(
                     .weak(),
                 );
                 if mount.writable {
-                    if ui
-                        .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::LOCK, "Make read-only"))
+                    if row_action(ui, crate::theme::glyph::LOCK, "Make read-only", available)
                         .clicked()
                     {
                         actions.push(Action::RemountLinux(
@@ -688,8 +675,7 @@ fn partition_row(
                             false,
                         ));
                     }
-                } else if ui
-                    .add_enabled(available, crate::ui::widgets::icon_text(crate::theme::glyph::UNLOCK, "Make writable…"))
+                } else if row_action(ui, crate::theme::glyph::UNLOCK, "Make writable…", available)
                     .clicked()
                 {
                     actions.push(Action::ConfirmWritable(
@@ -699,11 +685,12 @@ fn partition_row(
                         true,
                     ));
                 }
-                if ui
-                    .add_enabled(
-                        available,
-                        egui::Button::new(if busy { "Working…" } else { "Unmount" }),
-                    )
+                if row_action(
+                    ui,
+                    crate::theme::glyph::EJECT,
+                    if busy { "Working…" } else { "Unmount" },
+                    available,
+                )
                     .clicked()
                 {
                     actions.push(Action::UnmountLinux(disk.clone(), part.clone(), distro));
@@ -712,16 +699,18 @@ fn partition_row(
                 let blocked = linux_mount_block(snap, disk, part);
                 let enabled = available && st.selected_distro.is_some() && blocked.is_none();
                 let why = blocked.unwrap_or("Select a normal WSL 2 distribution first.");
-                if ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(if busy {
-                            "Mounting…"
-                        } else {
-                            "Mount read-only"
-                        }),
-                    )
-                    .on_disabled_hover_text(why)
+                if row_action(
+                    ui,
+                    crate::theme::glyph::MAP_DRIVE,
+                    if !enabled {
+                        why
+                    } else if busy {
+                        "Mounting…"
+                    } else {
+                        "Mount read-only"
+                    },
+                    enabled,
+                )
                     .clicked()
                     && let Some(distro) = &st.selected_distro
                 {
@@ -733,9 +722,12 @@ fn partition_row(
                     ));
                 }
                 if !busy
-                    && ui
-                        .add_enabled(enabled, crate::ui::widgets::icon_text(crate::theme::glyph::UNLOCK, "Mount read-write…"))
-                        .on_disabled_hover_text(why)
+                    && row_action(
+                        ui,
+                        crate::theme::glyph::UNLOCK,
+                        if enabled { "Mount read-write…" } else { why },
+                        enabled,
+                    )
                         .clicked()
                     && let Some(distro) = &st.selected_distro
                 {
@@ -751,13 +743,13 @@ fn partition_row(
         if st.manage && !part.ptype.is_system() && disk_change_block(snap, disk).is_none() {
             use crate::diskmgmt_ui::{DiskOpKind, free_after, part_ref};
             let pr = part_ref(disk, part);
-            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DRIVE, "Format…").small()).clicked() {
+            if row_action(ui, crate::theme::glyph::DRIVE, "Format…", true).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Format {
                     part: pr.clone(),
                     name: name.clone(),
                 }));
             }
-            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::RESIZE, "Resize…").small()).clicked() {
+            if row_action(ui, crate::theme::glyph::RESIZE, "Resize…", true).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Resize {
                     part: pr.clone(),
                     name: name.clone(),
@@ -765,7 +757,7 @@ fn partition_row(
                     max: part.length + free_after(disk, i),
                 }));
             }
-            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Delete…").small()).clicked() {
+            if row_action(ui, crate::theme::glyph::DELETE, "Delete…", true).clicked() {
                 actions.push(Action::DiskOp(DiskOpKind::Delete {
                     part: pr,
                     name: name.clone(),
@@ -774,13 +766,13 @@ fn partition_row(
         }
         if let Some(v) = vol {
             if let Some(mp) = v.mount_points.first()
-                && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open").small()).clicked()
+                && row_action(ui, crate::theme::glyph::OPEN, "Open", true).clicked()
             {
                 actions.push(Action::Open(PathBuf::from(mp)));
             }
             if v.fs.is_some()
                 && !part.ptype.is_system()
-                && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::ADD, "Add mount point…").small()).clicked()
+                && row_action(ui, crate::theme::glyph::ADD, "Add mount point…", true).clicked()
             {
                 actions.push(Action::AddMountPoint(v.path.clone()));
             }
@@ -794,8 +786,7 @@ fn partition_row(
                         .next()
                         .is_some_and(|letter| !letter.eq_ignore_ascii_case(&'C'))
                 {
-                    if ui
-                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::REMOVE, &format!("Remove {}:", mount_point.chars().next().unwrap())).small())
+                    if row_action(ui, crate::theme::glyph::REMOVE, &format!("Remove {}:", mount_point.chars().next().unwrap()), true)
                         .clicked()
                     {
                         actions.push(Action::RemoveMountPoint {
@@ -803,7 +794,7 @@ fn partition_row(
                             mount_point: mount_point.clone(),
                         });
                     }
-                } else if mount_point.len() > 3 && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REMOVE, "Remove folder mount").small()).clicked()
+                } else if mount_point.len() > 3 && row_action(ui, crate::theme::glyph::REMOVE, "Remove folder mount", true).clicked()
                 {
                     actions.push(Action::RemoveMountPoint {
                         volume_path: v.path.clone(),
@@ -879,7 +870,7 @@ fn partition_bar(
                 if resp.clicked() {
                     actions.push(Action::Select(disk.number, i));
                 }
-                (color_for(snap, disk, p), l1, tip)
+                (crate::theme::segment::color(i), l1, tip)
             }
         };
         let selected =
@@ -945,8 +936,7 @@ fn orphaned_records(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Ve
                 "Disk {} partition {} in {}",
                 record.disk_number, record.partition_number, record.distro
             ));
-            if ui
-                .add_enabled(!st.actions_running(), crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Forget record").small())
+            if row_action(ui, crate::theme::glyph::DELETE, "Forget record", !st.actions_running())
                 .on_hover_text("Removes Lucis Rover's record of this Linux mount without running a Linux command. Use it only when the disk is no longer attached to WSL: restarting Windows or running wsl --shutdown detaches every disk.")
                 .clicked()
             {
@@ -987,37 +977,25 @@ fn other_volumes(ui: &mut Ui, snap: &Snapshot, st: &Storage, actions: &mut Vec<A
                 ui.horizontal(|ui| {
                     if let Some(mp) = v.mount_points.first()
                         && v.fs.is_some()
-                        && ui
-                            .add(
-                                crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open")
-                                    .small(),
-                            )
-                            .clicked()
+                        && row_action(ui, crate::theme::glyph::OPEN, "Open", true).clicked()
                     {
                         actions.push(Action::Open(PathBuf::from(mp)));
                     }
                     if v.fs.is_some()
                         && v.drive_type != DriveType::Optical
-                        && ui
-                            .add(
-                                crate::ui::widgets::icon_text(
-                                    crate::theme::glyph::ADD,
-                                    "Add mount point…",
-                                )
-                                .small(),
-                            )
+                        && row_action(ui, crate::theme::glyph::ADD, "Add mount point…", true)
                             .clicked()
                     {
                         actions.push(Action::AddMountPoint(v.path.clone()));
                     }
                     if let Some(l) = v.letter()
-                        && ui
-                            .add_enabled(
-                                !st.actions_running(),
-                                crate::ui::widgets::icon_text(crate::theme::glyph::EJECT, "Eject")
-                                    .small(),
-                            )
-                            .clicked()
+                        && row_action(
+                            ui,
+                            crate::theme::glyph::EJECT,
+                            "Eject",
+                            !st.actions_running(),
+                        )
+                        .clicked()
                     {
                         actions.push(Action::Eject(l));
                     }
@@ -1053,16 +1031,20 @@ fn aliases(ui: &mut Ui, snap: &Snapshot, actions: &mut Vec<Action>) {
                 });
                 ui.label(RichText::new(kind).weak());
                 if !m.target.as_os_str().is_empty()
-                    && ui
-                        .add(
-                            crate::ui::widgets::icon_text(crate::theme::glyph::OPEN, "Open target")
-                                .small(),
-                        )
-                        .clicked()
+                    && row_action(ui, crate::theme::glyph::OPEN, "Open target", true).clicked()
                 {
                     actions.push(Action::Open(m.target.clone()));
                 }
                 ui.end_row();
             }
         });
+}
+
+/// A table row's action: an icon with its label as tooltip and accessible name, so a row's
+/// actions stay on one line.
+fn row_action(ui: &mut Ui, g: char, label: &str, enabled: bool) -> egui::Response {
+    use crate::ui::widgets::ButtonRole;
+    crate::theme::icon_button_sized(ui, g, enabled, 26.0, 13.0)
+        .on_hover_text(label)
+        .button_role(label)
 }

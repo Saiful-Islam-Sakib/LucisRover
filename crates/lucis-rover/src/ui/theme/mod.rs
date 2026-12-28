@@ -36,4 +36,6 @@ pub(crate) mod colors;
 
 pub(crate) mod contrast;
 
+pub(crate) mod segment;
+
 pub(crate) mod status;

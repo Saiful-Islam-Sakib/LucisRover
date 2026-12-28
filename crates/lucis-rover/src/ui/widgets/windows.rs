@@ -100,8 +100,8 @@ pub(crate) fn tool_window(
                     }
                 }
             }
-            // The main window's look: the title bar on the wallpaper and the content on a glass
-            // sheet over it, or a solid fill in the classic look.
+            // The main window's look: the title bar on the wallpaper and the content on the same
+            // translucent glass panel as its panes, or a solid fill in the classic look.
             crate::theme::paint_wallpaper(&ctx, &t);
             let glass = own && t.liquid.is_some();
             let fill = if glass {
@@ -121,9 +121,11 @@ pub(crate) fn tool_window(
                     sheet.max - egui::vec2(gap, gap),
                 );
                 if glass {
-                    theme::paint_glass_sheet(ui.painter(), ctx.content_rect(), sheet, 10.0, &t);
+                    theme::glass_panel(ui.painter(), sheet, t.card_radius(), &t, 1.0);
                 }
                 ui.scope_builder(egui::UiBuilder::new().max_rect(sheet.shrink(12.0)), |ui| {
+                    // Nothing draws past the panel, even content wider than the window.
+                    ui.set_clip_rect(sheet.intersect(ui.clip_rect()));
                     ui.set_min_size(ui.available_size());
                     add(ui);
                 });

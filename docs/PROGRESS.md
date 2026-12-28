@@ -12,6 +12,14 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Tool window glass and Storage row actions (2026-12-28):**
+From the owner's annotated screenshot of the Storage window (items 1 and 2; item 3, space for network and cloud drive letters, was declined).
+- The tool window's content panel looked solid: it used `paint_glass_sheet`, the opaque backing meant for the Settings sheet. It now uses `glass_panel`, the same translucent panel as the main window's panes, and the content is clipped to the panel so nothing draws past its edge.
+- Storage's partition, Linux mount, disk management, disc and drive-letter rows wrapped their text buttons (Open over Add mount point…), which widened the table past the panel. Their actions are now icon-only buttons on one line (`row_action` in `features/storage/view.rs`), named and explained by their tooltips; a disabled mount action's tooltip says why. Header actions (Rescan, Health…, Eject disk, New partition…) keep their labels.
+- Owner follow-up: partitions were hard to tell apart (every NTFS partition the same blue, every system partition the same grey), and the narrower actions column left the table short of the bar. Each partition now has its own colour from `ui/theme/segment.rs`, in the bar and its table swatch (free space stays grey); a test checks neighbours differ and white labels keep 4.5:1. The actions column takes the rest of the row, so the table is as wide as the bar. The actions column has an "Actions" header like the others.
+- Checks: fmt, clippy `-D warnings`; tests; ui-smoke 1024x760 wgpu and glow; perf gate.
+- Live in `LucisTest` (debug build): Storage at the owner's saved 820 px width showed the translucent panel and the C: row's Open and Add mount point as icons on one line, inside the panel; then the four partitions in four colours and the table as wide as the bar. Linux mount and disk management rows weren't shown live (no Linux partition; Disk management off).
+
 **Tool windows in the app's look, placements kept (2026-12-28):**
 The owner found the separate windows' native title bars out of keeping with the app.
 - `ui/widgets/windows.rs` `tool_window`: the native frame is off; the window draws the app's title bar (app icon, title, drag to move, double-click to maximize, the main window's minimize/maximize/close from `chrome::caption_buttons`) and resizes from its edges (`chrome::edge_resize`). In the glass look the title bar sits on the wallpaper and the content on a glass sheet (`paint_glass_sheet`), as in the main window; the classic look keeps a solid fill. Rounded corners and the drop shadow come from `lucis_rover_platform::appearance::style_window_titled`, which finds this thread's window by its title.
