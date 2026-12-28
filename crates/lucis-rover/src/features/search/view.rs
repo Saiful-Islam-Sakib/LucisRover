@@ -266,7 +266,7 @@ fn footer(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Vec<Ac
                     });
                 }
             });
-            if ghost_button(ui, t, None, "Reset", false)
+            if ghost_button(ui, t, Some(crate::theme::glyph::UNDO), "Reset", false)
                 .on_hover_text("Clear all fields and filters")
                 .clicked()
             {

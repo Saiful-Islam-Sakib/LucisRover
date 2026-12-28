@@ -49,6 +49,8 @@ pub struct Session {
     /// Files and folders collected in the sidebar basket.
     #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub basket: Vec<PathBuf>,
+    /// Where each tool window (Storage, Properties…) was last left.
+    pub tool_windows: std::collections::BTreeMap<String, [f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,6 +205,17 @@ mod tests {
             push_recent(&mut r, Path::new(p));
         }
         assert_eq!(r, [PathBuf::from("a"), PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn tool_window_places_round_trip_and_older_files_load() {
+        let mut s = Session::default();
+        s.tool_windows
+            .insert("storage".into(), [-1200.0, 40.0, 720.0, 520.0]);
+        let back: Session = serde_json::from_str(&s.to_json().unwrap()).unwrap();
+        assert_eq!(back.tool_windows, s.tool_windows);
+        let old: Session = serde_json::from_str(r#"{"version":1,"split":true}"#).unwrap();
+        assert!(old.split && old.tool_windows.is_empty());
     }
 
     #[test]

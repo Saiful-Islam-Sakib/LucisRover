@@ -98,7 +98,13 @@ pub(in crate::features::settings) fn search(
             Phase::Failed(e) => format!("The content index failed: {e}"),
         };
         row(ui, t, "Content index", &status, |ui| {
-            if ui.button("Rebuild").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::REFRESH,
+                    "Rebuild",
+                ))
+                .clicked()
+            {
                 outcome.rebuild = true;
             }
         });
@@ -124,7 +130,13 @@ pub(in crate::features::settings) fn search(
         if edit.changed() {
             s.content_exclude = text.split('\n').map(str::to_owned).collect();
         }
-        if ui.small_button("Reset to defaults").clicked() {
+        if ui
+            .add(
+                crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Reset to defaults")
+                    .small(),
+            )
+            .clicked()
+        {
             s.content_exclude = crate::content_svc::DEFAULT_EXCLUDES
                 .iter()
                 .map(|x| (*x).to_owned())

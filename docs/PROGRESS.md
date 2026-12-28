@@ -12,6 +12,33 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Tool windows in the app's look, placements kept (2026-12-28):**
+The owner found the separate windows' native title bars out of keeping with the app.
+- `ui/widgets/windows.rs` `tool_window`: the native frame is off; the window draws the app's title bar (app icon, title, drag to move, double-click to maximize, the main window's minimize/maximize/close from `chrome::caption_buttons`) and resizes from its edges (`chrome::edge_resize`). In the glass look the title bar sits on the wallpaper and the content on a glass sheet (`paint_glass_sheet`), as in the main window; the classic look keeps a solid fill. Rounded corners and the drop shadow come from `lucis_rover_platform::appearance::style_window_titled`, which finds this thread's window by its title.
+- Placements (outer position, inner size) are remembered per window and saved in `session.json` (`tool_windows`); a saved place is used only if `appearance::on_a_monitor` finds it on a connected monitor, else the window opens centred over the app. Older session files load without it (test `tool_window_places_round_trip_and_older_files_load`).
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked --no-fail-fast` all passed; ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build): Storage opened with the app's title bar, the wallpaper behind it and a glass sheet under its content; its place was written to `session.json` (268, 178, 820×560); after moving that entry to (900, 420) and restarting, Storage reopened there. Dragging and edge-resizing by mouse, minimize/maximize, other tool windows, and the rounded corners (the VM's display draws square corners for the main window too) weren't checked live.
+
+**Icons on every button (2026-12-28):**
+The owner asked for more icons than text on buttons (clear, start, stop, close…).
+- `ui/widgets/buttons.rs` `icon_text(glyph, label)`: an ordinary egui `Button` with a painted Fluent glyph before the label (as context menus' `mi` does), so `.small()`, `.fill()`, `.shortcut_text()` and `add_enabled` keep working and UI Automation names it by the label alone; the label never wraps. New glyphs: Save, Stop, Clear, Previous, Next, Zoom in, Folder open, Unlock, Lock, Connect, Power, Resize, Remove.
+- About 160 text buttons across 40 files now use it, each label mapped to one glyph (Cancel/Close → ✕, Retry/Rescan/Rebuild → refresh, Clear… → clear, Open/Show folder → open, Stop, Start/Resume/Keep running → play, Save, Discard/Forget → delete, and so on); `ghost_button`s that had no icon got one. Icon-only with tooltips: the transfer bar's Pause/Resume and queue order (▲/▼ were Unicode text), the table preview's First/Previous/Next/Last page, and Keyboard shortcuts' add (+). "⏏ Eject", "▶ Run queue" and "⏸ Hold queue" lost their Unicode symbols for glyphs. The "More" menu's folded commands now carry menu icons.
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked --no-fail-fast` all passed (one run hung in the launcher's `rollback` test binary for 20 minutes; it passed alone in 3 s and on the rerun, so it looks intermittent); ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build): Storage showed Rescan, Health…, Open, Add mount point… and Open target with icons on one line; Settings › Search showed Rebuild with its icon, and UI Automation named it "Rebuild" (no glyph code point in any of 75 button names). Other dialogs were only compiled and linted.
+
+**List crash, refresh jitter, Activity without indexing (2026-12-28):**
+From the owner's report of a crash in `LucisTest` and a jittering list while copying.
+- Crash (`crash-20261228-025952.txt`, debug build): `index out of bounds: the len is 256 but the index is 2824` in `Pane::cursor_pos` (`pane.rs:554`). While a folder streams in, a re-selected item gets the cursor as its batch arrives, but the position map is rebuilt only every 150 ms, so the cursor pointed past it. `cursor_pos` and the Shift+click anchor now treat an index past the map as "not shown yet". Test: `cursor_on_an_entry_newer_than_the_view_is_not_a_crash`.
+- Jitter: every folder change (at most every 400 ms during a copy) re-listed the folder in place: the state went to Loading (tab spinner, "Loading… n" in the status bar), the list emptied on the first batch and refilled in 150 ms steps, so rows flickered. A refresh of the shown folder now collects the new listing aside (`staged`) and swaps it in when complete; state, selection and scroll stay as they were, and `Pane::is_listing` covers both kinds of listing. Navigating to a folder still shows Loading. Test: `refresh_keeps_the_shown_list_until_the_new_one_is_complete`; test helpers that waited for Loading now wait for `is_listing`.
+- Activity no longer lists search indexing (owner): `WorkStatus::activity_labels` leaves out the Background kind; the close prompt still names it.
+- Checks: fmt, clippy `-D warnings`; `cargo test --workspace --locked` all passed; ui-smoke 1024x760 wgpu and glow; perf gate within budget.
+- Live in `LucisTest` (debug build), 20,000 × 4 KB copy into the open folder: the tab kept its folder icon, the status bar showed "Listed in … ms" and the count rose without the rows blanking; the transfer bar and Activity row matched. No new crash report.
+
+**Activity back as a panel (2026-12-28):**
+The owner found the separate Activity window out of keeping with the app's look and asked for the earlier panel, adjusted so no scrollbar appears for overflow. Activity is again the in-app panel under its toolbar button; its list now uses the room below the button down to the window's bottom (it was capped at 420 px), and each transfer's title wraps on its own line with its status and Pause/Cancel below, so nothing clips. The other tool windows stay separate windows.
+- Checks: fmt, clippy `-D warnings`; tests; ui-smoke `activity` scene shows the panel again.
+- Live in `LucisTest` (debug build): the panel showed "Indexing file contents" with progress and the wrapped "Copied 6 items to dst" row, with no scrollbar. A running transfer row wasn't seen live: the 24 GB same-disk copy finished in seconds.
+
 **Design system documented (2026-12-28):**
 The owner asked for a design system that future UI work follows. The app already had one in code, so this writes it down and guards it instead of adding a second.
 - `docs/DESIGN_SYSTEM.md`: which colours, text sizes, spacing, widgets and window kinds to use, and a checklist. `CLAUDE.md` and `CONTRIBUTING.md` require reading it before UI work.

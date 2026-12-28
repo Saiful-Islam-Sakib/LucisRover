@@ -36,19 +36,19 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
                     } else if issue.reviewing {
                         ui.label("Review captured the existing primary and recovery entries. Continuing preserves both exact files and a copy of the current in-memory state, then saves the current state as the new primary. It does not merge external changes or replay file operations.");
                         ui.horizontal(|ui| {
-                            if ui.button("Preserve files and save current state").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SHIELD, "Preserve files and save current state")).clicked() {
                                 action = Some(Action::Preserve(issue.id));
                             }
-                            if ui.button("Cancel review").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel review")).clicked() {
                                 action = Some(Action::Cancel(issue.id));
                             }
                         });
                     } else if issue.error.is_some() {
                         ui.horizontal(|ui| {
-                            if ui.button("Retry saving").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Retry saving")).clicked() {
                                 action = Some(Action::Retry(issue.id));
                             }
-                            if ui.button("Review recovery").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SHIELD, "Review recovery")).clicked() {
                                 action = Some(Action::Review(issue.id));
                             }
                         });
@@ -59,11 +59,11 @@ pub(super) fn show(ctx: &egui::Context, issues: &[ConfigIssue]) -> Option<Action
                         for path in &issue.preserved {
                             ui.label(path.display().to_string());
                         }
-                        if ui.button("Done").clicked() {
+                        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CHECK, "Done")).clicked() {
                             action = Some(Action::Dismiss(issue.id));
                         }
                     }
-                    if issue.path.is_some() && ui.button("Show configuration folder").clicked() {
+                    if issue.path.is_some() && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::FOLDER_OPEN, "Show configuration folder")).clicked() {
                         action = Some(Action::Folder(issue.id));
                     }
                 }

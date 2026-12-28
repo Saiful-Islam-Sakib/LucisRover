@@ -107,10 +107,7 @@ impl App {
                     tab.watch.follow(folder, &ctx);
                 }
                 // Hidden tabs keep the change flag and refresh once they're shown again.
-                if shown
-                    && !matches!(tab.pane.state(), LoadState::Loading)
-                    && tab.watch.take_due(&ctx)
-                {
+                if shown && !tab.pane.is_listing() && tab.watch.take_due(&ctx) {
                     tab.search.refresh(&mut tab.pane);
                     ctx.request_repaint();
                 }

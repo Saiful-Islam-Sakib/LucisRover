@@ -16,7 +16,7 @@ mod switches;
 mod windows;
 
 pub(crate) use badges::{badge_dot, label_badge, letter_badge, pointer_badge};
-pub(crate) use buttons::{ghost_button, primary_button};
+pub(crate) use buttons::{ghost_button, icon_text, primary_button};
 pub(crate) use cards::{card, empty_state};
 pub(crate) use chips::{chip, info_chip, pill, pill_at};
 pub(crate) use commands::{
@@ -33,4 +33,4 @@ pub(crate) use sidebar::{capacity_bar, side_heading, side_item};
 pub(crate) use surfaces::field_fill;
 pub(crate) use swatches::swatch;
 pub(crate) use switches::{plain_switch, switch};
-pub(crate) use windows::tool_window;
+pub(crate) use windows::{placements, restore_placements, tool_window};

@@ -108,6 +108,17 @@ impl WorkStatus {
             .collect()
     }
 
+    /// What Activity lists: running work without the search indexes, which keep themselves up to date.
+    pub(crate) fn activity_labels(&self) -> Vec<&'static str> {
+        OWNERS
+            .iter()
+            .filter(|owner| {
+                !owner.label.is_empty() && owner.kind != Kind::Background && (owner.running)(self)
+            })
+            .map(|owner| owner.label)
+            .collect()
+    }
+
     /// The running work the user started (not background reads), for Activity's ended list.
     pub(crate) fn user_labels(&self) -> Vec<&'static str> {
         OWNERS
@@ -185,6 +196,7 @@ mod tests {
             ["Calculating checksums", "Indexing names for search"]
         );
         assert_eq!(indexing.user_labels(), ["Calculating checksums"]);
+        assert_eq!(indexing.activity_labels(), ["Calculating checksums"]);
         assert!(!indexing.readers_running() && !indexing.close_work());
     }
 

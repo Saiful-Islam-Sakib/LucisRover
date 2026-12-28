@@ -65,7 +65,11 @@ pub struct Pane {
     filter: String,
     cursor: Option<usize>,
     anchor: Option<usize>,
-    replace_on_batch: bool,
+    /// A refresh of the shown folder collects its listing here and swaps it in when complete,
+    /// so the visible list never empties, shows Loading or jumps while it runs.
+    staged: Option<Vec<Entry>>,
+    /// Scroll to the cursor once the listing completes (a new folder or newly created items).
+    scroll_on_done: bool,
     pending_select: HashSet<PathBuf>,
     pending_cursor: Option<PathBuf>,
     scroll_request: bool,
@@ -94,7 +98,8 @@ impl Pane {
             filter: String::new(),
             cursor: None,
             anchor: None,
-            replace_on_batch: false,
+            staged: None,
+            scroll_on_done: false,
             pending_select: HashSet::new(),
             pending_cursor: None,
             scroll_request: false,
@@ -204,6 +209,7 @@ impl Pane {
         self.load(p, true, None);
         self.pending_select = paths.iter().cloned().collect();
         self.pending_cursor = paths.first().cloned();
+        self.scroll_on_done = true;
     }
 
     /// Position of the visible item with this path.
@@ -221,33 +227,40 @@ impl Pane {
             self.filter.clear();
             self.pending_select.clear();
             self.pending_cursor = None;
-            self.replace_on_batch = false;
+            self.staged = None;
             self.state = LoadState::Ready {
                 elapsed: Duration::ZERO,
                 skipped: 0,
             };
             return;
         }
-        if keep && self.replace_on_batch {
-            // An earlier refresh hasn't delivered anything yet; keep what it meant to re-select.
-        } else if keep && !matches!(self.state, LoadState::Failed(_)) {
-            self.pending_select = self.selected_entries().map(|e| e.path.clone()).collect();
-            self.pending_cursor = self.cursor.map(|i| self.entries[i].path.clone());
-            self.replace_on_batch = true;
+        let background = keep && matches!(self.state, LoadState::Ready { .. });
+        if background {
+            if self.staged.is_none() {
+                self.pending_select = self.selected_entries().map(|e| e.path.clone()).collect();
+                self.pending_cursor = self.cursor.map(|i| self.entries[i].path.clone());
+                self.scroll_on_done = false;
+            }
+            // A newer refresh restarts the collection; the shown list stays as it is.
+            self.staged = Some(Vec::new());
         } else {
             self.clear_entries();
             self.filter.clear();
             self.pending_select = select.iter().cloned().collect();
             self.pending_cursor = select;
-            self.replace_on_batch = false;
+            self.staged = None;
+            self.scroll_on_done = true;
         }
         match self.lister.request(path.clone()) {
             Ok(id) => {
                 self.request = id;
-                self.state = LoadState::Loading;
+                if !background {
+                    self.state = LoadState::Loading;
+                }
             }
             Err(error) => {
                 self.request = 0;
+                self.staged = None;
                 self.apply(ListEvent::Failed {
                     id: 0,
                     error: FsError::from_io(&path, &std::io::Error::other(error)),
@@ -311,38 +324,51 @@ impl Pane {
     fn apply(&mut self, ev: ListEvent) {
         match ev {
             ListEvent::Batch { entries, .. } => {
-                if std::mem::take(&mut self.replace_on_batch) {
-                    self.clear_entries();
+                if let Some(staged) = &mut self.staged {
+                    staged.extend(entries);
+                } else {
+                    self.push_entries(entries);
                 }
-                for e in entries {
-                    let idx = self.entries.len();
-                    self.selected.push(self.pending_select.contains(&e.path));
-                    if self.pending_cursor.as_ref() == Some(&e.path) {
-                        self.cursor = Some(idx);
-                        self.anchor = Some(idx);
-                    }
-                    self.entries.push(e);
-                }
-                self.view_dirty = true;
             }
             ListEvent::Done {
                 skipped, elapsed, ..
             } => {
-                if std::mem::take(&mut self.replace_on_batch) {
+                if let Some(staged) = self.staged.take() {
                     self.clear_entries();
+                    self.push_entries(staged);
                 }
                 self.pending_select.clear();
                 self.pending_cursor = None;
                 self.state = LoadState::Ready { elapsed, skipped };
                 self.rebuild_view();
-                self.scroll_request = self.cursor.is_some();
+                self.scroll_request =
+                    std::mem::take(&mut self.scroll_on_done) && self.cursor.is_some();
             }
             ListEvent::Failed { error, .. } => {
                 self.clear_entries();
-                self.replace_on_batch = false;
+                self.staged = None;
                 self.state = LoadState::Failed(error);
             }
         }
+    }
+
+    /// Adds listed entries, restoring the selection and cursor that were asked for.
+    fn push_entries(&mut self, entries: Vec<Entry>) {
+        for e in entries {
+            let idx = self.entries.len();
+            self.selected.push(self.pending_select.contains(&e.path));
+            if self.pending_cursor.as_ref() == Some(&e.path) {
+                self.cursor = Some(idx);
+                self.anchor = Some(idx);
+            }
+            self.entries.push(e);
+        }
+        self.view_dirty = true;
+    }
+
+    /// Whether a listing is being read, including a refresh that keeps the shown list.
+    pub fn is_listing(&self) -> bool {
+        matches!(self.state, LoadState::Loading) || self.staged.is_some()
     }
 
     /// Rebuilds the sorted view if needed; throttled while a large folder is still streaming in.
@@ -446,7 +472,7 @@ impl Pane {
         }
         self.results = true;
         self.filter.clear();
-        self.replace_on_batch = false;
+        self.staged = None;
         self.state = LoadState::Ready {
             elapsed,
             skipped: 0,
@@ -551,7 +577,10 @@ impl Pane {
     }
 
     pub fn cursor_pos(&self) -> Option<usize> {
-        self.cursor.map(|i| self.view_pos[i]).filter(|&p| p != NONE)
+        // `view_pos` lags new entries until the throttled rebuild, so a fresh cursor may be past it.
+        self.cursor
+            .and_then(|i| self.view_pos.get(i).copied())
+            .filter(|&p| p != NONE)
     }
 
     pub fn cursor_entry(&self) -> Option<&Entry> {
@@ -589,7 +618,7 @@ impl Pane {
         if shift {
             let anchor_pos = self
                 .anchor
-                .map(|a| self.view_pos[a])
+                .and_then(|a| self.view_pos.get(a).copied())
                 .filter(|&p| p != NONE)
                 .unwrap_or(pos);
             if !ctrl {
@@ -691,7 +720,7 @@ mod tests {
 
     fn wait(p: &mut Pane) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while matches!(p.state(), LoadState::Loading) {
+        while p.is_listing() {
             assert!(Instant::now() < deadline, "timed out");
             p.poll();
             std::thread::sleep(Duration::from_millis(2));
@@ -725,6 +754,50 @@ mod tests {
             fs::write(d.join(n), n).unwrap();
         }
         TempDir(d)
+    }
+
+    #[test]
+    fn refresh_keeps_the_shown_list_until_the_new_one_is_complete() {
+        let t = fixture("staged");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        p.click(1, false, false);
+        fs::write(t.0.join("c.md"), "x").unwrap();
+        p.refresh();
+        // Mid-refresh the old list, selection and Ready state stay as they were.
+        assert!(p.is_listing());
+        assert!(matches!(p.state(), LoadState::Ready { .. }));
+        assert_eq!(p.len(), 5);
+        assert_eq!(sel(&p), ["a1.txt"]);
+        wait(&mut p);
+        assert_eq!(p.len(), 6);
+        assert_eq!(sel(&p), ["a1.txt"]);
+        assert_eq!(
+            p.take_scroll_request(),
+            None,
+            "a quiet refresh never scrolls"
+        );
+    }
+
+    #[test]
+    fn cursor_on_an_entry_newer_than_the_view_is_not_a_crash() {
+        let t = fixture("lag");
+        let mut p = Pane::new(|| {});
+        p.navigate_selecting(t.0.clone(), t.0.join("b.rs"));
+        // Apply batches without the view rebuild, as a throttled frame does.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while p.entries.len() < 5 {
+            assert!(Instant::now() < deadline, "timed out");
+            if let Some(ev) = p.lister.try_recv()
+                && ev.id() == p.request
+            {
+                p.apply(ev);
+            }
+        }
+        assert!(p.cursor.is_some() && p.view_pos.len() < p.entries.len());
+        assert_eq!(p.cursor_pos(), None);
+        p.click(0, false, true);
     }
 
     #[test]

@@ -224,7 +224,7 @@ fn actual_pane_refresh_reloads_sizes_and_retries_cached_read_failures() {
 
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             assert!(
                 Instant::now() < deadline,
                 "Directory listing did not finish"

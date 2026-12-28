@@ -74,6 +74,7 @@ impl App {
             cursor_rect: None,
             scroll: (0.0, 0.0),
         };
+        crate::ui::widgets::restore_placements(&ctx, saved.tool_windows.clone());
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
         let tree = crate::navtree::NavTree::new();
         let (bookmarks_store, bookmarks) = Configuration::load(

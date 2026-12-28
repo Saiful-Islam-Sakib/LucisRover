@@ -61,6 +61,7 @@ impl App {
             folder_views: self.navigation.folder_views.clone(),
             network_places: self.features.network_places.clone(),
             basket: self.features.basket.clone(),
+            tool_windows: crate::ui::widgets::placements(&self.ctx),
         }
     }
 

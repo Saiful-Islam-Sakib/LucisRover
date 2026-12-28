@@ -62,7 +62,10 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
     }
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(in_tab || !prefix.is_empty(), egui::Button::new("Up"))
+            .add_enabled(
+                in_tab || !prefix.is_empty(),
+                crate::ui::widgets::icon_text(crate::theme::glyph::UP, "Up"),
+            )
             .clicked()
         {
             action = Some(Action::Up);
@@ -74,13 +77,19 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if in_tab {
                 if ui
-                    .add_enabled(!archive.loading(), egui::Button::new("Refresh"))
+                    .add_enabled(
+                        !archive.loading(),
+                        crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Refresh"),
+                    )
                     .clicked()
                 {
                     action = Some(Action::Refresh);
                 }
             } else if ui
-                .add_enabled(!archive.loading(), egui::Button::new("Extract all"))
+                .add_enabled(
+                    !archive.loading(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::ZIP, "Extract all"),
+                )
                 .on_hover_text("Extract into a new folder next to the archive")
                 .clicked()
             {

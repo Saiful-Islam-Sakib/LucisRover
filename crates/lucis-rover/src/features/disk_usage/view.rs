@@ -205,7 +205,7 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
                 ui.separator();
             }
             if d.state.scan.is_some() {
-                if ghost_button(ui, t, None, "Stop", false).clicked() {
+                if ghost_button(ui, t, Some(crate::theme::glyph::STOP), "Stop", false).clicked() {
                     *act = Some(Act::Stop);
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
@@ -349,22 +349,44 @@ pub(super) fn context_menu(
         return;
     };
     r.context_menu(|ui| {
-        if node.is_dir() && ui.button("Zoom in").clicked() {
+        if node.is_dir()
+            && ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::ZOOM_IN,
+                    "Zoom in",
+                ))
+                .clicked()
+        {
             *act = Some(Act::Zoom(path.to_vec()));
             ui.close();
         }
-        if ui.button("Open").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::OPEN,
+                "Open",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Open(full.clone()));
             ui.close();
         }
-        if ui.button("Show in file list").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show in file list",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Reveal(full.clone()));
             ui.close();
         }
         if show_recycle_bin_controls {
             ui.separator();
             if ui
-                .button(format!("Move to Recycle Bin ({})", format_size(node.size)))
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::DELETE,
+                    &format!("Move to Recycle Bin ({})", format_size(node.size)),
+                ))
                 .clicked()
             {
                 *act = Some(Act::Trash(path.to_vec()));

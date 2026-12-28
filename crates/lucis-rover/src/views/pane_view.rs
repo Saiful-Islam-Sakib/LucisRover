@@ -271,8 +271,11 @@ impl App {
                     ui.set_min_width(230.0);
                     // Commands the strip folded away for lack of width.
                     if !fit.new_inline() {
-                        let button = Button::new("New folder")
-                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::NewFolder));
+                        let button = crate::ui::widgets::icon_text(
+                            crate::theme::glyph::NEW_FOLDER,
+                            "New folder",
+                        )
+                        .shortcut_text(shortcut_text(ui.ctx(), Cmd::NewFolder));
                         if ui
                             .add_enabled(info(Cmd::NewFolder).enabled(source), button)
                             .clicked()
@@ -282,15 +285,19 @@ impl App {
                     }
                     if !fit.edit_inline() {
                         for (_, l, cmd) in EDIT_COMMANDS {
-                            let button = Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd));
+                            let button = Button::new(crate::theme::mi(l))
+                                .shortcut_text(shortcut_text(ui.ctx(), cmd));
                             if ui.add_enabled(info(cmd).enabled(source), button).clicked() {
                                 action = Some(StripAction::Cmd(cmd));
                             }
                         }
                     }
                     if !fit.tools_inline() {
-                        let button = Button::new("Open terminal here")
-                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal));
+                        let button = crate::ui::widgets::icon_text(
+                            crate::theme::glyph::TERMINAL,
+                            "Open terminal here",
+                        )
+                        .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal));
                         if ui
                             .add_enabled(info(Cmd::Terminal).enabled(source), button)
                             .clicked()
@@ -317,7 +324,10 @@ impl App {
                         ("Redo", Cmd::Redo),
                     ] {
                         if ui
-                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .add(
+                                Button::new(crate::theme::mi(l))
+                                    .shortcut_text(shortcut_text(ui.ctx(), cmd)),
+                            )
                             .clicked()
                         {
                             action = Some(StripAction::Cmd(cmd));
@@ -336,7 +346,10 @@ impl App {
                         ("Open as administrator", Cmd::RunAsAdmin),
                     ] {
                         if ui
-                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .add(
+                                Button::new(crate::theme::mi(l))
+                                    .shortcut_text(shortcut_text(ui.ctx(), cmd)),
+                            )
                             .clicked()
                         {
                             action = Some(StripAction::Cmd(cmd));
@@ -345,8 +358,11 @@ impl App {
                     ui.separator();
                     if ui
                         .add(
-                            Button::new("Settings")
-                                .shortcut_text(shortcut_text(ui.ctx(), Cmd::OpenSettings)),
+                            crate::ui::widgets::icon_text(
+                                crate::theme::glyph::SETTINGS,
+                                "Settings",
+                            )
+                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::OpenSettings)),
                         )
                         .clicked()
                     {
@@ -821,16 +837,42 @@ impl App {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
-                    if ui.button("Retry").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::REFRESH,
+                            "Retry",
+                        ))
+                        .clicked()
+                    {
                         action = Some(0);
                     }
-                    if ui.add_enabled(can_back, Button::new("Go back")).clicked() {
+                    if ui
+                        .add_enabled(
+                            can_back,
+                            crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Go back"),
+                        )
+                        .clicked()
+                    {
                         action = Some(1);
                     }
-                    if err.kind == FsErrorKind::NotADirectory && ui.button("Open file").clicked() {
+                    if err.kind == FsErrorKind::NotADirectory
+                        && ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::OPEN,
+                                "Open file",
+                            ))
+                            .clicked()
+                    {
                         action = Some(2);
                     }
-                    if needs_sign_in && ui.button("Sign in…").clicked() {
+                    if needs_sign_in
+                        && ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::SIGN_IN,
+                                "Sign in…",
+                            ))
+                            .clicked()
+                    {
                         action = Some(3);
                     }
                 });

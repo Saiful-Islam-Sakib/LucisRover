@@ -5,7 +5,7 @@ const KEEP: usize = 8;
 
 #[derive(Default)]
 pub(crate) struct Activity {
-    /// The Activity window is open.
+    /// The panel is showing.
     pub(crate) open: bool,
     /// Where the toolbar button is, to place the panel under it.
     pub(crate) anchor: Option<eframe::egui::Rect>,

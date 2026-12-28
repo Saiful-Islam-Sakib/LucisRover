@@ -306,7 +306,17 @@ impl App {
                         ui,
                         crate::ui::widgets::Severity::Warning,
                         error,
-                        |ui| retry = ui.small_button("Retry").clicked(),
+                        |ui| {
+                            retry = ui
+                                .add(
+                                    crate::ui::widgets::icon_text(
+                                        crate::theme::glyph::REFRESH,
+                                        "Retry",
+                                    )
+                                    .small(),
+                                )
+                                .clicked()
+                        },
                     );
                     if retry {
                         self.services.path_completions.retry();

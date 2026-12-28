@@ -92,7 +92,7 @@ fn options_row(ui: &mut Ui, d: &mut DupFinder, t: &Theme) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if d.scan.is_some() {
-                if ghost_button(ui, t, None, "Stop", false).clicked() {
+                if ghost_button(ui, t, Some(crate::theme::glyph::STOP), "Stop", false).clicked() {
                     d.stop();
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
@@ -173,7 +173,12 @@ fn results(ui: &mut Ui, d: &mut DupFinder, t: &Theme, reveal: &mut Option<PathBu
                     ("Keep the shortest path", Keep::ShortestPath),
                     ("Clear selection", Keep::None),
                 ] {
-                    if ui.button(label).clicked() {
+                    let g = if matches!(rule, Keep::None) {
+                        crate::theme::glyph::CLEAR
+                    } else {
+                        crate::theme::glyph::CHECK
+                    };
+                    if ui.add(crate::ui::widgets::icon_text(g, label)).clicked() {
                         d.keep(rule);
                     }
                 }
@@ -323,7 +328,7 @@ fn footer(
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, t, None, "Close", false).clicked() {
+            if ghost_button(ui, t, Some(crate::theme::glyph::CLOSE), "Close", false).clicked() {
                 *close = true;
             }
             ui.add_space(6.0);
