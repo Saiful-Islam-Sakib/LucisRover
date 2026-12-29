@@ -821,16 +821,14 @@ fn queued_transfers_require_a_confirmed_interrupted_intent_before_start_and_keep
 }
 
 #[test]
-fn corrupt_operation_inputs_block_writes_and_close_until_explicit_preserving_recovery() {
+fn damaged_operation_files_are_kept_aside_and_never_block_writes_or_closing() {
     use crate::services::stores::config::Configuration;
 
     let temp = Temp::new();
-    let journal_path = temp.0.join(JOURNAL_FILE);
-    let queue_path = temp.0.join(QUEUE_FILE);
     let original = br#"{"version":2,"entries":[],"next_id":0,"new_receipts":["keep"]}"#;
     let bad_queue = br#"[{"kind":null,"sources":[],"dest":"C:\\owned","future_effect":true}]"#;
-    fs::write(&journal_path, original).unwrap();
-    fs::write(&queue_path, bad_queue).unwrap();
+    fs::write(temp.0.join(JOURNAL_FILE), original).unwrap();
+    fs::write(temp.0.join(QUEUE_FILE), bad_queue).unwrap();
     let (mut journal_store, journal) =
         Configuration::load(Some(&temp.0), JOURNAL_FILE, 8192, Journal::default(), Ok);
     let (mut queue_store, saved) = Configuration::load(
@@ -840,9 +838,19 @@ fn corrupt_operation_inputs_block_writes_and_close_until_explicit_preserving_rec
         Vec::<SavedTransfer>::new(),
         Ok,
     );
+    assert!(journal_store.take_notice().is_some() && queue_store.take_notice().is_some());
+    let kept: Vec<Vec<u8>> = fs::read_dir(&temp.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".damaged-"))
+        .map(|path| fs::read(path).unwrap())
+        .collect();
+    assert!(kept.iter().any(|bytes| bytes == original));
+    assert!(kept.iter().any(|bytes| bytes == bad_queue));
+
     let mut ops = Ops::from_saved(journal, saved);
     ops.observe_persistence(journal_store.error(), queue_store.error());
-    assert!(ops.persistence_pending() && ops.mutation_block_reason().is_some());
+    assert!(ops.mutation_block_reason().is_none());
     ops.journal.record(
         "Retained current history".into(),
         &Report {
@@ -852,60 +860,13 @@ fn corrupt_operation_inputs_block_writes_and_close_until_explicit_preserving_rec
             ..Report::default()
         },
     );
-    assert!(
-        ops.begin_quit(
-            |value| journal_store.save_confirmed(value),
-            |_| panic!("Failed history confirmation advanced closing"),
-        )
-        .is_err()
-    );
-    assert!(!ops.quitting);
-    assert_eq!(fs::read(&journal_path).unwrap(), original);
-    assert_eq!(fs::read(&queue_path).unwrap(), bad_queue);
-
-    let wake = Wake::new(|_| {});
-    journal_store.prepare_recovery(&ops.journal, &wake);
-    until(|| {
-        journal_store.poll();
-        !journal_store.busy()
-    });
-    journal_store.preserve_current(&ops.journal, &wake);
-    until(|| {
-        journal_store.poll();
-        !journal_store.busy()
-    });
-    assert!(journal_store.error().is_none());
-    assert!(
-        journal_store
-            .preserved()
-            .iter()
-            .any(|path| fs::read(path).unwrap() == original)
-    );
-    queue_store.prepare_recovery(&ops.queue_snapshot(), &wake);
-    until(|| {
-        queue_store.poll();
-        !queue_store.busy()
-    });
-    queue_store.preserve_current(&ops.queue_snapshot(), &wake);
-    until(|| {
-        queue_store.poll();
-        !queue_store.busy()
-    });
-    assert!(queue_store.error().is_none());
-    assert!(
-        queue_store
-            .preserved()
-            .iter()
-            .any(|path| fs::read(path).unwrap() == bad_queue)
-    );
-    ops.observe_persistence(journal_store.error(), queue_store.error());
-    assert!(!ops.persistence_pending() && ops.mutation_block_reason().is_none());
-    let restored: Journal = serde_json::from_slice(&fs::read(journal_path).unwrap()).unwrap();
-    assert_eq!(restored, ops.journal);
     ops.begin_quit(
         |value| journal_store.save_confirmed(value),
         |value| queue_store.save_confirmed(value),
     )
     .unwrap();
     assert!(ops.quitting && !ops.persistence_pending());
+    let restored: Journal =
+        serde_json::from_slice(&fs::read(temp.0.join(JOURNAL_FILE)).unwrap()).unwrap();
+    assert_eq!(restored, ops.journal);
 }

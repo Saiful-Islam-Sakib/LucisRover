@@ -1,10 +1,8 @@
-//! Compatible model capture and protected configuration publication/recovery routing.
+//! Model capture, scheduled saving and adopting other processes' changes to shared files.
 
-use super::{App, state::persistence::ConfigId};
+use super::App;
 use crate::session::{Session, SideState};
 use std::time::{Duration, Instant};
-
-mod view;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -176,148 +174,15 @@ impl App {
             self.persistence.linux_mounts.error(),
             !self.persistence.linux_mounts.pending(),
         );
-        if self.persistence.failed() && self.features.ops.quitting {
-            self.cancel_quit();
+        if self.features.ops.quitting && self.persistence.failed() {
+            if self.persistence.explicit_failed() {
+                self.cancel_quit();
+            } else {
+                self.persistence.abandon_failed();
+            }
         }
         if !notices.is_empty() {
             self.notify(notices.join("\n"));
-        }
-    }
-
-    fn prepare_configuration_recovery(&mut self, id: ConfigId) {
-        if self.persistence.busy() {
-            return;
-        }
-        let wake = crate::ui::repaint::wake(&self.ctx);
-        match id {
-            ConfigId::Settings => self
-                .persistence
-                .settings
-                .prepare_recovery(&self.preferences.settings, &wake),
-            ConfigId::Bookmarks => self
-                .persistence
-                .bookmarks
-                .prepare_recovery(&self.features.bookmarks, &wake),
-            ConfigId::Tags => self
-                .persistence
-                .tags
-                .prepare_recovery(&self.features.tags, &wake),
-            ConfigId::Workspaces => self
-                .persistence
-                .workspaces
-                .prepare_recovery(&self.features.workspaces, &wake),
-            ConfigId::SearchFolders => self
-                .persistence
-                .search_folders
-                .prepare_recovery(&self.features.search_folders.list, &wake),
-            ConfigId::SavedSearches => self
-                .persistence
-                .saved_searches
-                .prepare_recovery(&self.features.search.saved, &wake),
-            ConfigId::Journal => self
-                .persistence
-                .journal
-                .prepare_recovery(&self.features.ops.journal, &wake),
-            ConfigId::Queue => self
-                .persistence
-                .queue
-                .prepare_recovery(&self.features.ops.queue_snapshot(), &wake),
-            ConfigId::LinuxMounts => self
-                .persistence
-                .linux_mounts
-                .prepare_recovery(&self.features.storage.saved_mounts(), &wake),
-            ConfigId::Session => self
-                .persistence
-                .session
-                .prepare_recovery(&self.session(), &wake),
-        }
-    }
-
-    fn preserve_configuration(&mut self, id: ConfigId) {
-        if self.persistence.busy() {
-            return;
-        }
-        let wake = crate::ui::repaint::wake(&self.ctx);
-        match id {
-            ConfigId::Settings => self
-                .persistence
-                .settings
-                .preserve_current(&self.preferences.settings, &wake),
-            ConfigId::Bookmarks => self
-                .persistence
-                .bookmarks
-                .preserve_current(&self.features.bookmarks, &wake),
-            ConfigId::Tags => self
-                .persistence
-                .tags
-                .preserve_current(&self.features.tags, &wake),
-            ConfigId::Workspaces => self
-                .persistence
-                .workspaces
-                .preserve_current(&self.features.workspaces, &wake),
-            ConfigId::SearchFolders => self
-                .persistence
-                .search_folders
-                .preserve_current(&self.features.search_folders.list, &wake),
-            ConfigId::SavedSearches => self
-                .persistence
-                .saved_searches
-                .preserve_current(&self.features.search.saved, &wake),
-            ConfigId::Journal => self
-                .persistence
-                .journal
-                .preserve_current(&self.features.ops.journal, &wake),
-            ConfigId::Queue => self
-                .persistence
-                .queue
-                .preserve_current(&self.features.ops.queue_snapshot(), &wake),
-            ConfigId::LinuxMounts => self
-                .persistence
-                .linux_mounts
-                .preserve_current(&self.features.storage.saved_mounts(), &wake),
-            ConfigId::Session => self
-                .persistence
-                .session
-                .preserve_current(&self.session(), &wake),
-        }
-    }
-
-    pub(crate) fn configuration_dialog(&mut self, ctx: &egui::Context) {
-        let issues = self.persistence.issues();
-        let shown: Vec<String> = issues
-            .iter()
-            .map(|issue| format!("{}: {:?} {}", issue.name, issue.error, issue.reviewing))
-            .collect();
-        if !shown.is_empty() && shown == self.persistence.hidden {
-            return;
-        }
-        let Some(action) = view::show(ctx, &issues) else {
-            return;
-        };
-        match action {
-            view::Action::Retry(id) => {
-                self.persistence.retry(Some(id));
-                let result = match id {
-                    ConfigId::Journal => self.save_operation_history(),
-                    ConfigId::Queue => self.save_operation_queue(),
-                    ConfigId::LinuxMounts => self.save_linux_mounts(),
-                    _ => Ok(()),
-                };
-                if let Err(error) = result {
-                    self.notify(error);
-                }
-                self.save_session(true);
-            }
-            view::Action::Review(id) => self.prepare_configuration_recovery(id),
-            view::Action::Preserve(id) => self.preserve_configuration(id),
-            view::Action::Cancel(id) => self.persistence.cancel_review(id),
-            view::Action::Dismiss(id) => self.persistence.dismiss(id),
-            view::Action::Hide => self.persistence.hidden = shown,
-            view::Action::Folder(id) => {
-                if let Some(folder) = self.persistence.folder(id) {
-                    self.navigate(self.navigation.active, folder);
-                }
-            }
         }
     }
 }

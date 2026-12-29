@@ -35,6 +35,15 @@ impl Fixture {
         )
     }
 
+    fn kept_aside(&self) -> Vec<Vec<u8>> {
+        fs::read_dir(&self.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains(".damaged-"))
+            .map(|path| osfs::read(&path).unwrap())
+            .collect()
+    }
+
     fn read(&self) -> Document {
         serde_json::from_slice(&osfs::read(&self.path()).unwrap()).unwrap()
     }
@@ -80,73 +89,20 @@ where
 }
 
 #[test]
-fn corrupt_and_future_inputs_require_explicit_recovery_and_preserve_exact_originals() {
-    for bytes in [
-        b"not valid JSON".as_slice(),
-        br#"{"version":2,"text":"future state","unknown":[1,2,3]}"#,
-    ] {
-        let fixture = Fixture::new();
-        osfs::write(&fixture.path(), bytes).unwrap();
-        let (mut owner, mut live) = fixture.load();
-        assert!(owner.error().is_some() && owner.pending());
-        live.text = "current unsaved edits".into();
-        live.version = 1;
-        owner.capture(&live);
-        owner.retry();
-        owner.save(&wake());
-        assert!(!owner.busy());
-        assert_eq!(osfs::read(&fixture.path()).unwrap(), bytes);
-
-        owner.prepare_recovery(&live, &wake());
-        settle(&mut owner);
-        assert!(owner.reviewing() && owner.pending());
-        assert!(osfs::write(&fixture.path(), b"cannot edit the reviewed object").is_err());
-        owner.preserve_current(&live, &wake());
-        settle(&mut owner);
-        assert!(owner.error().is_none() && !owner.pending());
-        assert_eq!(fixture.read(), live);
-        assert!(
-            owner
-                .preserved()
-                .iter()
-                .any(|path| osfs::read(path).unwrap() == bytes)
-        );
-    }
-}
-
-#[test]
-fn existing_recovery_cannot_be_bypassed_by_an_unchanged_primary_or_retry() {
+fn a_newer_version_file_is_reported_and_never_saved_over() {
     let fixture = Fixture::new();
-    let original = br#"{"version":1,"text":"saved"}"#;
-    let recovery = fixture.0.join("model.json.recovery.json");
-    osfs::write(&fixture.path(), original).unwrap();
-    osfs::write(&recovery, b"unreadable recovery JSON").unwrap();
-    let (mut owner, live) = fixture.load();
+    let bytes = br#"{"version":2,"text":"future state","unknown":[1,2,3]}"#;
+    osfs::write(&fixture.path(), bytes).unwrap();
+    let (mut owner, mut live) = fixture.load();
+    assert!(owner.take_notice().unwrap().contains("newer"));
+    live.text = "current unsaved edits".into();
     owner.capture(&live);
     owner.retry();
     owner.save(&wake());
-    assert!(!owner.busy() && owner.pending());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
-    assert_eq!(osfs::read(&recovery).unwrap(), b"unreadable recovery JSON");
-    owner.prepare_recovery(&live, &wake());
     settle(&mut owner);
-    owner.preserve_current(&live, &wake());
-    settle(&mut owner);
-    assert!(owner.error().is_none() && !owner.pending());
-    assert!(
-        owner
-            .preserved()
-            .iter()
-            .any(|path| osfs::read(path).unwrap() == original)
-    );
-    assert!(
-        owner
-            .preserved()
-            .iter()
-            .any(|path| osfs::read(path).unwrap() == b"unreadable recovery JSON")
-    );
+    assert!(owner.save_confirmed(&live).is_err());
+    assert_eq!(osfs::read(&fixture.path()).unwrap(), bytes);
 }
-
 #[test]
 fn queued_edits_wait_for_actual_exit_and_unchanged_captures_do_not_republish() {
     let fixture = Fixture::new();
@@ -215,34 +171,6 @@ fn late_task_failure_retains_confirmed_publication_and_retry_only_acknowledges_i
 }
 
 #[test]
-fn changed_live_values_and_replaced_reviewed_files_require_a_fresh_review() {
-    let fixture = Fixture::new();
-    osfs::write(&fixture.path(), b"corrupt original").unwrap();
-    let (mut owner, mut live) = fixture.load();
-    live.version = 1;
-    owner.prepare_recovery(&live, &wake());
-    settle(&mut owner);
-    live.text = "changed after review".into();
-    owner.preserve_current(&live, &wake());
-    assert!(!owner.busy() && !owner.reviewing());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), b"corrupt original");
-
-    owner.prepare_recovery(&live, &wake());
-    settle(&mut owner);
-    let original = fixture.0.join("externally-moved.json");
-    osfs::rename(&fixture.path(), &original).unwrap();
-    osfs::write(&fixture.path(), b"external replacement").unwrap();
-    owner.preserve_current(&live, &wake());
-    settle(&mut owner);
-    assert!(owner.error().is_some() && owner.pending());
-    assert_eq!(
-        osfs::read(&fixture.path()).unwrap(),
-        b"external replacement"
-    );
-    assert_eq!(osfs::read(&original).unwrap(), b"corrupt original");
-}
-
-#[test]
 fn unavailable_roots_and_encoding_errors_cannot_publish_empty_configuration() {
     let (mut absent, mut live) = Configuration::load(
         None,
@@ -276,7 +204,7 @@ fn unavailable_roots_and_encoding_errors_cannot_publish_empty_configuration() {
 }
 
 #[test]
-fn failed_publication_retains_live_edits_and_retry_cannot_overwrite_external_changes() {
+fn a_failed_save_keeps_its_edits_and_the_next_save_merges_external_changes() {
     let fixture = Fixture::new();
     let (mut owner, mut live) = fixture.load();
     owner.save(&wake());
@@ -288,13 +216,13 @@ fn failed_publication_retains_live_edits_and_retry_cannot_overwrite_external_cha
     owner.save(&wake());
     settle(&mut owner);
     assert!(owner.error().is_some() && owner.pending());
+    assert!(owner.take_notice().is_some());
     assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
     drop(reader);
-    owner.retry();
     owner.save(&wake());
     settle(&mut owner);
     assert_eq!(fixture.read(), live);
-    assert!(!owner.pending());
+    assert!(!owner.pending() && owner.error().is_none());
 
     let external = br#"{"version":1,"text":"new external state"}"#;
     osfs::write(&fixture.path(), external).unwrap();
@@ -302,15 +230,13 @@ fn failed_publication_retains_live_edits_and_retry_cannot_overwrite_external_cha
     owner.capture(&live);
     owner.save(&wake());
     settle(&mut owner);
-    assert!(owner.error().unwrap().contains("changed"));
-    owner.retry();
-    owner.save(&wake());
-    settle(&mut owner);
-    assert!(owner.pending());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), external);
-    assert_eq!(owner.store.as_ref().unwrap().value(), &live);
+    assert!(owner.error().is_none());
+    assert_eq!(
+        fixture.read(),
+        live,
+        "the same value changed on both sides takes this save"
+    );
 }
-
 #[test]
 fn saved_folder_array_publication_preserves_native_locations_and_existing_files() {
     use crate::features::search_folders::state::SearchFolder;
@@ -364,12 +290,15 @@ fn saved_folder_array_publication_preserves_native_locations_and_existing_files(
     owner.capture(&live);
     owner.save(&wake());
     settle(&mut owner);
-    assert!(owner.error().is_some() && owner.pending());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), external);
+    assert!(owner.error().is_none() && !owner.pending());
+    assert_eq!(fixture.kept_aside(), vec![external.to_vec()]);
+    let saved: Vec<SearchFolder> =
+        serde_json::from_slice(&osfs::read(&fixture.path()).unwrap()).unwrap();
+    assert_eq!(saved, live);
 }
 
 #[test]
-fn advanced_saved_search_arrays_keep_flattened_filters_and_block_unsupported_input() {
+fn advanced_saved_search_arrays_keep_flattened_filters_and_set_unsupported_input_aside() {
     use crate::features::search::state::SavedSearch;
 
     let fixture = Fixture::new();
@@ -412,16 +341,13 @@ fn advanced_saved_search_arrays_keep_flattened_filters_and_block_unsupported_inp
         Vec::<SavedSearch>::new(),
         Ok,
     );
-    assert!(fallback.is_empty() && owner.error().is_some());
-    owner.capture(&live);
-    owner.retry();
-    owner.save(&wake());
-    assert!(owner.pending() && !owner.busy());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), unsupported);
+    assert!(!fallback.is_empty() && owner.error().is_none());
+    assert!(owner.take_notice().unwrap().contains("last good copy"));
+    assert!(fixture.kept_aside().contains(&unsupported.to_vec()));
 }
 
 #[test]
-fn advanced_native_search_roots_survive_configuration_publication_and_reject_invalid_paths() {
+fn advanced_native_search_roots_survive_configuration_publication_and_set_invalid_paths_aside() {
     use crate::features::search::state::SavedSearch;
     use std::{
         ffi::OsString,
@@ -474,16 +400,13 @@ fn advanced_native_search_roots_survive_configuration_publication_and_reject_inv
         Vec::<SavedSearch>::new(),
         Ok,
     );
-    assert!(fallback.is_empty() && owner.error().is_some());
-    owner.capture(&live);
-    owner.retry();
-    owner.save(&wake());
-    assert!(owner.pending() && !owner.busy());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), invalid);
+    assert!(!fallback.is_empty() && owner.error().is_none());
+    assert!(owner.take_notice().unwrap().contains("last good copy"));
+    assert!(fixture.kept_aside().contains(&invalid.to_vec()));
 }
 
 #[test]
-fn confirmed_writes_retain_errors_until_retry_and_do_not_republish_unchanged_models() {
+fn confirmed_writes_report_failures_and_do_not_republish_unchanged_models() {
     let fixture = Fixture::new();
     let (mut owner, mut live) = fixture.load();
     owner.save_confirmed(&live).unwrap();
@@ -494,36 +417,22 @@ fn confirmed_writes_retain_errors_until_retry_and_do_not_republish_unchanged_mod
     assert!(owner.pending() && owner.error().is_some() && !owner.busy());
     assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
     drop(reader);
-    assert!(owner.save_confirmed(&live).is_err());
-    assert_eq!(osfs::read(&fixture.path()).unwrap(), original);
-    owner.retry();
     owner.save_confirmed(&live).unwrap();
     assert_eq!(fixture.read(), live);
-    assert!(!owner.pending());
+    assert!(!owner.pending() && owner.error().is_none());
     let published = FileReference::open(&fixture.path()).unwrap();
     owner.save_confirmed(&live).unwrap();
     assert!(published.matches_path(&fixture.path()).unwrap());
 }
-
 #[test]
-fn closing_without_saving_leaves_a_newer_file_alone_and_stops_writing() {
+fn abandoning_a_failed_file_leaves_it_alone_and_stops_writing() {
     let fixture = Fixture::new();
     let (mut owner, mut live) = fixture.load();
     live.text = "first".into();
     owner.capture(&live);
     owner.save(&wake());
     settle(&mut owner);
-    // Another window saves its own version.
-    let newer = Document {
-        version: 1,
-        text: "the other window".into(),
-    };
-    osfs::write(&fixture.path(), serde_json::to_vec(&newer).unwrap()).unwrap();
-    live.text = "this window".into();
-    owner.capture(&live);
-    owner.save(&wake());
-    settle(&mut owner);
-    assert!(owner.error().is_some() && owner.pending());
+    owner.fail_for_test("disk full");
 
     owner.abandon();
     assert!(!owner.pending() && owner.error().is_none());
@@ -532,17 +441,10 @@ fn closing_without_saving_leaves_a_newer_file_alone_and_stops_writing() {
     owner.save(&wake());
     settle(&mut owner);
     assert!(!owner.pending());
-    assert_eq!(fixture.read(), newer);
+    assert_eq!(fixture.read().text, "first");
 }
-
 fn load_shared(fixture: &Fixture) -> (Configuration<Document>, Document) {
-    Configuration::load_shared(
-        Some(&fixture.0),
-        "model.json",
-        4096,
-        Document::default(),
-        Document::normalized,
-    )
+    fixture.load()
 }
 
 fn save(owner: &mut Configuration<Document>, value: &Document) {
@@ -591,8 +493,7 @@ fn shared_windows_merge_saves_and_show_each_other_changes() {
 #[test]
 fn a_change_made_while_adopting_is_kept_on_top() {
     let root = Fixture::new();
-    let load =
-        || Configuration::load_shared(Some(&root.0), "model.json", 4096, Pair::default(), Ok);
+    let load = || Configuration::load(Some(&root.0), "model.json", 4096, Pair::default(), Ok);
     let (mut first, _) = load();
     first.save(&wake());
     settle(&mut first);

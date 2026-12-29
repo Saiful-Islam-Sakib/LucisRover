@@ -33,19 +33,18 @@ impl App {
         };
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let config_root = crate::platform::dirs::AppDirs::discover().config;
-        let (session_store, mut saved) = Configuration::load_shared(
+        // An elevated window keeps its own tabs, undo history and transfer queue: what it did
+        // can't be undone or resumed from a normal window.
+        let elevated = crate::win::is_elevated();
+        let own = |normal: &'static str, admin: &'static str| if elevated { admin } else { normal };
+        let (session_store, mut saved) = Configuration::load(
             config_root.as_deref(),
-            // An elevated window keeps its own tabs and window places.
-            if crate::win::is_elevated() {
-                "session-admin.json"
-            } else {
-                "session.json"
-            },
+            own("session.json", "session-admin.json"),
             8 * 1024 * 1024,
             Session::default(),
             Session::normalized,
         );
-        let (settings_store, settings) = Configuration::load_shared(
+        let (settings_store, settings) = Configuration::load(
             config_root.as_deref(),
             "settings.json",
             4 * 1024 * 1024,
@@ -79,28 +78,28 @@ impl App {
         crate::ui::widgets::restore_placements(&ctx, saved.tool_windows.clone());
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
         let tree = crate::navtree::NavTree::new();
-        let (bookmarks_store, bookmarks) = Configuration::load_shared(
+        let (bookmarks_store, bookmarks) = Configuration::load(
             config_root.as_deref(),
             "bookmarks.json",
             8 * 1024 * 1024,
             crate::bookmarks::Bookmarks::migrate(&saved.favorites),
             crate::bookmarks::Bookmarks::normalized,
         );
-        let (tags_store, tags) = Configuration::load_shared(
+        let (tags_store, tags) = Configuration::load(
             config_root.as_deref(),
             "tags.json",
             16 * 1024 * 1024,
             crate::tags::Tags::default(),
             crate::tags::Tags::normalized,
         );
-        let (workspaces_store, workspaces) = Configuration::load_shared(
+        let (workspaces_store, workspaces) = Configuration::load(
             config_root.as_deref(),
             "workspaces.json",
             16 * 1024 * 1024,
             crate::workspaces::Workspaces::default(),
             crate::workspaces::Workspaces::normalized,
         );
-        let (search_folders_store, list) = Configuration::load_shared(
+        let (search_folders_store, list) = Configuration::load(
             config_root.as_deref(),
             "search-folders.json",
             8 * 1024 * 1024,
@@ -111,7 +110,7 @@ impl App {
             list,
             ..Default::default()
         };
-        let (saved_searches_store, saved_searches) = Configuration::load_shared(
+        let (saved_searches_store, saved_searches) = Configuration::load(
             config_root.as_deref(),
             "saved-searches.json",
             8 * 1024 * 1024,
@@ -128,14 +127,17 @@ impl App {
         let last_save = Instant::now();
         let (journal_store, journal) = Configuration::load(
             config_root.as_deref(),
-            crate::features::jobs::state::JOURNAL_FILE,
+            own(
+                crate::features::jobs::state::JOURNAL_FILE,
+                "journal-admin.json",
+            ),
             64 * 1024 * 1024,
             lucis_rover_ops::journal::Journal::default(),
             lucis_rover_ops::journal::Journal::validated,
         );
         let (queue_store, saved_transfers) = Configuration::load(
             config_root.as_deref(),
-            crate::features::jobs::state::QUEUE_FILE,
+            own(crate::features::jobs::state::QUEUE_FILE, "queue-admin.json"),
             64 * 1024 * 1024,
             Vec::new(),
             Ok,
@@ -244,7 +246,6 @@ impl App {
                 linux_mounts: mounts_store,
                 last_save,
                 requested: false,
-                hidden: Vec::new(),
             },
             restart_on_exit: false,
             windows: Default::default(),

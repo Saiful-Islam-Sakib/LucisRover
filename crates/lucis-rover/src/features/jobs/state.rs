@@ -713,6 +713,7 @@ impl Ops {
         list
     }
 
+    #[cfg(test)]
     pub(crate) fn queue_snapshot(&self) -> Vec<SavedTransfer> {
         self.frozen_queue
             .clone()

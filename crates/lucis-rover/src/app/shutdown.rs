@@ -76,14 +76,15 @@ impl App {
     /// Closes the app, stopping transfers. Unfinished ones stay in `queue.json` for next time.
     pub(crate) fn quit_cancelling_jobs(&mut self) {
         self.block_accepted_work(CloseStage::Finish);
-        self.persistence.retry(None);
+        self.persistence.retry();
         self.save_session(true);
-        if self.persistence.failed() {
+        if self.persistence.explicit_failed() {
             self.features.ops.confirm_quit = true;
-            self.persistence.hidden.clear();
-            self.notify("Closing paused because configuration couldn't be saved. Inspect Configuration recovery; corrupt or externally changed files are retained.");
+            self.notify("Closing paused because undo history or unfinished transfers couldn't be saved. Fix the problem shown and try again, or keep the app running.");
             return;
         }
+        // Already reported when the save failed; closing loses only those latest changes.
+        self.persistence.abandon_failed();
         if let Err(error) = self.save_linux_mounts() {
             self.features.ops.confirm_quit = true;
             self.notify(format!(

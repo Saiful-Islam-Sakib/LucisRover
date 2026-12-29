@@ -9,7 +9,6 @@ impl App {
             Finish,
             CloudAnyway,
             CloudForce,
-            WithoutSaving,
             WhenDone,
             Keep,
         }
@@ -211,11 +210,8 @@ impl App {
             if persistence {
                 ui.label("Closing waits until application data is saved. Fix the storage problem and retry, or keep the app running.");
                 if configuration_persistence {
-                    ui.label("Settings, navigation, bookmarks, tags, workspaces, searches and operation history/queues must be saved. Configuration recovery retains original files and live changes.");
                     for issue in self.persistence.issues() {
-                        if let Some(error) = issue.error {
-                            ui.label(format!("{}: {error}", issue.name));
-                        }
+                        ui.label(format!("{}: {}", issue.name, issue.error));
                     }
                 }
                 if let Some(error) = self.features.ops.journal_error() {
@@ -288,18 +284,6 @@ impl App {
                 {
                     choice = Some(Choice::CloudForce);
                 }
-                if persistence
-                    && self.persistence.can_close_without_saving()
-                    && !work.operation_persistence
-                    && !storage_persistence
-                    && !cloud_persistence
-                    && ui
-                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close without saving"))
-                        .on_hover_text("The configuration files on disk stay exactly as they are; only this window's unsaved changes to them are lost.")
-                        .clicked()
-                {
-                    choice = Some(Choice::WithoutSaving);
-                }
                 if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
                     choice = Some(Choice::Keep);
                 }
@@ -323,10 +307,6 @@ impl App {
             }
             Some(Choice::CloudForce) => {
                 self.features.cloud.force_disconnect_all();
-                self.quit_cancelling_jobs();
-            }
-            Some(Choice::WithoutSaving) => {
-                self.persistence.abandon_failed();
                 self.quit_cancelling_jobs();
             }
             Some(Choice::WhenDone) => self.close_when_done(ctx),
