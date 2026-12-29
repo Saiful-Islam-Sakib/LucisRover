@@ -5,8 +5,8 @@ code-signing certificate for now (the earlier SignPath Foundation application is
 continued).
 
 Because of that, Windows SmartScreen may say "Windows protected your PC" when you run the
-downloaded setup. Choose **More info → Run anyway**, or avoid the prompt with WinGet once the
-package is published (see [docs/WINGET.md](docs/WINGET.md)).
+downloaded setup, and also when WinGet runs it (see [docs/WINGET.md](docs/WINGET.md)). Choose
+**More info → Run anyway**.
 
 ## How you can trust a download
 

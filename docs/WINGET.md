@@ -3,10 +3,12 @@
 Status: **prepared, not published.** The owner will submit the first version once the app is
 far enough along. Until then the README offers the setup download only.
 
-Release binaries are not Authenticode-signed (SignPath is not being pursued for now). WinGet
-checks the installer against the SHA-256 in its manifest, and installs through it don't carry a
-browser download's "mark of the web", so Windows normally shows no SmartScreen prompt. Check
-this on the first published version in a clean VM before saying so in the README.
+Release binaries are not Authenticode-signed (code signing is off for now, owner 2026-12-29).
+WinGet checks the installer against the SHA-256 in its manifest, but it marks the downloaded
+installer as coming from the internet, so Windows SmartScreen still checks it: a WinGet install
+of the unsigned setup shows "Windows protected your PC" (choose **More info → Run anyway**).
+Checked in the VM `LucisTest` on 2026-12-29 with v0.2.0. Only a code-signed installer (with
+reputation) or a Store package removes the prompt.
 
 ## What's in the repository
 
@@ -29,8 +31,8 @@ Notes on the manifest:
 1. Publish the release normally (merge the release PR into `master`).
 2. `./scripts/winget-manifest.ps1 -Version x.y.z` and read the three files it writes.
 3. In a clean VM: `winget settings --enable LocalManifestFiles`, then
-   `winget install --manifest dist\winget\x.y.z`. Check that setup runs silently, the app starts, and
-   no SmartScreen prompt appears. Then `winget uninstall SaifulIslamSakib.LucisRover`.
+   `winget install --manifest dist\winget\x.y.z`. Expect the SmartScreen prompt (see above); after
+   **Run anyway**, check that setup runs silently and the app starts. Then `winget uninstall SaifulIslamSakib.LucisRover`.
 4. Submit with `wingetcreate submit dist\winget\x.y.z` (or fork `microsoft/winget-pkgs` and open
    a PR adding `manifests/s/SaifulIslamSakib/LucisRover/x.y.z/`). Microsoft's validation installs
    it and scans it; answer any review comments on that PR.
