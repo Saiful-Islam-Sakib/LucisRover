@@ -162,10 +162,12 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
                 "The configuration changed outside this loaded snapshot. The newer file was kept; reload or recover it before saving.",
             ));
         };
+        // Only a file this version can read is merged; anything else is kept aside, not merged.
         let theirs = read_bytes(&self.path, self.limit)?
+            .filter(|bytes| decode::<T>(bytes).is_ok())
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
         let Some(theirs) = theirs else {
-            // Removed, or not JSON: this process's state replaces it (a damaged file is kept aside).
+            // Removed, or unreadable: this process's state replaces it (an unreadable file is kept aside).
             if current.is_some() {
                 fs::rename(
                     os_path(&self.path),
