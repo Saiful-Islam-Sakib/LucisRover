@@ -1,6 +1,6 @@
 # Goal 06: PR, v0.3.0 RC and release
 
-Status: **in progress** (2026-12-29). Depends on: 01–05.
+Status: **done** (2026-12-30). Depends on: 01–05.
 
 1. Open the one PR `feature/v0.3.0` into `dev`; merge after CI and the owner's approval.
 2. Run **Start release** with `0.3.0` (creates `release/0.3.0` and the release PR into `master`),

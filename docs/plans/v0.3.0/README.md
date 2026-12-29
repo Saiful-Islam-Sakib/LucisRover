@@ -13,12 +13,14 @@ Update this table in the same commit that finishes a goal.
 
 | Goal | What | Status | Commit | Notes |
 |---|---|---|---|---|
-| [01](01-index-writer.md) | One search-index writer across processes | done | ed48863 | verified live in the VM 2026-12-29 |
-| [02](02-list-merge.md) | Lists of named items merge item by item | done | 1063dfd | verified live in the VM 2026-12-29 |
-| [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | done | 307540e | verified live in the VM 2026-12-29 |
-| [04](04-screenshots.md) | Website screenshots without account details | done | d158828 | retaken in the VM 2026-12-29, owner reviewed |
-| [05](05-housekeeping.md) | Merged local branches, `LEFTOVERS.md` | done | 729d758 | 14 merged branches deleted 2026-12-29, owner approved |
-| [06](06-release.md) | PR into `dev`, v0.3.0 RC, VM checks, release | in progress | | |
+| [01](01-index-writer.md) | One search-index writer across processes | done | b55883a | verified live in the VM 2026-12-29 |
+| [02](02-list-merge.md) | Lists of named items merge item by item | done | 4171d10 | verified live in the VM 2026-12-29 |
+| [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | done | 5b1a3ad | verified live in the VM 2026-12-29 |
+| [04](04-screenshots.md) | Website screenshots without account details | done | 5c09892 | retaken in the VM 2026-12-29, owner reviewed |
+| [05](05-housekeeping.md) | Merged local branches, `LEFTOVERS.md` | done | 1b6fb77 | 14 merged branches deleted 2026-12-29, owner approved |
+| [06](06-release.md) | PR into `dev`, v0.3.0 RC, VM checks, release | done | e0e39f5 | PR #50, rc.1 checked in the VM 2026-12-30, v0.3.0 released (PR #51, back-merge #53) |
+
+Commits are the hashes on `dev` after PR #50 was rebase-merged (the branch hashes changed).
 
 Status values: `not started`, `in progress`, `done`, `blocked: <reason>`.
 
