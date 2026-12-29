@@ -236,6 +236,7 @@ impl App {
                 settings_about: false,
                 folder_sizes_at: None,
                 notice: None,
+                notice_window: None,
                 palette: None,
                 fonts,
                 title: String::new(),

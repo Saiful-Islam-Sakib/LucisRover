@@ -68,5 +68,6 @@ impl App {
         let text = text.into();
         lucis_rover_services::log!(Information, "Notice: {text}");
         self.presentation.notice = Some((text, Instant::now()));
+        self.presentation.notice_window = self.windows.routing.origin();
     }
 }

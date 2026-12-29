@@ -4,7 +4,8 @@
 //! `LUCIS_ROVER_TEST_KEYS` scripts input before the capture, steps separated by `|`, e.g.
 //! `ctrl+p|text:prog fi|down|enter`, `rclick:400,300|move:420,330`, `dclick:400,300` or
 //! `scroll:400,300,-600`; `click-down:x,y|move:x,y|click-up:x,y` drags; `hover-file:a;b`,`move:x,y`,`drop-file`
-//! imitate files dragged in from Explorer. Events are injected
+//! imitate files dragged in from Explorer; after `window`, input goes to the newest extra
+//! window (opened with `ctrl+n`) instead of the main one. Events are injected
 //! straight into egui, so this works even when the window can't take OS focus (CI,
 //! background sessions).
 //!
@@ -20,7 +21,8 @@
 //! `LUCIS_ROVER_TEST_VIEWPORT` optionally assert the resulting UI.
 //! `LUCIS_ROVER_SNAPSHOT_EMBED` draws tool windows inside the main window, so the single
 //! captured frame shows them (website pictures).
-//! `<out>.report.txt` records the actual renderer, scene, viewport, listing count and capture readiness.
+//! `<out>.report.txt` records the actual renderer, scene, viewport, listing count, capture
+//! readiness and the window drawing dialogs (`dialogs=main|window`).
 
 use std::{
     io::{self, Write},
@@ -129,6 +131,8 @@ enum Step {
     Events(Vec<Event>),
     HoverFiles(Vec<PathBuf>),
     DropFiles,
+    /// Later input goes to the newest extra window.
+    ToWindow,
 }
 
 /// Parses a script; clicks expand to move, press and release in separate frames.
@@ -153,6 +157,8 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
                 ));
             } else if step == "drop-file" {
                 steps.push(Step::DropFiles);
+            } else if step == "window" {
+                steps.push(Step::ToWindow);
             } else {
                 let events = parse_step(&step);
                 if events.is_empty() {
@@ -196,6 +202,10 @@ pub struct Snapshot {
     scene: Option<Scene>,
     entries: Option<usize>,
     viewport: Option<[u32; 2]>,
+    /// Input after a `window` step, for the newest extra window to take.
+    window_events: Option<Vec<Event>>,
+    /// Whether dialogs draw in the main window, once observed.
+    dialogs_in_main: Option<bool>,
 }
 
 impl Snapshot {
@@ -287,6 +297,8 @@ impl Snapshot {
             scene: None,
             entries: None,
             viewport: None,
+            window_events: None,
+            dialogs_in_main: None,
         }
     }
 
@@ -367,8 +379,25 @@ impl Snapshot {
                     .map(|p| Arc::new(ScriptFile(p)) as egui::DroppedFileHandle)
                     .collect();
             }
-            Step::Events(events) => raw.events.extend(events.iter().cloned()),
+            Step::Events(events) => match &mut self.window_events {
+                Some(queued) => queued.extend(events.iter().cloned()),
+                None => raw.events.extend(events.iter().cloned()),
+            },
+            Step::ToWindow => self.window_events = Some(Vec::new()),
         }
+    }
+
+    /// Input a `window` step sent to the newest extra window, for it to take while drawing.
+    pub fn take_window_events(&mut self) -> Vec<Event> {
+        self.window_events
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Notes whether dialogs draw in the main window.
+    pub(crate) fn observe_dialogs(&mut self, in_main: bool) {
+        self.dialogs_in_main = Some(in_main);
     }
 
     fn ready(&self) -> bool {
@@ -455,7 +484,7 @@ impl Snapshot {
             self.error = Some(format!("snapshot write failed: {e}"));
         }
         let mut report = format!(
-            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\nrenderer={}\nscene={}\nentries={}\nviewport={}\n",
+            "steps={}\ninjected={}\nattempts={}\nidle={}\nstable={stable}\nrenderer={}\nscene={}\nentries={}\nviewport={}\ndialogs={}\n",
             self.steps.len(),
             self.next_step,
             self.attempts,
@@ -468,6 +497,11 @@ impl Snapshot {
                 || "unavailable".into(),
                 |[width, height]| format!("{width}x{height}")
             ),
+            match self.dialogs_in_main {
+                Some(true) => "main",
+                Some(false) => "window",
+                None => "unobserved",
+            },
         );
         if let Some(error) = &self.error {
             eprintln!("LUCIS_ROVER_TEST_KEYS: {error}");
@@ -684,6 +718,25 @@ mod tests {
         );
         assert!(parse_script("ctrl+nokey").is_err());
         assert!(parse_script("click:1").is_err());
+    }
+
+    #[test]
+    fn input_after_a_window_step_waits_for_the_extra_window() {
+        let mut snapshot = Snapshot::new(
+            PathBuf::from("unused.bmp"),
+            "window|ctrl+comma",
+            Duration::ZERO,
+        );
+        snapshot.started -= FIRST_STEP;
+        for _ in 0..2 {
+            snapshot.last_step -= STEP_GAP;
+            snapshot.frames_since_step = STEP_FRAMES;
+            let mut raw = egui::RawInput::default();
+            snapshot.inject(&mut raw);
+            assert!(raw.events.is_empty());
+        }
+        assert!(!snapshot.take_window_events().is_empty());
+        assert!(snapshot.take_window_events().is_empty());
     }
 
     #[test]

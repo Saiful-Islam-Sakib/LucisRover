@@ -62,6 +62,17 @@ impl App {
         )
     }
 
+    /// Whether a dialog, Settings, the command palette or the bookmark editor is open: these
+    /// stay in the window that opened them until they close.
+    pub(super) fn dialogs_open(&self) -> bool {
+        self.presentation.settings_open
+            || self.presentation.bm_popup.is_some()
+            || matches!(
+                OVERLAYS.keyboard_owner(self),
+                Some((_, Keyboard::Dialog | Keyboard::Palette))
+            )
+    }
+
     pub(super) fn overlay_keys(&mut self, ctx: &egui::Context) {
         match OVERLAYS.keyboard_owner(self) {
             Some((_, Keyboard::Dialog | Keyboard::Terminal)) => {}

@@ -68,6 +68,23 @@ fn keyboard_capture_preserves_clipboard_alternatives_and_modifier_exclusions() {
 }
 
 #[test]
+fn each_window_takes_only_the_shortcuts_pressed_in_it() {
+    // Handles no real window uses, so other tests' windows can't interfere.
+    let (first, second) = (-11, -12);
+    record(first, PASTE);
+    record(second, COPY);
+    record(second, SHIFT_DELETE);
+    let taken = take_keys(first);
+    assert!(taken.paste && !taken.copy && !taken.shift_delete);
+    assert!(!take_keys(first).paste);
+    let taken = take_keys(second);
+    assert!(taken.copy && taken.shift_delete && !taken.paste);
+    record(first, CUT);
+    discard_keys();
+    assert!(!take_keys(first).cut);
+}
+
+#[test]
 fn native_input_owns_registration_and_contains_callback_failure_in_an_owned_child() {
     const MODE: &str = "LUCIS_ROVER_WINDOW_INPUT_PROBE";
     const MARKER: &str = "owned native input lifecycle verified";

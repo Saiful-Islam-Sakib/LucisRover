@@ -7,8 +7,8 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
     },
 };
 use windows::Win32::{
@@ -32,7 +32,8 @@ const PASTE: u32 = 4;
 const SHIFT_DELETE: u32 = 8;
 const MK_SHIFT: usize = 0x0004;
 
-static PENDING: AtomicU32 = AtomicU32::new(0);
+/// Shortcut bits recorded per window, so each window takes only the keys pressed in it.
+static PENDING: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
 static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
 static SHIFT_CLICK: AtomicBool = AtomicBool::new(false);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
@@ -66,7 +67,7 @@ impl WindowInput {
     }
 
     /// Installs on another of this thread's windows (a second file-manager window). Its keys
-    /// join the same queue [`take_keys`] drains.
+    /// are recorded for that window; [`take_keys`] with its handle takes them.
     pub fn install_secondary(window: isize, wake: Wake) -> io::Result<Self> {
         Self::attach(window, wake, false)
     }
@@ -154,7 +155,7 @@ fn clear_main(hwnd: HWND) {
         .compare_exchange(hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        PENDING.store(0, Ordering::Relaxed);
+        discard_keys();
         DEVICE_CHANGE.store(false, Ordering::Relaxed);
         SHIFT_CLICK.store(false, Ordering::Relaxed);
     }
@@ -202,7 +203,7 @@ unsafe extern "system" fn subclass(
             return result;
         }
         if state.failure.get().is_none() {
-            capture(&state, message, wparam);
+            capture(hwnd, &state, message, wparam);
         }
         Ok(())
     }));
@@ -233,7 +234,7 @@ fn down(key: u16) -> bool {
     unsafe { GetKeyState(i32::from(key)) < 0 }
 }
 
-fn capture(state: &State, message: u32, wparam: WPARAM) {
+fn capture(hwnd: HWND, state: &State, message: u32, wparam: WPARAM) {
     match message {
         WM_RBUTTONDOWN | WM_RBUTTONUP => {
             SHIFT_CLICK.store(wparam.0 & MK_SHIFT != 0, Ordering::Relaxed);
@@ -250,7 +251,7 @@ fn capture(state: &State, message: u32, wparam: WPARAM) {
                 down(VK_MENU.0),
             );
             if bit != 0 {
-                PENDING.fetch_or(bit, Ordering::Relaxed);
+                record(hwnd.0 as isize, bit);
                 state.wake.request();
             }
         }
@@ -283,14 +284,40 @@ pub fn take_device_change() -> bool {
     DEVICE_CHANGE.swap(false, Ordering::Relaxed)
 }
 
-pub fn take_keys() -> Keys {
-    let bits = PENDING.swap(0, Ordering::Relaxed);
+fn pending() -> std::sync::MutexGuard<'static, Vec<(isize, u32)>> {
+    PENDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn record(window: isize, bit: u32) {
+    let mut pending = pending();
+    match pending.iter_mut().find(|(w, _)| *w == window) {
+        Some((_, bits)) => *bits |= bit,
+        None => pending.push((window, bit)),
+    }
+}
+
+/// Takes the shortcuts pressed in `window` (its handle) since the last call.
+pub fn take_keys(window: isize) -> Keys {
+    let bits = {
+        let mut pending = pending();
+        pending
+            .iter()
+            .position(|(w, _)| *w == window)
+            .map_or(0, |i| pending.swap_remove(i).1)
+    };
     Keys {
         copy: bits & COPY != 0,
         cut: bits & CUT != 0,
         paste: bits & PASTE != 0,
         shift_delete: bits & SHIFT_DELETE != 0,
     }
+}
+
+/// Drops every recorded shortcut no window took.
+pub fn discard_keys() {
+    pending().clear();
 }
 
 #[cfg(test)]

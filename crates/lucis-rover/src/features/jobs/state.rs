@@ -4,6 +4,7 @@ use super::worker::{self, ChannelObserver, Kind as WorkerKind, Outcome, Worker};
 use crate::services::{
     operation_changes::Changes, scan_receipts::Recycled, tasks::TaskError, wake::Wake,
 };
+use crate::ui::routing::Window;
 use lucis_rover_core::{path::display_path, path_serde};
 use lucis_rover_ops::{
     exec::{
@@ -138,6 +139,8 @@ pub(crate) struct Job {
     pub(super) changes: Changes,
     pub(super) worker: Option<Worker>,
     pub(super) history: Option<Pending>,
+    /// The window that started it, which shows its questions and toast (`None`: none did).
+    pub(crate) window: Option<Window>,
 }
 
 #[derive(Default)]
@@ -202,6 +205,7 @@ impl Job {
             changes: Changes::default(),
             worker: None,
             history: None,
+            window: None,
         }
     }
 
@@ -614,6 +618,8 @@ pub(crate) struct Toast {
     pub at: Instant,
     /// Errors stay until dismissed.
     pub sticky: bool,
+    /// The window that started the operation, which shows this.
+    pub window: Option<Window>,
 }
 
 /// Inline rename in progress.
@@ -883,6 +889,14 @@ impl Ops {
 
     pub(crate) fn quit_ready(&self, saving: bool) -> bool {
         self.quitting && !self.busy() && !saving && !self.persistence_pending()
+    }
+
+    /// The window that started the first job asking the user something.
+    pub(crate) fn asking_window(&self) -> Option<Window> {
+        self.jobs
+            .iter()
+            .find(|j| j.phase == Phase::Review || j.has_question())
+            .and_then(|j| j.window)
     }
 
     /// A dialog is waiting for the user (keyboard shortcuts pause meanwhile).
