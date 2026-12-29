@@ -546,7 +546,8 @@ impl App {
     // ---- status -----------------------------------------------------------------------
 
     fn status_bar(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let show_notice = !self.navigation.split || self.navigation.active == s;
+        let show_notice =
+            (!self.navigation.split || self.navigation.active == s) && self.draws_notice();
         let tab = self.navigation.sides[s].tabs.active();
         let pane = &tab.pane;
         let text = |s: String| RichText::new(s).size(t.small()).color(t.muted);

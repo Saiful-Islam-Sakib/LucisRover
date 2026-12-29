@@ -1,6 +1,6 @@
 # Goal 03: dialogs, notices and Settings open in the right window (multi-window gap 2)
 
-Status: **planned**. Depends on: none.
+Status: **done** (2026-12-29). Depends on: none.
 
 Problem: with several windows, dialogs, toasts and Settings show in the window used last
 (`LEFTOVERS.md`, "gap 2", owner: later; now scheduled).

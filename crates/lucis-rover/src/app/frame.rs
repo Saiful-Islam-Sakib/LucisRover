@@ -108,6 +108,7 @@ impl App {
     /// whether its visible listings are still loading.
     pub(super) fn window_frame(&mut self, ui: &mut Ui, window: Option<egui::ViewportId>) -> bool {
         let ctx = ui.ctx().clone();
+        self.windows.routing.drawing(Some(window.into()));
         crate::chrome::edge_resize(&ctx);
         self.activate_side_under_pointer(&ctx);
         if window.is_none() {
@@ -136,9 +137,14 @@ impl App {
         } else {
             self.classic_layout(ui, &t);
         }
+        // A dialog this window's actions just opened stays in this window.
+        let open = self.dialogs_open();
+        self.windows.routing.dialogs_open(open, None);
         if self.draws_shared(window) {
             self.update_activity(&ctx);
             self.show_overlays(&ctx);
+        }
+        if self.draws_toast(window) {
             self.toast(&ctx);
         }
         self.update_item_drag(&ctx);
@@ -158,6 +164,7 @@ impl App {
         } else if self.features.ops.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+        self.windows.routing.drawing(None);
         loading
     }
 }
@@ -231,6 +238,10 @@ impl eframe::App for App {
         for error in self.services.icons.poll(&ctx) {
             self.notify(error);
         }
+        // Dialogs background work opened go to the window that started it.
+        let open = self.dialogs_open();
+        let asking = self.features.ops.asking_window();
+        self.windows.routing.dialogs_open(open, asking);
         let loading = self.window_frame(ui, None);
         self.track_main_window(&ctx);
         self.draw_windows(&ctx);
@@ -292,6 +303,9 @@ impl eframe::App for App {
                     .map(|rect| [rect.width(), rect.height()])
             });
             snapshot.observe(scene, entries, viewport);
+            snapshot.observe_dialogs(
+                self.windows.routing.dialogs_window() == crate::ui::routing::Window::Main,
+            );
         }
         if self.snapshot.as_mut().is_some_and(|s| s.tick(&ctx, busy)) {
             if self.file_diff_dirty() {

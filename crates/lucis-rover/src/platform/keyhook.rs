@@ -68,21 +68,27 @@ pub fn inject(ctx: &egui::Context, raw: &mut RawInput) {
         });
         raw.events.push(Event::PointerGone);
     }
-    // Another window has focus: its own pass takes the keys (see `inject_keys`).
-    if raw.focused {
-        inject_keys(ctx.egui_wants_keyboard_input(), &mut raw.events);
-    }
+    // Keys pressed in another window go to that window's pass (see `inject_keys`).
+    inject_keys(
+        main_window(),
+        ctx.egui_wants_keyboard_input(),
+        &mut raw.events,
+    );
 }
 
-/// Drops shortcuts no window took (pressed while a tool window had focus), so they can't
-/// fire later somewhere else.
+/// Drops shortcuts no window took (its window closed meanwhile), so they can't fire later.
 pub fn discard_keys() {
-    native::take_keys();
+    native::discard_keys();
 }
 
-/// Replays the recorded file shortcuts into `events` (the focused window's input).
-pub fn inject_keys(wants_keyboard: bool, events: &mut Vec<Event>) {
-    let pending = native::take_keys();
+/// Replays the file shortcuts pressed in `window` into `events` (that window's input), even
+/// if another window took focus before this frame.
+pub fn inject_keys(
+    window: windows::Win32::Foundation::HWND,
+    wants_keyboard: bool,
+    events: &mut Vec<Event>,
+) {
+    let pending = native::take_keys(window.0 as isize);
     if wants_keyboard {
         return;
     }

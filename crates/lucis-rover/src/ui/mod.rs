@@ -12,5 +12,6 @@ pub(crate) mod message;
 pub(crate) mod overlays;
 pub(crate) mod places;
 pub(crate) mod repaint;
+pub(crate) mod routing;
 pub(crate) mod theme;
 pub(crate) mod widgets;

@@ -162,6 +162,7 @@ impl App {
     fn add_job(&mut self, what: What, phase: Phase) -> usize {
         self.features.ops.next_job += 1;
         let mut job = Job::new(self.features.ops.next_job, what, phase);
+        job.window = self.windows.routing.origin();
         if matches!(&job.what, What::Trash(_)) {
             job.scan_origins = ScanOrigins {
                 duplicates: self
@@ -517,7 +518,11 @@ impl App {
         for i in (0..self.features.ops.jobs.len()).rev() {
             self.features.ops.jobs[i].poll_worker();
             if let Some(outcome) = self.features.ops.jobs[i].take_worker_outcome() {
+                // Notices raised while handling it go to the window that started the job.
+                let window = self.features.ops.jobs[i].window;
+                self.windows.routing.working_for(window);
                 self.job_outcome(i, outcome);
+                self.windows.routing.working_for(None);
                 changed = true;
             }
         }
@@ -720,6 +725,7 @@ impl App {
             details,
             undo,
             at: Instant::now(),
+            window: job.window,
         });
         if let Some(sequence) = job
             .cut_clipboard
