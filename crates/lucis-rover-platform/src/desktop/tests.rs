@@ -6,7 +6,7 @@ fn shell_dispatch_retains_native_inputs_and_waits_for_file_dispatch() {
     folder.push(OsString::from_wide(&[0xd800, b'x' as u16]));
     let folder = PathBuf::from(folder);
     let file = folder.join("sample.exe");
-    let parameters = elevation_parameters(Some(Path::new(r"C:\"))).unwrap();
+    let parameters = elevation_parameters(None, Some(Path::new(r"C:\"))).unwrap();
     assert!(
         shell_execute_with(&file, "runas", Some(&parameters), |info| {
             assert_ne!(info.fMask & SEE_MASK_NOASYNC, 0);
@@ -87,10 +87,10 @@ use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 fn elevated_parameters_keep_drive_and_share_roots() {
     for folder in [r"C:\", r"\\server\share\", r"\\?\C:\"] {
         let folder = Path::new(folder);
-        let encoded = elevation_parameters(Some(folder)).unwrap();
+        let encoded = elevation_parameters(None, Some(folder)).unwrap();
         assert_eq!(parse_parameters(&encoded), [folder.as_os_str().to_owned()]);
     }
-    assert!(parse_parameters(&elevation_parameters(None).unwrap()).is_empty());
+    assert!(parse_parameters(&elevation_parameters(None, None).unwrap()).is_empty());
 }
 
 #[test]
@@ -98,14 +98,14 @@ fn elevated_parameters_keep_native_folder_instead_of_display_alias() {
     let mut folder = OsString::from(r"C:\native ");
     folder.push(OsString::from_wide(&[0xd800, b'x' as u16]));
     folder.push(r". \");
-    let encoded = elevation_parameters(Some(Path::new(&folder))).unwrap();
+    let encoded = elevation_parameters(None, Some(Path::new(&folder))).unwrap();
     assert_eq!(parse_parameters(&encoded), [folder]);
 }
 
 #[test]
 fn elevated_parameters_reject_nul_before_dispatch() {
     assert_eq!(
-        elevation_parameters(Some(Path::new("C:\\safe\0different")))
+        elevation_parameters(None, Some(Path::new("C:\\safe\0different")))
             .unwrap_err()
             .kind(),
         std::io::ErrorKind::InvalidInput
@@ -287,5 +287,21 @@ fn explorer_reveal_rejects_normalized_aliases_before_dispatch() {
     assert_eq!(
         std::fs::read(lucis_rover_core::path::os_path(&literal.join("sample.txt"))).unwrap(),
         b"selected"
+    );
+}
+
+#[test]
+fn elevated_parameters_put_the_leading_flag_before_the_folder() {
+    let encoded = elevation_parameters(
+        Some(std::ffi::OsStr::new("--admin-window")),
+        Some(Path::new(r"C:\x y")),
+    )
+    .unwrap();
+    assert_eq!(
+        parse_parameters(&encoded),
+        vec![
+            std::ffi::OsString::from("--admin-window"),
+            std::ffi::OsString::from(r"C:\x y")
+        ]
     );
 }

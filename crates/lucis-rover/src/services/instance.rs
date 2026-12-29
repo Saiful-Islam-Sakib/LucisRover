@@ -19,6 +19,19 @@ use lucis_rover_platform::pipe::{self, Control, Server};
 /// Passed by the app itself (restart, renderer fallback, folders opened in a new window) so the new
 /// copy opens its own window even when one is running.
 pub(crate) const NEW_WINDOW: &str = "--new-window";
+/// Marks the window "Open a new window as administrator" starts: it keeps its own tabs, undo
+/// history and transfers. An app that simply runs elevated keeps the normal files.
+pub(crate) const ADMIN_WINDOW: &str = "--admin-window";
+
+static ADMIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn mark_admin_window() {
+    ADMIN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn admin_window() -> bool {
+    ADMIN.load(std::sync::atomic::Ordering::Relaxed) && crate::win::is_elevated()
+}
 /// The longest path accepted, in UTF-16 units (Windows' own long-path limit).
 const MAX_UNITS: u32 = 32_767;
 
