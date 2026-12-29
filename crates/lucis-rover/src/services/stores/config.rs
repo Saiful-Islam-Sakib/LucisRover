@@ -1,6 +1,6 @@
 //! Revisioned configuration publication with retained inputs and explicit recovery.
 
-use super::json::{JsonStore, RecoverySnapshot, ResolutionFiles};
+use super::json::{JsonStore, RecoverySnapshot, ResolutionFiles, merge_values};
 use lucis_rover_core::tasks::{self, CancelToken, Task, Wake};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,12 @@ pub(crate) struct Configuration<T: Send + 'static> {
     error: Option<String>,
     notice: Option<String>,
     preserved: Vec<PathBuf>,
+    /// Shared with other processes: saves merge their changes, damaged files are kept aside.
+    shared: bool,
+    /// The value a running save started from, to put edits made meanwhile on top of its result.
+    saving: Option<T>,
+    /// The value the owner last gave, and what it became with other processes' changes.
+    reloaded: Option<(T, T)>,
 }
 
 impl<T> Configuration<T>
@@ -45,6 +51,28 @@ where
         limit: u64,
         missing: T,
         normalize: fn(T) -> Result<T, String>,
+    ) -> (Self, T) {
+        Self::load_with(root, name, limit, missing, normalize, false)
+    }
+
+    /// For files other windows and processes save too (settings, bookmarks and the like).
+    pub(crate) fn load_shared(
+        root: Option<&Path>,
+        name: &'static str,
+        limit: u64,
+        missing: T,
+        normalize: fn(T) -> Result<T, String>,
+    ) -> (Self, T) {
+        Self::load_with(root, name, limit, missing, normalize, true)
+    }
+
+    fn load_with(
+        root: Option<&Path>,
+        name: &'static str,
+        limit: u64,
+        missing: T,
+        normalize: fn(T) -> Result<T, String>,
+        shared: bool,
     ) -> (Self, T) {
         let path = root.map(|root| root.join(name));
         let mut owner = Self {
@@ -59,12 +87,22 @@ where
             error: None,
             notice: None,
             preserved: Vec::new(),
+            shared,
+            saving: None,
+            reloaded: None,
         };
         let result: Result<T, String> = (|| {
             let path = owner.path.as_deref().ok_or_else(|| {
                 "The configuration folder is unavailable; nothing can be saved.".to_owned()
             })?;
-            let store = JsonStore::open(path, limit, missing.clone()).map_err(|e| e.to_string())?;
+            let store = if shared {
+                let (store, notice) = JsonStore::open_recovering(path, limit, missing.clone())
+                    .map_err(|e| e.to_string())?;
+                owner.notice = notice.map(|notice| format!("{name}: {notice}"));
+                store
+            } else {
+                JsonStore::open(path, limit, missing.clone()).map_err(|e| e.to_string())?
+            };
             let value = normalize(store.value().clone())?;
             match store.recovery() {
                 Ok(None) => {}
@@ -199,10 +237,40 @@ where
         else {
             return;
         };
+        self.saving = Some(store.value().clone());
         self.start(wake, move || {
-            let result = store.save().map_err(|error| error.to_string());
+            let result = match store.save() {
+                // Another process is saving: this one stays unsaved and tries again next time.
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+                result => result.map_err(|error| error.to_string()),
+            };
             Finished::Saved(store, result)
         });
+    }
+
+    /// Loads the file if another process saved it and this one has nothing unsaved.
+    pub(crate) fn refresh(&mut self) {
+        if !self.shared || self.busy() {
+            return;
+        }
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let before = store.value().clone();
+        // A file that can't be read now is dealt with by the next save.
+        if let Ok(true) = store.refresh() {
+            store.take_reloaded();
+            self.reloaded = Some((before, store.value().clone()));
+        }
+    }
+
+    /// After other processes' changes were merged in or loaded: the value the owner should show,
+    /// with the owner's `current` changes since it last gave a value kept on top.
+    pub(crate) fn take_reloaded(&mut self, current: &T) -> Option<T> {
+        let (given, merged) = self.reloaded.take()?;
+        let value = merge_values(&given, current, &merged).unwrap_or(merged);
+        self.capture(&value);
+        Some(value)
     }
 
     pub(crate) fn save_confirmed(&mut self, value: &T) -> Result<(), String> {
@@ -289,7 +357,22 @@ where
         self.task = None;
         let mut errors = Vec::new();
         match outcome.result {
-            Ok(Finished::Saved(store, result)) => {
+            Ok(Finished::Saved(mut store, result)) => {
+                let started = self.saving.take();
+                if store.take_reloaded() {
+                    let merged = store.value().clone();
+                    let pending = self.pending.take();
+                    // Edits captured while the save ran go on top of its merged result.
+                    let merged = match (&started, &pending) {
+                        (Some(started), Some(pending)) => {
+                            merge_values(started, pending, &merged).unwrap_or(merged)
+                        }
+                        _ => merged,
+                    };
+                    let given = pending.or(started).unwrap_or_else(|| merged.clone());
+                    self.pending = Some(merged.clone());
+                    self.reloaded = Some((given, merged));
+                }
                 self.store = Some(store);
                 if let Err(error) = result {
                     errors.push(error);

@@ -272,7 +272,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     }
 }
 
-fn recovery_path(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn recovery_path(path: &Path) -> io::Result<PathBuf> {
     let mut name = path
         .file_name()
         .ok_or_else(|| io::Error::other("The configuration has no filename."))?

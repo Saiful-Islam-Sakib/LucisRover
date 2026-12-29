@@ -81,7 +81,48 @@ impl App {
             .workspaces
             .capture(&self.features.workspaces);
         self.persistence.session.capture(&self.session());
+        self.refresh_configuration();
         self.save_search_configuration();
+    }
+
+    /// Loads what other processes saved and shows it. Runs after capturing, so this window's own
+    /// unsaved changes are merged by the save instead of being replaced.
+    fn refresh_configuration(&mut self) {
+        let p = &mut self.persistence;
+        p.settings.refresh();
+        p.bookmarks.refresh();
+        p.tags.refresh();
+        p.workspaces.refresh();
+        p.search_folders.refresh();
+        p.saved_searches.refresh();
+        self.adopt_configuration();
+    }
+
+    /// Shows the values merged with or reloaded from other processes. The session isn't taken:
+    /// it describes this process's own tabs, and its next capture replaces it.
+    fn adopt_configuration(&mut self) {
+        let p = &mut self.persistence;
+        if let Some(value) = p.settings.take_reloaded(&self.preferences.settings) {
+            self.preferences.settings = value;
+        }
+        if let Some(value) = p.bookmarks.take_reloaded(&self.features.bookmarks) {
+            self.features.bookmarks = value;
+        }
+        if let Some(value) = p.tags.take_reloaded(&self.features.tags) {
+            self.features.tags = value;
+        }
+        if let Some(value) = p.workspaces.take_reloaded(&self.features.workspaces) {
+            self.features.workspaces = value;
+        }
+        if let Some(value) = p
+            .search_folders
+            .take_reloaded(&self.features.search_folders.list)
+        {
+            self.features.search_folders.list = value;
+        }
+        if let Some(value) = p.saved_searches.take_reloaded(&self.features.search.saved) {
+            self.features.search.saved = value;
+        }
     }
 
     pub(crate) fn save_search_configuration(&mut self) {
@@ -126,6 +167,7 @@ impl App {
 
     pub(super) fn poll_configuration(&mut self) {
         let notices = self.persistence.poll(&crate::ui::repaint::wake(&self.ctx));
+        self.adopt_configuration();
         self.features.ops.observe_persistence(
             self.persistence.journal.error(),
             self.persistence.queue.error(),

@@ -4,7 +4,9 @@ use lucis_rover_platform::fs::{open_snapshot, read_bounded};
 use serde::de::DeserializeOwned;
 
 mod store;
-pub use store::{JsonStore, Recovery, RecoverySnapshot, ResolutionFiles, lock_directory_writes};
+pub use store::{
+    JsonStore, Recovery, RecoverySnapshot, ResolutionFiles, lock_directory_writes, merge_values,
+};
 pub mod snapshots;
 
 fn read_bytes(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {

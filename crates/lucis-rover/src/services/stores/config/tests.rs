@@ -534,3 +534,129 @@ fn closing_without_saving_leaves_a_newer_file_alone_and_stops_writing() {
     assert!(!owner.pending());
     assert_eq!(fixture.read(), newer);
 }
+
+fn load_shared(fixture: &Fixture) -> (Configuration<Document>, Document) {
+    Configuration::load_shared(
+        Some(&fixture.0),
+        "model.json",
+        4096,
+        Document::default(),
+        Document::normalized,
+    )
+}
+
+fn save(owner: &mut Configuration<Document>, value: &Document) {
+    owner.capture(value);
+    owner.save(&wake());
+    settle(owner);
+    assert!(owner.error().is_none(), "{:?}", owner.error());
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Pair {
+    left: String,
+    right: String,
+}
+
+#[test]
+fn shared_windows_merge_saves_and_show_each_other_changes() {
+    let fixture = Fixture::new();
+    let (mut first, _) = load_shared(&fixture);
+    save(
+        &mut first,
+        &Document {
+            version: 1,
+            text: String::new(),
+        },
+    );
+    let (mut second, mut shown) = load_shared(&fixture);
+    save(
+        &mut first,
+        &Document {
+            version: 1,
+            text: "first".into(),
+        },
+    );
+
+    second.refresh();
+    let current = shown.clone();
+    shown = second
+        .take_reloaded(&current)
+        .expect("the other window's save is loaded");
+    assert_eq!(shown.text, "first");
+    assert!(second.take_reloaded(&shown).is_none());
+    assert_eq!(fixture.read().text, "first");
+}
+
+#[test]
+fn a_change_made_while_adopting_is_kept_on_top() {
+    let root = Fixture::new();
+    let load =
+        || Configuration::load_shared(Some(&root.0), "model.json", 4096, Pair::default(), Ok);
+    let (mut first, _) = load();
+    first.save(&wake());
+    settle(&mut first);
+    let (mut second, given) = load();
+    let theirs = Pair {
+        left: "theirs".into(),
+        ..Pair::default()
+    };
+    first.capture(&theirs);
+    first.save(&wake());
+    settle(&mut first);
+
+    second.refresh();
+    let mut current = given.clone();
+    current.right = "mine, not captured yet".into();
+    let shown = second.take_reloaded(&current).unwrap();
+    assert_eq!(
+        shown,
+        Pair {
+            left: "theirs".into(),
+            right: "mine, not captured yet".into()
+        }
+    );
+    second.save(&wake());
+    settle(&mut second);
+    let saved: Pair =
+        serde_json::from_slice(&osfs::read(&root.0.join("model.json")).unwrap()).unwrap();
+    assert_eq!(saved, shown);
+}
+
+#[test]
+fn a_damaged_shared_file_is_a_notice_not_a_block() {
+    let fixture = Fixture::new();
+    osfs::write(&fixture.path(), b"{ damaged").unwrap();
+    let (mut owner, value) = load_shared(&fixture);
+    assert_eq!(value.text, "");
+    assert!(owner.error().is_none());
+    assert!(
+        owner
+            .take_notice()
+            .unwrap()
+            .contains("damaged file was kept")
+    );
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_none());
+    assert!(fixture.path().exists());
+}
+
+#[test]
+fn a_busy_lock_leaves_the_shared_change_unsaved_for_the_next_try() {
+    let fixture = Fixture::new();
+    let (mut owner, _) = load_shared(&fixture);
+    owner.capture(&Document {
+        version: 1,
+        text: "later".into(),
+    });
+    let lock = lucis_rover_services::persistence::lock_directory_writes(&fixture.0).unwrap();
+    owner.save(&wake());
+    settle(&mut owner);
+    assert!(owner.error().is_none());
+    assert!(owner.pending());
+    drop(lock);
+    owner.save(&wake());
+    settle(&mut owner);
+    assert_eq!(fixture.read().text, "later");
+}
