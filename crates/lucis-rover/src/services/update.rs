@@ -13,6 +13,7 @@ use std::{
         OnceLock,
         atomic::{AtomicU32, Ordering as AtomicOrdering},
     },
+    time::Duration,
 };
 
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -81,6 +82,26 @@ pub fn launch_exe() -> io::Result<PathBuf> {
     match layout() {
         Some(l) => Ok(l.launcher()),
         None => std::env::current_exe(),
+    }
+}
+
+/// After the app restarts itself with another renderer, the first process stays until the
+/// restarted one has drawn (or exited, or 45 s passed, the launcher's own watch): the launcher
+/// takes an early exit before that as a version that can't start, and goes back a version.
+pub fn wait_for_restarted(child: &mut std::process::Child) {
+    wait_until_started(child, Duration::from_secs(45), || {
+        layout().is_none_or(|l| l.is_healthy(VERSION).unwrap_or(false))
+    });
+}
+
+fn wait_until_started(
+    child: &mut std::process::Child,
+    limit: Duration,
+    started: impl Fn() -> bool,
+) {
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < limit && !started() && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(200));
     }
 }
 
@@ -591,6 +612,51 @@ mod publication_tests;
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    fn sleeper() -> std::process::Child {
+        std::process::Command::new(
+            lucis_rover_platform::system_info::system_tool(
+                lucis_rover_platform::system_info::SystemTool::PowerShell,
+            )
+            .unwrap(),
+        )
+        .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 20"])
+        .spawn()
+        .unwrap()
+    }
+
+    #[test]
+    fn restart_wait_ends_when_the_new_copy_has_started() {
+        let mut child = sleeper();
+        let begun = std::time::Instant::now();
+        wait_until_started(&mut child, Duration::from_secs(10), || true);
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn restart_wait_ends_when_the_new_copy_exits_or_time_is_up() {
+        let mut child = sleeper();
+        let _ = child.kill();
+        let _ = child.wait();
+        let begun = std::time::Instant::now();
+        wait_until_started(&mut child, Duration::from_secs(10), || false);
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "an exited copy ends the wait"
+        );
+
+        let mut child = sleeper();
+        let begun = std::time::Instant::now();
+        wait_until_started(&mut child, Duration::from_millis(600), || false);
+        assert!(
+            begun.elapsed() >= Duration::from_millis(600),
+            "a running copy is waited for"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     #[test]
     fn signature_check() {
