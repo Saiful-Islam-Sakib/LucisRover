@@ -61,15 +61,18 @@ Assert-Contains $installerText 'if DirExists\(Dir\) and not UsedByLucisRover\(Di
 Assert-Contains $installerText 'Name: "longpaths".*Check: LongPathsOff' 'The independent long-path option must remain conditional.'
 Assert-Contains $installerText 'Name: "longpaths".*Flags: unchecked' 'OS long-path changes must require an explicit selection.'
 Assert-Contains $installerText 'LicenseFile=\{#Stage\}\\app\\LICENSE' 'Setup must display the actual project license.'
-Assert-Contains $installerText 'Type: filesandordirs; Name: "\{app\}\\(?:app|downloads)"' `
-    'Uninstall must not recursively erase untracked versions, configuration backups or downloads.' -Not
+Assert-Contains $installerText 'Type: filesandordirs; Name: "\{app\}\\downloads"' `
+    'Uninstall must not recursively erase downloads.' -Not
+# Versions added by in-app updates and their rollback snapshots go with the app (owner, 2026-12-29).
+Assert-Contains $installerText 'Type: filesandordirs; Name: "\{app\}\\app"' `
+    'Uninstall must remove the versions in-app updates added.'
 Assert-Contains $installerText 'DetectEverything|DetectGit|DetectRclone|DetectWinFsp' 'Setup must detect each optional component.'
 Assert-Contains $installerText 'install --exact --id .* --source winget' 'Optional installations must use exact WinGet package IDs and source.'
 Assert-Contains $installerText 'voidtools\.Everything' 'The Everything WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'Git\.Git' 'The Git WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'WinFsp\.WinFsp' 'The WinFsp WinGet package ID changed unexpectedly.'
 Assert-Contains $installerText 'uninsneveruninstall' 'The bundled rclone payload is removed only when the user agrees.'
-Assert-Contains $installerText 'if UninstallSilent then begin\s+Log\(''Silent uninstall keeps the optional packages\.''\);\s+Exit;' `
+Assert-Contains $installerText '(?s)if UninstallSilent then begin\s+Log\(''Silent uninstall keeps the optional packages\.''\);(?:(?!RemoveBundledRclone).)*?Exit;\s+end;\s+RemoveBundledRclone' `
     'Silent uninstall must not remove optional packages.'
 Assert-Contains $installerText 'SetIniString\(InstalledBySetupSection, ComponentName, PackageId' `
     'Only packages that setup installed may be offered for removal.'
