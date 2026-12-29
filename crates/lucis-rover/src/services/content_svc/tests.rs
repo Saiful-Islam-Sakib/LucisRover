@@ -1203,3 +1203,46 @@ fn excludes_names_and_paths() {
     assert!(e.excluded_path(r"d:\junk\a"));
     assert!(!e.excluded_path(r"c:\junk"));
 }
+
+#[test]
+fn a_busy_writer_lock_is_read_only_without_errors_and_taken_over_when_released() {
+    let mut fixture = Fixture::new();
+    let names = fixture.shared().names.clone();
+    let cache = fixture.0.join("content");
+    let mut other = Store::open(&cache).unwrap();
+    other
+        .put("other.txt", Stamp { mtime: 1, size: 1 }, Some("foreign"))
+        .unwrap();
+    other.commit().unwrap();
+
+    let shared = start_pass(&mut fixture, &names, &[]);
+    assert_eq!(shared.phase(), Phase::Elsewhere);
+    assert_eq!(indexed_paths(&shared, "foreign"), ["other.txt"]);
+    // Another process's commits become searchable here, still with no notice.
+    other
+        .put("later.txt", Stamp { mtime: 2, size: 1 }, Some("later"))
+        .unwrap();
+    other.commit().unwrap();
+    until(|| {
+        let notices = poll(&mut fixture.1, &names, &[]);
+        assert!(notices.is_empty(), "{notices:?}");
+        indexed_paths(&shared, "later") == ["later.txt"]
+    });
+    assert_eq!(shared.phase(), Phase::Elsewhere);
+
+    other.close().unwrap();
+    let inside = fixture.0.join("source").join("inside.txt");
+    until(|| {
+        let notices = poll(&mut fixture.1, &names, &[]);
+        assert!(notices.is_empty(), "{notices:?}");
+        shared.ready()
+    });
+    assert_eq!(
+        indexed_paths(&shared, "needle"),
+        [inside.to_string_lossy().to_string()]
+    );
+    // The writer that took over compares with its own name index: the other process's
+    // entry has no file behind it here, so it is removed like any deleted file.
+    assert!(indexed_paths(&shared, "foreign").is_empty());
+    assert!(fixture.stop().is_empty());
+}

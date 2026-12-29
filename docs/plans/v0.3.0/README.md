@@ -13,7 +13,7 @@ Update this table in the same commit that finishes a goal.
 
 | Goal | What | Status | Commit | Notes |
 |---|---|---|---|---|
-| [01](01-index-writer.md) | One search-index writer across processes | not started | | |
+| [01](01-index-writer.md) | One search-index writer across processes | done | goal 01 commit | verified live in the VM 2026-12-29 |
 | [02](02-list-merge.md) | Lists of named items merge item by item | not started | | |
 | [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | not started | | |
 | [04](04-screenshots.md) | Website screenshots without account details | not started | | |

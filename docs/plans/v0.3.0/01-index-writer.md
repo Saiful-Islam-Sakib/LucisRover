@@ -1,6 +1,6 @@
 # Goal 01: one search-index writer across processes
 
-Status: **planned**. Depends on: none.
+Status: **done** (2026-12-29, verified live; see `docs/PROGRESS.md`). Depends on: none.
 
 Problem: every process opens the Tantivy writer (`lucis-rover-content/src/store.rs`, `writer()`).
 A second process (the administrator window, or two versions during an update) fails with

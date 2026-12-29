@@ -95,6 +95,11 @@ pub(in crate::features::settings) fn search(
             Phase::Partial(error) => format!(
                 "{docs} documents indexed; unavailable files are retried every 10 seconds.\n{error}"
             ),
+            Phase::Elsewhere => {
+                format!(
+                    "{docs} documents indexed; another Lucis Rover window keeps them up to date"
+                )
+            }
             Phase::Failed(e) => format!("The content index failed: {e}"),
         };
         row(ui, t, "Content index", &status, |ui| {
