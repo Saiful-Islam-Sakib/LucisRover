@@ -35,6 +35,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             revision: 0,
             saved_revision: 0,
             merge: None,
+            lists: &[],
             reloaded: false,
         };
         let snapshot = store.recovery_snapshot(live)?;
@@ -111,6 +112,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             revision: 0,
             saved_revision: 0,
             merge: None,
+            lists: &[],
             reloaded: false,
         })
     }

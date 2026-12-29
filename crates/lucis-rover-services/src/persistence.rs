@@ -5,7 +5,8 @@ use serde::de::DeserializeOwned;
 
 mod store;
 pub use store::{
-    JsonStore, Recovery, RecoverySnapshot, ResolutionFiles, lock_directory_writes, merge_values,
+    ItemKeys, JsonStore, Recovery, RecoverySnapshot, ResolutionFiles, lock_directory_writes,
+    merge_values,
 };
 pub mod snapshots;
 

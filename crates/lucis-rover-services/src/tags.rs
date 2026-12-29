@@ -83,6 +83,9 @@ fn same(a: &str, b: &str) -> bool {
 
 impl Tags {
     pub const VERSION: u32 = 1;
+    /// Windows saving at once keep each other's tag definitions: one per name. Tagged files are
+    /// keyed by path already, so they merge file by file.
+    pub const ITEMS: crate::persistence::ItemKeys = &[("defs", &["name"])];
 
     pub fn normalized(mut self) -> Result<Self, String> {
         if self.version > Self::VERSION {

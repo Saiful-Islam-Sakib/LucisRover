@@ -16,6 +16,7 @@ use super::{decode, read_bytes};
 
 mod merge;
 mod recovery;
+pub use merge::ItemKeys;
 pub(super) use recovery::archive_name;
 pub use recovery::{Recovery, RecoverySnapshot, ResolutionFiles};
 
@@ -31,6 +32,8 @@ pub struct JsonStore<T> {
     /// In merging mode, the JSON last loaded or saved: the base of a three-way merge when another
     /// process saved the file meanwhile. `None` keeps the strict mode, which refuses that save.
     merge: Option<serde_json::Value>,
+    /// Lists a merge combines item by item; every other list is taken whole.
+    lists: ItemKeys,
     reloaded: bool,
 }
 
@@ -48,6 +51,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             revision: 0,
             saved_revision: 0,
             merge: None,
+            lists: &[],
             reloaded: false,
         })
     }
@@ -129,6 +133,12 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         Ok(self)
     }
 
+    /// Merges the given lists item by item, keyed by each item's identity, instead of whole.
+    pub fn merging_items(mut self, lists: ItemKeys) -> Self {
+        self.lists = lists;
+        self
+    }
+
     /// In merging mode with nothing unsaved, loads the file if another process changed it.
     /// Returns whether the value changed; a damaged or missing file is left for the next save.
     pub fn refresh(&mut self) -> io::Result<bool> {
@@ -179,7 +189,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             return Ok(());
         };
         let mine = serde_json::to_value(&self.value).map_err(io::Error::other)?;
-        let merged = merge::merge3(&base, &mine, &theirs);
+        let merged = merge::merge3(&base, &mine, &theirs, self.lists);
         if let Ok(value) = serde_json::from_value::<T>(merged) {
             self.value = value;
         }
@@ -365,10 +375,16 @@ pub fn merge_values<T: DeserializeOwned + Serialize>(
     base: &T,
     mine: &T,
     theirs: &T,
+    lists: ItemKeys,
 ) -> io::Result<T> {
     let json = |value: &T| serde_json::to_value(value).map_err(io::Error::other);
-    serde_json::from_value(merge::merge3(&json(base)?, &json(mine)?, &json(theirs)?))
-        .map_err(io::Error::other)
+    serde_json::from_value(merge::merge3(
+        &json(base)?,
+        &json(mine)?,
+        &json(theirs)?,
+        lists,
+    ))
+    .map_err(io::Error::other)
 }
 
 const GOOD_COPY_LIMIT: usize = 1024 * 1024;

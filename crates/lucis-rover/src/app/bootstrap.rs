@@ -85,6 +85,7 @@ impl App {
             crate::bookmarks::Bookmarks::migrate(&saved.favorites),
             crate::bookmarks::Bookmarks::normalized,
         );
+        let bookmarks_store = bookmarks_store.merging_items(crate::bookmarks::Bookmarks::ITEMS);
         let (tags_store, tags) = Configuration::load(
             config_root.as_deref(),
             "tags.json",
@@ -92,6 +93,7 @@ impl App {
             crate::tags::Tags::default(),
             crate::tags::Tags::normalized,
         );
+        let tags_store = tags_store.merging_items(crate::tags::Tags::ITEMS);
         let (workspaces_store, workspaces) = Configuration::load(
             config_root.as_deref(),
             "workspaces.json",
@@ -99,6 +101,7 @@ impl App {
             crate::workspaces::Workspaces::default(),
             crate::workspaces::Workspaces::normalized,
         );
+        let workspaces_store = workspaces_store.merging_items(crate::workspaces::Workspaces::ITEMS);
         let (search_folders_store, list) = Configuration::load(
             config_root.as_deref(),
             "search-folders.json",
@@ -106,6 +109,8 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let search_folders_store =
+            search_folders_store.merging_items(crate::features::search_folders::state::ITEMS);
         let search_folders = crate::searchfolders::SearchFolders {
             list,
             ..Default::default()
@@ -117,6 +122,8 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let saved_searches_store =
+            saved_searches_store.merging_items(crate::features::search::state::SAVED_ITEMS);
         let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
         let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
         let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
@@ -151,6 +158,7 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let mounts_store = mounts_store.merging_items(crate::features::storage::state::MOUNT_ITEMS);
         let mut storage = crate::storage_ui::Storage::from_saved(saved_mounts);
         storage.observe_persistence(mounts_store.error(), !mounts_store.pending());
         let mut app = Self {

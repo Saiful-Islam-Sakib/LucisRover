@@ -136,7 +136,10 @@ written through the typed, revisioned store in `lucis-rover-services::persistenc
 bounded reads, creator-bound atomic publication and cooperating-process locks. Every window and
 process shares the files: a save that finds another process's newer save merges the two
 (`persistence/store/merge.rs`: a value only one side changed takes that side, objects key by key,
-the same value changed by both takes the later save), and the app shows the result. A damaged
+the same value changed by both takes the later save; lists are taken whole, except that bookmarks,
+tag definitions, workspaces, search folders, saved searches and Linux mounts merge item by item,
+keyed by path, name, the whole item or disk and partition, opted in with `merging_items`), and
+the app shows the result. A damaged
 file, or one this version can't read, is moved aside as `<name>.damaged-<random>.json` (never
 deleted) and the last good copy `<name>.bak` (kept for files up to 1 MiB, so not the undo history) or the defaults load, with a notice; a newer version's
 file is never saved over. The window "Open a new window as administrator" starts (marked by

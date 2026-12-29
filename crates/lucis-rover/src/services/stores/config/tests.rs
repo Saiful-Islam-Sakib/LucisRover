@@ -561,3 +561,218 @@ fn a_busy_lock_leaves_the_shared_change_unsaved_for_the_next_try() {
     settle(&mut owner);
     assert_eq!(fixture.read().text, "later");
 }
+
+/// Two windows load the same file, each changes it before either saves, then both save (the
+/// second merges the first) and pick up each other's changes. Returns what each window shows
+/// and what the file holds, as JSON.
+fn two_windows_change<T>(
+    lists: ItemKeys,
+    base: T,
+    first: impl FnOnce(&mut T),
+    second: impl FnOnce(&mut T),
+) -> [serde_json::Value; 3]
+where
+    T: Clone + PartialEq + DeserializeOwned + Serialize + Send + 'static,
+{
+    let fixture = Fixture::new();
+    osfs::write(&fixture.path(), serde_json::to_vec(&base).unwrap()).unwrap();
+    let load = || {
+        let (owner, shown) =
+            Configuration::load(Some(&fixture.0), "model.json", 1 << 20, base.clone(), Ok);
+        (owner.merging_items(lists), shown)
+    };
+    let ((mut a, mut shown_a), (mut b, mut shown_b)) = (load(), load());
+    first(&mut shown_a);
+    second(&mut shown_b);
+    a.capture(&shown_a);
+    b.capture(&shown_b);
+    for owner in [&mut a, &mut b] {
+        owner.save(&wake());
+        settle(owner);
+        assert!(owner.error().is_none(), "{:?}", owner.error());
+    }
+    a.refresh();
+    let shown_a = a
+        .take_reloaded(&shown_a)
+        .expect("the second window's save is loaded");
+    let shown_b = b
+        .take_reloaded(&shown_b)
+        .expect("the first window's save is merged");
+    let file: T = serde_json::from_slice(&osfs::read(&fixture.path()).unwrap()).unwrap();
+    [shown_a, shown_b, file].map(|value| serde_json::to_value(value).unwrap())
+}
+
+fn all_same(values: [serde_json::Value; 3]) -> serde_json::Value {
+    assert_eq!(values[0], values[1], "both windows show the same");
+    assert_eq!(values[1], values[2], "and that is what was saved");
+    values[0].clone()
+}
+
+#[test]
+fn bookmarks_added_in_two_windows_before_either_saves_are_both_kept() {
+    use crate::bookmarks::{Bookmark, Bookmarks};
+    let mut base = Bookmarks::default();
+    base.add(PathBuf::from(r"C:\Shared"));
+    let merged = all_same(two_windows_change(
+        Bookmarks::ITEMS,
+        base,
+        |b| {
+            b.add(PathBuf::from(r"C:\First"));
+        },
+        |b| {
+            b.add(PathBuf::from(r"C:\Second"));
+        },
+    ));
+    let merged: Bookmarks = serde_json::from_value(merged).unwrap();
+    let paths: Vec<_> = merged.items.iter().map(|b| b.path.clone()).collect();
+    assert_eq!(
+        paths,
+        [r"C:\Shared", r"C:\Second", r"C:\First"].map(PathBuf::from)
+    );
+
+    // The same bookmark renamed in both: the later save wins; one per path.
+    let mut base = Bookmarks::default();
+    base.add(PathBuf::from(r"C:\Shared"));
+    let rename = |name: &'static str| {
+        move |b: &mut Bookmarks| {
+            b.items[0] = Bookmark {
+                name: name.into(),
+                ..b.items[0].clone()
+            }
+        }
+    };
+    let merged = all_same(two_windows_change(
+        Bookmarks::ITEMS,
+        base,
+        rename("first"),
+        rename("second"),
+    ));
+    let merged: Bookmarks = serde_json::from_value(merged).unwrap();
+    assert_eq!(merged.items.len(), 1);
+    assert_eq!(merged.items[0].name, "second");
+}
+
+#[test]
+fn tag_definitions_merge_by_name_and_tagged_files_by_path() {
+    use crate::tags::Tags;
+    let merged = all_same(two_windows_change(
+        Tags::ITEMS,
+        Tags::default(),
+        |t| {
+            t.create("Work", None);
+            t.set(&[PathBuf::from(r"C:\a.txt")], "Red", true);
+        },
+        |t| {
+            t.create("Home", None);
+            t.delete("Gray");
+            t.set(&[PathBuf::from(r"C:\b.txt")], "Blue", true);
+        },
+    ));
+    let merged: Tags = serde_json::from_value(merged).unwrap();
+    assert!(merged.def("Work").is_some() && merged.def("Home").is_some());
+    assert!(
+        merged.def("Gray").is_none(),
+        "a removal on one side is kept"
+    );
+    assert!(merged.has(Path::new(r"C:\a.txt"), "Red"));
+    assert!(merged.has(Path::new(r"C:\b.txt"), "Blue"));
+}
+
+#[test]
+fn workspaces_merge_by_name() {
+    use crate::features::workspaces::state::{Layout, Workspace, Workspaces};
+    let add = |name: &'static str| {
+        move |w: &mut Workspaces| {
+            w.list.push(Workspace {
+                name: name.into(),
+                layout: Layout::default(),
+            })
+        }
+    };
+    let merged = all_same(two_windows_change(
+        Workspaces::ITEMS,
+        Workspaces::default(),
+        add("First"),
+        add("Second"),
+    ));
+    let names: Vec<_> = merged["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].clone())
+        .collect();
+    assert_eq!(names, ["Second", "First"]);
+}
+
+#[test]
+fn search_folders_merge_by_name() {
+    use crate::features::search_folders::state::{ITEMS, SearchFolder};
+    let folder = |name: &str, query: &str| SearchFolder {
+        name: name.into(),
+        folder: PathBuf::from(r"C:\"),
+        query: query.into(),
+    };
+    let merged = all_same(two_windows_change(
+        ITEMS,
+        vec![folder("Shared", "old")],
+        |list| list.push(folder("First", "a")),
+        |list| list[0].query = "new".into(),
+    ));
+    let merged: Vec<SearchFolder> = serde_json::from_value(merged).unwrap();
+    assert_eq!(merged, [folder("Shared", "new"), folder("First", "a")]);
+}
+
+#[test]
+fn saved_searches_merge_as_whole_items() {
+    use crate::features::search::state::{SAVED_ITEMS, SavedSearch};
+    let search = |label: &str| -> SavedSearch {
+        serde_json::from_value(serde_json::json!({ "label": label })).unwrap()
+    };
+    let merged = all_same(two_windows_change(
+        SAVED_ITEMS,
+        vec![search("kept"), search("removed")],
+        |list| list.push(search("first")),
+        |list| {
+            list.remove(1);
+            list.push(search("second"));
+        },
+    ));
+    let labels: Vec<_> = merged
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].clone())
+        .collect();
+    assert_eq!(labels, ["kept", "second", "first"]);
+}
+
+#[test]
+fn linux_mounts_merge_by_disk_and_partition() {
+    use crate::features::storage::state::{LinuxMount, MOUNT_ITEMS};
+    let mount = |partition: u32, writable: bool| -> LinuxMount {
+        serde_json::from_value(serde_json::json!({
+            "disk_number": 1, "disk_size": 100, "disk_serial": "S1",
+            "partition_number": partition, "distro": "Ubuntu", "writable": writable
+        }))
+        .unwrap()
+    };
+    let merged = all_same(two_windows_change(
+        MOUNT_ITEMS,
+        vec![mount(1, false)],
+        |list| list[0] = mount(1, true),
+        |list| list.push(mount(2, false)),
+    ));
+    let merged: Vec<LinuxMount> = serde_json::from_value(merged).unwrap();
+    assert_eq!(merged, [mount(1, true), mount(2, false)]);
+}
+
+#[test]
+fn stores_not_opted_in_still_take_a_changed_list_whole() {
+    let merged = all_same(two_windows_change(
+        &[],
+        vec!["shared".to_owned()],
+        |tabs| tabs.push("first".into()),
+        |tabs| tabs.push("second".into()),
+    ));
+    assert_eq!(merged, serde_json::json!(["shared", "second"]));
+}

@@ -1,6 +1,6 @@
 # Goal 02: lists of named items merge item by item
 
-Status: **planned**. Depends on: none.
+Status: **done**. Depends on: none.
 
 Problem: the three-way merge (`lucis-rover-services/src/persistence/store/merge.rs`) takes a
 changed list whole, so two windows adding bookmarks at the same moment keep only the later list.
