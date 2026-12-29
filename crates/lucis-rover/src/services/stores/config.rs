@@ -64,7 +64,8 @@ where
             })?;
             let (store, notice) = JsonStore::open_recovering(path, limit, missing.clone())
                 .map_err(|e| e.to_string())?;
-            owner.notice = notice.map(|notice| format!("{name}: {notice}"));
+            // The notice already names the file.
+            owner.notice = notice;
             let value = normalize(store.value().clone())?;
             owner.store = Some(store);
             owner.capture(&value);

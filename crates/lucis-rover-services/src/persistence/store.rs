@@ -193,6 +193,11 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         let Ok(Some(bytes)) = read_bytes(&self.path, self.limit) else {
             return;
         };
+        // shortcut: no good copy above 1 MiB (the undo history), so its saves don't double their
+        // disk work; a damaged large file is still kept aside. Revisit if large files need one.
+        if bytes.len() > GOOD_COPY_LIMIT {
+            return;
+        }
         let Ok(copy) = good_copy_path(&self.path) else {
             return;
         };
@@ -365,6 +370,8 @@ pub fn merge_values<T: DeserializeOwned + Serialize>(
     serde_json::from_value(merge::merge3(&json(base)?, &json(mine)?, &json(theirs)?))
         .map_err(io::Error::other)
 }
+
+const GOOD_COPY_LIMIT: usize = 1024 * 1024;
 
 fn good_copy_path(path: &Path) -> io::Result<PathBuf> {
     let mut name = path
