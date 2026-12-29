@@ -5,8 +5,7 @@ code-signing certificate for now (the earlier SignPath Foundation application is
 continued).
 
 Because of that, Windows SmartScreen may say "Windows protected your PC" when you run the
-downloaded setup, and also when WinGet runs it (see [docs/WINGET.md](docs/WINGET.md)). Choose
-**More info → Run anyway**.
+downloaded setup. Choose **More info → Run anyway**.
 
 ## How you can trust a download
 
@@ -14,7 +13,6 @@ downloaded setup, and also when WinGet runs it (see [docs/WINGET.md](docs/WINGET
   from a tagged commit of this repository. Nobody uploads binaries by hand.
 - Each release lists SHA-256 checksums in `SHA256SUMS.txt`. Compare the setup's value with
   `Get-FileHash .\LucisRover-<version>-setup.exe -Algorithm SHA256`.
-- WinGet checks the installer against the SHA-256 in its manifest before running it.
 
 The installer can include an unmodified, upstream-verified `rclone.exe`, which keeps its upstream
 signing status and MIT license notice.
