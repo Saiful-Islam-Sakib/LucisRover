@@ -1,6 +1,6 @@
 # Goal 04: website screenshots without account details
 
-Status: **planned**. Depends on: 03 (retake after any view change).
+Status: **done** (2026-12-29). Depends on: 03 (retake after any view change).
 
 `website/assets/screenshots/terminal.jpg`, `properties.jpg` and `storage.jpg` were kept from
 2026-12-17 because a retake would show the owner's account or PC name.

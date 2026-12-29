@@ -1,6 +1,7 @@
 # Captures website screenshots from the real app using a generic, owned sample folder.
 #   scripts\website-screenshots.ps1 [-Scenes main,dual] [-Out website\assets\screenshots]
 #                                   [-DebugBuild] [-Renderer wgpu|glow]
+# The website images are 1800x1140: run it on a display at 150% scaling.
 # Each scene uses a fresh configuration; no personal folders are shown. The sample is
 # exposed on a temporary SUBST drive letter (R-W) that is removed afterwards.
 [CmdletBinding()]
@@ -12,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type -AssemblyName System.Windows.Forms
 $exe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ("..\target\" + $(if ($DebugBuild) { 'debug' } else { 'release' }) + '\LucisRover.exe')))
@@ -154,8 +156,9 @@ try {
         # Shows the permanent-delete confirmation only (Shift+Delete never uses the Recycle Bin);
         # the snapshot exits before it is confirmed, and the fixture guard verifies nothing changed.
         'delete'     = @{ keys = (Select-Item $file.notes) + '|shift+delete' }
-        # The host profile prompt can show user/machine names, so start a profile-free shell.
-        'terminal'   = @{ keys = 'ctrl+backtick|' + ((@('move:5,5') * 40) -join '|') + '|text:pwsh -NoProfile -NoLogo|enter|' + ((@('move:5,5') * 8) -join '|') + '|text:Clear-Host|enter|' + ((@('move:5,5') * 3) -join '|') + '|text:Get-ChildItem -Name|enter'; delay = 5000 }
+        # A PowerShell profile's banner and prompt can show user and PC names: replace the prompt
+        # and clear the screen before listing.
+        'terminal'   = @{ keys = 'ctrl+backtick|' + ((@('move:5,5') * 40) -join '|') + '|text:function prompt { ''PS '' + $PWD.Path + ''> '' }; Clear-Host|enter|' + ((@('move:5,5') * 3) -join '|') + '|text:Get-ChildItem -Name|enter'; delay = 5000 }
         'storage'    = @{ keys = Palette 'Open storage dashboard'; cropHeight = 1050 }
         'cloud'      = @{ keys = Palette 'Add cloud connection' }
         'mapdrive'   = @{ keys = Palette 'Map network drive' }
@@ -186,7 +189,7 @@ try {
         New-Item -ItemType Directory -Path $config | Out-Null
         $settings = [ordered]@{ git_status = $false; content_index = $false; remember_views = $false; index_enabled = $false
             default_view = $(if ($s.view) { $s.view } else { 'Details' }); index_admin = $false; everything_ipc = $false
-            windows_search = $false; folder_sizes = $false; update_check = 'Manual' }
+            windows_search = $false; folder_sizes = $false; update_check = 'Manual'; theme = 'Dark' }
         if ($s.settings) { foreach ($k in $s.settings.Keys) { $settings[$k] = $s.settings[$k] } }
         $settings | ConvertTo-Json | Set-Content (Join-Path $config 'settings.json')
         @{ version = 1; sides = @(@{ tabs = @($right); active = 0 }, @{ tabs = @($right); active = 0 }) } |
