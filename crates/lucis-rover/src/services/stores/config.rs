@@ -1,6 +1,6 @@
 //! Configuration files shared by every window and process: saves merge, damaged files are kept aside.
 
-use super::json::{JsonStore, merge_values};
+use super::json::{ItemKeys, JsonStore, merge_values};
 use lucis_rover_core::tasks::{self, CancelToken, Task, Wake};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ pub(crate) struct Configuration<T: Send + 'static> {
     saving: Option<T>,
     /// The value the owner last gave, and what it became with other processes' changes.
     reloaded: Option<(T, T)>,
+    /// Lists merged item by item; every other list is taken whole.
+    lists: ItemKeys,
 }
 
 impl<T> Configuration<T>
@@ -57,6 +59,7 @@ where
             notice: None,
             saving: None,
             reloaded: None,
+            lists: &[],
         };
         let result: Result<T, String> = (|| {
             let path = owner.path.as_deref().ok_or_else(|| {
@@ -89,6 +92,13 @@ where
             }
         };
         (owner, value)
+    }
+
+    /// Merges these lists item by item, keyed by item identity, when windows save at once.
+    pub(crate) fn merging_items(mut self, lists: ItemKeys) -> Self {
+        self.lists = lists;
+        self.store = self.store.take().map(|store| store.merging_items(lists));
+        self
     }
 
     #[cfg(test)]
@@ -208,7 +218,7 @@ where
     /// with the owner's `current` changes since it last gave a value kept on top.
     pub(crate) fn take_reloaded(&mut self, current: &T) -> Option<T> {
         let (given, merged) = self.reloaded.take()?;
-        let value = merge_values(&given, current, &merged).unwrap_or(merged);
+        let value = merge_values(&given, current, &merged, self.lists).unwrap_or(merged);
         self.capture(&value);
         Some(value)
     }
@@ -261,7 +271,7 @@ where
                     // Edits captured while the save ran go on top of its merged result.
                     let merged = match (&started, &pending) {
                         (Some(started), Some(pending)) => {
-                            merge_values(started, pending, &merged).unwrap_or(merged)
+                            merge_values(started, pending, &merged, self.lists).unwrap_or(merged)
                         }
                         _ => merged,
                     };

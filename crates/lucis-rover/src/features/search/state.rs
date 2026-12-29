@@ -188,6 +188,10 @@ impl SearchState {
     }
 }
 
+/// Windows saving at once keep each other's saved searches; a saved search is identified by all
+/// of it, as saving the same search again replaces it.
+pub(crate) const SAVED_ITEMS: crate::services::stores::json::ItemKeys = &[("", &[])];
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub(crate) struct SavedSearch {
     pub(super) label: String,

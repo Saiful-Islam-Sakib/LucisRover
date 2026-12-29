@@ -173,7 +173,7 @@ fn edits_made_during_a_save_go_on_top_of_the_merged_value() {
         zoom: 1,
     };
     assert_eq!(
-        merge_values(&base, &mine, &theirs).unwrap(),
+        merge_values(&base, &mine, &theirs, &[]).unwrap(),
         Prefs {
             theme: "b".into(),
             zoom: 7
@@ -211,4 +211,37 @@ fn large_files_get_no_good_copy() {
     store.edit().unwrap().text = "x".repeat(GOOD_COPY_LIMIT + 1);
     store.save().unwrap();
     assert!(!names(&fixture).contains(&"state.json.bak".to_owned()));
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Mark {
+    path: String,
+}
+
+#[test]
+fn opted_in_lists_keep_both_processes_items_and_other_lists_stay_whole() {
+    #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct File {
+        items: Vec<Mark>,
+        tabs: Vec<String>,
+    }
+    let fixture = Fixture::new();
+    let open = || {
+        JsonStore::open_recovering(&fixture.path(), 4096, File::default())
+            .unwrap()
+            .0
+            .merging_items(&[("items", &["path"])])
+    };
+    let (mut first, mut second) = (open(), open());
+    let mark = |path: &str| Mark { path: path.into() };
+    first.edit().unwrap().items.push(mark("C:\\first"));
+    first.edit().unwrap().tabs.push("first".into());
+    first.save().unwrap();
+
+    second.edit().unwrap().items.push(mark("C:\\second"));
+    second.edit().unwrap().tabs.push("second".into());
+    second.save().unwrap();
+    let saved = open().value().clone();
+    assert_eq!(saved.items, [mark("C:\\second"), mark("C:\\first")]);
+    assert_eq!(saved.tabs, ["second"], "a list not opted in is taken whole");
 }

@@ -28,6 +28,17 @@ pub(crate) struct Storage {
     pub(super) quiet_check: bool,
 }
 
+/// Windows saving at once keep each other's Linux mounts: one per disk and partition.
+pub(crate) const MOUNT_ITEMS: crate::services::stores::json::ItemKeys = &[(
+    "",
+    &[
+        "disk_number",
+        "disk_serial",
+        "disk_device_id",
+        "partition_number",
+    ],
+)];
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LinuxMount {
