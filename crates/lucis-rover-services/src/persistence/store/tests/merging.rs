@@ -138,3 +138,45 @@ fn a_file_damaged_by_another_writer_is_kept_aside_when_saving() {
     );
     assert!(names(&fixture).iter().any(|n| n.contains(".damaged-")));
 }
+
+#[test]
+fn a_leftover_recovery_file_is_kept_aside_and_saving_goes_on() {
+    let fixture = Fixture::new();
+    let (mut store, _) = open(&fixture);
+    store.edit().unwrap().zoom = 1;
+    store.save().unwrap();
+    let leftover = fixture.0.join("state.json.recovery.json");
+    osfs::write(&leftover, b"{}").unwrap();
+    let (mut store, _) = open(&fixture);
+    assert!(!leftover.exists());
+    assert!(
+        names(&fixture)
+            .iter()
+            .any(|n| n.contains(".recovery.json.kept-"))
+    );
+    store.edit().unwrap().zoom = 2;
+    store.save().unwrap();
+}
+
+#[test]
+fn edits_made_during_a_save_go_on_top_of_the_merged_value() {
+    let base = Prefs {
+        theme: "a".into(),
+        zoom: 1,
+    };
+    let mine = Prefs {
+        theme: "a".into(),
+        zoom: 7,
+    };
+    let theirs = Prefs {
+        theme: "b".into(),
+        zoom: 1,
+    };
+    assert_eq!(
+        merge_values(&base, &mine, &theirs).unwrap(),
+        Prefs {
+            theme: "b".into(),
+            zoom: 7
+        }
+    );
+}

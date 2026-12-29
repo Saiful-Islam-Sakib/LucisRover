@@ -33,14 +33,19 @@ impl App {
         };
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let config_root = crate::platform::dirs::AppDirs::discover().config;
-        let (session_store, mut saved) = Configuration::load(
+        let (session_store, mut saved) = Configuration::load_shared(
             config_root.as_deref(),
-            "session.json",
+            // An elevated window keeps its own tabs and window places.
+            if crate::win::is_elevated() {
+                "session-admin.json"
+            } else {
+                "session.json"
+            },
             8 * 1024 * 1024,
             Session::default(),
             Session::normalized,
         );
-        let (settings_store, settings) = Configuration::load(
+        let (settings_store, settings) = Configuration::load_shared(
             config_root.as_deref(),
             "settings.json",
             4 * 1024 * 1024,
@@ -74,28 +79,28 @@ impl App {
         crate::ui::widgets::restore_placements(&ctx, saved.tool_windows.clone());
         let navigation = Navigation::from_session([placeholder(&ctx), placeholder(&ctx)], &saved);
         let tree = crate::navtree::NavTree::new();
-        let (bookmarks_store, bookmarks) = Configuration::load(
+        let (bookmarks_store, bookmarks) = Configuration::load_shared(
             config_root.as_deref(),
             "bookmarks.json",
             8 * 1024 * 1024,
             crate::bookmarks::Bookmarks::migrate(&saved.favorites),
             crate::bookmarks::Bookmarks::normalized,
         );
-        let (tags_store, tags) = Configuration::load(
+        let (tags_store, tags) = Configuration::load_shared(
             config_root.as_deref(),
             "tags.json",
             16 * 1024 * 1024,
             crate::tags::Tags::default(),
             crate::tags::Tags::normalized,
         );
-        let (workspaces_store, workspaces) = Configuration::load(
+        let (workspaces_store, workspaces) = Configuration::load_shared(
             config_root.as_deref(),
             "workspaces.json",
             16 * 1024 * 1024,
             crate::workspaces::Workspaces::default(),
             crate::workspaces::Workspaces::normalized,
         );
-        let (search_folders_store, list) = Configuration::load(
+        let (search_folders_store, list) = Configuration::load_shared(
             config_root.as_deref(),
             "search-folders.json",
             8 * 1024 * 1024,
@@ -106,7 +111,7 @@ impl App {
             list,
             ..Default::default()
         };
-        let (saved_searches_store, saved_searches) = Configuration::load(
+        let (saved_searches_store, saved_searches) = Configuration::load_shared(
             config_root.as_deref(),
             "saved-searches.json",
             8 * 1024 * 1024,

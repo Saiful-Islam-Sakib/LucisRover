@@ -63,6 +63,18 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     where
         T: Clone,
     {
+        let recovery = recovery::recovery_path(&Self::absolute_path(path)?)?;
+        if fs::symlink_metadata(os_path(&recovery)).is_ok() {
+            // A leftover from the old recovery window: keep it, but out of the way of saving.
+            let parent = recovery
+                .parent()
+                .ok_or_else(|| io::Error::other("The configuration has no parent folder."))?;
+            let _lock = writer_lock_waiting(parent, Duration::from_secs(2))?;
+            fs::rename(
+                os_path(&recovery),
+                os_path(&recovery::archive_name(&recovery, "kept")?),
+            )?;
+        }
         match Self::open(path, limit, missing.clone()) {
             Ok(store) => {
                 let store = store.merging()?;
@@ -339,6 +351,17 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
         }
         Ok(())
     }
+}
+
+/// Puts the edits made from `base` to `mine` on top of `theirs`, as a save merges them.
+pub fn merge_values<T: DeserializeOwned + Serialize>(
+    base: &T,
+    mine: &T,
+    theirs: &T,
+) -> io::Result<T> {
+    let json = |value: &T| serde_json::to_value(value).map_err(io::Error::other);
+    serde_json::from_value(merge::merge3(&json(base)?, &json(mine)?, &json(theirs)?))
+        .map_err(io::Error::other)
 }
 
 fn good_copy_path(path: &Path) -> io::Result<PathBuf> {
