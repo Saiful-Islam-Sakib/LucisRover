@@ -17,8 +17,8 @@ Update this table in the same commit that finishes a goal.
 | [02](02-list-merge.md) | Lists of named items merge item by item | done | 1063dfd | verified live in the VM 2026-12-29 |
 | [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | done | 307540e | verified live in the VM 2026-12-29 |
 | [04](04-screenshots.md) | Website screenshots without account details | done | d158828 | retaken in the VM 2026-12-29, owner reviewed |
-| [05](05-housekeeping.md) | Merged local branches, `LEFTOVERS.md` | done | | 14 merged branches deleted 2026-12-29, owner approved |
-| [06](06-release.md) | PR into `dev`, v0.3.0 RC, VM checks, release | not started | | |
+| [05](05-housekeeping.md) | Merged local branches, `LEFTOVERS.md` | done | 729d758 | 14 merged branches deleted 2026-12-29, owner approved |
+| [06](06-release.md) | PR into `dev`, v0.3.0 RC, VM checks, release | in progress | | |
 
 Status values: `not started`, `in progress`, `done`, `blocked: <reason>`.
 
