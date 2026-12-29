@@ -133,9 +133,15 @@ Write access is enabled per backend only after randomized operation runs on disp
 
 All configuration is JSON in `%APPDATA%\LucisRover` (or beside the executable in portable mode),
 written through the typed, revisioned store in `lucis-rover-services::persistence`:
-bounded reads, creator-bound atomic publication, cooperating-process locks and explicit
-recovery. A corrupt or newer file is never overwritten; the app shows a recovery choice and
-keeps the original bytes. Saves run off the UI thread; normal close waits for them.
+bounded reads, creator-bound atomic publication and cooperating-process locks. Every window and
+process shares the files: a save that finds another process's newer save merges the two
+(`persistence/store/merge.rs`: a value only one side changed takes that side, objects key by key,
+the same value changed by both takes the later save), and the app shows the result. A damaged
+file, or one this version can't read, is moved aside as `<name>.damaged-<random>.json` (never
+deleted) and the last good copy `<name>.bak` (kept for files up to 1 MiB, so not the undo history) or the defaults load, with a notice; a newer version's
+file is never saved over. An elevated window keeps its own `session-admin.json`,
+`journal-admin.json` and `queue-admin.json`. Saves run off the UI thread; normal close waits for
+them, and stops only for undo history, transfers or Linux mounts that can't be saved.
 Indexes and caches live in the cache directory and can always be rebuilt.
 
 ## Optional component lifecycle

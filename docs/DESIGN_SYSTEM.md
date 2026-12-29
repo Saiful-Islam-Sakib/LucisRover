@@ -119,7 +119,7 @@ each draw a red one. Whoever needs the third should move it to `ui/widgets/butto
 | Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; dialogs and toasts draw in the window last used |
 
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
-  the command palette, configuration recovery, and the storage and disk management dialogs.
+  the command palette, and the storage and disk management dialogs.
 - Dialog order: `ui.heading`, an explanation in `t.muted`, the controls, any message bar,
   `space::XL`, then the buttons. Buttons are right-aligned with Cancel at the far right and the
   main action to its left. Escape cancels. Some older dialogs left-align the buttons; the main

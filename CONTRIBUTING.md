@@ -46,7 +46,8 @@ See `docs/BUILDING.md` before running any ignored native integration test.
   inside an owned task body is fine), never drop a result silently, and make accepted
   mutations visible to `app/shutdown` and `app/admission`.
 - **JSON configuration goes through the protected store** in `lucis-rover-services`
-  (`persistence`). Never overwrite an unreadable file with defaults.
+  (`persistence`). Never delete or overwrite an unreadable file: move it aside, load the last good
+  copy or the defaults, and say so.
 - **Start Windows' own programs by full path.** Windows looks in the application's folder
   before System32 for a bare name like `wsl.exe`, so use
   `lucis_rover_platform::system_info::system_tool` (add a `SystemTool` variant for a new one).
