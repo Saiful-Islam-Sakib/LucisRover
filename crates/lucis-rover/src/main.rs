@@ -195,11 +195,15 @@ fn relaunch_with_wgpu() -> bool {
     };
     // The failed start never served its hand-over pipe and has closed it, so the retry is an
     // ordinary launch: it hands over to a copy started meanwhile, or becomes the one copy.
-    std::process::Command::new(exe)
+    let Ok(mut child) = std::process::Command::new(exe)
         .args(std::env::args_os().skip(1))
         .env("LUCIS_ROVER_RENDERER", "wgpu")
         .spawn()
-        .is_ok()
+    else {
+        return false;
+    };
+    services::update::wait_for_restarted(&mut child);
+    true
 }
 
 /// Automatic mode keeps OpenGL's lower memory use on ordinary desktops and avoids it in
