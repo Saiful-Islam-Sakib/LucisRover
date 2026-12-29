@@ -57,14 +57,16 @@ fn close_keep_running_and_late_failure_preserve_actual_exit_and_ignore_queued_co
             tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
                 let _permit = permit;
                 control.process_started(77);
-                updates.send(Status::On('Z')).unwrap();
-                Ok(())
+                updates
+                    .send(Status::On(crate::cloud::drive_root('Z')))
+                    .unwrap();
+                Ok(Ended::Stopped)
             })
         })
         .unwrap();
     waiting.recv_timeout(TIMEOUT).unwrap();
     let release = Release(barrier);
-    owner.begin_shutdown();
+    owner.begin_shutdown(false);
     owner.keep_running();
     assert!(owner.poll().notices.is_empty());
     assert!(owner.is_busy());
@@ -113,11 +115,11 @@ fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
                     .unwrap();
                 ready.send(()).unwrap();
                 wait_stop(&control);
-                Ok(())
+                Ok(Ended::Stopped)
             })
         })
         .unwrap();
-    owner.begin_shutdown();
+    owner.begin_shutdown(false);
     waiting.recv_timeout(TIMEOUT).unwrap();
     let update = owner.poll();
     assert!(update.failed);
@@ -126,10 +128,14 @@ fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
         Status::Error("injected stop is unconfirmed".into())
     );
     assert!(owner.is_busy() && owner.retained("owned"));
+    assert_eq!(
+        owner.disconnect_problem(),
+        Some("injected stop is unconfirmed")
+    );
     assert!(service.pause_configuration().is_err());
-    owner.begin_shutdown();
+    owner.begin_shutdown(false);
     assert!(
-        !owner.pending["owned"].control.0.load(Ordering::Acquire),
+        !owner.pending["owned"].control.stop_requested(),
         "Repeated close polling must not retry a failed stop"
     );
     owner.keep_running();
@@ -137,6 +143,7 @@ fn stop_failure_retains_close_ownership_and_requires_a_new_explicit_retry() {
     owner.disconnect("owned").unwrap();
     assert!(!finish(&mut owner).failed);
     assert_eq!(owner.status("owned"), Status::Off);
+    assert_eq!(owner.disconnect_problem(), None);
     service.pause_configuration().unwrap();
 }
 
@@ -160,7 +167,7 @@ fn spawn_failure_releases_only_the_unstarted_admission_and_can_be_retried() {
         .connect_using(&service, "owned", None, |permit, _, _, wake| {
             tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
                 let _permit = permit;
-                Ok(())
+                Ok(Ended::Stopped)
             })
         })
         .unwrap();
@@ -210,7 +217,7 @@ fn program_closing_protects_original_cloud_processes_through_actual_task_exit() 
             tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
                 let _permit = permit;
                 released.recv_timeout(TIMEOUT).unwrap();
-                Ok(())
+                Ok(Ended::Stopped)
             })
         })
         .unwrap();
@@ -220,10 +227,45 @@ fn program_closing_protects_original_cloud_processes_through_actual_task_exit() 
     control.process_started(77);
     assert!(owner.ensure_programs_can_close(&[77]).is_err());
     owner.ensure_programs_can_close(&[78]).unwrap();
-    owner.begin_shutdown();
+    owner.begin_shutdown(false);
     owner.keep_running();
     assert!(owner.ensure_programs_can_close(&[77]).is_err());
     drop(release);
     assert!(!finish(&mut owner).failed);
     owner.ensure_programs_can_close(&[77]).unwrap();
+}
+
+#[test]
+fn kept_drives_do_not_block_closing_and_are_returned_when_closing_is_cancelled() {
+    let mut owner = owner();
+    let service = Cloud::default();
+    owner
+        .connect_using(&service, "kept", None, |permit, control, updates, wake| {
+            tasks::spawn("cloud-mount", wake, CancelToken::default(), move || {
+                let _permit = permit;
+                control.process_started(77);
+                updates
+                    .send(Status::On(crate::cloud::drive_root('Z')))
+                    .unwrap();
+                while !control.take_release() {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Ok(Ended::Released)
+            })
+        })
+        .unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while !matches!(owner.status("kept"), Status::On(_)) {
+        owner.poll();
+        assert!(Instant::now() < deadline, "The drive did not connect");
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(owner.blocks_close(false));
+    assert!(!owner.blocks_close(true));
+    owner.begin_shutdown(true);
+    assert!(!finish(&mut owner).failed);
+    assert_eq!(owner.status("kept"), Status::Off);
+    assert!(!owner.can_force("kept"));
+    assert_eq!(owner.keep_running(), vec!["kept".to_owned()]);
+    assert!(owner.keep_running().is_empty());
 }

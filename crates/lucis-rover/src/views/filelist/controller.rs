@@ -44,7 +44,10 @@ impl App {
             self.presentation.fonts.ensure(&self.ctx, &out.non_ascii);
         }
         if let Some(c) = out.columns {
-            self.preferences.settings.columns = c;
+            self.preferences.settings.detail_columns = Some(c);
+        }
+        if let Some(notice) = out.notice {
+            self.notify(notice);
         }
         if let Some(p) = out.tip {
             self.request_folder_tip(&p);

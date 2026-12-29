@@ -29,11 +29,20 @@ impl App {
             ctx,
             &mut self.features.preview,
             &self.features.plugins.active,
+            &self.preferences.settings.table_layouts,
         );
         for action in actions {
             match action {
                 Action::Open(path, true) => self.navigate(self.navigation.active, path),
                 Action::Open(path, false) => self.open_files(vec![path]),
+                Action::Web(url) => ctx.open_url(egui::OpenUrl::new_tab(url.to_string())),
+                Action::Report(error) => self.notify(error),
+                Action::TableLayout(path, layout) => {
+                    let layouts = &mut self.preferences.settings.table_layouts;
+                    layouts.retain(|(p, _)| *p != path);
+                    layouts.insert(0, (path, layout));
+                    layouts.truncate(crate::settings::TABLE_LAYOUTS);
+                }
             }
         }
     }

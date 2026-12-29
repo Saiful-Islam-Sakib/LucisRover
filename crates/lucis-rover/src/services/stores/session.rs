@@ -24,6 +24,19 @@ pub struct SideState {
     pub archives: Vec<Option<lucis_rover_core::provider::ArchiveLocation>>,
 }
 
+/// A file-manager window besides the main one: its tabs and where it was.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowState {
+    pub sides: Vec<SideState>,
+    pub split: bool,
+    pub split_ratio: f32,
+    pub active_side: usize,
+    /// Left, top (outer, screen points), width, height (inner).
+    pub place: Option<[f32; 4]>,
+    pub maximized: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
@@ -49,6 +62,13 @@ pub struct Session {
     /// Files and folders collected in the sidebar basket.
     #[serde(with = "lucis_rover_core::path_serde::vec")]
     pub basket: Vec<PathBuf>,
+    /// Where each tool window (Storage, Properties…) was last left.
+    pub tool_windows: std::collections::BTreeMap<String, [f32; 4]>,
+    /// Where the main window was: left, top (outer, screen points), width, height (inner).
+    pub place: Option<[f32; 4]>,
+    pub maximized: bool,
+    /// The other file-manager windows, reopened with the tabs.
+    pub windows: Vec<WindowState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,7 +91,8 @@ impl Session {
     pub(crate) fn normalized(mut self) -> Result<Self, String> {
         super::config::check_version(self.version, Self::VERSION)?;
         self.version = Self::VERSION;
-        for side in &mut self.sides {
+        let windows = self.windows.iter_mut().flat_map(|w| w.sides.iter_mut());
+        for side in self.sides.iter_mut().chain(windows) {
             if side.archives.len() > side.tabs.len() {
                 return Err("Archive tab locations have no matching session tabs.".into());
             }
@@ -178,6 +199,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extra_windows_round_trip_and_are_checked_like_the_main_one() {
+        let s = Session {
+            place: Some([10.0, 20.0, 900.0, 600.0]),
+            maximized: true,
+            windows: vec![WindowState {
+                sides: vec![SideState {
+                    tabs: vec![r"C:\a".into()],
+                    active: 5,
+                    ..Default::default()
+                }],
+                split: true,
+                place: Some([40.0, 50.0, 800.0, 500.0]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        let back: Session = serde_json::from_str(&json).unwrap();
+        let back = back.normalized().unwrap();
+        assert_eq!(back.place, s.place);
+        assert!(back.maximized);
+        assert_eq!(back.windows[0].place, s.windows[0].place);
+        assert_eq!(back.windows[0].sides[0].active, 0, "active tab clamped");
+        // Sessions written before windows were saved still load.
+        let old: Session = serde_json::from_str(r#"{"version":1,"sides":[]}"#).unwrap();
+        assert!(old.windows.is_empty() && old.place.is_none());
+    }
+
+    #[test]
     fn round_trip_and_recent() {
         let s = Session {
             sides: vec![SideState {
@@ -203,6 +253,17 @@ mod tests {
             push_recent(&mut r, Path::new(p));
         }
         assert_eq!(r, [PathBuf::from("a"), PathBuf::from("b")]);
+    }
+
+    #[test]
+    fn tool_window_places_round_trip_and_older_files_load() {
+        let mut s = Session::default();
+        s.tool_windows
+            .insert("storage".into(), [-1200.0, 40.0, 720.0, 520.0]);
+        let back: Session = serde_json::from_str(&s.to_json().unwrap()).unwrap();
+        assert_eq!(back.tool_windows, s.tool_windows);
+        let old: Session = serde_json::from_str(r#"{"version":1,"split":true}"#).unwrap();
+        assert!(old.split && old.tool_windows.is_empty());
     }
 
     #[test]

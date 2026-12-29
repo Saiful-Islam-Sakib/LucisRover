@@ -154,18 +154,22 @@ impl App {
                 | PreviewContent::Plugin(_, lucis_rover_plugins::PreviewOut { text, .. })
                     if !text.is_empty() =>
                 {
-                    let snippet: String = text.lines().take(10).collect::<Vec<_>>().join("\n");
-                    let g = theme::galley(
-                        &ui,
-                        &snippet,
-                        FontId::monospace(10.5),
-                        t.muted,
-                        rect.width() - 20.0,
-                    );
+                    // One row per line: a single-line layout drew the line breaks as boxes.
                     let clip = rect.shrink(10.0);
-                    ui.painter()
-                        .with_clip_rect(clip)
-                        .galley(clip.min, g, t.muted);
+                    let painter = ui.painter().with_clip_rect(clip);
+                    let mut at = clip.min;
+                    for line in text.lines().take(10) {
+                        let g = theme::galley(
+                            &ui,
+                            line,
+                            FontId::monospace(10.5),
+                            t.muted,
+                            rect.width() - 20.0,
+                        );
+                        let height = g.size().y;
+                        painter.galley(at, g, t.muted);
+                        at.y += height;
+                    }
                     drew = true;
                 }
                 _ => {}
@@ -251,7 +255,7 @@ impl App {
             }
             Some(Err(e)) => rows.push(("Error", e.clone())),
             None => {
-                ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+                crate::ui::widgets::busy_ring(&mut ui, 14.0);
             }
         }
         if let Some(parent) = path.parent() {

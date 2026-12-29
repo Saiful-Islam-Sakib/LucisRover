@@ -187,7 +187,7 @@ impl CloudState {
                             unlink: false,
                         });
                     } else {
-                        notice = Some("Cloud recovery review was cancelled; input files were not changed.".into());
+                        notice = Some("Cancelled. The cloud settings weren't changed.".into());
                     }
                 }
                 Some(Outcome::Resolved(resolved)) if pending.apply => {
@@ -199,12 +199,13 @@ impl CloudState {
                     self.seen.clear();
                     self.open_when_ready = None;
                     let message = if self.pending_change().is_some() {
-                        "Cloud snapshots archived offline; the accepted request is unresolved and auto-connect is paused."
+                        "Copies were kept, but the unfinished change is still there, so cloud drives won't connect automatically yet."
                     } else {
-                        "Cloud snapshots reconciled without changing the backend; automatic connections are off."
+                        "Cloud settings sorted out; copies of every version were kept. Cloud drives stay disconnected until you connect them."
                     };
+                    let folder = files.live.parent().unwrap_or(&files.live).display();
+                    notice = Some(format!("{message}\nCopies are in {folder}"));
                     self.configuration.recovery.archived = Some(files);
-                    notice = Some(message.into());
                     applied = true;
                 }
                 Some(_) => errors.push("The cloud recovery worker returned the wrong response kind. Original live settings were kept; review retained files.".into()),

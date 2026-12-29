@@ -53,6 +53,7 @@ fn connection() -> Conn {
         values: [("host".into(), "fixture.invalid".into())].into(),
         root: String::new(),
         letter: None,
+        folder: None,
         automount: true,
         read_only: false,
     }
@@ -343,6 +344,24 @@ fn normal_close_does_not_cancel_accepted_work_but_explicit_read_cancellation_rem
     assert!(!state.configuration_running());
 }
 
+#[test]
+fn advice_to_try_again_is_added_only_when_the_change_left_nothing_behind() {
+    for (receipt, advised) in [(Receipt::Unchanged, true), (Receipt::Saved, false)] {
+        let fixture = Fixture::new();
+        let mut state = fixture.state(&[]);
+        start(&mut state, change(), Wake::new(|_| {}), move |events, _| {
+            events.send(Event::Receipt(receipt)).unwrap();
+            Err("Connection verification failed: dial tcp: i/o timeout".into())
+        });
+        let error = finish(&mut state).error.unwrap();
+        assert_eq!(
+            error.starts_with("Couldn't reach the service."),
+            advised,
+            "{error}"
+        );
+    }
+}
+
 fn pending_receipt(state: &mut CloudState, receipt: Receipt) {
     let metadata = state.metadata.as_mut().unwrap();
     metadata.begin_change(change(), &state.conns).unwrap();
@@ -388,13 +407,88 @@ fn known_reconciliation_waits_for_exit_then_persists_offline_without_backend_rep
     drop(release);
     let update = finish(&mut state);
     assert!(update.error.is_none());
-    assert!(update.notice.unwrap().contains("offline"));
+    assert!(update.notice.unwrap().contains("was recorded"));
     assert!(update.completed.is_none());
     assert_eq!(state.conns.len(), 2);
     assert!(state.conns.iter().all(|conn| !conn.automount));
     let restarted = Metadata::open(&fixture.path()).unwrap();
     assert!(restarted.ready().is_ok());
     assert!(restarted.connections().iter().all(|conn| !conn.automount));
+}
+
+#[test]
+fn a_recheck_clears_an_unfinished_new_connection_only_when_rclone_has_no_trace_of_it() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[]);
+    pending_receipt(&mut state, Receipt::Unconfirmed);
+    let wake = Wake::new(|_| {});
+    state
+        .start_reconciliation_using(false, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                saved_fields_match: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(
+        finish(&mut state)
+            .notice
+            .unwrap()
+            .contains("Nothing was changed")
+    );
+    assert!(state.pending_change().is_some());
+    state
+        .start_reconciliation_using(false, &wake, |_| {
+            Ok(Some(crate::cloud::Inspection {
+                previous_fields_match: true,
+                remote_absent: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    let update = finish(&mut state);
+    assert!(update.error.is_none());
+    assert!(update.notice.unwrap().contains("cleared"));
+    assert!(state.pending_change().is_none());
+    assert!(state.conns.is_empty());
+    let restarted = Metadata::open(&fixture.path()).unwrap();
+    assert!(restarted.ready().is_ok());
+    assert!(restarted.connections().is_empty());
+}
+
+#[test]
+fn an_unconfirmed_edit_or_removal_is_never_cleared_by_a_recheck() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state(&[connection()]);
+    let metadata = state.metadata.as_mut().unwrap();
+    metadata
+        .begin_change(
+            Change::Remove {
+                connection: connection(),
+            },
+            &state.conns,
+        )
+        .unwrap();
+    metadata.record_receipt(Receipt::Unconfirmed).unwrap();
+    state
+        .start_reconciliation_using(false, &Wake::new(|_| {}), |_| {
+            Ok(Some(crate::cloud::Inspection {
+                remote_absent: true,
+                ..Default::default()
+            }))
+        })
+        .unwrap();
+    assert!(
+        finish(&mut state)
+            .notice
+            .unwrap()
+            .contains("Nothing was changed")
+    );
+    assert_eq!(
+        state.pending_change().unwrap().receipt,
+        Some(Receipt::Unconfirmed)
+    );
+    assert_eq!(state.conns.len(), 1);
 }
 
 #[test]
@@ -419,7 +513,7 @@ fn public_rechecks_cannot_upgrade_unknown_receipts_or_apply_mismatched_known_out
         })
         .unwrap();
     let update = finish(&mut state);
-    assert!(update.notice.unwrap().contains("not verified"));
+    assert!(update.notice.unwrap().contains("Nothing was changed"));
     assert_eq!(
         state.pending_change().unwrap().receipt,
         Some(Receipt::Unconfirmed)
@@ -434,7 +528,7 @@ fn public_rechecks_cannot_upgrade_unknown_receipts_or_apply_mismatched_known_out
     state
         .start_reconciliation_using(true, &wake, |_| Ok(Some(Default::default())))
         .unwrap();
-    assert!(finish(&mut state).error.unwrap().contains("disagrees"));
+    assert!(finish(&mut state).error.unwrap().contains("don't match"));
     assert_eq!(
         state.pending_change().unwrap().receipt,
         Some(Receipt::Saved)

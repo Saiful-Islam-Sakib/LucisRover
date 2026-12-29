@@ -27,6 +27,15 @@ impl Fake {
             self.steps.len()
         );
     }
+
+    fn read_step(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
+        assert_eq!(distro, "Ubuntu");
+        let Some(Step::Read(expected, result)) = self.steps.pop_front() else {
+            panic!("Unexpected read: {args:?}")
+        };
+        assert_eq!(key(args), expected);
+        result
+    }
 }
 
 fn key<'a>(args: &'a [&str]) -> &'a str {
@@ -38,13 +47,17 @@ fn key<'a>(args: &'a [&str]) -> &'a str {
 }
 
 impl Bridge for Fake {
+    fn start(&mut self, distro: &str) -> Result<Output, RunError> {
+        self.read_step(distro, &["uname", "-r"])
+    }
+
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
-        assert_eq!(distro, "Ubuntu");
-        let Some(Step::Read(expected, result)) = self.steps.pop_front() else {
-            panic!("Unexpected read: {args:?}")
-        };
-        assert_eq!(key(args), expected);
-        result
+        assert_ne!(
+            args,
+            ["uname", "-r"],
+            "the kernel check may boot WSL, so it must use the start time limit"
+        );
+        self.read_step(distro, args)
     }
 
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError> {

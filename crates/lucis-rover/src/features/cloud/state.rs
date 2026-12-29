@@ -27,6 +27,8 @@ pub(crate) struct CloudState {
     /// Last seen statuses, to notice drives coming and going.
     pub(super) seen: HashMap<String, Status>,
     pub(super) connections_enabled: bool,
+    /// "Start over" was clicked once and waits for confirmation.
+    pub(super) confirm_start_over: bool,
 }
 
 impl CloudState {
@@ -54,6 +56,7 @@ impl CloudState {
             open_when_ready: None,
             seen: HashMap::new(),
             connections_enabled: true,
+            confirm_start_over: false,
         }
     }
 
@@ -81,8 +84,33 @@ impl CloudState {
         self.mounts.ensure_programs_can_close(pids)
     }
 
-    pub(crate) fn stop_mounts(&mut self) {
-        self.mounts.begin_shutdown();
+    /// Closing: stops drives, or with `keep` leaves them running for the next launch.
+    pub(crate) fn stop_mounts(&mut self, keep: bool) {
+        self.mounts.begin_shutdown(keep);
+    }
+
+    pub(crate) fn mounts_block_close(&self, keep: bool) -> bool {
+        self.mounts.blocks_close(keep)
+    }
+
+    pub(crate) fn can_force_disconnect(&self) -> bool {
+        self.mounts.can_force_any()
+    }
+
+    pub(crate) fn force_disconnect_all(&mut self) {
+        self.mounts.force_all();
+    }
+
+    pub(crate) fn disconnect_refused(&self) -> bool {
+        self.mounts.disconnect_refused()
+    }
+
+    pub(crate) fn disconnect_problem(&self) -> Option<&str> {
+        self.mounts.disconnect_problem()
+    }
+
+    pub(crate) fn disconnect_all_anyway(&mut self) {
+        self.mounts.disconnect_all_anyway();
     }
 
     pub(super) fn status(&self, id: &str) -> Status {
@@ -247,6 +275,23 @@ impl CloudState {
         self.reload_using(cloud::load)
     }
 
+    /// Archives the unreadable cloud settings and loads an empty list; returns the folder with
+    /// the copies.
+    pub(super) fn start_over(&mut self) -> Result<std::path::PathBuf, String> {
+        self.start_over_at(&cloud::settings_file()?)
+    }
+
+    fn start_over_at(&mut self, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.confirm_start_over = false;
+        if self.load_error.is_none() {
+            return Err("Cloud connections are already loaded; nothing was set aside.".into());
+        }
+        let folder = cloud::start_over(path)?;
+        let path = path.to_path_buf();
+        self.reload_using(|| cloud::Metadata::open(&path))?;
+        Ok(folder)
+    }
+
     fn reload_using(
         &mut self,
         load: impl FnOnce() -> Result<cloud::Metadata, String>,
@@ -287,6 +332,10 @@ pub(crate) struct CloudDialog {
     pub(super) root: String,
     pub(super) letter: Option<char>,
     pub(super) letters: Vec<char>,
+    /// Mount at a folder instead of a drive letter.
+    pub(super) use_folder: bool,
+    /// The folder as typed; empty means the default under `Cloud drives`.
+    pub(super) folder: String,
     pub(super) automount: bool,
     pub(super) read_only: bool,
     pub(super) sign_in: bool,
@@ -298,6 +347,10 @@ pub(crate) struct CloudDialog {
 
 pub(crate) enum CloudAction {
     Reload,
+    ShowSettings,
+    AskStartOver,
+    CancelStartOver,
+    StartOver,
     RecheckTools,
     RetrySave,
     RecoverSave,
@@ -308,6 +361,8 @@ pub(crate) enum CloudAction {
     Open(String),
     Connect(String),
     Disconnect(String),
+    DisconnectAnyway(String),
+    ForceDisconnect(String),
     Edit(String),
     Remove(String),
     Add,
@@ -356,6 +411,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_file_with_no_recovery_can_be_set_aside_and_is_kept_as_a_copy() {
+        let fixture = Fixture::new();
+        fs::write(fixture.path(), b"{ not json").unwrap();
+        let mut state =
+            CloudState::from_loaded(&Wake::new(|_| {}), cloud::Metadata::open(&fixture.path()));
+        assert!(state.load_error.is_some());
+        let folder = state.start_over_at(&fixture.path()).unwrap();
+        assert!(state.load_error.is_none() && state.conns.is_empty());
+        let kept = fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(|e| fs::read(e.unwrap().path()).ok())
+            .any(|bytes| bytes == b"{ not json");
+        assert!(kept, "the unreadable bytes must be archived, not lost");
+        assert!(state.start_over_at(&fixture.path()).is_err());
+    }
+
+    #[test]
     fn failed_metadata_stays_blocked_until_explicit_successful_retry_without_losing_live_edits() {
         let mut state = CloudState::from_loaded(
             &Wake::new(|_| {}),
@@ -379,6 +451,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: false,
             read_only: false,
         };
@@ -413,6 +486,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: Some('R'),
+            folder: None,
             automount: true,
             read_only: false,
         };
@@ -434,6 +508,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: true,
             read_only: false,
         };
@@ -471,6 +546,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: true,
             read_only: false,
         };

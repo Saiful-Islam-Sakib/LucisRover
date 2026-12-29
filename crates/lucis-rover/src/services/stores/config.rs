@@ -103,6 +103,11 @@ where
         (owner, value)
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_for_test(&mut self, error: &str) {
+        self.fail(error.to_owned());
+    }
+
     fn fail(&mut self, error: String) {
         if self.error.as_ref() != Some(&error) {
             self.notice = Some(format!("{}: {error}", self.name));
@@ -161,6 +166,19 @@ where
         {
             self.fail(error.to_string());
         }
+    }
+
+    /// Closing without saving: drops this window's unsaved changes and stops writing the
+    /// file, leaving it on disk exactly as it is. Does nothing while a save is running.
+    pub(crate) fn abandon(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.store = None;
+        self.pending = None;
+        self.review = None;
+        self.blocked = false;
+        self.error = None;
     }
 
     pub(crate) fn retry(&mut self) {

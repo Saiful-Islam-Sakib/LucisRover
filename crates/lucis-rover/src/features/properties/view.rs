@@ -2,7 +2,7 @@
 //! hard links, link targets, alternate data streams, attribute flags, owner, who has it open),
 //! with a button for Windows' own Properties dialog.
 
-use eframe::egui::{self, Id, Key, Modifiers, RichText, ScrollArea};
+use eframe::egui::{self, RichText, ScrollArea};
 use lucis_rover_core::{format::format_size, path::display_path};
 use std::path::PathBuf;
 
@@ -51,11 +51,6 @@ pub(super) fn show(ctx: &egui::Context, props: &mut Properties) -> Option<(Vec<P
         return None;
     };
     let mut act = None;
-    if !ctx.egui_wants_keyboard_input()
-        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-    {
-        act = Some(Act::Close);
-    }
     let title = match w.paths.as_slice() {
         [one] => format!(
             "{} — Properties",
@@ -65,17 +60,14 @@ pub(super) fn show(ctx: &egui::Context, props: &mut Properties) -> Option<(Vec<P
         ),
         many => format!("{} items — Properties", many.len()),
     };
-    let mut open = true;
-    egui::Window::new(title)
-        .id(Id::unique("props-window"))
-        .open(&mut open)
-        .default_size([540.0, 660.0])
-        .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
-        .min_width(440.0)
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "props-window",
+        &title,
+        [540.0, 660.0],
+        [440.0, 360.0],
+        None,
+        |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .max_height((ui.available_height() - 52.0).max(120.0))
@@ -104,7 +96,8 @@ pub(super) fn show(ctx: &egui::Context, props: &mut Properties) -> Option<(Vec<P
                     act = Some(Act::Refresh);
                 }
             });
-        });
+        },
+    );
     if !open {
         act = Some(Act::Close);
     }
@@ -164,7 +157,7 @@ fn body(
     let counting = w.reading;
     let spinner = |ui: &mut egui::Ui| {
         if counting {
-            ui.add(egui::Spinner::new().size(12.0));
+            crate::ui::widgets::busy_ring(ui, 12.0);
         }
     };
 
@@ -202,7 +195,7 @@ fn body(
         row(ui, t, "Location", |ui| {
             ui.add(egui::Label::new(&location).wrap());
             if ui
-                .small_button("Copy path")
+                .add(crate::ui::widgets::icon_text(crate::theme::glyph::COPY, "Copy path").small())
                 .on_hover_text("Copy the full path")
                 .clicked()
             {
@@ -276,7 +269,7 @@ fn body(
 
     let Some(i) = item else {
         if single && w.reading {
-            ui.add(egui::Spinner::new());
+            crate::ui::widgets::busy_ring(ui, 16.0);
         }
         return;
     };
@@ -322,7 +315,14 @@ fn body(
                             _ => target.resolved.parent().map(PathBuf::from),
                         };
                         if ui
-                            .add_enabled(directory.is_some(), egui::Button::new("Go there").small())
+                            .add_enabled(
+                                directory.is_some(),
+                                crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::FORWARD,
+                                    "Go there",
+                                )
+                                .small(),
+                            )
                             .clicked()
                             && let Some(directory) = directory
                         {
@@ -369,7 +369,14 @@ fn body(
                                 .color(t.muted),
                         );
                         if ui
-                            .add_enabled(can_edit, egui::Button::new("Unblock").small())
+                            .add_enabled(
+                                can_edit,
+                                crate::ui::widgets::icon_text(
+                                    crate::theme::glyph::UNLOCK,
+                                    "Unblock",
+                                )
+                                .small(),
+                            )
                             .on_hover_text("Remove the mark so Windows stops warning about it")
                             .clicked()
                         {
@@ -528,7 +535,7 @@ fn linux_section(
             if ui
                 .add_enabled(
                     changed && accounts_ok && !editing,
-                    egui::Button::new("Apply"),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CHECK, "Apply"),
                 )
                 .on_disabled_hover_text(if accounts_ok {
                     "Nothing changed yet"

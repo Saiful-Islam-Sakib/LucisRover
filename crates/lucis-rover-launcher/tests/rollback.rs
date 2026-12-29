@@ -43,6 +43,16 @@ impl Fixture {
         Self { layout }
     }
 
+    /// Everything the launcher logged, from its daily files.
+    fn log(&self) -> String {
+        fs::read_dir(self.layout.root.join("logs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
+            .collect()
+    }
+
     fn state_path(&self) -> PathBuf {
         self.layout.root.join("versions.json")
     }
@@ -64,7 +74,8 @@ impl Fixture {
         command
             .args(args)
             .env("LUCIS_ROVER_LAUNCHER_QUIET", "1")
-            .env("LUCIS_ROVER_LAUNCHER_TEST_ROOT", &self.layout.root);
+            .env("LUCIS_ROVER_LAUNCHER_TEST_ROOT", &self.layout.root)
+            .env("LUCIS_ROVER_CONFIG_DIR", &self.layout.root);
         let captured = capture_mutation(&mut command, 64 * 1024).unwrap();
         assert!(!captured.truncated);
         captured.output
@@ -113,7 +124,7 @@ fn installer_selection_uses_the_protected_store_without_starting_an_app() {
         assert!(!output.stderr.is_empty());
         assert_eq!(fs::read(fixture.state_path()).unwrap(), saved);
     }
-    assert!(!fixture.layout.root.join("launcher.log").exists());
+    assert!(fixture.log().is_empty());
 }
 
 #[test]
@@ -200,7 +211,7 @@ fn metadata_errors_stop_launch_or_fallback_without_resetting_the_primary() {
     assert_eq!(fs::read(fixture.state_path()).unwrap(), original);
     assert!(fixture.layout.root.join("ran-0.2.0").is_file());
     assert!(!fixture.layout.root.join("ran-0.1.0").exists());
-    let log = fs::read_to_string(fixture.layout.root.join("launcher.log")).unwrap();
+    let log = fixture.log();
     assert!(log.contains("Couldn't confirm failed-version metadata"));
     assert!(log.contains("Automatic fallback was stopped"));
     drop(reader);

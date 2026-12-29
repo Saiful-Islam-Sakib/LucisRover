@@ -60,6 +60,7 @@ fn conn() -> Conn {
         values: BTreeMap::new(),
         root: String::new(),
         letter: None,
+        folder: None,
         automount: false,
         read_only: false,
     }

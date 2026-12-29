@@ -39,7 +39,7 @@ pub(super) struct Outcome {
     pub(super) action: Option<RowAction>,
     pub(super) menu: Option<Option<Cmd>>,
     pub(super) background: Option<BgAction>,
-    pub(super) columns: Option<[f32; 3]>,
+    pub(super) columns: Option<Vec<crate::settings::ColumnWidth>>,
     pub(super) tip: Option<std::path::PathBuf>,
     pub(super) cursor_rect: Option<Rect>,
     pub(super) drag_start: Option<usize>,
@@ -47,6 +47,8 @@ pub(super) struct Outcome {
     pub(super) tag: Option<crate::tags_ui::TagMenu>,
     pub(super) plugin: Option<(crate::plugins_ui::ActionRef, lucis_rover_plugins::Place)>,
     pub(super) plugin_column: Option<String>,
+    /// A problem to show as a notice.
+    pub(super) notice: Option<String>,
 }
 
 /// The right-click menu for items; `menu` receives `Some(cmd)` or `None` for "Open".

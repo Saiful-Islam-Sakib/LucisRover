@@ -42,8 +42,9 @@ verifiable is left untouched; the Cloud task may still install its other missing
 Users can uncheck any selected task. Silent setup does not install optional software.
 
 If WinGet or network access is unavailable for a selected missing component, the main
-application still installs and setup reports the optional component as unconfirmed; it does
-not silently retry. The checked rclone payload is staged while building the installer, so
+application still installs and setup reports the optional component as unconfirmed, with
+WinGet's exit code and, for the codes WinGet and Windows use when there is no connection, a
+note to check the internet connection; it does not silently retry. The checked rclone payload is staged while building the installer, so
 producing the installer requires network access to verify/download that payload. Uncheck the
 Cloud task to skip installing its bundled payload. Missing components can be installed later from
 Settings > Components.
@@ -63,11 +64,21 @@ shortcuts and an optional desktop shortcut. The long-path Windows setting is **u
 changing it requires explicit selection and administrator approval, and only affects
 applications that support long paths.
 
-Uninstall removes setup-tracked application files and shortcuts, not entire `app`/`downloads`
-trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
-for manual review, as can the app's user configuration. Separately installed tools and the
-preserved bundled rclone payload are not removed. Setup does not erase unknown files merely
-because they sit under the install directory.
+After an in-app update, the new version updates the version and name shown in Windows' Apps &
+features once it has started, for a per-user install whose recorded folder is the one it runs
+from. Per-machine installs keep the version setup wrote until setup runs again, because changing
+that entry needs administrator rights.
+
+Uninstall removes the application files and shortcuts, and the whole `app` folder: the versions
+in-app updates added, their start markers and the configuration snapshots kept for rolling back
+to them. The `downloads` folder and other untracked files remain for manual review, and the
+app's user configuration in `%APPDATA%\LucisRover` is never touched. An interactive uninstall asks about the
+optional packages that came with Lucis Rover: the bundled rclone in `tools\` (default Yes) and
+each WinGet package that setup itself installed and recorded in `optional-installs.ini`
+(default No; removed with `winget uninstall --exact --id`). Tools that were already on the PC
+are never offered, and a silent uninstall keeps everything. Setup does not erase unknown files merely
+because they sit under the install directory. Reinstalling into a folder that still holds
+these leftovers doesn't warn that the folder exists; any other existing folder still asks first.
 
 ## Signing keys (two levels)
 
@@ -84,7 +95,8 @@ copies.
 - **First run:** creates the root key and release key #1.
 - **Every later run:** rotates the release key. It makes key #N+1 and certifies it with the
   root key, which must be present for this step. The old key is kept as `release-<N>.key`.
-  Commit the new `release\` files, then update the GitHub secret.
+  The script commits the new `release\` files on a branch; update the GitHub secret as
+  described under **Rotating the release key** below.
 
 `update.json` carries the certificate (`release_key: {serial, key, signature}`). The app:
 1. checks that the built-in root key signed the certificate (`"Lucis Rover release key\n<N>\n<key>"`);
@@ -97,8 +109,8 @@ copies.
 A manifest without a certificate must be signed by the root key itself, which is useful in an
 emergency.
 
-**If the release key leaks:** run `release-key.ps1` (it needs the root key), commit, update the
-secret, and publish a release. Installed copies refuse the old key as soon as they check for
+**If the release key leaks:** run `release-key.ps1` (it needs the root key; it commits the new
+public files and opens a pull request), merge it, update the secret, and publish a release. Installed copies refuse the old key as soon as they check for
 updates.
 **If the root key leaks or is lost:** installed copies can't be moved to a new root key. Users
 must install a build with a new `update-key.pub`. Guard the root key accordingly.
@@ -108,11 +120,17 @@ Builds with an empty `update-key.pub` refuse every update. Debug builds also acc
 
 ## Building a release
 
-1. Bump the stable `x.y.z` version in `crates/lucis-rover/Cargo.toml`, then run
-   `cargo update --workspace` to record the workspace-version change in `Cargo.lock`.
-   Commit both before pushing a version tag.
-2. Run `scripts\package.ps1`. Options: `-KeyFile <path>`, and `-SkipInstaller` to skip the
-   Inno Setup step. This requires Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
+Normal releases go through the **Start release** → **Release** → **After merge to master**
+workflows (see [Publishing](#publishing)); the Release workflow runs `scripts\package.ps1` itself.
+The steps below describe what it does, and how to package locally as a manual alternative.
+
+1. Set the stable `x.y.z` version with `scripts\set-version.ps1 -Version x.y.z`, which updates
+   `crates/lucis-rover/Cargo.toml` and its `Cargo.lock` entry. Normally the **Start release**
+   workflow does this on the new `release/x.y.z` branch, and **After merge to master** creates
+   the `vX.Y.Z` tag that starts the Release workflow (see [Publishing](#publishing)).
+2. Local/manual alternative only: run `scripts\package.ps1`. Options: `-KeyFile <path>`, and
+   `-SkipInstaller` to skip the Inno Setup step. This requires Inno Setup 6
+   (`winget install JRSoftware.InnoSetup`).
    `ISCC` can specify its executable path. Packaging uses the committed Cargo lockfile and
    verifies that the private signing key and certificate match the root public key embedded
    in this app before building/staging the app payload. It never rotates keys.
@@ -158,9 +176,10 @@ Workflows (the branching model is in CONTRIBUTING.md, "Branches and releases"):
 - `.github/workflows/after-merge.yml` (**After merge to master**): tags a merged `release/*` or
   `hotfix/*` branch `vX.Y.Z` (which starts Release) and opens the back-merge pull request
   from master into dev.
-- `.github/workflows/pages.yml` (**Website**): checks the site's local links and assets
-  (`scripts/check-website.ps1`) on pull requests and on master, and deploys `website/` to
-  GitHub Pages only from master.
+- `.github/workflows/pages.yml` (**Website**): when website files change, checks the site's
+  local links and assets (`scripts/check-website.ps1`) on pull requests and on pushes to master,
+  and deploys `website/` to GitHub Pages on pushes to master or when run manually (Run
+  workflow); pull requests never deploy.
 - `.github/actions/setup`: the shared toolchain setup (Rust GNU, MSYS2 binutils, cache). CI
   builds without debug info (`CARGO_PROFILE_DEV_DEBUG=0`) to keep builds and caches small.
   Checks, UI smoke and perf share one debug-build cache (`cache-key: debug`) that only Checks

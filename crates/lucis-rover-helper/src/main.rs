@@ -13,6 +13,7 @@ use lucis_rover_platform::process::{self, MAX_OUTPUT, MutationOutput, RunError};
 use lucis_rover_platform::storage::admin::{
     remove_mount_point, set_mount_point, validate_linux_disk, windows_system_disks,
 };
+use lucis_rover_platform::system_info::{SystemTool, system_tool};
 use lucis_rover_storage::helper::{
     HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest, HelperResponse, MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
@@ -21,9 +22,13 @@ use lucis_rover_storage::helper::{
 mod diskadmin;
 
 fn main() -> std::process::ExitCode {
+    if let Some(dir) = lucis_rover_services::logging::default_dir() {
+        lucis_rover_services::logging::init(dir, "LucisRover.Helper", Default::default());
+    }
     match serve() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
+            lucis_rover_services::log!(Error, "{error}");
             eprintln!("{error}");
             std::process::ExitCode::FAILURE
         }
@@ -89,9 +94,17 @@ fn connect_pipe(pipe_name: &OsStr) -> Result<File, String> {
 
 fn serve_request(file: &mut File) -> Result<(), String> {
     let response = match request_from_reader(&mut *file) {
-        Ok(request) => process_request(request),
+        Ok(request) => {
+            lucis_rover_services::log!(Information, "Request: {:?}", request.action);
+            process_request(request)
+        }
         Err(message) => HelperResponse { ok: false, message },
     };
+    if response.ok {
+        lucis_rover_services::log!(Information, "Done: {}", response.message);
+    } else {
+        lucis_rover_services::log!(Error, "Failed: {}", response.message);
+    }
     let bytes = response_bytes(response)?;
     file.write_all(&bytes)
         .map_err(|e| format!("Couldn't send the result to the app: {e}"))?;
@@ -199,7 +212,7 @@ fn read_drive_health_using(
          Wear, PowerOnHours, ReadErrorsTotal, ReadErrorsUncorrected, WriteErrorsTotal, \
          WriteErrorsUncorrected, StartStopCycleCount, LoadUnloadCycleCount | \
          ConvertTo-Json -Compress";
-    let mut command = Command::new("powershell.exe");
+    let mut command = Command::new(system_tool(SystemTool::PowerShell)?);
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("LR_DISK", disk.number.to_string())
@@ -228,6 +241,10 @@ fn run_mutating_command(command: &mut Command) -> Result<MutationOutput, String>
     run_mutating_command_using(command, process::capture_mutation)
 }
 
+/// `wsl --mount/--unmount` can hang with WSL itself; stopping the Windows client is reported as
+/// unconfirmed, so it gets a limit. Disk formatting and partitioning never do.
+const WSL_DISK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
 fn run_mutating_command_using(
     command: &mut Command,
     run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
@@ -246,15 +263,15 @@ fn mutation_message(output: &MutationOutput) -> String {
     }
 }
 
-fn linux_disk_command(disk_number: u32, attach: bool) -> Command {
+fn linux_disk_command(disk_number: u32, attach: bool) -> Result<Command, String> {
     let path = format!(r"\\.\PHYSICALDRIVE{disk_number}");
-    let mut command = Command::new("wsl.exe");
+    let mut command = Command::new(system_tool(SystemTool::Wsl)?);
     if attach {
         command.args(["--mount", &path, "--bare"]);
     } else {
         command.args(["--unmount", &path]);
     }
-    command
+    Ok(command)
 }
 
 fn change_linux_disk(
@@ -263,12 +280,13 @@ fn change_linux_disk(
 ) -> Result<String, String> {
     validate_linux_disk(disk.number, disk.size, &disk.device_id)?;
     let path = format!(r"\\.\PHYSICALDRIVE{}", disk.number);
-    let captured =
-        run_mutating_command(&mut linux_disk_command(disk.number, attach)).map_err(|error| {
-            format!(
-                "{error} Stopping a Windows WSL client does not prove a Linux-side action stopped."
-            )
-        })?;
+    let captured = run_mutating_command_using(
+        &mut linux_disk_command(disk.number, attach)?,
+        |command, limit| process::capture_mutation_within(command, limit, WSL_DISK_TIMEOUT),
+    )
+    .map_err(|error| {
+        format!("{error} Stopping a Windows WSL client does not prove a Linux-side action stopped.")
+    })?;
     if captured.output.status.success() {
         let message = if attach {
             "The physical disk is attached to WSL."
@@ -313,9 +331,9 @@ mod tests {
     fn mutation_capture_preserves_status_unicode_diagnostics_and_output_limit_notices() {
         let text = "Error: \u{00e9} \u{65e5}\u{5fd7} \u{1f600}";
         for attach in [false, true] {
-            let mut command = linux_disk_command(23, attach);
+            let mut command = linux_disk_command(23, attach).unwrap();
             let captured = run_mutating_command_using(&mut command, |command, limit| {
-                assert_eq!(command.get_program(), "wsl.exe");
+                assert_eq!(command.get_program(), system_tool(SystemTool::Wsl).unwrap());
                 let expected = if attach {
                     vec!["--mount", r"\\.\PHYSICALDRIVE23", "--bare"]
                 } else {
@@ -399,7 +417,10 @@ mod tests {
             device_id: r"SCSI\DISK&VEN_TEST".into(),
         };
         let json = read_drive_health_using(&disk, |command, timeout, limit| {
-            assert_eq!(command.get_program(), "powershell.exe");
+            assert_eq!(
+                command.get_program(),
+                system_tool(SystemTool::PowerShell).unwrap()
+            );
             let args: Vec<_> = command.get_args().collect();
             assert_eq!(&args[..3], ["-NoProfile", "-NonInteractive", "-Command"]);
             let script = args[3].to_str().unwrap();

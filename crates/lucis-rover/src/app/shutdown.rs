@@ -44,6 +44,15 @@ impl App {
     /// Keep every close request gated until mutations finish and their results are applied.
     pub(crate) fn check_close(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
+            // Other windows stay open: only this one goes, as in Explorer.
+            // Not when quitting or restarting: those end every window.
+            if !self.features.ops.quitting
+                && !self.features.ops.confirm_quit
+                && !self.restart_on_exit
+                && self.hand_main_window_over(ctx)
+            {
+                return;
+            }
             self.block_accepted_work(CloseStage::Request);
             self.save_session(true);
             if let Err(error) = self.save_linux_mounts() {
@@ -56,7 +65,8 @@ impl App {
                 .gate_close(work.close_work(), work.unsaved)
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if work.readers_running() {
+            } else if work.readers_running() || self.features.cloud.mounts_running() {
+                // Drives kept for the next launch still need releasing before the app exits.
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.quit_cancelling_jobs();
             }
@@ -70,6 +80,7 @@ impl App {
         self.save_session(true);
         if self.persistence.failed() {
             self.features.ops.confirm_quit = true;
+            self.persistence.hidden.clear();
             self.notify("Closing paused because configuration couldn't be saved. Inspect Configuration recovery; corrupt or externally changed files are retained.");
             return;
         }
@@ -99,6 +110,7 @@ impl App {
             ));
             return;
         }
+        self.stop_instance_listener();
         self.features.ops.programs.shutdown();
         self.stop_terminal();
         self.features.archive.cancel_openings();
@@ -154,6 +166,7 @@ impl App {
         {
             self.notify(error);
         }
+        self.resume_instance_listener();
         self.restart_on_exit = false;
     }
 
@@ -162,13 +175,22 @@ impl App {
             self.save_session(true);
         }
         let work = self.work_status();
+        let keep = self.preferences.settings.cloud_keep_connected;
         if self.features.ops.quitting && work.can_stop_mounts() {
-            self.features.cloud.stop_mounts();
+            self.features.cloud.stop_mounts(keep);
         }
         // Stopping can settle a mount immediately; use its post-stop state.
         let finishing = work.accepted_running() || self.features.cloud.mounts_running();
         if self.features.ops.quitting && (work.operations || finishing) {
-            self.features.ops.confirm_quit = true;
+            // Releasing kept drives takes a moment and needs no screen.
+            if work.operations
+                || work.accepted_running()
+                || self.features.cloud.mounts_block_close(keep)
+            {
+                self.features.ops.confirm_quit = true;
+            } else {
+                self.ctx.request_repaint_after(Duration::from_millis(100));
+            }
             return;
         }
         if self.features.ops.quitting
@@ -194,7 +216,8 @@ impl App {
             self.cancel_quit();
             self.notify("Closing paused because the file comparison still has unsaved changes.");
         } else {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.ctx
+                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         }
     }
 }

@@ -4,6 +4,7 @@ pub(crate) struct Services {
     pub(crate) places: crate::services::places::Places,
     pub(crate) tree: crate::navtree::NavTree,
     pub(crate) column_cache: crate::services::column_listings::ColumnCache,
+    pub(crate) column_facts: crate::services::column_facts::ColumnFacts,
     pub(crate) git: crate::git::Git,
     pub(crate) folder_sizes: crate::foldersize::FolderSizes,
     pub(crate) components: crate::tools::Components,
@@ -18,4 +19,8 @@ pub(crate) struct Services {
     pub(crate) details: [crate::details::DetailsState; 2],
     pub(crate) icons: crate::icons::Icons,
     pub(crate) shell: crate::shellmenu::ShellHost,
+    /// Archiving and pruning log files, started when logging settings apply.
+    pub(crate) log_maintenance: Option<crate::services::tasks::Task<Vec<String>>>,
+    /// Serves later launches (Settings › Startup › Opening Lucis Rover again).
+    pub(crate) instance: Option<crate::app::instance::Listener>,
 }

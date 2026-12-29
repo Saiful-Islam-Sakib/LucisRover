@@ -187,7 +187,7 @@ impl Backend for Native {
 
     fn enable_long_paths(&mut self) -> Result<bool, String> {
         install::elevated(
-            "reg.exe",
+            crate::platform::system_info::SystemTool::Reg,
             r"add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f",
         )?;
         long_paths_enabled()

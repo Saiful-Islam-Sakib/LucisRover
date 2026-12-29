@@ -1,7 +1,35 @@
 use crate::{exec::Report, step::Step};
 use serde::{Deserialize, Serialize};
 
-const MAX_ENTRIES: usize = 200;
+/// The most `Limits::bytes` may be: saved history stays well inside the app's 64 MiB limit for
+/// `journal.json`; past it the file can't be saved and closing pauses.
+pub const MAX_BYTES: usize = 48 * 1024 * 1024;
+
+/// How much undo history to keep. The oldest entries go first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub entries: usize,
+    /// Saved size in bytes, at most [`MAX_BYTES`].
+    pub bytes: usize,
+    /// Entries older than this many seconds are dropped; `None` keeps them however old.
+    pub max_age: Option<u64>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            entries: 200,
+            bytes: 32 * 1024 * 1024,
+            max_age: Some(30 * 24 * 60 * 60),
+        }
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 fn merged_inverse(report: &Report, previous: &mut Vec<Step>) -> Vec<Step> {
     let mut inverse = report.undo.clone();
@@ -104,12 +132,23 @@ pub struct Completion {
 }
 
 /// History of file operations, newest last. Persisted by the app so undo survives restarts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Journal {
     pub entries: Vec<Entry>,
     next_id: u64,
+    #[serde(skip)]
+    limits: Limits,
 }
+
+/// Limits aren't saved, so they don't make two histories differ.
+impl PartialEq for Journal {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries && self.next_id == other.next_id
+    }
+}
+
+impl Eq for Journal {}
 
 impl Journal {
     pub fn validated(self) -> Result<Self, String> {
@@ -146,9 +185,7 @@ impl Journal {
             e.partial = None;
         }
         self.next_id += 1;
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        let time = now();
         self.entries.push(Entry {
             id: self.next_id,
             time,
@@ -159,13 +196,58 @@ impl Journal {
             redo: Vec::new(),
             partial: None,
         });
-        self.trim();
+        self.enforce(time);
         Some(self.next_id)
     }
 
+    /// Applies new limits; returns whether entries were dropped, so the caller saves.
+    pub fn set_limits(&mut self, limits: Limits) -> bool {
+        self.limits = Limits {
+            entries: limits.entries.max(1),
+            bytes: limits.bytes.min(MAX_BYTES),
+            ..limits
+        };
+        let before = self.entries.clone();
+        self.enforce(now());
+        self.entries != before
+    }
+
+    fn enforce(&mut self, now: u64) {
+        if let Some(age) = self.limits.max_age {
+            let cutoff = now.saturating_sub(age);
+            // Keep the newest entry so the latest operation can always be undone.
+            let old = self.entries.iter().take_while(|e| e.time < cutoff).count();
+            self.entries
+                .drain(..old.min(self.entries.len().saturating_sub(1)));
+        }
+        self.trim();
+        self.trim_bytes(self.limits.bytes);
+    }
+
+    /// Drops the oldest entries until the saved history fits in `budget` bytes. A newest entry
+    /// too large on its own stays listed but can't be undone.
+    fn trim_bytes(&mut self, budget: usize) {
+        // Indented like the saved file; nesting in the list adds a little more, inside the margin.
+        let size = |e: &Entry| serde_json::to_vec_pretty(e).map_or(usize::MAX, |b| b.len());
+        let mut sizes: Vec<usize> = self.entries.iter().map(size).collect();
+        let mut total = sizes.iter().fold(0usize, |a, &b| a.saturating_add(b));
+        while total > budget && self.entries.len() > 1 {
+            total -= sizes.remove(0);
+            self.entries.remove(0);
+        }
+        if total > budget
+            && let Some(last) = self.entries.last_mut()
+        {
+            last.undo.clear();
+            last.redo.clear();
+            last.undoable = false;
+            last.label.push_str(" (too large to undo)");
+        }
+    }
+
     fn trim(&mut self) {
-        if self.entries.len() > MAX_ENTRIES {
-            let excess = self.entries.len() - MAX_ENTRIES;
+        if self.entries.len() > self.limits.entries {
+            let excess = self.entries.len() - self.limits.entries;
             self.entries.drain(..excess);
         }
     }
@@ -471,7 +553,7 @@ mod tests {
     }
 
     fn evict(journal: &mut Journal, id: u64) {
-        for n in 0..MAX_ENTRIES {
+        for n in 0..Limits::default().entries {
             journal.record(
                 format!("independent change {n}"),
                 &Report {
@@ -709,6 +791,65 @@ mod tests {
         for i in 0..300 {
             j.record(format!("{i}"), &report(true));
         }
-        assert_eq!(j.entries.len(), MAX_ENTRIES);
+        assert_eq!(j.entries.len(), Limits::default().entries);
+    }
+
+    #[test]
+    fn history_is_bounded_by_size_and_an_oversized_operation_is_kept_but_not_undoable() {
+        let mut j = Journal::default();
+        let big = |n: usize| Report {
+            done: 1,
+            undoable: true,
+            undo: (0..n)
+                .map(|i| Step::MkDir(format!("dir{i:06}").into()))
+                .collect(),
+            ..Report::default()
+        };
+        j.record("a".into(), &big(10));
+        j.record("b".into(), &big(10));
+        let one = serde_json::to_vec_pretty(&j.entries[0]).unwrap().len();
+        j.trim_bytes(one + one / 2);
+        assert_eq!(j.entries.len(), 1, "the oldest entry goes first");
+        assert_eq!(j.entries[0].label, "b");
+        j.trim_bytes(one / 2);
+        let last = &j.entries[0];
+        assert!(!last.undoable && last.undo.is_empty());
+        assert!(last.label.ends_with("(too large to undo)"));
+        assert!(j.next_undo().is_none());
+    }
+
+    #[test]
+    fn limits_drop_old_and_excess_entries_but_keep_the_newest() {
+        let mut j = Journal::default();
+        let one = Report {
+            done: 1,
+            undoable: true,
+            undo: vec![Step::MkDir("x".into())],
+            ..Report::default()
+        };
+        for i in 0..5 {
+            j.record(format!("{i}"), &one);
+        }
+        let limits = Limits::default();
+        assert!(!j.set_limits(limits), "nothing to drop");
+        assert!(j.set_limits(Limits {
+            entries: 3,
+            ..limits
+        }));
+        assert_eq!(j.entries.len(), 3);
+        assert_eq!(j.entries[0].label, "2");
+        for e in &mut j.entries {
+            e.time = 0;
+        }
+        assert!(j.set_limits(Limits {
+            max_age: Some(60),
+            ..limits
+        }));
+        assert_eq!(j.entries.len(), 1, "the newest stays even when old");
+        assert_eq!(j.entries[0].label, "4");
+        assert!(!j.set_limits(Limits {
+            max_age: None,
+            ..limits
+        }));
     }
 }

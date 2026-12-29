@@ -5,7 +5,10 @@ use std::{
     time::Duration,
 };
 
-use crate::platform::process::{MAX_OUTPUT, RunError, capture_bytes, decode_windows_text};
+use crate::platform::{
+    process::{MAX_OUTPUT, RunError, capture_bytes, decode_windows_text},
+    system_info::{SystemTool, system_tool},
+};
 
 use super::Info;
 
@@ -144,15 +147,19 @@ fn wsl_info_using(
     cancel: Option<&AtomicBool>,
     capture: impl FnOnce(&mut Command, Duration, Option<&AtomicBool>, usize) -> Result<Output, RunError>,
 ) -> Info {
+    let wsl = match system_tool(SystemTool::Wsl) {
+        Ok(wsl) => wsl,
+        Err(error) => return info(None, false, Err(error)),
+    };
     let result = capture(
-        Command::new("wsl.exe").arg("--version"),
+        Command::new(&wsl).arg("--version"),
         Duration::from_secs(30),
         cancel,
         MAX_OUTPUT,
     )
     .map_err(|error| error.to_string())
     .and_then(|output| checked_stdout(&output, None));
-    let path = result.as_ref().ok().map(|_| PathBuf::from("wsl.exe"));
+    let path = result.as_ref().ok().map(|_| wsl.clone());
     let result = result.and_then(|text| {
         parsed_version(&text, |text| {
             text.lines()
@@ -175,7 +182,7 @@ mod tests {
     fn wsl_version_capture_is_bounded_cancellable_and_decodes_native_text() {
         let cancel = AtomicBool::new(false);
         let result = wsl_info_using(Some(&cancel), |cmd, timeout, seen, max_output| {
-            assert_eq!(cmd.get_program(), "wsl.exe");
+            assert_eq!(cmd.get_program(), system_tool(SystemTool::Wsl).unwrap());
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--version"]);
             assert_eq!(timeout, Duration::from_secs(30));
             assert!(std::ptr::eq(seen.unwrap(), &cancel));

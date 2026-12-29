@@ -23,18 +23,20 @@ pub(super) fn show(ctx: &egui::Context, archive: &ArchiveState) -> Outcome {
     if !archive.open {
         return Outcome::default();
     }
-    let mut open = true;
     let mut action = None;
     let kind = archive
         .path()
         .and_then(crate::archive::format)
         .map_or("archive", |f| f.label());
-    egui::Window::new(format!("Browse {kind} archive"))
-        .id(egui::Id::unique("archive-browser"))
-        .open(&mut open)
-        .default_size([760.0, 620.0])
-        .resizable(true)
-        .show(ctx, |ui| action = contents(ui, archive, false));
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "archive-browser",
+        &format!("Browse {kind} archive"),
+        [760.0, 620.0],
+        [480.0, 360.0],
+        None,
+        |ui| action = contents(ui, archive, false),
+    );
     Outcome {
         close: !open,
         action,
@@ -55,12 +57,19 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
         ui.heading("Read-only archive");
     }
     if let Some(path) = archive.path() {
-        ui.add(egui::Label::new(RichText::new(path.display().to_string()).strong()).truncate())
-            .on_hover_text(path.display().to_string());
+        ui.add(
+            egui::Label::new(RichText::new(path.display().to_string()).strong())
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(path.display().to_string());
     }
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(in_tab || !prefix.is_empty(), egui::Button::new("Up"))
+            .add_enabled(
+                in_tab || !prefix.is_empty(),
+                crate::ui::widgets::icon_text(crate::theme::glyph::UP, "Up"),
+            )
             .clicked()
         {
             action = Some(Action::Up);
@@ -72,13 +81,19 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if in_tab {
                 if ui
-                    .add_enabled(!archive.loading(), egui::Button::new("Refresh"))
+                    .add_enabled(
+                        !archive.loading(),
+                        crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Refresh"),
+                    )
                     .clicked()
                 {
                     action = Some(Action::Refresh);
                 }
             } else if ui
-                .add_enabled(!archive.loading(), egui::Button::new("Extract all"))
+                .add_enabled(
+                    !archive.loading(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::ZIP, "Extract all"),
+                )
                 .on_hover_text("Extract into a new folder next to the archive")
                 .clicked()
             {
@@ -89,7 +104,8 @@ fn contents_inner(ui: &mut egui::Ui, archive: &ArchiveState, in_tab: bool) -> Op
                     egui::Label::new(
                         RichText::new(format!("/{prefix}")).color(ui.visuals().weak_text_color()),
                     )
-                    .truncate(),
+                    .truncate()
+                    .show_tooltip_when_elided(false),
                 )
                 .on_hover_text(format!("Folder inside the archive: /{prefix}"));
             });

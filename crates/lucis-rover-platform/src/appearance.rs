@@ -139,3 +139,49 @@ pub fn style_window(hwnd: HWND) {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
     }
 }
+
+/// Gives this thread's top-level window titled `title` the captionless touches of
+/// [`style_window`] (rounded corners, drop shadow). Returns `false` while no such window exists.
+pub fn style_window_titled(title: &str) -> bool {
+    window_titled(title)
+        .inspect(|&hwnd| style_window(hwnd))
+        .is_some()
+}
+
+/// This thread's top-level window titled `title`, if it exists yet.
+pub fn window_titled(title: &str) -> Option<HWND> {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    use windows::core::HSTRING;
+    let title = HSTRING::from(title);
+    let mut after = None;
+    loop {
+        // SAFETY: `title` is a live terminated string; `after` is None or a handle FindWindowExW
+        // returned, used only as the search's starting point.
+        let Ok(hwnd) = (unsafe { FindWindowExW(None, after, None, &title) }) else {
+            return None;
+        };
+        if hwnd.is_invalid() {
+            return None;
+        }
+        // SAFETY: Reads the owning thread of a handle just returned; a stale handle yields 0.
+        if unsafe { GetWindowThreadProcessId(hwnd, None) == GetCurrentThreadId() } {
+            return Some(hwnd);
+        }
+        after = Some(hwnd);
+    }
+}
+
+/// Whether a screen rectangle in physical pixels overlaps a connected monitor.
+pub fn on_a_monitor(left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+    let rect = RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    // SAFETY: The rectangle is a live local of the declared type; the call only reads it.
+    !unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) }.is_invalid()
+}

@@ -22,6 +22,8 @@ flowchart LR
     Archive --> Extract["Separate extract/compress jobs"]
     Browse --> Devices["Storage inventory + mount/eject"]
     Devices --> Helper["Validated helper + UAC for privileged work"]
+    Devices --> DiskMgmt["Opt-in disk management: format/partition"]
+    DiskMgmt --> Helper
     Devices --> Linux["Separate-disk Linux mount"]
     Linux --> WSL["WSL 2 + distro"]
     Browse --> Network["Windows network shares"]
@@ -47,6 +49,7 @@ flowchart LR
 | Basket, compare, checksums | Collect across folders; compare panes/files; hash selection | Readable selected files; mutation only after separate action | `features/basket/`, `features/compare/`, `features/diff/`, `features/checksum/` |
 | Archives | Browse supported archive formats read-only; separately extract/compress | Supported archive/codec and safety limits | `features/archive/`, `features/pack/`, `services/archive/` |
 | Devices, images, eject, health | Inspect disks; mount supported volumes/images; safe eject | Windows device state and for privileged actions approved UAC/helper | `features/storage/`, `features/health/`, helper |
+| Disk management | Format, create/delete/resize partitions, initialize a blank disk | Off until enabled in Storage; never the Windows system disk; typed `ERASE` confirmation; helper rechecks every target | `features/disk_management/`, `lucis-rover-helper/src/diskadmin.rs` |
 | Linux distro/partition files | Browse WSL shares; explicitly mount separate Linux disk read-only or enable per-mount write | WSL 2 + distro + admin helper; mounted/system/removable disk exclusions; live proof pending | `services/wsl/`, `features/storage/`, helper |
 | Network | UNC shares, mapping and disconnection | Network, Windows credentials and permissions | `features/network/` |
 | Cloud | Configure/mount remote drives; app enable switch does not forcibly disconnect existing mount | rclone **and** WinFsp; account/network/driver availability | `features/cloud/`, `services/cloud/` |
@@ -63,7 +66,7 @@ flowchart LR
 | Component enable switch | Uninstalling or replacing externally installed software |
 | Update ZIP | Updating Git, Everything, rclone, WinFsp or WSL |
 | WSL 2 separate-disk mount | Access to Linux partitions on the Windows system/dual-boot disk |
-| Storage dashboard | Permission to format/repartition disks; that remains a future gated milestone |
+| Storage dashboard | Permission to format/repartition disks; that needs the separate, opt-in disk management feature and its gates |
 | Passing unit/UI tests | Proof of a real cloud account, WSL disk, driver/reboot or signed installer/update scenario |
 
 The [Goal 05 acceptance record](../plans/optional-integrations/05-verification.md) identifies pending live scenarios. Update both this graph and the guide whenever a feature's prerequisites, ownership or shipped state change.

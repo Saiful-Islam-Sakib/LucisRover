@@ -22,6 +22,7 @@ use lucis_rover_ops::{
 use crate::{
     app::{App, Mutation},
     services::operation_changes::Changes,
+    ui::widgets::Severity,
     winops::{self, WinPlatform},
 };
 
@@ -283,8 +284,19 @@ impl App {
         job.phase = Phase::Running;
         job.started = Some(Instant::now());
         let (control, options) = (job.control.clone(), job.options);
+        let copied_from = match &job.what {
+            What::Transfer {
+                kind: Kind::Copy,
+                sources,
+                ..
+            } => Some(sources.clone()),
+            _ => None,
+        };
         self.launch_job_worker(i, WorkerKind::Execution, move |observer| {
-            let report = exec::execute(steps, &WinPlatform, options, &control, observer);
+            let mut report = exec::execute(steps, &WinPlatform, options, &control, observer);
+            if let Some(sources) = copied_from {
+                keep_linux_modes(&sources, &mut report, &control);
+            }
             Outcome::Finished(Box::new(report))
         });
     }
@@ -684,6 +696,24 @@ impl App {
                     .map(|warning| format!("Warning: {}", warning.message())),
             )
             .collect();
+        let failed = !report.errors.is_empty();
+        let severity = if failed {
+            Severity::Error
+        } else if report.cancelled || report.skipped > 0 || !report.warnings.is_empty() {
+            Severity::Warning
+        } else {
+            Severity::Success
+        };
+        self.features.activity.push(text.clone(), severity);
+        if failed && self.features.activity.close_when_done {
+            // Keep the window so the failure can be read instead of closing over it.
+            self.features.activity.close_when_done = false;
+            self.ctx.send_viewport_cmd_to(
+                egui::ViewportId::ROOT,
+                egui::ViewportCommand::Minimized(false),
+            );
+            self.notify("Close when done was cancelled because a file operation failed.");
+        }
         self.features.ops.toast = Some(Toast {
             text,
             sticky: !details.is_empty(),
@@ -1005,7 +1035,12 @@ impl App {
                 .first()
                 .and_then(|p| p.parent())
                 .map(Path::to_path_buf);
-            let drag = crate::dragdrop::ItemDrag { paths: files, from };
+            let drag = crate::dragdrop::ItemDrag {
+                paths: files,
+                from,
+                window: self.ctx.viewport_id(),
+                keys: egui::Modifiers::NONE,
+            };
             match crate::dragdrop::refuse(&drag, &dest, kind) {
                 Some("") => {}
                 Some(why) => self.notify(why),
@@ -1187,5 +1222,25 @@ impl App {
             return;
         };
         self.start_history(pending);
+    }
+}
+
+/// Copies through Windows' WSL file sharing get default Linux permissions, so an executable script
+/// loses its execute bit and a private key becomes readable by others. When sources and copies are
+/// in WSL distributions (one or two), the sources' permissions are copied onto the copies inside
+/// Linux afterwards. A failure is a warning: the copy itself succeeded.
+fn keep_linux_modes(sources: &[PathBuf], report: &mut Report, control: &exec::Control) {
+    if report.cancelled || report.results.is_empty() {
+        return;
+    }
+    let Some(copy) = crate::wsl::linux_copy_pairs(sources, &report.results) else {
+        return;
+    };
+    let token = control.cancel_token();
+    if let Err(error) = crate::wsl::copy_linux_modes(&copy, token.flag()) {
+        report.warnings.push(worker::failure(
+            report.results[0].clone(),
+            format!("{error} The copies have default Linux permissions."),
+        ));
     }
 }

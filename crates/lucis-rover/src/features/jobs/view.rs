@@ -2,8 +2,7 @@
 //! dialogs, the result toast with Undo, the drop overlay, and the inline rename field.
 
 use eframe::egui::{
-    self, Align, Align2, Area, Button, Color32, Id, Key, Layout, Modal, ProgressBar, RichText,
-    TextEdit, Ui,
+    self, Align, Align2, Area, Button, Color32, Id, Key, Layout, Modal, RichText, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 use lucis_rover_core::{format::format_size, path::display_path};
@@ -15,13 +14,40 @@ use lucis_rover_ops::{
 
 use crate::{
     jobs::{Phase, Rename, TOAST_TIME, What, items},
-    ui::formatting::format_time,
+    ui::{formatting::format_time, widgets::ButtonRole},
 };
 
 const MAX_LISTED: usize = 6;
 
 fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// A running transfer's status: percent, sizes, speed, time left and any pause or question.
+pub(crate) fn progress_text(job: &Job, fraction: f32) -> String {
+    let p = &job.progress;
+    let mut info = format!("{:.0}%", fraction * 100.0);
+    if p.bytes_total > 0 {
+        info.push_str(&format!(
+            " — {} of {}",
+            format_size(p.bytes_done),
+            format_size(p.bytes_total)
+        ));
+    }
+    if job.speed > 1.0 {
+        info.push_str(&format!(", {}/s", format_size(job.speed as u64)));
+    }
+    if let Some(eta) = job.eta() {
+        info.push_str(&format!(", {}", eta_text(eta)));
+    }
+    if job.control.is_paused() {
+        info.push_str(" — paused");
+    } else if job.has_question() {
+        info.push_str(" — waiting for your answer");
+    } else if p.verifying {
+        info.push_str(" — verifying");
+    }
+    info
 }
 
 fn eta_text(secs: f64) -> String {
@@ -50,7 +76,11 @@ pub(super) fn program_banner(
                 "Windows program request has a retained outcome"
             });
             if ui
-                .add_enabled(!programs.is_reading(), Button::new("Show request").small())
+                .add_enabled(
+                    !programs.is_reading(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::DOCUMENT, "Show request")
+                        .small(),
+                )
                 .clicked()
             {
                 reopen = true;
@@ -83,15 +113,24 @@ pub(super) fn queue_header(ui: &mut Ui, ops: &Ops, queued: usize) -> Option<bool
             };
             ui.label(RichText::new(text).weak());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (label, tip) = if held {
-                    ("▶ Run queue", "Let waiting transfers start")
+                let (g, label, tip) = if held {
+                    (
+                        crate::theme::glyph::PLAY,
+                        "Run queue",
+                        "Let waiting transfers start",
+                    )
                 } else {
                     (
-                        "⏸ Hold queue",
+                        crate::theme::glyph::PAUSE,
+                        "Hold queue",
                         "Keep waiting transfers from starting; running ones go on",
                     )
                 };
-                if ui.small_button(label).on_hover_text(tip).clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(g, label).small())
+                    .on_hover_text(tip)
+                    .clicked()
+                {
                     change = Some(!held);
                 }
             });
@@ -124,37 +163,64 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
         ui.horizontal(|ui| {
             ui.label(RichText::new(job.title()).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("✕").on_hover_text("Cancel").clicked() {
+                if crate::theme::icon_button_sized(ui, crate::theme::glyph::CLOSE, true, 24.0, 10.0)
+                    .on_hover_text("Cancel")
+                    .button_role("Cancel")
+                    .clicked()
+                {
                     cancel = Some(job.id);
                 }
                 if job.phase == Phase::Running {
                     let paused = job.control.is_paused();
-                    let label = if paused { "▶" } else { "⏸" };
+                    let g = if paused {
+                        crate::theme::glyph::PLAY
+                    } else {
+                        crate::theme::glyph::PAUSE
+                    };
                     let tip = if paused { "Resume" } else { "Pause" };
-                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                    if crate::theme::icon_button_sized(ui, g, true, 24.0, 11.0)
+                        .on_hover_text(tip)
+                        .button_role(tip)
+                        .clicked()
+                    {
                         job.control.set_paused(!paused);
                     }
                 }
                 if job.phase == Phase::Queued {
                     if ui
-                        .small_button("Start now")
+                        .add(
+                            crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Start now")
+                                .small(),
+                        )
                         .on_hover_text("Run at the same time as the transfer using this drive")
                         .clicked()
                     {
                         force = Some(job.id);
                     }
                     if queued > 1 {
-                        if ui
-                            .add_enabled(nth < queued, Button::new("▼").small())
-                            .on_hover_text("Later in the queue")
-                            .clicked()
+                        if crate::theme::icon_button_sized(
+                            ui,
+                            crate::theme::glyph::CHEVRON_DOWN,
+                            nth < queued,
+                            22.0,
+                            10.0,
+                        )
+                        .on_hover_text("Later in the queue")
+                        .button_role("Later in the queue")
+                        .clicked()
                         {
                             reorder = Some((job.id, false));
                         }
-                        if ui
-                            .add_enabled(nth > 1, Button::new("▲").small())
-                            .on_hover_text("Earlier in the queue")
-                            .clicked()
+                        if crate::theme::icon_button_sized(
+                            ui,
+                            crate::theme::glyph::CHEVRON_UP,
+                            nth > 1,
+                            22.0,
+                            10.0,
+                        )
+                        .on_hover_text("Earlier in the queue")
+                        .button_role("Earlier in the queue")
+                        .clicked()
                         {
                             reorder = Some((job.id, true));
                         }
@@ -186,33 +252,16 @@ pub(super) fn job_rows(ui: &mut Ui, ops: &Ops, queued: usize) -> PanelOutcome {
                 } else {
                     0.0
                 };
-                let mut info = format!("{:.0}%", fraction * 100.0);
-                if p.bytes_total > 0 {
-                    info.push_str(&format!(
-                        " — {} of {}",
-                        format_size(p.bytes_done),
-                        format_size(p.bytes_total)
-                    ));
-                }
-                if job.speed > 1.0 {
-                    info.push_str(&format!(", {}/s", format_size(job.speed as u64)));
-                }
-                if let Some(eta) = job.eta() {
-                    info.push_str(&format!(", {}", eta_text(eta)));
-                }
-                if job.control.is_paused() {
-                    info.push_str(" — paused");
-                } else if job.has_question() {
-                    info.push_str(" — waiting for your answer");
-                } else if p.verifying {
-                    info.push_str(" — verifying");
-                }
-                ui.add(ProgressBar::new(fraction.clamp(0.0, 1.0)).text(info));
+                let info = progress_text(job, fraction);
+                crate::ui::widgets::progress_bar(ui, Some(fraction.clamp(0.0, 1.0)));
+                ui.label(RichText::new(info).small().weak());
                 if !p.current.as_os_str().is_empty() {
                     ui.add(
                         egui::Label::new(RichText::new(display_path(&p.current)).weak().small())
-                            .truncate(),
-                    );
+                            .truncate()
+                            .show_tooltip_when_elided(false),
+                    )
+                    .on_hover_text(display_path(&p.current));
                 }
             }
         }
@@ -248,14 +297,17 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .small_button("Discard")
+                .add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard").small())
                 .on_hover_text("Forget them")
                 .clicked()
             {
                 discard = Some(None);
             }
             if ui
-                .add_enabled(!ops.busy(), Button::new("Resume").small())
+                .add_enabled(
+                    !ops.busy(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Resume").small(),
+                )
                 .on_hover_text("Plan them again and start; files already copied are skipped")
                 .clicked()
             {
@@ -269,11 +321,14 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
             if t.interrupted {
                 text.push_str(" (interrupted)");
             }
-            ui.add(egui::Label::new(RichText::new(text).weak()).truncate())
-                .on_hover_text(display_path(&t.dest));
+            ui.add(
+                egui::Label::new(RichText::new(text).weak())
+                    .truncate()
+                    .show_tooltip_when_elided(false),
+            )
+            .on_hover_text(display_path(&t.dest));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .small_button("✕")
+                if crate::theme::icon_button_sized(ui, crate::theme::glyph::CLOSE, true, 24.0, 10.0)
                     .on_hover_text("Forget this one")
                     .clicked()
                 {
@@ -326,7 +381,7 @@ pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bo
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let del = if c.prompt == DeletePrompt::Recycle {
-                ui.add(Button::new("Move to Recycle Bin"))
+                ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Move to Recycle Bin"))
             } else {
                 ui.add(
                     Button::new(RichText::new("Delete permanently").color(Color32::WHITE))
@@ -436,7 +491,14 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if plan.is_empty() {
-                if ui.button("Close").clicked() || enter {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Close",
+                    ))
+                    .clicked()
+                    || enter
+                {
                     choice = Some(false);
                 }
                 return;
@@ -449,7 +511,13 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
             if ui.button(start).clicked() || enter {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 choice = Some(false);
             }
         });
@@ -525,23 +593,41 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let replace = ui
-                .add_enabled(!mixed, Button::new("Replace"))
+                .add_enabled(
+                    !mixed,
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SWAP, "Replace"),
+                )
                 .on_hover_text("The old one goes to the Recycle Bin when the drive has one")
                 .on_disabled_hover_text("A folder and a file can't replace each other");
             if replace.clicked() {
                 choice = Some(Resolution::Overwrite);
             }
-            if ui.button("Skip").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip",
+                ))
+                .clicked()
+            {
                 choice = Some(Resolution::Skip);
             }
             if ui
-                .button("Keep both")
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::COPY,
+                    "Keep both",
+                ))
                 .on_hover_text("The new one gets a numbered name")
                 .clicked()
             {
                 choice = Some(Resolution::KeepBoth);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 cancel = true;
             }
         });
@@ -575,7 +661,7 @@ pub(super) fn programs_dialog(
             "Close reviewed programs?"
         });
         if let Some(request) = request {
-            ui.add(egui::Label::new(display_path(&request.path)).truncate())
+            ui.add(egui::Label::new(display_path(&request.path)).truncate().show_tooltip_when_elided(false))
                 .on_hover_text(display_path(&request.path));
         }
         ui.label("Close programs asks the reviewed applications to close. End programs can lose unsaved work. Closing a console program may also affect other programs sharing its console.");
@@ -595,7 +681,7 @@ pub(super) fn programs_dialog(
                 .max_height(180.0)
                 .show_rows(ui, height, programs.labels().len(), |ui, rows| {
                     for row in rows {
-                        ui.add(egui::Label::new(&programs.labels()[row]).truncate())
+                        ui.add(egui::Label::new(&programs.labels()[row]).truncate().show_tooltip_when_elided(false))
                             .on_hover_text(&programs.labels()[row]);
                     }
                 });
@@ -608,11 +694,11 @@ pub(super) fn programs_dialog(
         if let Some(error) = programs.error() {
             egui::ScrollArea::vertical().id_salt("program-close-error")
                 .max_height(160.0).show(ui, |ui| {
-                    crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
                 });
         }
         if let Some(error) = guard {
-            crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -629,10 +715,10 @@ pub(super) fn programs_dialog(
             )).on_hover_text("Stops reviewed programs without asking them to save").clicked() {
                 choice = Some(ProgramsAction::Close(true));
             }
-            if ui.add_enabled(!programs.is_busy(), Button::new("Review again")).clicked() {
+            if ui.add_enabled(!programs.is_busy(), crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Review again")).clicked() {
                 choice = Some(ProgramsAction::Review);
             }
-            if ui.add_enabled(!programs.is_closing(), Button::new("Back")).clicked() {
+            if ui.add_enabled(!programs.is_closing(), crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Back")).clicked() {
                 choice = Some(ProgramsAction::Back);
             }
         });
@@ -668,12 +754,21 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Try again").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::REFRESH,
+                    "Try again",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Retry);
             }
             if !e.holders.is_empty()
                 && ui
-                    .button("Close programs…")
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Close programs…",
+                    ))
                     .on_hover_text("Close the programs that have it open, then try again")
                     .clicked()
             {
@@ -682,17 +777,32 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
                     path: e.path.clone(),
                 });
             }
-            if ui.button("Skip").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Skip);
             }
             if ui
-                .button("Skip all")
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::NEXT,
+                    "Skip all",
+                ))
                 .on_hover_text("Skip this and any later errors in this operation")
                 .clicked()
             {
                 choice = Some(ErrorChoice::SkipAll);
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 choice = Some(ErrorChoice::Cancel);
             }
         });
@@ -723,19 +833,31 @@ pub(super) fn toast(
                     ui.add(egui::Label::new(&message.summary).wrap());
                     if let Some(id) = t.undo
                         && ui
-                            .add_enabled(history_block_reason.is_none(), Button::new("Undo"))
+                            .add_enabled(
+                                history_block_reason.is_none(),
+                                crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Undo"),
+                            )
                             .on_hover_text("Ctrl+Z")
                             .on_disabled_hover_text(history_block_reason.unwrap_or_default())
                             .clicked()
                     {
                         undo = Some(id);
                     }
-                    if ui.small_button("✕").clicked() {
+                    if crate::theme::icon_button_sized(
+                        ui,
+                        crate::theme::glyph::CLOSE,
+                        true,
+                        24.0,
+                        10.0,
+                    )
+                    .on_hover_text("Dismiss")
+                    .clicked()
+                    {
                         close = true;
                     }
                 });
                 for d in t.details.iter().take(MAX_LISTED) {
-                    crate::ui::widgets::error_text(ui, ui.visuals().warn_fg_color, d);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, d);
                 }
                 if t.details.len() > MAX_LISTED {
                     ui.label(format!("…and {} more", t.details.len() - MAX_LISTED));

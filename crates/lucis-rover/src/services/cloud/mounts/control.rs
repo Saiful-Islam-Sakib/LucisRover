@@ -6,7 +6,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use lucis_rover_platform::{process::RunningProcess, tcp};
+use lucis_rover_platform::tcp;
 use serde::{Deserialize, de::DeserializeOwned};
 
 const USER: &str = "lucis-rover";
@@ -50,14 +50,21 @@ pub(super) trait Api {
     fn quit_started(&self) -> bool;
 }
 
-pub(super) fn stop(api: &mut impl Api, read_only: bool) -> Result<Stop, String> {
+/// Asks rclone to stop once its upload cache is clean and drained. rclone can't tell whether a
+/// program still has a file open for writing on a writable drive, so that needs
+/// `accept_open_writers`: the user's explicit "Disconnect anyway", or a drive that never appeared.
+pub(super) fn stop(
+    api: &mut impl Api,
+    read_only: bool,
+    accept_open_writers: bool,
+) -> Result<Stop, String> {
     if api.quit_started() {
         return Ok(Stop::Requested);
     }
     let snapshot = api.snapshot()?;
-    if !read_only || !snapshot.opt.read_only {
+    if (!read_only || !snapshot.opt.read_only) && !accept_open_writers {
         return Err(format!(
-            "Safe writable disconnect cannot be confirmed: rclone does not expose an open-writer barrier ({} queued, {} uploading). The process and cache were retained. Keep running; no forced disconnect was performed.",
+            "Still connected: Lucis Rover can't tell whether a program has a file open on this drive ({} waiting to upload, {} uploading). Save and close files on it, then choose Disconnect anyway.",
             snapshot.cache.queued, snapshot.cache.uploading
         ));
     }
@@ -104,6 +111,22 @@ impl Client {
         }
     }
 
+    /// Control of a drive started by an earlier run, from its saved endpoint and password.
+    pub fn resume(filesystem: String, password: String, port: u16) -> Self {
+        Self {
+            port: Some(port),
+            ..Self::with_password(filesystem, password)
+        }
+    }
+
+    pub fn password(&self) -> &str {
+        &self.password
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.port
+    }
+
     pub fn configure(&self, command: &mut Command) {
         command
             .args(["--rc", "--rc-addr", "127.0.0.1:0", "--rc-user", USER])
@@ -117,7 +140,7 @@ impl Client {
         Ok(())
     }
 
-    pub fn remote<'a>(&'a mut self, process: &'a RunningProcess) -> Remote<'a> {
+    pub fn remote(&mut self, process: u32) -> Remote<'_> {
         Remote {
             client: self,
             process,
@@ -126,13 +149,13 @@ impl Client {
 
     fn call(
         &mut self,
-        process: &RunningProcess,
+        process: u32,
         path: &'static str,
         body: &[u8],
     ) -> Result<Vec<u8>, RequestError> {
         let port = match self.port {
             Some(port) => port,
-            None => tcp::loopback_listener(process.id())
+            None => tcp::loopback_listener(process)
                 .map_err(|error| {
                     RequestError::before(format!("Couldn't locate private cloud control: {error}"))
                 })?
@@ -141,7 +164,7 @@ impl Client {
                 })?,
         };
         self.port = Some(port);
-        request(port, process.id(), &self.authorization, path, body)
+        request(port, process, &self.authorization, path, body)
     }
 
     fn acknowledge_quit(&mut self, reply: Result<Vec<u8>, RequestError>) -> Result<(), String> {
@@ -167,7 +190,7 @@ impl Client {
 
 pub(super) struct Remote<'a> {
     client: &'a mut Client,
-    process: &'a RunningProcess,
+    process: u32,
 }
 
 impl Remote<'_> {
@@ -181,7 +204,7 @@ impl Remote<'_> {
             .call(self.process, "core/pid", b"{}")
             .map_err(|error| error.message)?;
         let pid: Pid = decode(&bytes)?;
-        if pid.pid != self.process.id() {
+        if pid.pid != self.process {
             return Err(
                 "The authenticated cloud control reply has a different process identity.".into(),
             );

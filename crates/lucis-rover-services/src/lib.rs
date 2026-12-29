@@ -5,6 +5,8 @@ pub mod foldersize;
 #[cfg(windows)]
 pub mod git;
 pub mod listing_changes;
+#[cfg(windows)]
+pub mod logging;
 pub mod operation_changes;
 #[cfg(windows)]
 pub mod persistence;

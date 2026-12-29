@@ -37,7 +37,7 @@ fn status_text(s: &Status) -> String {
         Status::Draining { queued, uploading } => {
             format!("Waiting for cached uploads: {queued} queued, {uploading} active")
         }
-        Status::On(l) => format!("Connected as {l}:"),
+        Status::On(root) => format!("Connected at {}", cloud::root_label(root)),
         Status::Error(e) => e.clone(),
     }
 }
@@ -50,15 +50,53 @@ pub(super) fn section(
     let t = Theme::get(ui.ctx());
     let mut action = None;
     if let Some(error) = &cloud.load_error {
-        crate::ui::widgets::error_text(ui, t.danger, error);
-        if ui.button("Retry cloud connections").clicked() {
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry cloud connections",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::Reload);
+        }
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show settings folder",
+            ))
+            .clicked()
+        {
+            action = Some(CloudAction::ShowSettings);
+        }
+        if cloud.confirm_start_over {
+            ui.label(RichText::new(
+                "Start with no cloud connections? The unreadable file is kept as a copy in the settings folder; rclone's settings and your files in the cloud aren't touched."
+            ).color(t.warn));
+            ui.horizontal(|ui| {
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Start over")).clicked() {
+                    action = Some(CloudAction::StartOver);
+                }
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel")).clicked() {
+                    action = Some(CloudAction::CancelStartOver);
+                }
+            });
+        } else if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Start over…")).on_hover_text(
+            "If Retry keeps failing: keep a copy of the unreadable file and start with no cloud connections."
+        ).clicked() {
+            action = Some(CloudAction::AskStartOver);
         }
         return action;
     }
     if let Some(error) = cloud.discovery.error() {
-        crate::ui::widgets::error_text(ui, t.danger, error);
-        if ui.button("Recheck cloud prerequisites").clicked() {
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Recheck cloud prerequisites",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::RecheckTools);
         }
     }
@@ -78,7 +116,13 @@ pub(super) fn section(
         .as_ref()
         .and_then(cloud::Metadata::recovery_warning)
     {
-        ui.add(egui::Label::new(RichText::new(warning).color(t.warn)).wrap());
+        // One line in the narrow sidebar; egui shows the whole text on hover.
+        ui.add(
+            egui::Label::new(RichText::new(warning).color(t.warn))
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(warning);
     }
     if let Some(progress) = cloud.configuration_progress() {
         ui.horizontal_wrapped(|ui| {
@@ -87,57 +131,63 @@ pub(super) fn section(
         });
     }
     if let Some(error) = cloud.configuration_error() {
-        crate::ui::widgets::error_text(ui, t.danger, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
     }
     if let Some(record) = cloud.pending_change()
         && !cloud.configuration_running()
     {
-        ui.add(egui::Label::new(RichText::new(
-            "A cloud configuration request requires reconciliation. Automatic connections are paused; its intent and any known receipt were kept."
-        ).color(t.warn)).wrap());
-        if ui.button("Recheck backend").on_hover_text(
-            "Read existing encrypted configuration only. This does not initialize keys, replay writes, connect, or verify passwords/accounts."
+        let name = &record.change.connection().name;
+        ui.add(egui::Label::new(RichText::new(format!("{name}: last change unconfirmed")).color(t.warn)).truncate().show_tooltip_when_elided(false))
+            .on_hover_text(format!(
+                "Lucis Rover couldn't confirm whether your last change to {name} finished. Cloud drives won't connect automatically, and connections can't be added, until this is sorted out."
+            ));
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Check again")).on_hover_text(
+            "Looks at rclone's saved settings without changing anything. If a new connection left nothing behind, the change is cleared."
         ).clicked() {
             action = Some(CloudAction::Recheck);
         }
         if matches!(record.receipt, Some(cloud::Receipt::Saved | cloud::Receipt::Deleted | cloud::Receipt::Unchanged))
             && cloud.recovery_path().is_none()
-            && ui.button("Apply known receipt offline").on_hover_text(
-                "Recheck the known outcome, apply metadata only, and disable automatic connections. Backend writes are never replayed."
+            && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CHECK, "Use the known result")).on_hover_text(
+                "The change is known to have finished: check rclone's settings once more and record it here. Drives stay disconnected until you connect them."
             ).clicked()
         {
             action = Some(CloudAction::ResolveKnown);
         }
-        ui.add(
-            egui::Label::new(
-                RichText::new(
-                    "Checks compare public settings, not passwords or the signed-in account.",
-                )
-                .color(t.muted),
-            )
-            .wrap(),
-        );
     }
     if let Some(message) = cloud.reconciliation_message() {
-        ui.add(egui::Label::new(RichText::new(message).color(t.muted)).wrap());
+        ui.add(
+            egui::Label::new(RichText::new(message).color(t.muted))
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(message);
     }
     if let Some(error) = &cloud.persistence_error {
-        crate::ui::widgets::error_text(ui, t.danger, error);
-        if ui.button("Retry saving cloud connections").clicked() {
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry saving cloud connections",
+            ))
+            .clicked()
+        {
             action = Some(CloudAction::RetrySave);
         }
-        if ui.button("Preserve a recovery snapshot").on_hover_text(
-            "Keep pending settings beside cloud.json without replacing it. Reconciliation is still required; exporting does not bypass live close protection."
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save a copy of the changes")).on_hover_text(
+            "Saves the unsaved cloud settings in a separate file next to cloud.json, without replacing it. You still choose which settings to keep afterwards."
         ).clicked() {
             action = Some(CloudAction::RecoverSave);
         }
     }
     if let Some(path) = cloud.recovery_path() {
-        ui.add(egui::Label::new(RichText::new(
-            "Cloud recovery is pending. Automatic connections and configuration changes are paused."
-        ).color(t.warn)).wrap());
+        ui.add(egui::Label::new(RichText::new("Two versions of cloud settings").color(t.warn)).truncate().show_tooltip_when_elided(false))
+            .on_hover_text("Two versions of the cloud settings exist. Choose which to keep; until then, cloud drives won't connect automatically and connections can't be changed.");
         if ui
-            .button("Show recovery folder")
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show recovery folder",
+            ))
             .on_hover_text(path.display().to_string())
             .clicked()
         {
@@ -148,23 +198,15 @@ pub(super) fn section(
         || cloud.pending_change().is_some()
         || cloud.persistence_pending())
         && !cloud.configuration_running()
-        && ui.button("Review retained snapshots").on_hover_text(
-            "Choose a version with immutable archives of all inputs, or explicitly remove unresolved shortcuts without changing the backend."
+        && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::SHIELD, if cloud.recovery_path().is_some() || cloud.persistence_pending() {
+            "Choose which settings to keep…"
+        } else {
+            "Sort out this change…"
+        })).on_hover_text(
+            "Opens a window to choose which cloud settings to keep, or to remove the connection whose change didn't finish from Lucis Rover. Copies of every version are kept, and nothing in rclone or in the cloud is changed."
         ).clicked()
     {
         action = Some(CloudAction::ReviewRecovery);
-    }
-    if let Some(files) = cloud.snapshot_archives() {
-        let primary = files.primary.as_ref().map_or_else(
-            || "previously missing".into(),
-            |path| path.display().to_string(),
-        );
-        if ui.button("Show preserved snapshots").on_hover_text(format!(
-            "Last confirmed recovery.\nOriginal primary: {primary}\nRecovery copy: {}\nAccepted snapshot: {}",
-            files.recovery.display(), files.live.display()
-        )).clicked() {
-            action = Some(CloudAction::ShowRecovery);
-        }
     }
     if cloud.conns.is_empty() {
         let (resp, _) = crate::navtree::tree_row(
@@ -179,7 +221,7 @@ pub(super) fn section(
         );
         if resp
             .on_hover_text(
-                "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive or Dropbox as a drive letter",
+                "SFTP, FTP, WebDAV, S3, Google Drive, OneDrive or Dropbox as a folder or drive",
             )
             .clicked()
         {
@@ -187,17 +229,21 @@ pub(super) fn section(
         }
         return action;
     }
-    let cur_letter = current.and_then(|p| cloud::letter_of(p));
     for c in &cloud.conns {
         let st = cloud.status(&c.id);
         let badge = match &st {
-            Status::On(l) => Some(format!("{l}:")),
+            Status::On(root)
+                if cloud::letter_of(root).is_some() && root.components().count() <= 2 =>
+            {
+                Some(cloud::root_label(root))
+            }
             Status::Connecting | Status::Disconnecting | Status::Draining { .. } => {
                 Some("…".to_owned())
             }
             _ => None,
         };
-        let active = matches!(st, Status::On(l) if Some(l) == cur_letter);
+        let active =
+            matches!(&st, Status::On(root) if current.is_some_and(|p| cloud::is_under(p, root)));
         let (resp, _) = crate::navtree::tree_row(
             ui,
             0,
@@ -231,6 +277,14 @@ pub(super) fn section(
         }
         resp.on_hover_text(format!("{}\n{}", c.summary(), status_text(&st)))
             .context_menu(|ui| {
+                if cloud.mounts.can_force(&c.id)
+                    && ui
+                        .button(theme::mi("Force disconnect"))
+                        .on_hover_text(FORCE_HINT)
+                        .clicked()
+                {
+                    action = Some(CloudAction::ForceDisconnect(c.id.clone()));
+                }
                 match st {
                     Status::On(_) => {
                         if ui.button(theme::mi("Open")).clicked() {
@@ -246,14 +300,19 @@ pub(super) fn section(
                         }
                     }
                     Status::Disconnecting => {
-                        ui.add_enabled(false, egui::Button::new("Disconnecting…"));
+                        ui.add_enabled(false, crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnecting…"));
                     }
                     Status::Draining { .. } => {
-                        ui.add_enabled(false, egui::Button::new("Waiting for cached uploads…"));
+                        ui.add_enabled(false, crate::ui::widgets::icon_text(crate::theme::glyph::SYNC, "Waiting for cached uploads…"));
                     }
                     Status::Error(_) if cloud.mounts.retained(&c.id) => {
                         if ui.button(theme::mi("Retry disconnect")).clicked() {
                             action = Some(CloudAction::Disconnect(c.id.clone()));
+                        }
+                        if ui.button(theme::mi("Disconnect anyway")).on_hover_text(
+                            "Waits for uploads to finish, then stops the drive. Save and close files open on this drive first: a program still writing to it would lose those changes."
+                        ).clicked() {
+                            action = Some(CloudAction::DisconnectAnyway(c.id.clone()));
                         }
                     }
                     _ => {
@@ -283,6 +342,8 @@ pub(super) fn section(
     action
 }
 
+pub(crate) const FORCE_HINT: &str = "Ends the drive now. Files that haven't uploaded stay in the cache and upload the next time it connects; a program still writing to the drive loses unsaved changes.";
+
 pub(super) enum RemoveAction {
     Remove,
     Cancel,
@@ -303,7 +364,7 @@ pub(super) fn remove_dialog(ctx: &egui::Context, name: &str) -> Option<RemoveAct
         );
         ui.add_space(16.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                 no = true;
             }
             ui.add_space(6.0);
@@ -368,7 +429,7 @@ pub(super) fn dialog(
         });
         ui.label(
             RichText::new(
-                "It shows up as a drive letter, in this app and in every other program.",
+                "It shows up as a folder or a drive letter, in this app and in every other program.",
             )
             .color(t.muted),
         );
@@ -390,10 +451,10 @@ pub(super) fn dialog(
             ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
         }
         if let Some(error) = discovery_error {
-            crate::ui::widgets::error_text(ui, t.danger, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         }
         if d.picking && let Some(error) = &d.error {
-            crate::ui::widgets::error_text(ui, t.danger, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         }
         ui.add_space(12.0);
         // Keeps the buttons on screen in small windows; the body scrolls instead.
@@ -418,7 +479,7 @@ pub(super) fn dialog(
             }
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
             });
@@ -438,7 +499,8 @@ pub(super) fn dialog(
                         t.danger,
                     );
                     ui.add_space(20.0);
-                    crate::ui::widgets::error_text(ui, t.danger, e);
+                    // Stacked, so Details opens full width under the message, not in a column.
+                    ui.vertical(|ui| crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e));
                 });
                 if scroll_to_error {
                     r.response.scroll_to_me(Some(egui::Align::Max));
@@ -449,7 +511,7 @@ pub(super) fn dialog(
         ui.add_space(16.0);
         ui.horizontal(|ui| {
             if busy {
-                ui.add(egui::Spinner::new().size(16.0).color(t.accent));
+                crate::ui::widgets::busy_ring(ui, 16.0);
                 let msg = progress.as_deref().unwrap_or("Preparing cloud configuration...");
                 ui.add(egui::Label::new(RichText::new(msg).color(t.muted)).wrap());
             } else if d.edit.is_none()
@@ -460,7 +522,7 @@ pub(super) fn dialog(
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if busy {
-                    if ghost_button(ui, &t, None, "Cancel remaining steps", false)
+                    if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel remaining steps", false)
                         .on_hover_text("Started configuration writes must finish. Cancelling remaining reads does not delete saved configuration.")
                         .clicked()
                     {
@@ -468,7 +530,7 @@ pub(super) fn dialog(
                     }
                     return;
                 }
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
                 ui.add_space(6.0);
@@ -544,7 +606,7 @@ fn prereq_banner(
                 ui.add_space(6.0);
                 ui.horizontal(|ui| match progress {
                     Some(progress) => {
-                        ui.add(egui::Spinner::new().size(14.0).color(t.accent));
+                        crate::ui::widgets::busy_ring(ui, 14.0);
                         ui.label(
                             RichText::new(progress)
                                 .size(t.small())
@@ -700,6 +762,29 @@ fn form(ui: &mut Ui, t: &Theme, d: &mut CloudDialog) {
             label_cell(ui, t, root_label);
             field(ui, t, "cloud-root", &mut d.root, root_hint, None, FIELD_W);
             ui.end_row();
+            label_cell(ui, t, "Show it as");
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.radio_value(&mut d.use_folder, true, "A folder");
+                ui.add_space(8.0);
+                ui.radio_value(&mut d.use_folder, false, "A drive letter");
+            });
+            ui.end_row();
+            if d.use_folder {
+                label_cell(ui, t, "Local folder");
+                let hint = cloud::default_folder(&d.name)
+                    .map_or_else(String::new, |f| f.display().to_string());
+                field(ui, t, "cloud-folder", &mut d.folder, &hint, None, FIELD_W);
+                ui.end_row();
+                ui.label("");
+                ui.label(
+                    RichText::new("A new or empty folder. Files download when they're opened.")
+                        .size(t.small())
+                        .color(t.faint),
+                );
+                ui.end_row();
+                return;
+            }
             label_cell(ui, t, "Drive letter");
             let shown = d
                 .letter

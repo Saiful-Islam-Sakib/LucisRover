@@ -40,11 +40,11 @@ impl App {
         }
         self.presentation.folder_sizes_at = Some(Instant::now());
         let mut shown = Vec::new();
-        for s in 0..2 {
-            if s == 1 && !self.navigation.split {
-                continue;
-            }
-            let tab = self.navigation.sides[s].tabs.active_mut();
+        let visible = self.navigation.visible_sides();
+        let sides = self.navigation.sides.iter_mut().take(visible.end);
+        // Every window's folders: the scanner keeps only what it's asked for each tick.
+        for side in sides.chain(self.windows.visible_sides_mut()) {
+            let tab = side.tabs.active_mut();
             if tab.view != ViewMode::Details
                 || !tab.pane.current().is_some_and(sized_here)
                 || tab.pane.is_results()

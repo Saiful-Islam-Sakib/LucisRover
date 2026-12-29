@@ -11,7 +11,7 @@ use crate::services::{
 };
 use crate::theme::{Theme, file_type_color, glyph};
 use crate::ui::widgets::ghost_button;
-use egui::{Align, Align2, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
+use egui::{Align, Align2, FontId, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::du::{Kind, Node};
 use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
@@ -35,6 +35,10 @@ pub(crate) struct DiskUsage {
 }
 
 impl DiskUsage {
+    pub(crate) fn scanning(&self) -> bool {
+        self.state.scan.is_some()
+    }
+
     pub(crate) fn snapshot(&self) -> Option<u64> {
         self.state.snapshot()
     }
@@ -96,18 +100,16 @@ pub(super) fn show(
     if d.state.scan.is_some() {
         ctx.request_repaint_after(Duration::from_millis(150));
     }
-    let mut open = true;
     let mut act = None;
-    egui::Window::new("Disk usage")
-        .id(Id::unique("disk-usage"))
-        .open(&mut open)
-        .default_size([1100.0, 700.0])
-        .min_size([640.0, 420.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            body(ui, d, &t, show_recycle_bin_controls, &mut act)
-        });
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "disk-usage",
+        "Disk usage",
+        [1100.0, 700.0],
+        [640.0, 420.0],
+        None,
+        |ui| body(ui, d, &t, show_recycle_bin_controls, &mut act),
+    );
 
     if open { act } else { Some(Act::Close) }
 }
@@ -122,7 +124,7 @@ fn body(
     toolbar(ui, d, t, act);
     ui.add_space(6.0);
     if let Some(error) = &d.state.error {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         return;
     }
     if let Some(scan) = &d.state.scan {
@@ -203,7 +205,7 @@ fn toolbar(ui: &mut Ui, d: &DiskUsage, t: &Theme, act: &mut Option<Act>) {
                 ui.separator();
             }
             if d.state.scan.is_some() {
-                if ghost_button(ui, t, None, "Stop", false).clicked() {
+                if ghost_button(ui, t, Some(crate::theme::glyph::STOP), "Stop", false).clicked() {
                     *act = Some(Act::Stop);
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
@@ -235,25 +237,15 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     let current = p.current_path();
     ui.add_space(60.0);
     ui.vertical_centered(|ui| {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new());
-            ui.label(
-                RichText::new(format!(
-                    "Scanning… {} in {} files, {} folders",
-                    format_size(p.bytes.load(Ordering::Relaxed)),
-                    p.files.load(Ordering::Relaxed),
-                    p.dirs.load(Ordering::Relaxed)
-                ))
-                .color(t.text),
-            );
-        });
-        ui.add_space(8.0);
-        ui.add(
-            egui::ProgressBar::new(0.0)
-                .desired_width(460.0)
-                .fill(t.accent)
-                .animate(true),
+        let label = format!(
+            "Scanning… {} in {} files, {} folders",
+            format_size(p.bytes.load(Ordering::Relaxed)),
+            p.files.load(Ordering::Relaxed),
+            p.dirs.load(Ordering::Relaxed)
         );
+        ui.allocate_ui(egui::vec2(460.0, 0.0), |ui| {
+            crate::ui::widgets::progress_row(ui, &label, None, "")
+        });
         ui.add_space(6.0);
         match current {
             Ok(path) => {
@@ -264,7 +256,7 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
                 );
             }
             Err(error) => {
-                crate::ui::widgets::error_text(ui, t.warn, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
             }
         }
     });
@@ -357,22 +349,44 @@ pub(super) fn context_menu(
         return;
     };
     r.context_menu(|ui| {
-        if node.is_dir() && ui.button("Zoom in").clicked() {
+        if node.is_dir()
+            && ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::ZOOM_IN,
+                    "Zoom in",
+                ))
+                .clicked()
+        {
             *act = Some(Act::Zoom(path.to_vec()));
             ui.close();
         }
-        if ui.button("Open").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::OPEN,
+                "Open",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Open(full.clone()));
             ui.close();
         }
-        if ui.button("Show in file list").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::FOLDER_OPEN,
+                "Show in file list",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Reveal(full.clone()));
             ui.close();
         }
         if show_recycle_bin_controls {
             ui.separator();
             if ui
-                .button(format!("Move to Recycle Bin ({})", format_size(node.size)))
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::DELETE,
+                    &format!("Move to Recycle Bin ({})", format_size(node.size)),
+                ))
                 .clicked()
             {
                 *act = Some(Act::Trash(path.to_vec()));

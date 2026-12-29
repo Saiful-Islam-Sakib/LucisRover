@@ -25,6 +25,7 @@ fn conn(automount: bool) -> Conn {
         values: BTreeMap::new(),
         root: String::new(),
         letter: None,
+        folder: None,
         automount,
         read_only: false,
     }

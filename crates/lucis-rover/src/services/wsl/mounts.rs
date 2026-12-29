@@ -1,5 +1,5 @@
 use super::*;
-use crate::platform::process::{MutationOutput, capture_mutation};
+use crate::platform::process::{MutationOutput, capture_mutation_within};
 use lucis_rover_storage::helper::{DiskRef, HELPER_PROTOCOL_VERSION, HelperAction, HelperRequest};
 
 #[derive(Debug)]
@@ -11,6 +11,8 @@ pub(crate) struct MountOutcome<T> {
 }
 
 pub(super) trait Bridge {
+    /// Runs `uname -r`, starting WSL and the distribution first if they are stopped.
+    fn start(&mut self, distro: &str) -> Result<Output, RunError>;
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError>;
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError>;
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String>;
@@ -20,9 +22,18 @@ pub(super) trait Bridge {
 pub(super) struct Native;
 
 impl Bridge for Native {
+    fn start(&mut self, distro: &str) -> Result<Output, RunError> {
+        capture_bytes(
+            &mut native_command(distro, &["uname", "-r"])?,
+            START_TIMEOUT,
+            None,
+            MAX_OUTPUT,
+        )
+    }
+
     fn read(&mut self, distro: &str, args: &[&str]) -> Result<Output, RunError> {
         capture_bytes(
-            &mut property_command(distro, true, args),
+            &mut native_command(distro, args)?,
             READ_TIMEOUT,
             None,
             MAX_OUTPUT,
@@ -30,7 +41,8 @@ impl Bridge for Native {
     }
 
     fn mutate(&mut self, distro: &str, args: &[&str]) -> Result<MutationOutput, RunError> {
-        capture_mutation(&mut property_command(distro, true, args), MAX_OUTPUT)
+        // A hung WSL (a disk unplugged while mounted) must not block Storage and closing forever.
+        capture_mutation_within(&mut native_command(distro, args)?, MAX_OUTPUT, EDIT_TIMEOUT)
     }
 
     fn helper(&mut self, action: HelperAction) -> crate::winhelper::Completion<String> {
@@ -47,6 +59,15 @@ impl Bridge for Native {
             crate::winstorage::validate_disk_identity(disk.number, disk.size, &disk.device_id)
         }
     }
+}
+
+/// The root WSL command for a mount step. If Windows' own `wsl.exe` can't be located, nothing
+/// is started and the step reports a start failure.
+fn native_command(distro: &str, args: &[&str]) -> Result<Command, RunError> {
+    property_command(distro, true, args).map_err(|message| RunError::Start {
+        program: SystemTool::Wsl.file_name().into(),
+        source: std::io::Error::new(std::io::ErrorKind::NotFound, message),
+    })
 }
 
 struct Problem {
@@ -113,7 +134,14 @@ impl<B: Bridge> Session<'_, B> {
 
     fn verify(&mut self) -> Result<(), Problem> {
         validate_distro(self.distro)?;
-        let release = self.text(&["uname", "-r"])?;
+        let output = self
+            .bridge
+            .start(self.distro)
+            .map_err(|error| format!("Couldn't start the WSL distribution: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("WSL read command failed: {}", process_message(&output)).into());
+        }
+        let release = decode_output(&output.stdout);
         if !is_wsl2_kernel(&release) {
             return Err(format!(
                 "The selected distribution is not running a verifiable WSL 2 kernel ({}).",

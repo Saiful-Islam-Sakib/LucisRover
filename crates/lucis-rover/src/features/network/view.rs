@@ -75,13 +75,31 @@ fn cards(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 
 fn open_menu(ui: &mut Ui, p: &Path, act: &mut Option<Act>) {
     ui.set_min_width(210.0);
-    if ui.button("Open").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::OPEN,
+            "Open",
+        ))
+        .clicked()
+    {
         *act = Some(Act::Open(p.to_path_buf()));
     }
-    if ui.button("Open in new tab").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::ADD,
+            "Open in new tab",
+        ))
+        .clicked()
+    {
         *act = Some(Act::NewTab(p.to_path_buf()));
     }
-    if ui.button("Open in other pane").clicked() {
+    if ui
+        .add(crate::ui::widgets::icon_text(
+            crate::theme::glyph::SPLIT,
+            "Open in other pane",
+        ))
+        .clicked()
+    {
         *act = Some(Act::OtherSide(p.to_path_buf()));
     }
 }
@@ -191,24 +209,30 @@ pub(super) fn page(
                 act = Some(Act::SharingSettings);
             }
             if let Some(label) = &connection_label {
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(RichText::new(label).size(t.small()).color(t.muted));
             }
         });
         if let Some(error) = &connection_error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         }
         ui.add_space(14.0);
 
         section(ui, "Computers", t, |ui| {
             if scanning {
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
             }
         });
         if let Some(error) = &discovery_error {
             ui.horizontal_wrapped(|ui| {
-                crate::ui::widgets::error_text(ui, t.warn, error);
-                if ui.button("Retry").clicked() {
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::REFRESH,
+                        "Retry",
+                    ))
+                    .clicked()
+                {
                     act = Some(Act::Cmd(Cmd::Refresh));
                 }
             });
@@ -348,17 +372,16 @@ pub(super) fn server(
     let refreshing = network.shares_loading(server);
     let can_back = env.can_back;
     if let Some(error) = network.connection_error() {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
     }
     match network.servers.get(&key) {
         None | Some(ServerState::Loading) => {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.2);
-                ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("Getting the folders {server} shares…")).color(t.muted),
-                );
+                ui.allocate_ui(egui::vec2(320.0, 0.0), |ui| {
+                    let label = format!("Getting the folders {server} shares…");
+                    crate::ui::widgets::progress_row(ui, &label, None, "")
+                });
             });
         }
         Some(ServerState::Failed(e)) => {
@@ -412,7 +435,13 @@ pub(super) fn server(
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&error.message).color(t.warn));
                         ui.label(RichText::new("Previous rows may be out of date.").color(t.muted));
-                        if ui.button("Retry").clicked() {
+                        if ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::REFRESH,
+                                "Retry",
+                            ))
+                            .clicked()
+                        {
                             act = Some(Act::Retry(server.to_owned()));
                         }
                     });
@@ -444,11 +473,11 @@ pub(super) fn server(
                         act = Some(Act::SignIn(server_path.clone()));
                     }
                     if let Some(b) = &busy {
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(RichText::new(b).size(t.small()).color(t.muted));
                     }
                     if refreshing {
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(
                             RichText::new("Refreshing shared folders...")
                                 .size(t.small())
@@ -583,25 +612,32 @@ pub(super) fn map_dialog(
         );
         if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
             ui.add_space(6.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let ok = d.remote().is_some() && busy.is_none();
             if ui
-                .add_enabled(ok, Button::new("Connect").fill(t.accent_soft))
+                .add_enabled(
+                    ok,
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CONNECT, "Connect")
+                        .fill(t.accent_soft),
+                )
                 .clicked()
             {
                 connect = true;
             }
             if ui
-                .add_enabled(busy.is_none(), Button::new("Cancel"))
+                .add_enabled(
+                    busy.is_none(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel"),
+                )
                 .clicked()
             {
                 close = true;
             }
             if let Some(b) = &busy {
-                ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 14.0);
                 ui.label(RichText::new(b).color(t.muted));
             }
         });
@@ -672,20 +708,27 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
         );
         if let Some(e) = &d.error {
             ui.add_space(6.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
                     !d.address.text().trim().is_empty(),
-                    Button::new("Save").fill(t.accent_soft),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save")
+                        .fill(t.accent_soft),
                 )
                 .clicked()
             {
                 save = true;
             }
-            if ui.button("Cancel").clicked() {
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 close = true;
             }
         });
@@ -722,7 +765,7 @@ pub(super) fn disconnect_dialog(
             ui.label(RichText::new(label).color(t.muted));
         }
         if let Some(error) = connection_error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         }
         ui.add_space(8.0);
         if mapped.is_empty() {
@@ -742,7 +785,7 @@ pub(super) fn disconnect_dialog(
                 ui.label(RichText::new(target).color(t.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add_enabled(busy.is_none(), Button::new("Disconnect"))
+                        .add_enabled(busy.is_none(), crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect"))
                         .clicked()
                     {
                         pick = Some(*letter);
@@ -751,7 +794,7 @@ pub(super) fn disconnect_dialog(
             });
         }
         ui.add_space(10.0);
-        if ui.button("Close").clicked() {
+        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close")).clicked() {
             close = true;
         }
     });
@@ -773,7 +816,7 @@ pub(super) fn force_dialog(
         ui.set_max_width(420.0);
         ui.heading(format!("Disconnect {letter}: anyway?"));
         let target = display_path(remote);
-        ui.add(egui::Label::new(format!("Original target: {target}")).truncate())
+        ui.add(egui::Label::new(format!("Original target: {target}")).truncate().show_tooltip_when_elided(false))
             .on_hover_text(target);
         ui.label(msg);
         ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");
@@ -789,7 +832,7 @@ pub(super) fn force_dialog(
             {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel")).clicked() {
                 choice = Some(false);
             }
         });
@@ -845,15 +888,31 @@ fn action_row(
         ui.add_space((ui.available_width() - w).max(0.0) / 2.0);
         if sign_in
             && ui
-                .add_enabled(busy.is_none(), Button::new("Sign in…").fill(t.accent_soft))
+                .add_enabled(
+                    busy.is_none(),
+                    crate::ui::widgets::icon_text(crate::theme::glyph::SIGN_IN, "Sign in…")
+                        .fill(t.accent_soft),
+                )
                 .clicked()
         {
             *act = Some(sign_in_act());
         }
-        if ui.button("Retry").clicked() {
+        if ui
+            .add(crate::ui::widgets::icon_text(
+                crate::theme::glyph::REFRESH,
+                "Retry",
+            ))
+            .clicked()
+        {
             *act = Some(Act::Retry(String::new()));
         }
-        if ui.add_enabled(can_back, Button::new("Go back")).clicked() {
+        if ui
+            .add_enabled(
+                can_back,
+                crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Go back"),
+            )
+            .clicked()
+        {
             *act = Some(Act::Back);
         }
     });
@@ -861,7 +920,7 @@ fn action_row(
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 220.0).max(0.0) / 2.0);
-            ui.add(egui::Spinner::new().size(14.0).color(t.muted));
+            crate::ui::widgets::busy_ring(ui, 14.0);
             ui.label(RichText::new(b).color(t.muted));
         });
     }

@@ -60,6 +60,7 @@ pub(super) struct Outcome {
     pub(super) rebuild_content: bool,
     pub(super) about_copy: Option<String>,
     pub(super) about_page: bool,
+    pub(super) open_logs: bool,
 }
 
 pub(super) fn show(
@@ -96,6 +97,7 @@ pub(super) fn show(
     let mut update_action = None;
     let mut component_action = None;
     let mut about_copy = None;
+    let mut open_logs = false;
     let mut check_everything = false;
     let backdrop_active = env.backdrop_active;
     let screen = ctx.content_rect();
@@ -115,6 +117,8 @@ pub(super) fn show(
     let mut win = stored.unwrap_or_else(|| default_rect(screen));
     win = clamp_rect(win, screen);
     let size = win.size();
+    // With Liquid Glass the sheet paints its own backing and border (see below).
+    let window_stroke = ctx.global_style().visuals.window_stroke;
     egui::Window::new("Settings")
         .id(egui::Id::unique("settings-window"))
         .open(&mut open)
@@ -126,9 +130,14 @@ pub(super) fn show(
         .frame(
             egui::Frame::window(&ctx.global_style())
                 .fill(if t.liquid.is_some() {
-                    t.glass_fill()
+                    Color32::TRANSPARENT
                 } else {
                     t.surface
+                })
+                .stroke(if t.liquid.is_some() {
+                    Stroke::NONE
+                } else {
+                    window_stroke
                 })
                 .inner_margin(0)
                 .corner_radius(radius),
@@ -137,6 +146,13 @@ pub(super) fn show(
         .show(ctx, |ui| {
             ui.set_min_size(size);
             let full = ui.max_rect();
+            if t.liquid.is_some() {
+                // Glass over the wallpaper, not over the file list: its text would show
+                // through the translucent fill and compete with the settings text.
+                theme::paint_glass_sheet(ui.painter(), screen, full, f32::from(radius), &t);
+                ui.painter()
+                    .rect_stroke(full, radius, window_stroke, egui::StrokeKind::Inside);
+            }
             // Drag the header to move; double-click it to maximize or restore.
             let head = egui::Rect::from_min_size(
                 full.min,
@@ -281,7 +297,7 @@ pub(super) fn show(
                             ),
                             Page::Files => files(ui, s, &t, env.components),
                             Page::Views => views(ui, s, &t),
-                            Page::Behavior => behavior(ui, s, &t),
+                            Page::Behavior => open_logs |= behavior(ui, s, &t),
                             Page::Keyboard => keyboard(ui, s, &t, &mut *shortcuts),
                             Page::Search => {
                                 let outcome =
@@ -353,6 +369,14 @@ pub(super) fn show(
         d.insert_temp(rect_id, win);
         d.insert_temp(query_id, query.clone());
     });
+    // Leaving the Keyboard page ends a shortcut recording; otherwise every key, global shortcuts
+    // included, keeps going to it from another page.
+    if ctx
+        .data(|d| d.get_temp::<Page>(page_id))
+        .is_some_and(|before| before != page)
+    {
+        shortcuts.capturing = None;
+    }
     ctx.data_mut(|d| d.insert_temp(page_id, page));
     ctx.data_mut(|d| d.insert_temp(about_preview_id, about_preview));
     if esc && had_query {
@@ -372,6 +396,7 @@ pub(super) fn show(
         rebuild_content,
         about_copy,
         about_page: page == Page::About && query.trim().is_empty(),
+        open_logs,
     }
 }
 

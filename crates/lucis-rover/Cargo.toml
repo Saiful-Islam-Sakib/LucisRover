@@ -1,6 +1,6 @@
 [package]
 name = "lucis-rover"
-version = "0.1.2"
+version = "0.2.0"
 license.workspace = true
 edition = "2024"
 
@@ -23,6 +23,7 @@ lucis-rover-index.workspace = true
 lucis-rover-ops.workspace = true
 lucis-rover-services.workspace = true
 lucis-rover-storage.workspace = true
+memchr.workspace = true
 notify.workspace = true
 raw-window-handle.workspace = true
 regex.workspace = true
@@ -39,6 +40,10 @@ lucis-rover-launcher.workspace = true
 sha2.workspace = true
 ed25519-dalek.workspace = true
 pgp.workspace = true
+percent-encoding.workspace = true
+pulldown-cmark.workspace = true
+scraper.workspace = true
+url.workspace = true
 sevenz-rust2 = { workspace = true, features = ["aes256", "bzip2", "compress", "deflate", "ppmd"] }
 lzma-rust2 = { workspace = true, features = ["std", "xz", "encoder", "optimization"] }
 tar.workspace = true

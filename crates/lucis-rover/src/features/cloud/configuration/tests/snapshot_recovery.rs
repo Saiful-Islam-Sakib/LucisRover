@@ -50,7 +50,7 @@ fn read_review_waits_for_exit_and_close_cancellation_does_not_reopen_or_modify_f
     drop(release);
     let update = finish(&mut state);
     assert!(update.error.is_none());
-    assert!(update.notice.unwrap().contains("cancelled"));
+    assert!(update.notice.unwrap().contains("Cancelled"));
     assert!(state.recovery_dialog.is_none());
     assert!(!state.configuration_running());
     assert!(!state.persistence_pending());
@@ -91,12 +91,7 @@ fn accepted_resolution_keeps_ui_ownership_through_close_and_actual_exit_without_
     drop(release);
     let update = finish(&mut state);
     assert!(update.error.is_none());
-    assert!(
-        update
-            .notice
-            .unwrap()
-            .contains("without changing the backend")
-    );
+    assert!(update.notice.unwrap().contains("sorted out"));
     assert!(!state.conns[0].automount);
     assert!(!state.persistence_pending());
     assert!(state.startup_connections().is_ok());

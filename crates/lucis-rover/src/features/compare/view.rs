@@ -91,14 +91,18 @@ pub(super) fn bar(ui: &mut Ui, c: &mut Compare, rect: Rect) -> Option<BarAction>
     let mut close = false;
     let mut open = false;
     if c.scan.is_some() && !c.quiet_scan {
-        ui.add(egui::Spinner::new().size(14.0));
+        crate::ui::widgets::busy_ring(ui, 14.0);
         ui.label(RichText::new("Comparing the two panes…").color(t.muted));
     } else if let Some(e) = &c.error {
-        crate::ui::widgets::error_text(ui, t.warn, e);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, e);
     } else {
         let [lo, ro, ln, rn, d] = c.counts();
         if lo + ro + ln + rn + d == 0 {
-            ui.label(RichText::new("The two panes match").color(green(&t)));
+            crate::ui::widgets::message_bar(
+                ui,
+                crate::ui::widgets::Severity::Success,
+                "The two panes match",
+            );
         } else {
             for (n, label, col) in [
                 (lo, "only left", green(&t)),
@@ -310,8 +314,9 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
         ui.vertical_centered(|ui| {
             ui.horizontal(|ui| {
                 ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
-                ui.add(egui::Spinner::new());
-                ui.label(RichText::new(label).color(t.text));
+                ui.allocate_ui(egui::vec2(360.0, 0.0), |ui| {
+                    crate::ui::widgets::progress_row(ui, &label, None, "")
+                });
             });
         });
     });
@@ -501,7 +506,7 @@ fn footer(ui: &mut Ui, c: &mut Compare, t: &Theme, close: &mut bool) {
                 }
             });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, t, None, "Close", false).clicked() {
+            if ghost_button(ui, t, Some(crate::theme::glyph::CLOSE), "Close", false).clicked() {
                 *close = true;
             }
             ui.add_space(6.0);

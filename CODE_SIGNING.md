@@ -1,30 +1,23 @@
-# Code signing policy
+# Code signing
 
-Lucis Rover has applied to the SignPath Foundation program for free Windows code signing.
-After approval, Windows release binaries will be signed as follows:
+Lucis Rover's Windows binaries are **not Authenticode-signed**. The project isn't pursuing a
+code-signing certificate for now (the earlier SignPath Foundation application is not being
+continued).
 
-**Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).**
+Because of that, Windows SmartScreen may say "Windows protected your PC" when you run the
+downloaded setup. Choose **More info → Run anyway**, or avoid the prompt with WinGet once the
+package is published (see [docs/WINGET.md](docs/WINGET.md)).
 
-> **Current status:** the application is pending. Published binaries do not yet carry a
-> SignPath Foundation Authenticode signature, so Windows may show an unknown-publisher or
-> SmartScreen warning. This page will be updated when signing is active.
+## How you can trust a download
 
-## What is signed
+- Every release is built by the GitHub Actions [Release workflow](.github/workflows/release.yml)
+  from a tagged commit of this repository. Nobody uploads binaries by hand.
+- Each release lists SHA-256 checksums in `SHA256SUMS.txt`. Compare the setup's value with
+  `Get-FileHash .\LucisRover-<version>-setup.exe -Algorithm SHA256`.
+- WinGet checks the installer against the SHA-256 in its manifest before running it.
 
-Only binaries built from this repository's source code by the GitHub Actions
-[Release workflow](.github/workflows/release.yml) are eligible for signing:
-
-- `LucisRover-<version>-setup.exe` (installer)
-- `LucisRover.exe` (launcher and application)
-- `lucis-rover-helper.exe` (storage helper)
-
-The installer can include an unmodified, upstream-verified `rclone.exe`. Lucis Rover does not
-sign it with this project's certificate; it keeps its upstream signing status and MIT license
-notice.
-
-Every release is built in CI from a tagged commit, and each signing request is manually
-approved before signing.
+The installer can include an unmodified, upstream-verified `rclone.exe`, which keeps its upstream
+signing status and MIT license notice.
 
 ## Team roles
 
@@ -41,8 +34,9 @@ committer. Repository and signing accounts use multi-factor authentication.
 ## Privacy
 
 See the [privacy policy](PRIVACY.md). Lucis Rover contains no telemetry, analytics or crash
-reporting. It contacts network services only for update checks, optional component installs
-and locations you choose to open or configure.
+reporting. It contacts network services only for update checks, optional component installs and
+update checks, remote Markdown preview images you approve, and locations you choose to open or
+configure.
 
 ## Separate update signatures
 

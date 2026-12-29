@@ -5,7 +5,7 @@ use super::{
     tokens::Theme,
 };
 use crate::settings::Wallpaper;
-use egui::{Color32, Pos2};
+use egui::{Color32, Pos2, Rect};
 
 // ---- Liquid Glass ---------------------------------------------------------------------
 
@@ -102,6 +102,55 @@ pub(crate) fn wallpaper_shade(
     }
 }
 
+/// Paints the backing of a floating glass sheet such as Settings: its glass fill over the
+/// wallpaper as the window shows it at `rect`, rounded by `radius` and opaque. egui can't blur
+/// what lies behind a sheet, and the busy file list showing through a translucent fill
+/// competes with the sheet's own text; over the wallpaper the sheet still takes on its colours.
+/// Does nothing in the classic look.
+pub(crate) fn paint_glass_sheet(
+    painter: &egui::Painter,
+    window: Rect,
+    rect: Rect,
+    radius: f32,
+    t: &Theme,
+) {
+    let Some(l) = t.liquid else { return };
+    let mut path = egui::epaint::tessellator::Path::default();
+    path.add_line_loop(&super::glass::outline(rect, radius));
+    let mut mesh = egui::Mesh::default();
+    path.fill(1.0, Color32::WHITE, &mut mesh);
+    let fill = t.glass_fill();
+    for v in &mut mesh.vertices {
+        // The fill leaves anti-aliasing coverage in the alpha channel.
+        let coverage = v.color.a() as f32 / 255.0;
+        let x = ((v.pos.x - window.left()) / window.width().max(1.0)).clamp(0.0, 1.0);
+        let y = ((v.pos.y - window.top()) / window.height().max(1.0)).clamp(0.0, 1.0);
+        let behind = wallpaper_shade(l.wallpaper, t.dark, l.brightness, x, y);
+        v.color = sheet_color(fill, behind, coverage);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// `fill` composited over the opaque `behind` colour, then scaled by edge `coverage`
+/// (premultiplied, in gamma space like egui's own blending).
+fn sheet_color(fill: Color32, behind: Color32, coverage: f32) -> Color32 {
+    let [r, g, b, a] = fill.to_srgba_unmultiplied();
+    let a = a as f32 / 255.0;
+    let over = |f: u8, w: u8| f as f32 * a + w as f32 * (1.0 - a);
+    let [r, g, b] = [
+        over(r, behind.r()),
+        over(g, behind.g()),
+        over(b, behind.b()),
+    ];
+    let c = coverage.clamp(0.0, 1.0);
+    Color32::from_rgba_premultiplied(
+        (r * c).round() as u8,
+        (g * c).round() as u8,
+        (b * c).round() as u8,
+        (255.0 * c).round() as u8,
+    )
+}
+
 /// Paints the Liquid Glass wallpaper over the whole window, under everything else.
 pub(crate) fn paint_wallpaper(ctx: &egui::Context, t: &Theme) {
     let Some(l) = t.liquid else { return };
@@ -131,4 +180,31 @@ pub(crate) fn paint_wallpaper(ctx: &egui::Context, t: &Theme) {
         }
     }
     painter.add(egui::Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sheet_color;
+    use egui::Color32;
+
+    #[test]
+    fn a_sheet_is_opaque_inside_so_nothing_behind_it_shows_through() {
+        let glass = Color32::from_rgba_unmultiplied(250, 250, 252, 235);
+        let wallpaper = Color32::from_rgb(240, 120, 90);
+        let inside = sheet_color(glass, wallpaper, 1.0);
+        assert_eq!(inside.a(), 255);
+        // Mostly the glass, tinted a little by the wallpaper.
+        assert!(inside.r() > 240 && inside.g() < 250 && inside.g() > 230);
+    }
+
+    #[test]
+    fn the_anti_aliased_edge_fades_with_coverage() {
+        let glass = Color32::from_rgba_unmultiplied(20, 22, 28, 230);
+        let wallpaper = Color32::from_rgb(60, 20, 40);
+        let full = sheet_color(glass, wallpaper, 1.0);
+        let half = sheet_color(glass, wallpaper, 0.5);
+        assert_eq!(half.a(), 128);
+        assert!(half.r().abs_diff(full.r() / 2) <= 1);
+        assert_eq!(sheet_color(glass, wallpaper, 0.0), Color32::TRANSPARENT);
+    }
 }

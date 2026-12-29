@@ -23,7 +23,7 @@ pub(in crate::features::settings) fn plugins_page(
         });
     }
     if let Some(error) = plugins.action_error() {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
     }
     if plugins.discovery_running() {
         ui.horizontal(|ui| {
@@ -32,10 +32,10 @@ pub(in crate::features::settings) fn plugins_page(
         });
     }
     if let Some(error) = plugins.management_error() {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
     }
     if let Some(error) = plugins.discovery_error() {
-        crate::ui::widgets::error_text(ui, t.warn, error);
+        crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
     }
     let intro = shown(
         ui,
@@ -159,7 +159,11 @@ pub(in crate::features::settings) fn plugins_page(
                             ui.label(RichText::new(&desc).size(t.small()).color(t.muted));
                         }
                         if let Some(e) = &error {
-                            crate::ui::widgets::error_text(ui, t.danger, e);
+                            crate::ui::widgets::message_bar(
+                                ui,
+                                crate::ui::widgets::Severity::Error,
+                                e,
+                            );
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

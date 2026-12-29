@@ -11,6 +11,8 @@ struct Fake {
     warning: Option<String>,
     reply: String,
     replies: VecDeque<String>,
+    authorize_error: Option<String>,
+    dump_error: Option<String>,
 }
 
 fn connection(kind: Kind) -> Conn {
@@ -25,6 +27,7 @@ fn connection(kind: Kind) -> Conn {
         },
         root: String::new(),
         letter: None,
+        folder: None,
         automount: true,
         read_only: false,
     }
@@ -95,6 +98,8 @@ impl Fake {
             warning: None,
             reply: r#"{"State":"","Error":""}"#.into(),
             replies: VecDeque::new(),
+            authorize_error: None,
+            dump_error: None,
         }
     }
 
@@ -126,11 +131,17 @@ impl Fake {
 impl Backend for Fake {
     fn read(&mut self, args: &[&str], _: u64, _: Option<&AtomicBool>) -> Result<String, String> {
         match args {
+            ["config", "dump"] if self.dump_error.is_some() => {
+                Err(self.dump_error.take().unwrap())
+            }
             ["config", "dump"] => Ok(self.dumps.pop_front().expect("unexpected configuration read")),
             ["config", "providers"] => Ok(self.providers.clone()),
             ["obscure", value] => {
                 self.obscured.push((*value).into());
                 Ok(opaque(value))
+            }
+            ["authorize", ..] if self.authorize_error.is_some() => {
+                Err(self.authorize_error.take().unwrap())
             }
             ["authorize", ..] => Ok(r#"{"access_token":"owned-token-not-a-credential","refresh_token":"owned-refresh"}"#.into()),
             ["lsjson", ..] => self.check_error.take().map_or_else(|| Ok(self.check_reply.clone()), Err),
@@ -216,6 +227,111 @@ fn mount_preflight_does_not_adopt_legacy_private_key_aliases_or_mutate_configura
         assert!(backend.writes.is_empty());
         assert!(backend.obscured.is_empty());
     }
+}
+
+#[test]
+fn a_cancelled_or_failed_browser_sign_in_reports_the_backend_unchanged() {
+    let conn = connection(Kind::OneDrive);
+    for failure in ["The command was cancelled.", "rclone exited with code 1."] {
+        let mut backend = Fake::new(conn.kind, "{}", "{}");
+        backend.authorize_error = Some(failure.into());
+        let receipts = RefCell::new(Vec::new());
+        assert_eq!(
+            backend
+                .save(&conn, None, Remote::new(), &receipts)
+                .unwrap_err(),
+            failure
+        );
+        assert!(backend.writes.is_empty());
+        assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+    }
+}
+
+#[test]
+fn a_failed_configuration_read_before_any_write_reports_the_backend_unchanged() {
+    let conn = connection(Kind::Sftp);
+    let before = dump(&conn, &[("host", "fixture.invalid")]);
+    let failure = "rclone timed out.";
+    for previous in [None, Some(&conn)] {
+        let mut backend = Fake::new(conn.kind, &before, &before);
+        backend.dump_error = Some(failure.into());
+        let receipts = RefCell::new(Vec::new());
+        let error = backend
+            .save(&conn, previous, Remote::new(), &receipts)
+            .unwrap_err();
+        assert_eq!(error, failure);
+        assert!(backend.writes.is_empty());
+        assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+    }
+    let mut backend = Fake::new(conn.kind, &before, &before);
+    backend.dump_error = Some(failure.into());
+    let receipts = RefCell::new(Vec::new());
+    let error = remove(&mut backend, &conn, &|receipt| {
+        receipts.borrow_mut().push(receipt);
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error, failure);
+    assert!(backend.writes.is_empty());
+    assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+}
+
+const GRAPH_FAILURE: &str =
+    r#"{"State":"","Error":"Failed to query root for drive: HTTP error 400"}"#;
+
+#[test]
+fn a_failed_new_connection_is_removed_from_rclone_so_nothing_is_left_to_resolve() {
+    let conn = connection(Kind::Sftp);
+    let left = dump(&conn, &[("host", "fixture.invalid")]);
+    let mut backend = Fake::new(conn.kind, "{}", &left);
+    backend.dumps.push_back("{}".into());
+    backend.reply = GRAPH_FAILURE.into();
+    let receipts = RefCell::new(Vec::new());
+    let error = backend
+        .save(&conn, None, Remote::new(), &receipts)
+        .unwrap_err();
+    assert!(error.starts_with("Adding the connection didn't work, and nothing was kept"));
+    assert!(error.contains("Failed to query root"));
+    assert_eq!(backend.writes.len(), 2);
+    assert_eq!(backend.writes[1], ["config", "delete", conn.id.as_str()]);
+    assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+}
+
+#[test]
+fn another_remote_changing_meanwhile_does_not_stop_a_failed_create_from_settling() {
+    let conn = connection(Kind::Sftp);
+    let before = r#"{"other":{"type":"sftp","host":"other.invalid","token":"old"}}"#;
+    let refreshed = r#"{"other":{"type":"sftp","host":"other.invalid","token":"new"}}"#;
+    let mut backend = Fake::new(conn.kind, before, refreshed);
+    backend.reply = GRAPH_FAILURE.into();
+    let receipts = RefCell::new(Vec::new());
+    assert!(backend.save(&conn, None, Remote::new(), &receipts).is_err());
+    assert_eq!(backend.writes.len(), 1);
+    assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
+}
+
+#[test]
+fn an_unconfirmed_cleanup_or_a_failed_edit_keeps_the_outcome_unresolved() {
+    let conn = connection(Kind::Sftp);
+    let left = dump(&conn, &[("host", "fixture.invalid")]);
+    let mut backend = Fake::new(conn.kind, "{}", &left);
+    backend.dumps.push_back(left.clone());
+    backend.reply = GRAPH_FAILURE.into();
+    let receipts = RefCell::new(Vec::new());
+    let error = backend
+        .save(&conn, None, Remote::new(), &receipts)
+        .unwrap_err();
+    assert!(error.contains("Couldn't confirm"));
+    assert!(receipts.borrow().is_empty());
+
+    let mut backend = Fake::new(conn.kind, &left, &left);
+    backend.reply = GRAPH_FAILURE.into();
+    let error = backend
+        .save(&conn, Some(&conn), Remote::new(), &receipts)
+        .unwrap_err();
+    assert!(error.contains("Failed to query root"));
+    assert_eq!(backend.writes.len(), 1);
+    assert!(receipts.borrow().is_empty());
 }
 
 #[test]
@@ -475,7 +591,7 @@ fn successful_write_diagnostics_preserve_known_receipts_without_hiding_attention
 }
 
 #[test]
-fn earlier_write_diagnostics_survive_a_later_continuation_failure_without_rollback() {
+fn earlier_write_diagnostics_survive_a_later_continuation_failure() {
     let conn = connection(Kind::Sftp);
     let mut backend = Fake::new(conn.kind, "{}", "{}");
     backend.warning = Some("injected first-command warning".into());
@@ -498,7 +614,8 @@ fn earlier_write_diagnostics_survive_a_later_continuation_failure_without_rollba
             .iter()
             .all(|args| args.get(1).is_none_or(|arg| arg != "delete"))
     );
-    assert!(receipts.borrow().is_empty());
+    // Nothing was left under the fresh ID, so there was nothing to delete.
+    assert_eq!(*receipts.borrow(), [Receipt::Unchanged]);
 }
 
 #[test]

@@ -7,7 +7,13 @@ use lucis_rover_core::{
     pane::{LoadState, Pane},
     sort::SortSpec,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// Tab ids are unique across every window, so per-tab state (scroll, caches) never mixes.
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
 impl App {
     pub(crate) fn make_tab(&mut self, path: PathBuf, lazy: bool) -> Tab {
@@ -44,9 +50,8 @@ impl App {
         let c = self.ctx.clone();
         let mut pane = Pane::new(move || c.request_repaint());
         pane.set_options(self.view_options());
-        self.navigation.next_tab_id += 1;
         Tab {
-            id: self.navigation.next_tab_id,
+            id: NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed),
             pane,
             watch: FolderWatch::new(),
             pending: None,
@@ -107,10 +112,7 @@ impl App {
                     tab.watch.follow(folder, &ctx);
                 }
                 // Hidden tabs keep the change flag and refresh once they're shown again.
-                if shown
-                    && !matches!(tab.pane.state(), LoadState::Loading)
-                    && tab.watch.take_due(&ctx)
-                {
+                if shown && !tab.pane.is_listing() && tab.watch.take_due(&ctx) {
                     tab.search.refresh(&mut tab.pane);
                     ctx.request_repaint();
                 }

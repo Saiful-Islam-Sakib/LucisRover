@@ -3,7 +3,7 @@
 use super::super::widgets::{section, shown};
 use crate::settings::Settings;
 use crate::theme::{self, Theme, glyph};
-use eframe::egui::{self, Align, Button, Layout, RichText, Ui, Vec2};
+use eframe::egui::{self, Align, Button, Layout, RichText, Ui};
 
 // ---- keyboard shortcuts ---------------------------------------------------------------
 
@@ -229,10 +229,15 @@ pub(in crate::features::settings) fn keyboard(
                                 .size(t.small())
                                 .color(t.accent),
                         );
-                    } else if ui
-                        .add(Button::new("+").min_size(Vec2::new(26.0, 22.0)))
-                        .on_hover_text("Add a shortcut")
-                        .clicked()
+                    } else if crate::theme::icon_button_sized(
+                        ui,
+                        crate::theme::glyph::ADD,
+                        true,
+                        26.0,
+                        12.0,
+                    )
+                    .on_hover_text("Add a shortcut")
+                    .clicked()
                     {
                         edit.capturing = Some(cmd);
                         edit.pending = None;
@@ -265,11 +270,23 @@ pub(in crate::features::settings) fn keyboard(
                             .size(t.small())
                             .color(t.warn),
                     );
-                    if ui.button("Move it here").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::PASTE,
+                            "Move it here",
+                        ))
+                        .clicked()
+                    {
                         assign(s, cmd, sc);
                         edit.pending = None;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::CLOSE,
+                            "Cancel",
+                        ))
+                        .clicked()
+                    {
                         edit.pending = None;
                     }
                 });

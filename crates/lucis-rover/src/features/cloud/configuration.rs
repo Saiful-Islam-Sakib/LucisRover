@@ -66,7 +66,14 @@ impl CloudState {
     pub(crate) fn resume_configuration(&mut self) {
         self.configuration.closing = false;
         self.discovery.keep_running();
-        self.mounts.keep_running();
+        // Drives left running for the next launch are taken back.
+        for id in self.mounts.keep_running() {
+            if let Some(conn) = self.get(&id).cloned()
+                && let Err(error) = self.connect(conn, None)
+            {
+                self.configuration.error = Some(error);
+            }
+        }
         self.resume_cloud_connections_if_ready();
     }
 
@@ -353,7 +360,16 @@ impl CloudState {
             }
         }
         self.configuration.progress.clear();
-        self.configuration.error = (!pending.errors.is_empty()).then(|| pending.errors.join("\n"));
+        let error = pending.errors.join("\n");
+        // Advice says what to do next, so it's only added when the change is known to have left
+        // nothing behind; a saved or unresolved change keeps its own words first.
+        self.configuration.error = (!pending.errors.is_empty()).then(|| {
+            if pending.receipt == Some(Receipt::Unchanged) {
+                super::advice::explain_change(&error)
+            } else {
+                error
+            }
+        });
         self.resume_cloud_connections_if_ready();
         Some(Update {
             completed,

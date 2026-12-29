@@ -18,3 +18,6 @@ dialogs that forgot to register themselves.
 ## Consequences
 Feature logic is testable without egui; a new feature touches its folder plus registration
 lines (see `CONTRIBUTING.md`). Controllers are still App-aware orchestration by design.
+
+Note (2026-12-25): a feature has `view.rs` only when it draws its own view (`box_search` has
+none), and larger features split state, views or controllers into subfolders.

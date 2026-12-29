@@ -105,7 +105,7 @@
             <ul>
               <li><b>Columns view</b> <kbd>Ctrl+Shift+5</kbd> for deep trees, macOS-Finder style</li>
               <li><b>Large, medium and small icons</b> with native thumbnails</li>
-              <li><b>Details</b> with sortable columns, grouping and folder sizes</li>
+              <li><b>Details</b> with sortable columns, a column chooser (dates created and accessed, attributes, owner, dimensions, length and more), grouping and folder sizes</li>
               <li>Hidden items toggle <kbd>Ctrl+H</kbd>, scoped to the app</li>
             </ul>
           </div>
@@ -139,7 +139,7 @@
           <div><h4>Color tags</h4><p>Tag files across locations and find them again from the sidebar or a tag query.</p></div>
           <div><h4>Explorer integration</h4><p>Copy/cut/paste with Windows, native context menus, Windows Properties and “Show in Explorer”.</p></div>
           <div><h4>Git awareness <span class="badge opt">Optional</span></h4><p>Branch and change counts in the status bar, plus per-file status badges in repositories.</p></div>
-          <div><h4>Multiple windows</h4><p>Open any folder in a new window, or start an elevated window when you really need one.</p></div>
+          <div><h4>Multiple windows</h4><p>Open any folder in a new window, or start an elevated window when you really need one. Like Explorer, opening Lucis Rover again or pressing Ctrl+N opens another window of the same app, each with its own tabs. Prefer tabs? One setting adds a tab instead.</p></div>
         </div>
       </div>
     </section>
@@ -176,6 +176,8 @@
             <p>Preview without opening another app — just like on a Mac.</p>
             <ul>
               <li><b>Syntax-highlighted</b> code and text</li>
+              <li><b>Rendered Markdown</b> with a Source toggle</li>
+              <li><b>CSV/TSV tables</b> of any size — paged, with resizable columns, a header row, jump-to-page and a Raw text view</li>
               <li>Images, PDFs, media and documents</li>
               <li>Hex view and image dimensions through <b>sample plugins</b></li>
               <li>Bounded, cancellable reads — big files never freeze the UI</li>
@@ -352,6 +354,7 @@
               <li><b>Mount ISO/VHD/VHDX</b> images and <b>eject safely</b> with lock-holder reports</li>
               <li>Add or remove <b>folder mount points</b> and drive letters</li>
               <li>Detects ext2/3/4, Btrfs, XFS, swap and LUKS from their superblocks</li>
+              <li><b>Disk management</b> <span class="badge opt">Off by default</span>: format, create, delete and resize partitions and initialize blank disks — never offers the Windows disk, and asks you to type ERASE</li>
               <li>Privileged steps run in a small, validated helper — the main window never elevates</li>
             </ul>
           </div>
@@ -359,8 +362,8 @@
         </div>
         <div class="checks cols-4">
           <div><h4>Linux partitions via WSL 2 <span class="badge info">WSL 2 + admin</span></h4><p>Mount supported Linux partitions from a separate disk and browse them in Lucis Rover and every other app. <b>Read-only by default</b>; read-write is an explicit, warned choice.</p></div>
-          <div><h4>WSL distributions</h4><p>Browse your Linux distributions under the sidebar’s Linux section, with Linux permissions in Properties.</p></div>
-          <div><h4>Safety rails</h4><p>Never formats, repartitions or takes disks offline. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
+          <div><h4>WSL distributions</h4><p>Browse your Linux distributions under the sidebar’s Linux section, with Linux permissions in Properties. Copies within a distribution keep their permissions.</p></div>
+          <div><h4>Safety rails</h4><p>Mounting a Linux partition never formats or repartitions; the disk is attached to WSL, and unavailable to Windows, only while mounted. Formatting is the separate, opt-in disk management. Refuses the Windows disk, removable media and ambiguous matches.</p></div>
           <div><h4>Honest limits</h4><p>WSL attaches whole disks, so a Linux partition on the same disk as Windows (typical dual boot) isn’t covered yet.</p></div>
         </div>
       </div>
@@ -372,17 +375,18 @@
         <div class="chapter-head">
           <span class="eyebrow">06 · Network &amp; cloud</span>
           <h2>Shares, mapped drives and cloud storage</h2>
-          <p>Reach network folders the Windows way, and mount cloud accounts as real drive letters that every app can use.</p>
+          <p>Reach network folders the Windows way, and mount cloud accounts as real folders or drive letters that every app can use.</p>
         </div>
         <div class="showcase">
           <div class="copy">
             <h3>Cloud drives with rclone + WinFsp</h3>
             <div class="badges"><span class="badge opt">Optional components</span></div>
-            <p>Connect Google Drive, OneDrive, Dropbox, Amazon S3, WebDAV, SFTP, FTP and more — then mount them as a drive letter.</p>
+            <p>Connect Google Drive, OneDrive, Dropbox, Amazon S3, WebDAV, SFTP, FTP and more — then show each one as a folder or a drive letter.</p>
             <ul>
               <li>Guided setup with one-click installs of the free prerequisites</li>
               <li>Credentials stay in <b>Windows Credential Manager</b>; configs are encrypted</li>
-              <li>Safe disconnect: never cuts off pending uploads</li>
+              <li>Drives stay connected after you close the app, like OneDrive in Explorer</li>
+              <li>Safe disconnect: never cuts off pending uploads, even with Disconnect anyway; Force disconnect when you need out now, with unsent files kept for next time</li>
             </ul>
           </div>
           <figure class="shot"><a href="assets/screenshots/cloud.jpg"><img src="assets/screenshots/cloud.jpg" width="1800" height="1140" loading="lazy" alt="Add cloud connection dialog listing SFTP, FTP, WebDAV, Amazon S3, Google Drive, OneDrive and Dropbox"></a><figcaption>Choose a cloud or server type</figcaption></figure>
@@ -419,6 +423,7 @@
               <li><b>System, Light and Dark</b> themes that follow Windows</li>
               <li>Default, Midnight, Graphite, Nord, Solarized, Mocha, Forest and <b>High contrast</b></li>
               <li>Accent and folder colors, density, icon and font choices, zoom</li>
+              <li>Readable in every scheme: secondary text and status colours reach 4.5:1 and control edges 3:1, with glass and any accent</li>
               <li>Searchable Settings with “find a setting”</li>
             </ul>
           </div>
@@ -446,7 +451,7 @@
             <div class="badges"><span class="badge built">Built in</span></div>
             <p>Previews and columns run as <b>WebAssembly</b> in a sandbox with a fuel limit — they can’t touch your files, the network or other programs. Script actions are opt-in and clearly labeled.</p>
             <ul>
-              <li>Four sample plugins: hex viewer, image dimensions, SHA-256, open in VS Code</li>
+              <li>Five sample plugins: hex viewer, image dimensions, SHA-256, open in VS Code, resize images</li>
               <li>Drop a folder with a <code>plugin.toml</code> into the plugins folder</li>
             </ul>
           </div>
@@ -461,7 +466,7 @@
               <li><b>Updates</b> from GitHub Releases: tell me, automatic, or only when I ask</li>
               <li>Every update is <b>Ed25519-signed</b>; untrusted packages are rejected</li>
               <li>The launcher <b>rolls back</b> a version that fails to start</li>
-              <li><b>About</b> lists versions, build, notices and copyable diagnostics</li>
+              <li><b>About</b> links to the project page, issues and releases, and lists versions, build, notices and copyable diagnostics</li>
             </ul>
           </div>
           <div class="shot-pair">
@@ -500,9 +505,10 @@
               <tr><td>Duplicate finder and disk-usage charts</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Folder/file compare and checksums</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Quick Look preview on Space</td><td class="part">Preview pane</td><td class="yes">✓</td></tr>
+              <tr><td>Rendered Markdown and paged CSV tables for huge files</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Disk health, partitions and image mounting in one view</td><td class="part">Separate tools</td><td class="yes">✓</td></tr>
               <tr><td>Mount Linux partitions without a command line</td><td class="no">—</td><td class="yes">✓ <small>(WSL 2)</small></td></tr>
-              <tr><td>Cloud accounts as drive letters</td><td class="part">Per-vendor apps</td><td class="yes">✓ <small>(rclone)</small></td></tr>
+              <tr><td>Cloud accounts as folders or drive letters</td><td class="part">Per-vendor apps</td><td class="yes">✓ <small>(rclone)</small></td></tr>
               <tr><td>Windows context menus, Properties and shell integration</td><td class="yes">✓</td><td class="yes">✓</td></tr>
             </tbody>
           </table>
@@ -513,7 +519,7 @@
     <section>
       <div class="wrap">
         <div class="note">
-          <p><strong>Good to know.</strong> Lucis Rover is a standalone app — it doesn’t replace the Windows shell or desktop. Some features depend on Windows itself (WSL 2, administrator approval, shell associations) or on optional free components. Builds are not yet code-signed, so Windows SmartScreen may warn on first run; see the <a href="code-signing.html">code signing policy</a>.</p>
+          <p><strong>Good to know.</strong> Lucis Rover is a standalone app — it doesn’t replace the Windows shell or desktop. Some features depend on Windows itself (WSL 2, administrator approval, shell associations) or on optional free components. Builds are not code-signed, so Windows SmartScreen may warn on first run; see <a href="code-signing.html">code signing</a>.</p>
         </div>
         <div class="cta" style="margin-top:2rem">
           <h2>Ready to try it?</h2>
@@ -533,7 +539,7 @@
       <nav aria-label="Footer">
         <a href="download.html">Download</a>
         <a href="technology.html">Technology</a>
-        <a href="code-signing.html">Code signing policy</a>
+        <a href="code-signing.html">Code signing</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
       </nav>

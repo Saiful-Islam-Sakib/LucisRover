@@ -8,7 +8,8 @@ use lucis_rover_core::format::format_size;
 use lucis_rover_storage::helper::FsChoice;
 
 pub(crate) use super::state::{
-    CONFIRM_WORD, DiskOp, DiskOpKind, aligned_free, disk_ref, free_after, is_windows_disk, part_ref,
+    CONFIRM_WORD, DiskOp, DiskOpKind, aligned_free, disk_ref, free_after, is_windows_disk,
+    marks_windows_disk, part_ref,
 };
 
 pub(super) struct Outcome {
@@ -118,7 +119,7 @@ pub(super) fn show(ctx: &egui::Context, op: &mut DiskOp, busy: bool) -> Outcome 
                     .weak(),
             );
             if let Some(e) = &op.error {
-                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -126,7 +127,13 @@ pub(super) fn show(ctx: &egui::Context, op: &mut DiskOp, busy: bool) -> Outcome 
                 if ui.add_enabled(ready, egui::Button::new(title)).clicked() {
                     go = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Cancel",
+                    ))
+                    .clicked()
+                {
                     cancel = true;
                 }
             });

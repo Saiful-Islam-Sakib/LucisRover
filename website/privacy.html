@@ -34,6 +34,7 @@
 
         <h2>Data stored on your PC</h2>
         <p>Settings, session state, bookmarks, tags, workspaces, saved searches, operation history and search indexes are stored locally in your Windows user profile, or beside the app in portable mode. Lucis Rover does not upload them.</p>
+        <p>If Lucis Rover stops because of an internal error, it saves a crash report (version, Windows build, the error and where it happened) in <code>%LOCALAPPDATA%\LucisRover\crash-reports</code> and offers to show it. The report is never sent; you can attach it to an issue yourself. The newest ten are kept.</p>
         <p>Cloud connection settings stay on your PC. Their encryption key is stored in Windows Credential Manager. Diagnostics in <strong>Settings → About</strong> are copied to the clipboard only when you choose to copy them after previewing them.</p>
 
         <h2>When Lucis Rover connects to the network</h2>
@@ -41,9 +42,10 @@
           <table>
             <thead><tr><th scope="col">Purpose</th><th scope="col">When it happens</th><th scope="col">Who receives the request</th></tr></thead>
             <tbody>
-              <tr><td>Lucis Rover update check</td><td>At startup by default. Choose <strong>Manual</strong> under <strong>Settings → Updates</strong> to check only when you ask.</td><td>GitHub, or the update URL/folder you configure</td></tr>
-              <tr><td>Update download</td><td>When you install an update, or automatically if you choose <strong>Install automatically</strong></td><td>GitHub, or your configured update source</td></tr>
+              <tr><td>Lucis Rover update check</td><td>At startup by default. Choose <strong>Only when I ask</strong> under <strong>Settings → Updates</strong> to check only when you ask.</td><td>GitHub, or the update URL/folder you configure</td></tr>
+              <tr><td>Update download</td><td>When you install an update, or automatically if you choose <strong>Automatically</strong></td><td>GitHub, or your configured update source</td></tr>
               <tr><td>Optional components (Everything, Git, rclone, WinFsp)</td><td>Only when you select them in setup or choose install/update/check actions in <strong>Settings → Components</strong></td><td>Windows Package Manager (WinGet) sources and GitHub</td></tr>
+              <tr><td>Remote images in Markdown previews</td><td>Only when you click <strong>Load image</strong> for an image in a Markdown preview; Lucis Rover downloads it with Windows' <code>curl.exe</code></td><td>The web server named in the image address</td></tr>
               <tr><td>Locations and services you use</td><td>When you open network shares or mapped drives, or connect cloud storage</td><td>The servers or cloud providers you choose</td></tr>
             </tbody>
           </table>
@@ -63,7 +65,7 @@
       <nav aria-label="Footer">
         <a href="download.html">Download</a>
         <a href="technology.html">Technology</a>
-        <a href="code-signing.html">Code signing policy</a>
+        <a href="code-signing.html">Code signing</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
       </nav>

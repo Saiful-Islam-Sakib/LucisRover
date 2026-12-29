@@ -305,6 +305,15 @@ impl App {
             return Vec::new();
         };
         let update = term.session.poll();
+        if term.session.exit_code() == Some(0)
+            && !term.session.stopping()
+            && !self.features.term_restart
+        {
+            // `exit` or a normal end closes the panel; a failure code keeps it open to read.
+            term.session.request_close();
+            self.features.term_open = false;
+            self.features.term_focused = false;
+        }
         let stopping = term.session.stopping();
         let remove = term.session.removable();
         if update.failed {
@@ -680,6 +689,10 @@ impl App {
                     vt100::Color::Default => None,
                     b => Some(color(b, Color32::TRANSPARENT, false)),
                 };
+                if bg.is_none() && !cell.inverse() && fg != fg_default {
+                    // The 16-colour palette is a dark scheme; keep every colour readable on this panel.
+                    fg = theme::colors::legible_on(fg, t.surface, 4.5);
+                }
                 if cell.inverse() {
                     let old = fg;
                     fg = bg.unwrap_or(t.surface);
@@ -732,7 +745,7 @@ impl App {
             let status = term.session.error().unwrap_or(if term.session.stopping() {
                 "Ending the shell and waiting for its console and workers to exit..."
             } else {
-                "The shell has exited. Click here and press Enter to start a new one."
+                "The shell ended with an error. Click here and press Enter to start a new one."
             });
             theme::paint_text(
                 ui,

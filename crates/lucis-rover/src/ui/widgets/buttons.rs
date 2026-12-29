@@ -13,6 +13,8 @@ pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Re
     let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
     let size = Vec2::new(lab.size().x + 52.0, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // Painted by hand, so name it for screen readers and UI Automation.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let fill = if resp.is_pointer_button_down_on() {
         theme::mix(t.accent, Color32::BLACK, 0.15)
     } else if resp.hovered() {
@@ -55,6 +57,7 @@ pub(crate) fn ghost_button(
         w += 14.0;
     }
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let fill = if resp.hovered() {
         t.hover
     } else {
@@ -81,4 +84,14 @@ pub(crate) fn ghost_button(
         );
     }
     resp
+}
+
+/// A standard egui button led by an icon. The icon is painted, not text, so assistive
+/// technology names the button by its label alone.
+pub(crate) fn icon_text<'a>(g: char, label: &str) -> egui::Button<'a> {
+    let icon = egui::Atom::paint(Vec2::splat(14.0), move |ui, a| {
+        theme::paint_glyph(ui, a.rect.center(), g, 12.0, a.fallback_text_color);
+    });
+    // A button reads as one action: keep its label on one line.
+    egui::Button::new((icon, label.to_owned())).wrap_mode(egui::TextWrapMode::Extend)
 }

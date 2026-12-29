@@ -169,7 +169,9 @@ pub fn run(action: &HelperAction) -> Result<String, String> {
     {
         return Err("This disk holds Windows and is protected.".into());
     }
-    let mut command = Command::new("powershell.exe");
+    let mut command = Command::new(lucis_rover_platform::system_info::system_tool(
+        lucis_rover_platform::system_info::SystemTool::PowerShell,
+    )?);
     command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .envs(env);

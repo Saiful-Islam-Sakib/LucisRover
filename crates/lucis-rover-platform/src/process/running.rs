@@ -151,6 +151,20 @@ impl RunningProcess {
         }
     }
 
+    /// Lets the process outlive this owner: it leaves the kill-on-close guarantee and its output
+    /// pipes close. Returns a handle to the original process, for its identity and later stop.
+    /// Only a single-process tool may be released; descendants are no longer tracked.
+    pub fn release(mut self) -> Result<OwnedProcess, RunError> {
+        let process = OwnedProcess::duplicate(self.process.child.as_raw_handle(), self.id())
+            .map_err(|error| failure("retain the released background process", error))?;
+        self.process
+            .job
+            .release()
+            .map_err(|error| failure("release the background process", error))?;
+        self.process.cleaned = true;
+        Ok(process)
+    }
+
     /// Explicitly terminates the private tree and waits for actual exit/final output.
     /// Call only after any required application-specific graceful shutdown/flush checks.
     pub fn terminate_and_wait(&mut self) -> Result<ExitStatus, RunError> {

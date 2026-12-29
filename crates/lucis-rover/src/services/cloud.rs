@@ -31,9 +31,12 @@ pub use access::Cloud;
 pub use backend::Inspection;
 use command::{mutate as run_mutation, read as run};
 pub(crate) use discovery::Discovery;
-pub use metadata::{Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load};
+pub use metadata::{
+    Change, ChangeRecord, Metadata, Receipt, RecoveryReview, SnapshotChoice, load, settings_file,
+    start_over,
+};
 pub(crate) use metadata::{ResolutionWork, SnapshotResolution};
-pub(crate) use mounts::Mounts;
+pub(crate) use mounts::{Mounts, stop_left_running};
 
 pub const FILE: &str = "cloud.json";
 const CONF: &str = "cloud-rclone.conf";
@@ -300,9 +303,16 @@ pub struct Conn {
     pub values: BTreeMap<String, String>,
     #[serde(default)]
     pub root: String,
-    /// `None` = the first free letter from Z down.
+    /// `None` = the first free letter from Z down. Ignored when `folder` is set.
     #[serde(default)]
     pub letter: Option<char>,
+    /// Mount at this folder (which must not exist yet) instead of a drive letter.
+    #[serde(
+        default,
+        with = "lucis_rover_core::path_serde::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub folder: Option<PathBuf>,
     #[serde(default = "yes")]
     pub automount: bool,
     #[serde(default)]
@@ -723,8 +733,12 @@ pub enum Status {
     Off,
     Connecting,
     Disconnecting,
-    Draining { queued: u64, uploading: u64 },
-    On(char),
+    Draining {
+        queued: u64,
+        uploading: u64,
+    },
+    /// Mounted; the drive root (`Z:\\`) or the mount folder.
+    On(PathBuf),
     Error(String),
 }
 
@@ -775,7 +789,7 @@ impl Cloud {
             return Err("The cloud request was cancelled before starting backend work.".into());
         }
         progress("Preparing encrypted cloud configuration...");
-        let mut rc = Rc::open()?;
+        let mut rc = backend::before_write(Rc::open(), receipt)?;
         match change {
             Change::Save {
                 previous,
@@ -800,6 +814,49 @@ impl Cloud {
 /// A connection's drive root while it's mounted.
 pub fn drive_root(letter: char) -> PathBuf {
     PathBuf::from(format!("{letter}:\\"))
+}
+
+/// Where a new connection named `name` is mounted by default: a folder under
+/// `%USERPROFILE%\Cloud drives`, like OneDrive's own folder.
+pub fn default_folder(name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").filter(|home| !home.is_empty())?;
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim_end_matches(['.', ' ']);
+    let clean = if clean.is_empty() {
+        "Cloud drive"
+    } else {
+        clean
+    };
+    Some(PathBuf::from(home).join("Cloud drives").join(clean))
+}
+
+/// How a mount root reads in the UI: `Z:` for a drive, else the folder path.
+pub fn root_label(root: &Path) -> String {
+    match (letter_of(root), root.components().count()) {
+        (Some(letter), 1 | 2) => format!("{letter}:"),
+        _ => root.display().to_string(),
+    }
+}
+
+/// Whether `path` is the mount root or inside it (Windows paths compare without case).
+pub fn is_under(path: &Path, root: &Path) -> bool {
+    let mut path = path.components();
+    root.components().all(|r| {
+        path.next().is_some_and(|p| {
+            p.as_os_str().to_string_lossy().to_lowercase()
+                == r.as_os_str().to_string_lossy().to_lowercase()
+        })
+    })
 }
 
 /// Is this path on a drive one of our connections has mounted?
@@ -867,6 +924,7 @@ mod tests {
             values: BTreeMap::new(),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: false,
             read_only: false,
         }];
@@ -951,6 +1009,22 @@ mod tests {
         assert_eq!(letter_of(Path::new(&path)), Some('Z'));
         assert_eq!(letter_of(Path::new(r"\\?\z:\owned")), Some('Z'));
         assert_eq!(letter_of(Path::new(r"\\server\share\owned")), None);
+        assert_eq!(root_label(&drive_root('Z')), "Z:");
+        assert_eq!(
+            root_label(Path::new(r"C:\Users\a\Cloud drives\Files")),
+            r"C:\Users\a\Cloud drives\Files"
+        );
+        assert!(is_under(Path::new(r"z:\docs"), &drive_root('Z')));
+        assert!(is_under(
+            Path::new(r"C:\users\A\cloud drives\files\x"),
+            Path::new(r"C:\Users\a\Cloud drives\Files")
+        ));
+        assert!(!is_under(
+            Path::new(r"C:\Users\a\Cloud drives\Files2"),
+            Path::new(r"C:\Users\a\Cloud drives\Files")
+        ));
+        let folder = default_folder("Work: OneDrive").unwrap();
+        assert!(folder.ends_with(r"Cloud drives\Work_ OneDrive"));
     }
 
     #[test]
@@ -964,6 +1038,7 @@ mod tests {
             values: vals(&[("host", "fixture.invalid")]),
             root: String::new(),
             letter: None,
+            folder: None,
             automount: false,
             read_only: true,
         };
@@ -1076,6 +1151,7 @@ mod tests {
             values: vals(&[("host", "pi.local"), ("user", "me")]),
             root: "/srv".into(),
             letter: None,
+            folder: None,
             automount: true,
             read_only: false,
         };

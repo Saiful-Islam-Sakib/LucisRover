@@ -2,7 +2,7 @@
   <img src="assets/brand/lucis-rover.svg" alt="Lucis Rover logo" width="96" height="96">
 </p>
 
-<h1 align="center">Lucis Rover File Manager</h1>
+<h1 align="center">Lucis Rover</h1>
 
 <p align="center">
   An open-source file and storage manager for Windows, licensed under Apache-2.0.
@@ -43,20 +43,21 @@
 
 | Area | What you can do |
 |---|---|
-| 📂 **Navigate** | Tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
+| 📂 **Navigate** | Several windows (like Explorer), tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
 | 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
 | 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
-| 🖼️ **Inspect** | Quick Look, details/properties, metadata and previews, folder sizes, Git status when available. |
-| 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, and explicitly mount supported Linux partitions through WSL 2. |
-| 🌐 **Connect** | Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
-| 🎛️ **Personalize** | Appearance, renderer, views, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
+| 🖼️ **Inspect** | Quick Look (including rendered Markdown and paged CSV/TSV tables for files of any size), details/properties, metadata and previews, folder sizes, Git status when available. |
+| 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, explicitly mount supported Linux partitions through WSL 2, and (once enabled) format, partition or initialize non-system disks. |
+| 🌐 **Connect** | Network computer discovery (the Network page finds computers and lists their shared folders); Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
+| 🎛️ **Personalize** | Appearance, renderer, files and folders, views, behavior, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
 
 Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows, prerequisites, limitations, and the distinction between implemented code and verified hardware behavior.
 
 ## 🚀 Getting started
 
-1. Download the installer from the **[website](https://saiful-islam-sakib.github.io/LucisRover/)** or **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest)**: get `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. Published releases are publicly downloadable. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
+1. **WinGet (recommended, coming soon):** once the package is published, `winget install SaifulIslamSakib.LucisRover` installs it without the SmartScreen warning that unsigned downloads get. Until then, use the setup download below. ([Publishing status](docs/WINGET.md).)
+   **Setup download:** get the installer from the **[website](https://saiful-islam-sakib.github.io/LucisRover/)** or **[GitHub Releases](https://github.com/Saiful-Islam-Sakib/LucisRover/releases/latest)**: get `LucisRover-<version>-setup.exe` from **Assets**. Each published version includes release notes and `SHA256SUMS.txt`; the `lucis-rover-<version>.zip` is for the in-app updater, not first-time installation. The setup isn't code-signed, so if SmartScreen says "Windows protected your PC", choose **More info → Run anyway**. Published releases are publicly downloadable. Until the release gate closes, use a disposable Windows environment for installer testing. The [installer and update layout](docs/UPDATES.md) explains what is installed and what stays externally owned.
 2. For a local **development** build, follow [Windows build prerequisites](docs/BUILDING.md), then run:
 
    ```powershell
@@ -81,7 +82,7 @@ flowchart LR
     H --> D["Approved mount / disk operations"]
 ```
 
-The UI never elevates itself; mutations and background reads have explicit ownership and failure states. Linux partition access requires WSL 2 and a supported separate disk; **a Linux partition on the Windows system disk is not supported by this backend**. No disk formatting/repartitioning is shipped as a general-purpose capability.
+The UI never elevates itself for privileged work; that goes to the elevated helper. The one exception is the explicit **Open a new window as administrator** command, which relaunches the UI elevated. Mutations and background reads have explicit ownership and failure states. Linux partition access requires WSL 2 and a supported separate disk; **a Linux partition on the Windows system disk is not supported by this backend**. Disk management (format, create/delete/resize partitions, initialize blank disks) stays off until you enable it in the Storage window, never offers the disk Windows runs from, and requires typing `ERASE` before anything is erased.
 
 ## 📚 Documentation
 
@@ -92,6 +93,7 @@ The UI never elevates itself; mutations and background reads have explicit owner
 | [Feature knowledge graph](docs/graphs/FEATURE_GRAPH.md) | User capabilities, dependencies and restrictions |
 | [Codebase knowledge graph](docs/graphs/CODE_GRAPH.md) | Crates, processes, control and data flows |
 | [Architecture](docs/ARCHITECTURE.md) · [ADRs](docs/adr/README.md) | Contracts and design decisions |
+| [Design system](docs/DESIGN_SYSTEM.md) | Which colours, spacing, widgets and windows new UI uses |
 | [Build](docs/BUILDING.md) · [Plugins](docs/PLUGINS.md) · [Updates](docs/UPDATES.md) | Contributor and operator instructions |
 | [Progress](docs/PROGRESS.md) · [Goal 05](docs/plans/optional-integrations/05-verification.md) | Current evidence and remaining work |
 
@@ -99,14 +101,14 @@ The UI never elevates itself; mutations and background reads have explicit owner
 
 ```powershell
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code; do not run ignored native integration tests or touch real disks without their documented prerequisites and explicit authorization. Please report issues through this repository's [Issues](https://github.com/Saiful-Islam-Sakib/LucisRover/issues), with Windows version, renderer, reproduction steps and redacted diagnostics.
 
-## 🔏 Code signing policy
+## 🔏 Code signing
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org), once the project's pending application is approved. Until then, published binaries are not Authenticode-signed. See the full [code signing policy](CODE_SIGNING.md) and [privacy policy](PRIVACY.md).
+Release binaries are not Authenticode-signed, so Windows SmartScreen may warn when you run the downloaded setup (choose **More info → Run anyway**). Installing with WinGet, once the package is published, avoids that prompt. Each release is built in CI from a tagged commit and lists SHA-256 checksums. See [code signing](CODE_SIGNING.md) and the [privacy policy](PRIVACY.md).
 
 **License:** [Apache-2.0](LICENSE). Offline [third-party notices](THIRD-PARTY-NOTICES.md) are included with packaged app/update payloads; separately installed components retain their publishers' licenses.

@@ -7,6 +7,10 @@ impl App {
             Save,
             Discard,
             Finish,
+            CloudAnyway,
+            CloudForce,
+            WithoutSaving,
+            WhenDone,
             Keep,
         }
         let work = self.work_status();
@@ -38,10 +42,36 @@ impl App {
         let terminal = work.terminal;
         let persistence = work.persistence_pending();
         let closing = self.features.ops.quitting;
+        let t = crate::theme::Theme::get(ctx);
+        // Everything still running, in words, as Activity lists it.
+        let mut running: Vec<String> = self.features.ops.active().map(|job| job.title()).collect();
+        running.extend(work.labels().into_iter().map(str::to_owned));
+        if cloud_mounts {
+            running.push(if self.preferences.settings.cloud_keep_connected {
+                "Cloud drive being disconnected".to_owned()
+            } else {
+                "Cloud drives: uploads finish, then they disconnect".to_owned()
+            });
+        }
+        if terminal {
+            running.push("Terminal session".to_owned());
+        }
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading(if saving { "Files are still saving" } else if unsaved {
+            ui.set_max_width(460.0);
+            let count = running.len();
+            let heading = if !closing && !unsaved && !persistence && count > 0 {
+                Some(if count == 1 {
+                    "1 task is still running".to_owned()
+                } else {
+                    format!("{count} tasks are still running")
+                })
+            } else {
+                None
+            };
+            if let Some(heading) = heading {
+                ui.heading(heading);
+            } else { ui.heading(if saving { "Files are still saving" } else if unsaved {
                 "The comparison has unsaved changes"
             } else if persistence { "Application data hasn't been saved" }
             else if programs { "A Windows program request is still running" }
@@ -66,7 +96,26 @@ impl App {
             else if component_reads && closing { "Stopping component checks" }
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
-            else { "Transfers are still running" });
+            else { "Transfers are still running" }); }
+            if count > 0 {
+                egui::Frame::new()
+                    .stroke(egui::Stroke::new(1.0, t.stroke))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (i, item) in running.iter().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
+                            ui.label(egui::RichText::new(item).color(t.text));
+                        }
+                    });
+                ui.add_space(4.0);
+            }
+            ui.scope(|ui| {
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+            ui.visuals_mut().override_text_color = Some(t.muted);
             if transfers {
                 ui.label(if closing {
                     "Waiting for file operations to finish and record their outcomes. Started native calls may need time to return. You can keep the app running without losing the saved transfer list."
@@ -144,7 +193,14 @@ impl App {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
             }
             if cloud_mounts {
-                ui.label("Closing waits for confirmed read-only VFS uploads, graceful stop and actual process exit. Writable drives remain running when open-writer safety cannot be proved; no forced disconnect is performed. Cached data is retained and a failure pauses closing.");
+                if self.preferences.settings.cloud_keep_connected {
+                    ui.label("Other cloud drives stay connected after closing. This one is disconnecting or couldn't be kept running; closing waits for it. If it takes too long, Force disconnect ends it now.");
+                } else {
+                    ui.label("Closing waits for cloud drives to finish uploading and disconnect. Lucis Rover can't tell whether a program has a file open on a writable drive, so those stay connected: save and close files on them, then choose Disconnect drives anyway. Uploads still finish first, cached files are kept, and a failure pauses closing. To leave drives connected instead, turn on Settings › Appearance › Keep cloud drives connected after closing.");
+                }
+                if let Some(problem) = self.features.cloud.disconnect_problem() {
+                    ui.colored_label(ui.visuals().warn_fg_color, problem);
+                }
             }
             if network_connection {
                 ui.label("Accepted sign-in, mapping and disconnect requests must return before closing. Respond to the Windows credential prompt if one is open. Keep running retains the original request; started connection changes are not forcibly cancelled.");
@@ -181,13 +237,17 @@ impl App {
                     }
                 }
             }
+            });
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && crate::ui::widgets::primary_button(ui, &t, crate::theme::glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
+                    choice = Some(Choice::WhenDone);
+                }
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, Button::new("Save changes and close")).clicked() {
+                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save changes and close")).clicked() {
                         choice = Some(Choice::Save);
                     }
-                    if ui.button("Discard changes and close").clicked() {
+                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard changes and close")).clicked() {
                         choice = Some(Choice::Discard);
                     }
                 } else if ui.add_enabled(!closing || persistence, Button::new(
@@ -211,7 +271,36 @@ impl App {
                 )).clicked() {
                     choice = Some(Choice::Finish);
                 }
-                if ui.button("Keep running").clicked() {
+                if cloud_mounts
+                    && self.features.cloud.disconnect_refused()
+                    && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect drives anyway and close")).on_hover_text(
+                        "Waits for uploads to finish, then stops writable cloud drives. Save and close files open on them first: a program still writing to one would lose those changes."
+                    ).clicked()
+                {
+                    choice = Some(Choice::CloudAnyway);
+                }
+                if cloud_mounts
+                    && self.features.cloud.can_force_disconnect()
+                    && ui
+                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Force disconnect and close"))
+                        .on_hover_text(crate::features::cloud::view::FORCE_HINT)
+                        .clicked()
+                {
+                    choice = Some(Choice::CloudForce);
+                }
+                if persistence
+                    && self.persistence.can_close_without_saving()
+                    && !work.operation_persistence
+                    && !storage_persistence
+                    && !cloud_persistence
+                    && ui
+                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close without saving"))
+                        .on_hover_text("The configuration files on disk stay exactly as they are; only this window's unsaved changes to them are lost.")
+                        .clicked()
+                {
+                    choice = Some(Choice::WithoutSaving);
+                }
+                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
                     choice = Some(Choice::Keep);
                 }
             });
@@ -228,6 +317,19 @@ impl App {
                 self.quit_cancelling_jobs();
             }
             Some(Choice::Finish) => self.quit_cancelling_jobs(),
+            Some(Choice::CloudAnyway) => {
+                self.features.cloud.disconnect_all_anyway();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::CloudForce) => {
+                self.features.cloud.force_disconnect_all();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::WithoutSaving) => {
+                self.persistence.abandon_failed();
+                self.quit_cancelling_jobs();
+            }
+            Some(Choice::WhenDone) => self.close_when_done(ctx),
             Some(Choice::Keep) => self.cancel_quit(),
             None if r.should_close() => self.cancel_quit(),
             None => {}

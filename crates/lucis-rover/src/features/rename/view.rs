@@ -54,12 +54,22 @@ pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
                 ui.label(RichText::new(s).color(if problems > 0 { t.warn } else { t.muted }));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Cancel",
+                    ))
+                    .clicked()
+                {
                     close = true;
                 }
                 let label = format!("Rename {ok}");
                 if ui
-                    .add_enabled(ok > 0, Button::new(label).fill(t.accent_soft))
+                    .add_enabled(
+                        ok > 0,
+                        crate::ui::widgets::icon_text(crate::theme::glyph::RENAME, &label)
+                            .fill(t.accent_soft),
+                    )
                     .clicked()
                 {
                     apply = true;

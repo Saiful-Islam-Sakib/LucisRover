@@ -159,26 +159,53 @@ pub fn pdf_page(_: &Path, _: u32) -> Option<(image::RgbaImage, u32)> {
     None
 }
 
+/// Shell property GUIDs used by [`properties`] and [`dimensions_and_length`].
+#[cfg(windows)]
+const MEDIA: u128 = 0x64440490_4c8b_11d1_8b70_080036b11a03;
+#[cfg(windows)]
+const VIDEO: u128 = 0x64440491_4c8b_11d1_8b70_080036b11a03;
+#[cfg(windows)]
+const IMAGE: u128 = 0x6444048f_4c8b_11d1_8b70_080036b11a03;
+
+/// A picture's or video's dimensions ("1920 x 1080") and an audio/video length ("00:03:12"),
+/// formatted by Windows, for Details-view columns.
+#[cfg(windows)]
+pub fn dimensions_and_length(path: &Path) -> (Option<String>, Option<String>) {
+    const KEYS: &[(&str, u128, u32)] = &[
+        ("Dimensions", IMAGE, 13),
+        ("Frame width", VIDEO, 3),
+        ("Frame height", VIDEO, 4),
+        ("Duration", MEDIA, 3),
+    ];
+    let values = read_properties(path, KEYS).unwrap_or_default();
+    let get = |label: &str| {
+        values
+            .iter()
+            .find(|(l, _)| *l == label)
+            .map(|(_, v)| v.clone())
+    };
+    let frame = |label: &str| get(label).map(|v| v.trim_end_matches(" pixels").to_owned());
+    let dimensions = get("Dimensions").or_else(|| {
+        Some(format!(
+            "{} x {}",
+            frame("Frame width")?,
+            frame("Frame height")?
+        ))
+    });
+    (dimensions, get("Duration"))
+}
+
+#[cfg(not(windows))]
+pub fn dimensions_and_length(_: &Path) -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
 #[cfg(windows)]
 pub fn properties(path: &Path) -> Result<Vec<(&'static str, String)>, String> {
-    use windows::{
-        Win32::{
-            Foundation::PROPERTYKEY,
-            System::Com::CoTaskMemFree,
-            UI::Shell::PropertiesSystem::{
-                GPS_BESTEFFORT, GPS_OPENSLOWITEM, IPropertyStore, PDFF_DEFAULT,
-                PSFormatForDisplayAlloc, SHGetPropertyStoreFromParsingName,
-            },
-        },
-        core::{GUID, PCWSTR},
-    };
-
     const DOC: u128 = 0xf29f85e0_4ff9_1068_ab91_08002b27b3d9;
-    const MEDIA: u128 = 0x64440490_4c8b_11d1_8b70_080036b11a03;
     const MUSIC: u128 = 0x56a3372e_ce9c_11d2_9f0e_006097c686f6;
-    const VIDEO: u128 = 0x64440491_4c8b_11d1_8b70_080036b11a03;
-    const IMAGE: u128 = 0x6444048f_4c8b_11d1_8b70_080036b11a03;
     const PHOTO: u128 = 0x14b81da1_0135_4d31_96d9_6cbfc9671a99;
+
     const KEYS: &[(&str, u128, u32)] = &[
         ("Title", DOC, 2),
         ("Artist", MUSIC, 2),
@@ -206,6 +233,25 @@ pub fn properties(path: &Path) -> Result<Vec<(&'static str, String)>, String> {
         ("Focal length", PHOTO, 37386),
         ("Program name", DOC, 18),
     ];
+    read_properties(path, KEYS)
+}
+
+#[cfg(windows)]
+fn read_properties(
+    path: &Path,
+    keys: &[(&'static str, u128, u32)],
+) -> Result<Vec<(&'static str, String)>, String> {
+    use windows::{
+        Win32::{
+            Foundation::PROPERTYKEY,
+            System::Com::CoTaskMemFree,
+            UI::Shell::PropertiesSystem::{
+                GPS_BESTEFFORT, GPS_OPENSLOWITEM, IPropertyStore, PDFF_DEFAULT,
+                PSFormatForDisplayAlloc, SHGetPropertyStoreFromParsingName,
+            },
+        },
+        core::{GUID, PCWSTR},
+    };
 
     let _apartment = crate::com::Apartment::sta()
         .map_err(|error| format!("Couldn't initialize shell properties: {error}"))?;
@@ -224,7 +270,7 @@ pub fn properties(path: &Path) -> Result<Vec<(&'static str, String)>, String> {
         Err(_) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
-    for &(label, fmtid, pid) in KEYS {
+    for &(label, fmtid, pid) in keys {
         let key = PROPERTYKEY {
             fmtid: GUID::from_u128(fmtid),
             pid,

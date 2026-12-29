@@ -4,12 +4,15 @@
 
 use std::sync::atomic::Ordering;
 
-use egui::{Align, FontId, Id, Key, Layout, Modifiers, RichText, Ui};
+use egui::{Align, FontId, Layout, RichText, Ui};
 use lucis_rover_core::format::format_size;
 
 use crate::checksum::Algo;
 use crate::theme::{self, Theme, glyph};
-use crate::ui::theme::status::{green, red};
+use crate::ui::theme::{
+    space,
+    status::{green, red},
+};
 use crate::ui::widgets::{ghost_button, label_badge as badge, primary_button};
 
 pub(crate) use super::state::Checksums;
@@ -27,20 +30,15 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Checksums) -> Option<Act> {
     let t = Theme::get(ctx);
     c.poll();
     let mut act = None;
-    if !ctx.egui_wants_keyboard_input()
-        && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-    {
-        act = Some(Act::Close);
-    }
-    let mut open = true;
-    egui::Window::new("Checksums")
-        .id(Id::unique("checksums"))
-        .open(&mut open)
-        .default_size([760.0, 460.0])
-        .min_size([520.0, 300.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| body(ui, c, &t, &mut act));
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "checksums",
+        "Checksums",
+        [760.0, 460.0],
+        [520.0, 300.0],
+        None,
+        |ui| body(ui, c, &t, &mut act),
+    );
     if !open {
         act = Some(Act::Close);
     }
@@ -106,16 +104,17 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         ui.horizontal(|ui| {
-            ui.add(
-                egui::ProgressBar::new(frac.min(1.0))
-                    .desired_width(ui.available_width() - 90.0)
-                    .text(format!(
-                        "{name} · {} of {}",
-                        format_size(done),
-                        format_size(j.total)
-                    )),
-            );
-            if ui.button("Cancel").clicked() {
+            let label = format!("{name} · {} of {}", format_size(done), format_size(j.total));
+            ui.allocate_ui(egui::vec2(ui.available_width() - 90.0, 0.0), |ui| {
+                crate::ui::widgets::progress_row(ui, &label, Some(frac.min(1.0)), "")
+            });
+            if ui
+                .add(crate::ui::widgets::icon_text(
+                    crate::theme::glyph::CLOSE,
+                    "Cancel",
+                ))
+                .clicked()
+            {
                 *act = Some(Act::Cancel);
             }
         });
@@ -176,7 +175,11 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                             }
                             None => {
                                 if let Some(e) = &r.error {
-                                    crate::ui::widgets::error_text(ui, red(t), e);
+                                    crate::ui::widgets::message_bar(
+                                        ui,
+                                        crate::ui::widgets::Severity::Error,
+                                        e,
+                                    );
                                 }
                             }
                         }
@@ -188,7 +191,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         break;
                     }
                     ui.horizontal(|ui| {
-                        ui.add_space(12.0);
+                        ui.add_space(space::L);
                         ui.add_sized(
                             [64.0, 18.0],
                             egui::Label::new(RichText::new(a.name()).color(t.muted)),
@@ -218,7 +221,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         && *ea == a
                     {
                         ui.horizontal(|ui| {
-                            ui.add_space(12.0);
+                            ui.add_space(space::L);
                             ui.add_sized(
                                 [64.0, 18.0],
                                 egui::Label::new(RichText::new("expected").color(t.muted)),
@@ -227,7 +230,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
                         });
                     }
                 }
-                ui.add_space(6.0);
+                ui.add_space(space::S);
             }
         });
     ui.separator();
@@ -259,7 +262,7 @@ fn body(ui: &mut Ui, c: &mut Checksums, t: &Theme, act: &mut Option<Act>) {
             _ => {}
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     ui.horizontal(|ui| {
         if c.list.is_none() {
             if ghost_button(ui, t, Some(glyph::COPY), "Copy all", false).clicked() {

@@ -319,3 +319,23 @@ fn already_exited_unassigned_child_retains_the_original_setup_error() {
     assert_eq!(source.to_string(), "injected already-exited setup error");
     assert!(!fixture.0.join("should-not-execute").exists());
 }
+
+#[test]
+fn a_released_process_outlives_its_owner_and_can_be_reclaimed_and_stopped() {
+    let ping = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32")
+        .join("PING.EXE");
+    let mut command = Command::new(ping);
+    command.args(["-n", "60", "127.0.0.1"]);
+    let running = RunningProcess::start(&mut command, 1024).unwrap();
+    let id = running.id();
+    let released = running.release().unwrap();
+    let created = released.creation_time().unwrap();
+    drop(released);
+    // The job's last handle is gone; without kill-on-close the process keeps running.
+    let reclaimed = OwnedProcess::reclaim_verified(id, created).unwrap();
+    assert!(reclaimed.is_running().unwrap());
+    assert!(OwnedProcess::reclaim_verified(id, created + 1).is_err());
+    reclaimed.terminate().unwrap();
+    assert_eq!(reclaimed.wait().unwrap(), 1);
+}

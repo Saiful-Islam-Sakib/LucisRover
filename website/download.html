@@ -51,9 +51,10 @@
         </ul>
 
         <h2>Install</h2>
+        <p><strong>Coming soon: WinGet.</strong> Once the package is published, <code>winget install SaifulIslamSakib.LucisRover</code> will be the recommended way to install, without the SmartScreen warning. Until then, use the setup download:</p>
         <ol class="steps">
           <li>Download <code>LucisRover-&lt;version&gt;-setup.exe</code> from the release's <strong>Assets</strong>.</li>
-          <li>Run it. If Windows SmartScreen says “Windows protected your PC”, choose <strong>More info → Run anyway</strong>. This appears because the installer is not code-signed yet (see below).</li>
+          <li>Run it. If Windows SmartScreen says “Windows protected your PC”, choose <strong>More info → Run anyway</strong>. This appears because the installer is not code-signed (see below).</li>
           <li>Pick the optional components you want, then finish setup. Updates are offered inside the app under <strong>Settings → Updates</strong>.</li>
         </ol>
         <p>The <code>lucis-rover-&lt;version&gt;.zip</code> asset is the signed package used by the in-app updater; you don't need it for a first installation.</p>
@@ -62,8 +63,8 @@
         <p>Each release includes <code>SHA256SUMS.txt</code>. In PowerShell, compare its value with:</p>
         <p><code>Get-FileHash .\LucisRover-&lt;version&gt;-setup.exe -Algorithm SHA256</code></p>
 
-        <h2 id="code-signing">Code signing policy</h2>
-        <p>Free code signing provided by <a href="https://about.signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a> — <strong>once the project's pending application is approved</strong>. Until then, published binaries are not Authenticode-signed, so Windows may show an unknown-publisher warning. Read the full <a href="code-signing.html">code signing policy</a>.</p>
+        <h2 id="code-signing">Code signing</h2>
+        <p>Release binaries are not Authenticode-signed, so Windows may show an unknown-publisher warning. Every release is built by GitHub Actions from a tagged commit and lists SHA-256 checksums. Read more about <a href="code-signing.html">code signing</a>.</p>
 
         <h2>Build from source</h2>
         <p>Lucis Rover is open source under the Apache-2.0 license. See the <a href="https://github.com/Saiful-Islam-Sakib/LucisRover/blob/master/docs/BUILDING.md">build instructions</a> on GitHub.</p>
@@ -77,7 +78,7 @@
       <nav aria-label="Footer">
         <a href="download.html">Download</a>
         <a href="technology.html">Technology</a>
-        <a href="code-signing.html">Code signing policy</a>
+        <a href="code-signing.html">Code signing</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/Saiful-Islam-Sakib/LucisRover">Source code</a>
       </nav>

@@ -44,6 +44,10 @@ pub(crate) struct DupFinder {
 }
 
 impl DupFinder {
+    pub(crate) fn scanning(&self) -> bool {
+        self.scan.is_some()
+    }
+
     pub(super) fn start(&mut self, wake: &Wake) {
         let opts = Options {
             min_size: MIN_SIZES[self.min_size].1,

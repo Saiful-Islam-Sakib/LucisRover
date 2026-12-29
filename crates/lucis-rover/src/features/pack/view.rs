@@ -82,14 +82,14 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
         }
         if let Some(e) = &d.error {
             ui.add_space(4.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             if primary_button(ui, &t, glyph::CHECK, "Compress").clicked() {
                 go = true;
             }
-            if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
                 close = true;
             }
         });

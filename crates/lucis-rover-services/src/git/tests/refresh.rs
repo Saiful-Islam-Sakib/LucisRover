@@ -117,7 +117,7 @@ fn actual_pane_revisions_refresh_related_status_without_losing_selection_or_othe
 
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             pane.poll();
             assert!(
                 Instant::now() < deadline,

@@ -522,7 +522,7 @@ impl Job {
             .progress
             .bytes_total
             .saturating_sub(self.progress.bytes_done);
-        (self.speed > 1.0 && left > 0).then(|| left as f64 / self.speed)
+        (self.speed > 1.0 && left > 0).then_some(left as f64 / self.speed)
     }
 
     pub(super) fn update_speed(&mut self) {

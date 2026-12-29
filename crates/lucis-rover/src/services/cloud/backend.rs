@@ -201,6 +201,39 @@ fn expected_remote<'a>(
     Ok(remote)
 }
 
+/// Deletes the remote a failed `config create` left under a fresh ID, and confirms that only it
+/// went. Other remotes may change meanwhile (a mounted drive refreshes its token), so they're
+/// compared with the reading taken just before the delete.
+fn discard_new_remote(backend: &mut impl Backend, id: &str) -> Result<(), String> {
+    let unconfirmed =
+        "Couldn't confirm that rclone's copy of the unfinished connection was removed.";
+    let current = configuration(backend, None).map_err(|error| format!("{unconfirmed} {error}"))?;
+    if !current.contains_key(id) {
+        return Ok(());
+    }
+    backend
+        .mutate(&["config", "delete", id])
+        .map_err(|error| format!("{unconfirmed} {error}"))?;
+    let after = configuration(backend, None).map_err(|error| format!("{unconfirmed} {error}"))?;
+    if after.contains_key(id) || !other_remotes_unchanged(&current, &after, id) {
+        return Err(unconfirmed.into());
+    }
+    Ok(())
+}
+
+/// Passes on a read-only step's result. Nothing has been written when one fails, so the request
+/// is reported unchanged and the user can simply try again; a read that only happens after a write
+/// must not use this.
+pub(super) fn before_write<T>(
+    step: Result<T, String>,
+    receipt: &impl Fn(Receipt) -> Result<(), String>,
+) -> Result<T, String> {
+    step.or_else(|error| {
+        receipt(Receipt::Unchanged)?;
+        Err(error)
+    })
+}
+
 fn other_remotes_unchanged(before: &Configuration, after: &Configuration, id: &str) -> bool {
     before
         .iter()
@@ -329,71 +362,83 @@ pub(super) fn save(
         receipt(Receipt::Unchanged)?;
         return Err("The connection contains an unsupported field or a null/newline value. No remote was changed.".into());
     }
-    let before = configuration(backend, None)?;
-    let options = options(backend, conn.kind, None)?;
+    let before = before_write(configuration(backend, None), receipt)?;
+    let options = before_write(options(backend, conn.kind, None), receipt)?;
     if let Some(previous) = previous {
         expected_remote(&before, previous, &options)?;
     } else if before.contains_key(&conn.id) {
         receipt(Receipt::Unchanged)?;
         return Err("That backend remote ID already exists. It was not replaced; choose a fresh connection ID.".into());
     }
-    let mut all = conn.values.clone();
-    all.extend(
-        secrets
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone())),
-    );
-    let mut expected = pairs(conn, &all, previous.is_some())?;
-    if conn.kind.oauth() && (previous.is_none() || sign_in) {
-        progress("Finish signing in in your browser, then return here.");
-        let mut args = vec!["authorize", conn.kind.rclone_type()];
-        if std::env::var_os("LUCIS_ROVER_NO_BROWSER").is_some() {
-            args.push("--auth-no-open-browser");
-        }
-        let output = backend.read(&args, 600, Some(cancel))?;
-        let token = parse_token(&output).ok_or("Signing in did not return a token.")?;
-        let token_json: serde_json::Value =
-            serde_json::from_str(&token).map_err(|_| "Signing in returned an invalid token.")?;
-        if token_json
-            .get("access_token")
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(str::is_empty)
-        {
-            return Err("Signing in did not return a usable access token.".into());
-        }
-        expected.insert("token".into(), token);
-    }
-    for (key, value) in &mut expected {
-        let option = options
-            .get(key)
-            .ok_or("rclone did not describe a required configuration option.")?;
-        if option.is_password && !value.is_empty() {
-            let output = backend.read(&["obscure", value], 30, None)?;
-            let obscured = output.trim();
-            let expected_len = value
-                .len()
-                .checked_add(16)
-                .and_then(|length| length.checked_mul(4))
-                .and_then(|length| length.checked_add(2))
-                .map(|length| length / 3)
-                .ok_or("The password is too large to obscure safely.")?;
-            if obscured.len() != expected_len
-                || !obscured
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-            {
-                return Err(
-                    "rclone did not return a valid obscured password. No remote was changed."
-                        .into(),
-                );
+    // Signing in and preparing passwords only read: nothing is written before `config create` or
+    // `update`, so any failure here, including a browser sign-in cancelled by the user, leaves
+    // the backend unchanged and must say so, or the request would stay unresolved.
+    let prepared = (|| {
+        let mut all = conn.values.clone();
+        all.extend(
+            secrets
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        let mut expected = pairs(conn, &all, previous.is_some())?;
+        if conn.kind.oauth() && (previous.is_none() || sign_in) {
+            progress("Finish signing in in your browser, then return here.");
+            let mut args = vec!["authorize", conn.kind.rclone_type()];
+            if std::env::var_os("LUCIS_ROVER_NO_BROWSER").is_some() {
+                args.push("--auth-no-open-browser");
             }
-            *value = obscured.to_owned();
+            let output = backend.read(&args, 600, Some(cancel))?;
+            let token = parse_token(&output).ok_or("Signing in did not return a token.")?;
+            let token_json: serde_json::Value = serde_json::from_str(&token)
+                .map_err(|_| "Signing in returned an invalid token.")?;
+            if token_json
+                .get("access_token")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(str::is_empty)
+            {
+                return Err("Signing in did not return a usable access token.".into());
+            }
+            expected.insert("token".into(), token);
         }
-    }
-    if cancel.load(std::sync::atomic::Ordering::Acquire) {
-        receipt(Receipt::Unchanged)?;
-        return Err("Configuration was cancelled before the remote write. Browser sign-in may have completed independently.".into());
-    }
+        for (key, value) in &mut expected {
+            let option = options
+                .get(key)
+                .ok_or("rclone did not describe a required configuration option.")?;
+            if option.is_password && !value.is_empty() {
+                let output = backend.read(&["obscure", value], 30, None)?;
+                let obscured = output.trim();
+                let expected_len = value
+                    .len()
+                    .checked_add(16)
+                    .and_then(|length| length.checked_mul(4))
+                    .and_then(|length| length.checked_add(2))
+                    .map(|length| length / 3)
+                    .ok_or("The password is too large to obscure safely.")?;
+                if obscured.len() != expected_len
+                    || !obscured
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                {
+                    return Err(
+                        "rclone did not return a valid obscured password. No remote was changed."
+                            .into(),
+                    );
+                }
+                *value = obscured.to_owned();
+            }
+        }
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Configuration was cancelled before the remote write. Browser sign-in may have completed independently.".to_owned());
+        }
+        Ok(expected)
+    })();
+    let expected = match prepared {
+        Ok(expected) => expected,
+        Err(error) => {
+            receipt(Receipt::Unchanged)?;
+            return Err(error);
+        }
+    };
     progress("Saving and verifying the backend configuration...");
     let mut args = vec![
         "config".to_owned(),
@@ -411,7 +456,7 @@ pub(super) fn save(
     args.extend(expected.iter().map(|(key, value)| format!("{key}={value}")));
     args.push("--no-obscure".into());
     let mut warnings = Vec::new();
-    protocol::configure(args, &conn.id, |args| {
+    let written = protocol::configure(args, &conn.id, |args| {
         let reply = backend.mutate(args)?;
         warnings.extend(reply.warning);
         Ok(reply.stdout)
@@ -422,20 +467,40 @@ pub(super) fn save(
         } else {
             format!("{error}\nBackend diagnostics: {}", warnings.join("\n"))
         }
-    })?;
-    let after = configuration(backend, None)?;
-    let saved = after.get(&conn.id)
-        .filter(|remote| remote.get("type").map(String::as_str) == Some(conn.kind.rclone_type()))
-        .ok_or("rclone finished, but fresh readback did not confirm the requested remote. Configuration is unconfirmed.")?;
-    if !matches_values(saved, &expected, &options)?
-        || !other_remotes_unchanged(&before, &after, &conn.id)
-        || before.get(&conn.id).is_some_and(|previous| {
-            previous.iter().any(|(key, value)| {
-                key != "type" && !expected.contains_key(key) && saved.get(key) != Some(value)
-            })
-        })
+    });
+    if let Err(error) = written {
+        // rclone's own `config create` failed. The ID was absent before, so anything saved under
+        // it came from this request: remove it, and the failed attempt leaves nothing to resolve.
+        // An edit's earlier settings, and a create that finished but reads back differently
+        // (rclone may refresh a token while it works), are never deleted.
+        if previous.is_some() {
+            return Err(error);
+        }
+        return match discard_new_remote(backend, &conn.id) {
+            Ok(()) => {
+                receipt(Receipt::Unchanged)?;
+                Err(format!(
+                    "Adding the connection didn't work, and nothing was kept, so it's safe to try again.\n\n{error}"
+                ))
+            }
+            Err(cleanup) => Err(format!("{error}\n{cleanup}")),
+        };
+    }
     {
-        return Err("Fresh backend readback did not match the requested change or preserve existing configuration. The result is unconfirmed; no rollback was attempted.".into());
+        let after = configuration(backend, None)?;
+        let saved = after.get(&conn.id)
+            .filter(|remote| remote.get("type").map(String::as_str) == Some(conn.kind.rclone_type()))
+            .ok_or("rclone finished, but fresh readback did not confirm the requested remote. Configuration is unconfirmed.")?;
+        if !matches_values(saved, &expected, &options)?
+            || !other_remotes_unchanged(&before, &after, &conn.id)
+            || before.get(&conn.id).is_some_and(|previous| {
+                previous.iter().any(|(key, value)| {
+                    key != "type" && !expected.contains_key(key) && saved.get(key) != Some(value)
+                })
+            })
+        {
+            return Err("Fresh backend readback did not match the requested change or preserve existing configuration. The result is unconfirmed; no rollback was attempted.".into());
+        }
     }
     receipt(Receipt::Saved)?;
     progress("Checking the connection...");
@@ -478,12 +543,12 @@ pub(super) fn remove(
     conn: &Conn,
     receipt: &impl Fn(Receipt) -> Result<(), String>,
 ) -> Result<(), String> {
-    let before = configuration(backend, None)?;
+    let before = before_write(configuration(backend, None), receipt)?;
     if !before.contains_key(&conn.id) {
         receipt(Receipt::Deleted)?;
         return Ok(());
     }
-    let options = options(backend, conn.kind, None)?;
+    let options = before_write(options(backend, conn.kind, None), receipt)?;
     expected_remote(&before, conn, &options)?;
     let reply = backend.mutate(&["config", "delete", &conn.id])?;
     let after = configuration(backend, None)?;

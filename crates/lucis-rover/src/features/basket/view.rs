@@ -31,7 +31,12 @@ pub(super) struct Outcome {
     pub(super) rect: Option<Rect>,
 }
 
-pub(super) fn section(ui: &mut Ui, basket: &[PathBuf], dragging: bool) -> Outcome {
+pub(super) fn section(
+    ui: &mut Ui,
+    basket: &[PathBuf],
+    found: &std::collections::HashMap<PathBuf, Found>,
+    dragging: bool,
+) -> Outcome {
     let t = Theme::get(ui.ctx());
     let external = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
     if basket.is_empty() && !dragging && !external {
@@ -42,8 +47,9 @@ pub(super) fn section(ui: &mut Ui, basket: &[PathBuf], dragging: bool) -> Outcom
     let heading = format!("BASKET · {}", basket.len());
     if theme::side_heading(ui, &heading) {
         for (i, p) in basket.iter().enumerate() {
-            let is_dir = p.is_dir();
-            let missing = !is_dir && !p.exists();
+            // Never stat here: this runs every frame (see `Probe`).
+            let is_dir = found.get(p) == Some(&Found::Folder);
+            let missing = found.get(p) == Some(&Found::Missing);
             let g = if is_dir {
                 glyph::FOLDER
             } else {
@@ -74,7 +80,13 @@ pub(super) fn section(ui: &mut Ui, basket: &[PathBuf], dragging: bool) -> Outcom
                     action = Some(BasketAction::Remove(i));
                 }
                 ui.separator();
-                if ui.button("Clear basket").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLEAR,
+                        "Clear basket",
+                    ))
+                    .clicked()
+                {
                     action = Some(BasketAction::Clear);
                 }
             });

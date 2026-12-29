@@ -38,7 +38,25 @@ fn run() -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other("The launcher has no installation folder."))?;
     let layout = Layout::new(root);
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().as_deref() == Some(std::ffi::OsStr::new("--select-installed-version")) {
+    let first = arguments.next();
+    // The uninstaller stops cloud drives left running; it waits, and there's no window to see.
+    if first.as_deref() == Some(std::ffi::OsStr::new("--disconnect-cloud-drives")) {
+        let state = layout.load()?;
+        let Some(v) = layout.choose(state.state())? else {
+            return Ok(());
+        };
+        let status = Command::new(layout.version_exe(&v))
+            .arg("--disconnect-cloud-drives")
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "Some cloud drives couldn't be stopped ({status})."
+            )))
+        };
+    }
+    if first.as_deref() == Some(std::ffi::OsStr::new("--select-installed-version")) {
         let version = match (arguments.next(), arguments.next()) {
             (Some(version), None) => version.into_string().map_err(|_| {
                 std::io::Error::new(
@@ -55,8 +73,9 @@ fn run() -> std::io::Result<()> {
         };
         return layout.select_installed_version(&version);
     }
-    LOG.set(layout.root.join("launcher.log")).ok();
-    let _ = std::fs::write(LOG.get().unwrap(), "");
+    if let Some(dir) = lucis_rover_services::logging::default_dir() {
+        lucis_rover_services::logging::init(dir, "LucisRover.Launcher", Default::default());
+    }
     let mut state = layout.load()?;
     let mut failed: Vec<String> = Vec::new();
     loop {
@@ -156,18 +175,12 @@ fn started_ok(layout: &Layout, v: &str, mut child: Child) -> std::io::Result<boo
     Ok(true)
 }
 
-static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
 fn log(line: &str) {
-    use std::io::Write;
-    if let Some(p) = LOG.get()
-        && let Ok(mut f) = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(p)
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    lucis_rover_services::logging::write(
+        lucis_rover_services::logging::Level::Information,
+        "launcher",
+        line,
+    );
 }
 
 /// Shows a message box, unless `LUCIS_ROVER_LAUNCHER_QUIET` is set (tests); always logged.
@@ -176,5 +189,5 @@ fn message(text: &str) {
     if std::env::var_os("LUCIS_ROVER_LAUNCHER_QUIET").is_some() {
         return;
     }
-    lucis_rover_platform::desktop::show_warning("Lucis Rover File Manager", text);
+    lucis_rover_platform::desktop::show_warning("Lucis Rover", text);
 }

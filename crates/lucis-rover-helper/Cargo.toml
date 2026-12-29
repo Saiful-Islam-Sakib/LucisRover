@@ -11,6 +11,7 @@ workspace = true
 lucis-rover-index.workspace = true
 lucis-rover-launcher.workspace = true
 lucis-rover-platform.workspace = true
+lucis-rover-services.workspace = true
 lucis-rover-storage.workspace = true
 serde_json.workspace = true
 

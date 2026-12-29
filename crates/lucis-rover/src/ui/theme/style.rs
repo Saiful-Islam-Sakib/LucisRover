@@ -20,19 +20,28 @@ impl Theme {
         }
     }
 
-    /// The theme for the user's settings. `backdrop` says whether a Windows backdrop material
-    /// is actually active (it needs Windows 11 22H2).
-    pub fn resolve(s: &crate::settings::Settings, backdrop: bool) -> Self {
-        use crate::settings::{AccentSource, FileIcons};
-        let dark = Self::is_dark(s.theme);
-        let accent = match s.accent {
+    /// The accent colour `source` gives with these settings; `None` means the color scheme's.
+    pub fn accent_of(
+        s: &crate::settings::Settings,
+        source: crate::settings::AccentSource,
+    ) -> Option<Color32> {
+        use crate::settings::AccentSource;
+        match source {
             AccentSource::Palette => None,
             AccentSource::Windows => windows_accent(),
             AccentSource::Custom => {
                 let [r, g, b] = s.accent_color;
                 Some(Color32::from_rgb(r, g, b))
             }
-        };
+        }
+    }
+
+    /// The theme for the user's settings. `backdrop` says whether a Windows backdrop material
+    /// is actually active (it needs Windows 11 22H2).
+    pub fn resolve(s: &crate::settings::Settings, backdrop: bool) -> Self {
+        use crate::settings::FileIcons;
+        let dark = Self::is_dark(s.theme);
+        let accent = Self::accent_of(s, s.accent);
         Self::build(Look {
             dark,
             density: s.density,
@@ -120,12 +129,12 @@ impl Theme {
         w.noninteractive.corner_radius = r5;
         w.inactive.bg_fill = self.chrome;
         w.inactive.weak_bg_fill = self.chrome;
-        w.inactive.bg_stroke = Stroke::new(1.0, self.line);
+        w.inactive.bg_stroke = Stroke::new(1.0, self.stroke);
         w.inactive.fg_stroke = Stroke::new(1.0, self.text);
         w.inactive.corner_radius = r5;
         w.hovered.bg_fill = self.pressed;
         w.hovered.weak_bg_fill = self.pressed;
-        w.hovered.bg_stroke = Stroke::new(1.0, self.faint);
+        w.hovered.bg_stroke = Stroke::new(1.0, self.stroke);
         w.hovered.fg_stroke = Stroke::new(1.5, self.text);
         w.hovered.corner_radius = r5;
         w.hovered.expansion = 0.0;
@@ -137,7 +146,7 @@ impl Theme {
         w.active.expansion = 0.0;
         w.open.bg_fill = self.hover;
         w.open.weak_bg_fill = self.hover;
-        w.open.bg_stroke = Stroke::new(1.0, self.line);
+        w.open.bg_stroke = Stroke::new(1.0, self.stroke);
         w.open.fg_stroke = Stroke::new(1.0, self.text);
         w.open.corner_radius = r5;
         if liquid {
@@ -155,7 +164,7 @@ impl Theme {
             let w = &mut v.widgets;
             w.inactive.bg_fill = chip;
             w.inactive.weak_bg_fill = chip;
-            w.inactive.bg_stroke = Stroke::new(1.0, self.line);
+            w.inactive.bg_stroke = Stroke::new(1.0, self.stroke);
             w.noninteractive.bg_fill = field;
         }
         s.visuals = v;

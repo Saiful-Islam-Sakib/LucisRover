@@ -89,6 +89,21 @@ impl Job {
         Ok(job)
     }
 
+    /// Drops the kill-on-close limit, so members outlive this job's last handle.
+    pub(super) fn release(&self) -> io::Result<()> {
+        let info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: the owned job and initialized native layout remain valid for this call.
+        unsafe {
+            SetInformationJobObject(
+                self.handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                size_of_val(&info) as u32,
+            )
+        }
+        .map_err(crate::error::io_error)
+    }
+
     pub(super) fn handle(&self) -> HANDLE {
         HANDLE(self.handle.as_raw_handle())
     }

@@ -2,40 +2,60 @@
 
 use std::path::PathBuf;
 
+use super::{markdown::state::Session, table::state::Session as TableSession};
 use crate::services::{
     highlight,
     plugins::Snapshot,
-    preview::{self, PreviewContent, PreviewData},
+    preview::{
+        self, PreviewContent, PreviewData,
+        markdown::Markdown,
+        table::{PAGE_SIZES, Page, Table},
+    },
     tasks::{self, CancelToken, Task},
     wake::Wake,
 };
+use lucis_rover_ops::osfs;
 
 #[derive(Default)]
 pub(super) struct PreviewModel {
     pub(super) open: bool,
-    task: Option<Task<Result<PreviewData, String>>>,
+    task: Option<Task<Result<Loaded, String>>>,
     pub(super) loading: bool,
     pub(super) data: Option<PreviewData>,
     pub(super) error: Option<String>,
+    pub(super) markdown: Option<Session>,
+    pub(super) table: Option<TableSession>,
+    /// Rows per table page; kept for the app session so each table opens the same way.
+    table_rows: Option<usize>,
     requested: Option<Requested>,
+}
+
+struct Loaded {
+    data: PreviewData,
+    markdown: Option<Result<Markdown, String>>,
+    table: Option<Result<(Table, Page), String>>,
 }
 
 struct Requested {
     path: PathBuf,
     plugins: Snapshot,
+    wake: Wake,
 }
 
 impl PreviewModel {
     fn start(
         &mut self,
         wake: &Wake,
-        work: impl FnOnce(&CancelToken) -> Result<PreviewData, String> + Send + 'static,
+        work: impl FnOnce(&CancelToken) -> Result<Loaded, String> + Send + 'static,
     ) {
+        self.remember_rows();
         self.task = None;
         self.open = true;
         self.loading = true;
         self.data = None;
         self.error = None;
+        self.markdown = None;
+        self.table = None;
         self.requested = None;
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
@@ -52,7 +72,9 @@ impl PreviewModel {
         let requested = Requested {
             path: path.clone(),
             plugins: plugins.clone(),
+            wake: wake.clone(),
         };
+        let rows = self.rows();
         self.start(wake, move |cancel| {
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
@@ -61,12 +83,24 @@ impl PreviewModel {
             if cancel.is_cancelled() {
                 return Err("Preview cancelled.".into());
             }
+            let table = table_page(&data, rows, cancel);
+            let markdown = match &data.content {
+                PreviewContent::Text(text) if preview::markdown::supports(&data.path) => {
+                    Some(Markdown::parse(text))
+                }
+                _ => None,
+            };
             if let PreviewContent::Text(text) = &mut data.content
+                && !matches!(table, Some(Ok(_)))
                 && let Some(spans) = highlight::spans(&data.path, text, dark)
             {
                 data.content = PreviewContent::Code(std::mem::take(text), spans);
             }
-            Ok(data)
+            Ok(Loaded {
+                data,
+                markdown,
+                table,
+            })
         });
         self.requested = Some(requested);
     }
@@ -93,9 +127,23 @@ impl PreviewModel {
         self.task = None;
         self.loading = false;
         match result {
-            Ok(Ok(data)) => {
+            Ok(Ok(Loaded {
+                data,
+                markdown,
+                table,
+            })) => {
                 self.error = None;
                 self.data = Some(data);
+                self.markdown = markdown.map(Session::new);
+                match table {
+                    Some(Ok((table, page))) => {
+                        let wake = self.requested.as_ref().map(|r| r.wake.clone());
+                        let wake = wake.unwrap_or_else(|| Wake::new(|_| {}));
+                        self.table = Some(TableSession::new(table, page, self.rows(), &wake));
+                    }
+                    Some(Err(error)) => self.error = Some(error),
+                    None => {}
+                }
             }
             Ok(Err(error)) => {
                 self.data = None;
@@ -110,13 +158,47 @@ impl PreviewModel {
     }
 
     pub(super) fn close(&mut self) {
+        self.remember_rows();
         self.task = None;
         self.open = false;
         self.loading = false;
         self.data = None;
         self.error = None;
+        self.markdown = None;
+        self.table = None;
         self.requested = None;
     }
+
+    pub(super) fn rows(&self) -> usize {
+        self.table_rows.unwrap_or(PAGE_SIZES[0])
+    }
+
+    pub(super) fn remember_rows(&mut self) {
+        if let Some(table) = &self.table {
+            self.table_rows = Some(table.size);
+        }
+    }
+}
+
+/// Opens CSV/TSV files as a paged table unless a plugin or folder preview owns them.
+fn table_page(
+    data: &PreviewData,
+    rows: usize,
+    cancel: &CancelToken,
+) -> Option<Result<(Table, Page), String>> {
+    if !preview::table::supports(&data.path)
+        || matches!(
+            data.content,
+            PreviewContent::Plugin(..) | PreviewContent::Folder(_)
+        )
+        || !osfs::symlink_metadata(&data.path).is_ok_and(|m| m.file_type().is_file())
+    {
+        return None;
+    }
+    Some(Table::open(&data.path).and_then(|table| {
+        let page = table.page((0, table.start), 0, rows, cancel)?;
+        Ok((table, page))
+    }))
 }
 
 #[cfg(test)]
@@ -127,21 +209,22 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    fn data(name: &str) -> PreviewData {
-        PreviewData {
+    fn data(name: &str) -> Loaded {
+        let data = PreviewData {
             path: PathBuf::from(name),
             size: None,
             modified: None,
             content: PreviewContent::Info(name.into()),
             props: Vec::new(),
+        };
+        Loaded {
+            data,
+            markdown: None,
+            table: None,
         }
     }
 
-    type Controlled = (
-        Sender<Result<PreviewData, String>>,
-        CancelToken,
-        Receiver<()>,
-    );
+    type Controlled = (Sender<Result<Loaded, String>>, CancelToken, Receiver<()>);
 
     fn controlled(model: &mut PreviewModel) -> Controlled {
         let (result, rx) = mpsc::channel();

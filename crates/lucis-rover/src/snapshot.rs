@@ -18,6 +18,8 @@
 //!
 //! `LUCIS_ROVER_TEST_SCENE`, `LUCIS_ROVER_TEST_ENTRIES` and
 //! `LUCIS_ROVER_TEST_VIEWPORT` optionally assert the resulting UI.
+//! `LUCIS_ROVER_SNAPSHOT_EMBED` draws tool windows inside the main window, so the single
+//! captured frame shows them (website pictures).
 //! `<out>.report.txt` records the actual renderer, scene, viewport, listing count and capture readiness.
 
 use std::{
@@ -57,6 +59,8 @@ pub(crate) enum Scene {
     About,
     Dual,
     GoTo,
+    Markdown,
+    Table,
     Archive,
 }
 
@@ -69,6 +73,8 @@ impl Scene {
             Self::About => "about",
             Self::Dual => "dual",
             Self::GoTo => "goto",
+            Self::Markdown => "markdown",
+            Self::Table => "table",
             Self::Archive => "archive",
         }
     }
@@ -81,6 +87,8 @@ impl Scene {
             "about" => Ok(Self::About),
             "dual" => Ok(Self::Dual),
             "goto" => Ok(Self::GoTo),
+            "markdown" => Ok(Self::Markdown),
+            "table" => Ok(Self::Table),
             "archive" => Ok(Self::Archive),
             _ => Err(format!("unknown expected scene {value:?}")),
         }
@@ -199,6 +207,10 @@ impl Snapshot {
             .and_then(|v| v.parse().ok())
             .map(Duration::from_millis)
             .unwrap_or(Duration::from_secs(3));
+        // Website pictures capture one frame, so tool windows draw inside the main window.
+        if std::env::var_os("LUCIS_ROVER_SNAPSHOT_EMBED").is_some() {
+            cc.egui_ctx.set_embed_viewports(true);
+        }
         let mut snapshot = Self::new(out, &script, delay);
         snapshot.renderer = if cc.gl.is_some() {
             "glow"

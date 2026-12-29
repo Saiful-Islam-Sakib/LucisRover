@@ -17,12 +17,64 @@ use crate::{
     services::snippets::Snippet,
     settings::ViewMode,
     theme::{self, Theme, glyph},
+    ui::widgets::{command_button_width, group_break_width},
+    views::strip_fit::Fit,
 };
 
 const COMMANDS_H: f32 = 49.0;
 const TITLE_H: f32 = 54.0;
 const STATUS_H: f32 = 32.0;
 pub(crate) const DETAILS_W: f32 = 256.0;
+
+/// The edit commands: on the strip, or in the More menu when the pane is too narrow.
+const EDIT_COMMANDS: [(char, &str, Cmd); 5] = [
+    (glyph::CUT, "Cut", Cmd::CutItems),
+    (glyph::COPY, "Copy", Cmd::CopyItems),
+    (glyph::PASTE, "Paste", Cmd::Paste),
+    (glyph::RENAME, "Rename", Cmd::Rename),
+    (glyph::DELETE, "Delete", Cmd::Trash),
+];
+
+/// Picks the [`Fit`] step for a strip as wide as `ui`, from the same widths the buttons use.
+fn strip_fit(ui: &Ui, plugins: usize) -> Fit {
+    const GAP: f32 = 3.0;
+    // Room kept between the left and right parts, so they never touch.
+    const SEPARATION: f32 = 16.0;
+    let icon = 32.0 + GAP;
+    let group = group_break_width(ui) + GAP;
+    let pads = if Theme::get(ui.ctx()).liquid.is_some() {
+        2.0 * 3.0
+    } else {
+        0.0
+    };
+    let command = |label: &str, chevron: bool| command_button_width(ui, true, label, chevron) + GAP;
+    let needed = |fit: Fit| {
+        let primary = |l: &'static str| if fit.primary_labels() { l } else { "" };
+        let secondary = |l: &'static str| if fit.secondary_labels() { l } else { "" };
+        // With nothing on the left there is no left pill either.
+        let mut left = if fit.new_inline() {
+            pads + command(primary("New folder"), false)
+        } else {
+            0.0
+        };
+        if fit.edit_inline() {
+            left += group + EDIT_COMMANDS.len() as f32 * icon;
+        }
+        if fit.tools_inline() {
+            left += group + command(secondary("Terminal"), false);
+            if plugins > 0 {
+                left += group + plugins as f32 * icon;
+            }
+        }
+        let mut right =
+            pads + icon + command(primary("View"), true) + command(primary("Sort"), true);
+        if fit.details_button() {
+            right += command(secondary("Details"), false);
+        }
+        left + SEPARATION + right
+    };
+    Fit::choose(ui.max_rect().width(), needed)
+}
 
 enum StripAction {
     Cmd(Cmd),
@@ -116,9 +168,6 @@ impl App {
     // ---- command strip ----------------------------------------------------------------
 
     fn command_strip(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let narrow = ui.max_rect().width() < 640.0;
-        // Secondary labels go first when space runs short (wider fonts, split panes).
-        let medium = ui.max_rect().width() < 1120.0;
         let has_dir = self.current(s).is_some();
         let has_sel = self.pane(s).selection_summary().0 > 0;
         let source = Source::Toolbar {
@@ -143,73 +192,76 @@ impl App {
             lucis_rover_plugins::Place::Toolbar,
             None,
         );
+        const PILL_H: f32 = 37.0;
+        const GAP: f32 = 3.0;
+        let fit = strip_fit(ui, plugin_buttons.len());
         let mut layout = Layout::left_to_right(Align::Center);
         layout.main_wrap = false;
-        const PILL_H: f32 = 37.0;
         ui.with_layout(layout, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let mut slot = theme::GlassSlot::begin(ui);
-            let label = |l: &'static str| if narrow { "" } else { l };
-            let label2 = |l: &'static str| if medium { "" } else { l };
-            if theme::command_button(
-                ui,
-                Some(glyph::NEW_FOLDER),
-                label("New folder"),
-                false,
-                false,
-                info(Cmd::NewFolder).enabled(source),
-            )
-            .on_hover_text(tip("New folder", Cmd::NewFolder))
-            .clicked()
-            {
-                action = Some(StripAction::Cmd(Cmd::NewFolder));
-            }
-            theme::group_break(ui, &mut slot, PILL_H);
-            for (g, name, cmd) in [
-                (glyph::CUT, "Cut", Cmd::CutItems),
-                (glyph::COPY, "Copy", Cmd::CopyItems),
-                (glyph::PASTE, "Paste", Cmd::Paste),
-                (glyph::RENAME, "Rename", Cmd::Rename),
-                (glyph::DELETE, "Delete", Cmd::Trash),
-            ] {
-                if theme::icon_button(ui, g, info(cmd).enabled(source))
-                    .on_hover_text(tip(name, cmd))
-                    .clicked()
+            ui.spacing_mut().item_spacing.x = GAP;
+            let label = |l: &'static str| if fit.primary_labels() { l } else { "" };
+            let label2 = |l: &'static str| if fit.secondary_labels() { l } else { "" };
+            // Every left-side item needs `new_inline`; without it the left pill is left out.
+            if fit.new_inline() {
+                let mut slot = theme::GlassSlot::begin(ui);
+                if theme::command_button(
+                    ui,
+                    Some(glyph::NEW_FOLDER),
+                    label("New folder"),
+                    false,
+                    false,
+                    info(Cmd::NewFolder).enabled(source),
+                )
+                .on_hover_text(tip("New folder", Cmd::NewFolder))
+                .clicked()
                 {
-                    action = Some(StripAction::Cmd(cmd));
+                    action = Some(StripAction::Cmd(Cmd::NewFolder));
                 }
-            }
-            theme::group_break(ui, &mut slot, PILL_H);
-            if theme::command_button(
-                ui,
-                Some(glyph::TERMINAL),
-                label2("Terminal"),
-                false,
-                false,
-                info(Cmd::Terminal).enabled(source),
-            )
-            .on_hover_text(tip("Open terminal here", Cmd::Terminal))
-            .clicked()
-            {
-                action = Some(StripAction::Cmd(Cmd::Terminal));
-            }
-            if !plugin_buttons.is_empty() && !narrow {
-                theme::group_break(ui, &mut slot, PILL_H);
-                for b in &plugin_buttons {
-                    let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
-                    let hover = match sc {
-                        Some(sc) => format!("{} ({sc}) - {} plugin", b.title, b.plugin_name),
-                        None => format!("{} - {} plugin", b.title, b.plugin_name),
-                    };
-                    if theme::icon_button(ui, b.icon, has_dir)
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        action = Some(StripAction::Plugin(b.r.clone()));
+                if fit.edit_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    for (g, name, cmd) in EDIT_COMMANDS {
+                        if theme::icon_button(ui, g, info(cmd).enabled(source))
+                            .on_hover_text(tip(name, cmd))
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(cmd));
+                        }
                     }
                 }
+                if fit.tools_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    if theme::command_button(
+                        ui,
+                        Some(glyph::TERMINAL),
+                        label2("Terminal"),
+                        false,
+                        false,
+                        info(Cmd::Terminal).enabled(source),
+                    )
+                    .on_hover_text(tip("Open terminal here", Cmd::Terminal))
+                    .clicked()
+                    {
+                        action = Some(StripAction::Cmd(Cmd::Terminal));
+                    }
+                }
+                if !plugin_buttons.is_empty() && fit.tools_inline() {
+                    theme::group_break(ui, &mut slot, PILL_H);
+                    for b in &plugin_buttons {
+                        let sc = b.shortcut.map(|k| ctx.format_shortcut(&k));
+                        let hover = match sc {
+                            Some(sc) => format!("{} ({sc}) - {} plugin", b.title, b.plugin_name),
+                            None => format!("{} - {} plugin", b.title, b.plugin_name),
+                        };
+                        if theme::icon_button(ui, b.icon, has_dir)
+                            .on_hover_text(hover)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Plugin(b.r.clone()));
+                        }
+                    }
+                }
+                slot.end_pill(ui, PILL_H, 1.1);
             }
-            slot.end_pill(ui, PILL_H, 1.1);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
@@ -217,6 +269,54 @@ impl App {
                 let more = theme::icon_button(ui, glyph::MORE, true).on_hover_text("More");
                 Popup::menu(&more).show(|ui| {
                     ui.set_min_width(230.0);
+                    // Commands the strip folded away for lack of width.
+                    if !fit.new_inline() {
+                        let button = crate::ui::widgets::icon_text(
+                            crate::theme::glyph::NEW_FOLDER,
+                            "New folder",
+                        )
+                        .shortcut_text(shortcut_text(ui.ctx(), Cmd::NewFolder));
+                        if ui
+                            .add_enabled(info(Cmd::NewFolder).enabled(source), button)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(Cmd::NewFolder));
+                        }
+                    }
+                    if !fit.edit_inline() {
+                        for (_, l, cmd) in EDIT_COMMANDS {
+                            let button = Button::new(crate::theme::mi(l))
+                                .shortcut_text(shortcut_text(ui.ctx(), cmd));
+                            if ui.add_enabled(info(cmd).enabled(source), button).clicked() {
+                                action = Some(StripAction::Cmd(cmd));
+                            }
+                        }
+                    }
+                    if !fit.tools_inline() {
+                        let button = crate::ui::widgets::icon_text(
+                            crate::theme::glyph::TERMINAL,
+                            "Open terminal here",
+                        )
+                        .shortcut_text(shortcut_text(ui.ctx(), Cmd::Terminal));
+                        if ui
+                            .add_enabled(info(Cmd::Terminal).enabled(source), button)
+                            .clicked()
+                        {
+                            action = Some(StripAction::Cmd(Cmd::Terminal));
+                        }
+                        for b in &plugin_buttons {
+                            if ui
+                                .add_enabled(has_dir, Button::new(&b.title))
+                                .on_hover_text(format!("{} plugin", b.plugin_name))
+                                .clicked()
+                            {
+                                action = Some(StripAction::Plugin(b.r.clone()));
+                            }
+                        }
+                    }
+                    if !fit.edit_inline() || !fit.tools_inline() {
+                        ui.separator();
+                    }
                     for (l, cmd) in [
                         ("Select all", Cmd::SelectAll),
                         ("Copy path", Cmd::CopyPath),
@@ -224,7 +324,10 @@ impl App {
                         ("Redo", Cmd::Redo),
                     ] {
                         if ui
-                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .add(
+                                Button::new(crate::theme::mi(l))
+                                    .shortcut_text(shortcut_text(ui.ctx(), cmd)),
+                            )
                             .clicked()
                         {
                             action = Some(StripAction::Cmd(cmd));
@@ -243,7 +346,10 @@ impl App {
                         ("Open as administrator", Cmd::RunAsAdmin),
                     ] {
                         if ui
-                            .add(Button::new(l).shortcut_text(shortcut_text(ui.ctx(), cmd)))
+                            .add(
+                                Button::new(crate::theme::mi(l))
+                                    .shortcut_text(shortcut_text(ui.ctx(), cmd)),
+                            )
                             .clicked()
                         {
                             action = Some(StripAction::Cmd(cmd));
@@ -252,8 +358,11 @@ impl App {
                     ui.separator();
                     if ui
                         .add(
-                            Button::new("Settings")
-                                .shortcut_text(shortcut_text(ui.ctx(), Cmd::OpenSettings)),
+                            crate::ui::widgets::icon_text(
+                                crate::theme::glyph::SETTINGS,
+                                "Settings",
+                            )
+                            .shortcut_text(shortcut_text(ui.ctx(), Cmd::OpenSettings)),
                         )
                         .clicked()
                     {
@@ -261,16 +370,17 @@ impl App {
                     }
                 });
                 let details_on = self.preferences.settings.details_pane;
-                if theme::command_button(
-                    ui,
-                    Some(glyph::PANE),
-                    label2("Details"),
-                    false,
-                    details_on,
-                    true,
-                )
-                .on_hover_text(tip("Details pane", Cmd::ToggleDetailsPane))
-                .clicked()
+                if fit.details_button()
+                    && theme::command_button(
+                        ui,
+                        Some(glyph::PANE),
+                        label2("Details"),
+                        false,
+                        details_on,
+                        true,
+                    )
+                    .on_hover_text(tip("Details pane", Cmd::ToggleDetailsPane))
+                    .clicked()
                 {
                     action = Some(StripAction::Cmd(Cmd::ToggleDetailsPane));
                 }
@@ -504,7 +614,7 @@ impl App {
             }
             if search.busy {
                 dot(ui);
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(text("Searching…".to_owned()));
             }
             if let Some(note) = st.and_then(|status| status.note.as_deref()) {
@@ -630,7 +740,7 @@ impl App {
         match pane.state() {
             LoadState::Loading => {
                 dot(ui);
-                ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                crate::ui::widgets::busy_ring(ui, 12.0);
                 ui.label(text(format!("Loading… {total}")));
             }
             LoadState::Ready { elapsed, skipped } => {
@@ -718,21 +828,51 @@ impl App {
                 ui.label(RichText::new(display_path(&err.path)).color(t.muted));
                 ui.scope(|ui| {
                     ui.set_max_width(ui.available_width().min(520.0));
-                    crate::ui::widgets::error_text(ui, t.faint, &err.detail);
+                    crate::ui::widgets::message_bar(
+                        ui,
+                        crate::ui::widgets::Severity::Info,
+                        &err.detail,
+                    );
                 });
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 260.0).max(0.0) / 2.0);
-                    if ui.button("Retry").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::REFRESH,
+                            "Retry",
+                        ))
+                        .clicked()
+                    {
                         action = Some(0);
                     }
-                    if ui.add_enabled(can_back, Button::new("Go back")).clicked() {
+                    if ui
+                        .add_enabled(
+                            can_back,
+                            crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Go back"),
+                        )
+                        .clicked()
+                    {
                         action = Some(1);
                     }
-                    if err.kind == FsErrorKind::NotADirectory && ui.button("Open file").clicked() {
+                    if err.kind == FsErrorKind::NotADirectory
+                        && ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::OPEN,
+                                "Open file",
+                            ))
+                            .clicked()
+                    {
                         action = Some(2);
                     }
-                    if needs_sign_in && ui.button("Sign in…").clicked() {
+                    if needs_sign_in
+                        && ui
+                            .add(crate::ui::widgets::icon_text(
+                                crate::theme::glyph::SIGN_IN,
+                                "Sign in…",
+                            ))
+                            .clicked()
+                    {
                         action = Some(3);
                     }
                 });
@@ -772,30 +912,30 @@ impl App {
                     }
                 }
             });
-            ui.vertical_centered(|ui| {
-                ui.add_space(rect.height() * 0.2);
-                if loading {
-                    ui.add(egui::Spinner::new().size(22.0).color(t.muted));
-                    return;
-                }
-                let (g, msg) = if !filter.is_empty() {
-                    (glyph::FILTER, format!("No items match \"{filter}\""))
-                } else if total > 0 {
-                    (
-                        glyph::INFO,
-                        "Only hidden items here — press Ctrl+H to show them".to_owned(),
-                    )
-                } else {
-                    (glyph::FOLDER, "This folder is empty".to_owned())
-                };
-                ui.label(
-                    RichText::new(g.to_string())
-                        .font(theme::icon_font(34.0))
-                        .color(t.faint),
-                );
-                ui.add_space(10.0);
-                ui.label(RichText::new(msg).color(t.muted));
-            });
+            if loading {
+                crate::ui::widgets::placeholder_rows(ui, "Loading this folder…");
+            } else {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(rect.height() * 0.2);
+                    let (g, msg) = if !filter.is_empty() {
+                        (glyph::FILTER, format!("No items match \"{filter}\""))
+                    } else if total > 0 {
+                        (
+                            glyph::INFO,
+                            "Only hidden items here — press Ctrl+H to show them".to_owned(),
+                        )
+                    } else {
+                        (glyph::FOLDER, "This folder is empty".to_owned())
+                    };
+                    ui.label(
+                        RichText::new(g.to_string())
+                            .font(theme::icon_font(34.0))
+                            .color(t.faint),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(msg).color(t.muted));
+                });
+            }
             if let Some(c) = cmd {
                 self.navigation.active = s;
                 self.run(c);
@@ -848,7 +988,8 @@ fn notice_label(ui: &mut Ui, text: &str, t: &Theme) {
                 .size(t.small())
                 .color(t.warn),
         )
-        .truncate(),
+        .truncate()
+        .show_tooltip_when_elided(false),
     )
     .on_hover_text(message.details.as_deref().unwrap_or(&message.summary));
 }

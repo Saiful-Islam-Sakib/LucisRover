@@ -15,6 +15,9 @@ struct State {
     allow_stop: AtomicBool,
     stopped: AtomicBool,
     dropped_running: AtomicBool,
+    writers_accepted: AtomicBool,
+    released: AtomicBool,
+    killed: AtomicBool,
 }
 
 struct Fake {
@@ -47,8 +50,11 @@ impl Process for Fake {
         }
     }
 
-    fn stop(&mut self) -> Result<control::Stop, String> {
+    fn stop(&mut self, accept_open_writers: bool) -> Result<control::Stop, String> {
         self.state.stop_calls.fetch_add(1, Ordering::AcqRel);
+        self.state
+            .writers_accepted
+            .store(accept_open_writers, Ordering::Release);
         if !self.state.allow_stop.load(Ordering::Acquire) {
             return Err("injected process exit cannot be confirmed".into());
         }
@@ -63,8 +69,19 @@ impl Process for Fake {
         Ok(control::Stop::Requested)
     }
 
-    fn letter(&self) -> char {
-        'Z'
+    fn root(&self) -> std::path::PathBuf {
+        crate::cloud::drive_root('Z')
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        self.state.released.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn kill(&mut self) -> Result<(), String> {
+        self.state.killed.store(true, Ordering::Release);
+        self.state.stopped.store(true, Ordering::Release);
+        Ok(())
     }
 }
 
@@ -119,11 +136,36 @@ fn native_cloud_cache_command_uses_the_literal_path_not_its_trimmed_alias() {
         values: Default::default(),
         root: String::new(),
         letter: Some('Z'),
+        folder: None,
         automount: false,
         read_only: true,
     };
-    let command = mount_command(&rc, &conn, 'Z', PathBuf::from(r"C:\owned\cache. ")).unwrap();
+    let command = mount_command(
+        &rc,
+        &conn,
+        &Target::Letter('Z'),
+        PathBuf::from(r"C:\owned\cache. "),
+    )
+    .unwrap();
     let args: Vec<_> = command.get_args().collect();
+    assert!(args.contains(&std::ffi::OsStr::new("Z:")));
+    assert!(args.contains(&std::ffi::OsStr::new("--network-mode")));
+    let folder = PathBuf::from(r"C:\owned\Cloud drives\Owned test");
+    let at_folder = mount_command(
+        &rc,
+        &conn,
+        &Target::Folder(folder.clone()),
+        PathBuf::from(r"C:\owned\cache"),
+    )
+    .unwrap();
+    let folder_args: Vec<_> = at_folder.get_args().collect();
+    // Network mode and volume names work only with drive letters.
+    assert!(folder_args.contains(&folder.as_os_str()));
+    assert!(
+        !folder_args
+            .iter()
+            .any(|a| *a == "--network-mode" || *a == "--volname" || *a == "Z:")
+    );
     let cache = args
         .windows(2)
         .find(|args| args[0] == "--cache-dir")
@@ -141,7 +183,7 @@ fn native_cloud_cache_command_uses_the_literal_path_not_its_trimmed_alias() {
             0xd800,
         ])),
     ] {
-        let error = mount_command(&rc, &conn, 'Z', cache).unwrap_err();
+        let error = mount_command(&rc, &conn, &Target::Letter('Z'), cache).unwrap_err();
         assert!(error.contains("cloud cache path"), "{error}");
     }
 }
@@ -159,13 +201,13 @@ fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     );
     assert_eq!(
         updates.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Status::On('Z')
+        Status::On(crate::cloud::drive_root('Z'))
     );
     control.stop();
     let Status::Error(error) = updates.recv_timeout(Duration::from_secs(10)).unwrap() else {
         panic!("An unconfirmed stop was not reported");
     };
-    assert!(error.contains("Ownership and cache were retained"));
+    assert!(error.contains("The drive and its cached files were kept"));
     assert!(task.try_take().is_none());
     thread::sleep(POLL + Duration::from_millis(20));
     assert_eq!(state.stop_calls.load(Ordering::Acquire), 1);
@@ -176,6 +218,51 @@ fn failed_stop_keeps_the_same_process_without_automatic_retry_or_abandonment() {
     assert_eq!(state.stop_calls.load(Ordering::Acquire), 2);
     assert!(state.stopped.load(Ordering::Acquire));
     assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_visible_drive_accepts_open_writers_only_after_disconnect_anyway() {
+    let state = Arc::new(State::default());
+    let (control, updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: true,
+        },
+        Duration::from_secs(45),
+    );
+    assert_eq!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(crate::cloud::drive_root('Z'))
+    );
+    control.stop();
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Error(_)
+    ));
+    assert!(!state.writers_accepted.load(Ordering::Acquire));
+    state.allow_stop.store(true, Ordering::Release);
+    control.accept_open_writers();
+    control.stop();
+    finish(&mut task).unwrap();
+    assert!(state.writers_accepted.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_drive_that_never_appeared_stops_without_waiting_for_open_writers() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    let (control, _updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: false,
+        },
+        Duration::from_secs(45),
+    );
+    control.stop();
+    finish(&mut task).unwrap();
+    assert!(state.writers_accepted.load(Ordering::Acquire));
 }
 
 #[test]
@@ -316,4 +403,89 @@ fn queued_uploads_keep_the_process_owned_until_drain_and_actual_exit() {
     finish(&mut task).unwrap();
     assert!(state.stopped.load(Ordering::Acquire));
     assert!(!state.dropped_running.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_mount_folder_must_be_new_or_empty_and_its_parent_is_created() {
+    struct Owned(PathBuf);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root =
+        Owned(std::env::temp_dir().join(format!("lucis-mount-folder-{}", std::process::id())));
+    let target = root.0.join("Cloud drives").join("Files");
+    prepare_folder(&target).unwrap();
+    assert!(root.0.join("Cloud drives").is_dir() && !target.exists());
+    std::fs::create_dir(&target).unwrap();
+    prepare_folder(&target).unwrap();
+    assert!(
+        !target.exists(),
+        "an empty leftover folder is removed for rclone"
+    );
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("kept.txt"), b"x").unwrap();
+    assert!(
+        prepare_folder(&target)
+            .unwrap_err()
+            .contains("already has files")
+    );
+    assert!(target.join("kept.txt").exists());
+    assert!(prepare_folder(std::path::Path::new("relative")).is_err());
+}
+
+#[test]
+fn a_kept_drive_is_released_without_stopping_and_force_ends_a_draining_one() {
+    let state = Arc::new(State::default());
+    let fake = |state: &Arc<State>| Fake {
+        state: state.clone(),
+        ready_error: false,
+        visible: true,
+    };
+    let (control, updates, mut task) = start(fake(&state), Duration::from_secs(45));
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.release();
+    assert_eq!(finish(&mut task), Ok(Ended::Released));
+    assert!(state.released.load(Ordering::Acquire));
+    assert_eq!(state.stop_calls.load(Ordering::Acquire), 0);
+
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    state.queued.store(3, Ordering::Release);
+    let (control, updates, mut task) = start(fake(&state), Duration::from_secs(45));
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::On(_)
+    ));
+    control.accept_open_writers();
+    control.stop();
+    assert!(matches!(
+        updates.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Status::Draining { queued: 3, .. }
+    ));
+    control.force();
+    assert_eq!(finish(&mut task), Ok(Ended::Forced));
+    assert!(state.killed.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_drive_that_never_appeared_is_stopped_rather_than_kept() {
+    let state = Arc::new(State::default());
+    state.allow_stop.store(true, Ordering::Release);
+    let (control, _updates, mut task) = start(
+        Fake {
+            state: state.clone(),
+            ready_error: false,
+            visible: false,
+        },
+        Duration::from_secs(45),
+    );
+    control.release();
+    assert_eq!(finish(&mut task), Ok(Ended::Stopped));
+    assert!(!state.released.load(Ordering::Acquire));
+    assert!(state.writers_accepted.load(Ordering::Acquire));
 }

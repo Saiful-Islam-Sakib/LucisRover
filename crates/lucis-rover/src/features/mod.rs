@@ -1,3 +1,4 @@
+pub(crate) mod activity;
 pub(crate) mod archive;
 pub(crate) mod basket;
 pub(crate) mod bookmarks;

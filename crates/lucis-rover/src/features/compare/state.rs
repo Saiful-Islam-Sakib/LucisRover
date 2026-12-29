@@ -112,6 +112,11 @@ pub(crate) struct Compare {
 }
 
 impl Compare {
+    /// A scan the user started (not the quiet refresh after a change).
+    pub(crate) fn scanning(&self) -> bool {
+        self.scan.is_some() && !self.quiet_scan
+    }
+
     pub(super) fn new(left: Option<PathBuf>, right: Option<PathBuf>) -> Self {
         let s = |p: Option<PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
         Self {

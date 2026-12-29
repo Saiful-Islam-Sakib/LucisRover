@@ -5,7 +5,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     pin::Pin,
     sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::{
@@ -21,12 +21,48 @@ use windows::Win32::{
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
         Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+            GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_TYPE_BYTE, PIPE_WAIT,
         },
         Threading::{CreateEventW, ResetEvent, WaitForSingleObject},
     },
+    UI::WindowsAndMessaging::AllowSetForegroundWindow,
 };
+
+/// Opens an existing local pipe for reading and writing, waiting up to `wait` while its server
+/// is busy with another client. `Ok(None)` when no server has created it.
+pub fn open_existing(name: &OsStr, wait: Duration) -> io::Result<Option<File>> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let deadline = Instant::now() + wait;
+    loop {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name)
+        {
+            Ok(file) => return Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Lets the process serving `pipe` bring its window to the front. Windows allows that only to
+/// the program the user just started, which may pass the right on.
+pub fn allow_server_foreground(pipe: &File) -> io::Result<()> {
+    let mut id = 0;
+    // SAFETY: the borrowed pipe handle stays open for the call and the output is writable.
+    unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut id) }
+        .map_err(io::Error::other)?;
+    // SAFETY: takes a process id by value; no pointers are involved.
+    unsafe { AllowSetForegroundWindow(id) }.map_err(io::Error::other)
+}
 
 pub fn connect_client(pipe_name: &OsStr) -> Result<File, String> {
     let pipe_name = crate::wstr::wide_checked(pipe_name)
@@ -130,6 +166,13 @@ impl Server {
             return Ok(());
         }
         operation.complete(result, control).map(|_| ())
+    }
+
+    /// Ends the current client's connection so the next client can connect.
+    pub fn disconnect(&mut self) -> io::Result<()> {
+        // SAFETY: the pipe stays owned, and every operation on it completed or was drained
+        // before the borrow that started it ended.
+        unsafe { DisconnectNamedPipe(self.handle()) }.map_err(io::Error::other)
     }
 
     pub fn client_process_id(&self) -> io::Result<u32> {

@@ -149,7 +149,7 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
         });
         if let Some(e) = &ed.error {
             ui.add_space(8.0);
-            crate::ui::widgets::error_text(ui, t.danger, e);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
         ui.add_space(16.0);
         ui.horizontal(|ui| {
@@ -166,7 +166,15 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
                 delete = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::ui::widgets::ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if crate::ui::widgets::ghost_button(
+                    ui,
+                    &t,
+                    Some(crate::theme::glyph::CLOSE),
+                    "Cancel",
+                    false,
+                )
+                .clicked()
+                {
                     close = true;
                 }
                 ui.add_space(6.0);

@@ -54,7 +54,7 @@ pub(super) fn show(
         options_row(ui, d, &t);
         ui.add_space(10.0);
         if let Some(error) = &d.error {
-            crate::ui::widgets::error_text(ui, t.warn, error);
+            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         } else if let Some(scan) = &d.scan {
             scanning(ui, scan, &t);
         } else if d.groups.is_empty() {
@@ -92,7 +92,7 @@ fn options_row(ui: &mut Ui, d: &mut DupFinder, t: &Theme) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if d.scan.is_some() {
-                if ghost_button(ui, t, None, "Stop", false).clicked() {
+                if ghost_button(ui, t, Some(crate::theme::glyph::STOP), "Stop", false).clicked() {
                     d.stop();
                 }
             } else if ghost_button(ui, t, Some(glyph::REFRESH), "Scan again", false).clicked() {
@@ -126,18 +126,8 @@ fn scanning(ui: &mut Ui, scan: &Scan, t: &Theme) {
     card(ui, t, 140.0, |ui| {
         ui.add_space(30.0);
         ui.vertical_centered(|ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label(RichText::new(label).color(t.text));
-            });
-            ui.add_space(10.0);
-            let bar = egui::ProgressBar::new(frac.unwrap_or(0.0))
-                .desired_width(420.0)
-                .fill(t.accent);
-            ui.add(if frac.is_none() {
-                bar.animate(true)
-            } else {
-                bar
+            ui.allocate_ui(egui::vec2(420.0, 0.0), |ui| {
+                crate::ui::widgets::progress_row(ui, &label, frac, "")
             });
         });
     });
@@ -183,7 +173,12 @@ fn results(ui: &mut Ui, d: &mut DupFinder, t: &Theme, reveal: &mut Option<PathBu
                     ("Keep the shortest path", Keep::ShortestPath),
                     ("Clear selection", Keep::None),
                 ] {
-                    if ui.button(label).clicked() {
+                    let g = if matches!(rule, Keep::None) {
+                        crate::theme::glyph::CLEAR
+                    } else {
+                        crate::theme::glyph::CHECK
+                    };
+                    if ui.add(crate::ui::widgets::icon_text(g, label)).clicked() {
                         d.keep(rule);
                     }
                 }
@@ -333,7 +328,7 @@ fn footer(
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, t, None, "Close", false).clicked() {
+            if ghost_button(ui, t, Some(crate::theme::glyph::CLOSE), "Close", false).clicked() {
                 *close = true;
             }
             ui.add_space(6.0);

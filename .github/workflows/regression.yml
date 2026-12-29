@@ -24,7 +24,7 @@ jobs:
   ui-smoke:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           # Reuses the Checks cache (a superset of this build) without saving a copy of its own.
@@ -39,7 +39,7 @@ jobs:
         run: ./scripts/ui-smoke.ps1 -Renderer wgpu -Viewport 1024x760 -Out "$env:RUNNER_TEMP/ui-smoke"
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-smoke
           path: ${{ runner.temp }}/ui-smoke
@@ -47,7 +47,7 @@ jobs:
   perf:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache-key: debug

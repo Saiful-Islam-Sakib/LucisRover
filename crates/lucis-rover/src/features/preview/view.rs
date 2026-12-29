@@ -14,34 +14,41 @@ pub(crate) struct PreviewState {
     texture: Option<TextureHandle>,
     /// Laid-out highlighted code, built once per preview.
     code: Option<Arc<Galley>>,
+    markdown: super::markdown::view::View,
 }
 
 pub(super) enum Action {
     Open(PathBuf, bool),
+    Web(url::Url),
+    Report(String),
+    TableLayout(PathBuf, crate::settings::TableLayout),
 }
 
 pub(super) fn show(
     ctx: &egui::Context,
     preview: &mut PreviewState,
     plugins: &crate::services::plugins::Snapshot,
+    layouts: &[(PathBuf, crate::settings::TableLayout)],
 ) -> Vec<Action> {
     preview.poll(ctx, plugins);
     if !preview.state.open {
         return Vec::new();
     }
-    let mut open = true;
     let mut actions = Vec::new();
-    egui::Window::new("Quick Look")
-        .open(&mut open)
-        .default_size([760.0, 620.0])
-        .resizable(true)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "quick-look",
+        "Quick Look",
+        [760.0, 620.0],
+        [420.0, 300.0],
+        None,
+        |ui| {
             if preview.state.loading {
                 ui.spinner();
                 ui.label("Loading preview…");
             }
             if let Some(error) = &preview.state.error {
-                crate::ui::widgets::error_text(ui, egui::Color32::LIGHT_RED, error);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
             }
             if let Some(data) = &mut preview.state.data {
                 ui.horizontal(|ui| {
@@ -51,7 +58,13 @@ pub(super) fn show(
                     } else {
                         ui.label("Folder");
                     }
-                    if ui.button("Open").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::OPEN,
+                            "Open",
+                        ))
+                        .clicked()
+                    {
                         actions.push(Action::Open(
                             data.path.clone(),
                             matches!(&data.content, PreviewContent::Folder(_)),
@@ -60,9 +73,12 @@ pub(super) fn show(
                 });
                 if let Some(modified) = data.modified {
                     ui.label(
-                        RichText::new(format!("Modified: {}", crate::ui::formatting::format_time(modified)))
-                            .small()
-                            .weak(),
+                        RichText::new(format!(
+                            "Modified: {}",
+                            crate::ui::formatting::format_time(modified)
+                        ))
+                        .small()
+                        .weak(),
                     );
                 }
                 if !data.props.is_empty() {
@@ -78,6 +94,24 @@ pub(super) fn show(
                         });
                 }
                 ui.separator();
+                if let Some(table) = &mut preview.state.table {
+                    let remembered = layouts
+                        .iter()
+                        .find(|(p, _)| *p == data.path)
+                        .map(|(_, l)| l);
+                    if let Some(layout) = super::table::view::show(ui, table, remembered) {
+                        actions.push(Action::TableLayout(data.path.clone(), layout));
+                    }
+                    return;
+                }
+                if let Some(markdown) = &mut preview.state.markdown {
+                    preview
+                        .markdown
+                        .show(ui, markdown, &data.path, &mut actions);
+                    if !markdown.is_source() {
+                        return;
+                    }
+                }
                 match &mut data.content {
                     PreviewContent::Text(text) => {
                         egui::ScrollArea::both().show(ui, |ui| {
@@ -132,7 +166,11 @@ pub(super) fn show(
                                 });
                             ui.add_space(6.0);
                         }
-                        ui.label(RichText::new(format!("Preview by the {source} plugin")).small().weak());
+                        ui.label(
+                            RichText::new(format!("Preview by the {source} plugin"))
+                                .small()
+                                .weak(),
+                        );
                         egui::ScrollArea::both().show(ui, |ui| {
                             let mut text = out.text.as_str();
                             let edit = egui::TextEdit::multiline(&mut text)
@@ -157,7 +195,8 @@ pub(super) fn show(
                     }
                 }
             }
-        });
+        },
+    );
     if !open {
         preview.close();
     }
@@ -174,6 +213,7 @@ impl PreviewState {
     ) {
         self.texture = None;
         self.code = None;
+        self.markdown = Default::default();
         self.state.request(
             path,
             crate::theme::Theme::get(ctx).dark,
@@ -192,8 +232,13 @@ impl PreviewState {
         {
             self.texture = None;
             self.code = None;
+            self.markdown = Default::default();
         }
-        let Some(id) = self.state.poll() else {
+        let generation = self.state.poll();
+        if let (Some(markdown), Some(data)) = (&mut self.state.markdown, &self.state.data) {
+            markdown.poll(&data.path, &crate::ui::repaint::wake(ctx));
+        }
+        let Some(id) = generation else {
             return;
         };
         self.texture = match self.state.data.as_ref().map(|d| &d.content) {
@@ -222,5 +267,27 @@ impl PreviewState {
         self.state.close();
         self.texture = None;
         self.code = None;
+        self.markdown = Default::default();
+    }
+
+    pub(crate) fn rendered_markdown_ready(&self) -> bool {
+        self.state
+            .markdown
+            .as_ref()
+            .is_some_and(|session| session.rendered())
+    }
+
+    pub(crate) fn table_ready(&self) -> bool {
+        self.state.table.is_some()
+    }
+
+    pub(crate) fn loading(&self) -> bool {
+        self.state.loading
+            || self.state.table.as_ref().is_some_and(|table| table.busy())
+            || self
+                .state
+                .markdown
+                .as_ref()
+                .is_some_and(|session| session.loading_image())
     }
 }

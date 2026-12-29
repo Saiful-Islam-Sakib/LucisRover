@@ -13,8 +13,8 @@ use windows::{
         },
         System::Threading::{
             GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessTimes, INFINITE,
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, TerminateProcess,
-            WaitForSingleObject,
+            OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
         },
         UI::{
             Shell::{
@@ -72,6 +72,17 @@ impl OwnedProcess {
     /// Observes a fresh PID only after verifying its immutable creation time.
     /// This handle has query/synchronization access, not termination access.
     pub fn observe_verified(id: u32, created: u64) -> io::Result<Self> {
+        Self::open_verified(id, created, PROCESS_ACCESS_RIGHTS(0))
+    }
+
+    /// Takes back a process this app started and released earlier (see
+    /// `RunningProcess::release`), after verifying its immutable creation time. Unlike
+    /// `observe_verified`, the handle can also terminate it.
+    pub fn reclaim_verified(id: u32, created: u64) -> io::Result<Self> {
+        Self::open_verified(id, created, PROCESS_TERMINATE)
+    }
+
+    fn open_verified(id: u32, created: u64, extra: PROCESS_ACCESS_RIGHTS) -> io::Result<Self> {
         if id == 0 || created == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -81,7 +92,7 @@ impl OwnedProcess {
         // SAFETY: Windows validates the numeric PID; no effects are dispatched through it.
         let handle = unsafe {
             OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | extra,
                 false,
                 id,
             )

@@ -78,14 +78,23 @@ pub(super) fn open(cwd: &Path, rows: u16, cols: u16) -> Result<Opened, String> {
     let cwd = lucis_rover_platform::wstr::wide_path_checked(cwd)
         .map_err(|error| format!("Invalid terminal working directory: {error}"))?;
     let cwd = lucis_rover_platform::wstr::from_wide_os(&cwd);
-    let shell = if std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pwsh.exe").is_file()))
-    {
-        "pwsh.exe"
-    } else {
-        "powershell.exe"
+    // PowerShell 7 where it is installed on `PATH`, otherwise Windows PowerShell. Both are
+    // started by full path, so a copy next to the app is never run.
+    let pwsh = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("pwsh.exe"))
+            .find(|exe| exe.is_absolute() && exe.is_file())
+    });
+    let (shell, program) = match pwsh {
+        Some(pwsh) => ("pwsh.exe", pwsh),
+        None => (
+            "powershell.exe",
+            crate::platform::system_info::system_tool(
+                crate::platform::system_info::SystemTool::PowerShell,
+            )?,
+        ),
     };
-    let mut command = CommandBuilder::new(shell);
+    let mut command = CommandBuilder::new(program);
     command.arg("-NoLogo");
     command.cwd(&cwd);
     open_command(command, shell, rows, cols)

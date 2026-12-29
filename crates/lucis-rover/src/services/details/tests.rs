@@ -190,7 +190,7 @@ fn actual_pane_refresh_reloads_same_path_bytes_and_metadata_without_losing_selec
     use lucis_rover_core::pane::{LoadState, Pane};
     fn wait(pane: &mut Pane) {
         let deadline = Instant::now() + TIMEOUT;
-        while matches!(pane.state(), LoadState::Loading) {
+        while pane.is_listing() {
             assert!(
                 Instant::now() < deadline,
                 "Directory listing did not finish"

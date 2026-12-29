@@ -59,36 +59,37 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
         }
     }
     let mut act = None;
-    if d.confirm.is_none() && !quit_modal && !ctx.egui_wants_keyboard_input() {
-        ctx.input_mut(|i| {
-            act = if i.consume_key(Modifiers::NONE, Key::F8)
-                || i.consume_key(Modifiers::ALT, Key::ArrowDown)
-            {
-                Some(Act::Next)
-            } else if i.consume_key(Modifiers::NONE, Key::F7)
-                || i.consume_key(Modifiers::ALT, Key::ArrowUp)
-            {
-                Some(Act::Prev)
-            } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
-                Some(Act::Undo)
-            } else if i.consume_key(Modifiers::COMMAND, Key::S) {
-                Some(Act::SaveAll)
-            } else if i.consume_key(Modifiers::NONE, Key::Escape) {
-                Some(Act::Close)
-            } else {
-                None
-            };
-        });
-    }
-    let mut open = true;
-    egui::Window::new("Compare files")
-        .id(Id::unique("file-diff"))
-        .open(&mut open)
-        .default_size([1240.0, 760.0])
-        .min_size([720.0, 420.0])
-        .resizable(true)
-        .collapsible(false)
-        .show(ctx, |ui| body(ui, d, &t, &mut act));
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "file-diff",
+        "Compare files",
+        [1240.0, 760.0],
+        [720.0, 420.0],
+        None,
+        |ui| {
+            // Shortcuts come from this window's own keyboard input.
+            if d.confirm.is_none() && !quit_modal && !ui.ctx().egui_wants_keyboard_input() {
+                ui.ctx().input_mut(|i| {
+                    act = if i.consume_key(Modifiers::NONE, Key::F8)
+                        || i.consume_key(Modifiers::ALT, Key::ArrowDown)
+                    {
+                        Some(Act::Next)
+                    } else if i.consume_key(Modifiers::NONE, Key::F7)
+                        || i.consume_key(Modifiers::ALT, Key::ArrowUp)
+                    {
+                        Some(Act::Prev)
+                    } else if i.consume_key(Modifiers::COMMAND, Key::Z) {
+                        Some(Act::Undo)
+                    } else if i.consume_key(Modifiers::COMMAND, Key::S) {
+                        Some(Act::SaveAll)
+                    } else {
+                        None
+                    };
+                });
+            }
+            body(ui, d, &t, &mut act);
+        },
+    );
     if !open {
         act = Some(Act::Close);
     }
@@ -115,10 +116,19 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
                 {
                     choice = Some(true);
                 }
-                if ghost_button(ui, &t, None, "Don't save", false).clicked() {
+                if ghost_button(
+                    ui,
+                    &t,
+                    Some(crate::theme::glyph::DELETE),
+                    "Don't save",
+                    false,
+                )
+                .clicked()
+                {
                     choice = Some(false);
                 }
-                if ghost_button(ui, &t, None, "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked()
+                {
                     d.confirm = None;
                 }
             });
@@ -242,10 +252,10 @@ fn body(ui: &mut Ui, d: &mut FileDiff, t: &Theme, act: &mut Option<Act>) {
             "Type or paste two file paths, then press Compare.",
         );
     } else if matches!(d.content, Content::Loading(_)) {
-        ui.put(
-            Rect::from_center_size(rect.center(), Vec2::splat(28.0)),
-            egui::Spinner::new(),
-        );
+        let area = Rect::from_center_size(rect.center(), Vec2::new(260.0, 40.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            crate::ui::widgets::progress_row(ui, "Loading the files…", None, "")
+        });
     } else if matches!(d.content, Content::Text(_)) {
         text_body(ui, rect, d, t, act);
     } else {
@@ -465,7 +475,10 @@ fn side_header(
         );
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         if child
-            .add_enabled(!saving, egui::Button::new("Save"))
+            .add_enabled(
+                !saving,
+                crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save"),
+            )
             .on_hover_text("Save this side (Ctrl+S saves both)")
             .clicked()
         {

@@ -120,6 +120,28 @@ pub mod vec {
     }
 }
 
+pub mod option {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(
+        path: &Option<PathBuf>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match path {
+            Some(path) => serializer.serialize_some(&Borrowed(path)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<PathBuf>, D::Error> {
+        Option::<Stored>::deserialize(deserializer)?
+            .map(Stored::into_path)
+            .transpose()
+    }
+}
+
 pub mod pairs {
     use super::*;
 

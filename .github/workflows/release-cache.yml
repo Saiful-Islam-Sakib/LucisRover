@@ -10,6 +10,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - .cargo/**
+      - rust-toolchain.toml
       - crates/**/Cargo.toml
       - .github/actions/setup/action.yml
   schedule:
@@ -27,7 +28,7 @@ jobs:
   warm:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache-key: release

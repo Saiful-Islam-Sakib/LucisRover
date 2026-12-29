@@ -18,7 +18,12 @@ flowchart LR
     App -->|"UAC + validated local IPC"| Helper["lucis-rover-helper"]
     Helper -->|"identity and protocol"| Storage["lucis-rover-storage"]
     Helper --> Platform
+    Helper --> Index
+    Helper --> Launcher
+    Launcher --> Services
+    Launcher --> Platform
     Services --> Core
+    Services --> Ops
     Services --> Platform
     Ops --> Core
     Ops --> Platform
@@ -27,7 +32,9 @@ flowchart LR
     Content --> Core
     Content --> Platform
     Plugins --> Platform
-    Platform --> Storage
+    Platform -->|"Windows only"| Storage
+    Platform --> Core
+    Storage --> Core
     Release["lucis-rover-release"] -->|"signs update artifacts"| Launcher
 ```
 
@@ -64,7 +71,7 @@ flowchart TD
 | Accepted mutation → admission/shutdown | [`app/admission.rs`](../../crates/lucis-rover/src/app/admission.rs), [`app/shutdown.rs`](../../crates/lucis-rover/src/app/shutdown.rs). | Close waits for actual owned effects and explicit recovery instead of dropping uncertain outcomes. |
 | Filesystem path → provider → listing | [`core/provider.rs`](../../crates/lucis-rover-core/src/provider.rs), [`features/archive/`](../../crates/lucis-rover/src/features/archive). | Virtual archive members never become fake native mutation targets. |
 | Preferences/session → protected store | [`app/bootstrap.rs`](../../crates/lucis-rover/src/app/bootstrap.rs), [`services/stores/config.rs`](../../crates/lucis-rover/src/services/stores/config.rs). | Invalid or future-version settings are retained for review; saves are revisioned. |
-| App → privileged helper | [`lucis-rover-helper`](../../crates/lucis-rover-helper/src/main.rs), [`lucis-rover-storage`](../../crates/lucis-rover-storage/src/lib.rs). | Narrow typed, validated request with UAC; UI itself does not elevate. |
+| App → privileged helper | [`lucis-rover-helper`](../../crates/lucis-rover-helper/src/main.rs), [`lucis-rover-storage`](../../crates/lucis-rover-storage/src/lib.rs). | Narrow typed, validated request with UAC; UI itself does not elevate for privileged work (sole exception: the user command "Open a new window as administrator", `Cmd::RunAsAdmin`; see ADR 0004). |
 | Signed update → app → launcher | [`services/update.rs`](../../crates/lucis-rover/src/services/update.rs), [`UPDATES.md`](../UPDATES.md). | Trusted hash/signature and version state must precede launch; external tools are excluded. |
 
 ## Lookup index

@@ -6,6 +6,7 @@ mod components;
 mod dispatch;
 mod folder_sizes;
 mod frame;
+mod instance;
 mod keyboard;
 mod launches;
 mod layout;
@@ -18,8 +19,9 @@ mod shell;
 mod shutdown;
 mod state;
 mod tabs;
+mod windows;
 mod work;
 
 pub(crate) use admission::Mutation;
 pub use state::App;
-pub(crate) use state::{NOTICE_TIME, Navigation, Side, Tab};
+pub(crate) use state::{NOTICE_TIME, Navigation, Side, Tab, WindowNav};

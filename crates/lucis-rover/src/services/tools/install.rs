@@ -5,6 +5,7 @@ use crate::platform::process::{
 };
 
 use super::{Comp, Info, reads};
+use crate::platform::system_info::{SystemTool, system_tool};
 
 #[derive(Default)]
 pub(super) struct InstallOutcome {
@@ -29,7 +30,7 @@ fn install_using(
     comp: Comp,
     info: &Info,
     run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
-    elevate: impl FnOnce(&str, &str) -> Result<u32, String>,
+    elevate: impl FnOnce(&Path, &str) -> Result<u32, String>,
 ) -> Result<InstallOutcome, String> {
     install_using_with_rclone(comp, info, run, elevate, super::rclone::install_latest)
 }
@@ -38,7 +39,7 @@ fn install_using_with_rclone(
     comp: Comp,
     info: &Info,
     run: impl FnOnce(&mut Command, usize) -> Result<MutationOutput, RunError>,
-    elevate: impl FnOnce(&str, &str) -> Result<u32, String>,
+    elevate: impl FnOnce(&Path, &str) -> Result<u32, String>,
     install_rclone: impl FnOnce() -> Result<(), String>,
 ) -> Result<InstallOutcome, String> {
     match comp {
@@ -65,7 +66,8 @@ fn install_using_with_rclone(
             } else {
                 "--install --no-distribution"
             };
-            checked_elevation_exit("wsl.exe", elevate("wsl.exe", args)?)?;
+            let wsl = system_tool(SystemTool::Wsl)?;
+            checked_elevation_exit(SystemTool::Wsl.file_name(), elevate(&wsl, args)?)?;
             Ok(InstallOutcome::default())
         }
         _ => {
@@ -131,8 +133,8 @@ fn accepted(
     Ok(InstallOutcome { warnings })
 }
 
-fn elevated_code(executable: &str, args: &str) -> Result<u32, String> {
-    let process = OwnedProcess::elevated_visible(Path::new(executable), OsStr::new(args)).map_err(|error| {
+fn elevated_code(executable: &Path, args: &str) -> Result<u32, String> {
+    let process = OwnedProcess::elevated_visible(executable, OsStr::new(args)).map_err(|error| {
         if error.kind() == io::ErrorKind::Interrupted {
             "Cancelled.".to_owned()
         } else {
@@ -154,8 +156,10 @@ fn checked_elevation_exit(executable: &str, code: u32) -> Result<(), String> {
     }
 }
 
-pub(super) fn elevated(executable: &str, args: &str) -> Result<(), String> {
-    checked_elevation_exit(executable, elevated_code(executable, args)?)
+/// Runs a Windows program elevated, by full path, and checks its exit code.
+pub(super) fn elevated(tool: SystemTool, args: &str) -> Result<(), String> {
+    let path = system_tool(tool)?;
+    checked_elevation_exit(tool.file_name(), elevated_code(&path, args)?)
 }
 
 #[cfg(test)]
@@ -311,7 +315,7 @@ mod tests {
                     panic!("WSL must use its visible elevated owner");
                 },
                 |executable, args| {
-                    assert_eq!(executable, "wsl.exe");
+                    assert_eq!(executable, system_tool(SystemTool::Wsl).unwrap());
                     assert_eq!(
                         args,
                         if installed {

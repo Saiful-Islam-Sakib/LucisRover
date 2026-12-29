@@ -22,6 +22,10 @@ pub(crate) struct Storage {
     /// Disk management is switched on (mirrors `settings.disk_management`).
     pub(super) manage: bool,
     pub(super) disk_op: Option<crate::features::disk_management::state::DiskOp>,
+    /// Remembered Linux mounts to re-check after a scan: a stopped WSL drops them silently.
+    pub(super) recheck: Vec<LinuxMount>,
+    /// The running Linux check was started by a scan, so a confirmed mount needs no notice.
+    pub(super) quiet_check: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -107,7 +111,11 @@ pub(super) fn linux_mount_block(
     if disk.removable || matches!(disk.bus, BusKind::Usb | BusKind::Sd | BusKind::Mmc) {
         return Some("WSL disk mounting does not support USB/SD removable devices.");
     }
-    if disk.partitions.iter().any(|part| part.ptype.is_system()) {
+    if disk
+        .partitions
+        .iter()
+        .any(|part| crate::diskmgmt_ui::marks_windows_disk(&part.ptype))
+    {
         return Some("A disk containing a Windows system partition is protected.");
     }
     if snap.volumes.iter().any(|volume| {

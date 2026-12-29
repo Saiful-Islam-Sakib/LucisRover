@@ -50,6 +50,8 @@ pub mod system_info;
 #[cfg(windows)]
 pub mod tcp;
 #[cfg(windows)]
+pub mod uninstall_entry;
+#[cfg(windows)]
 pub mod window_input;
 #[cfg(windows)]
 pub mod wstr;

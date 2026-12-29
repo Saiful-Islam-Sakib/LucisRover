@@ -30,6 +30,7 @@ impl App {
         let icons = &self.services.icons;
         let plugins = self.features.plugins.active.clone();
         let plugin_cache = &mut self.features.plugins.columns;
+        let column_facts = &mut self.services.column_facts;
         let tags = &self.features.tags;
         let diff_pick = self.presentation.diff_pick.as_deref();
         let basket_n = self.features.basket.len();
@@ -53,9 +54,10 @@ impl App {
         };
 
         // Columns (Details only): name takes the remainder.
-        let mut cols = fit_columns(settings.columns, area.width());
-        let show_type = area.width() >= HIDE_TYPE_BELOW;
         let results = pane.is_results();
+        let chosen = settings.details_columns();
+        let shown = fit_columns(&chosen, results, area.width());
+        let show_type = area.width() >= HIDE_TYPE_BELOW;
         let base = pane
             .current()
             .filter(|_| !crate::tags::is_tag_query(&side.tabs.active().search.text))
@@ -69,10 +71,7 @@ impl App {
             None
         };
         let cmp = self.features.compare.as_ref().and_then(|c| c.view(s, base));
-        let show_date = area.width() >= HIDE_DATE_BELOW;
-        let meta_w = |c: &[f32; 3]| {
-            (if show_date { c[0] } else { 0.0 }) + (if show_type { c[1] } else { 0.0 }) + c[2]
-        };
+        let meta_w = |c: &[Shown]| c.iter().map(|c| c.width).sum::<f32>();
         // Plugin columns sit between Type and Size; they're dropped first when space is short.
         let mut plugin_cols = if details && show_type {
             crate::plugins_ui::columns_for(
@@ -86,14 +85,14 @@ impl App {
         while !plugin_cols.is_empty()
             && area.width()
                 - 2.0 * ROW_PAD
-                - meta_w(&cols)
+                - meta_w(&shown)
                 - plugin_cols.iter().map(|c| c.width).sum::<f32>()
                 < MIN_NAME + 60.0
         {
             plugin_cols.pop();
         }
         let plugin_w: f32 = plugin_cols.iter().map(|c| c.width).sum();
-        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&cols) - plugin_w).max(0.0);
+        let name_w = (area.width() - 2.0 * ROW_PAD - meta_w(&shown) - plugin_w).max(0.0);
 
         let mut body = area;
         if details {
@@ -104,21 +103,16 @@ impl App {
             } else {
                 Vec::new()
             };
-            let fitted_cols = cols;
             Self::header_ui(
                 ui,
                 header,
                 name_w,
-                &mut cols,
-                (show_date, show_type),
+                (&shown, &chosen),
                 (&plugin_cols, &available),
                 pane,
                 &mut out,
                 t,
             );
-            if cols != fitted_cols {
-                out.columns = Some(cols);
-            }
         }
 
         let (mut tile_w, tile_h, icon) = tile_of(view, t);
@@ -192,6 +186,7 @@ impl App {
             plugin_cols: &plugin_cols,
             plugins: &plugins,
             plugin_cache,
+            column_facts,
             tags,
             diff_pick,
             folder_sizes,
@@ -203,16 +198,14 @@ impl App {
             tips: &self.services.tips,
             any_selected,
             cursor,
-            results,
             base,
             geometry: RowGeometry {
                 details,
                 columns,
                 one_line,
                 name_w,
-                cols,
-                show_date,
-                show_type,
+                facts: wanted_facts(&shown),
+                shown,
                 icon,
             },
         };
@@ -263,8 +256,22 @@ impl App {
         {
             crate::dragdrop::target(ui, body, dir, &mut out.drop);
         }
+        if details && let Some(error) = env.column_facts.pump(&crate::ui::repaint::wake(ui.ctx())) {
+            out.notice = Some(error);
+        }
         side.scroll = (output.state.clamped_offset().y, output.inner_rect.height());
         side.cursor_rect = out.cursor_rect;
         out
+    }
+}
+
+/// Slow details the shown columns need from [`crate::services::column_facts`].
+fn wanted_facts(shown: &[Shown]) -> crate::services::column_facts::Wanted {
+    use crate::settings::DetailColumn as D;
+    let has = |c: D| shown.iter().any(|s| s.shows == c);
+    crate::services::column_facts::Wanted {
+        times: has(D::Created) || has(D::Accessed),
+        owner: has(D::Owner),
+        media: has(D::Dimensions) || has(D::Length),
     }
 }

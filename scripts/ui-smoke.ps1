@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace")]
-    [string[]]$Scenes = @("main", "palette", "settings", "about", "about-narrow", "dual", "goto", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -49,6 +49,27 @@ try {
     Set-Content -NoNewline -LiteralPath (Join-Path $fixture "right.rs") -Value 'fn main() {}'
     $fixed = [datetime]::new(2026, 1, 2, 3, 4, 0)
     Get-ChildItem -LiteralPath $fixture | ForEach-Object { $_.LastWriteTime = $fixed }
+    $markdownFixture = Join-Path $root "documents"
+    New-Item -ItemType Directory -Path $markdownFixture | Out-Null
+    @'
+# Markdown preview
+
+This is **formatted** and ~~crossed out~~.
+
+- [x] Opened in Quick Look
+
+| Name | Status |
+|---|---|
+| Markdown | Ready |
+
+![Remote example](https://example.invalid/fixture.png)
+'@ | Set-Content -LiteralPath (Join-Path $markdownFixture "readme.md")
+    (Get-Item -LiteralPath (Join-Path $markdownFixture "readme.md")).LastWriteTime = $fixed
+    $tableFixture = Join-Path $root "tables"
+    New-Item -ItemType Directory -Path $tableFixture | Out-Null
+    $rows = @("name,city,note") + (1..45 | ForEach-Object { "Item $_,City $($_ % 7),""Line one$([char]10)line two""" })
+    [IO.File]::WriteAllText((Join-Path $tableFixture "data.csv"), ($rows -join "`r`n") + "`r`n")
+    (Get-Item -LiteralPath (Join-Path $tableFixture "data.csv")).LastWriteTime = $fixed
     $archiveHost = Join-Path $root "archives"
     New-Item -ItemType Directory -Path $archiveHost | Out-Null
     $archivePath = Join-Path $archiveHost "sample.zip"
@@ -69,12 +90,17 @@ try {
 
     $scripts = @{
         main = ""
+        "main-narrow" = ""
         palette = "ctrl+shift+p|text:settings"
         settings = "ctrl+comma"
         about = "ctrl+comma"
         "about-narrow" = "ctrl+comma"
         dual = "ctrl+backslash|ctrl+l|text:$fixture|enter"
+        "dual-narrow" = "ctrl+backslash|ctrl+l|text:$fixture|enter"
         goto = "ctrl+p|text:sub"
+        markdown = "home|space"
+        table = "home|space"
+        "table-raw" = "home|space|click:129,159"
         archive = "home|ctrl+shift+p|text:Browse archive in tab|enter"
         "archive-folder" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter"
         "archive-restore" = ""
@@ -82,16 +108,21 @@ try {
         "archive-reopen" = "home|ctrl+shift+p|text:Browse archive in tab|enter|enter|ctrl+w|ctrl+shift+t"
         "archive-leave" = "home|ctrl+shift+p|text:Browse archive in tab|enter|alt+up"
         "archive-workspace" = "alt+shift+1"
+        columns = ""
+        cloud = "ctrl+shift+p|text:Add cloud connection|enter|click:373,342"
+        activity = "ctrl+shift+p|text:Show activity|enter"
+        reopen = "ctrl+comma|text:Opening Lucis Rover again"
+        window = "ctrl+n"
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
-        $startFolder = if ($isArchive) { $archiveHost } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "archive-leave") { "main" } elseif ($isArchive) { "archive" } else { $scene }
-        $expectedViewport = if ($scene -eq "about-narrow") { "640x400" } else { $Viewport }
+        $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "reopen") { "settings" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity", "window") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
         New-Item -ItemType Directory -Path $config | Out-Null
-        @{
+        $settings = @{
             git_status = $false
             content_index = $false
             remember_views = $false
@@ -101,7 +132,19 @@ try {
             everything_ipc = $false
             windows_search = $false
             folder_sizes = $false
-        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $config "settings.json")
+        }
+        if ($scene -eq "columns") {
+            # Chosen Details columns, including ones read in the background.
+            $settings.detail_columns = @(
+                @{ column = "Modified"; width = 150 },
+                @{ column = "Created"; width = 150 },
+                @{ column = "Attributes"; width = 80 },
+                @{ column = "Extension"; width = 80 },
+                @{ column = "Owner"; width = 120 },
+                @{ column = "Size"; width = 90 }
+            )
+        }
+        $settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $config "settings.json")
         $session = @{
             version = 1
             sides = @(
@@ -146,7 +189,7 @@ try {
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
         $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
         $start.Environment["LUCIS_ROVER_TEST_VIEWPORT"] = $expectedViewport
-        $expectedEntries = if ($scene -eq "dual") { 6 } elseif ($isArchive -and $scene -ne "archive") { 1 } else { 3 }
+        $expectedEntries = if ($scene -like "dual*") { 6 } elseif ($scene -eq "markdown" -or $scene -like "table*" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
         $problems = @()

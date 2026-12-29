@@ -301,9 +301,24 @@ impl App {
                 }
                 ui.separator();
                 if let Some(error) = self.services.path_completions.diagnostic() {
-                    let t = crate::theme::Theme::get(ui.ctx());
-                    crate::ui::widgets::error_text(ui, t.warn, error);
-                    if ui.small_button("Retry").clicked() {
+                    let mut retry = false;
+                    crate::ui::widgets::message_bar_with(
+                        ui,
+                        crate::ui::widgets::Severity::Warning,
+                        error,
+                        |ui| {
+                            retry = ui
+                                .add(
+                                    crate::ui::widgets::icon_text(
+                                        crate::theme::glyph::REFRESH,
+                                        "Retry",
+                                    )
+                                    .small(),
+                                )
+                                .clicked()
+                        },
+                    );
+                    if retry {
                         self.services.path_completions.retry();
                     }
                 } else if n == 0 {

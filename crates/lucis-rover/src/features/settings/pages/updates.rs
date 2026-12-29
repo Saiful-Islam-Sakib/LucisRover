@@ -38,10 +38,22 @@ pub(in crate::features::settings) fn updates_page(
             up.state.busy.is_none() && !up.state.requests_blocked,
             |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Retry restore and restart").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::REFRESH,
+                            "Retry restore and restart",
+                        ))
+                        .clicked()
+                    {
                         action = Some(UpdateAction::ResolveRestore(true));
                     }
-                    if ui.button("Keep current settings").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::CHECK,
+                            "Keep current settings",
+                        ))
+                        .clicked()
+                    {
                         action = Some(UpdateAction::ResolveRestore(false));
                     }
                 });
@@ -156,7 +168,7 @@ pub(in crate::features::settings) fn updates_page(
                         ui.label(RichText::new(b).size(t.small()).color(t.text));
                     });
                 } else if let Some(Err(e)) = &message {
-                    crate::ui::widgets::error_text(ui, t.danger, e);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
                 }
                 if !up.state.cleanup_notes.is_empty() {
                     ui.collapsing("Version cleanup details", |ui| {
@@ -233,7 +245,7 @@ pub(in crate::features::settings) fn updates_page(
         "Extra receipted versions are retired at the next start. Running, selected, legacy \
          and modified versions or files are kept.",
         |ui| {
-            ui.add(egui::Slider::new(&mut s.keep_versions, 1..=10));
+            crate::ui::widgets::slider(ui, t, &mut s.keep_versions, 1..=10, |n| n.to_string());
         },
     );
 
@@ -289,7 +301,13 @@ pub(in crate::features::settings) fn updates_page(
                     return;
                 }
                 if pending.as_deref() == Some(v.version.as_str()) {
-                    if ui.button("Cancel").clicked() {
+                    if ui
+                        .add(crate::ui::widgets::icon_text(
+                            crate::theme::glyph::CLOSE,
+                            "Cancel",
+                        ))
+                        .clicked()
+                    {
                         pending = None;
                     }
                     if ui

@@ -4,7 +4,7 @@ use lucis_rover_platform::{
     process,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
 };
@@ -31,6 +31,14 @@ pub(crate) fn download(url: &str, secs: u64, limit: usize) -> Result<Vec<u8>, St
     })
 }
 
+/// Windows' own curl, by full path, so a `curl.exe` next to the app or earlier on `PATH` is
+/// never run (the Markdown image loader does the same).
+fn system_curl() -> Result<PathBuf, String> {
+    let system =
+        std::env::var_os("SystemRoot").ok_or("Windows system directory is unavailable.")?;
+    Ok(PathBuf::from(system).join(r"System32\curl.exe"))
+}
+
 fn download_using(
     url: &str,
     secs: u64,
@@ -40,6 +48,7 @@ fn download_using(
     if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('\0') {
         return Err("Update downloads require an HTTP or HTTPS URL without NUL.".into());
     }
+    let curl = system_curl()?;
     let started = Instant::now();
     let timeout = Duration::from_secs(secs);
     for attempt in 0..3 {
@@ -47,7 +56,7 @@ fn download_using(
         if remaining.is_zero() {
             return Err("The update download deadline expired.".into());
         }
-        let mut command = Command::new("curl.exe");
+        let mut command = Command::new(&curl);
         command
             .args([
                 "--disable",
@@ -76,19 +85,15 @@ fn download_using(
         }
         if attempt == 2 {
             let message = String::from_utf8_lossy(&output.stderr[..output.stderr.len().min(4096)]);
-            return Err(format!(
-                "Update download failed ({}): {}",
-                output.status,
-                message.trim()
-            ));
+            return Err(curl_failure(output.status.code(), message.trim()));
         }
         // Retrying stdout inside curl can concatenate a partial body. Each attempt owns
         // fresh capture buffers and shares the original deadline instead.
         let delay = Duration::from_secs(attempt + 1);
         if timeout.saturating_sub(started.elapsed()) <= delay {
             return Err(format!(
-                "Update download failed ({}); its retry deadline expired.",
-                output.status
+                "{} Its retry deadline expired.",
+                curl_failure(output.status.code(), "")
             ));
         }
         drop(output);
@@ -97,10 +102,61 @@ fn download_using(
     unreachable!("the final download attempt always returns")
 }
 
+/// The same downloader reads release information and update packages, so the message names the
+/// request generically. Network failures say so in plain words before curl's own text.
+fn curl_failure(code: Option<i32>, detail: &str) -> String {
+    let what = match code {
+        // Couldn't resolve proxy or host, couldn't connect, timed out.
+        Some(5 | 6 | 7 | 28) => {
+            "Couldn't reach the server. Check the internet connection.".to_owned()
+        }
+        Some(code) => format!("The download failed (curl exit code {code})."),
+        None => "The download was stopped.".to_owned(),
+    };
+    if detail.is_empty() {
+        what
+    } else {
+        format!("{what} {detail}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn network_failures_are_named_in_plain_words() {
+        let offline =
+            super::curl_failure(Some(6), "curl: (6) Could not resolve host: api.github.com");
+        assert!(offline.starts_with("Couldn't reach the server. Check the internet connection."));
+        assert!(offline.ends_with("Could not resolve host: api.github.com"));
+        for code in [5, 7, 28] {
+            assert!(super::curl_failure(Some(code), "").starts_with("Couldn't reach"));
+        }
+        assert_eq!(
+            super::curl_failure(Some(22), ""),
+            "The download failed (curl exit code 22)."
+        );
+        assert!(!super::curl_failure(None, "").contains("Update download"));
+    }
+
     use super::*;
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn downloads_run_windows_own_curl_by_full_path() {
+        let result = download_using(
+            "https://example.invalid/package.zip",
+            10,
+            1024,
+            |command, _, _| {
+                let program = Path::new(command.get_program());
+                assert!(program.is_absolute(), "curl must be run by full path");
+                let system = std::env::var_os("SystemRoot").unwrap();
+                assert_eq!(program, Path::new(&system).join(r"System32\curl.exe"));
+                Err("stop".into())
+            },
+        );
+        assert!(result.is_err());
+    }
 
     #[test]
     fn binary_retry_discards_partial_output_and_never_uses_writable_curl_paths() {

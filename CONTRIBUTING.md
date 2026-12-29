@@ -5,19 +5,20 @@ is the running log of what is done and what is still open.
 
 ## Build and check
 
-Rust toolchain and Windows SDK requirements are in `docs/BUILDING.md`. Before every commit:
+Rust toolchain and Windows SDK requirements are in `docs/BUILDING.md`; the Rust version is
+pinned in `rust-toolchain.toml` for local builds and CI alike. Before every commit:
 
 ```powershell
-cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo fmt --all                         # CI checks with: cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 Content- and name-index tests can time out under heavy parallel load; rerun them with
 `-- --test-threads=1` before treating a timeout as a failure. For UI changes also run:
 
 ```powershell
-cargo build -p lucis-rover
+cargo build -p lucis-rover --locked
 ./scripts/ui-smoke.ps1                    # scripted scenes with asserted readiness
 ./scripts/perf-gate.ps1                   # coarse index performance budgets
 ```
@@ -29,19 +30,32 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 
 ## Rules
 
-- **Dependencies point one way:** app → services/features → ops/index/content/storage →
-  platform/core. Nothing imports the app; a feature never imports another feature's view.
+- **Dependencies point one way.** Inside the app: features/views → app-side `services/` →
+  library crates (`services/` never imports `ui`, `views`, `features` or `app`). Between crates:
+  app → launcher → services → ops/index/content/plugins → platform → storage → core (platform
+  uses storage only on Windows); the `helper` (index, launcher, platform, storage) and `release`
+  (launcher) binaries also sit on top. The exact edges are the crate table in
+  `docs/ARCHITECTURE.md`. Nothing imports the app; a feature never imports another feature's view.
 - **No `unsafe` outside `lucis-rover-platform`.** Add a safe platform API with a `// SAFETY:`
   comment on each unsafe block, then call it from an unsafe-free facade.
 - **Keep paths lossless.** Use `PathBuf`/`OsString`; convert to text only for display. Persist
   paths with `lucis_rover_core::path_serde`. Use `ops::names::same_entry` (not lexical
   comparison) when deciding whether a mutation touches the same file.
 - **Background work uses owned named tasks** (`lucis_rover_core::tasks`; `LatestQuery` for
-  reads). Never `thread::spawn` directly, never drop a result silently, and make accepted
+  reads). Never call a bare `thread::spawn` outside tests (`thread::scope`/`spawn_scoped`
+  inside an owned task body is fine), never drop a result silently, and make accepted
   mutations visible to `app/shutdown` and `app/admission`.
 - **JSON configuration goes through the protected store** in `lucis-rover-services`
   (`persistence`). Never overwrite an unreadable file with defaults.
-- **Reusable widgets live in `ui/widgets`.** Keep visual variants as parameters.
+- **Start Windows' own programs by full path.** Windows looks in the application's folder
+  before System32 for a bare name like `wsl.exe`, so use
+  `lucis_rover_platform::system_info::system_tool` (add a `SystemTool` variant for a new one).
+  Programs the user installs (`winget`, `git`, Windows Terminal) have no fixed folder and are
+  still started by name; the in-app terminal starts `pwsh.exe` from the `PATH` entry it found.
+- **UI follows `docs/DESIGN_SYSTEM.md`.** Read it before adding or changing a view. Reusable
+  widgets live in `ui/widgets`; keep visual variants as parameters. Colours, text sizes and
+  spacing come from `ui/theme`, and a test (`ui/design_rules.rs`) fails on new hard-coded colours
+  and font sizes.
 - **Bug fixes and refactors are separate commits.** A refactor commit must not change behavior.
 - **Tests:** add focused cases that fail without your change; use owned temporary folders and
   clean them up. Don't touch the real Recycle Bin, clipboard, disks or other processes in tests.
@@ -50,9 +64,10 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 
 1. Create `crates/lucis-rover/src/features/<name>/` with:
    - `state.rs`: renderer-free state and logic, with its tests;
-   - `view.rs`: the egui view. It receives bounded state and returns a typed outcome enum;
+   - `view.rs`, only if the feature draws its own view (`box_search` has none): the egui view.
+     It receives bounded state and returns a typed outcome enum;
    - `controller.rs`: `impl App` integration (opening, applying outcomes, polling tasks);
-   - `mod.rs` declaring them.
+   - `mod.rs` declaring them. Larger features may split these into subfolders.
 2. Register the module in `features/mod.rs`.
 3. Add the state field to `app/state/features.rs` (and its initial value in `app/bootstrap.rs`).
 4. If it is a dialog or window, add one line to the table in `app/overlays.rs`; that also gives
@@ -63,6 +78,10 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 7. If it persists settings, add the field to `settings` or its own protected store.
 8. Add a `docs/PROGRESS.md` entry and, if the feature is user-visible, a smoke scene in
    `scripts/ui-smoke.ps1`.
+9. Update every document the change affects in the same PR: `README.md` highlights,
+   `docs/FEATURE_GUIDE.md`, `docs/REQUIREMENTS.md`, `docs/TECHNICAL_GUIDE.md` (code map),
+   `docs/ARCHITECTURE.md`, `docs/DESIGN_SYSTEM.md` (new widget, token or UI pattern),
+   `docs/PLUGINS.md` and the `website/` pages.
 
 The checksum window is a compact example: `features/checksum/`, `app/state/features.rs`,
 `app/overlays.rs` (`Checksums`) and `commands.rs` (`Checksums`).
@@ -158,5 +177,12 @@ workflows stop with an explanatory error and you can tag or open the back-merge 
 
 ## Commits
 
-Write an imperative subject (`fix(ops): …`, `feat(core): …`). Include in the body what was
-verified and what was not exercised (hardware, administrator rights, real WSL, network).
+Use the [Gitmoji](https://gitmoji.dev) structure `<emoji> [optional-scope]: <imperative summary>`,
+for example `✨ Add login flow` or `🐛 auth: Fix token expiry`. Pick the emoji from
+`.claude/gitmojis.json`, use the Unicode emoji (not a `:shortcode:`) and keep the subject under 72
+characters. The tracked hook checks this; enable it once per clone with
+`git config core.hooksPath .githooks`. Merge, revert and fixup commits are exempt. Commits made
+before 2026-12-25 use the older `fix(ops): …` style.
+
+Include in the body what was verified and what was not exercised (hardware, administrator rights,
+real WSL, network).

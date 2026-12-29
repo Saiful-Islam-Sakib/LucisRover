@@ -26,6 +26,7 @@ fn dialog(open: bool) -> Option<Keyboard> {
 }
 
 overlay_registry! {
+    Activity: |_| None => Some(App::activity_panel),
     Bookmark: |_| None => Some(App::bookmark_popup),
     Settings: |_| None => Some(App::settings_window),
     Storage: |_| None => Some(App::storage_window),
@@ -37,12 +38,12 @@ overlay_registry! {
     Duplicates: |app| dialog(app.features.dups.is_some()) => Some(App::dups_window),
     DiskUsage: |_| None => Some(App::disk_usage_window),
     FolderCompare: |app| dialog(app.features.compare.as_ref().is_some_and(|state| state.window)) => Some(App::compare_window),
-    FileCompare: |app| dialog(app.features.file_diff.is_some()) => Some(App::file_diff_window),
-    Checksums: |app| dialog(app.features.checksums.is_some()) => Some(App::checksums_window),
+    FileCompare: |_| None => Some(App::file_diff_window),
+    Checksums: |_| None => Some(App::checksums_window),
     Pack: |app| dialog(app.features.pack.is_some()) => Some(App::pack_dialog),
     SearchFolder: |app| dialog(app.features.search_folders.dialog.is_some()) => Some(App::search_folder_dialog),
     GroupRename: |app| dialog(app.presentation.group_rename.is_some()) => Some(App::group_rename_dialog),
-    Properties: |app| dialog(app.features.props.is_open()) => Some(App::props_window),
+    Properties: |_| None => Some(App::props_window),
     Tags: |app| dialog(app.presentation.tag_editor.is_some()) => Some(App::tag_editor_window),
     Workspace: |app| dialog(app.presentation.ws_dialog.is_some()) => Some(App::ws_dialog_window),
     Preview: |_| None => Some(App::preview_window),

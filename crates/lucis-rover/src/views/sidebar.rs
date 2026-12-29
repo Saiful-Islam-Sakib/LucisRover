@@ -1,5 +1,6 @@
 //! The left sidebar: bookmarks, quick access, recent folders, drives and WSL distros.
 
+use crate::ui::widgets::ButtonRole;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align, Layout, Response, ScrollArea, Ui};
@@ -371,7 +372,7 @@ impl App {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
-                        ui.add(egui::Spinner::new().size(12.0).color(t.muted));
+                        crate::ui::widgets::busy_ring(ui, 12.0);
                         ui.label(
                             egui::RichText::new("Loading locations…")
                                 .size(t.small())
@@ -435,10 +436,10 @@ impl App {
                                 if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
-                                if ui.button("Remove from Frequent").clicked() {
+                                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNPIN, "Remove from Frequent")).clicked() {
                                     *a = Some(PlaceAction::Forget(p.clone()));
                                 }
-                                if ui.button("Clear frequent folders").clicked() {
+                                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLEAR, "Clear frequent folders")).clicked() {
                                     *a = Some(PlaceAction::ClearFrequent);
                                 }
                             },
@@ -462,7 +463,7 @@ impl App {
                                 if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
                                 }
-                                if ui.button("Clear recent folders").clicked() {
+                                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLEAR, "Clear recent folders")).clicked() {
                                     *a = Some(PlaceAction::ClearRecent);
                                 }
                             },
@@ -503,7 +504,7 @@ impl App {
                             if ui.button(theme::mi("Storage and drives…")).clicked() {
                                 *a = Some(PlaceAction::Storage);
                             }
-                            if ui.button("Rescan drives").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Rescan drives")).clicked() {
                                 *a = Some(PlaceAction::Rescan);
                             }
                         },
@@ -554,14 +555,14 @@ impl App {
                                     if look.ejectable && ui.button(theme::mi("Eject")).clicked() {
                                         *a = Some(PlaceAction::Eject(d.letter));
                                     }
-                                    if look.network.is_some() && ui.button("Disconnect…").clicked()
+                                    if look.network.is_some() && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect…")).clicked()
                                     {
                                         *a = Some(PlaceAction::Run(Cmd::DisconnectNetworkDrive));
                                     }
-                                    if ui.button("Storage and drives…").clicked() {
+                                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::STORAGE, "Storage and drives…")).clicked() {
                                         *a = Some(PlaceAction::Storage);
                                     }
-                                    if ui.button("Rescan drives").clicked() {
+                                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Rescan drives")).clicked() {
                                         *a = Some(PlaceAction::Rescan);
                                     }
                                 },
@@ -605,10 +606,10 @@ impl App {
                             if ui.button(theme::mi("Map network drive…")).clicked() {
                                 *a = Some(PlaceAction::Run(Cmd::MapNetworkDrive));
                             }
-                            if ui.button("Disconnect network drive…").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect network drive…")).clicked() {
                                 *a = Some(PlaceAction::Run(Cmd::DisconnectNetworkDrive));
                             }
-                            if ui.button("Add network location…").clicked() {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::ADD, "Add network location…")).clicked() {
                                 *a = Some(PlaceAction::Run(Cmd::AddNetworkLocation));
                             }
                         },
@@ -650,7 +651,7 @@ impl App {
                                     if ui.button(theme::mi("Edit…")).clicked() {
                                         *a = Some(PlaceAction::EditPlace(i));
                                     }
-                                    if ui.button("Remove").clicked() {
+                                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::REMOVE, "Remove")).clicked() {
                                         *a = Some(PlaceAction::RemovePlace(i));
                                     }
                                 },
@@ -739,6 +740,7 @@ impl App {
             None,
         )
         .on_hover_text("Settings (Ctrl+,)")
+        .button_role("Settings")
         .clicked()
         {
             action = Some(PlaceAction::Settings);
@@ -898,14 +900,26 @@ impl App {
                 edit.request_focus();
             }
             if let Some(e) = &r.error {
-                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Rename").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::RENAME,
+                        "Rename",
+                    ))
+                    .clicked()
+                {
                     ok = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(crate::ui::widgets::icon_text(
+                        crate::theme::glyph::CLOSE,
+                        "Cancel",
+                    ))
+                    .clicked()
+                {
                     close = true;
                 }
             });

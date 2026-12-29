@@ -26,16 +26,16 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
     let Some(v) = &health.window else {
         return None;
     };
-    let mut open = true;
     let mut read_more = false;
     let mut refresh = false;
-    egui::Window::new("Drive health")
-        .id(egui::Id::unique("drive-health"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(420.0)
-        .show(ctx, |ui| {
+    let open = crate::ui::widgets::tool_window(
+        ctx,
+        "drive-health",
+        "Drive health",
+        [460.0, 420.0],
+        [360.0, 240.0],
+        None,
+        |ui| {
             let normal = ui.visuals().text_color();
             ui.label(RichText::new(&v.title).weak());
             ui.add_space(4.0);
@@ -81,7 +81,7 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
             }
             if let Some(e) = &v.error {
                 ui.add_space(4.0);
-                crate::ui::widgets::error_text(ui, ui.visuals().error_fg_color, e);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -92,7 +92,7 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                     && ui
                         .add_enabled(
                             !health.administrator_running(),
-                            egui::Button::new("Read more (administrator)…"),
+                            crate::ui::widgets::icon_text(crate::theme::glyph::INFO, "Read more (administrator)…"),
                         )
                         .on_hover_text(
                             "Error and cycle counters from Windows. Read-only; Windows asks \
@@ -105,11 +105,12 @@ pub(super) fn show(ctx: &egui::Context, health: &Health) -> Option<Action> {
                 {
                     read_more = true;
                 }
-                if ui.button("⟳ Refresh").clicked() {
+                if crate::ui::widgets::ghost_button(ui, &crate::theme::Theme::get(ui.ctx()), Some(crate::theme::glyph::REFRESH), "Refresh", false).clicked() {
                     refresh = true;
                 }
             });
-        });
+        },
+    );
 
     if !open {
         Some(Action::Close)

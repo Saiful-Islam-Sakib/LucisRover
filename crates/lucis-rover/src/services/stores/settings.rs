@@ -240,6 +240,16 @@ pub enum OpenFolders {
     NewWindow,
 }
 
+/// What opening Lucis Rover again does while a window is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Reopen {
+    /// Open the folder as a new tab of the open window.
+    NewTab,
+    /// Open another window of the same copy, like Explorer.
+    #[default]
+    NewWindow,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Startup {
     #[default]
@@ -369,6 +379,13 @@ pub struct Settings {
     pub show_recycle_bin_controls: bool,
     pub confirm_permanent_delete: bool,
     pub warn_long_paths: bool,
+    /// Undo history limits: operations kept, saved size in MB, and age in days (0 = forever).
+    pub history_entries: u16,
+    pub history_mb: u8,
+    pub history_days: u16,
+    /// Log detail and how many months monthly log archives are kept.
+    pub log_level: lucis_rover_services::logging::Level,
+    pub log_archive_months: u8,
     pub frequent_folders: bool,
     /// Sidebar sections.
     pub side_bookmarks: bool,
@@ -379,6 +396,8 @@ pub struct Settings {
     pub side_cloud: bool,
     /// Allow new cloud connections and automatic startup connections.
     pub cloud_enabled: bool,
+    /// Cloud drives keep running after the app closes and are taken back at the next launch.
+    pub cloud_keep_connected: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
     pub windows_search: bool,
@@ -400,6 +419,7 @@ pub struct Settings {
     // Startup
     pub startup: Startup,
     pub restore_tabs: bool,
+    pub reopen: Reopen,
     // Updates
     pub update_source: UpdateSource,
     /// GitHub repository (`owner/name`); empty = the one the build was made for.
@@ -411,6 +431,12 @@ pub struct Settings {
     pub keep_versions: u8,
     /// Widths of the Date modified, Type and Size columns in Details view.
     pub columns: [f32; 3],
+    /// Details-view columns after Name, in order, with widths; `None` is the original three
+    /// (Date modified, Type, Size) sized by `columns`.
+    pub detail_columns: Option<Vec<ColumnWidth>>,
+    /// Quick Look table layouts of recently previewed CSV/TSV files, newest first.
+    #[serde(with = "lucis_rover_core::path_serde::pairs")]
+    pub table_layouts: Vec<(std::path::PathBuf, TableLayout)>,
     /// Whether we've already pointed out that Windows' long-path switch is off.
     pub long_paths_offered: bool,
     /// Algorithms ticked in the Checksums window, by name ("SHA-256", "BLAKE3", …).
@@ -429,6 +455,24 @@ pub struct Settings {
     /// Shortcut changes by command name (`Refresh`), e.g. `["Ctrl+R"]`; empty = no shortcut.
     /// Commands not listed keep their defaults.
     pub shortcuts: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Settings {
+    pub fn log_config(&self) -> lucis_rover_services::logging::Config {
+        lucis_rover_services::logging::Config {
+            level: self.log_level,
+            archive_months: u32::from(self.log_archive_months.clamp(1, 120)),
+            ..Default::default()
+        }
+    }
+
+    pub fn history_limits(&self) -> lucis_rover_ops::journal::Limits {
+        lucis_rover_ops::journal::Limits {
+            entries: usize::from(self.history_entries.clamp(10, 1000)),
+            bytes: usize::from(self.history_mb.clamp(1, 48)) * 1024 * 1024,
+            max_age: (self.history_days > 0).then(|| u64::from(self.history_days) * 24 * 60 * 60),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -484,6 +528,11 @@ impl Default for Settings {
             show_recycle_bin_controls: true,
             confirm_permanent_delete: true,
             warn_long_paths: true,
+            history_entries: 200,
+            history_mb: 32,
+            history_days: 30,
+            log_level: lucis_rover_services::logging::Level::Information,
+            log_archive_months: 12,
             frequent_folders: true,
             side_bookmarks: true,
             side_quick: true,
@@ -491,6 +540,7 @@ impl Default for Settings {
             side_tags: true,
             side_cloud: true,
             cloud_enabled: true,
+            cloud_keep_connected: true,
             side_workspaces: true,
             side_linux: true,
             windows_search: true,
@@ -506,12 +556,15 @@ impl Default for Settings {
             index_admin: false,
             startup: Startup::Home,
             restore_tabs: true,
+            reopen: Reopen::NewWindow,
             update_source: UpdateSource::GitHub,
             update_repo: String::new(),
             update_custom: String::new(),
             update_check: UpdateCheck::Notify,
             keep_versions: 3,
             columns: DEFAULT_COLUMNS,
+            detail_columns: None,
+            table_layouts: Vec::new(),
             long_paths_offered: false,
             checksum_algos: vec!["SHA-256".to_owned()],
             folder_sizes: true,
@@ -527,6 +580,111 @@ impl Default for Settings {
 
 pub const DEFAULT_COLUMNS: [f32; 3] = [160.0, 130.0, 90.0];
 
+/// A Details-view column after Name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DetailColumn {
+    Modified,
+    Type,
+    Size,
+    Created,
+    Accessed,
+    Attributes,
+    Extension,
+    Owner,
+    Dimensions,
+    Length,
+    /// The containing folder; shown in search results only.
+    Folder,
+}
+
+impl DetailColumn {
+    pub const ALL: [DetailColumn; 11] = [
+        DetailColumn::Modified,
+        DetailColumn::Type,
+        DetailColumn::Size,
+        DetailColumn::Created,
+        DetailColumn::Accessed,
+        DetailColumn::Attributes,
+        DetailColumn::Extension,
+        DetailColumn::Owner,
+        DetailColumn::Dimensions,
+        DetailColumn::Length,
+        DetailColumn::Folder,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DetailColumn::Modified => "Date modified",
+            DetailColumn::Type => "Type",
+            DetailColumn::Size => "Size",
+            DetailColumn::Created => "Date created",
+            DetailColumn::Accessed => "Date accessed",
+            DetailColumn::Attributes => "Attributes",
+            DetailColumn::Extension => "Extension",
+            DetailColumn::Owner => "Owner",
+            DetailColumn::Dimensions => "Dimensions",
+            DetailColumn::Length => "Length",
+            DetailColumn::Folder => "Folder",
+        }
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            DetailColumn::Modified | DetailColumn::Created | DetailColumn::Accessed => 160.0,
+            DetailColumn::Type | DetailColumn::Owner => 130.0,
+            DetailColumn::Folder => 200.0,
+            DetailColumn::Dimensions => 110.0,
+            DetailColumn::Size
+            | DetailColumn::Attributes
+            | DetailColumn::Extension
+            | DetailColumn::Length => 90.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ColumnWidth {
+    pub column: DetailColumn,
+    pub width: f32,
+}
+
+impl Settings {
+    /// The Details columns after Name, in order.
+    pub fn details_columns(&self) -> Vec<ColumnWidth> {
+        self.detail_columns.clone().unwrap_or_else(|| {
+            [
+                DetailColumn::Modified,
+                DetailColumn::Type,
+                DetailColumn::Size,
+            ]
+            .into_iter()
+            .zip(self.columns)
+            .map(|(column, width)| ColumnWidth { column, width })
+            .collect()
+        })
+    }
+}
+
+/// Remembered Quick Look table layouts.
+pub const TABLE_LAYOUTS: usize = 30;
+
+/// How a CSV/TSV file is shown in Quick Look: column widths and whether row 1 names the columns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableLayout {
+    pub header: bool,
+    pub widths: Vec<f32>,
+}
+
+impl Default for TableLayout {
+    fn default() -> Self {
+        Self {
+            header: true,
+            widths: Vec::new(),
+        }
+    }
+}
+
 impl Settings {
     pub const VERSION: u32 = 1;
 
@@ -540,6 +698,29 @@ impl Settings {
         for (w, d) in self.columns.iter_mut().zip(DEFAULT_COLUMNS) {
             if !w.is_finite() || !(40.0..=800.0).contains(w) {
                 *w = d;
+            }
+        }
+        if let Some(columns) = &mut self.detail_columns {
+            let mut seen = Vec::new();
+            columns.retain(|c| {
+                let new = !seen.contains(&c.column);
+                seen.push(c.column);
+                new
+            });
+            for c in columns.iter_mut() {
+                if !c.width.is_finite() || !(40.0..=800.0).contains(&c.width) {
+                    c.width = c.column.default_width();
+                }
+            }
+        }
+        self.table_layouts.truncate(TABLE_LAYOUTS);
+        for (_, layout) in &mut self.table_layouts {
+            layout.widths.truncate(4096);
+            for w in &mut layout.widths {
+                if !w.is_finite() {
+                    *w = 120.0;
+                }
+                *w = w.clamp(30.0, 1200.0);
             }
         }
         self.opacity = self.opacity.clamp(50, 100);
@@ -600,6 +781,7 @@ mod tests {
         assert!(old.confirm_permanent_delete && old.warn_long_paths);
         assert!(old.cloud_enabled);
         assert_eq!(old.renderer, RendererChoice::Automatic);
+        assert_eq!(old.reopen, Reopen::NewWindow);
 
         let legacy_delete: Settings = serde_json::from_str(r#"{"use_recycle_bin":false}"#).unwrap();
         assert!(!legacy_delete.show_recycle_bin_controls);
