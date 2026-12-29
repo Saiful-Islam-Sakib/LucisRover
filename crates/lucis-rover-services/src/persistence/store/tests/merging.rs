@@ -180,3 +180,21 @@ fn edits_made_during_a_save_go_on_top_of_the_merged_value() {
         }
     );
 }
+
+#[test]
+fn a_file_this_version_cant_read_is_kept_aside_not_merged() {
+    let fixture = Fixture::new();
+    let (mut store, _) = open(&fixture);
+    store.edit().unwrap().zoom = 1;
+    store.save().unwrap();
+    let newer = br#"{"theme": 7, "future": true}"#;
+    osfs::write(&fixture.path(), newer).unwrap();
+    store.edit().unwrap().zoom = 2;
+    store.save().unwrap();
+    assert_eq!(open(&fixture).0.value().zoom, 2);
+    let kept: Vec<_> = names(&fixture)
+        .into_iter()
+        .filter(|n| n.contains(".damaged-"))
+        .collect();
+    assert_eq!(osfs::read(&fixture.0.join(&kept[0])).unwrap(), newer);
+}
