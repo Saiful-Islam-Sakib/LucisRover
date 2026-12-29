@@ -198,3 +198,17 @@ fn a_file_this_version_cant_read_is_kept_aside_not_merged() {
         .collect();
     assert_eq!(osfs::read(&fixture.0.join(&kept[0])).unwrap(), newer);
 }
+
+#[test]
+fn large_files_get_no_good_copy() {
+    #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct Big {
+        text: String,
+    }
+    let fixture = Fixture::new();
+    let (mut store, _) =
+        JsonStore::open_recovering(&fixture.path(), 4 << 20, Big::default()).unwrap();
+    store.edit().unwrap().text = "x".repeat(GOOD_COPY_LIMIT + 1);
+    store.save().unwrap();
+    assert!(!names(&fixture).contains(&"state.json.bak".to_owned()));
+}
