@@ -552,53 +552,29 @@ impl Drop for MountFixture {
     }
 }
 
-fn preserve_mounts(owner: &mut Configuration<Vec<LinuxMount>>, storage: &mut Storage) {
-    let wake = Wake::new(|_| {});
-    owner.prepare_recovery(&storage.saved_mounts(), &wake);
-    until(|| {
-        owner.poll();
-        !owner.busy()
-    });
-    assert!(owner.reviewing());
-    owner.preserve_current(&storage.saved_mounts(), &wake);
-    until(|| {
-        owner.poll();
-        !owner.busy()
-    });
-    storage.observe_persistence(owner.error(), !owner.pending());
-    assert!(!owner.pending() && owner.error().is_none());
+fn kept_aside(fixture: &MountFixture) -> Vec<Vec<u8>> {
+    fs::read_dir(&fixture.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains(".damaged-"))
+        .map(|path| fs::read(path).unwrap())
+        .collect()
 }
 
 #[test]
-fn corrupt_mount_inputs_are_retained_without_blocking_read_only_checks() {
+fn corrupt_mount_inputs_are_kept_aside_and_never_block_mounting() {
     let mut future = serde_json::to_value(vec![LinuxMount::at(&target(), false, false)]).unwrap();
     future[0]["future_mount_options"] = serde_json::json!({"keep": true});
     for original in [b"{]".to_vec(), serde_json::to_vec(&future).unwrap()] {
         let fixture = MountFixture::new();
         fs::write(fixture.path(), &original).unwrap();
         let (mut owner, mut storage) = fixture.load();
-        assert!(storage.linux_mounts.is_empty() && storage.persistence_pending());
-        assert!(storage.persistence_error().is_some());
-        assert!(storage.ensure_action_allowed(&eject_request('Q')).is_err());
-        assert!(
-            storage
-                .ensure_action_allowed(&linux(LinuxOperation::Check))
-                .is_ok()
-        );
-        assert!(
-            storage
-                .persist_mounts_using(|value| owner.save_confirmed(value))
-                .is_err()
-        );
-        assert_eq!(fs::read(fixture.path()).unwrap(), original);
-        preserve_mounts(&mut owner, &mut storage);
-        assert!(!storage.persistence_pending() && storage.persistence_error().is_none());
-        assert!(
-            owner
-                .preserved()
-                .iter()
-                .any(|path| fs::read(path).unwrap() == original)
-        );
+        assert!(owner.take_notice().is_some());
+        assert!(storage.linux_mounts.is_empty() && storage.persistence_error().is_none());
+        assert!(kept_aside(&fixture).contains(&original));
+        storage
+            .persist_mounts_using(|value| owner.save_confirmed(value))
+            .unwrap();
         assert!(
             serde_json::from_slice::<Vec<LinuxMount>>(&fs::read(fixture.path()).unwrap())
                 .unwrap()
@@ -613,7 +589,7 @@ fn corrupt_mount_inputs_are_retained_without_blocking_read_only_checks() {
 }
 
 #[test]
-fn accepted_mount_receipts_survive_write_conflicts_recovery_and_restart_uncertainty() {
+fn accepted_mount_receipts_survive_write_conflicts_and_restart_uncertainty() {
     let fixture = MountFixture::new();
     fs::write(fixture.path(), b"[]").unwrap();
     let (mut owner, mut storage) = fixture.load();
@@ -635,24 +611,12 @@ fn accepted_mount_receipts_survive_write_conflicts_recovery_and_restart_uncertai
     assert!(accepted[0].writable && !accepted[0].uncertain);
     let competing = br#"[{"future_mount_record":"retain exact bytes"}]"#;
     fs::write(fixture.path(), competing).unwrap();
-    assert!(
-        storage
-            .persist_mounts_using(|value| owner.save_confirmed(value))
-            .is_err()
-    );
-    assert_eq!(fs::read(fixture.path()).unwrap(), competing);
-    assert_eq!(storage.saved_mounts(), accepted);
-    owner.retry();
+    storage
+        .persist_mounts_using(|value| owner.save_confirmed(value))
+        .unwrap();
     storage.observe_persistence(owner.error(), !owner.pending());
-    assert!(storage.persistence_error().is_some() && storage.persistence_pending());
-    preserve_mounts(&mut owner, &mut storage);
     assert!(!storage.persistence_pending() && storage.poll_actions().is_none());
-    assert!(
-        owner
-            .preserved()
-            .iter()
-            .any(|path| fs::read(path).unwrap() == competing)
-    );
+    assert!(kept_aside(&fixture).contains(&competing.to_vec()));
     assert_eq!(
         serde_json::from_slice::<Vec<LinuxMount>>(&fs::read(fixture.path()).unwrap()).unwrap(),
         accepted
