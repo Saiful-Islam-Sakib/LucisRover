@@ -69,9 +69,10 @@ features once it has started, for a per-user install whose recorded folder is th
 from. Per-machine installs keep the version setup wrote until setup runs again, because changing
 that entry needs administrator rights.
 
-Uninstall removes setup-tracked application files and shortcuts, not entire `app`/`downloads`
-trees. Untracked files, in-app-downloaded versions and their configuration backups can remain
-for manual review, as can the app's user configuration. An interactive uninstall asks about the
+Uninstall removes the application files and shortcuts, and the whole `app` folder: the versions
+in-app updates added, their start markers and the configuration snapshots kept for rolling back
+to them. The `downloads` folder and other untracked files remain for manual review, and the
+app's user configuration in `%APPDATA%\LucisRover` is never touched. An interactive uninstall asks about the
 optional packages that came with Lucis Rover: the bundled rclone in `tools\` (default Yes) and
 each WinGet package that setup itself installed and recorded in `optional-installs.ini`
 (default No; removed with `winget uninstall --exact --id`). Tools that were already on the PC
