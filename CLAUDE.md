@@ -145,7 +145,9 @@ imports another feature's view, and nothing imports the app.
 - **Paths stay lossless:** use `PathBuf`/`OsString` and convert to text only for display. Persist
   with `lucis_rover_core::path_serde`. Use `ops::names::same_entry`, not a lexical comparison.
 - **JSON config goes through the protected store** (`lucis-rover-services` `persistence`). Never
-  overwrite an unreadable file with defaults.
+  delete or overwrite an unreadable file: move it aside (`<name>.damaged-<random>.json`), load the
+  last good copy (`<name>.bak`) or the defaults, and say so in a notice. Never save over a file
+  from a newer version. Windows and processes share the files; saves merge (owner, 2026-12-29).
 - **Elevation:** privileged operations go only through the elevated helper, and the UI process
   never elevates itself for them. The one accepted exception is the user command "Open a new
   window as administrator" (`RunAsAdmin`, `commands.rs`), which relaunches the UI elevated at the

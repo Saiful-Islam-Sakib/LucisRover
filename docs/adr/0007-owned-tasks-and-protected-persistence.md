@@ -16,5 +16,9 @@ unsupported or competing inputs block with an explicit recovery choice and are n
 More code per worker, but no lost results, no silent data loss and an honest close. Arbitrary
 external writers and power loss are not guaranteed against.
 
+Note (2026-12-29): the explicit recovery choice is gone (owner). Competing saves merge, damaged
+or unreadable files are moved aside and the last good copy or defaults load with a notice; a
+newer version's file is still never overwritten. See `docs/ARCHITECTURE.md` › Persistence.
+
 Note (2026-12-25): `thread::scope` / `spawn_scoped` inside an owned task body (for example the
 index rebuild and folder readers) is allowed; only a bare `thread::spawn` outside tests is banned.
