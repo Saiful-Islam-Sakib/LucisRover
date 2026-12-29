@@ -139,7 +139,8 @@ process shares the files: a save that finds another process's newer save merges 
 the same value changed by both takes the later save), and the app shows the result. A damaged
 file, or one this version can't read, is moved aside as `<name>.damaged-<random>.json` (never
 deleted) and the last good copy `<name>.bak` (kept for files up to 1 MiB, so not the undo history) or the defaults load, with a notice; a newer version's
-file is never saved over. An elevated window keeps its own `session-admin.json`,
+file is never saved over. The window "Open a new window as administrator" starts (marked by
+`--admin-window`; an app that simply runs elevated keeps the normal files) keeps its own `session-admin.json`,
 `journal-admin.json` and `queue-admin.json`. Saves run off the UI thread; normal close waits for
 them, and stops only for undo history, transfers or Linux mounts that can't be saved.
 Indexes and caches live in the cache directory and can always be rebuilt.

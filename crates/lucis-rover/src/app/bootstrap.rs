@@ -33,9 +33,9 @@ impl App {
         };
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let config_root = crate::platform::dirs::AppDirs::discover().config;
-        // An elevated window keeps its own tabs, undo history and transfer queue: what it did
-        // can't be undone or resumed from a normal window.
-        let elevated = crate::win::is_elevated();
+        // The administrator window keeps its own tabs, undo history and transfer queue: what it
+        // did can't be undone or resumed from a normal window.
+        let elevated = crate::services::instance::admin_window();
         let own = |normal: &'static str, admin: &'static str| if elevated { admin } else { normal };
         let (session_store, mut saved) = Configuration::load(
             config_root.as_deref(),
