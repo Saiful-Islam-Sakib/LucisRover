@@ -3,6 +3,7 @@ use lucis_rover_ops::osfs;
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, thread};
 
+mod merging;
 mod reconciliation;
 
 struct Fixture(PathBuf);

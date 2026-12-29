@@ -1,0 +1,140 @@
+use super::*;
+
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Prefs {
+    theme: String,
+    zoom: u32,
+}
+
+fn open(fixture: &Fixture) -> (JsonStore<Prefs>, Option<String>) {
+    JsonStore::open_recovering(&fixture.path(), 4096, Prefs::default()).unwrap()
+}
+
+fn names(fixture: &Fixture) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(&fixture.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn two_processes_saving_different_values_keep_both() {
+    let fixture = Fixture::new();
+    let (mut first, _) = open(&fixture);
+    let (mut second, _) = open(&fixture);
+    first.edit().unwrap().theme = "light".into();
+    first.save().unwrap();
+
+    second.edit().unwrap().zoom = 2;
+    second.save().unwrap();
+    assert!(second.take_reloaded());
+    assert!(!second.take_reloaded());
+    let expected = Prefs {
+        theme: "light".into(),
+        zoom: 2,
+    };
+    assert_eq!(second.value(), &expected);
+    assert_eq!(open(&fixture).0.value(), &expected);
+}
+
+#[test]
+fn the_same_value_saved_by_both_takes_the_later_save() {
+    let fixture = Fixture::new();
+    let (mut first, _) = open(&fixture);
+    let (mut second, _) = open(&fixture);
+    first.edit().unwrap().zoom = 3;
+    first.save().unwrap();
+    second.edit().unwrap().zoom = 4;
+    second.save().unwrap();
+    assert_eq!(open(&fixture).0.value().zoom, 4);
+}
+
+#[test]
+fn refresh_loads_another_process_change_only_when_nothing_is_unsaved() {
+    let fixture = Fixture::new();
+    let (mut first, _) = open(&fixture);
+    let (mut idle, _) = open(&fixture);
+    assert!(!idle.refresh().unwrap());
+    first.edit().unwrap().theme = "light".into();
+    first.save().unwrap();
+
+    assert!(idle.refresh().unwrap());
+    assert!(idle.take_reloaded());
+    assert_eq!(idle.value().theme, "light");
+    assert!(!idle.refresh().unwrap());
+
+    first.edit().unwrap().zoom = 5;
+    first.save().unwrap();
+    idle.edit().unwrap().theme = "mine".into();
+    assert!(
+        !idle.refresh().unwrap(),
+        "unsaved edits wait for the merging save"
+    );
+    idle.save().unwrap();
+    assert_eq!(
+        open(&fixture).0.value(),
+        &Prefs {
+            theme: "mine".into(),
+            zoom: 5
+        }
+    );
+}
+
+#[test]
+fn a_damaged_file_is_kept_aside_and_the_last_good_copy_comes_back() {
+    let fixture = Fixture::new();
+    let (mut store, notice) = open(&fixture);
+    assert!(notice.is_none());
+    store.edit().unwrap().theme = "saved".into();
+    store.save().unwrap();
+    assert!(names(&fixture).contains(&"state.json.bak".to_owned()));
+    osfs::write(&fixture.path(), b"{ broken").unwrap();
+
+    let (mut store, notice) = open(&fixture);
+    let notice = notice.unwrap();
+    assert!(notice.contains("last good copy"), "{notice}");
+    assert_eq!(store.value().theme, "saved");
+    let damaged: Vec<_> = names(&fixture)
+        .into_iter()
+        .filter(|n| n.contains(".damaged-"))
+        .collect();
+    assert_eq!(damaged.len(), 1);
+    assert_eq!(
+        osfs::read(&fixture.0.join(&damaged[0])).unwrap(),
+        b"{ broken"
+    );
+    assert!(store.is_dirty(), "the good copy is written back");
+    store.save().unwrap();
+    assert_eq!(open(&fixture).0.value().theme, "saved");
+}
+
+#[test]
+fn a_damaged_file_without_a_good_copy_loads_the_defaults_and_is_kept() {
+    let fixture = Fixture::new();
+    osfs::write(&fixture.path(), b"not json").unwrap();
+    let (store, notice) = open(&fixture);
+    assert!(notice.unwrap().contains("defaults"));
+    assert_eq!(store.value(), &Prefs::default());
+    assert!(names(&fixture).iter().any(|n| n.contains(".damaged-")));
+}
+
+#[test]
+fn a_file_damaged_by_another_writer_is_kept_aside_when_saving() {
+    let fixture = Fixture::new();
+    let (mut store, _) = open(&fixture);
+    store.edit().unwrap().theme = "first".into();
+    store.save().unwrap();
+    osfs::write(&fixture.path(), b"garbage").unwrap();
+    store.edit().unwrap().zoom = 9;
+    store.save().unwrap();
+    assert_eq!(
+        open(&fixture).0.value(),
+        &Prefs {
+            theme: "first".into(),
+            zoom: 9
+        }
+    );
+    assert!(names(&fixture).iter().any(|n| n.contains(".damaged-")));
+}
