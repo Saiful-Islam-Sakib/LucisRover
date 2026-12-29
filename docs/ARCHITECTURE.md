@@ -29,7 +29,7 @@ a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 | `lucis-rover-services` | Headless services: protected JSON persistence, Git status, folder sizes, folder watching, tags, update artifacts, listing/operation change scopes | core, ops, platform |
 | `lucis-rover-ops` | Operation planner (dry run), executor, undo journal, verification, diff, duplicates, disk usage; the `Platform` trait | core, platform |
 | `lucis-rover-index` | Name index (MFT reader + directory walk), queries, cache | core, platform |
-| `lucis-rover-content` | Document decoding and the Tantivy content index | core, platform |
+| `lucis-rover-content` | Document decoding and the Tantivy content index (one writer process; the others read it) | core, platform |
 | `lucis-rover-plugins` | Wasm (wasmi) preview/column plugins and script plugins | platform |
 | `lucis-rover-storage` | Disk/partition/volume model, filesystem detection, helper protocol | core |
 | `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin, shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |

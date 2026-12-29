@@ -1,6 +1,6 @@
 use super::*;
 use crate::services::documents::{self, ReadErrors, TextPolicy};
-use lucis_rover_content::store::{Stamp, Store};
+use lucis_rover_content::store::{Access, Stamp, Store};
 use lucis_rover_index::store::{F_DELETED, F_REPARSE, F_SYSTEM, UNKNOWN_SIZE};
 use std::{
     io,
@@ -10,6 +10,8 @@ use std::{
 const COMMIT_EVERY: Duration = Duration::from_secs(15);
 const COMMIT_FILES: usize = 400;
 const DIFF_GAP: Duration = Duration::from_secs(10);
+/// How often a read-only process reloads the index and tries to take over writing.
+const READ_ONLY_RETRY: Duration = Duration::from_secs(2);
 
 pub(super) fn run(shared: Arc<Shared>, rebuild: bool) -> Result<(), String> {
     let dir = crate::platform::dirs::AppDirs::discover()
@@ -69,6 +71,23 @@ fn maintain(shared: &Shared, store: &mut Store, rebuild: bool) -> Result<(), Str
     let mut last_diff: Option<Instant> = None;
     let mut retry = false;
     while !shared.stopped() {
+        let access = store
+            .acquire()
+            .map_err(|error| format!("Couldn't open the content-index writer: {error}"))?;
+        if let Access::ReadOnly { changed } = access {
+            if changed {
+                shared.docs.store(store.reader().docs(), Ordering::Relaxed);
+                paths.invalidate_all();
+                shared.publish_changes(std::mem::take(&mut paths))?;
+            }
+            if shared.phase() != Phase::Elsewhere {
+                shared.set_phase(Phase::Elsewhere)?;
+            }
+            // After taking over, compare the files again: the other process indexed them.
+            seen = None;
+            shared.nap(READ_ONLY_RETRY);
+            continue;
+        }
         let names = &shared.names;
         if let index_svc::Phase::Failed(error) = names.phase() {
             let mut errors = ReadErrors::default();
