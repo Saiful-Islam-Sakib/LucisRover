@@ -15,8 +15,8 @@ Update this table in the same commit that finishes a goal.
 |---|---|---|---|---|
 | [01](01-index-writer.md) | One search-index writer across processes | done | ed48863 | verified live in the VM 2026-12-29 |
 | [02](02-list-merge.md) | Lists of named items merge item by item | done | 1063dfd | verified live in the VM 2026-12-29 |
-| [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | done | | verified live in the VM 2026-12-29 |
-| [04](04-screenshots.md) | Website screenshots without account details | not started | | |
+| [03](03-window-routing.md) | Dialogs, notices and Settings open in the right window | done | 307540e | verified live in the VM 2026-12-29 |
+| [04](04-screenshots.md) | Website screenshots without account details | done | | retaken in the VM 2026-12-29, owner reviewed |
 | [05](05-housekeeping.md) | Merged local branches, `LEFTOVERS.md` | not started | | |
 | [06](06-release.md) | PR into `dev`, v0.3.0 RC, VM checks, release | not started | | |
 
