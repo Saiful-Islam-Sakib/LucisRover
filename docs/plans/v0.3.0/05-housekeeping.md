@@ -1,6 +1,6 @@
 # Goal 05: housekeeping
 
-Status: **planned**. Depends on: none.
+Status: **done** (2026-12-29).
 
 1. Delete the local branches already merged into `origin/dev` (feature/address-star-overlap,
    cloud-cancel, cloud-folder-mounts, cloud-sidebar, cloud-ux, columns-terminal, leftovers,
