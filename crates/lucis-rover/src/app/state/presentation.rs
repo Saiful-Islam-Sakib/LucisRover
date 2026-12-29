@@ -23,6 +23,8 @@ pub(crate) struct Presentation {
     /// Last pane scheduling pass; the folder-size cache and worker are service-owned.
     pub(in crate::app) folder_sizes_at: Option<Instant>,
     pub(crate) notice: Option<(String, Instant)>,
+    /// The window whose action or work raised the notice (`None`: the window used last).
+    pub(crate) notice_window: Option<crate::ui::routing::Window>,
     pub(crate) palette: Option<Palette>,
     pub(crate) fonts: crate::fonts::Fonts,
     pub(in crate::app) title: String,

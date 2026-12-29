@@ -77,7 +77,7 @@
           <div class="card"><span class="icon" aria-hidden="true">🧾</span><h3>Report the truth</h3><p>Partial results, unknown effects and late failures are surfaced explicitly. Nothing is called “done” until it actually finished.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🔒</span><h3>Least privilege</h3><p>The UI never elevates itself for privileged work — only “Open a new window as administrator”, at your request, runs it elevated. Privileged work goes through a tiny helper that accepts only a validated allow-list of requests.</p></div>
           <div class="card"><span class="icon" aria-hidden="true">🧵</span><h3>Never block the UI</h3><p>All I/O runs on owned, cancellable background tasks with bounded queues; the renderer only draws accepted snapshots.</p></div>
-          <div class="card"><span class="icon" aria-hidden="true">🗂️</span><h3>Never lose settings</h3><p>Configuration is written atomically and versioned; corrupt or newer files are kept for recovery instead of being reset.</p></div>
+          <div class="card"><span class="icon" aria-hidden="true">🗂️</span><h3>Never lose settings</h3><p>Configuration is written atomically and shared by every window; a damaged file is kept aside and the last good copy loads instead of a reset.</p></div>
         </div>
       </div>
     </section>
@@ -164,7 +164,7 @@
         </div>
         <div class="grid">
           <div class="card"><h3>Lossless paths</h3><p>Paths stay <code>PathBuf</code>/<code>OsString</code> end to end. Names Windows tools mangle — unpaired UTF-16, trailing dots or spaces, <code>\\?\</code> namespaces — round-trip exactly through persistence.</p></div>
-          <div class="card"><h3>Revisioned JSON store</h3><p>Bounded reads, creator-bound atomic publication, cooperating-process locks and explicit recovery. Saves run off the UI thread; close waits for them.</p></div>
+          <div class="card"><h3>Revisioned JSON store</h3><p>Bounded reads, creator-bound atomic publication, cooperating-process locks and three-way merges of competing saves, item by item for bookmarks, tags, workspaces and searches. Saves run off the UI thread; close waits for them.</p></div>
           <div class="card"><h3>Undo journal</h3><p>Operations record guarded inverses tied to the actual objects they produced. Partial work is retained, and unknown effects block automatic replay.</p></div>
           <div class="card"><h3>Rebuildable caches</h3><p>The name index (MFT reader or directory walk) and the Tantivy content index live in the cache directory and are bound to their commits, so a torn write can’t look complete.</p></div>
         </div>

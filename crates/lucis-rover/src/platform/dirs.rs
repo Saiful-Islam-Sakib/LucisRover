@@ -90,7 +90,7 @@ mod tests {
         fn drop(&mut self) {
             for name in ["settings", "settings.", "settings "] {
                 let root = self.0.join(name);
-                for file in ["owned.json", "owned.json.tmp"] {
+                for file in ["owned.json", "owned.json.tmp", "owned.json.bak"] {
                     if let Err(error) = osfs::remove_file(&root.join(file))
                         && error.kind() != std::io::ErrorKind::NotFound
                     {

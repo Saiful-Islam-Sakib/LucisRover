@@ -48,7 +48,6 @@ overlay_registry! {
     Workspace: |app| dialog(app.presentation.ws_dialog.is_some()) => Some(App::ws_dialog_window),
     Preview: |_| None => Some(App::preview_window),
     Archive: |_| None => Some(App::archive_window),
-    Configuration: |_| None => Some(App::configuration_dialog),
     Palette: |app| app.presentation.palette.is_some().then_some(Keyboard::Palette) => Some(App::palette_window),
     Operations: |app| dialog(app.features.ops.modal_open()) => Some(App::ops_dialogs),
     ShortcutCapture: |app| dialog(app.presentation.shortcut_edit.capturing.is_some()) => None,
@@ -61,6 +60,17 @@ impl App {
             OVERLAYS.keyboard_owner(self),
             None | Some((_, Keyboard::Terminal))
         )
+    }
+
+    /// Whether a dialog, Settings, the command palette or the bookmark editor is open: these
+    /// stay in the window that opened them until they close.
+    pub(super) fn dialogs_open(&self) -> bool {
+        self.presentation.settings_open
+            || self.presentation.bm_popup.is_some()
+            || matches!(
+                OVERLAYS.keyboard_owner(self),
+                Some((_, Keyboard::Dialog | Keyboard::Palette))
+            )
     }
 
     pub(super) fn overlay_keys(&mut self, ctx: &egui::Context) {

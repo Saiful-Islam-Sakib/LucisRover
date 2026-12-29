@@ -66,6 +66,8 @@ pub(super) fn same(a: &str, b: &str) -> bool {
 
 impl Workspaces {
     pub const VERSION: u32 = 1;
+    /// Windows saving at once keep each other's workspaces: one per name.
+    pub(crate) const ITEMS: crate::services::stores::json::ItemKeys = &[("list", &["name"])];
 
     pub(crate) fn normalized(mut self) -> Result<Self, String> {
         crate::services::stores::config::check_version(self.version, Self::VERSION)?;

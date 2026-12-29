@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window")]
-    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -113,11 +113,13 @@ This is **formatted** and ~~crossed out~~.
         activity = "ctrl+shift+p|text:Show activity|enter"
         reopen = "ctrl+comma|text:Opening Lucis Rover again"
         window = "ctrl+n"
+        # Settings opened from the second window must draw there, not in the main one.
+        "window-routing" = "ctrl+n|window|ctrl+comma"
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
         $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -eq "reopen") { "settings" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity", "window") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -in "reopen", "window-routing") { "settings" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity", "window") { "main" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
@@ -221,6 +223,8 @@ This is **formatted** and ~~crossed out~~.
             }
             if ($fields.renderer -ne $Renderer) { $problems += "expected renderer $Renderer, observed $($fields.renderer)" }
             if ($fields.scene -ne $expectedScene) { $problems += "expected scene $expectedScene, observed $($fields.scene)" }
+            $expectedDialogs = if ($scene -eq "window-routing") { "window" } elseif ($scene -in "settings", "reopen") { "main" } else { $null }
+            if ($expectedDialogs -and $fields.dialogs -ne $expectedDialogs) { $problems += "expected dialogs in the $expectedDialogs window, observed $($fields.dialogs)" }
             if ($fields.viewport -ne $expectedViewport) { $problems += "expected viewport $expectedViewport, observed $($fields.viewport)" }
             if ($fields.entries -ne "$expectedEntries") { $problems += "expected $expectedEntries entries, observed $($fields.entries)" }
             if ($fields.idle -ne "true") { $problems += "listing or icon work never finished" }

@@ -14,16 +14,11 @@ use crate::{
 };
 use lucis_rover_core::tasks::Wake;
 use lucis_rover_ops::journal::Journal;
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
 pub(crate) struct ConfigIssue {
-    pub(crate) id: ConfigId,
     pub(crate) name: &'static str,
-    pub(crate) path: Option<PathBuf>,
-    pub(crate) error: Option<String>,
-    pub(crate) busy: bool,
-    pub(crate) reviewing: bool,
-    pub(crate) preserved: Vec<PathBuf>,
+    pub(crate) error: String,
 }
 
 enum SaveMode {
@@ -32,18 +27,11 @@ enum SaveMode {
 }
 
 macro_rules! configuration_owners {
-    ($($field:ident: $model:ty => $id:ident($mode:ident)),+ $(,)?) => {
-        #[derive(Clone, Copy)]
-        pub(crate) enum ConfigId {
-            $($id),+
-        }
-
+    ($($field:ident: $model:ty => $mode:ident),+ $(,)?) => {
         pub(crate) struct Persistence {
             $(pub(in crate::app) $field: Configuration<$model>),+,
             pub(in crate::app) last_save: Instant,
             pub(in crate::app) requested: bool,
-            /// The problems the recovery dialog was closed on; it reopens when they change.
-            pub(in crate::app) hidden: Vec<String>,
         }
 
         impl Persistence {
@@ -80,40 +68,26 @@ macro_rules! configuration_owners {
                 self.requested = false;
             }
 
-            pub(in crate::app) fn retry(&mut self, id: Option<ConfigId>) {
-                match id {
-                    $(Some(ConfigId::$id) => self.$field.retry()),+,
-                    None => { $(self.$field.retry();)+ }
-                }
+            pub(in crate::app) fn retry(&mut self) {
+                $(self.$field.retry();)+
                 self.requested = true;
             }
 
             pub(in crate::app) fn issues(&self) -> Vec<ConfigIssue> {
                 let mut issues = Vec::new();
                 $(
-                    if self.$field.error().is_some() || self.$field.reviewing()
-                        || !self.$field.preserved().is_empty()
-                    {
-                        issues.push(ConfigIssue {
-                            id: ConfigId::$id,
-                            name: self.$field.name(),
-                            path: self.$field.path().map(PathBuf::from),
-                            error: self.$field.error().map(str::to_owned),
-                            busy: self.busy(),
-                            reviewing: self.$field.reviewing(),
-                            preserved: self.$field.preserved().to_vec(),
-                        });
+                    if let Some(error) = self.$field.error() {
+                        issues.push(ConfigIssue { name: self.$field.name(), error: error.to_owned() });
                     }
                 )+
                 issues
             }
 
-            /// Only files the window saves on its own schedule failed (settings, session,
-            /// bookmarks and the like): closing without them loses nothing but this window's
-            /// unsaved changes. Undo history, transfers and Linux mounts never qualify.
-            pub(in crate::app) fn can_close_without_saving(&self) -> bool {
-                self.failed()
-                    $(&& (matches!(SaveMode::$mode, SaveMode::Scheduled) || self.$field.error().is_none()))+
+            /// Undo history, unfinished transfers or Linux mounts couldn't be saved: closing now
+            /// would lose them, so it waits. A failed scheduled file (settings, session and the
+            /// like) only loses this window's latest changes to it, which were already reported.
+            pub(in crate::app) fn explicit_failed(&self) -> bool {
+                false $(|| (matches!(SaveMode::$mode, SaveMode::Explicit) && self.$field.error().is_some()))+
             }
 
             pub(in crate::app) fn abandon_failed(&mut self) {
@@ -123,39 +97,21 @@ macro_rules! configuration_owners {
                     }
                 )+
             }
-
-            pub(in crate::app) fn dismiss(&mut self, id: ConfigId) {
-                match id {
-                    $(ConfigId::$id => self.$field.dismiss_archives()),+
-                }
-            }
-
-            pub(in crate::app) fn cancel_review(&mut self, id: ConfigId) {
-                match id {
-                    $(ConfigId::$id => self.$field.cancel_review()),+
-                }
-            }
-
-            pub(in crate::app) fn folder(&self, id: ConfigId) -> Option<PathBuf> {
-                match id {
-                    $(ConfigId::$id => self.$field.path()),+
-                }.and_then(|path| path.parent()).map(PathBuf::from)
-            }
         }
     };
 }
 
 configuration_owners! {
-    settings: Settings => Settings(Scheduled),
-    bookmarks: Bookmarks => Bookmarks(Scheduled),
-    tags: Tags => Tags(Scheduled),
-    workspaces: Workspaces => Workspaces(Scheduled),
-    search_folders: Vec<SearchFolder> => SearchFolders(Scheduled),
-    saved_searches: Vec<SavedSearch> => SavedSearches(Scheduled),
-    session: Session => Session(Scheduled),
-    journal: Journal => Journal(Explicit),
-    queue: Vec<SavedTransfer> => Queue(Explicit),
-    linux_mounts: Vec<LinuxMount> => LinuxMounts(Explicit),
+    settings: Settings => Scheduled,
+    bookmarks: Bookmarks => Scheduled,
+    tags: Tags => Scheduled,
+    workspaces: Workspaces => Scheduled,
+    search_folders: Vec<SearchFolder> => Scheduled,
+    saved_searches: Vec<SavedSearch> => Scheduled,
+    session: Session => Scheduled,
+    journal: Journal => Explicit,
+    queue: Vec<SavedTransfer> => Explicit,
+    linux_mounts: Vec<LinuxMount> => Explicit,
 }
 
 #[cfg(test)]

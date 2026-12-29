@@ -1,6 +1,6 @@
-//! Revisioned configuration publication with retained inputs and explicit recovery.
+//! Configuration files shared by every window and process: saves merge, damaged files are kept aside.
 
-use super::json::{JsonStore, RecoverySnapshot, ResolutionFiles};
+use super::json::{ItemKeys, JsonStore, merge_values};
 use lucis_rover_core::tasks::{self, CancelToken, Task, Wake};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
@@ -17,22 +17,23 @@ pub(crate) fn check_version(version: u32, supported: u32) -> Result<(), String> 
 
 enum Finished<T> {
     Saved(JsonStore<T>, Result<(), String>),
-    Reviewed(Result<(JsonStore<T>, RecoverySnapshot<T>), String>),
-    Resolved(JsonStore<T>, Result<ResolutionFiles, String>),
 }
 
 pub(crate) struct Configuration<T: Send + 'static> {
     name: &'static str,
     path: Option<PathBuf>,
-    limit: u64,
     store: Option<JsonStore<T>>,
     task: Option<Task<Finished<T>>>,
     pending: Option<T>,
-    review: Option<(JsonStore<T>, RecoverySnapshot<T>)>,
     blocked: bool,
     error: Option<String>,
     notice: Option<String>,
-    preserved: Vec<PathBuf>,
+    /// The value a running save started from, to put edits made meanwhile on top of its result.
+    saving: Option<T>,
+    /// The value the owner last gave, and what it became with other processes' changes.
+    reloaded: Option<(T, T)>,
+    /// Lists merged item by item; every other list is taken whole.
+    lists: ItemKeys,
 }
 
 impl<T> Configuration<T>
@@ -50,35 +51,25 @@ where
         let mut owner = Self {
             name,
             path,
-            limit,
             store: None,
             task: None,
             pending: None,
-            review: None,
             blocked: false,
             error: None,
             notice: None,
-            preserved: Vec::new(),
+            saving: None,
+            reloaded: None,
+            lists: &[],
         };
         let result: Result<T, String> = (|| {
             let path = owner.path.as_deref().ok_or_else(|| {
                 "The configuration folder is unavailable; nothing can be saved.".to_owned()
             })?;
-            let store = JsonStore::open(path, limit, missing.clone()).map_err(|e| e.to_string())?;
+            let (store, notice) = JsonStore::open_recovering(path, limit, missing.clone())
+                .map_err(|e| e.to_string())?;
+            // The notice already names the file.
+            owner.notice = notice;
             let value = normalize(store.value().clone())?;
-            match store.recovery() {
-                Ok(None) => {}
-                Ok(Some(_)) => {
-                    owner.blocked = true;
-                    owner.fail("A recovery snapshot exists. Review it before saving; both files were kept.".into());
-                }
-                Err(error) => {
-                    owner.blocked = true;
-                    owner.fail(format!(
-                        "The recovery snapshot couldn't be read: {error}. Both files were kept."
-                    ));
-                }
-            }
             owner.store = Some(store);
             owner.capture(&value);
             Ok(value)
@@ -103,6 +94,13 @@ where
         (owner, value)
     }
 
+    /// Merges these lists item by item, keyed by item identity, when windows save at once.
+    pub(crate) fn merging_items(mut self, lists: ItemKeys) -> Self {
+        self.lists = lists;
+        self.store = self.store.take().map(|store| store.merging_items(lists));
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn fail_for_test(&mut self, error: &str) {
         self.fail(error.to_owned());
@@ -123,6 +121,7 @@ where
         self.notice.take()
     }
 
+    #[cfg(test)]
     pub(crate) fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -140,18 +139,6 @@ where
             || self.error.is_some()
             || self.pending.is_some()
             || self.store.as_ref().is_some_and(JsonStore::is_dirty)
-    }
-
-    pub(crate) fn reviewing(&self) -> bool {
-        self.review.is_some()
-    }
-
-    pub(crate) fn preserved(&self) -> &[PathBuf] {
-        &self.preserved
-    }
-
-    pub(crate) fn dismiss_archives(&mut self) {
-        self.preserved.clear();
     }
 
     pub(crate) fn capture(&mut self, value: &T) {
@@ -176,7 +163,6 @@ where
         }
         self.store = None;
         self.pending = None;
-        self.review = None;
         self.blocked = false;
         self.error = None;
     }
@@ -187,8 +173,10 @@ where
         }
     }
 
+    /// Starts saving unsaved changes. A failed save is tried again on the next call; its error is
+    /// reported once, when it first appears or changes.
     pub(crate) fn save(&mut self, wake: &Wake) {
-        if self.busy() || self.blocked || self.error.is_some() {
+        if self.busy() || self.blocked {
             return;
         }
         let Some(mut store) = self
@@ -199,18 +187,49 @@ where
         else {
             return;
         };
+        self.saving = Some(store.value().clone());
         self.start(wake, move || {
-            let result = store.save().map_err(|error| error.to_string());
+            let result = match store.save() {
+                // Another process is saving: this one stays unsaved and tries again next time.
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+                result => result.map_err(|error| error.to_string()),
+            };
             Finished::Saved(store, result)
         });
     }
 
+    /// Loads the file if another process saved it and this one has nothing unsaved.
+    pub(crate) fn refresh(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        let before = store.value().clone();
+        // A file that can't be read now is dealt with by the next save.
+        if let Ok(true) = store.refresh() {
+            store.take_reloaded();
+            self.reloaded = Some((before, store.value().clone()));
+        }
+    }
+
+    /// After other processes' changes were merged in or loaded: the value the owner should show,
+    /// with the owner's `current` changes since it last gave a value kept on top.
+    pub(crate) fn take_reloaded(&mut self, current: &T) -> Option<T> {
+        let (given, merged) = self.reloaded.take()?;
+        let value = merge_values(&given, current, &merged, self.lists).unwrap_or(merged);
+        self.capture(&value);
+        Some(value)
+    }
+
     pub(crate) fn save_confirmed(&mut self, value: &T) -> Result<(), String> {
         self.capture(value);
-        let result = if let Some(error) = &self.error {
-            Err(error.clone())
-        } else if self.blocked {
-            Err("Review the retained configuration inputs before saving.".into())
+        let result = if self.blocked {
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "This file can't be saved.".into()))
         } else if self.busy() {
             Err("Wait for the configuration task to finish before confirming this write.".into())
         } else if let Some(store) = &mut self.store {
@@ -218,56 +237,11 @@ where
         } else {
             Err("The configuration store is unavailable; live changes were retained.".into())
         };
-        if let Err(error) = &result {
-            self.fail(error.clone());
+        match &result {
+            Ok(()) => self.error = None,
+            Err(error) => self.fail(error.clone()),
         }
         result
-    }
-
-    pub(crate) fn prepare_recovery(&mut self, value: &T, wake: &Wake) {
-        if self.busy() {
-            return;
-        }
-        self.review = None;
-        let Some(path) = self.path.clone() else {
-            self.fail("There is no configuration folder to recover. Restore the configuration location and restart; live changes are retained in this window.".into());
-            return;
-        };
-        let value = value.clone();
-        let limit = self.limit;
-        self.start(wake, move || {
-            Finished::Reviewed(
-                JsonStore::review_unloaded(&path, limit, value).map_err(|error| error.to_string()),
-            )
-        });
-    }
-
-    pub(crate) fn preserve_current(&mut self, value: &T, wake: &Wake) {
-        if self.busy() {
-            return;
-        }
-        let Some((mut store, snapshot)) = self.review.take() else {
-            self.fail("Review the current files before replacing the configuration.".into());
-            return;
-        };
-        if snapshot.live != *value {
-            self.fail(
-                "The live configuration changed after review. Review again; nothing was replaced."
-                    .into(),
-            );
-            return;
-        }
-        let selected = value.clone();
-        self.start(wake, move || {
-            let result = store
-                .resolve_snapshot(snapshot, selected)
-                .map_err(|error| error.to_string());
-            Finished::Resolved(store, result)
-        });
-    }
-
-    pub(crate) fn cancel_review(&mut self) {
-        self.review = None;
     }
 
     fn start(&mut self, wake: &Wake, work: impl FnOnce() -> Finished<T> + Send + 'static) {
@@ -289,7 +263,22 @@ where
         self.task = None;
         let mut errors = Vec::new();
         match outcome.result {
-            Ok(Finished::Saved(store, result)) => {
+            Ok(Finished::Saved(mut store, result)) => {
+                let started = self.saving.take();
+                if store.take_reloaded() {
+                    let merged = store.value().clone();
+                    let pending = self.pending.take();
+                    // Edits captured while the save ran go on top of its merged result.
+                    let merged = match (&started, &pending) {
+                        (Some(started), Some(pending)) => {
+                            merge_values(started, pending, &merged, self.lists).unwrap_or(merged)
+                        }
+                        _ => merged,
+                    };
+                    let given = pending.or(started).unwrap_or_else(|| merged.clone());
+                    self.pending = Some(merged.clone());
+                    self.reloaded = Some((given, merged));
+                }
                 self.store = Some(store);
                 if let Err(error) = result {
                     errors.push(error);
@@ -297,32 +286,9 @@ where
                     self.error = None;
                 }
             }
-            Ok(Finished::Reviewed(result)) => match result {
-                Ok(review) => self.review = Some(review),
-                Err(error) => errors.push(error),
-            },
-            Ok(Finished::Resolved(store, result)) => {
-                self.store = Some(store);
-                match result {
-                    Ok(files) => {
-                        self.blocked = false;
-                        self.error = None;
-                        self.preserved = files
-                            .primary
-                            .into_iter()
-                            .chain([files.recovery, files.live])
-                            .collect();
-                    }
-                    Err(error) => {
-                        self.blocked = true;
-                        errors.push(error);
-                    }
-                }
-            }
             Err(error) => {
-                self.blocked = true;
                 errors.push(format!(
-                    "{error}. Publication is unconfirmed; live state and existing files were kept. Review recovery before replacing anything."
+                    "{error}. The save is unconfirmed; it is tried again with the next change."
                 ));
             }
         }

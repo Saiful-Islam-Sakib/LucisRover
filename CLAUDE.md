@@ -145,7 +145,9 @@ imports another feature's view, and nothing imports the app.
 - **Paths stay lossless:** use `PathBuf`/`OsString` and convert to text only for display. Persist
   with `lucis_rover_core::path_serde`. Use `ops::names::same_entry`, not a lexical comparison.
 - **JSON config goes through the protected store** (`lucis-rover-services` `persistence`). Never
-  overwrite an unreadable file with defaults.
+  delete or overwrite an unreadable file: move it aside (`<name>.damaged-<random>.json`), load the
+  last good copy (`<name>.bak`) or the defaults, and say so in a notice. Never save over a file
+  from a newer version. Windows and processes share the files; saves merge (owner, 2026-12-29).
 - **Elevation:** privileged operations go only through the elevated helper, and the UI process
   never elevates itself for them. The one accepted exception is the user command "Open a new
   window as administrator" (`RunAsAdmin`, `commands.rs`), which relaunches the UI elevated at the
@@ -228,8 +230,9 @@ Other open items, recorded in PROGRESS and not yet scheduled:
   Windows files have none to keep. Read-only, read-write and cold-start mounts passed in the VM.
 - When OpenGL can't open the window, the app restarts itself with DirectX 12 (`main.rs`);
   checked live in a Hyper-V basic console session on 2026-12-26.
-- Code signing: not pursued for now (owner, 2026-12-28); SignPath is dropped. Distribution will be
-  the unsigned setup plus WinGet, prepared in `packaging/winget/` and `docs/WINGET.md`; the owner
-  submits the first version later.
+- Code signing: not pursued for now (owner, 2026-12-28, confirmed 2026-12-29); SignPath is
+  dropped. Distribution is the unsigned setup from GitHub Releases only. WinGet publishing was
+  dropped on 2026-12-29 (owner): a WinGet install still showed SmartScreen's "Windows protected
+  your PC". The app still uses WinGet to install optional components (Everything, Git, WinFsp).
 - The helper's 30-second limit on the drive-health PowerShell read ran out once, on the VM's
   first boot after setup; a later cold boot took 6.7 s, so the limit was kept.

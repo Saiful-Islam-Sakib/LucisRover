@@ -29,7 +29,7 @@ a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 | `lucis-rover-services` | Headless services: protected JSON persistence, Git status, folder sizes, folder watching, tags, update artifacts, listing/operation change scopes | core, ops, platform |
 | `lucis-rover-ops` | Operation planner (dry run), executor, undo journal, verification, diff, duplicates, disk usage; the `Platform` trait | core, platform |
 | `lucis-rover-index` | Name index (MFT reader + directory walk), queries, cache | core, platform |
-| `lucis-rover-content` | Document decoding and the Tantivy content index | core, platform |
+| `lucis-rover-content` | Document decoding and the Tantivy content index (one writer process; the others read it) | core, platform |
 | `lucis-rover-plugins` | Wasm (wasmi) preview/column plugins and script plugins | platform |
 | `lucis-rover-storage` | Disk/partition/volume model, filesystem detection, helper protocol | core |
 | `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin, shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |
@@ -133,9 +133,19 @@ Write access is enabled per backend only after randomized operation runs on disp
 
 All configuration is JSON in `%APPDATA%\LucisRover` (or beside the executable in portable mode),
 written through the typed, revisioned store in `lucis-rover-services::persistence`:
-bounded reads, creator-bound atomic publication, cooperating-process locks and explicit
-recovery. A corrupt or newer file is never overwritten; the app shows a recovery choice and
-keeps the original bytes. Saves run off the UI thread; normal close waits for them.
+bounded reads, creator-bound atomic publication and cooperating-process locks. Every window and
+process shares the files: a save that finds another process's newer save merges the two
+(`persistence/store/merge.rs`: a value only one side changed takes that side, objects key by key,
+the same value changed by both takes the later save; lists are taken whole, except that bookmarks,
+tag definitions, workspaces, search folders, saved searches and Linux mounts merge item by item,
+keyed by path, name, the whole item or disk and partition, opted in with `merging_items`), and
+the app shows the result. A damaged
+file, or one this version can't read, is moved aside as `<name>.damaged-<random>.json` (never
+deleted) and the last good copy `<name>.bak` (kept for files up to 1 MiB, so not the undo history) or the defaults load, with a notice; a newer version's
+file is never saved over. The window "Open a new window as administrator" starts (marked by
+`--admin-window`; an app that simply runs elevated keeps the normal files) keeps its own `session-admin.json`,
+`journal-admin.json` and `queue-admin.json`. Saves run off the UI thread; normal close waits for
+them, and stops only for undo history, transfers or Linux mounts that can't be saved.
 Indexes and caches live in the cache directory and can always be rebuilt.
 
 ## Optional component lifecycle

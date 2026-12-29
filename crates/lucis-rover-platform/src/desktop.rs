@@ -227,15 +227,22 @@ pub fn is_elevated() -> bool {
 
 /// Starts the supplied executable as administrator, opened to `folder`. Shows the UAC
 /// prompt; returns `Ok(false)` if the user declines it. Blocking; call from a worker thread.
-pub fn relaunch_elevated(exe: &Path, folder: Option<&Path>) -> Result<bool, String> {
-    let params_w = elevation_parameters(folder)
+pub fn relaunch_elevated(
+    exe: &Path,
+    leading: Option<&std::ffi::OsStr>,
+    folder: Option<&Path>,
+) -> Result<bool, String> {
+    let params_w = elevation_parameters(leading, folder)
         .map_err(|error| format!("Couldn't prepare administrator arguments: {error}"))?;
     shell_execute_with(exe, "runas", Some(&params_w), native_shell_execute)
         .map_err(|error| format!("Windows couldn't start the app as administrator: {error}"))
 }
 
-fn elevation_parameters(folder: Option<&Path>) -> std::io::Result<Vec<u16>> {
-    crate::wstr::command_line(folder.into_iter().map(Path::as_os_str))
+fn elevation_parameters(
+    leading: Option<&std::ffi::OsStr>,
+    folder: Option<&Path>,
+) -> std::io::Result<Vec<u16>> {
+    crate::wstr::command_line(leading.into_iter().chain(folder.map(Path::as_os_str)))
 }
 
 /// Opens Explorer with the item selected. Blocking; call from a worker thread.

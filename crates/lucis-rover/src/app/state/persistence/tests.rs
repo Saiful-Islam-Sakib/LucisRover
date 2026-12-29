@@ -1,6 +1,11 @@
 use super::*;
 use serde::{Serialize, de::DeserializeOwned};
-use std::{fs, path::Path, thread, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 struct Fixture(PathBuf);
 
@@ -48,7 +53,6 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
         linux_mounts: model(root, "linux-mounts.json", Vec::new()),
         last_save: Instant::now(),
         requested: true,
-        hidden: Vec::new(),
     };
     let wake = Wake::new(|_| {});
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -89,7 +93,7 @@ fn scheduled_saves_never_publish_operation_state_without_its_explicit_confirmati
 }
 
 #[test]
-fn closing_without_saving_is_offered_only_for_files_saved_on_schedule() {
+fn only_operation_files_keep_the_app_from_closing() {
     let fixture = Fixture::new();
     let root = &fixture.0;
     let mut persistence = Persistence {
@@ -105,14 +109,13 @@ fn closing_without_saving_is_offered_only_for_files_saved_on_schedule() {
         linux_mounts: model(root, "linux-mounts.json", Vec::new()),
         last_save: Instant::now(),
         requested: false,
-        hidden: Vec::new(),
     };
-    assert!(!persistence.can_close_without_saving());
-    persistence.session.fail_for_test("changed outside");
-    assert!(persistence.can_close_without_saving());
+    assert!(!persistence.explicit_failed());
+    persistence.session.fail_for_test("disk full");
+    assert!(!persistence.explicit_failed());
     persistence.journal.fail_for_test("disk full");
     assert!(
-        !persistence.can_close_without_saving(),
+        persistence.explicit_failed(),
         "undo history must not be dropped"
     );
     persistence.abandon_failed();

@@ -11,6 +11,9 @@ pub(crate) struct SearchFolder {
     pub query: String,
 }
 
+/// Windows saving at once keep each other's search folders: one per name.
+pub(crate) const ITEMS: crate::services::stores::json::ItemKeys = &[("", &["name"])];
+
 pub(crate) struct Dialog {
     /// Index of the search being edited; `None` saves a new one.
     pub(super) editing: Option<usize>,

@@ -116,15 +116,17 @@ each draw a red one. Whoever needs the third should move it to `ui/widgets/butto
 | Tool the user works in beside the file list | Checksums, Storage, Compare files | `widgets::tool_window` |
 | Question or short form that must be answered first | Rename workspace, Compress | `egui::Modal` |
 | Quick look at status from a toolbar button | Activity (owner decision, 2026-12-28) | panel inside the app, under its button |
-| Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; dialogs and toasts draw in the window last used |
+| Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; a dialog, confirmation or Settings draws in the window whose action opened it and stays there until it closes; a finished-operation toast, a transfer's questions and its status-bar notices draw in the window that started the transfer, and an action's status-bar notice in the window where it was taken; anything else follows the window last used (`ui/routing.rs`) |
 
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
-  the command palette, configuration recovery, and the storage and disk management dialogs.
+  the command palette, and the storage and disk management dialogs.
 - Dialog order: `ui.heading`, an explanation in `t.muted`, the controls, any message bar,
   `space::XL`, then the buttons. Buttons are right-aligned with Cancel at the far right and the
   main action to its left. Escape cancels. Some older dialogs left-align the buttons; the main
   action still comes before Cancel there.
-- Register each window or dialog in `app/overlays.rs`, which also gives it the keyboard.
+- Register each window or dialog in `app/overlays.rs`, which also gives it the keyboard. A
+  dialog registered with `Keyboard::Dialog` also stays in the window whose action opened it
+  (`App::dialogs_open`); one without that key policy follows the window last used.
 
 `features/workspaces/view.rs` (`dialog`) is the example for a dialog, and
 `features/checksum/view.rs` for a tool window.

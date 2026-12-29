@@ -7,15 +7,15 @@ use std::{
     fs,
     io::{self, Read, Write},
     ops::Bound,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use lucis_rover_platform::fs as native_fs;
 use tantivy::{
-    Index, IndexReader, IndexWriter, ReloadPolicy, SegmentReader, Term,
+    Index, IndexReader, IndexWriter, ReloadPolicy, SegmentReader, TantivyError, Term,
     collector::{Collector, SegmentCollector},
-    directory::Directory,
+    directory::{Directory, error::LockError},
     query::{
         BooleanQuery, InvertedIndexRangeQuery, Occur, PhraseQuery, Query, RegexPhraseQuery,
         RegexQuery, TermQuery, wildcard_query_to_regex_str,
@@ -44,6 +44,21 @@ pub struct Store {
     /// Lower-cased path → stamp, as of the last commit (plus pending changes).
     pub state: HashMap<String, Stamp>,
     pending: usize,
+    state_path: PathBuf,
+    /// The commit payload `state` matches; another process's commit changes it.
+    payload: Option<String>,
+    /// The commit payload the searches last reloaded to.
+    seen: Option<String>,
+}
+
+/// Who writes the index, from [`Store::acquire`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Writer,
+    /// Another process writes it; `changed` when it committed since the last call.
+    ReadOnly {
+        changed: bool,
+    },
 }
 
 const STATE: &str = "state.bin";
@@ -115,10 +130,11 @@ impl Store {
             .try_into()
             .map_err(io::Error::other)?;
         let payload = index.load_metas().map_err(io::Error::other)?.payload;
+        let state_path = dir.join(STATE);
         let state = if rebuild {
             HashMap::new()
         } else {
-            match read_state(&dir.join(STATE), payload.as_deref()) {
+            match read_state(&state_path, payload.as_deref()) {
                 Ok(state) => state,
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound
@@ -140,6 +156,9 @@ impl Store {
             body,
             state,
             pending: 0,
+            state_path,
+            seen: payload.clone(),
+            payload,
         };
         if rebuild && let Err(error) = store.clear() {
             return match store.close() {
@@ -151,6 +170,33 @@ impl Store {
             };
         }
         Ok(store)
+    }
+
+    /// Takes the writer lock unless another process (another window) holds it. Either way the
+    /// searches see the latest commit afterwards.
+    pub fn acquire(&mut self) -> io::Result<Access> {
+        if self.writer.is_some() {
+            return Ok(Access::Writer);
+        }
+        let writer = match self.index.writer_with_num_threads(1, 48_000_000) {
+            Ok(writer) => Some(writer),
+            Err(TantivyError::LockFailure(LockError::LockBusy, _)) => None,
+            Err(error) => return Err(io::Error::other(error)),
+        };
+        self.reader.reload().map_err(io::Error::other)?;
+        let payload = self.index.load_metas().map_err(io::Error::other)?.payload;
+        let changed = payload != self.seen;
+        self.seen.clone_from(&payload);
+        let Some(writer) = writer else {
+            return Ok(Access::ReadOnly { changed });
+        };
+        if payload != self.payload {
+            // The other writer committed since this store read its state.
+            self.state = read_state(&self.state_path, payload.as_deref())?;
+            self.payload = payload;
+        }
+        self.writer = Some(writer);
+        Ok(Access::Writer)
     }
 
     fn writer(&mut self) -> tantivy::Result<&mut IndexWriter> {
@@ -212,8 +258,11 @@ impl Store {
             .as_mut()
             .ok_or_else(|| io::Error::other("Content-cache changes have no writer"))?;
         let mut commit = writer.prepare_commit().map_err(io::Error::other)?;
-        commit.set_payload(&state_payload(&state));
+        let payload = state_payload(&state);
+        commit.set_payload(&payload);
         commit.commit().map_err(io::Error::other)?;
+        self.seen = Some(payload.clone());
+        self.payload = Some(payload);
         self.reader.reload().map_err(io::Error::other)?;
         self.directory.atomic_write(Path::new(STATE), &state)?;
         self.pending = 0;
@@ -911,5 +960,74 @@ mod tests {
         );
         reopened.close().unwrap();
         drop(reader);
+    }
+
+    fn find(store: &Store, word: &str) -> Vec<String> {
+        store
+            .reader()
+            .search(&[word.to_owned()], None, 10, &AtomicBool::new(false))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_store_reads_the_index_while_another_writes_and_takes_over_after() {
+        let fixture = Fixture::new();
+        let mut first = Store::open(&fixture.0).unwrap();
+        assert_eq!(first.acquire().unwrap(), Access::Writer);
+        first
+            .put("one.txt", Stamp { mtime: 1, size: 3 }, Some("alpha"))
+            .unwrap();
+        first.commit().unwrap();
+
+        let mut second = Store::open(&fixture.0).unwrap();
+        assert_eq!(
+            second.acquire().unwrap(),
+            Access::ReadOnly { changed: false }
+        );
+        assert_eq!(find(&second, "alpha"), ["one.txt"]);
+
+        first
+            .put("two.txt", Stamp { mtime: 2, size: 4 }, Some("beta"))
+            .unwrap();
+        first.commit().unwrap();
+        assert_eq!(
+            second.acquire().unwrap(),
+            Access::ReadOnly { changed: true }
+        );
+        assert_eq!(find(&second, "beta"), ["two.txt"]);
+        assert_eq!(
+            second.acquire().unwrap(),
+            Access::ReadOnly { changed: false }
+        );
+
+        first.close().unwrap();
+        assert_eq!(second.acquire().unwrap(), Access::Writer);
+        // The state the first store committed is taken over, not lost or rebuilt.
+        assert_eq!(second.state.len(), 2);
+        second.remove("one.txt").unwrap();
+        second.commit().unwrap();
+        second.close().unwrap();
+
+        let reopened = Store::open(&fixture.0).unwrap();
+        assert_eq!(reopened.state.len(), 1);
+        assert!(find(&reopened, "alpha").is_empty());
+        assert_eq!(find(&reopened, "beta"), ["two.txt"]);
+        reopened.close().unwrap();
+    }
+
+    #[test]
+    fn a_writer_dropped_without_closing_leaves_the_lock_takeable() {
+        let fixture = Fixture::new();
+        let mut first = Store::open(&fixture.0).unwrap();
+        first
+            .put("one.txt", Stamp { mtime: 1, size: 3 }, Some("alpha"))
+            .unwrap();
+        first.commit().unwrap();
+        let mut second = Store::open(&fixture.0).unwrap();
+        assert!(matches!(second.acquire().unwrap(), Access::ReadOnly { .. }));
+        drop(first);
+        assert_eq!(second.acquire().unwrap(), Access::Writer);
+        assert_eq!(find(&second, "alpha"), ["one.txt"]);
+        second.close().unwrap();
     }
 }

@@ -56,6 +56,8 @@ pub(crate) enum Phase {
     Indexing,
     Ready,
     Partial(String),
+    /// Another process (another window) writes the index; this one searches it read-only.
+    Elsewhere,
     Failed(String),
 }
 

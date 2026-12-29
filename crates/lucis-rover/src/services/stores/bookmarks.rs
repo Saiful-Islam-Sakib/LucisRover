@@ -116,6 +116,8 @@ pub struct Bookmarks {
 
 impl Bookmarks {
     pub const VERSION: u32 = 1;
+    /// Windows saving at once keep each other's bookmarks: one per path.
+    pub(crate) const ITEMS: super::json::ItemKeys = &[("items", &["path"])];
 
     pub(crate) fn normalized(mut self) -> Result<Self, String> {
         super::config::check_version(self.version, Self::VERSION)?;

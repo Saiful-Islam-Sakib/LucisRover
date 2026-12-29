@@ -33,9 +33,13 @@ impl App {
         };
         ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         let config_root = crate::platform::dirs::AppDirs::discover().config;
+        // The administrator window keeps its own tabs, undo history and transfer queue: what it
+        // did can't be undone or resumed from a normal window.
+        let elevated = crate::services::instance::admin_window();
+        let own = |normal: &'static str, admin: &'static str| if elevated { admin } else { normal };
         let (session_store, mut saved) = Configuration::load(
             config_root.as_deref(),
-            "session.json",
+            own("session.json", "session-admin.json"),
             8 * 1024 * 1024,
             Session::default(),
             Session::normalized,
@@ -81,6 +85,7 @@ impl App {
             crate::bookmarks::Bookmarks::migrate(&saved.favorites),
             crate::bookmarks::Bookmarks::normalized,
         );
+        let bookmarks_store = bookmarks_store.merging_items(crate::bookmarks::Bookmarks::ITEMS);
         let (tags_store, tags) = Configuration::load(
             config_root.as_deref(),
             "tags.json",
@@ -88,6 +93,7 @@ impl App {
             crate::tags::Tags::default(),
             crate::tags::Tags::normalized,
         );
+        let tags_store = tags_store.merging_items(crate::tags::Tags::ITEMS);
         let (workspaces_store, workspaces) = Configuration::load(
             config_root.as_deref(),
             "workspaces.json",
@@ -95,6 +101,7 @@ impl App {
             crate::workspaces::Workspaces::default(),
             crate::workspaces::Workspaces::normalized,
         );
+        let workspaces_store = workspaces_store.merging_items(crate::workspaces::Workspaces::ITEMS);
         let (search_folders_store, list) = Configuration::load(
             config_root.as_deref(),
             "search-folders.json",
@@ -102,6 +109,8 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let search_folders_store =
+            search_folders_store.merging_items(crate::features::search_folders::state::ITEMS);
         let search_folders = crate::searchfolders::SearchFolders {
             list,
             ..Default::default()
@@ -113,6 +122,8 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let saved_searches_store =
+            saved_searches_store.merging_items(crate::features::search::state::SAVED_ITEMS);
         let cloud = crate::cloud_ui::CloudState::new(&crate::ui::repaint::wake(&ctx));
         let components = crate::tools::Components::new(&crate::ui::repaint::wake(&ctx));
         let updater = crate::update::Updater::new(&crate::ui::repaint::wake(&ctx));
@@ -123,14 +134,17 @@ impl App {
         let last_save = Instant::now();
         let (journal_store, journal) = Configuration::load(
             config_root.as_deref(),
-            crate::features::jobs::state::JOURNAL_FILE,
+            own(
+                crate::features::jobs::state::JOURNAL_FILE,
+                "journal-admin.json",
+            ),
             64 * 1024 * 1024,
             lucis_rover_ops::journal::Journal::default(),
             lucis_rover_ops::journal::Journal::validated,
         );
         let (queue_store, saved_transfers) = Configuration::load(
             config_root.as_deref(),
-            crate::features::jobs::state::QUEUE_FILE,
+            own(crate::features::jobs::state::QUEUE_FILE, "queue-admin.json"),
             64 * 1024 * 1024,
             Vec::new(),
             Ok,
@@ -144,6 +158,7 @@ impl App {
             Vec::new(),
             Ok,
         );
+        let mounts_store = mounts_store.merging_items(crate::features::storage::state::MOUNT_ITEMS);
         let mut storage = crate::storage_ui::Storage::from_saved(saved_mounts);
         storage.observe_persistence(mounts_store.error(), !mounts_store.pending());
         let mut app = Self {
@@ -221,6 +236,7 @@ impl App {
                 settings_about: false,
                 folder_sizes_at: None,
                 notice: None,
+                notice_window: None,
                 palette: None,
                 fonts,
                 title: String::new(),
@@ -239,7 +255,6 @@ impl App {
                 linux_mounts: mounts_store,
                 last_save,
                 requested: false,
-                hidden: Vec::new(),
             },
             restart_on_exit: false,
             windows: Default::default(),

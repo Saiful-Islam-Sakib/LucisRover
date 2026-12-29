@@ -62,6 +62,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut arguments = std::env::args_os().skip(1);
     let mut first = arguments.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new(services::instance::ADMIN_WINDOW)) {
+        services::instance::mark_admin_window();
+        first = arguments.next();
+    }
     let new_window = first.as_deref() == Some(std::ffi::OsStr::new(services::instance::NEW_WINDOW));
     if new_window {
         first = arguments.next();

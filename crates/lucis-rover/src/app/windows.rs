@@ -3,7 +3,7 @@
 //! window". The first window is eframe's root viewport. Each further window is an immediate
 //! viewport whose tabs are swapped into `App.navigation` while it draws, so every view and
 //! command works in it unchanged. Settings, bookmarks, undo history, transfers and dialogs are
-//! shared; dialogs and notices show in the window last used.
+//! shared; [`Routing`] picks the window that shows dialogs and notices.
 
 use eframe::egui::{self, Rect, Ui, Vec2, ViewportBuilder, ViewportClass, ViewportId};
 use lucis_rover_platform::window_input::WindowInput;
@@ -14,6 +14,7 @@ use std::{
 use windows::Win32::Foundation::HWND;
 
 use super::{App, Navigation, Side, WindowNav};
+use crate::ui::routing::{Routing, Window};
 
 /// Where a new window opens relative to the one it came from.
 const CASCADE: f32 = 32.0;
@@ -68,8 +69,8 @@ pub(crate) struct Windows {
     list: Vec<ExtraWindow>,
     /// Each extra window's HWND by viewport, for [`ExternalDrag`]; `None` until it's registered.
     drag: Option<Handles>,
-    /// The window last used (`None`: the main one); dialogs and notices draw there.
-    focused: Option<ViewportId>,
+    /// Which window shows dialogs, Settings and notices.
+    pub(crate) routing: Routing,
     /// Where an item drag from another window would drop, as the window under the pointer saw
     /// it last frame.
     pub(crate) foreign_drop: Option<std::path::PathBuf>,
@@ -131,7 +132,9 @@ impl App {
             )
         });
         self.push_window(WindowNav::new(left, right), at, size, maximized);
-        self.windows.focused = self.windows.list.last().map(|w| w.id);
+        if let Some(window) = self.windows.list.last() {
+            self.windows.routing.used(Window::Extra(window.id));
+        }
     }
 
     /// Opens the windows a session saved besides the main one, where they were.
@@ -250,10 +253,10 @@ impl App {
 
     /// Opens `path` in a new tab of the window used last and brings that window forward.
     pub(super) fn open_tab_in_last_used(&mut self, path: PathBuf) {
-        let at = self
-            .windows
-            .focused
-            .and_then(|id| self.windows.list.iter().position(|w| w.id == id));
+        let at = match self.windows.routing.last_used() {
+            Window::Main => None,
+            Window::Extra(id) => self.windows.list.iter().position(|w| w.id == id),
+        };
         let Some(i) = at else {
             let side = self.navigation.active;
             self.open_tab(side, path, true);
@@ -289,27 +292,67 @@ impl App {
 
     /// The main window is the one last used again.
     pub(super) fn main_window_focused(&mut self) {
-        self.windows.focused = None;
+        self.windows.routing.used(Window::Main);
     }
 
-    /// Whether dialogs and notices belong to the window drawing now.
+    /// Whether dialogs and Settings draw in `window`.
     pub(super) fn draws_shared(&self, window: Option<ViewportId>) -> bool {
-        let focused = self.windows.focused;
-        focused == window
-            || (window.is_none() && !self.windows.list.iter().any(|w| Some(w.id) == focused))
+        self.windows.routing.dialogs_window() == Window::from(window)
+    }
+
+    /// Whether the finished-operation toast draws in `window`: the one that started it.
+    pub(super) fn draws_toast(&self, window: Option<ViewportId>) -> bool {
+        self.features
+            .ops
+            .toast
+            .as_ref()
+            .is_some_and(|toast| self.windows.routing.target(toast.window) == Window::from(window))
+    }
+
+    /// Whether the status-bar notice shows in the window drawing now: the one that raised it.
+    pub(crate) fn draws_notice(&self) -> bool {
+        let routing = &self.windows.routing;
+        Some(routing.target(self.presentation.notice_window)) == routing.origin()
+    }
+
+    /// `from` closed or became `to`; its dialogs, jobs, toast and notice move there (`None`: to the
+    /// window used last).
+    fn window_gone(&mut self, from: Window, to: Option<Window>) {
+        self.windows.routing.moved(from, to);
+        let ops = &mut self.features.ops;
+        for window in ops
+            .jobs
+            .iter_mut()
+            .map(|job| &mut job.window)
+            .chain(ops.toast.as_mut().map(|toast| &mut toast.window))
+            .chain(std::iter::once(&mut self.presentation.notice_window))
+        {
+            if *window == Some(from) {
+                *window = to;
+            }
+        }
     }
 
     /// Draws every window but the main one.
     pub(super) fn draw_windows(&mut self, ctx: &egui::Context) {
         let mut list = std::mem::take(&mut self.windows.list);
+        let newest = list.last().map(|w| w.id);
         for window in &mut list {
             ctx.show_viewport_immediate(window.id, window.builder.clone(), |ui, class| {
                 if class == ViewportClass::EmbeddedWindow {
                     return;
                 }
+                if Some(window.id) == newest
+                    && let Some(snapshot) = &mut self.snapshot
+                {
+                    // Smoke-test input after a `window` step.
+                    let events = snapshot.take_window_events();
+                    ui.ctx().input_mut(|i| i.events.extend(events));
+                }
                 self.draw_window(ui, window);
             });
         }
+        let closed: Vec<_> = list.iter().filter(|w| w.close).map(|w| w.id).collect();
         list.retain(|window| !window.close);
         // Windows opened while drawing (a folder opened in a new window) come after.
         list.append(&mut self.windows.list);
@@ -324,12 +367,8 @@ impl App {
                 .filter_map(|w| w.hwnd.map(|hwnd| (w.id, hwnd.0 as isize)))
                 .collect();
         }
-        if self
-            .windows
-            .focused
-            .is_some_and(|id| !self.windows.list.iter().any(|w| w.id == id))
-        {
-            self.windows.focused = None;
+        for id in closed {
+            self.window_gone(Window::Extra(id), None);
         }
     }
 
@@ -354,11 +393,12 @@ impl App {
                 Err(error) => self.notify(error),
             }
         }
-        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
-        if focused {
-            self.windows.focused = Some(window.id);
+        if ctx.input(|i| i.viewport().focused.unwrap_or(false)) {
+            self.windows.routing.used(Window::Extra(window.id));
+        }
+        if let Some(hwnd) = window.hwnd {
             let wants = ctx.egui_wants_keyboard_input();
-            ctx.input_mut(|i| crate::keyhook::inject_keys(wants, &mut i.events));
+            ctx.input_mut(|i| crate::keyhook::inject_keys(hwnd, wants, &mut i.events));
         }
         crate::keyhook::set_current_window(window.hwnd);
         self.navigation.swap_window(&mut window.nav);
@@ -405,9 +445,7 @@ impl App {
             let frame = inner.map_or(Vec2::ZERO, |(o, i)| o.size() - i.size());
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(outer.size() - frame));
         }
-        if self.windows.focused == Some(next.id) {
-            self.windows.focused = None;
-        }
+        self.window_gone(Window::Extra(next.id), Some(Window::Main));
         // Dropping `next` ends its viewport; its old tabs (now the closed window's) go with it.
         true
     }

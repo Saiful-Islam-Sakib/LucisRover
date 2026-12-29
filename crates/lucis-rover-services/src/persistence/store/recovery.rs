@@ -34,6 +34,9 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             unconfirmed: None,
             revision: 0,
             saved_revision: 0,
+            merge: None,
+            lists: &[],
+            reloaded: false,
         };
         let snapshot = store.recovery_snapshot(live)?;
         Ok((store, snapshot))
@@ -108,6 +111,9 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
             unconfirmed: None,
             revision: 0,
             saved_revision: 0,
+            merge: None,
+            lists: &[],
+            reloaded: false,
         })
     }
 
@@ -268,7 +274,7 @@ impl<T: DeserializeOwned + Serialize> JsonStore<T> {
     }
 }
 
-fn recovery_path(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn recovery_path(path: &Path) -> io::Result<PathBuf> {
     let mut name = path
         .file_name()
         .ok_or_else(|| io::Error::other("The configuration has no filename."))?
