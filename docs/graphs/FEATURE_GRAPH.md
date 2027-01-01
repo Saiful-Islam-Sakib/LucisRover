@@ -13,12 +13,14 @@ flowchart LR
     Actions --> Preview["Plan + conflict review"]
     Actions --> Queue["Transfer queue"]
     Actions --> Undo["Journal / eligible undo"]
+    Actions --> Bin["Recycle Bin page: restore / empty"]
     Actions --> Basket["Basket + batch rename"]
     Actions --> Compare["Compare + checksums"]
     Search --> Saved["Saved searches + tags"]
     Search --> Extra["Optional indexed sources"]
     Extra --> Everything["Everything indexer"]
     Extra --> WindowsSearch["Windows Search service"]
+    Browse --> Terminal["Terminal tabs: PowerShell, cmd, Git Bash, WSL"]
     Browse --> Archive["Read-only archive tabs"]
     Archive --> Extract["Separate extract/compress jobs"]
     Browse --> Devices["Storage inventory + mount/eject"]
@@ -48,6 +50,7 @@ flowchart LR
 | Optional search sources | Choose/use Windows Search or Everything | In-box Windows Search service or separately installed/running Everything | `services/tools/`, platform search adapters |
 | Preview/properties | Space Quick Look, Properties and metadata inspection | Supported formats/OS capabilities | `features/preview/`, `features/properties/` |
 | File operations and undo | Plan copy/move/trash/rename/link; review conflicts; queue and undo eligible effects | Native source/destination, explicit confirmation for irreversible fallback | `features/jobs/`, `lucis-rover-ops` |
+| Recycle Bin page | Sidebar entry lists the current user's deleted items on every drive; restore, delete permanently or empty after confirmation | Readable `$Recycle.Bin` records; operations run as queued jobs | `features/recycle_bin/`, `lucis-rover-platform/src/fs/recycle/` |
 | Basket, compare, checksums | Collect across folders; compare panes/files; hash selection | Readable selected files; mutation only after separate action | `features/basket/`, `features/compare/`, `features/diff/`, `features/checksum/` |
 | Archives | Browse supported archive formats read-only; separately extract/compress | Supported archive/codec and safety limits | `features/archive/`, `features/pack/`, `services/archive/` |
 | Devices, images, eject, health | Inspect disks; mount supported volumes/images; safe eject | Windows device state and for privileged actions approved UAC/helper | `features/storage/`, `features/health/`, helper |
@@ -55,6 +58,7 @@ flowchart LR
 | Linux distro/partition files | Browse WSL shares; explicitly mount separate Linux disk read-only or enable per-mount write | WSL 2 + distro + admin helper; mounted/system/removable disk exclusions | `services/wsl/`, `features/storage/`, helper |
 | Network | UNC shares, mapping and disconnection | Network, Windows credentials and permissions | `features/network/` |
 | Cloud | Configure/mount remote drives; app enable switch does not forcibly disconnect existing mount | rclone **and** WinFsp; account/network/driver availability | `features/cloud/`, `services/cloud/` |
+| Terminal | Panel with one tab per shell session; + opens the default shell, a menu offers each shell found | The shell installed (PowerShell 7, Git Bash, a WSL distribution); Windows PowerShell and Command Prompt are in-box | `views/terminal.rs`, `services/terminal/` |
 | Settings, integrations, About | Tune UI, renderer, search, components and notices | App settings can disable use but do not uninstall external software | `features/settings/`, `services/tools/` |
 | Plugins | Opt in to manifest actions and Wasm previews/columns | User trusts action scripts; Wasm bounded and no imports | `features/plugins/`, `lucis-rover-plugins` |
 | Updates and rollback | Signed app package verification, install next version, select or revert version | Configured trusted release/root key, launcher and signed package | `services/update.rs`, launcher, release tool |
