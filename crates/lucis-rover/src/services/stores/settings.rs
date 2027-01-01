@@ -402,6 +402,8 @@ pub struct Settings {
     pub cloud_keep_connected: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
+    /// The sidebar is collapsed to a rail of icons.
+    pub sidebar_collapsed: bool,
     pub windows_search: bool,
     /// Keep an instant name index of all fixed drives (Everything-style search).
     pub index_enabled: bool,
@@ -546,6 +548,7 @@ impl Default for Settings {
             cloud_keep_connected: true,
             side_workspaces: true,
             side_linux: true,
+            sidebar_collapsed: false,
             windows_search: true,
             index_enabled: true,
             content_index: true,

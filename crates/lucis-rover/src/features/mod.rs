@@ -17,6 +17,7 @@ pub(crate) mod pack;
 pub(crate) mod plugins;
 pub(crate) mod preview;
 pub(crate) mod properties;
+pub(crate) mod recycle_bin;
 pub(crate) mod rename;
 pub(crate) mod search;
 pub(crate) mod search_folders;

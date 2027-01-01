@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::path::{is_ftp, is_network, is_this_pc, server_of, wsl_location};
+use crate::path::{is_ftp, is_network, is_recycle_bin, is_this_pc, server_of, wsl_location};
 
 mod listing;
 mod location;
@@ -29,6 +29,8 @@ pub enum Provider {
     NetworkPage,
     /// The app-drawn share list of a bare `\\server`.
     ServerPage,
+    /// The app-drawn Recycle Bin page.
+    RecycleBinPage,
     /// An `ftp://` address that only Explorer can open.
     Ftp,
     /// A typed, read-only location within an archive, not inferred from a filesystem path.
@@ -66,7 +68,10 @@ impl Provider {
         match self {
             Provider::LocalFs | Provider::RemoteShare => fs(false),
             Provider::Wsl => fs(true),
-            Provider::ThisPc | Provider::NetworkPage | Provider::ServerPage => Capabilities {
+            Provider::ThisPc
+            | Provider::NetworkPage
+            | Provider::ServerPage
+            | Provider::RecycleBinPage => Capabilities {
                 list: false,
                 read: false,
                 mutate: false,
@@ -99,7 +104,10 @@ impl Provider {
     /// Why a filesystem operation cannot run here, or `None` when it can.
     pub fn unsupported_reason(self) -> Option<&'static str> {
         match self {
-            Provider::ThisPc | Provider::NetworkPage | Provider::ServerPage => {
+            Provider::ThisPc
+            | Provider::NetworkPage
+            | Provider::ServerPage
+            | Provider::RecycleBinPage => {
                 Some("This page is drawn by the app and is not a folder.")
             }
             Provider::Ftp => Some("FTP addresses can only be opened in Windows Explorer."),
@@ -115,6 +123,8 @@ pub fn classify(path: &Path) -> Provider {
         Provider::ThisPc
     } else if is_network(path) {
         Provider::NetworkPage
+    } else if is_recycle_bin(path) {
+        Provider::RecycleBinPage
     } else if server_of(path).is_some() {
         Provider::ServerPage
     } else if is_ftp(path) {
@@ -173,6 +183,7 @@ mod tests {
             "ftp://h/x",
             crate::path::THIS_PC,
             crate::path::NETWORK,
+            crate::path::RECYCLE_BIN,
         ] {
             let p = Path::new(s);
             assert_eq!(is_filesystem(p), !is_page(p) && !is_ftp(p), "{s}");

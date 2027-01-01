@@ -26,6 +26,17 @@ pub fn is_network(path: &Path) -> bool {
     path.as_os_str() == NETWORK
 }
 
+/// Explorer's shell name for the Recycle Bin; the address of the app's Recycle Bin page.
+pub const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+pub fn recycle_bin() -> PathBuf {
+    PathBuf::from(RECYCLE_BIN)
+}
+
+pub fn is_recycle_bin(path: &Path) -> bool {
+    path.as_os_str() == RECYCLE_BIN
+}
+
 /// The computer name when `path` is a bare `\\server` (the page listing its shares).
 pub fn server_of(path: &Path) -> Option<&str> {
     let s = path.to_str()?;
@@ -38,9 +49,10 @@ pub fn server_path(name: &str) -> PathBuf {
     PathBuf::from(format!(r"\\{name}"))
 }
 
-/// Pages the app draws itself instead of listing a folder: This PC, Network and `\\server`.
+/// Pages the app draws itself instead of listing a folder: This PC, Network, `\\server` and
+/// the Recycle Bin.
 pub fn is_page(path: &Path) -> bool {
-    is_this_pc(path) || is_network(path) || server_of(path).is_some()
+    is_this_pc(path) || is_network(path) || is_recycle_bin(path) || server_of(path).is_some()
 }
 
 /// The `\\server` above a share root (`\\server\share` or `\\?\UNC\server\share`).
@@ -183,6 +195,17 @@ pub fn resolve_input_with(
     .any(|n| s.eq_ignore_ascii_case(n))
     {
         return Ok(network());
+    }
+    if [
+        "recycle bin",
+        "shell:recyclebinfolder",
+        "shell:::{645ff040-5081-101b-9f08-00aa002f954e}",
+        RECYCLE_BIN,
+    ]
+    .iter()
+    .any(|n| s.eq_ignore_ascii_case(n))
+    {
+        return Ok(recycle_bin());
     }
     if let Some(dav) = webdav_unc(s) {
         return Ok(dav);
@@ -378,6 +401,9 @@ pub fn display_path(path: &Path) -> String {
     if is_network(path) {
         return "Network".into();
     }
+    if is_recycle_bin(path) {
+        return "Recycle Bin".into();
+    }
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
@@ -400,6 +426,9 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     }
     if is_network(path) {
         return vec![("Network".to_owned(), network())];
+    }
+    if is_recycle_bin(path) {
+        return vec![("Recycle Bin".to_owned(), recycle_bin())];
     }
     if let Some(name) = server_of(path) {
         return vec![
@@ -576,6 +605,17 @@ mod tests {
         );
         assert!(is_page(Path::new(r"\\nas")) && is_page(&network()));
         assert!(!is_page(Path::new(r"\\nas\media")));
+        assert!(is_page(&recycle_bin()));
+        assert_eq!(resolve_input("Recycle Bin", None), Ok(recycle_bin()));
+        assert_eq!(
+            resolve_input("shell:RecycleBinFolder", None),
+            Ok(recycle_bin())
+        );
+        assert_eq!(display_path(&recycle_bin()), "Recycle Bin");
+        assert_eq!(
+            breadcrumbs(&recycle_bin()),
+            [("Recycle Bin".to_owned(), recycle_bin())]
+        );
         assert_eq!(
             share_server(Path::new(r"\\nas\media\")),
             Some(server_path("nas"))

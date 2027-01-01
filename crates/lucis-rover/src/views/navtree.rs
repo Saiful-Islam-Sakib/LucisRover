@@ -194,6 +194,18 @@ pub(crate) fn tree_row(
     } else {
         theme::hover_fill(ui, rect, &resp, &t, 5);
     }
+    if crate::ui::widgets::rail(ui.ctx()) {
+        // Collapsed sidebar: the icon alone, centred; the label becomes the tooltip.
+        let ic = if active {
+            t.accent
+        } else if folder_icon {
+            t.folder
+        } else {
+            t.muted
+        };
+        theme::paint_glyph(ui, rect.center(), g, 16.0, ic);
+        return (resp.on_hover_text(label), false);
+    }
     // Indent guides under each ancestor's chevron; rows are 1 px apart, so extend to touch.
     for k in 0..levels {
         let x = (rect.left() + 2.0 + k as f32 * INDENT + 8.0).round() + 0.5;

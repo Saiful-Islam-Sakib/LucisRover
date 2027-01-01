@@ -12,8 +12,8 @@ param(
     [ValidatePattern('^\d+x\d+$')]
     [string]$Viewport = "1200x760",
     [ValidateNotNullOrEmpty()]
-    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing")]
-    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing"),
+    [ValidateSet("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing", "sidebar-recent", "sidebar-rail", "recycle-bin")]
+    [string[]]$Scenes = @("main", "main-narrow", "palette", "settings", "about", "about-narrow", "dual", "dual-narrow", "goto", "markdown", "table", "table-raw", "archive", "archive-folder", "archive-restore", "archive-navigation", "archive-reopen", "archive-leave", "archive-workspace", "columns", "cloud", "activity", "reopen", "window", "window-routing", "sidebar-recent", "sidebar-rail", "recycle-bin"),
     [ValidateRange(1, 600)]
     [int]$TimeoutSeconds = 60,
     [ValidateRange(0, 255)]
@@ -115,11 +115,18 @@ This is **formatted** and ~~crossed out~~.
         window = "ctrl+n"
         # Settings opened from the second window must draw there, not in the main one.
         "window-routing" = "ctrl+n|window|ctrl+comma"
+        # Hovering the RECENT heading shows its clear button.
+        "sidebar-recent" = "move:100,471"
+        # The shortcut collapses the sidebar to its rail of icons.
+        "sidebar-rail" = "ctrl+shift+b"
+        # Opens the page only (it starts there). Never press keys that restore, delete or
+        # empty: this is the user's real Recycle Bin, listed read-only.
+        "recycle-bin" = ""
     }
     foreach ($scene in $Scenes) {
         $isArchive = $scene.StartsWith("archive")
-        $startFolder = if ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
-        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -in "reopen", "window-routing") { "settings" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity", "window") { "main" } elseif ($isArchive) { "archive" } else { $scene }
+        $startFolder = if ($scene -eq "recycle-bin") { "::{645FF040-5081-101B-9F08-00AA002F954E}" } elseif ($isArchive) { $archiveHost } elseif ($scene -eq "markdown") { $markdownFixture } elseif ($scene -like "table*") { $tableFixture } else { $fixture }
+        $expectedScene = if ($scene -like "about*") { "about" } elseif ($scene -in "reopen", "window-routing") { "settings" } elseif ($scene -eq "archive-leave") { "main" } elseif ($scene -eq "table-raw") { "table" } elseif ($scene -eq "dual-narrow") { "dual" } elseif ($scene -in "main-narrow", "columns", "cloud", "activity", "window", "sidebar-recent", "sidebar-rail", "recycle-bin") { "main" } elseif ($isArchive) { "archive" } else { $scene }
         $expectedViewport = if ($scene -in "about-narrow", "dual-narrow", "main-narrow") { "640x400" } else { $Viewport }
         $expectedMember = if ($scene -eq "archive") { "" } else { "docs" }
         $config = Join-Path $root "config-$scene"
@@ -153,6 +160,9 @@ This is **formatted** and ~~crossed out~~.
                 @{ tabs = @($startFolder); active = 0 },
                 @{ tabs = @($fixture); active = 0 }
             )
+        }
+        if ($scene -eq "sidebar-recent") {
+            $session.recent = @($markdownFixture, $tableFixture)
         }
         if ($scene -eq "archive-restore") {
             $session.sides[0].archives = @(@{ container = $archivePath; member = "docs" })
@@ -191,7 +201,7 @@ This is **formatted** and ~~crossed out~~.
         $start.Environment["LUCIS_ROVER_TEST_KEYS"] = $scripts[$scene]
         $start.Environment["LUCIS_ROVER_TEST_SCENE"] = $expectedScene
         $start.Environment["LUCIS_ROVER_TEST_VIEWPORT"] = $expectedViewport
-        $expectedEntries = if ($scene -like "dual*") { 6 } elseif ($scene -eq "markdown" -or $scene -like "table*" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
+        $expectedEntries = if ($scene -eq "recycle-bin") { 0 } elseif ($scene -like "dual*") { 6 } elseif ($scene -eq "markdown" -or $scene -like "table*" -or ($isArchive -and $scene -ne "archive")) { 1 } else { 3 }
         $start.Environment["LUCIS_ROVER_TEST_ENTRIES"] = "$expectedEntries"
         $p = [Diagnostics.Process]::Start($start)
         $problems = @()

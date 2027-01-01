@@ -31,6 +31,8 @@ enum PlaceAction {
     Ungroup(String),
     RenameGroup(String),
     ClearRecent,
+    ForgetRecent(PathBuf),
+    EmptyBin,
     DropHover(PathBuf),
     Forget(PathBuf),
     ClearFrequent,
@@ -157,6 +159,7 @@ fn place_item(
         }
         if let Some(k) = &row.key
             && row.expand != Expand::Leaf
+            && !crate::ui::widgets::rail(ui.ctx())
         {
             let label = if row.expand == Expand::Open {
                 "Collapse"
@@ -263,7 +266,9 @@ impl App {
                     *a = Some(PlaceAction::Unpin(i));
                 }
             });
-            if let Some(tag) = b.color {
+            if let Some(tag) = b.color
+                && !crate::ui::widgets::rail(ui.ctx())
+            {
                 let right = if b.shortcut.is_some() { 26.0 } else { 12.0 };
                 ui.painter().circle_filled(
                     egui::pos2(resp.rect.right() - right, resp.rect.center().y),
@@ -311,9 +316,36 @@ impl App {
         let is_cur = |p: &PathBuf| current.as_ref() == Some(p);
         let mut action = None;
         let full = ui.max_rect();
+        let rail = self.preferences.settings.sidebar_collapsed;
+        crate::ui::widgets::set_rail(ui.ctx(), rail);
+        // The collapse toggle: top right when expanded, centred on the rail.
+        const TOGGLE: f32 = 26.0;
+        let toggle_at = if rail {
+            egui::pos2(full.center().x, full.top() + TOGGLE / 2.0)
+        } else {
+            egui::pos2(full.right() - TOGGLE / 2.0, full.top() + TOGGLE / 2.0)
+        };
+        let (g, tip) = if rail {
+            (glyph::CHEVRON_RIGHT, "Expand the sidebar (Ctrl+Shift+B)")
+        } else {
+            (glyph::CHEVRON_LEFT, "Collapse the sidebar (Ctrl+Shift+B)")
+        };
+        if ui
+            .put(
+                egui::Rect::from_center_size(toggle_at, egui::Vec2::splat(TOGGLE)),
+                |ui: &mut Ui| theme::icon_button_sized(ui, g, true, TOGGLE, 12.0),
+            )
+            .on_hover_text(tip)
+            .button_role(tip)
+            .clicked()
+        {
+            action = Some(PlaceAction::Run(Cmd::ToggleSidebar));
+        }
         let footer_h = t.side_row + 12.0;
-        let list =
-            egui::Rect::from_x_y_ranges(full.x_range(), full.top()..=full.bottom() - footer_h);
+        let list = egui::Rect::from_x_y_ranges(
+            full.x_range(),
+            full.top() + TOGGLE..=full.bottom() - footer_h,
+        );
         let mut lui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(list)
@@ -335,8 +367,11 @@ impl App {
                 {
                     action = Some(PlaceAction::Workspace(a));
                 }
-                if self.preferences.settings.side_bookmarks && theme::side_heading(ui, "BOOKMARKS") {
-                    if self.features.bookmarks.items.is_empty() {
+                if self.preferences.settings.side_bookmarks
+                    && !(rail && self.features.bookmarks.items.is_empty())
+                    && theme::side_heading(ui, "BOOKMARKS")
+                {
+                    if self.features.bookmarks.items.is_empty() && !rail {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
                             ui.add_space(12.0);
@@ -360,10 +395,17 @@ impl App {
                 {
                     action = Some(PlaceAction::SearchFolder(a));
                 }
-                if let Some(error) = self.services.places.error()
-                    && crate::ui::places::error(ui, error)
-                {
-                    action = Some(PlaceAction::RetryPlaces);
+                if let Some(error) = self.services.places.error() {
+                    let retry = if rail {
+                        navtree::tree_row(ui, 0, glyph::WARNING, error, false, None, Expand::Leaf, false)
+                            .0
+                            .clicked()
+                    } else {
+                        crate::ui::places::error(ui, error)
+                    };
+                    if retry {
+                        action = Some(PlaceAction::RetryPlaces);
+                    }
                 }
                 let Some(places) = self.services.places.snapshot() else {
                     if self.services.places.error().is_some() {
@@ -373,11 +415,13 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_space(12.0);
                         crate::ui::widgets::busy_ring(ui, 12.0);
-                        ui.label(
-                            egui::RichText::new("Loading locations…")
-                                .size(t.small())
-                                .color(t.muted),
-                        );
+                        if !rail {
+                            ui.label(
+                                egui::RichText::new("Loading locations…")
+                                    .size(t.small())
+                                    .color(t.muted),
+                            );
+                        }
                     });
                     return;
                 };
@@ -448,10 +492,20 @@ impl App {
                     }
                 }
 
-                if self.preferences.settings.side_recent
+                let recent_open = self.preferences.settings.side_recent
                     && !self.navigation.recent.is_empty()
-                    && theme::side_heading(ui, "RECENT")
-                {
+                    && {
+                        let (open, clear) = crate::ui::widgets::side_heading_with(
+                            ui,
+                            "RECENT",
+                            Some((glyph::CLEAR, "Clear recent folders")),
+                        );
+                        if clear {
+                            action = Some(PlaceAction::ClearRecent);
+                        }
+                        open
+                    };
+                if recent_open {
                     for p in self.navigation.recent.iter().take(RECENT_SHOWN) {
                         let name = name_of(p);
                         place_item(
@@ -462,6 +516,9 @@ impl App {
                             |ui, a| {
                                 if ui.button(theme::mi("Add bookmark")).clicked() {
                                     *a = Some(PlaceAction::Pin(p.clone()));
+                                }
+                                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::UNPIN, "Remove from Recent")).clicked() {
+                                    *a = Some(PlaceAction::ForgetRecent(p.clone()));
                                 }
                                 if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLEAR, "Clear recent folders")).clicked() {
                                     *a = Some(PlaceAction::ClearRecent);
@@ -568,7 +625,9 @@ impl App {
                                 },
                             )
                             .on_hover_text(tip);
-                            if let Some((free, total)) = space {
+                            if let Some((free, total)) = space
+                                && !rail
+                            {
                                 theme::capacity_bar(
                                     ui,
                                     1.0 - free as f32 / total as f32,
@@ -587,6 +646,20 @@ impl App {
                             }
                         }
                     }
+
+                    let bin = lucis_rover_core::path::recycle_bin();
+                    place_item(
+                        ui,
+                        Row::new(0, glyph::DELETE, "Recycle Bin", is_cur(&bin)),
+                        &bin,
+                        &mut action,
+                        |ui, a| {
+                            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLEAR, "Empty Recycle Bin…")).clicked() {
+                                *a = Some(PlaceAction::EmptyBin);
+                            }
+                        },
+                    )
+                    .on_hover_text("Deleted items on every drive");
 
                     // Network › computers + saved locations
                     let net = lucis_rover_core::path::network();
@@ -746,6 +819,7 @@ impl App {
             action = Some(PlaceAction::Settings);
         }
         ui.allocate_rect(full, egui::Sense::hover());
+        crate::ui::widgets::set_rail(ui.ctx(), false);
         for p in self.services.tree.take_wanted() {
             self.load_tree_children(p);
         }
@@ -785,6 +859,13 @@ impl App {
                 });
             }
             Some(PlaceAction::ClearRecent) => self.navigation.recent.clear(),
+            Some(PlaceAction::ForgetRecent(p)) => self.navigation.recent.retain(|r| *r != p),
+            Some(PlaceAction::EmptyBin) => {
+                // Confirmed on the page, which lists what will go.
+                self.navigate(s, lucis_rover_core::path::recycle_bin());
+                self.features.recycle_bin.confirm =
+                    Some(crate::features::recycle_bin::state::Confirm::Empty);
+            }
             Some(PlaceAction::DropHover(p)) => self.navigation.drop_hover = Some(p),
             Some(PlaceAction::Forget(p)) => self.navigation.visits.retain(|v| v.path != p),
             Some(PlaceAction::ClearFrequent) => self.navigation.visits.clear(),
@@ -824,6 +905,10 @@ impl App {
         current: Option<&PathBuf>,
         action: &mut Option<PlaceAction>,
     ) {
+        // The collapsed sidebar shows top-level entries only, never folder trees.
+        if crate::ui::widgets::rail(ui.ctx()) {
+            return;
+        }
         if let Some(error) = self.services.tree.error(parent) {
             ui.horizontal(|ui| {
                 ui.add_space(navtree::label_indent(depth));

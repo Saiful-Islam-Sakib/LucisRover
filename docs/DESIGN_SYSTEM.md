@@ -107,6 +107,8 @@ All are exported from `ui/widgets/mod.rs`.
 | Failed load the user can retry | `inline_error` (returns true when "Try again" is clicked) |
 | Progress, waiting, loading a list | `progress_row` or `progress_bar`, `busy_ring`, `placeholder_rows` |
 | Sidebar entry, its heading, drive usage | `side_item`, `side_heading`, `capacity_bar` |
+| Collapsed sidebar (rail) | `set_rail(ctx, true)` while drawing it: `side_item`, `side_heading` and `navtree::tree_row` then draw icon-only rows centred in `RAIL_W`, with the label as tooltip and accessible name, and headings become short dividers. Don't add a second rail widget; new sidebar rows get the rail form by using these |
+| Sidebar heading with one action (RECENT's "Clear recent folders") | `side_heading_with(ui, label, Some((glyph, tooltip)))`: the icon shows beside the chevron while the heading is hovered or the button has keyboard focus; returns (open, clicked). Keep the same action in the items' right-click menu |
 
 ## Windows, dialogs and panels
 

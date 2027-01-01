@@ -32,7 +32,7 @@ a `// SAFETY:` comment, enforced by `clippy::undocumented_unsafe_blocks`).
 | `lucis-rover-content` | Document decoding and the Tantivy content index (one writer process; the others read it) | core, platform |
 | `lucis-rover-plugins` | Wasm (wasmi) preview/column plugins and script plugins | platform |
 | `lucis-rover-storage` | Disk/partition/volume model, filesystem detection, helper protocol | core |
-| `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin, shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |
+| `lucis-rover-platform` | All Win32/COM/WinRT code: filesystem identity and links, recycle bin (recycling, `$I` records, listing this user's bin per fixed drive), shell menus and images, clipboard, drag and drop, processes and jobs, pipes, storage IOCTLs/WMI, search (Everything, Windows Search), network, credentials | core, storage |
 | `lucis-rover-core` | Panes, tabs, history, sort/filter, path parsing, location providers, tasks; no UI or Win32 | — |
 | `lucis-rover-helper` | Elevated binary for validated mount-point, WSL disk, MFT, drive-health and disk-management requests | index, launcher, platform, storage |
 | `lucis-rover-launcher` | Version selection, rollback and lifecycle leases for installed updates | platform, services |

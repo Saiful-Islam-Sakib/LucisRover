@@ -85,6 +85,7 @@ impl Tab {
         match self.path() {
             Some(p) if lucis_rover_core::path::is_this_pc(p) => "This PC".into(),
             Some(p) if lucis_rover_core::path::is_network(p) => "Network".into(),
+            Some(p) if lucis_rover_core::path::is_recycle_bin(p) => "Recycle Bin".into(),
             Some(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

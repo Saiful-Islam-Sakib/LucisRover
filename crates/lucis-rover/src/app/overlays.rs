@@ -40,6 +40,7 @@ overlay_registry! {
     FolderCompare: |app| dialog(app.features.compare.as_ref().is_some_and(|state| state.window)) => Some(App::compare_window),
     FileCompare: |_| None => Some(App::file_diff_window),
     Checksums: |_| None => Some(App::checksums_window),
+    RecycleBin: |app| dialog(app.features.recycle_bin.confirm.is_some()) => Some(App::recycle_bin_dialogs),
     Pack: |app| dialog(app.features.pack.is_some()) => Some(App::pack_dialog),
     SearchFolder: |app| dialog(app.features.search_folders.dialog.is_some()) => Some(App::search_folder_dialog),
     GroupRename: |app| dialog(app.presentation.group_rename.is_some()) => Some(App::group_rename_dialog),
