@@ -359,7 +359,11 @@ pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bo
         let (title, note) = match c.prompt {
             DeletePrompt::Recycle => (
                 format!("Move {} to the Recycle Bin?", items(&c.paths)),
-                "You can restore them from the Recycle Bin or with Ctrl+Z.",
+                if c.paths.len() == 1 {
+                    "You can restore it from the Recycle Bin or with Ctrl+Z."
+                } else {
+                    "You can restore them from the Recycle Bin or with Ctrl+Z."
+                },
             ),
             DeletePrompt::Permanent => (
                 format!("Permanently delete {}?", items(&c.paths)),

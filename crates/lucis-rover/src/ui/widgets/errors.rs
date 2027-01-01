@@ -86,9 +86,18 @@ pub(crate) fn message_bar_with(
     text: impl AsRef<str>,
     actions: impl FnOnce(&mut Ui),
 ) {
+    bar(ui, severity, text.as_ref(), Some(actions));
+}
+
+/// [`message_bar_with`] without actions.
+pub(crate) fn message_bar(ui: &mut Ui, severity: Severity, text: impl AsRef<str>) {
+    bar::<fn(&mut Ui)>(ui, severity, text.as_ref(), None);
+}
+
+fn bar<F: FnOnce(&mut Ui)>(ui: &mut Ui, severity: Severity, text: &str, actions: Option<F>) {
     let t = Theme::get(ui.ctx());
     let color = severity.color(&t);
-    let message = crate::ui::message::parse(text.as_ref());
+    let message = crate::ui::message::parse(text);
     let (lead, rest) = split_title(&message.summary);
     let hc = high_contrast(&t);
     let border = if hc {
@@ -120,10 +129,16 @@ pub(crate) fn message_bar_with(
                                 ui.label(RichText::new(rest).color(t.text));
                             }
                         });
+                        // An empty row still takes a line of height, so skip it when unused.
+                        if actions.is_none() && message.details.is_none() {
+                            return;
+                        }
                         let open_id = id.with("details-open");
                         let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
                         ui.horizontal_wrapped(|ui| {
-                            actions(ui);
+                            if let Some(actions) = actions {
+                                actions(ui);
+                            }
                             if message.details.is_some() {
                                 let label = if open { "Hide details" } else { "Details" };
                                 if ui
@@ -148,11 +163,6 @@ pub(crate) fn message_bar_with(
                 });
             });
     });
-}
-
-/// [`message_bar_with`] without actions.
-pub(crate) fn message_bar(ui: &mut Ui, severity: Severity, text: impl AsRef<str>) {
-    message_bar_with(ui, severity, text, |_| {});
 }
 
 fn details_box(ui: &mut Ui, details: &str) {
@@ -225,6 +235,32 @@ mod tests {
         assert!(shown.iter().any(|text| text == "Copy failed"));
         assert!(shown.iter().any(|text| text == "Details"));
         assert!(!shown.iter().any(|text| text.contains("System.IO")));
+    }
+
+    fn height(mut draw: impl FnMut(&mut Ui)) -> f32 {
+        let ctx = egui::Context::default();
+        let mut h = 0.0;
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let top = ui.cursor().top();
+            draw(ui);
+            h = ui.cursor().top() - top;
+        });
+        output.textures_delta.clear();
+        h
+    }
+
+    #[test]
+    fn a_bar_without_actions_has_no_empty_row() {
+        let plain = height(|ui| message_bar(ui, Severity::Warning, "Files may be lost."));
+        let with_action = height(|ui| {
+            message_bar_with(ui, Severity::Warning, "Files may be lost.", |ui| {
+                let _ = ui.button("Retry");
+            })
+        });
+        assert!(
+            with_action - plain > 10.0,
+            "plain {plain}, with action {with_action}"
+        );
     }
 
     #[test]
