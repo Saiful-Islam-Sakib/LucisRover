@@ -235,28 +235,37 @@ pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
     });
 }
 
-pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 8] = [
-    [0x3b, 0x82, 0xf6],
-    [0x8b, 0x5c, 0xf6],
-    [0xec, 0x48, 0x99],
+pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 16] = [
     [0xef, 0x44, 0x44],
+    [0xf9, 0x73, 0x16],
     [0xf5, 0x9e, 0x0b],
+    [0x84, 0xcc, 0x16],
     [0x22, 0xc5, 0x5e],
+    [0x10, 0xb9, 0x81],
     [0x14, 0xb8, 0xa6],
+    [0x06, 0xb6, 0xd4],
+    [0x0e, 0xa5, 0xe9],
+    [0x3b, 0x82, 0xf6],
+    [0x63, 0x66, 0xf1],
+    [0x8b, 0x5c, 0xf6],
+    [0xd9, 0x46, 0xef],
+    [0xec, 0x48, 0x99],
+    [0xf4, 0x3f, 0x5e],
     [0x64, 0x74, 0x8b],
 ];
 
 /// A color button plus preset dots (right-to-left row).
 pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color: &mut [u8; 3]) {
     ui.color_edit_button_srgb(color);
-    ui.add_space(6.0);
+    ui.add_space(crate::theme::space::S);
+    ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
     for c in ACCENT_PRESETS.iter().rev() {
-        let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
         let col = Color32::from_rgb(c[0], c[1], c[2]);
-        ui.painter().circle_filled(r.center(), 9.0, col);
+        ui.painter().circle_filled(r.center(), 7.0, col);
         if *color == *c {
             ui.painter()
-                .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
+                .circle_stroke(r.center(), 7.5, Stroke::new(2.0, t.text));
         }
         if resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
