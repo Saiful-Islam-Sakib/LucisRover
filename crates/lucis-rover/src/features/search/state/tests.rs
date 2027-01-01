@@ -402,3 +402,82 @@ fn selected_native_search_root_survives_restart_until_explicitly_edited() {
     assert_eq!(fs::read(&selected).unwrap(), b"selected friend\n");
     assert_eq!(fs::read(&foreign).unwrap(), b"foreign friend\n");
 }
+
+#[test]
+fn an_empty_folder_searches_the_current_folder() {
+    let current = PathBuf::from(r"C:\current");
+    let f = Form {
+        name_pattern: "*.rs".into(),
+        ..Form::default()
+    };
+    assert_eq!(
+        super::request(&f, current.clone()).ok().unwrap().root,
+        current
+    );
+    let typed = Form {
+        root: PathBuf::from(r"C:\typed").into(),
+        ..f
+    };
+    assert_eq!(
+        super::request(&typed, current).ok().unwrap().root,
+        PathBuf::from(r"C:\typed")
+    );
+}
+
+#[test]
+fn form_errors_name_their_field_and_hide_after_an_edit() {
+    let current = PathBuf::from(r"C:\current");
+    let field = |f: &Form| super::request(f, current.clone()).err().map(|e| e.0);
+    assert_eq!(field(&Form::default()), Some(Field::Criteria));
+    let regex = Form {
+        content_pattern: "(".into(),
+        regex: true,
+        ..Form::default()
+    };
+    assert_eq!(field(&regex), Some(Field::Content));
+    let dates = Form {
+        date: DatePreset::Custom,
+        date_from: "2024-02-01".into(),
+        date_to: "2024-01-01".into(),
+        ..Form::default()
+    };
+    assert_eq!(field(&dates), Some(Field::Dates));
+    let bad_date = Form {
+        date_from: "01/02/2024".into(),
+        ..dates
+    };
+    assert_eq!(field(&bad_date), Some(Field::Dates));
+    let sizes = Form {
+        size: SizePreset::Custom,
+        size_min: "10 MB".into(),
+        size_max: "1 MB".into(),
+        ..Form::default()
+    };
+    assert_eq!(field(&sizes), Some(Field::Sizes));
+    let bad_size = Form {
+        size_max: "lots".into(),
+        ..sizes
+    };
+    assert_eq!(field(&bad_size), Some(Field::Sizes));
+    assert_eq!(field(&Form::default()), Some(Field::Criteria));
+    let no_root = Form {
+        name_pattern: "x".into(),
+        ..Form::default()
+    };
+    assert_eq!(
+        super::request(&no_root, PathBuf::new()).err().map(|e| e.0),
+        Some(Field::Root)
+    );
+
+    let mut state = SearchState::default();
+    let (field, message) = super::request(&state.form, current.clone()).err().unwrap();
+    state.invalid = Some(Invalid {
+        field,
+        message,
+        form: state.form.clone(),
+    });
+    assert!(state.invalid_at(Field::Criteria).is_some());
+    assert!(state.invalid_at(Field::Root).is_none());
+    state.form.name_pattern.push('a');
+    assert!(state.invalid_at(Field::Criteria).is_none());
+}

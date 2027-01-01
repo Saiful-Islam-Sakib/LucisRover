@@ -4,10 +4,7 @@ use super::{
     state::*,
     view::{self, Action},
 };
-use crate::{
-    app::App,
-    search::{FileKind, SearchRequest},
-};
+use crate::{app::App, search::FileKind};
 use egui::Ui;
 use std::path::PathBuf;
 
@@ -63,7 +60,12 @@ impl App {
     /// The drawer's contents, inside the right panel the app reserves while it's open.
     pub(crate) fn search_drawer(&mut self, ui: &mut Ui) {
         let current = self.default_search_root();
-        for action in view::show(ui, &mut self.features.search, current) {
+        let label = if self.current(self.navigation.active).is_some() {
+            "current folder"
+        } else {
+            "Home folder"
+        };
+        for action in view::show(ui, &mut self.features.search, current, label) {
             self.search_action(action);
         }
     }
@@ -116,10 +118,23 @@ impl App {
         if self.features.search.running() {
             return;
         }
-        let request = match options(&self.features.search.form).and_then(SearchRequest::new) {
-            Ok(request) => request,
-            Err(error) => {
-                self.features.search.error = Some(error);
+        let current = self.default_search_root();
+        let search = &mut self.features.search;
+        let request = match request(&search.form, current) {
+            Ok(request) => {
+                search.invalid = None;
+                request
+            }
+            Err((field, message)) => {
+                if matches!(field, Field::Dates | Field::Sizes) {
+                    search.filters_collapsed = false;
+                }
+                search.error = None;
+                search.invalid = Some(Invalid {
+                    field,
+                    message,
+                    form: search.form.clone(),
+                });
                 return;
             }
         };

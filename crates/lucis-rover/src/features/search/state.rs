@@ -1,7 +1,7 @@
 //! Feature state and non-rendering logic.
 
 use crate::{
-    search::{self, Engines, FileKind, SearchOptions, SearchReport, SearchRequest},
+    search::{self, Engines, FileKind, RequestError, SearchOptions, SearchReport, SearchRequest},
     services::tasks::{self, CancelToken, Task, Wake},
 };
 use lucis_rover_core::path_draft::PathDraft;
@@ -84,11 +84,59 @@ pub(crate) struct SearchState {
     request: Option<Running>,
     pub(super) report: Option<SearchReport>,
     pub(super) error: Option<String>,
+    /// A form problem, shown at its field while the form is unchanged.
+    pub(super) invalid: Option<Invalid>,
     pub(crate) saved: Vec<SavedSearch>,
     pub(super) selected: Option<usize>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
     scopes: crate::services::search_scopes::Queries,
+}
+
+/// The part of the form a validation error points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Field {
+    Root,
+    /// File name and containing text: at least one (or a filter) is needed.
+    Criteria,
+    Content,
+    Dates,
+    Sizes,
+}
+
+pub(super) struct Invalid {
+    pub(super) field: Field,
+    pub(super) message: String,
+    /// The form when the error was found; any edit hides the error.
+    pub(super) form: Form,
+}
+
+impl SearchState {
+    /// The error to show at `field`, if the form hasn't changed since it was found.
+    pub(super) fn invalid_at(&self, field: Field) -> Option<&str> {
+        self.invalid
+            .as_ref()
+            .filter(|i| i.field == field && i.form == self.form)
+            .map(|i| i.message.as_str())
+    }
+}
+
+/// The request for the form; an empty folder field means `current` (the current folder).
+pub(super) fn request(f: &Form, current: PathBuf) -> Result<SearchRequest, (Field, String)> {
+    let mut o = options(f)?;
+    if o.root.as_os_str().is_empty() {
+        o.root = current;
+    }
+    SearchRequest::new(o).map_err(|error| {
+        let field = match error {
+            RequestError::NoCriteria => Field::Criteria,
+            RequestError::NoRoot => Field::Root,
+            RequestError::DateRange => Field::Dates,
+            RequestError::SizeRange => Field::Sizes,
+            RequestError::Regex(_) => Field::Content,
+        };
+        (field, error.to_string())
+    })
 }
 
 struct Running {
@@ -200,7 +248,7 @@ pub(crate) struct SavedSearch {
 }
 
 /// Turns the form into search options, resolving date and size presets.
-pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
+pub(super) fn options(f: &Form) -> Result<SearchOptions, (Field, String)> {
     use chrono::{Datelike, Local, NaiveDate, TimeZone};
     let midnight = |d: NaiveDate| -> Option<SystemTime> {
         Local
@@ -220,14 +268,19 @@ pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
             None,
         ),
         DatePreset::Custom => {
-            let parse = |s: &str, what: &str| -> Result<Option<NaiveDate>, String> {
+            let parse = |s: &str, what: &str| -> Result<Option<NaiveDate>, (Field, String)> {
                 let s = s.trim();
                 if s.is_empty() {
                     return Ok(None);
                 }
                 NaiveDate::parse_from_str(s, "%Y-%m-%d")
                     .map(Some)
-                    .map_err(|_| format!("The {what} date should look like 2024-12-31."))
+                    .map_err(|_| {
+                        (
+                            Field::Dates,
+                            format!("The {what} date should look like 2024-12-31."),
+                        )
+                    })
             };
             let from = parse(&f.date_from, "\"from\"")?;
             let to = parse(&f.date_to, "\"to\"")?;
@@ -248,7 +301,10 @@ pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
         SizePreset::Medium => (Some(MB), Some(128 * MB)),
         SizePreset::Large => (Some(128 * MB), Some(GB)),
         SizePreset::Huge => (Some(GB), None),
-        SizePreset::Custom => (parse_size(&f.size_min)?, parse_size(&f.size_max)?),
+        SizePreset::Custom => {
+            let size = |s: &str| parse_size(s).map_err(|e| (Field::Sizes, e));
+            (size(&f.size_min)?, size(&f.size_max)?)
+        }
     };
     Ok(SearchOptions {
         root: f.root.value().into_owned(),

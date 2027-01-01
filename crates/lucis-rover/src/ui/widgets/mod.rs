@@ -24,8 +24,10 @@ pub(crate) use commands::{
     ButtonRole, GlassSlot, command_button, command_button_width, group_break, group_break_width,
     icon_button, icon_button_sized, vsep,
 };
-pub(crate) use errors::{Severity, error_details, inline_error, message_bar, message_bar_with};
-pub(crate) use fields::{field, secret_field};
+pub(crate) use errors::{
+    Severity, error_details, field_error, inline_error, message_bar, message_bar_with,
+};
+pub(crate) use fields::{field, field_flagged, secret_field};
 pub(crate) use git::git_badge;
 pub(crate) use progress::{busy_ring, paint_ring, placeholder_rows, progress_bar, progress_row};
 pub(crate) use rows::{grid_row, setting_row, setting_row_below, trimmed};

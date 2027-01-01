@@ -15,7 +15,22 @@ pub(crate) fn field(
     icon: Option<char>,
     width: f32,
 ) -> Response {
-    field_impl(ui, t, key, text, hint, icon, width, false)
+    field_impl(ui, t, key, text, hint, icon, width, false, false)
+}
+
+/// [`field`] with a danger border while `invalid`; put a [`super::field_error`] under it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn field_flagged(
+    ui: &mut Ui,
+    t: &Theme,
+    key: &str,
+    text: &mut String,
+    hint: &str,
+    icon: Option<char>,
+    width: f32,
+    invalid: bool,
+) -> Response {
+    field_impl(ui, t, key, text, hint, icon, width, false, invalid)
 }
 
 pub(crate) fn secret_field(
@@ -26,7 +41,7 @@ pub(crate) fn secret_field(
     hint: &str,
     width: f32,
 ) -> Response {
-    field_impl(ui, t, key, text, hint, None, width, true)
+    field_impl(ui, t, key, text, hint, None, width, true, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -39,6 +54,7 @@ fn field_impl(
     icon: Option<char>,
     width: f32,
     password: bool,
+    invalid: bool,
 ) -> Response {
     let id = ui.make_persistent_id(("search-field", key));
     let focused = ui.memory(|m| m.has_focus(id));
@@ -50,8 +66,14 @@ fn field_impl(
         fr,
         fill,
         Stroke::new(
-            if focused { 1.5 } else { 1.0 },
-            if focused { t.accent } else { t.line },
+            if focused || invalid { 1.5 } else { 1.0 },
+            if invalid {
+                t.danger
+            } else if focused {
+                t.accent
+            } else {
+                t.line
+            },
         ),
         StrokeKind::Inside,
     );
