@@ -96,7 +96,7 @@ All are exported from `ui/widgets/mod.rs`.
 | Toolbar command, icon-only command | `command_button`, `icon_button` |
 | Divider between toolbar groups | `vsep`, or `group_break` with a `GlassSlot` |
 | Text input, password | `field`, `secret_field` |
-| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`) |
+| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`). A control too wide to share the line (the colour picker's swatches) goes under the text with `setting_row_below` (settings `row_below`) |
 | A number in a range | `slider`: thin accent track, round thumb, the value as text on the right; arrow keys, Page Up/Down, Home/End. Not egui's `Slider` |
 | One of a few colours (accent, folder colour) | settings `color_choice`: circles in the colour each option gives, a ring on the chosen one, its name on hover and after the description. Not a drop-down |
 | Filter or toggle, read-only label | `chip`, `info_chip` |
@@ -107,7 +107,7 @@ All are exported from `ui/widgets/mod.rs`.
 | Failed load the user can retry | `inline_error` (returns true when "Try again" is clicked) |
 | Progress, waiting, loading a list | `progress_row` or `progress_bar`, `busy_ring`, `placeholder_rows` |
 | Sidebar entry, its heading, drive usage | `side_item`, `side_heading`, `capacity_bar` |
-| Collapsed sidebar (rail) | `set_rail(ctx, true)` while drawing it: `side_item`, `side_heading` and `navtree::tree_row` then draw icon-only rows centred in `RAIL_W`, with the label as tooltip and accessible name, and headings become short dividers. Don't add a second rail widget; new sidebar rows get the rail form by using these |
+| Collapsed sidebar (rail) | `set_rail(ctx, true)` while drawing it: `side_item`, `side_heading` and `navtree::tree_row` then draw icon-only rows centred in `RAIL_W`, with the label as tooltip and accessible name, and headings become short dividers. A row given its own tooltip shows only that one on the rail (`rail_tip` defers the label), so lead it with the name there. Don't add a second rail widget; new sidebar rows get the rail form by using these |
 | Sidebar heading with one action (RECENT's "Clear recent folders") | `side_heading_with(ui, label, Some((glyph, tooltip)))`: the icon shows beside the chevron while the heading is hovered or the button has keyboard focus; returns (open, clicked). Keep the same action in the items' right-click menu |
 
 ## Windows, dialogs and panels

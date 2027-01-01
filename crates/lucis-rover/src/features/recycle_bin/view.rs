@@ -41,6 +41,16 @@ fn location_of(item: &BinItem) -> String {
     item.original.parent().map(display_path).unwrap_or_default()
 }
 
+/// What Empty will delete; "All" only reads right for more than one item.
+fn empty_detail(n: usize, size: &str) -> String {
+    let what = if n == 1 {
+        format!("The 1 item ({size}) in the Recycle Bin")
+    } else {
+        format!("All {} ({size}) on every drive", items(n))
+    };
+    format!("{what} will be deleted for good. This can't be undone.")
+}
+
 fn items(n: usize) -> String {
     if n == 1 {
         "1 item".to_owned()
@@ -351,10 +361,7 @@ pub(super) fn confirm_dialog(
         ),
         Confirm::Empty => (
             "Empty the Recycle Bin?".to_owned(),
-            format!(
-                "All {} ({size}) on every drive will be deleted for good. This can't be undone.",
-                items(targets.len())
-            ),
+            empty_detail(targets.len(), &size),
             "Empty Recycle Bin",
         ),
     };
@@ -415,5 +422,17 @@ mod tests {
         assert!(visible(&bin, "zzz").is_empty());
         assert_eq!(name_of(&bin.items[1]), "cat.jpg");
         assert_eq!(location_of(&bin.items[1]), r"D:\Photos");
+    }
+
+    #[test]
+    fn empty_wording_fits_the_count() {
+        assert_eq!(
+            empty_detail(1, "3 B"),
+            "The 1 item (3 B) in the Recycle Bin will be deleted for good. This can't be undone."
+        );
+        assert_eq!(
+            empty_detail(2, "6 B"),
+            "All 2 items (6 B) on every drive will be deleted for good. This can't be undone."
+        );
     }
 }

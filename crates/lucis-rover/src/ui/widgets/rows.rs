@@ -17,12 +17,47 @@ pub(crate) fn setting_row(
     desc: &str,
     control: impl FnOnce(&mut Ui),
 ) {
+    setting_row_as(ui, t, title, desc, false, control);
+}
+
+/// [`setting_row`] with the control on its own line under the text, left-aligned and wrapping:
+/// for controls too wide to share the line (a row of colour swatches).
+pub(crate) fn setting_row_below(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    setting_row_as(ui, t, title, desc, true, control);
+}
+
+fn setting_row_as(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    below: bool,
+    control: impl FnOnce(&mut Ui),
+) {
     egui::Frame::new()
         .fill(t.card_fill())
         .corner_radius(t.card_radius() as u8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if below {
+                let w = ui.available_width();
+                let body = egui::TextStyle::Body.resolve(ui.style());
+                trimmed_label(ui, title, body, t.text, w, 1);
+                if !desc.is_empty() {
+                    let small = egui::FontId::proportional(t.small());
+                    trimmed_label(ui, desc, small, t.muted, w, 2);
+                }
+                ui.add_space(crate::theme::space::S);
+                ui.horizontal_wrapped(control);
+                return;
+            }
             // The text stops before the control, measured last frame (controls vary from a
             // switch to a row of swatches), and is trimmed rather than run under it.
             let id = ui.scope_id().with(("setting-control", title));

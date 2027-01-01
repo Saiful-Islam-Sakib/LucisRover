@@ -10,16 +10,15 @@ use lucis_rover_ops::exec::Policy;
 
 impl App {
     pub(crate) fn recycle_bin_page(&mut self, ui: &mut Ui, s: usize, t: &Theme) {
-        let running = self.features.ops.jobs_running();
         let bin = &mut self.features.recycle_bin;
         if let Some(error) = bin.poll() {
             self.notify(error);
         }
-        let bin = &mut self.features.recycle_bin;
-        // List on first visit, and again when operations (restore, delete, undo) finish.
-        let finished = bin.jobs_seen && !running;
-        bin.jobs_seen = running;
-        if (!bin.loaded || finished) && !bin.is_loading() {
+        if self
+            .features
+            .recycle_bin
+            .wants_listing(ui.ctx().cumulative_pass_nr())
+        {
             self.refresh_recycle_bin();
         }
         let filter = self.pane(s).filter().to_lowercase();

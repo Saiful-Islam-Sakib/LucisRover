@@ -65,6 +65,15 @@ fn drive_glyph(kind: DriveKind) -> char {
     }
 }
 
+/// A row's own tooltip; on the rail, where the row shows no label, it leads with the name.
+fn rail_tip(rail: bool, name: &str, tip: &str) -> String {
+    if rail {
+        format!("{name} — {tip}")
+    } else {
+        tip.to_owned()
+    }
+}
+
 /// What a sidebar row looks like.
 struct Row<'a> {
     depth: usize,
@@ -342,10 +351,10 @@ impl App {
             action = Some(PlaceAction::Run(Cmd::ToggleSidebar));
         }
         let footer_h = t.side_row + 12.0;
-        let list = egui::Rect::from_x_y_ranges(
-            full.x_range(),
-            full.top() + TOGGLE..=full.bottom() - footer_h,
-        );
+        // The list starts below the toggle, with a divider once rows scroll under it (as the
+        // footer has), so a half-scrolled row never looks like it sits beneath the button.
+        let list_top = full.top() + TOGGLE + 4.0;
+        let list = egui::Rect::from_x_y_ranges(full.x_range(), list_top..=full.bottom() - footer_h);
         let mut lui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(list)
@@ -353,7 +362,7 @@ impl App {
                 .accessibility_role(egui::accesskit::Role::Tree)
                 .accessibility_label("Navigation"),
         );
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(&mut lui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
@@ -566,7 +575,7 @@ impl App {
                             }
                         },
                     )
-                    .on_hover_text("Folders, drives and network locations");
+                    .on_hover_text(rail_tip(rail, "This PC", "Folders, drives and network locations"));
                     if pc_exp == Expand::Open {
                         for d in &places.drives {
                             let look = self.drive_look(d.letter, d.kind);
@@ -659,7 +668,7 @@ impl App {
                             }
                         },
                     )
-                    .on_hover_text("Deleted items on every drive");
+                    .on_hover_text(rail_tip(rail, "Recycle Bin", "Deleted items on every drive"));
 
                     // Network › computers + saved locations
                     let net = lucis_rover_core::path::network();
@@ -687,7 +696,11 @@ impl App {
                             }
                         },
                     )
-                    .on_hover_text("Computers on your network, mapped drives and saved locations");
+                    .on_hover_text(rail_tip(
+                        rail,
+                        "Network",
+                        "Computers on your network, mapped drives and saved locations",
+                    ));
                     if net_exp == Expand::Open {
                         for c in self.features.network.computers.iter().flatten() {
                             place_item(
@@ -761,7 +774,7 @@ impl App {
                         if toggled || resp.clicked() {
                             action = Some(PlaceAction::Toggle(wsl_key, wsl.clone()));
                         }
-                        resp.on_hover_text("Linux distributions (WSL)");
+                        resp.on_hover_text(rail_tip(rail, "Linux", "Linux distributions (WSL)"));
                         if open {
                             for p in &places.wsl {
                                 let key = navtree::key(SEC_WSL, p);
@@ -789,7 +802,18 @@ impl App {
                     }
                 }
                 ui.add_space(8.0);
-            });
+            })
+            .state
+            .clamped_offset()
+            .y
+            > 0.0;
+        if scrolled {
+            ui.painter().hline(
+                full.x_range(),
+                list_top - 2.0,
+                egui::Stroke::new(1.0, t.line),
+            );
+        }
 
         let footer = egui::Rect::from_x_y_ranges(
             full.x_range(),

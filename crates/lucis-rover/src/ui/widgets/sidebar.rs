@@ -13,10 +13,35 @@ fn rail_id() -> Id {
     Id::unique("sidebar-rail")
 }
 
+fn rail_tip_id() -> Id {
+    Id::unique("sidebar-rail-tip")
+}
+
 /// Set while the collapsed sidebar draws: `side_item`, `side_heading` and `navtree::tree_row`
 /// then draw their icon-only rail form, with the label as tooltip and accessible name.
+/// Turning it off shows the hovered row's label, unless the caller gave the row its own tooltip.
 pub fn set_rail(ctx: &egui::Context, on: bool) {
+    let pending = ctx.data_mut(|d| {
+        let tip = d.get_temp::<(Response, String)>(rail_tip_id());
+        d.remove::<(Response, String)>(rail_tip_id());
+        tip
+    });
+    if !on
+        && let Some((resp, label)) = pending
+        && egui::Tooltip::next_tooltip_id(ctx, resp.id) == egui::Tooltip::tooltip_id(resp.id, 0)
+    {
+        resp.on_hover_text(label);
+    }
     ctx.data_mut(|d| d.insert_temp(rail_id(), on));
+}
+
+/// A rail row's label tooltip waits until the sidebar is drawn, so one with its own tooltip
+/// shows a single one.
+pub(crate) fn rail_tip(resp: &Response, label: &str) {
+    if resp.hovered() {
+        resp.ctx
+            .data_mut(|d| d.insert_temp(rail_tip_id(), (resp.clone(), label.to_owned())));
+    }
 }
 
 pub fn rail(ctx: &egui::Context) -> bool {
@@ -50,7 +75,8 @@ pub fn side_item(ui: &mut Ui, g: char, label: &str, active: bool, badge: Option<
     };
     if rail(ui.ctx()) {
         paint_glyph(ui, rect.center(), g, 16.0, ic);
-        return resp.on_hover_text(label).button_role(label);
+        rail_tip(&resp, label);
+        return resp.button_role(label);
     }
     paint_glyph(
         ui,

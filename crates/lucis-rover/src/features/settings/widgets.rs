@@ -54,6 +54,20 @@ pub(in crate::features::settings) fn row(
     crate::ui::widgets::setting_row(ui, t, title, desc, control);
 }
 
+/// [`row`] with the control on its own line under the text.
+pub(in crate::features::settings) fn row_below(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    if !shown(ui, t, &format!("{title} {desc}")) {
+        return;
+    }
+    crate::ui::widgets::setting_row_below(ui, t, title, desc, control);
+}
+
 pub(in crate::features::settings) fn toggle(
     ui: &mut Ui,
     t: &Theme,
@@ -255,11 +269,10 @@ pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 16] = [
 ];
 
 /// A color button plus preset dots (right-to-left row).
+/// The presets, then the colour button; drawn left to right under a [`row_below`] title.
 pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color: &mut [u8; 3]) {
-    ui.color_edit_button_srgb(color);
-    ui.add_space(crate::theme::space::S);
     ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
-    for c in ACCENT_PRESETS.iter().rev() {
+    for c in ACCENT_PRESETS.iter() {
         let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
         let col = Color32::from_rgb(c[0], c[1], c[2]);
         ui.painter().circle_filled(r.center(), 7.0, col);
@@ -274,6 +287,8 @@ pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color:
             *color = *c;
         }
     }
+    ui.add_space(crate::theme::space::S);
+    ui.color_edit_button_srgb(color);
 }
 
 /// A setting row with a slider; returns whether the value changed.

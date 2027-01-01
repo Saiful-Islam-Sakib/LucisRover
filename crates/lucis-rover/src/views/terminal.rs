@@ -372,7 +372,16 @@ enum HeaderAction {
 
 impl App {
     pub(crate) fn terminal_busy(&self) -> bool {
-        self.features.terms.all().any(|term| term.session.is_busy())
+        self.terminal_sessions() > 0
+    }
+
+    /// Shells still running or ending, for the quit dialog.
+    pub(crate) fn terminal_sessions(&self) -> usize {
+        self.features
+            .terms
+            .all()
+            .filter(|term| term.session.is_busy())
+            .count()
     }
 
     pub(crate) fn block_terminal(&mut self) {
@@ -545,7 +554,7 @@ impl App {
             bx -= 28.0;
         }
         let tabs_right = bx - 2.0 * 28.0;
-        let left = header.left() + 32.0;
+        let left = header.left() + 34.0;
         let names: Vec<(String, String)> = {
             let tabs = &self.features.terms.tabs;
             tabs.iter()
@@ -569,8 +578,9 @@ impl App {
         // The tabs scroll sideways (mouse wheel) when they don't fit; + and the menu stay put.
         let strip = Rect::from_x_y_ranges(left..=tabs_right.max(left), header.y_range());
         let active_tab = self.features.terms.active;
+        // Scroll the active tab into view until it's whole, close button included.
         let reveal = self.features.terms.revealed != Some(active_tab);
-        self.features.terms.revealed = Some(active_tab);
+        let mut revealed = false;
         let mut strip_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(strip)
@@ -594,7 +604,12 @@ impl App {
                     );
                     let active = i == active_tab;
                     if active && reveal {
-                        resp.scroll_to_me(None);
+                        let clip = ui.clip_rect().x_range();
+                        if clip.min <= r.left() && r.right() <= clip.max {
+                            revealed = true;
+                        } else {
+                            resp.scroll_to_me(None);
+                        }
                     }
                     crate::accessibility::set_node(
                         ui,
@@ -642,6 +657,17 @@ impl App {
                     }
                 }
             });
+        if revealed {
+            self.features.terms.revealed = Some(active_tab);
+        }
+        // Tabs scrolled under the glyph end at a divider instead of running into it.
+        if scrolled.state.clamped_offset().x > 0.0 {
+            ui.painter().vline(
+                left - 2.0,
+                header.y_range().shrink(8.0),
+                Stroke::new(1.0, t.line),
+            );
+        }
         let x = left + scrolled.content_size.x.min(strip.width());
         let add = Rect::from_center_size(Pos2::new(x + 14.0, header.center().y), Vec2::splat(24.0));
         let resp = ui

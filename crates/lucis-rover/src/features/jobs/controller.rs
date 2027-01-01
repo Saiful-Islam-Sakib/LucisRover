@@ -737,6 +737,7 @@ impl App {
             ));
         }
         self.refresh_changed_panes(&job.changes, &report.results);
+        self.features.recycle_bin.stale = true;
         if let Some((side, path, parent)) = open_new_folder_for_rename
             && should_open_inline_rename(
                 self.current(side).as_deref(),
