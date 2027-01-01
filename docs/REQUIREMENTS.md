@@ -31,7 +31,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [LX] Editable path bar with autocompletion (`Ctrl+L`), `~` and environment-variable expansion (`%APPDATA%`)
 - [FP] Tabs and arbitrary split panes, drag tabs between panes; [LX] dual-pane mode (Midnight Commander / Krusader style)
 - [LX] Hidden-files toggle (`Ctrl+H`) independent of the global Windows setting
-- [LX] Integrated terminal panel and "Open terminal here" (Windows Terminal, PowerShell, WSL shell)
+- [LX] Integrated terminal panel with a tab per shell (PowerShell 7, Windows PowerShell, Command Prompt, Git Bash, each WSL distribution) and "Open terminal here" (Windows Terminal, PowerShell, WSL shell)
 - [FP] GoTo / recent folders / command palette with fuzzy search and rebindable hotkeys
 - [NEW] Per-folder remembered view (sort, columns, filters) that *actually sticks*, plus named workspaces (tabs + panes + filters) restored on restart
 - [NEW] Folder sizes computed in the background and cached, shown as a column
@@ -53,7 +53,7 @@ Legend: **[FP]** File Pilot-style strength, **[EX]** Explorer strength to keep, 
 - [LX] Linux metadata view: mode bits, uid/gid, symlink targets, xattrs, case sensitivity
 
 ### File operations
-- [EX] Copy/move/rename/new folder/delete to Recycle Bin, drag & drop, clipboard interop with Explorer, Open With, native shell context menu
+- [EX] Copy/move/rename/new folder/delete to Recycle Bin (with an in-app Recycle Bin page to restore, delete permanently or empty), drag & drop, clipboard interop with Explorer, Open With, native shell context menu
 - [FP] Interactive batch rename (counters, dates, case); [LX] regex rename with live preview
 - [NEW] **Operation preview (dry run):** destinations, conflicts, bytes required vs free space, before anything runs
 - [NEW] **Transfer queue:** pause/resume/reorder, per-device queues (no two jobs thrashing the same HDD), survives restart
