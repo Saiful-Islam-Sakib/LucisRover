@@ -11,6 +11,7 @@ pub(in crate::features::settings) fn files(
     s: &mut Settings,
     t: &Theme,
     components: &crate::tools::State,
+    shells: Option<&[crate::services::terminal::Shell]>,
 ) {
     section(ui, "Visibility", t);
     toggle(
@@ -73,6 +74,7 @@ pub(in crate::features::settings) fn files(
         "The terminal panel (Ctrl+`) changes to the folder you browse when it's at a prompt",
         &mut s.terminal_follow,
     );
+    default_shell(ui, t, &mut s.default_shell, shells);
     toggle(
         ui,
         t,
@@ -102,5 +104,48 @@ pub(in crate::features::settings) fn files(
             (DateStyle::Absolute, "2024-03-14 10:42"),
             (DateStyle::Relative, "Today, 10:42"),
         ],
+    );
+}
+
+/// "Default shell": the installed shells, plus the current choice even when it's gone.
+fn default_shell(
+    ui: &mut Ui,
+    t: &Theme,
+    value: &mut Option<crate::services::terminal::Shell>,
+    shells: Option<&[crate::services::terminal::Shell]>,
+) {
+    let mut options: Vec<(Option<_>, String)> = vec![(
+        None,
+        "Automatic (PowerShell 7, else Windows PowerShell)".into(),
+    )];
+    options.extend(
+        shells
+            .unwrap_or_default()
+            .iter()
+            .map(|shell| (Some(shell.clone()), shell.label())),
+    );
+    if let Some(current) = value.as_ref()
+        && !options
+            .iter()
+            .any(|(shell, _)| shell.as_ref() == Some(current))
+    {
+        let label = if shells.is_some() {
+            format!("{} (not found)", current.label())
+        } else {
+            current.label()
+        };
+        options.push((Some(current.clone()), label));
+    }
+    let options: Vec<_> = options
+        .iter()
+        .map(|(shell, label)| (shell.clone(), label.as_str()))
+        .collect();
+    choice(
+        ui,
+        t,
+        "Default shell",
+        "The shell the terminal panel's New terminal button opens; the arrow beside it opens any other",
+        value,
+        &options,
     );
 }

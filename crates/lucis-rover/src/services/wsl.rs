@@ -247,7 +247,7 @@ fn validate_distro(distro: &str) -> Result<(), String> {
     }
 }
 
-fn internal_distribution(name: &str) -> bool {
+pub(crate) fn internal_distribution(name: &str) -> bool {
     name.eq_ignore_ascii_case("docker-desktop") || name.eq_ignore_ascii_case("docker-desktop-data")
 }
 

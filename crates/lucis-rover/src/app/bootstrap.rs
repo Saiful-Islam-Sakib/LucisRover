@@ -187,11 +187,10 @@ impl App {
             features: Features {
                 bookmarks,
                 tags,
-                term: None,
+                terms: Default::default(),
                 term_open: false,
                 term_focused: false,
                 term_focus_request: false,
-                term_restart: false,
                 workspaces,
                 batch: None,
                 dups: None,

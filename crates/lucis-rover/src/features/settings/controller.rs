@@ -52,6 +52,7 @@ impl App {
         {
             self.component_action(crate::tools::Action::Detect);
         }
+        let shells = self.terminal_shells();
         let content = self.services.content.shared().cloned();
         let wsl_snapshot = self
             .services
@@ -76,6 +77,7 @@ impl App {
         let env = view::Env {
             plugins: &self.features.plugins,
             components: &self.services.components.state,
+            shells,
             everything: &self.services.components.everything_status,
             wsl_ready,
             wsl_status,

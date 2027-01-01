@@ -358,6 +358,8 @@ pub struct Settings {
     pub git_status: bool,
     /// The terminal panel changes folder along with the active pane.
     pub terminal_follow: bool,
+    /// The shell a new terminal opens; `None` is PowerShell 7, else Windows PowerShell.
+    pub default_shell: Option<crate::services::terminal::Shell>,
     pub checkboxes: bool,
     pub drive_letter_first: bool,
     pub full_path_title: bool,
@@ -511,6 +513,7 @@ impl Default for Settings {
             folder_tips: true,
             git_status: true,
             terminal_follow: true,
+            default_shell: None,
             checkboxes: false,
             drive_letter_first: false,
             full_path_title: false,

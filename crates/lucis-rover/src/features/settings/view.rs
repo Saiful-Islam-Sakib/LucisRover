@@ -39,6 +39,7 @@ use super::pages::updates::*;
 pub(super) struct Env<'a> {
     pub(super) plugins: &'a crate::features::plugins::state::PluginState,
     pub(super) components: &'a crate::tools::State,
+    pub(super) shells: Option<Vec<crate::services::terminal::Shell>>,
     pub(super) everything: &'a crate::tools::EverythingStatus,
     pub(super) wsl_ready: bool,
     pub(super) wsl_status: String,
@@ -295,7 +296,7 @@ pub(super) fn show(
                                 env.wsl_ready,
                                 &env.wsl_status,
                             ),
-                            Page::Files => files(ui, s, &t, env.components),
+                            Page::Files => files(ui, s, &t, env.components, env.shells.as_deref()),
                             Page::Views => views(ui, s, &t),
                             Page::Behavior => open_logs |= behavior(ui, s, &t),
                             Page::Keyboard => keyboard(ui, s, &t, &mut *shortcuts),
@@ -432,6 +433,7 @@ mod tests {
                     Env {
                         plugins: &plugins,
                         components: &components,
+                        shells: None,
                         everything: &everything,
                         wsl_ready: false,
                         wsl_status: "Not installed".into(),
