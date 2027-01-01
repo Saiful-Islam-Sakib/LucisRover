@@ -5,8 +5,8 @@ started by the app, the elevated helper, WSL and disk changes. Run it before a r
 **debug or release build of the commit being released**. Record the date, build and result of
 each step in `docs/PROGRESS.md`; a step that was skipped is recorded as skipped, not passed.
 
-Release packaging, installation and updates are Goal 05 and have their own scenarios in
-[plans/optional-integrations/05-verification.md](plans/optional-integrations/05-verification.md).
+Installation and updates are section 5; they need the release candidate's setup, not a local
+build.
 Automated native tests behind permission switches are listed in
 [BUILDING.md](BUILDING.md#opt-in-native-integration-tests).
 
@@ -87,3 +87,20 @@ this only on a virtual disk you create for the purpose.
    diskpart /s "$env:TEMP\lucis-vhd.txt"
    Remove-Item $vhd, "$env:TEMP\lucis-vhd.txt"
    ```
+
+## 5. Install, update and uninstall (release candidate, in a VM)
+
+These first passed on 2026-12-26 and 2026-12-27 in the Hyper-V VM `LucisTest` (see
+`docs/PROGRESS.md`). Use the release candidate's setup from GitHub Releases, in a VM with a
+checkpoint taken before you start. Host UAC elevates silently, so prompts need the VM.
+
+| # | Do this | Expect |
+|---|---|---|
+| 5.1 | Clean install on a machine without Git, Everything or WinFsp; accept the optional installs. | Setup finishes, the app starts and the accepted components are installed. |
+| 5.2 | Install with no network. | Setup finishes; optional components are skipped and can be added later. |
+| 5.3 | Install on a machine that already has the optional components. | Setup offers nothing it would reinstall. |
+| 5.4 | From the previous release, let the app update itself. | The signed update installs and the app restarts on the new version. |
+| 5.5 | Run setup again and choose repair. | The app still starts with its settings. |
+| 5.6 | Settings → About; delete a file to the Recycle Bin. | About shows the new version and links; the file is in the Recycle Bin. |
+| 5.7 | Cloud: connect a OneDrive account and mount it. | The drive opens and lists files. |
+| 5.8 | Uninstall. | It asks about the bundled `tools\rclone.exe` and the WinGet packages setup installed, and removes only what you choose. |

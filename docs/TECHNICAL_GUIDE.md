@@ -1,6 +1,6 @@
 # Technical reference: implemented system
 
-This is the engineering companion to the [feature/business guide](FEATURE_GUIDE.md). It maps the current user-facing surface to source modules, runtime flows and safety boundaries. For normative contracts consult [ARCHITECTURE.md](ARCHITECTURE.md), [ADRs](adr/README.md), [BUILDING.md](BUILDING.md), [PLUGINS.md](PLUGINS.md) and [UPDATES.md](UPDATES.md). For *verified versus pending* behavior consult [PROGRESS.md](PROGRESS.md) and [Goal 05](plans/optional-integrations/05-verification.md). A source path documents where behavior lives, not that a live hardware scenario was exercised.
+This is the engineering companion to the [feature/business guide](FEATURE_GUIDE.md). It maps the current user-facing surface to source modules, runtime flows and safety boundaries. For normative contracts consult [ARCHITECTURE.md](ARCHITECTURE.md), [ADRs](adr/README.md), [BUILDING.md](BUILDING.md), [PLUGINS.md](PLUGINS.md) and [UPDATES.md](UPDATES.md). For *verified versus pending* behavior consult [PROGRESS.md](PROGRESS.md) and [LIVE_TESTS.md](LIVE_TESTS.md). A source path documents where behavior lives, not that a live hardware scenario was exercised.
 
 ## Code and process topology
 
@@ -59,7 +59,7 @@ Within the app, `app/` owns lifecycle/admission/shutdown; `features/<name>/` own
 
 `core::provider::classify` separates local filesystem, WSL, shares, FTP and app pages (the `Archive` provider comes only from a typed `Location::Archive`); provider capabilities describe implemented operations, **not** live permissions. `Location` distinguishes native addresses from `ArchiveLocation` (native container + validated case-sensitive member). The shared `LocationProvider::list` is a bounded, cancellable **listing** interface, not a universal read/write API. Archive tab panes have no native current/selection. Mounted cloud drives are ordinary Windows volumes or folder mount points; remote protocol support is not implied by provider names. Read [ARCHITECTURE.md#location-providers](ARCHITECTURE.md#location-providers).
 
-The unelevated app accepts a privileged action only through an on-demand helper with versioned allow-listed IPC, a one-use pipe, process identity checks and validated paths/partition IDs. Privileged and externally consequential tests are gated; mock/stand-in coverage is not evidence that a physical disk, WSL mount, cloud account or installer driver path is safe on a particular machine. See [REQUIREMENTS.md](REQUIREMENTS.md) and [Goal 05](plans/optional-integrations/05-verification.md).
+The unelevated app accepts a privileged action only through an on-demand helper with versioned allow-listed IPC, a one-use pipe, process identity checks and validated paths/partition IDs. Privileged and externally consequential tests are gated; mock/stand-in coverage is not evidence that a physical disk, WSL mount, cloud account or installer driver path is safe on a particular machine. See [REQUIREMENTS.md](REQUIREMENTS.md) and [LIVE_TESTS.md](LIVE_TESTS.md).
 
 ## Build, test and extend
 
