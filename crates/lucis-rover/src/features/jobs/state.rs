@@ -50,6 +50,8 @@ pub(crate) enum What {
     },
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
+    /// Items put back from the Recycle Bin, by original path.
+    Restore(Vec<PathBuf>),
     Undo {
         entry: u64,
         label: String,
@@ -280,7 +282,9 @@ impl Job {
         }
         match &self.what {
             What::Transfer { dest, .. } | What::Compress { dest, .. } => dest.clone(),
-            What::Trash(paths) | What::Delete(paths) => paths.first().cloned().unwrap_or_default(),
+            What::Trash(paths) | What::Delete(paths) | What::Restore(paths) => {
+                paths.first().cloned().unwrap_or_default()
+            }
             What::NewFolder { directory, .. } => directory.clone(),
             What::Rename { src, .. } => src.clone(),
             What::BatchRename { folder, .. } | What::Links { folder, .. } => folder.clone(),
@@ -406,6 +410,7 @@ impl Job {
             ),
             What::Trash(p) => format!("Moving {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleting {}", items(p)),
+            What::Restore(p) => format!("Restoring {} from the Recycle Bin", items(p)),
             What::Undo { label, .. } => format!("Undoing \"{label}\""),
             What::Redo { label, .. } => format!("Redoing \"{label}\""),
             What::NewFolder {
@@ -466,6 +471,7 @@ impl Job {
             ),
             What::Trash(p) => format!("Moved {} to the Recycle Bin", items(p)),
             What::Delete(p) => format!("Deleted {} permanently", items(p)),
+            What::Restore(p) => format!("Restored {} from the Recycle Bin", items(p)),
             What::Undo { label, .. } => format!("Undid \"{label}\""),
             What::Redo { label, .. } => format!("Redid \"{label}\""),
             What::NewFolder { path, .. } => path.as_ref().map_or_else(

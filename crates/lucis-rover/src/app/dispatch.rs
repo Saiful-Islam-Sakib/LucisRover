@@ -116,6 +116,15 @@ impl App {
         self.set_view(s, ViewMode::Columns);
     }
 
+    pub(crate) fn dispatch_open_recycle_bin(&mut self, s: usize, _cmd: Cmd) {
+        self.navigate(s, lucis_rover_core::path::recycle_bin());
+    }
+
+    pub(crate) fn dispatch_toggle_sidebar(&mut self, _s: usize, _cmd: Cmd) {
+        let s = &mut self.preferences.settings;
+        s.sidebar_collapsed = !s.sidebar_collapsed;
+    }
+
     pub(crate) fn dispatch_toggle_details_pane(&mut self, _s: usize, _cmd: Cmd) {
         self.preferences.settings.details_pane = !self.preferences.settings.details_pane
     }

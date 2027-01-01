@@ -198,6 +198,7 @@ impl App {
                 compare: None,
                 file_diff: None,
                 checksums: None,
+                recycle_bin: Default::default(),
                 activity: Default::default(),
                 pack: None,
                 basket: saved.basket.clone(),

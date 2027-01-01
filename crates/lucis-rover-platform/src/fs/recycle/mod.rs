@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};
 
 #[cfg(windows)]
+pub mod list;
+#[cfg(windows)]
 pub mod record;
 #[cfg(windows)]
 pub mod shell;

@@ -564,6 +564,7 @@ impl App {
             match cur.as_deref() {
                 Some(p) if lucis_rover_core::path::is_this_pc(p) => glyph::PC,
                 Some(p) if lucis_rover_core::path::is_network(p) => glyph::NETWORK,
+                Some(p) if lucis_rover_core::path::is_recycle_bin(p) => glyph::DELETE,
                 Some(p) if lucis_rover_core::path::server_of(p).is_some() => glyph::SERVER,
                 Some(p) if p.parent().is_none() => glyph::DRIVE,
                 _ => glyph::FOLDER,

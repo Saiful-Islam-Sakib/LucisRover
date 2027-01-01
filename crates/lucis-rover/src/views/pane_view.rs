@@ -797,6 +797,8 @@ impl App {
         {
             if lucis_rover_core::path::is_network(&p) {
                 self.network_page(ui, s, t);
+            } else if lucis_rover_core::path::is_recycle_bin(&p) {
+                self.recycle_bin_page(ui, s, t);
             } else if let Some(server) = lucis_rover_core::path::server_of(&p) {
                 self.server_page(ui, s, t, server);
             } else {

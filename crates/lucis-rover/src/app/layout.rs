@@ -73,15 +73,25 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(18, 0)),
             )
             .show(ui, |ui| self.nav_row(ui));
-        Panel::left("places")
-            .resizable(true)
-            .default_size(t.sidebar)
-            .min_size(180.0)
-            .max_size(360.0)
+        let rail = self.preferences.settings.sidebar_collapsed;
+        // The rail is its own panel, so the expanded sidebar keeps the width the user chose.
+        let places = if rail {
+            Panel::left("places-rail")
+                .resizable(false)
+                .exact_size(crate::ui::widgets::RAIL_W + 12.0)
+        } else {
+            Panel::left("places")
+                .resizable(true)
+                .default_size(t.sidebar)
+                .min_size(180.0)
+                .max_size(360.0)
+        };
+        let side = if rail { 6 } else { 10 };
+        places
             .show_separator_line(false)
             .frame(Frame::new().fill(t.chrome_bg).inner_margin(egui::Margin {
-                left: 10,
-                right: 10,
+                left: side,
+                right: side,
                 top: 12,
                 bottom: 10,
             }))
@@ -143,11 +153,19 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::new())
             .show(ui, |ui| self.tab_strip(ui, t.sidebar));
-        Panel::left("places")
-            .resizable(true)
-            .default_size(t.sidebar + 10.0)
-            .min_size(190.0)
-            .max_size(370.0)
+        let places = if self.preferences.settings.sidebar_collapsed {
+            // The rail: content width plus the glass inset on both sides and the outer gap.
+            Panel::left("places-rail")
+                .resizable(false)
+                .exact_size(crate::ui::widgets::RAIL_W + 16.0 + f32::from(gap))
+        } else {
+            Panel::left("places")
+                .resizable(true)
+                .default_size(t.sidebar + 10.0)
+                .min_size(190.0)
+                .max_size(370.0)
+        };
+        places
             .show_separator_line(false)
             .frame(Frame::new().inner_margin(egui::Margin {
                 left: gap,
