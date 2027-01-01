@@ -12,6 +12,12 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Follow-up to the owner observations (2027-01-02):**
+- Graphify's parse cache in `crates/graphify-out/` broke every cargo command, because the `crates/*` workspace glob took it for a crate. The root `Cargo.toml` now lists it under `exclude`; the `.gitignore` comment and CONTRIBUTING say so. **Verified**: with the real cache present, `cargo metadata` fails on the old line and passes on the new one, and `cargo check --workspace --locked` passes.
+- **Verified live in the VM `LucisTest`** (release build of `dev` at `e98d1a9`), the three dialogs PR #63 restyled but had not run: the error dialog (deleting a file another process held open named Windows PowerShell and its PID), the close-programs dialog (End programs stopped the holder and the delete then finished, with Undo), and the force-disconnect dialog (Z: mapped through the app to a share on the VM, a file held open from the app's terminal; Disconnect anyway removed the mapping, confirmed in `Win32_MappedLogicalDisk` and `HKCU\Network`).
+- `storage.jpg` and `properties.jpg` were retaken in the VM with `scripts/website-screenshots.ps1 -Scenes storage,properties` from that build, so they show the new sidebar and only VM details (Msft Virtual Disk, `C:\Rover\…` alias, the VM's volume serial). Display for the capture: tester's `LogPixels` 144 with `Win8DpiScaling` 1 and `Set-VMVideo` Single 1920x1200 (needs the VM off), then put back (values removed, `Win8DpiScaling` 0, `Default`); the VM is running at 1024x768, 100%. The test share, scheduled tasks and `C:\Rover` were removed.
+- Noted, not fixed: the delete confirmation says "restore them" for one item; the force-disconnect warning bar has extra empty space under its text.
+
 **Owner observations (2027-01-01, `feature/owner-observations`):** seven items from the owner, one commit each plus a fix commit.
 - Accent colours: 16 presets ordered by hue, drawn as 14 px dots on their own line under the setting (`settings/widgets.rs`, `ui/widgets/rows.rs` `setting_row_below`).
 - Dialogs follow `docs/DESIGN_SYSTEM.md`: shared `danger_button`, `dialog_buttons` and `Theme::on_fill`; muted explanations, message bars for warnings, buttons right-aligned with Cancel at the far right. Covers delete, copy review, conflict, programs, error, quit, network, cloud, diff, pack, search folders, rename, compare, plugins, workspaces, tags and duplicates.
