@@ -109,7 +109,7 @@ fn form_ui(
     };
     ui.add_enabled_ui(enabled, |ui| {
         inner(ui, &mut |ui| {
-            heading(ui, t, "Look in");
+            heading(ui, t, "Folder path");
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 40.0;
                 let r = field(
@@ -117,7 +117,7 @@ fn form_ui(
                     t,
                     "root",
                     f.root.text_mut(),
-                    "Folder path",
+                    "e.g. C:\\Projects",
                     Some(glyph::FOLDER),
                     w,
                 );
