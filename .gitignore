@@ -7,6 +7,12 @@ target/
 # Installer staging, downloads, and release packages.
 /dist/
 
+# Graphify's parse cache (optional tool, see CONTRIBUTING.md). The graph in /graphify-out/ is tracked.
+/crates/graphify-out/
+# Paths on this PC, which Graphify writes on every build.
+/graphify-out/.graphify_python
+/graphify-out/.graphify_root
+
 # Private signing keys and local credentials. Public keys/certificates stay tracked.
 *.key
 *.pfx

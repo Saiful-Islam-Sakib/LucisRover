@@ -28,6 +28,12 @@ actually initialized. `-Reference <dir>` enables strict image comparisons, but f
 host diagnostics and DPI must also match (`scripts/screenshot-diff.ps1` does a single comparison).
 See `docs/BUILDING.md` before running any ignored native integration test.
 
+**Optional:** `graphify-out/` holds a generated graph of the code: download `graph.html` and open
+it in a browser, or read `GRAPH_REPORT.md`. It is a snapshot and can lag behind the code, and some
+links are inferred and can be wrong, so check them against the code. To rebuild it, install
+[Graphify](https://github.com/Graphify-Labs/graphify) and run `/graphify crates` in your AI
+assistant.
+
 ## Rules
 
 - **Dependencies point one way.** Inside the app: features/views → app-side `services/` →
