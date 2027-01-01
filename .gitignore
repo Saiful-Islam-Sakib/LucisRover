@@ -7,7 +7,8 @@ target/
 # Installer staging, downloads, and release packages.
 /dist/
 
-# Graphify's parse cache (optional tool, see CONTRIBUTING.md). The graph in /graphify-out/ is tracked.
+# Graphify's parse cache (optional tool, see CONTRIBUTING.md); Cargo.toml excludes it from the
+# workspace so it never breaks a build. The graph in /graphify-out/ is tracked.
 /crates/graphify-out/
 # Paths on this PC, which Graphify writes on every build.
 /graphify-out/.graphify_python
