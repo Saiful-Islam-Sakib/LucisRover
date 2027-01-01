@@ -11,7 +11,9 @@ use crate::{
     fonts,
     search::{FileKind, SearchResult},
     theme::{self, Theme, glyph},
-    ui::widgets::{chip, field, ghost_button, heading, primary_button, switch},
+    ui::widgets::{
+        chip, field_error, field_flagged, ghost_button, heading, primary_button, switch,
+    },
 };
 
 pub(crate) use super::state::SearchState;
@@ -34,7 +36,13 @@ pub(super) enum Action {
     CopyPath(PathBuf),
 }
 
-pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> Vec<Action> {
+/// `current` is searched when the folder field is empty; `label` names it ("current folder").
+pub(super) fn show(
+    ui: &mut Ui,
+    search: &mut SearchState,
+    current: PathBuf,
+    label: &str,
+) -> Vec<Action> {
     let t = Theme::get(ui.ctx());
     let mut actions = Vec::new();
     let full = ui.max_rect();
@@ -58,7 +66,7 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.add_space(2.0);
-            form_ui(ui, &t, search, current, &mut actions);
+            form_ui(ui, &t, search, current, label, &mut actions);
             ui.add_space(6.0);
         });
     ui.add_space(8.0);
@@ -67,15 +75,10 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            theme::paint_glyph(
-                ui,
-                ui.cursor().min + Vec2::new(7.0, 9.0),
-                glyph::WARNING,
-                13.0,
-                t.danger,
-            );
-            ui.add_space(20.0);
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 18.0);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            });
         });
     }
     if has_results {
@@ -91,8 +94,16 @@ fn form_ui(
     t: &Theme,
     search: &mut SearchState,
     current: PathBuf,
+    label: &str,
     actions: &mut Vec<Action>,
 ) {
+    let error = |field| search.invalid_at(field).map(str::to_owned);
+    let (root_error, criteria_error, content_error) = (
+        error(Field::Root),
+        error(Field::Criteria),
+        error(Field::Content),
+    );
+    let (dates_error, sizes_error) = (error(Field::Dates), error(Field::Sizes));
     let enabled = !search.running();
     let f = &mut search.form;
     let collapsed = &mut search.filters_collapsed;
@@ -112,24 +123,27 @@ fn form_ui(
             heading(ui, t, "Folder path");
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 40.0;
-                let r = field(
+                let r = field_flagged(
                     ui,
                     t,
                     "root",
                     f.root.text_mut(),
-                    "Type a folder, or use the current one",
+                    &format!("{}  ({label})", current.display()),
                     Some(glyph::FOLDER),
                     w,
+                    root_error.is_some(),
                 );
                 if r.changed() {
                     f.root.apply_edit();
                 }
                 submit |= entered(ui, &r);
-                let changed = f.root.value() != current.as_path();
+                // An empty field already means the current folder.
+                let changed =
+                    !f.root.text().trim().is_empty() && f.root.value() != current.as_path();
                 let tip = if changed {
-                    format!("Use the current folder ({})", current.display())
+                    format!("Use the {label} ({})", current.display())
                 } else {
-                    "This is the current folder".to_owned()
+                    format!("Searching the {label}")
                 };
                 let here = theme::icon_button_sized(ui, glyph::SYNC, changed, 34.0, 15.0)
                     .on_hover_text(tip);
@@ -137,10 +151,13 @@ fn form_ui(
                     f.root = current.clone().into();
                 }
             });
+            if let Some(message) = &root_error {
+                field_error(ui, message);
+            }
 
             heading(ui, t, "File name");
             let w = ui.available_width();
-            let name = field(
+            let name = field_flagged(
                 ui,
                 t,
                 "name",
@@ -148,6 +165,7 @@ fn form_ui(
                 "e.g. report or *.pdf",
                 Some(glyph::DOCUMENT),
                 w,
+                criteria_error.is_some(),
             );
             submit |= entered(ui, &name);
             if std::mem::take(&mut search.focus) {
@@ -155,7 +173,7 @@ fn form_ui(
             }
 
             heading(ui, t, "Containing text");
-            let r = field(
+            let r = field_flagged(
                 ui,
                 t,
                 "content",
@@ -163,8 +181,12 @@ fn form_ui(
                 "Words or phrase inside files",
                 Some(glyph::SEARCH),
                 w,
+                criteria_error.is_some() || content_error.is_some(),
             );
             submit |= entered(ui, &r);
+            if let Some(message) = criteria_error.as_ref().or(content_error.as_ref()) {
+                field_error(ui, message);
+            }
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -204,7 +226,11 @@ fn form_ui(
                     ("from", &mut f.date_from),
                     ("to", &mut f.date_to),
                     "YYYY-MM-DD",
+                    dates_error.is_some(),
                 );
+            }
+            if let Some(message) = &dates_error {
+                field_error(ui, message);
             }
 
             heading(ui, t, "Size");
@@ -229,7 +255,11 @@ fn form_ui(
                     ("min", &mut f.size_min),
                     ("max", &mut f.size_max),
                     "e.g. 10 MB",
+                    sizes_error.is_some(),
                 );
+            }
+            if let Some(message) = &sizes_error {
+                field_error(ui, message);
             }
 
             ui.add_space(14.0);
@@ -555,10 +585,20 @@ fn range_fields(
     from: (&str, &mut String),
     to: (&str, &mut String),
     hint: &str,
+    invalid: bool,
 ) -> bool {
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 30.0) / 2.0;
-        let a = field(ui, t, from.0, from.1, &format!("From  {hint}"), None, w);
+        let a = field_flagged(
+            ui,
+            t,
+            from.0,
+            from.1,
+            &format!("From  {hint}"),
+            None,
+            w,
+            invalid,
+        );
         let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 34.0), Sense::hover());
         ui.painter().text(
             r.center(),
@@ -567,7 +607,7 @@ fn range_fields(
             FontId::proportional(t.font),
             t.muted,
         );
-        let b = field(ui, t, to.0, to.1, &format!("To  {hint}"), None, w);
+        let b = field_flagged(ui, t, to.0, to.1, &format!("To  {hint}"), None, w, invalid);
         entered(ui, &a) || entered(ui, &b)
     })
     .inner

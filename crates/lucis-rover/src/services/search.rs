@@ -159,20 +159,44 @@ pub(crate) struct SearchReport {
     pub note: Option<String>,
 }
 
+/// Why a search can't start; each names the part of the form to fix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestError {
+    NoCriteria,
+    NoRoot,
+    DateRange,
+    SizeRange,
+    Regex(String),
+}
+
+impl std::fmt::Display for RequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCriteria => f.write_str("Enter a name, some text, or choose a filter."),
+            Self::NoRoot => f.write_str("Choose a folder to search."),
+            Self::DateRange | Self::SizeRange => {
+                f.write_str("The \"from\" value must be below the \"to\" value.")
+            }
+            Self::Regex(error) => write!(f, "Invalid regular expression: {error}"),
+        }
+    }
+}
+
 impl SearchRequest {
-    pub fn new(o: SearchOptions) -> Result<Self, String> {
+    pub fn new(o: SearchOptions) -> Result<Self, RequestError> {
         let filtered =
             o.kind != FileKind::Any || o.modified != (None, None) || o.size != (None, None);
         if o.name_pattern.trim().is_empty() && o.content_pattern.trim().is_empty() && !filtered {
-            return Err("Enter a name, some text, or choose a filter.".into());
+            return Err(RequestError::NoCriteria);
         }
         if o.root.as_os_str().is_empty() {
-            return Err("Choose a folder to search.".into());
+            return Err(RequestError::NoRoot);
         }
-        if matches!(o.modified, (Some(a), Some(b)) if a >= b)
-            || matches!(o.size, (Some(a), Some(b)) if a >= b)
-        {
-            return Err("The \"from\" value must be below the \"to\" value.".into());
+        if matches!(o.modified, (Some(a), Some(b)) if a >= b) {
+            return Err(RequestError::DateRange);
+        }
+        if matches!(o.size, (Some(a), Some(b)) if a >= b) {
+            return Err(RequestError::SizeRange);
         }
         let content = o.content_pattern.trim();
         let content_regex = if !content.is_empty() && (o.regex || o.match_case || o.whole_word) {
@@ -191,7 +215,7 @@ impl SearchRequest {
                     .case_insensitive(!o.match_case)
                     .dot_matches_new_line(true)
                     .build()
-                    .map_err(|error| format!("Invalid regular expression: {error}"))?,
+                    .map_err(|error| RequestError::Regex(error.to_string()))?,
             )
         } else {
             None
