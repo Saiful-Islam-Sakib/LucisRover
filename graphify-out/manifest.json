@@ -1,0 +1,3584 @@
+{
+  "crates/lucis-rover-content/Cargo.toml": {
+    "mtime": 1797363313.0450509,
+    "seen": 1798805342.0577075,
+    "ast_hash": "9f180ab09cf80474c6e4e401eda56668",
+    "semantic_hash": "9f180ab09cf80474c6e4e401eda56668"
+  },
+  "crates/lucis-rover-content/src/extract.rs": {
+    "mtime": 1796820640.6489031,
+    "seen": 1798805342.0577145,
+    "ast_hash": "e627c7d38a3c13cb22c004cd2fcc04fa",
+    "semantic_hash": "e627c7d38a3c13cb22c004cd2fcc04fa"
+  },
+  "crates/lucis-rover-content/src/lib.rs": {
+    "mtime": 1796863094.7353735,
+    "seen": 1798805342.0577176,
+    "ast_hash": "f8a288ffbb062939b1271e2c719b0855",
+    "semantic_hash": "f8a288ffbb062939b1271e2c719b0855"
+  },
+  "crates/lucis-rover-content/src/store.rs": {
+    "mtime": 1798566032.9476242,
+    "seen": 1798805342.0577192,
+    "ast_hash": "e01ad89e8946ad8e42144237da25784d",
+    "semantic_hash": "e01ad89e8946ad8e42144237da25784d"
+  },
+  "crates/lucis-rover-content/src/store/directory.rs": {
+    "mtime": 1796699053.4520745,
+    "seen": 1798805342.0577211,
+    "ast_hash": "9ab8089118c14875d609f9a290e3cd48",
+    "semantic_hash": "9ab8089118c14875d609f9a290e3cd48"
+  },
+  "crates/lucis-rover-core/Cargo.toml": {
+    "mtime": 1797363313.0560484,
+    "seen": 1798805342.0577226,
+    "ast_hash": "79d8416244a51708804dbede657dacc3",
+    "semantic_hash": "79d8416244a51708804dbede657dacc3"
+  },
+  "crates/lucis-rover-core/src/entry.rs": {
+    "mtime": 1796542276.4363518,
+    "seen": 1798805342.0577242,
+    "ast_hash": "50e5ee4ef41eda5c9f5ef29a3aa664e4",
+    "semantic_hash": "50e5ee4ef41eda5c9f5ef29a3aa664e4"
+  },
+  "crates/lucis-rover-core/src/error.rs": {
+    "mtime": 1796356519.5628014,
+    "seen": 1798805342.0577254,
+    "ast_hash": "9c7282c62658ce9b171f385324d6cf40",
+    "semantic_hash": "9c7282c62658ce9b171f385324d6cf40"
+  },
+  "crates/lucis-rover-core/src/filter.rs": {
+    "mtime": 1796240367.0702124,
+    "seen": 1798805342.0577269,
+    "ast_hash": "522799972a67a3218c8affdb6c70b64e",
+    "semantic_hash": "522799972a67a3218c8affdb6c70b64e"
+  },
+  "crates/lucis-rover-core/src/format.rs": {
+    "mtime": 1796334773.9578638,
+    "seen": 1798805342.0577283,
+    "ast_hash": "4659b4031b575db2b8062791964285ac",
+    "semantic_hash": "4659b4031b575db2b8062791964285ac"
+  },
+  "crates/lucis-rover-core/src/fuzzy.rs": {
+    "mtime": 1796246829.1349218,
+    "seen": 1798805342.0577297,
+    "ast_hash": "b7eb6e0b13740f6ab011d64875b628c0",
+    "semantic_hash": "b7eb6e0b13740f6ab011d64875b628c0"
+  },
+  "crates/lucis-rover-core/src/group.rs": {
+    "mtime": 1796548425.0125961,
+    "seen": 1798805342.0577314,
+    "ast_hash": "7a8a337d5199a26eb6fbbe49976b6c84",
+    "semantic_hash": "7a8a337d5199a26eb6fbbe49976b6c84"
+  },
+  "crates/lucis-rover-core/src/history.rs": {
+    "mtime": 1796241860.958033,
+    "seen": 1798805342.0577326,
+    "ast_hash": "e968c7835f08955847a34efa47cf0663",
+    "semantic_hash": "e968c7835f08955847a34efa47cf0663"
+  },
+  "crates/lucis-rover-core/src/lib.rs": {
+    "mtime": 1796957398.0215592,
+    "seen": 1798805342.0577343,
+    "ast_hash": "c09be913bfc767cb2647750e588e5c6a",
+    "semantic_hash": "c09be913bfc767cb2647750e588e5c6a"
+  },
+  "crates/lucis-rover-core/src/links.rs": {
+    "mtime": 1796668611.703049,
+    "seen": 1798805342.0577354,
+    "ast_hash": "449132a95a5808e39f6cc6d1f5fd74e8",
+    "semantic_hash": "449132a95a5808e39f6cc6d1f5fd74e8"
+  },
+  "crates/lucis-rover-core/src/listing.rs": {
+    "mtime": 1797008646.0946643,
+    "seen": 1798805342.0577366,
+    "ast_hash": "134fa012f50879abc6a7e1a2c62c38fc",
+    "semantic_hash": "134fa012f50879abc6a7e1a2c62c38fc"
+  },
+  "crates/lucis-rover-core/src/listing/tests.rs": {
+    "mtime": 1797008646.0896652,
+    "seen": 1798805342.0577383,
+    "ast_hash": "da8b4a5d050e8651a6c6534fd34dade4",
+    "semantic_hash": "da8b4a5d050e8651a6c6534fd34dade4"
+  },
+  "crates/lucis-rover-core/src/pane.rs": {
+    "mtime": 1798481368.6287527,
+    "seen": 1798805342.0577397,
+    "ast_hash": "25f64c88ddd1659542654fc7169ce649",
+    "semantic_hash": "25f64c88ddd1659542654fc7169ce649"
+  },
+  "crates/lucis-rover-core/src/path.rs": {
+    "mtime": 1796855487.8762405,
+    "seen": 1798805342.0577412,
+    "ast_hash": "8f6cbe710d3cb9c6d163e660f074d9b8",
+    "semantic_hash": "8f6cbe710d3cb9c6d163e660f074d9b8"
+  },
+  "crates/lucis-rover-core/src/path_draft.rs": {
+    "mtime": 1796885688.780924,
+    "seen": 1798805342.0577424,
+    "ast_hash": "2e45bd17d714566465c48499a49d572e",
+    "semantic_hash": "2e45bd17d714566465c48499a49d572e"
+  },
+  "crates/lucis-rover-core/src/path_serde.rs": {
+    "mtime": 1798368132.151702,
+    "seen": 1798805342.0577435,
+    "ast_hash": "19264841e9138bb6ae9651655653dfc2",
+    "semantic_hash": "19264841e9138bb6ae9651655653dfc2"
+  },
+  "crates/lucis-rover-core/src/provider.rs": {
+    "mtime": 1797008470.9985433,
+    "seen": 1798805342.057745,
+    "ast_hash": "f9398b90eced7fb808b379474a38bf2c",
+    "semantic_hash": "f9398b90eced7fb808b379474a38bf2c"
+  },
+  "crates/lucis-rover-core/src/provider/listing.rs": {
+    "mtime": 1797008646.1172965,
+    "seen": 1798805342.0577471,
+    "ast_hash": "f210dfe3781fcce87be2f95e9c9e6b23",
+    "semantic_hash": "f210dfe3781fcce87be2f95e9c9e6b23"
+  },
+  "crates/lucis-rover-core/src/provider/location.rs": {
+    "mtime": 1797008812.3063457,
+    "seen": 1798805342.0577486,
+    "ast_hash": "f4ba1c0160c2d6e6b27c3fb811ea7f83",
+    "semantic_hash": "f4ba1c0160c2d6e6b27c3fb811ea7f83"
+  },
+  "crates/lucis-rover-core/src/sort.rs": {
+    "mtime": 1796369331.0337484,
+    "seen": 1798805342.05775,
+    "ast_hash": "7b32a3eb06754f526ad322b7e6fd67ab",
+    "semantic_hash": "7b32a3eb06754f526ad322b7e6fd67ab"
+  },
+  "crates/lucis-rover-core/src/tabs.rs": {
+    "mtime": 1796244773.7995918,
+    "seen": 1798805342.0577512,
+    "ast_hash": "fce1bc5628a569165995177362100e1e",
+    "semantic_hash": "fce1bc5628a569165995177362100e1e"
+  },
+  "crates/lucis-rover-core/src/tasks.rs": {
+    "mtime": 1796719457.9344695,
+    "seen": 1798805342.0577526,
+    "ast_hash": "71c5b00232b317fd730b9432d7ae59fe",
+    "semantic_hash": "71c5b00232b317fd730b9432d7ae59fe"
+  },
+  "crates/lucis-rover-core/src/tasks/latest.rs": {
+    "mtime": 1796719498.1260507,
+    "seen": 1798805342.057754,
+    "ast_hash": "87eb59f9052a33087caebf7b94a2c0d5",
+    "semantic_hash": "87eb59f9052a33087caebf7b94a2c0d5"
+  },
+  "crates/lucis-rover-core/src/tasks/latest/tests.rs": {
+    "mtime": 1796719498.124089,
+    "seen": 1798805342.0577555,
+    "ast_hash": "ca79af84f92e536dc6003baff4c1cfa6",
+    "semantic_hash": "ca79af84f92e536dc6003baff4c1cfa6"
+  },
+  "crates/lucis-rover-helper/Cargo.toml": {
+    "mtime": 1798402244.3982337,
+    "seen": 1798805342.0577567,
+    "ast_hash": "2a68a5a62c1de94eb25f22adb08fb453",
+    "semantic_hash": "2a68a5a62c1de94eb25f22adb08fb453"
+  },
+  "crates/lucis-rover-helper/build.rs": {
+    "mtime": 1797525748.048231,
+    "seen": 1798805342.057758,
+    "ast_hash": "3f17b9b0f0caadb2ab7708f9b3e19117",
+    "semantic_hash": "3f17b9b0f0caadb2ab7708f9b3e19117"
+  },
+  "crates/lucis-rover-helper/src/diskadmin.rs": {
+    "mtime": 1798207226.125963,
+    "seen": 1798805342.0577595,
+    "ast_hash": "6e72f2ff18ff80650c03b310cba8ce93",
+    "semantic_hash": "6e72f2ff18ff80650c03b310cba8ce93"
+  },
+  "crates/lucis-rover-helper/src/main.rs": {
+    "mtime": 1798402244.3992398,
+    "seen": 1798805342.057761,
+    "ast_hash": "726c7f7fe94dcae7e2ed3259903c8aac",
+    "semantic_hash": "726c7f7fe94dcae7e2ed3259903c8aac"
+  },
+  "crates/lucis-rover-index/Cargo.toml": {
+    "mtime": 1797363313.079051,
+    "seen": 1798805342.0577626,
+    "ast_hash": "92861a7987016988c8bed831b99e4e12",
+    "semantic_hash": "92861a7987016988c8bed831b99e4e12"
+  },
+  "crates/lucis-rover-index/examples/bench.rs": {
+    "mtime": 1796964907.9344554,
+    "seen": 1798805342.0577638,
+    "ast_hash": "86b5ee67251c3a7f3bbe6f45668e2a6e",
+    "semantic_hash": "86b5ee67251c3a7f3bbe6f45668e2a6e"
+  },
+  "crates/lucis-rover-index/src/cache.rs": {
+    "mtime": 1796528080.9330516,
+    "seen": 1798805342.057765,
+    "ast_hash": "802c7fd8143159fdde06ed0f609b704a",
+    "semantic_hash": "802c7fd8143159fdde06ed0f609b704a"
+  },
+  "crates/lucis-rover-index/src/lib.rs": {
+    "mtime": 1796862078.6261394,
+    "seen": 1798805342.0577667,
+    "ast_hash": "2a5c18022292d8472d70981cf65c25c5",
+    "semantic_hash": "2a5c18022292d8472d70981cf65c25c5"
+  },
+  "crates/lucis-rover-index/src/ntfs.rs": {
+    "mtime": 1796862078.598132,
+    "seen": 1798805342.0577679,
+    "ast_hash": "fa40b45a9c9931d8ab4d53a7e76616b8",
+    "semantic_hash": "fa40b45a9c9931d8ab4d53a7e76616b8"
+  },
+  "crates/lucis-rover-index/src/query.rs": {
+    "mtime": 1796366566.685265,
+    "seen": 1798805342.0577693,
+    "ast_hash": "8b45e813de2d51e3dc5be3c98bbfac5f",
+    "semantic_hash": "8b45e813de2d51e3dc5be3c98bbfac5f"
+  },
+  "crates/lucis-rover-index/src/store.rs": {
+    "mtime": 1796366561.9808767,
+    "seen": 1798805342.0577705,
+    "ast_hash": "535fbb08e111fb923dca24f7bf62901e",
+    "semantic_hash": "535fbb08e111fb923dca24f7bf62901e"
+  },
+  "crates/lucis-rover-index/src/walk.rs": {
+    "mtime": 1796862078.6191382,
+    "seen": 1798805342.057772,
+    "ast_hash": "b661881fefe143a6a2bce5ea73aeb243",
+    "semantic_hash": "b661881fefe143a6a2bce5ea73aeb243"
+  },
+  "crates/lucis-rover-index/src/walk/tests.rs": {
+    "mtime": 1796862078.6326542,
+    "seen": 1798805342.0577734,
+    "ast_hash": "9290e3642f59691d57e5a32a40ce1435",
+    "semantic_hash": "9290e3642f59691d57e5a32a40ce1435"
+  },
+  "crates/lucis-rover-launcher/Cargo.toml": {
+    "mtime": 1797363313.090051,
+    "seen": 1798805342.0577745,
+    "ast_hash": "a523b9d581a98962da83eba02190827f",
+    "semantic_hash": "a523b9d581a98962da83eba02190827f"
+  },
+  "crates/lucis-rover-launcher/build.rs": {
+    "mtime": 1797525748.0432324,
+    "seen": 1798805342.0577767,
+    "ast_hash": "bca15df655513d0dfef18fa8a5b04360",
+    "semantic_hash": "bca15df655513d0dfef18fa8a5b04360"
+  },
+  "crates/lucis-rover-launcher/src/lib.rs": {
+    "mtime": 1798317002.109233,
+    "seen": 1798805342.0577781,
+    "ast_hash": "473134eccc895f9f086b99683e9e4aa9",
+    "semantic_hash": "473134eccc895f9f086b99683e9e4aa9"
+  },
+  "crates/lucis-rover-launcher/src/main.rs": {
+    "mtime": 1798481368.6304748,
+    "seen": 1798805342.0577796,
+    "ast_hash": "2982c4e25f6c9dc4f28a56d5d202dc63",
+    "semantic_hash": "2982c4e25f6c9dc4f28a56d5d202dc63"
+  },
+  "crates/lucis-rover-launcher/src/state.rs": {
+    "mtime": 1796818694.404815,
+    "seen": 1798805342.0577807,
+    "ast_hash": "0c89489f31e5dfe08b66816673fd4187",
+    "semantic_hash": "0c89489f31e5dfe08b66816673fd4187"
+  },
+  "crates/lucis-rover-launcher/src/uninstall_entry.rs": {
+    "mtime": 1798481368.6314795,
+    "seen": 1798805342.0577822,
+    "ast_hash": "ac69d5fdf3fbfbbb16e9e99c8f90969a",
+    "semantic_hash": "ac69d5fdf3fbfbbb16e9e99c8f90969a"
+  },
+  "crates/lucis-rover-launcher/tests/rollback.rs": {
+    "mtime": 1798402244.402766,
+    "seen": 1798805342.0577836,
+    "ast_hash": "7b335cae1e236ba901b81a66db3e7bab",
+    "semantic_hash": "7b335cae1e236ba901b81a66db3e7bab"
+  },
+  "crates/lucis-rover-ops/Cargo.toml": {
+    "mtime": 1798392624.181918,
+    "seen": 1798805342.0577848,
+    "ast_hash": "96e9077df7d58ed38767a6e34162e01f",
+    "semantic_hash": "96e9077df7d58ed38767a6e34162e01f"
+  },
+  "crates/lucis-rover-ops/src/batch.rs": {
+    "mtime": 1796542383.5016658,
+    "seen": 1798805342.0577865,
+    "ast_hash": "fe081b812cc12681bffd167c1971822a",
+    "semantic_hash": "fe081b812cc12681bffd167c1971822a"
+  },
+  "crates/lucis-rover-ops/src/compare.rs": {
+    "mtime": 1796618805.0778213,
+    "seen": 1798805342.0577877,
+    "ast_hash": "dd5716e2d9a7275cf4594e48172137a1",
+    "semantic_hash": "dd5716e2d9a7275cf4594e48172137a1"
+  },
+  "crates/lucis-rover-ops/src/du.rs": {
+    "mtime": 1796621273.662433,
+    "seen": 1798805342.057789,
+    "ast_hash": "766606f4156e3f7e4a71bb1090aa7b17",
+    "semantic_hash": "766606f4156e3f7e4a71bb1090aa7b17"
+  },
+  "crates/lucis-rover-ops/src/dups.rs": {
+    "mtime": 1796618805.0708206,
+    "seen": 1798805342.0577908,
+    "ast_hash": "84800a6f5d73c1bd629ad1959acd1536",
+    "semantic_hash": "84800a6f5d73c1bd629ad1959acd1536"
+  },
+  "crates/lucis-rover-ops/src/exec.rs": {
+    "mtime": 1797305957.1064687,
+    "seen": 1798805342.057792,
+    "ast_hash": "67bb0fdc1b0ef761cd7e90c0fb10539b",
+    "semantic_hash": "67bb0fdc1b0ef761cd7e90c0fb10539b"
+  },
+  "crates/lucis-rover-ops/src/journal.rs": {
+    "mtime": 1798402244.4047654,
+    "seen": 1798805342.0577934,
+    "ast_hash": "a674d7a3ac12d058de9cedde6c2d02e8",
+    "semantic_hash": "a674d7a3ac12d058de9cedde6c2d02e8"
+  },
+  "crates/lucis-rover-ops/src/lib.rs": {
+    "mtime": 1796863094.7413304,
+    "seen": 1798805342.0577948,
+    "ast_hash": "e86574894597e0d6800807752fd9a55a",
+    "semantic_hash": "e86574894597e0d6800807752fd9a55a"
+  },
+  "crates/lucis-rover-ops/src/names.rs": {
+    "mtime": 1797305957.0874672,
+    "seen": 1798805342.057796,
+    "ast_hash": "4a12643e0f64e3ff2d2c457011acef1b",
+    "semantic_hash": "4a12643e0f64e3ff2d2c457011acef1b"
+  },
+  "crates/lucis-rover-ops/src/osfs.rs": {
+    "mtime": 1796859261.485549,
+    "seen": 1798805342.0577974,
+    "ast_hash": "cc8ed7eab69564a9a868e474752c854a",
+    "semantic_hash": "cc8ed7eab69564a9a868e474752c854a"
+  },
+  "crates/lucis-rover-ops/src/plan.rs": {
+    "mtime": 1796956007.4989617,
+    "seen": 1798805342.0577989,
+    "ast_hash": "e0f5fdb832d59edd3c1a1bc6235dd10c",
+    "semantic_hash": "e0f5fdb832d59edd3c1a1bc6235dd10c"
+  },
+  "crates/lucis-rover-ops/src/platform.rs": {
+    "mtime": 1796956593.0317407,
+    "seen": 1798805342.0578003,
+    "ast_hash": "69df98f446ceb54563b5d626e2ae20c8",
+    "semantic_hash": "69df98f446ceb54563b5d626e2ae20c8"
+  },
+  "crates/lucis-rover-ops/src/step.rs": {
+    "mtime": 1796859790.8082452,
+    "seen": 1798805342.0578017,
+    "ast_hash": "3b1201a2b798a853c20a02fe01804518",
+    "semantic_hash": "3b1201a2b798a853c20a02fe01804518"
+  },
+  "crates/lucis-rover-ops/src/testutil.rs": {
+    "mtime": 1797305957.0784678,
+    "seen": 1798805342.057803,
+    "ast_hash": "f9298d64ac7f816472437ed60c8dae7d",
+    "semantic_hash": "f9298d64ac7f816472437ed60c8dae7d"
+  },
+  "crates/lucis-rover-ops/src/textdiff.rs": {
+    "mtime": 1796538998.910226,
+    "seen": 1798805342.0578043,
+    "ast_hash": "cde90e95a80daa68ac0db4aa0859766d",
+    "semantic_hash": "cde90e95a80daa68ac0db4aa0859766d"
+  },
+  "crates/lucis-rover-ops/src/verify.rs": {
+    "mtime": 1796646675.2044368,
+    "seen": 1798805342.0578058,
+    "ast_hash": "ce05242f72d4213c515f1f15f07da621",
+    "semantic_hash": "ce05242f72d4213c515f1f15f07da621"
+  },
+  "crates/lucis-rover-platform/Cargo.toml": {
+    "mtime": 1798481368.6324787,
+    "seen": 1798805342.0578072,
+    "ast_hash": "088ba2be5a48456a54eab56ef43b0fbc",
+    "semantic_hash": "088ba2be5a48456a54eab56ef43b0fbc"
+  },
+  "crates/lucis-rover-platform/src/appearance.rs": {
+    "mtime": 1798481368.6334808,
+    "seen": 1798805342.0578084,
+    "ast_hash": "cc6458ab9661f57cb8a685874c7b6a25",
+    "semantic_hash": "cc6458ab9661f57cb8a685874c7b6a25"
+  },
+  "crates/lucis-rover-platform/src/clipboard.rs": {
+    "mtime": 1797361568.347134,
+    "seen": 1798805342.0578098,
+    "ast_hash": "cc3f2cf5a9db34c7d32a0af8b83260a6",
+    "semantic_hash": "cc3f2cf5a9db34c7d32a0af8b83260a6"
+  },
+  "crates/lucis-rover-platform/src/clipboard/tests.rs": {
+    "mtime": 1797361644.7859194,
+    "seen": 1798805342.0578113,
+    "ast_hash": "45a294862f68e46960d84ea9da144b42",
+    "semantic_hash": "45a294862f68e46960d84ea9da144b42"
+  },
+  "crates/lucis-rover-platform/src/com.rs": {
+    "mtime": 1796718756.0972245,
+    "seen": 1798805342.0578127,
+    "ast_hash": "cc48e3093c8d8021361bdfb5d2fb6232",
+    "semantic_hash": "cc48e3093c8d8021361bdfb5d2fb6232"
+  },
+  "crates/lucis-rover-platform/src/context_menu.rs": {
+    "mtime": 1796852208.0080786,
+    "seen": 1798805342.0578141,
+    "ast_hash": "5ef5b084503e17677ce8b7d3e934e31c",
+    "semantic_hash": "5ef5b084503e17677ce8b7d3e934e31c"
+  },
+  "crates/lucis-rover-platform/src/context_menu/tests.rs": {
+    "mtime": 1796851920.0745764,
+    "seen": 1798805342.0578158,
+    "ast_hash": "81f4a0305bdab3d944c7b9738695d777",
+    "semantic_hash": "81f4a0305bdab3d944c7b9738695d777"
+  },
+  "crates/lucis-rover-platform/src/credentials.rs": {
+    "mtime": 1798402244.4067976,
+    "seen": 1798805342.057817,
+    "ast_hash": "093573f915de2c9f66e9d919415c8c37",
+    "semantic_hash": "093573f915de2c9f66e9d919415c8c37"
+  },
+  "crates/lucis-rover-platform/src/desktop.rs": {
+    "mtime": 1798539854.4281318,
+    "seen": 1798805342.0578184,
+    "ast_hash": "bbe363bc5ef9c394d00061843567b649",
+    "semantic_hash": "bbe363bc5ef9c394d00061843567b649"
+  },
+  "crates/lucis-rover-platform/src/desktop/places.rs": {
+    "mtime": 1797439385.804463,
+    "seen": 1798805342.0578196,
+    "ast_hash": "f2c2919150b7ff387dbd8cea2639a710",
+    "semantic_hash": "f2c2919150b7ff387dbd8cea2639a710"
+  },
+  "crates/lucis-rover-platform/src/desktop/places/registry.rs": {
+    "mtime": 1796844054.1235511,
+    "seen": 1798805342.0578213,
+    "ast_hash": "ff53df7ca17e0f484a35f1c10c052451",
+    "semantic_hash": "ff53df7ca17e0f484a35f1c10c052451"
+  },
+  "crates/lucis-rover-platform/src/desktop/places/registry/tests.rs": {
+    "mtime": 1796844054.1185217,
+    "seen": 1798805342.0578225,
+    "ast_hash": "50ab1a6e1439b7e948e82b7274f6927b",
+    "semantic_hash": "50ab1a6e1439b7e948e82b7274f6927b"
+  },
+  "crates/lucis-rover-platform/src/desktop/places/tests.rs": {
+    "mtime": 1797439385.7894983,
+    "seen": 1798805342.057824,
+    "ast_hash": "5e305c7d2f3dfaae99a930f97bb6cce0",
+    "semantic_hash": "5e305c7d2f3dfaae99a930f97bb6cce0"
+  },
+  "crates/lucis-rover-platform/src/desktop/tests.rs": {
+    "mtime": 1798539854.429132,
+    "seen": 1798805342.0578253,
+    "ast_hash": "f8e60de84f242e83b244072bc58906a3",
+    "semantic_hash": "f8e60de84f242e83b244072bc58906a3"
+  },
+  "crates/lucis-rover-platform/src/dragdrop.rs": {
+    "mtime": 1796849549.2996569,
+    "seen": 1798805342.0578265,
+    "ast_hash": "2799156d2ffe71867ab31e128c539253",
+    "semantic_hash": "2799156d2ffe71867ab31e128c539253"
+  },
+  "crates/lucis-rover-platform/src/dragdrop/tests.rs": {
+    "mtime": 1796849477.7709198,
+    "seen": 1798805342.0578282,
+    "ast_hash": "10d2bf0e06746ac841bd3e4b28cd82ee",
+    "semantic_hash": "10d2bf0e06746ac841bd3e4b28cd82ee"
+  },
+  "crates/lucis-rover-platform/src/error.rs": {
+    "mtime": 1796645012.1529932,
+    "seen": 1798805342.0578294,
+    "ast_hash": "6e43c5886081b08bdb3661b6ce90dfa1",
+    "semantic_hash": "6e43c5886081b08bdb3661b6ce90dfa1"
+  },
+  "crates/lucis-rover-platform/src/fs/access.rs": {
+    "mtime": 1796731992.6700068,
+    "seen": 1798805342.0578306,
+    "ast_hash": "8ea23675f87933e62566e9e167c72ac8",
+    "semantic_hash": "8ea23675f87933e62566e9e167c72ac8"
+  },
+  "crates/lucis-rover-platform/src/fs/config.rs": {
+    "mtime": 1796737191.9383678,
+    "seen": 1798805342.057832,
+    "ast_hash": "18dfdf6ce8c7dadb3265c97f690a79d1",
+    "semantic_hash": "18dfdf6ce8c7dadb3265c97f690a79d1"
+  },
+  "crates/lucis-rover-platform/src/fs/copy.rs": {
+    "mtime": 1796646675.214436,
+    "seen": 1798805342.0578332,
+    "ast_hash": "83feba4f0081fc0d9c48d7c3b9105e13",
+    "semantic_hash": "83feba4f0081fc0d9c48d7c3b9105e13"
+  },
+  "crates/lucis-rover-platform/src/fs/copy_windows.rs": {
+    "mtime": 1796647705.8662505,
+    "seen": 1798805342.0578344,
+    "ast_hash": "8389ecd891be7fdeaa1dc8c84ce0dab9",
+    "semantic_hash": "8389ecd891be7fdeaa1dc8c84ce0dab9"
+  },
+  "crates/lucis-rover-platform/src/fs/creation_windows.rs": {
+    "mtime": 1796956447.7659054,
+    "seen": 1798805342.0578368,
+    "ast_hash": "12739f73567536449beca8f4b513ca9e",
+    "semantic_hash": "12739f73567536449beca8f4b513ca9e"
+  },
+  "crates/lucis-rover-platform/src/fs/links.rs": {
+    "mtime": 1796956692.0501597,
+    "seen": 1798805342.0578384,
+    "ast_hash": "59d850e11eb7a0d9a3f66fe8420c9a1d",
+    "semantic_hash": "59d850e11eb7a0d9a3f66fe8420c9a1d"
+  },
+  "crates/lucis-rover-platform/src/fs/links_windows.rs": {
+    "mtime": 1796956692.0671728,
+    "seen": 1798805342.0578399,
+    "ast_hash": "71ee6f85e3b8f999281f9c6e36066405",
+    "semantic_hash": "71ee6f85e3b8f999281f9c6e36066405"
+  },
+  "crates/lucis-rover-platform/src/fs/links_windows/tests.rs": {
+    "mtime": 1797278057.8086324,
+    "seen": 1798805342.057841,
+    "ast_hash": "c1d01f376725fd8cbd366c158e9759ed",
+    "semantic_hash": "c1d01f376725fd8cbd366c158e9759ed"
+  },
+  "crates/lucis-rover-platform/src/fs/locks.rs": {
+    "mtime": 1797304529.3804045,
+    "seen": 1798805342.0578425,
+    "ast_hash": "248fae8738558fe0b40dc85b0d46d94b",
+    "semantic_hash": "248fae8738558fe0b40dc85b0d46d94b"
+  },
+  "crates/lucis-rover-platform/src/fs/mod.rs": {
+    "mtime": 1796955996.8266096,
+    "seen": 1798805342.057844,
+    "ast_hash": "6694e5b16ccaed891e77a188d5e56812",
+    "semantic_hash": "6694e5b16ccaed891e77a188d5e56812"
+  },
+  "crates/lucis-rover-platform/src/fs/ntfs.rs": {
+    "mtime": 1796862078.5841315,
+    "seen": 1798805342.0578454,
+    "ast_hash": "21d0a1b0c7dfb6bbadabc6a0ec52035a",
+    "semantic_hash": "21d0a1b0c7dfb6bbadabc6a0ec52035a"
+  },
+  "crates/lucis-rover-platform/src/fs/osfs.rs": {
+    "mtime": 1796859297.4602969,
+    "seen": 1798805342.0578465,
+    "ast_hash": "4e806ce54f6f7f8cfd7251aba2b3dc54",
+    "semantic_hash": "4e806ce54f6f7f8cfd7251aba2b3dc54"
+  },
+  "crates/lucis-rover-platform/src/fs/properties.rs": {
+    "mtime": 1796913031.6322675,
+    "seen": 1798805342.0578477,
+    "ast_hash": "7173cb92ad19cd1d975b23f1dd437c3d",
+    "semantic_hash": "7173cb92ad19cd1d975b23f1dd437c3d"
+  },
+  "crates/lucis-rover-platform/src/fs/recycle/mod.rs": {
+    "mtime": 1796860244.838871,
+    "seen": 1798805342.0578494,
+    "ast_hash": "535d3eb9d5af5ea011d406dd3d04efad",
+    "semantic_hash": "535d3eb9d5af5ea011d406dd3d04efad"
+  },
+  "crates/lucis-rover-platform/src/fs/recycle/record.rs": {
+    "mtime": 1796859790.794238,
+    "seen": 1798805342.0578506,
+    "ast_hash": "b2966bd0bdcf933184e46ecd7df1133c",
+    "semantic_hash": "b2966bd0bdcf933184e46ecd7df1133c"
+  },
+  "crates/lucis-rover-platform/src/fs/recycle/shell.rs": {
+    "mtime": 1796860313.2491934,
+    "seen": 1798805342.0578523,
+    "ast_hash": "6519d8b3626d5a41eb4233cbca840179",
+    "semantic_hash": "6519d8b3626d5a41eb4233cbca840179"
+  },
+  "crates/lucis-rover-platform/src/fs/unix.rs": {
+    "mtime": 1796883037.951679,
+    "seen": 1798805342.0578535,
+    "ast_hash": "3b1cd3d65362866195e4563f66a43176",
+    "semantic_hash": "3b1cd3d65362866195e4563f66a43176"
+  },
+  "crates/lucis-rover-platform/src/fs/version.rs": {
+    "mtime": 1797535932.7862053,
+    "seen": 1798805342.0578547,
+    "ast_hash": "27af5520440baf27a5eea3017977a77b",
+    "semantic_hash": "27af5520440baf27a5eea3017977a77b"
+  },
+  "crates/lucis-rover-platform/src/fs/version/pe.rs": {
+    "mtime": 1796738346.258379,
+    "seen": 1798805342.057856,
+    "ast_hash": "b9ae2e9ba6930a023d5b9bccde8cd11f",
+    "semantic_hash": "b9ae2e9ba6930a023d5b9bccde8cd11f"
+  },
+  "crates/lucis-rover-platform/src/fs/volume.rs": {
+    "mtime": 1797614307.555969,
+    "seen": 1798805342.0578575,
+    "ast_hash": "6364bf1b8d0accfaef73fdd3bdf94ddd",
+    "semantic_hash": "6364bf1b8d0accfaef73fdd3bdf94ddd"
+  },
+  "crates/lucis-rover-platform/src/fs/windows.rs": {
+    "mtime": 1797442843.846561,
+    "seen": 1798805342.0578587,
+    "ast_hash": "a9422050c9d1d59a67c80ef5cdf7c2fb",
+    "semantic_hash": "a9422050c9d1d59a67c80ef5cdf7c2fb"
+  },
+  "crates/lucis-rover-platform/src/identity.rs": {
+    "mtime": 1796742257.4978485,
+    "seen": 1798805342.0578601,
+    "ast_hash": "dc92aed26779b599c55c54916f6810dd",
+    "semantic_hash": "dc92aed26779b599c55c54916f6810dd"
+  },
+  "crates/lucis-rover-platform/src/lib.rs": {
+    "mtime": 1798291439.255121,
+    "seen": 1798805342.0578616,
+    "ast_hash": "33de9b3a982bf2008e7a56b8825335d1",
+    "semantic_hash": "33de9b3a982bf2008e7a56b8825335d1"
+  },
+  "crates/lucis-rover-platform/src/media.rs": {
+    "mtime": 1798364853.3675277,
+    "seen": 1798805342.057863,
+    "ast_hash": "cc5f99ffffe4034aa7c49667f62c5b55",
+    "semantic_hash": "cc5f99ffffe4034aa7c49667f62c5b55"
+  },
+  "crates/lucis-rover-platform/src/network.rs": {
+    "mtime": 1797305802.903502,
+    "seen": 1798805342.0578642,
+    "ast_hash": "1650b9d356dafbe33ce4cf15205ec4b5",
+    "semantic_hash": "1650b9d356dafbe33ce4cf15205ec4b5"
+  },
+  "crates/lucis-rover-platform/src/pipe.rs": {
+    "mtime": 1798481368.6364803,
+    "seen": 1798805342.0578656,
+    "ast_hash": "50422f3039d822dd9350b2e1046a88bc",
+    "semantic_hash": "50422f3039d822dd9350b2e1046a88bc"
+  },
+  "crates/lucis-rover-platform/src/pipe/tests.rs": {
+    "mtime": 1796863094.9538753,
+    "seen": 1798805342.057867,
+    "ast_hash": "e9553c8c58e521c0913fb08951ccb3c5",
+    "semantic_hash": "e9553c8c58e521c0913fb08951ccb3c5"
+  },
+  "crates/lucis-rover-platform/src/process.rs": {
+    "mtime": 1798353059.1242583,
+    "seen": 1798805342.0578682,
+    "ast_hash": "f7aa9a529664d0c5ff9d645f142a888c",
+    "semantic_hash": "f7aa9a529664d0c5ff9d645f142a888c"
+  },
+  "crates/lucis-rover-platform/src/process/containment_tests.rs": {
+    "mtime": 1796745036.793458,
+    "seen": 1798805342.05787,
+    "ast_hash": "1eab5c90e4c03019707a2d4d65db0dc7",
+    "semantic_hash": "1eab5c90e4c03019707a2d4d65db0dc7"
+  },
+  "crates/lucis-rover-platform/src/process/job.rs": {
+    "mtime": 1798402244.4088075,
+    "seen": 1798805342.057871,
+    "ast_hash": "d1a4c2f52a60f5b1207b74509d288cf8",
+    "semantic_hash": "d1a4c2f52a60f5b1207b74509d288cf8"
+  },
+  "crates/lucis-rover-platform/src/process/owned.rs": {
+    "mtime": 1798402244.4108126,
+    "seen": 1798805342.0578723,
+    "ast_hash": "fde983eb709dc419f398028344cde1e9",
+    "semantic_hash": "fde983eb709dc419f398028344cde1e9"
+  },
+  "crates/lucis-rover-platform/src/process/running.rs": {
+    "mtime": 1798402244.4118135,
+    "seen": 1798805342.057874,
+    "ast_hash": "4ef7af1ee301e3361a0977822bf5dd33",
+    "semantic_hash": "4ef7af1ee301e3361a0977822bf5dd33"
+  },
+  "crates/lucis-rover-platform/src/process/running/tests.rs": {
+    "mtime": 1798402244.4138103,
+    "seen": 1798805342.0578754,
+    "ast_hash": "0192b740be1a3b298666e7b64f64d278",
+    "semantic_hash": "0192b740be1a3b298666e7b64f64d278"
+  },
+  "crates/lucis-rover-platform/src/process/startup.rs": {
+    "mtime": 1796871281.1345646,
+    "seen": 1798805342.0578768,
+    "ast_hash": "39fb1f0651db1bb8c3f21cfd6595c097",
+    "semantic_hash": "39fb1f0651db1bb8c3f21cfd6595c097"
+  },
+  "crates/lucis-rover-platform/src/random.rs": {
+    "mtime": 1796741901.6307368,
+    "seen": 1798805342.057878,
+    "ast_hash": "2f3b5f78fb2608b60d901e8074d60e13",
+    "semantic_hash": "2f3b5f78fb2608b60d901e8074d60e13"
+  },
+  "crates/lucis-rover-platform/src/search/everything.rs": {
+    "mtime": 1796841785.6491792,
+    "seen": 1798805342.0578792,
+    "ast_hash": "8c7e47b1ef1cae3370d5cefc29356b4d",
+    "semantic_hash": "8c7e47b1ef1cae3370d5cefc29356b4d"
+  },
+  "crates/lucis-rover-platform/src/search/mod.rs": {
+    "mtime": 1796841030.0588403,
+    "seen": 1798805342.0578806,
+    "ast_hash": "beec12f2c4497240c26ae5a0e7fd55c6",
+    "semantic_hash": "beec12f2c4497240c26ae5a0e7fd55c6"
+  },
+  "crates/lucis-rover-platform/src/search/windows_search.rs": {
+    "mtime": 1797355932.2182071,
+    "seen": 1798805342.057882,
+    "ast_hash": "9e2df997ef75fe806d1330a126e36004",
+    "semantic_hash": "9e2df997ef75fe806d1330a126e36004"
+  },
+  "crates/lucis-rover-platform/src/search/windows_search/row_tests.rs": {
+    "mtime": 1796841785.656214,
+    "seen": 1798805342.0578835,
+    "ast_hash": "c024c7d9d70748362611d77b112393dd",
+    "semantic_hash": "c024c7d9d70748362611d77b112393dd"
+  },
+  "crates/lucis-rover-platform/src/shell_images.rs": {
+    "mtime": 1796846419.0930834,
+    "seen": 1798805342.0578847,
+    "ast_hash": "8030eefa0ac6ab323b4e63832dc364c7",
+    "semantic_hash": "8030eefa0ac6ab323b4e63832dc364c7"
+  },
+  "crates/lucis-rover-platform/src/shell_images/tests.rs": {
+    "mtime": 1796846083.7140167,
+    "seen": 1798805342.0578861,
+    "ast_hash": "10316ae40d21ce2fc3d6babe2487d115",
+    "semantic_hash": "10316ae40d21ce2fc3d6babe2487d115"
+  },
+  "crates/lucis-rover-platform/src/shell_menu.rs": {
+    "mtime": 1796854939.955711,
+    "seen": 1798805342.0578876,
+    "ast_hash": "c0025ecd255158f814c1a97ada38ad84",
+    "semantic_hash": "c0025ecd255158f814c1a97ada38ad84"
+  },
+  "crates/lucis-rover-platform/src/shell_menu/tests.rs": {
+    "mtime": 1796855151.8043928,
+    "seen": 1798805342.0578887,
+    "ast_hash": "28060a15c51280765ca343d03850be88",
+    "semantic_hash": "28060a15c51280765ca343d03850be88"
+  },
+  "crates/lucis-rover-platform/src/shell_path.rs": {
+    "mtime": 1796849549.416204,
+    "seen": 1798805342.0578904,
+    "ast_hash": "374df66e3980969384c6b251a97d1980",
+    "semantic_hash": "374df66e3980969384c6b251a97d1980"
+  },
+  "crates/lucis-rover-platform/src/shell_thread.rs": {
+    "mtime": 1796853332.817479,
+    "seen": 1798805342.057892,
+    "ast_hash": "3f4727fc40845696956188faa6ac8674",
+    "semantic_hash": "3f4727fc40845696956188faa6ac8674"
+  },
+  "crates/lucis-rover-platform/src/shell_thread/tests.rs": {
+    "mtime": 1796854070.1400166,
+    "seen": 1798805342.0578935,
+    "ast_hash": "7d7df4e3df03fa646742cf3ab925bca6",
+    "semantic_hash": "7d7df4e3df03fa646742cf3ab925bca6"
+  },
+  "crates/lucis-rover-platform/src/storage.rs": {
+    "mtime": 1798360256.3562043,
+    "seen": 1798805342.057895,
+    "ast_hash": "99c52abbc7cb9fcad1cb5a7bc4d3fcc6",
+    "semantic_hash": "99c52abbc7cb9fcad1cb5a7bc4d3fcc6"
+  },
+  "crates/lucis-rover-platform/src/storage/admin.rs": {
+    "mtime": 1796928182.8337684,
+    "seen": 1798805342.0578961,
+    "ast_hash": "0b00197c78093b063b68f7a2e3cfb5a1",
+    "semantic_hash": "0b00197c78093b063b68f7a2e3cfb5a1"
+  },
+  "crates/lucis-rover-platform/src/storage/health.rs": {
+    "mtime": 1796928182.8417978,
+    "seen": 1798805342.0578978,
+    "ast_hash": "cdc527f6f25e213f4069aaa1bba81078",
+    "semantic_hash": "cdc527f6f25e213f4069aaa1bba81078"
+  },
+  "crates/lucis-rover-platform/src/sync.rs": {
+    "mtime": 1796748498.043857,
+    "seen": 1798805342.057899,
+    "ast_hash": "05644e1c97162ee5d87ed4f0a031747f",
+    "semantic_hash": "05644e1c97162ee5d87ed4f0a031747f"
+  },
+  "crates/lucis-rover-platform/src/system_info.rs": {
+    "mtime": 1798392624.184107,
+    "seen": 1798805342.0579002,
+    "ast_hash": "f17b21f23d40c49e933d7ecde8860ada",
+    "semantic_hash": "f17b21f23d40c49e933d7ecde8860ada"
+  },
+  "crates/lucis-rover-platform/src/tcp.rs": {
+    "mtime": 1796779508.3351116,
+    "seen": 1798805342.0579019,
+    "ast_hash": "193bf06285343dd73d148f6029bbbb3d",
+    "semantic_hash": "193bf06285343dd73d148f6029bbbb3d"
+  },
+  "crates/lucis-rover-platform/src/testutil.rs": {
+    "mtime": 1796849628.2684472,
+    "seen": 1798805342.057903,
+    "ast_hash": "dbff3a622fbe1197c0eb180325a94943",
+    "semantic_hash": "dbff3a622fbe1197c0eb180325a94943"
+  },
+  "crates/lucis-rover-platform/src/uninstall_entry.rs": {
+    "mtime": 1798291439.2556257,
+    "seen": 1798805342.0579045,
+    "ast_hash": "428f3e70c58d1ea894d1d370701aea7e",
+    "semantic_hash": "428f3e70c58d1ea894d1d370701aea7e"
+  },
+  "crates/lucis-rover-platform/src/window_input.rs": {
+    "mtime": 1798566032.9486248,
+    "seen": 1798805342.057906,
+    "ast_hash": "db0be3402ab668815818abf0611bf7c6",
+    "semantic_hash": "db0be3402ab668815818abf0611bf7c6"
+  },
+  "crates/lucis-rover-platform/src/window_input/tests.rs": {
+    "mtime": 1798566032.9491293,
+    "seen": 1798805342.057907,
+    "ast_hash": "fde2203325b4b2e6e109dcdf9cc58da9",
+    "semantic_hash": "fde2203325b4b2e6e109dcdf9cc58da9"
+  },
+  "crates/lucis-rover-platform/src/wstr.rs": {
+    "mtime": 1796847548.6727793,
+    "seen": 1798805342.0579085,
+    "ast_hash": "00acfd0d872e58dffbe7e7908ca3c58a",
+    "semantic_hash": "00acfd0d872e58dffbe7e7908ca3c58a"
+  },
+  "crates/lucis-rover-plugins/Cargo.toml": {
+    "mtime": 1797363313.12205,
+    "seen": 1798805342.05791,
+    "ast_hash": "2185a7f91de63dd1680b4c47b5b6e46f",
+    "semantic_hash": "2185a7f91de63dd1680b4c47b5b6e46f"
+  },
+  "crates/lucis-rover-plugins/src/action.rs": {
+    "mtime": 1796723088.8327088,
+    "seen": 1798805342.0579114,
+    "ast_hash": "0d7480aa4d11a2a415c95d933216c8be",
+    "semantic_hash": "0d7480aa4d11a2a415c95d933216c8be"
+  },
+  "crates/lucis-rover-plugins/src/discovery.rs": {
+    "mtime": 1796732423.9388373,
+    "seen": 1798805342.0579126,
+    "ast_hash": "e8a1dec54b319bacc4e7ecf0be6979b2",
+    "semantic_hash": "e8a1dec54b319bacc4e7ecf0be6979b2"
+  },
+  "crates/lucis-rover-plugins/src/lib.rs": {
+    "mtime": 1796863094.7533672,
+    "seen": 1798805342.0579147,
+    "ast_hash": "dbb6f77087688584c8bd99a58b42f16d",
+    "semantic_hash": "dbb6f77087688584c8bd99a58b42f16d"
+  },
+  "crates/lucis-rover-plugins/src/load.rs": {
+    "mtime": 1796732423.9478421,
+    "seen": 1798805342.057916,
+    "ast_hash": "602361b3e25ac7095a968dde82c4cf94",
+    "semantic_hash": "602361b3e25ac7095a968dde82c4cf94"
+  },
+  "crates/lucis-rover-plugins/src/manifest.rs": {
+    "mtime": 1796441216.7591038,
+    "seen": 1798805342.057917,
+    "ast_hash": "626583b823263c3f4ebe5135d0073067",
+    "semantic_hash": "626583b823263c3f4ebe5135d0073067"
+  },
+  "crates/lucis-rover-plugins/src/wasm.rs": {
+    "mtime": 1796441989.390327,
+    "seen": 1798805342.0579188,
+    "ast_hash": "6e22cee3acde2ca6f59ad0e5bbce156b",
+    "semantic_hash": "6e22cee3acde2ca6f59ad0e5bbce156b"
+  },
+  "crates/lucis-rover-release/Cargo.toml": {
+    "mtime": 1797363313.13305,
+    "seen": 1798805342.05792,
+    "ast_hash": "26f0680b74b87834327523b3f1be125c",
+    "semantic_hash": "26f0680b74b87834327523b3f1be125c"
+  },
+  "crates/lucis-rover-release/src/main.rs": {
+    "mtime": 1797446404.0450735,
+    "seen": 1798805342.0579212,
+    "ast_hash": "683f8a4f5029bb172e721eb21459317b",
+    "semantic_hash": "683f8a4f5029bb172e721eb21459317b"
+  },
+  "crates/lucis-rover-services/Cargo.toml": {
+    "mtime": 1798402244.4158077,
+    "seen": 1798805342.0579226,
+    "ast_hash": "78a26b1b6f01436dacf073541d74d434",
+    "semantic_hash": "78a26b1b6f01436dacf073541d74d434"
+  },
+  "crates/lucis-rover-services/src/capabilities.rs": {
+    "mtime": 1797348432.3028507,
+    "seen": 1798805342.057924,
+    "ast_hash": "73e1928277a62a5dbafb3698dbb5504a",
+    "semantic_hash": "73e1928277a62a5dbafb3698dbb5504a"
+  },
+  "crates/lucis-rover-services/src/foldersize.rs": {
+    "mtime": 1796918536.9994357,
+    "seen": 1798805342.0579255,
+    "ast_hash": "aaac54305391f2953da0a37524d68285",
+    "semantic_hash": "aaac54305391f2953da0a37524d68285"
+  },
+  "crates/lucis-rover-services/src/foldersize/worker.rs": {
+    "mtime": 1796918537.0044336,
+    "seen": 1798805342.0579267,
+    "ast_hash": "effef744d24f88a4ba2740321e0d515b",
+    "semantic_hash": "effef744d24f88a4ba2740321e0d515b"
+  },
+  "crates/lucis-rover-services/src/git.rs": {
+    "mtime": 1796917224.615103,
+    "seen": 1798805342.0579278,
+    "ast_hash": "674c79910d6a546998bf46172b81cb9e",
+    "semantic_hash": "674c79910d6a546998bf46172b81cb9e"
+  },
+  "crates/lucis-rover-services/src/git/discovery.rs": {
+    "mtime": 1796689766.083558,
+    "seen": 1798805342.0579295,
+    "ast_hash": "38b92708a2e5a4618694352016fbd968",
+    "semantic_hash": "38b92708a2e5a4618694352016fbd968"
+  },
+  "crates/lucis-rover-services/src/git/tests.rs": {
+    "mtime": 1796690485.1176758,
+    "seen": 1798805342.0579307,
+    "ast_hash": "caf8e4672506be0c10950452258a0e54",
+    "semantic_hash": "caf8e4672506be0c10950452258a0e54"
+  },
+  "crates/lucis-rover-services/src/git/tests/refresh.rs": {
+    "mtime": 1798481368.6400106,
+    "seen": 1798805342.0579321,
+    "ast_hash": "3f4a78c1bea9d11d52e83e355c0b2aeb",
+    "semantic_hash": "3f4a78c1bea9d11d52e83e355c0b2aeb"
+  },
+  "crates/lucis-rover-services/src/lib.rs": {
+    "mtime": 1798402244.4168048,
+    "seen": 1798805342.0579333,
+    "ast_hash": "6c159cf69f8fcf1cf6d45f79141e2e8a",
+    "semantic_hash": "6c159cf69f8fcf1cf6d45f79141e2e8a"
+  },
+  "crates/lucis-rover-services/src/listing_changes.rs": {
+    "mtime": 1796917274.1402586,
+    "seen": 1798805342.0579345,
+    "ast_hash": "93469d5bafce1d1763388fd205e423b5",
+    "semantic_hash": "93469d5bafce1d1763388fd205e423b5"
+  },
+  "crates/lucis-rover-services/src/logging.rs": {
+    "mtime": 1798402244.4173095,
+    "seen": 1798805342.0579362,
+    "ast_hash": "13e8c0c907de10f71ea7cd7f333ac2bb",
+    "semantic_hash": "13e8c0c907de10f71ea7cd7f333ac2bb"
+  },
+  "crates/lucis-rover-services/src/operation_changes.rs": {
+    "mtime": 1798481368.6405246,
+    "seen": 1798805342.0579374,
+    "ast_hash": "646d46202125a02528825cb53236d6ee",
+    "semantic_hash": "646d46202125a02528825cb53236d6ee"
+  },
+  "crates/lucis-rover-services/src/persistence.rs": {
+    "mtime": 1798566032.9501357,
+    "seen": 1798805342.057939,
+    "ast_hash": "9e7c782f44e3bf3e47e0125ab688869b",
+    "semantic_hash": "9e7c782f44e3bf3e47e0125ab688869b"
+  },
+  "crates/lucis-rover-services/src/persistence/snapshots.rs": {
+    "mtime": 1796866786.3151836,
+    "seen": 1798805342.0579402,
+    "ast_hash": "43068ea507143590119c994b65aa4ced",
+    "semantic_hash": "43068ea507143590119c994b65aa4ced"
+  },
+  "crates/lucis-rover-services/src/persistence/snapshots/tests.rs": {
+    "mtime": 1796866284.869182,
+    "seen": 1798805342.0579414,
+    "ast_hash": "b90ce106d4edba21d9d029a55a90da57",
+    "semantic_hash": "b90ce106d4edba21d9d029a55a90da57"
+  },
+  "crates/lucis-rover-services/src/persistence/store.rs": {
+    "mtime": 1798566032.9511354,
+    "seen": 1798805342.0579429,
+    "ast_hash": "d0ff0091172ae21fe5e1a3c25337e3e5",
+    "semantic_hash": "d0ff0091172ae21fe5e1a3c25337e3e5"
+  },
+  "crates/lucis-rover-services/src/persistence/store/merge.rs": {
+    "mtime": 1798566032.9526415,
+    "seen": 1798805342.0579443,
+    "ast_hash": "d2e273b3e563904ef766fd994e7c83be",
+    "semantic_hash": "d2e273b3e563904ef766fd994e7c83be"
+  },
+  "crates/lucis-rover-services/src/persistence/store/recovery.rs": {
+    "mtime": 1798566032.9536486,
+    "seen": 1798805342.0579455,
+    "ast_hash": "57f9e53dd06353d1d46ab21696431f9f",
+    "semantic_hash": "57f9e53dd06353d1d46ab21696431f9f"
+  },
+  "crates/lucis-rover-services/src/persistence/store/tests.rs": {
+    "mtime": 1798539854.4326432,
+    "seen": 1798805342.057947,
+    "ast_hash": "c7131588eccdacb04ecaa337a88a868f",
+    "semantic_hash": "c7131588eccdacb04ecaa337a88a868f"
+  },
+  "crates/lucis-rover-services/src/persistence/store/tests/merging.rs": {
+    "mtime": 1798566032.954652,
+    "seen": 1798805342.0579484,
+    "ast_hash": "682dd9b5dfc6377981d2918da936471d",
+    "semantic_hash": "682dd9b5dfc6377981d2918da936471d"
+  },
+  "crates/lucis-rover-services/src/persistence/store/tests/reconciliation.rs": {
+    "mtime": 1796865232.197593,
+    "seen": 1798805342.0579498,
+    "ast_hash": "c3d9a191d63c6beb01d10eb383a9cc1a",
+    "semantic_hash": "c3d9a191d63c6beb01d10eb383a9cc1a"
+  },
+  "crates/lucis-rover-services/src/tags.rs": {
+    "mtime": 1798566032.9558342,
+    "seen": 1798805342.057951,
+    "ast_hash": "35065d8951c790d073aff25a13024bbb",
+    "semantic_hash": "35065d8951c790d073aff25a13024bbb"
+  },
+  "crates/lucis-rover-services/src/updates.rs": {
+    "mtime": 1796875532.0926728,
+    "seen": 1798805342.0579524,
+    "ast_hash": "8ccbb1412bc4c422496a65a2c80c9a95",
+    "semantic_hash": "8ccbb1412bc4c422496a65a2c80c9a95"
+  },
+  "crates/lucis-rover-services/src/updates/artifacts.rs": {
+    "mtime": 1796871471.8525946,
+    "seen": 1798805342.0579576,
+    "ast_hash": "8698bb63c340c54244ecc053f4dae872",
+    "semantic_hash": "8698bb63c340c54244ecc053f4dae872"
+  },
+  "crates/lucis-rover-services/src/updates/cleanup.rs": {
+    "mtime": 1796871471.8566303,
+    "seen": 1798805342.057959,
+    "ast_hash": "69c49e07e98e03a642c6bfd84e3c20bd",
+    "semantic_hash": "69c49e07e98e03a642c6bfd84e3c20bd"
+  },
+  "crates/lucis-rover-services/src/updates/health.rs": {
+    "mtime": 1796875720.529778,
+    "seen": 1798805342.0579605,
+    "ast_hash": "948e91f17d63561ac02682f852d361d4",
+    "semantic_hash": "948e91f17d63561ac02682f852d361d4"
+  },
+  "crates/lucis-rover-services/src/updates/lifecycle.rs": {
+    "mtime": 1796871471.8596373,
+    "seen": 1798805342.057962,
+    "ast_hash": "7411452789463f4ccb9293f0cabc0639",
+    "semantic_hash": "7411452789463f4ccb9293f0cabc0639"
+  },
+  "crates/lucis-rover-services/src/updates/publication.rs": {
+    "mtime": 1796878361.2053432,
+    "seen": 1798805342.0579634,
+    "ast_hash": "97b6da604726548d40c5d1d7f2358859",
+    "semantic_hash": "97b6da604726548d40c5d1d7f2358859"
+  },
+  "crates/lucis-rover-services/src/updates/tests.rs": {
+    "mtime": 1796875720.5548153,
+    "seen": 1798805342.0579648,
+    "ast_hash": "e26fa25742dfad2f7a370229dc55a175",
+    "semantic_hash": "e26fa25742dfad2f7a370229dc55a175"
+  },
+  "crates/lucis-rover-services/src/watch.rs": {
+    "mtime": 1796953154.2067556,
+    "seen": 1798805342.057966,
+    "ast_hash": "0e2a49ddfbecd5fbfa1c0e410be9040d",
+    "semantic_hash": "0e2a49ddfbecd5fbfa1c0e410be9040d"
+  },
+  "crates/lucis-rover-storage/Cargo.toml": {
+    "mtime": 1797363313.1550505,
+    "seen": 1798805342.0579674,
+    "ast_hash": "fac0cb61cb30b7bac68127aa99645673",
+    "semantic_hash": "fac0cb61cb30b7bac68127aa99645673"
+  },
+  "crates/lucis-rover-storage/src/detect.rs": {
+    "mtime": 1796254673.4318018,
+    "seen": 1798805342.0579686,
+    "ast_hash": "db56bcfa893112d3f22af0e2ec39a296",
+    "semantic_hash": "db56bcfa893112d3f22af0e2ec39a296"
+  },
+  "crates/lucis-rover-storage/src/helper.rs": {
+    "mtime": 1796928710.188476,
+    "seen": 1798805342.0579703,
+    "ast_hash": "4d6022e950c688156c4b129ade1ad6ce",
+    "semantic_hash": "4d6022e950c688156c4b129ade1ad6ce"
+  },
+  "crates/lucis-rover-storage/src/lib.rs": {
+    "mtime": 1796920790.5320964,
+    "seen": 1798805342.0579715,
+    "ast_hash": "05a3052e028b8c6f6561f50a1acbdcd0",
+    "semantic_hash": "05a3052e028b8c6f6561f50a1acbdcd0"
+  },
+  "crates/lucis-rover-storage/src/model.rs": {
+    "mtime": 1796928745.5648642,
+    "seen": 1798805342.057973,
+    "ast_hash": "712da1063cc5ad727d2ee4607c20251c",
+    "semantic_hash": "712da1063cc5ad727d2ee4607c20251c"
+  },
+  "crates/lucis-rover-storage/src/parttype.rs": {
+    "mtime": 1796254257.763667,
+    "seen": 1798805342.0579743,
+    "ast_hash": "bb21ba8c29573d0220f4a01773a8af32",
+    "semantic_hash": "bb21ba8c29573d0220f4a01773a8af32"
+  },
+  "crates/lucis-rover-storage/src/read.rs": {
+    "mtime": 1796922253.9940178,
+    "seen": 1798805342.0579758,
+    "ast_hash": "6071d3f91598d8a23dfd8ae660ace1c5",
+    "semantic_hash": "6071d3f91598d8a23dfd8ae660ace1c5"
+  },
+  "crates/lucis-rover-storage/src/smart.rs": {
+    "mtime": 1796551589.7760246,
+    "seen": 1798805342.0579772,
+    "ast_hash": "e0a143981154916c89452ca9dc6654dc",
+    "semantic_hash": "e0a143981154916c89452ca9dc6654dc"
+  },
+  "crates/lucis-rover/Cargo.toml": {
+    "mtime": 1798572358.7880323,
+    "seen": 1798805342.0579784,
+    "ast_hash": "328ee65769da987267af8913c51d6e79",
+    "semantic_hash": "328ee65769da987267af8913c51d6e79"
+  },
+  "crates/lucis-rover/build.rs": {
+    "mtime": 1797525748.0542326,
+    "seen": 1798805342.0579796,
+    "ast_hash": "cc0522dba1372d9e0e322375bc85dddb",
+    "semantic_hash": "cc0522dba1372d9e0e322375bc85dddb"
+  },
+  "crates/lucis-rover/src/app/admission.rs": {
+    "mtime": 1796805316.2608368,
+    "seen": 1798805342.057981,
+    "ast_hash": "8e867551ebbdb647633f72a343b76557",
+    "semantic_hash": "8e867551ebbdb647633f72a343b76557"
+  },
+  "crates/lucis-rover/src/app/bootstrap.rs": {
+    "mtime": 1798566032.957842,
+    "seen": 1798805342.0579824,
+    "ast_hash": "16f6a47d2cd26e2438e3be8452c985a4",
+    "semantic_hash": "16f6a47d2cd26e2438e3be8452c985a4"
+  },
+  "crates/lucis-rover/src/app/components.rs": {
+    "mtime": 1797359971.0370102,
+    "seen": 1798805342.0579836,
+    "ast_hash": "62ba719d6cc28aaf11f56495e2be0eee",
+    "semantic_hash": "62ba719d6cc28aaf11f56495e2be0eee"
+  },
+  "crates/lucis-rover/src/app/dispatch.rs": {
+    "mtime": 1798481368.644071,
+    "seen": 1798805342.057985,
+    "ast_hash": "f652e7b1693729a5f245b97b596a638e",
+    "semantic_hash": "f652e7b1693729a5f245b97b596a638e"
+  },
+  "crates/lucis-rover/src/app/folder_sizes.rs": {
+    "mtime": 1798481368.6460803,
+    "seen": 1798805342.0579863,
+    "ast_hash": "403aaf5778473d536161212202d5dc68",
+    "semantic_hash": "403aaf5778473d536161212202d5dc68"
+  },
+  "crates/lucis-rover/src/app/frame.rs": {
+    "mtime": 1798566032.9588475,
+    "seen": 1798805342.057988,
+    "ast_hash": "58cc6dd01508c6f6f416fc7efc29f1b5",
+    "semantic_hash": "58cc6dd01508c6f6f416fc7efc29f1b5"
+  },
+  "crates/lucis-rover/src/app/instance.rs": {
+    "mtime": 1798487986.7006407,
+    "seen": 1798805342.0579891,
+    "ast_hash": "ed4beaf7207a957e11c9d5d3c2fd7704",
+    "semantic_hash": "ed4beaf7207a957e11c9d5d3c2fd7704"
+  },
+  "crates/lucis-rover/src/app/keyboard.rs": {
+    "mtime": 1797008752.6780868,
+    "seen": 1798805342.0579903,
+    "ast_hash": "35eafd371688b5517678f23a6f220fc3",
+    "semantic_hash": "35eafd371688b5517678f23a6f220fc3"
+  },
+  "crates/lucis-rover/src/app/launches.rs": {
+    "mtime": 1796803766.5991173,
+    "seen": 1798805342.057992,
+    "ast_hash": "8a5435307a5ba670db529c0e431bf4f4",
+    "semantic_hash": "8a5435307a5ba670db529c0e431bf4f4"
+  },
+  "crates/lucis-rover/src/app/layout.rs": {
+    "mtime": 1796803758.7218635,
+    "seen": 1798805342.0579932,
+    "ast_hash": "9ef01f07b86af6128fc0a529e7458650",
+    "semantic_hash": "9ef01f07b86af6128fc0a529e7458650"
+  },
+  "crates/lucis-rover/src/app/lifecycle.rs": {
+    "mtime": 1798481368.6496208,
+    "seen": 1798805342.0579946,
+    "ast_hash": "bdb4d1494cbfd2418ae4145cba7f2b3b",
+    "semantic_hash": "bdb4d1494cbfd2418ae4145cba7f2b3b"
+  },
+  "crates/lucis-rover/src/app/mod.rs": {
+    "mtime": 1798481368.6506157,
+    "seen": 1798805342.0579958,
+    "ast_hash": "83e5c7fdd48d789119ce074203c86cbf",
+    "semantic_hash": "83e5c7fdd48d789119ce074203c86cbf"
+  },
+  "crates/lucis-rover/src/app/navigation.rs": {
+    "mtime": 1798481368.6516151,
+    "seen": 1798805342.0579972,
+    "ast_hash": "31c7feb482ef4f498f87978b803df247",
+    "semantic_hash": "31c7feb482ef4f498f87978b803df247"
+  },
+  "crates/lucis-rover/src/app/overlays.rs": {
+    "mtime": 1798566032.9598489,
+    "seen": 1798805342.0579987,
+    "ast_hash": "8891b7cf6eafa5f8a4d10c378c27a750",
+    "semantic_hash": "8891b7cf6eafa5f8a4d10c378c27a750"
+  },
+  "crates/lucis-rover/src/app/persistence.rs": {
+    "mtime": 1798539854.435643,
+    "seen": 1798805342.0579998,
+    "ast_hash": "caa33845350cb9ce7df0d8170c563f14",
+    "semantic_hash": "caa33845350cb9ce7df0d8170c563f14"
+  },
+  "crates/lucis-rover/src/app/preferences.rs": {
+    "mtime": 1798481368.6556191,
+    "seen": 1798805342.0580015,
+    "ast_hash": "132e88f84b5ae79de71c960f01c58648",
+    "semantic_hash": "132e88f84b5ae79de71c960f01c58648"
+  },
+  "crates/lucis-rover/src/app/shell.rs": {
+    "mtime": 1796854715.8825572,
+    "seen": 1798805342.0580027,
+    "ast_hash": "58c1c8466f040a8810aad12ae14db3b6",
+    "semantic_hash": "58c1c8466f040a8810aad12ae14db3b6"
+  },
+  "crates/lucis-rover/src/app/shutdown.rs": {
+    "mtime": 1798539854.4366422,
+    "seen": 1798805342.058004,
+    "ast_hash": "34c1365b1b1f5ed6457136b2ff0d3916",
+    "semantic_hash": "34c1365b1b1f5ed6457136b2ff0d3916"
+  },
+  "crates/lucis-rover/src/app/shutdown/view.rs": {
+    "mtime": 1798539854.4366422,
+    "seen": 1798805342.0580053,
+    "ast_hash": "506c5d8e7be6c1715a75b914bf5d34b2",
+    "semantic_hash": "506c5d8e7be6c1715a75b914bf5d34b2"
+  },
+  "crates/lucis-rover/src/app/state.rs": {
+    "mtime": 1798566032.9608507,
+    "seen": 1798805342.0580065,
+    "ast_hash": "0318b77fbbec5f58d34571a6e98010fb",
+    "semantic_hash": "0318b77fbbec5f58d34571a6e98010fb"
+  },
+  "crates/lucis-rover/src/app/state/features.rs": {
+    "mtime": 1798392624.1896257,
+    "seen": 1798805342.058008,
+    "ast_hash": "c15039456660a697d141fde524aae6dc",
+    "semantic_hash": "c15039456660a697d141fde524aae6dc"
+  },
+  "crates/lucis-rover/src/app/state/navigation.rs": {
+    "mtime": 1798487986.7031517,
+    "seen": 1798805342.0580094,
+    "ast_hash": "5de5cf446f6227ab0d2a85ebf7a6819a",
+    "semantic_hash": "5de5cf446f6227ab0d2a85ebf7a6819a"
+  },
+  "crates/lucis-rover/src/app/state/persistence.rs": {
+    "mtime": 1798539854.4376416,
+    "seen": 1798805342.0580106,
+    "ast_hash": "33ede98855b3be8ca408207509871d08",
+    "semantic_hash": "33ede98855b3be8ca408207509871d08"
+  },
+  "crates/lucis-rover/src/app/state/persistence/tests.rs": {
+    "mtime": 1798539854.4386406,
+    "seen": 1798805342.058012,
+    "ast_hash": "139573cd81d0051cbe2e67a7d67ce22f",
+    "semantic_hash": "139573cd81d0051cbe2e67a7d67ce22f"
+  },
+  "crates/lucis-rover/src/app/state/preferences.rs": {
+    "mtime": 1796803542.4579177,
+    "seen": 1798805342.0580134,
+    "ast_hash": "c3c6047e98c2b91b9175d1c05d5c9e90",
+    "semantic_hash": "c3c6047e98c2b91b9175d1c05d5c9e90"
+  },
+  "crates/lucis-rover/src/app/state/presentation.rs": {
+    "mtime": 1798566032.9618504,
+    "seen": 1798805342.0580146,
+    "ast_hash": "0a101eecf623f97dfea19c7ceb2aa189",
+    "semantic_hash": "0a101eecf623f97dfea19c7ceb2aa189"
+  },
+  "crates/lucis-rover/src/app/state/services.rs": {
+    "mtime": 1798481368.665712,
+    "seen": 1798805342.058016,
+    "ast_hash": "7350cbf57e7e3d6e563402a5c69f4659",
+    "semantic_hash": "7350cbf57e7e3d6e563402a5c69f4659"
+  },
+  "crates/lucis-rover/src/app/tabs.rs": {
+    "mtime": 1798481368.6667204,
+    "seen": 1798805342.0580173,
+    "ast_hash": "b56d5616d893ccef56d7683861225a18",
+    "semantic_hash": "b56d5616d893ccef56d7683861225a18"
+  },
+  "crates/lucis-rover/src/app/windows.rs": {
+    "mtime": 1798566032.9628487,
+    "seen": 1798805342.058019,
+    "ast_hash": "54a0609cfaefd288bd2b35050f5b7054",
+    "semantic_hash": "54a0609cfaefd288bd2b35050f5b7054"
+  },
+  "crates/lucis-rover/src/app/work.rs": {
+    "mtime": 1798481368.668723,
+    "seen": 1798805342.05802,
+    "ast_hash": "64d6142f039b17007e1b763ee5a73479",
+    "semantic_hash": "64d6142f039b17007e1b763ee5a73479"
+  },
+  "crates/lucis-rover/src/build_metadata.rs": {
+    "mtime": 1797363634.422534,
+    "seen": 1798805342.0580213,
+    "ast_hash": "7d7ff2974930b1474c46abb5378df89f",
+    "semantic_hash": "7d7ff2974930b1474c46abb5378df89f"
+  },
+  "crates/lucis-rover/src/commands.rs": {
+    "mtime": 1798481368.6697254,
+    "seen": 1798805342.0580227,
+    "ast_hash": "e4919d685ad52bd624abc9b2e316c978",
+    "semantic_hash": "e4919d685ad52bd624abc9b2e316c978"
+  },
+  "crates/lucis-rover/src/crash.rs": {
+    "mtime": 1798402244.4313664,
+    "seen": 1798805342.058024,
+    "ast_hash": "2ab1a05412f8543b1e84ecb639ea9537",
+    "semantic_hash": "2ab1a05412f8543b1e84ecb639ea9537"
+  },
+  "crates/lucis-rover/src/features/activity/controller.rs": {
+    "mtime": 1798481368.6717274,
+    "seen": 1798805342.0580254,
+    "ast_hash": "653e013ac9883df194fc783d7001dcd0",
+    "semantic_hash": "653e013ac9883df194fc783d7001dcd0"
+  },
+  "crates/lucis-rover/src/features/activity/mod.rs": {
+    "mtime": 1798392624.1940262,
+    "seen": 1798805342.0580268,
+    "ast_hash": "78f5a1a6fd22ead95a8754d49f78d154",
+    "semantic_hash": "78f5a1a6fd22ead95a8754d49f78d154"
+  },
+  "crates/lucis-rover/src/features/activity/state.rs": {
+    "mtime": 1798481368.6727283,
+    "seen": 1798805342.058028,
+    "ast_hash": "3e950a29c90c76947e96b22686dfbf0d",
+    "semantic_hash": "3e950a29c90c76947e96b22686dfbf0d"
+  },
+  "crates/lucis-rover/src/features/activity/view.rs": {
+    "mtime": 1798481368.6742382,
+    "seen": 1798805342.0580294,
+    "ast_hash": "6a31a4fc9f18b6e9c18de36cab93899d",
+    "semantic_hash": "6a31a4fc9f18b6e9c18de36cab93899d"
+  },
+  "crates/lucis-rover/src/features/archive/controller.rs": {
+    "mtime": 1797009904.8732903,
+    "seen": 1798805342.0580306,
+    "ast_hash": "f9bc22b7ee24f266c1cf5c68d5e91b21",
+    "semantic_hash": "f9bc22b7ee24f266c1cf5c68d5e91b21"
+  },
+  "crates/lucis-rover/src/features/archive/mod.rs": {
+    "mtime": 1796805957.3651798,
+    "seen": 1798805342.058032,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/archive/state.rs": {
+    "mtime": 1797009867.0347998,
+    "seen": 1798805342.0580335,
+    "ast_hash": "6f594ecac1284d6d84cbfb9c674f7da6",
+    "semantic_hash": "6f594ecac1284d6d84cbfb9c674f7da6"
+  },
+  "crates/lucis-rover/src/features/archive/state/tests.rs": {
+    "mtime": 1797009867.0476289,
+    "seen": 1798805342.0580347,
+    "ast_hash": "ccb9ca6a9b451043ded4a9f3c11b3840",
+    "semantic_hash": "ccb9ca6a9b451043ded4a9f3c11b3840"
+  },
+  "crates/lucis-rover/src/features/archive/view.rs": {
+    "mtime": 1798481368.6757584,
+    "seen": 1798805342.0580363,
+    "ast_hash": "e110ac99c637015aedb6b48891e078b0",
+    "semantic_hash": "e110ac99c637015aedb6b48891e078b0"
+  },
+  "crates/lucis-rover/src/features/basket/controller.rs": {
+    "mtime": 1798481368.6773036,
+    "seen": 1798805342.0580375,
+    "ast_hash": "650044fb614c34179129e4d778df70fd",
+    "semantic_hash": "650044fb614c34179129e4d778df70fd"
+  },
+  "crates/lucis-rover/src/features/basket/mod.rs": {
+    "mtime": 1796807908.3450322,
+    "seen": 1798805342.0580387,
+    "ast_hash": "ea47ed19f60ea18c9bbe54a0f81e50b0",
+    "semantic_hash": "ea47ed19f60ea18c9bbe54a0f81e50b0"
+  },
+  "crates/lucis-rover/src/features/basket/state.rs": {
+    "mtime": 1798353059.1287713,
+    "seen": 1798805342.0580404,
+    "ast_hash": "3d308012cc1f6b5868ce1222d9639dab",
+    "semantic_hash": "3d308012cc1f6b5868ce1222d9639dab"
+  },
+  "crates/lucis-rover/src/features/basket/view.rs": {
+    "mtime": 1798481368.6788187,
+    "seen": 1798805342.0580416,
+    "ast_hash": "7ee465f676421df43b77c0741c17aafb",
+    "semantic_hash": "7ee465f676421df43b77c0741c17aafb"
+  },
+  "crates/lucis-rover/src/features/bookmarks/controller.rs": {
+    "mtime": 1798353059.1312907,
+    "seen": 1798805342.0580428,
+    "ast_hash": "e93b358cc287ba417ed688e63f29eca5",
+    "semantic_hash": "e93b358cc287ba417ed688e63f29eca5"
+  },
+  "crates/lucis-rover/src/features/bookmarks/mod.rs": {
+    "mtime": 1796807907.9008434,
+    "seen": 1798805342.0580442,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/bookmarks/state.rs": {
+    "mtime": 1796606008.6716154,
+    "seen": 1798805342.0580454,
+    "ast_hash": "178183f22a972cbd336c21b5ef620cc1",
+    "semantic_hash": "178183f22a972cbd336c21b5ef620cc1"
+  },
+  "crates/lucis-rover/src/features/bookmarks/view.rs": {
+    "mtime": 1798408523.4844599,
+    "seen": 1798805342.058047,
+    "ast_hash": "5c338069ab30b6405ac246c74b245f42",
+    "semantic_hash": "5c338069ab30b6405ac246c74b245f42"
+  },
+  "crates/lucis-rover/src/features/box_search/controller.rs": {
+    "mtime": 1796835076.9736621,
+    "seen": 1798805342.0580482,
+    "ast_hash": "00031d7866e8a80090630a78e64fff95",
+    "semantic_hash": "00031d7866e8a80090630a78e64fff95"
+  },
+  "crates/lucis-rover/src/features/box_search/mod.rs": {
+    "mtime": 1796678968.6784835,
+    "seen": 1798805342.0580494,
+    "ast_hash": "2c743982a7e0a3ec506a03e28139f28a",
+    "semantic_hash": "2c743982a7e0a3ec506a03e28139f28a"
+  },
+  "crates/lucis-rover/src/features/box_search/state.rs": {
+    "mtime": 1796835076.967654,
+    "seen": 1798805342.0580509,
+    "ast_hash": "16d70e7d1d38ce73b3cec13f65b155c1",
+    "semantic_hash": "16d70e7d1d38ce73b3cec13f65b155c1"
+  },
+  "crates/lucis-rover/src/features/box_search/state/tests.rs": {
+    "mtime": 1798481368.68083,
+    "seen": 1798805342.0580523,
+    "ast_hash": "d9a2a66304ecd9d90d188beddde3a8ca",
+    "semantic_hash": "d9a2a66304ecd9d90d188beddde3a8ca"
+  },
+  "crates/lucis-rover/src/features/checksum/controller.rs": {
+    "mtime": 1798353059.1332898,
+    "seen": 1798805342.0580537,
+    "ast_hash": "1823ce3b3e63e00a18bbf04a9556c907",
+    "semantic_hash": "1823ce3b3e63e00a18bbf04a9556c907"
+  },
+  "crates/lucis-rover/src/features/checksum/mod.rs": {
+    "mtime": 1796805910.0233765,
+    "seen": 1798805342.058055,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/checksum/state.rs": {
+    "mtime": 1798392624.1970277,
+    "seen": 1798805342.058056,
+    "ast_hash": "8b10cf0cac597e335ff54d60a2d33ecd",
+    "semantic_hash": "8b10cf0cac597e335ff54d60a2d33ecd"
+  },
+  "crates/lucis-rover/src/features/checksum/view.rs": {
+    "mtime": 1798481368.68183,
+    "seen": 1798805342.0580578,
+    "ast_hash": "04e78b9a33fb3c2eb02d49273f8be8f4",
+    "semantic_hash": "04e78b9a33fb3c2eb02d49273f8be8f4"
+  },
+  "crates/lucis-rover/src/features/cloud/advice.rs": {
+    "mtime": 1798312582.4790094,
+    "seen": 1798805342.058059,
+    "ast_hash": "7f7c06e7b862c45ed7ab82cd028e4f66",
+    "semantic_hash": "7f7c06e7b862c45ed7ab82cd028e4f66"
+  },
+  "crates/lucis-rover/src/features/cloud/configuration.rs": {
+    "mtime": 1798402244.4394093,
+    "seen": 1798805342.0580602,
+    "ast_hash": "755d933412c20620d7debacea47c7efc",
+    "semantic_hash": "755d933412c20620d7debacea47c7efc"
+  },
+  "crates/lucis-rover/src/features/cloud/configuration/reconciliation.rs": {
+    "mtime": 1798312582.4800088,
+    "seen": 1798805342.0580616,
+    "ast_hash": "146266c254f0f33279228e8b647c2bdb",
+    "semantic_hash": "146266c254f0f33279228e8b647c2bdb"
+  },
+  "crates/lucis-rover/src/features/cloud/configuration/recovery.rs": {
+    "mtime": 1798314448.6883714,
+    "seen": 1798805342.058063,
+    "ast_hash": "20e100863a6faad0cff1d2afa47ef5cf",
+    "semantic_hash": "20e100863a6faad0cff1d2afa47ef5cf"
+  },
+  "crates/lucis-rover/src/features/cloud/configuration/tests.rs": {
+    "mtime": 1798368132.1537123,
+    "seen": 1798805342.0580645,
+    "ast_hash": "93551bbe589e9e834957c0f63c0a6912",
+    "semantic_hash": "93551bbe589e9e834957c0f63c0a6912"
+  },
+  "crates/lucis-rover/src/features/cloud/configuration/tests/snapshot_recovery.rs": {
+    "mtime": 1798312582.4842563,
+    "seen": 1798805342.0580657,
+    "ast_hash": "3cf3972ff2f9b4578ce3a1fab136883f",
+    "semantic_hash": "3cf3972ff2f9b4578ce3a1fab136883f"
+  },
+  "crates/lucis-rover/src/features/cloud/controller.rs": {
+    "mtime": 1798402244.4409213,
+    "seen": 1798805342.058067,
+    "ast_hash": "ee8724e772e9e4aee4439fa6047dcd47",
+    "semantic_hash": "ee8724e772e9e4aee4439fa6047dcd47"
+  },
+  "crates/lucis-rover/src/features/cloud/mod.rs": {
+    "mtime": 1798312582.4852662,
+    "seen": 1798805342.0580685,
+    "ast_hash": "0691c08f480803c2626e91197d4cd58d",
+    "semantic_hash": "0691c08f480803c2626e91197d4cd58d"
+  },
+  "crates/lucis-rover/src/features/cloud/state.rs": {
+    "mtime": 1798402244.442935,
+    "seen": 1798805342.0580697,
+    "ast_hash": "08831b9a1e9b73014ac351dde0715875",
+    "semantic_hash": "08831b9a1e9b73014ac351dde0715875"
+  },
+  "crates/lucis-rover/src/features/cloud/view.rs": {
+    "mtime": 1798481368.6833403,
+    "seen": 1798805342.0580711,
+    "ast_hash": "624d41330b96f441b40506a9c57e91df",
+    "semantic_hash": "624d41330b96f441b40506a9c57e91df"
+  },
+  "crates/lucis-rover/src/features/cloud/view/recovery.rs": {
+    "mtime": 1798408523.4904585,
+    "seen": 1798805342.0580726,
+    "ast_hash": "e0b5d270c7197e6c5698b3e8334bfb25",
+    "semantic_hash": "e0b5d270c7197e6c5698b3e8334bfb25"
+  },
+  "crates/lucis-rover/src/features/compare/controller.rs": {
+    "mtime": 1796806726.6885457,
+    "seen": 1798805342.0580738,
+    "ast_hash": "c99687a1a1ffd8f78d9a173bb8d0b06f",
+    "semantic_hash": "c99687a1a1ffd8f78d9a173bb8d0b06f"
+  },
+  "crates/lucis-rover/src/features/compare/mod.rs": {
+    "mtime": 1796806724.0407999,
+    "seen": 1798805342.0580752,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/compare/state.rs": {
+    "mtime": 1798392624.20108,
+    "seen": 1798805342.0580764,
+    "ast_hash": "1ed6dd09e40db6755f9685faef4607c5",
+    "semantic_hash": "1ed6dd09e40db6755f9685faef4607c5"
+  },
+  "crates/lucis-rover/src/features/compare/view.rs": {
+    "mtime": 1798481368.6848643,
+    "seen": 1798805342.058078,
+    "ast_hash": "c561afef2ca0f6b863a823035cee3d90",
+    "semantic_hash": "c561afef2ca0f6b863a823035cee3d90"
+  },
+  "crates/lucis-rover/src/features/diff/controller.rs": {
+    "mtime": 1796806768.1061885,
+    "seen": 1798805342.0580792,
+    "ast_hash": "121af2ebda9c036093782da99968b87c",
+    "semantic_hash": "121af2ebda9c036093782da99968b87c"
+  },
+  "crates/lucis-rover/src/features/diff/mod.rs": {
+    "mtime": 1796806724.3066323,
+    "seen": 1798805342.0580804,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/diff/state.rs": {
+    "mtime": 1796638404.0319738,
+    "seen": 1798805342.0580819,
+    "ast_hash": "603d803cc8fb635ad76aff8dac2cb782",
+    "semantic_hash": "603d803cc8fb635ad76aff8dac2cb782"
+  },
+  "crates/lucis-rover/src/features/diff/view.rs": {
+    "mtime": 1798481368.6858778,
+    "seen": 1798805342.0580833,
+    "ast_hash": "7a70ba09faa8f87fde5fb2e9c89b4c48",
+    "semantic_hash": "7a70ba09faa8f87fde5fb2e9c89b4c48"
+  },
+  "crates/lucis-rover/src/features/disk_management/controller.rs": {
+    "mtime": 1796808942.8600893,
+    "seen": 1798805342.0580847,
+    "ast_hash": "2d6d1e31740c0e6b50d80a300c07c736",
+    "semantic_hash": "2d6d1e31740c0e6b50d80a300c07c736"
+  },
+  "crates/lucis-rover/src/features/disk_management/mod.rs": {
+    "mtime": 1796808942.8600893,
+    "seen": 1798805342.058086,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/disk_management/state.rs": {
+    "mtime": 1798229569.9927669,
+    "seen": 1798805342.0580873,
+    "ast_hash": "8b1a78bf15b93c1e0d2f43c2b5e6bc46",
+    "semantic_hash": "8b1a78bf15b93c1e0d2f43c2b5e6bc46"
+  },
+  "crates/lucis-rover/src/features/disk_management/view.rs": {
+    "mtime": 1798481368.6878781,
+    "seen": 1798805342.0580888,
+    "ast_hash": "6dcb2557ccb7eee087a1546a29224625",
+    "semantic_hash": "6dcb2557ccb7eee087a1546a29224625"
+  },
+  "crates/lucis-rover/src/features/disk_usage/controller.rs": {
+    "mtime": 1797359971.0930104,
+    "seen": 1798805342.05809,
+    "ast_hash": "27885af7b87385341d7d9aa2e96aeb75",
+    "semantic_hash": "27885af7b87385341d7d9aa2e96aeb75"
+  },
+  "crates/lucis-rover/src/features/disk_usage/mod.rs": {
+    "mtime": 1796805910.1647687,
+    "seen": 1798805342.0580914,
+    "ast_hash": "6098075677b47248d16c8bc94fd09a7f",
+    "semantic_hash": "6098075677b47248d16c8bc94fd09a7f"
+  },
+  "crates/lucis-rover/src/features/disk_usage/state.rs": {
+    "mtime": 1796622385.693248,
+    "seen": 1798805342.0580928,
+    "ast_hash": "a2fe6f01494d7868488bf79317eee326",
+    "semantic_hash": "a2fe6f01494d7868488bf79317eee326"
+  },
+  "crates/lucis-rover/src/features/disk_usage/sunburst.rs": {
+    "mtime": 1797360090.6034815,
+    "seen": 1798805342.058094,
+    "ast_hash": "374ffd0af3ba29d73853a768baac7034",
+    "semantic_hash": "374ffd0af3ba29d73853a768baac7034"
+  },
+  "crates/lucis-rover/src/features/disk_usage/treemap.rs": {
+    "mtime": 1797360090.594484,
+    "seen": 1798805342.0580955,
+    "ast_hash": "c029fabf4ffb118b2cf4ea9f747c0736",
+    "semantic_hash": "c029fabf4ffb118b2cf4ea9f747c0736"
+  },
+  "crates/lucis-rover/src/features/disk_usage/view.rs": {
+    "mtime": 1798481368.6893907,
+    "seen": 1798805342.058097,
+    "ast_hash": "60ae2af108ac888e8d6b4d9d060b41cf",
+    "semantic_hash": "60ae2af108ac888e8d6b4d9d060b41cf"
+  },
+  "crates/lucis-rover/src/features/duplicates/controller.rs": {
+    "mtime": 1797359971.0780172,
+    "seen": 1798805342.058098,
+    "ast_hash": "581b8f5463bb5af847a142167ed3721b",
+    "semantic_hash": "581b8f5463bb5af847a142167ed3721b"
+  },
+  "crates/lucis-rover/src/features/duplicates/mod.rs": {
+    "mtime": 1796805910.0766714,
+    "seen": 1798805342.0580995,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/duplicates/state.rs": {
+    "mtime": 1798392624.2096577,
+    "seen": 1798805342.0581007,
+    "ast_hash": "5bf53c1d619213269d0c8030ff2487af",
+    "semantic_hash": "5bf53c1d619213269d0c8030ff2487af"
+  },
+  "crates/lucis-rover/src/features/duplicates/view.rs": {
+    "mtime": 1798481368.690405,
+    "seen": 1798805342.0581024,
+    "ast_hash": "91f938327fbb970ef6a5225a4d651415",
+    "semantic_hash": "91f938327fbb970ef6a5225a4d651415"
+  },
+  "crates/lucis-rover/src/features/health/controller.rs": {
+    "mtime": 1796927364.162384,
+    "seen": 1798805342.0581036,
+    "ast_hash": "d7efeb4d96a17dd570ce424f6574774d",
+    "semantic_hash": "d7efeb4d96a17dd570ce424f6574774d"
+  },
+  "crates/lucis-rover/src/features/health/mod.rs": {
+    "mtime": 1796711139.3537729,
+    "seen": 1798805342.058105,
+    "ast_hash": "b2c7ed039932e200e1207ffc8b4a8461",
+    "semantic_hash": "b2c7ed039932e200e1207ffc8b4a8461"
+  },
+  "crates/lucis-rover/src/features/health/state.rs": {
+    "mtime": 1796920675.1872299,
+    "seen": 1798805342.0581064,
+    "ast_hash": "c0d9f51b790ca6ffcb9a7afc1abaabd2",
+    "semantic_hash": "c0d9f51b790ca6ffcb9a7afc1abaabd2"
+  },
+  "crates/lucis-rover/src/features/health/view.rs": {
+    "mtime": 1798481368.6924067,
+    "seen": 1798805342.0581076,
+    "ast_hash": "f33cffde597a84dd72f2f931ba1cffa9",
+    "semantic_hash": "f33cffde597a84dd72f2f931ba1cffa9"
+  },
+  "crates/lucis-rover/src/features/health/workers.rs": {
+    "mtime": 1796928159.633468,
+    "seen": 1798805342.058109,
+    "ast_hash": "19f2d7413f8c7b965a53ca418303e099",
+    "semantic_hash": "19f2d7413f8c7b965a53ca418303e099"
+  },
+  "crates/lucis-rover/src/features/health/workers/tests.rs": {
+    "mtime": 1796921038.0344958,
+    "seen": 1798805342.0581105,
+    "ast_hash": "1e04b64d1bfc4576ec0f2f1be2b418c1",
+    "semantic_hash": "1e04b64d1bfc4576ec0f2f1be2b418c1"
+  },
+  "crates/lucis-rover/src/features/jobs/controller.rs": {
+    "mtime": 1798566032.9648495,
+    "seen": 1798805342.0581117,
+    "ast_hash": "62787403dd5b9028c5d8601f8c90fb5c",
+    "semantic_hash": "62787403dd5b9028c5d8601f8c90fb5c"
+  },
+  "crates/lucis-rover/src/features/jobs/controller/presentation.rs": {
+    "mtime": 1797360001.7922952,
+    "seen": 1798805342.058113,
+    "ast_hash": "c4c9881ba62467ff8511f5eac9153963",
+    "semantic_hash": "c4c9881ba62467ff8511f5eac9153963"
+  },
+  "crates/lucis-rover/src/features/jobs/mod.rs": {
+    "mtime": 1796791007.7457008,
+    "seen": 1798805342.0581145,
+    "ast_hash": "89f72aadae8202f97bc3a5e3e8be7b79",
+    "semantic_hash": "89f72aadae8202f97bc3a5e3e8be7b79"
+  },
+  "crates/lucis-rover/src/features/jobs/state.rs": {
+    "mtime": 1798566032.96685,
+    "seen": 1798805342.058116,
+    "ast_hash": "33166f34ae1f7db39d77ec25d18bebc4",
+    "semantic_hash": "33166f34ae1f7db39d77ec25d18bebc4"
+  },
+  "crates/lucis-rover/src/features/jobs/tests.rs": {
+    "mtime": 1798539854.4406438,
+    "seen": 1798805342.0581172,
+    "ast_hash": "05794899ecca1759ccd91683cbc408b2",
+    "semantic_hash": "05794899ecca1759ccd91683cbc408b2"
+  },
+  "crates/lucis-rover/src/features/jobs/view.rs": {
+    "mtime": 1798481368.6959236,
+    "seen": 1798805342.0581183,
+    "ast_hash": "8e96a11cea138ec7d850faa8c79d20b6",
+    "semantic_hash": "8e96a11cea138ec7d850faa8c79d20b6"
+  },
+  "crates/lucis-rover/src/features/jobs/worker.rs": {
+    "mtime": 1796660430.999048,
+    "seen": 1798805342.0581198,
+    "ast_hash": "6644b0d2ddf10725abbfbfc7dcdb3188",
+    "semantic_hash": "6644b0d2ddf10725abbfbfc7dcdb3188"
+  },
+  "crates/lucis-rover/src/features/mod.rs": {
+    "mtime": 1798392624.2159648,
+    "seen": 1798805342.0581212,
+    "ast_hash": "8a9a4ca088774ab3361f9162e593a7d8",
+    "semantic_hash": "8a9a4ca088774ab3361f9162e593a7d8"
+  },
+  "crates/lucis-rover/src/features/network/connections.rs": {
+    "mtime": 1796915168.1804662,
+    "seen": 1798805342.0581224,
+    "ast_hash": "79b086051339da2f5fefb7a8f0d9a8fa",
+    "semantic_hash": "79b086051339da2f5fefb7a8f0d9a8fa"
+  },
+  "crates/lucis-rover/src/features/network/connections/tests.rs": {
+    "mtime": 1796915229.086965,
+    "seen": 1798805342.0581238,
+    "ast_hash": "e331fbb5f4ba7afb57f6fe16b79b5d0d",
+    "semantic_hash": "e331fbb5f4ba7afb57f6fe16b79b5d0d"
+  },
+  "crates/lucis-rover/src/features/network/controller.rs": {
+    "mtime": 1798481368.697938,
+    "seen": 1798805342.0581253,
+    "ast_hash": "beb333ed3db8f3e217d21eabd6625de5",
+    "semantic_hash": "beb333ed3db8f3e217d21eabd6625de5"
+  },
+  "crates/lucis-rover/src/features/network/mod.rs": {
+    "mtime": 1796721745.5724697,
+    "seen": 1798805342.0581267,
+    "ast_hash": "718b9255fe34600b3128175704ee3825",
+    "semantic_hash": "718b9255fe34600b3128175704ee3825"
+  },
+  "crates/lucis-rover/src/features/network/reads.rs": {
+    "mtime": 1796720081.9277594,
+    "seen": 1798805342.0581279,
+    "ast_hash": "62aebcd3e3cd50fdf7787664541d5859",
+    "semantic_hash": "62aebcd3e3cd50fdf7787664541d5859"
+  },
+  "crates/lucis-rover/src/features/network/reads/tests.rs": {
+    "mtime": 1796720081.9217587,
+    "seen": 1798805342.058129,
+    "ast_hash": "0598b26b68fdd85cd10120aab590c944",
+    "semantic_hash": "0598b26b68fdd85cd10120aab590c944"
+  },
+  "crates/lucis-rover/src/features/network/state.rs": {
+    "mtime": 1796915978.394338,
+    "seen": 1798805342.0581305,
+    "ast_hash": "508852e78684dc940514ea0d365a13f6",
+    "semantic_hash": "508852e78684dc940514ea0d365a13f6"
+  },
+  "crates/lucis-rover/src/features/network/view.rs": {
+    "mtime": 1798481368.698936,
+    "seen": 1798805342.0581317,
+    "ast_hash": "1963b48f3e46a06cfb404f6a77555f89",
+    "semantic_hash": "1963b48f3e46a06cfb404f6a77555f89"
+  },
+  "crates/lucis-rover/src/features/pack/controller.rs": {
+    "mtime": 1796806076.7427883,
+    "seen": 1798805342.0581334,
+    "ast_hash": "8bcee1241ba8b784df54f88b85e614d3",
+    "semantic_hash": "8bcee1241ba8b784df54f88b85e614d3"
+  },
+  "crates/lucis-rover/src/features/pack/mod.rs": {
+    "mtime": 1796805910.1953204,
+    "seen": 1798805342.0581346,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/pack/state.rs": {
+    "mtime": 1796603086.6291845,
+    "seen": 1798805342.0581357,
+    "ast_hash": "6805fefefa71a5ba0953dadbf9398d06",
+    "semantic_hash": "6805fefefa71a5ba0953dadbf9398d06"
+  },
+  "crates/lucis-rover/src/features/pack/view.rs": {
+    "mtime": 1798481368.7009318,
+    "seen": 1798805342.0581372,
+    "ast_hash": "aac91a109d7f2c090bcac3d9d373acce",
+    "semantic_hash": "aac91a109d7f2c090bcac3d9d373acce"
+  },
+  "crates/lucis-rover/src/features/plugins/actions.rs": {
+    "mtime": 1796733482.4813843,
+    "seen": 1798805342.0581386,
+    "ast_hash": "4bcb7ca9fc436e174f6829e1cd2ea4fb",
+    "semantic_hash": "4bcb7ca9fc436e174f6829e1cd2ea4fb"
+  },
+  "crates/lucis-rover/src/features/plugins/actions/tests.rs": {
+    "mtime": 1796733765.34917,
+    "seen": 1798805342.0581398,
+    "ast_hash": "d20710bb033884011626c73bdd15d347",
+    "semantic_hash": "d20710bb033884011626c73bdd15d347"
+  },
+  "crates/lucis-rover/src/features/plugins/controller.rs": {
+    "mtime": 1796807442.416651,
+    "seen": 1798805342.0581412,
+    "ast_hash": "14d9e9c84378b5c0e48aae5ce79ed426",
+    "semantic_hash": "14d9e9c84378b5c0e48aae5ce79ed426"
+  },
+  "crates/lucis-rover/src/features/plugins/discovery.rs": {
+    "mtime": 1796733765.3571708,
+    "seen": 1798805342.0581427,
+    "ast_hash": "605b181912dc671ff024b0f6578b5aaf",
+    "semantic_hash": "605b181912dc671ff024b0f6578b5aaf"
+  },
+  "crates/lucis-rover/src/features/plugins/discovery/tests.rs": {
+    "mtime": 1796733765.3551352,
+    "seen": 1798805342.058144,
+    "ast_hash": "1b0533a31a58599a2545abe3d3865379",
+    "semantic_hash": "1b0533a31a58599a2545abe3d3865379"
+  },
+  "crates/lucis-rover/src/features/plugins/management.rs": {
+    "mtime": 1796733765.364172,
+    "seen": 1798805342.0581453,
+    "ast_hash": "f184b4e6dc3b5c1398b694826dea9b49",
+    "semantic_hash": "f184b4e6dc3b5c1398b694826dea9b49"
+  },
+  "crates/lucis-rover/src/features/plugins/management/tests.rs": {
+    "mtime": 1796733943.7724214,
+    "seen": 1798805342.0581465,
+    "ast_hash": "2b5843d62b4f89495912d5b67b5eabb2",
+    "semantic_hash": "2b5843d62b4f89495912d5b67b5eabb2"
+  },
+  "crates/lucis-rover/src/features/plugins/mod.rs": {
+    "mtime": 1796733721.318191,
+    "seen": 1798805342.058148,
+    "ast_hash": "5e2e36f1b074524118887a8b57c1001f",
+    "semantic_hash": "5e2e36f1b074524118887a8b57c1001f"
+  },
+  "crates/lucis-rover/src/features/plugins/state.rs": {
+    "mtime": 1796733765.3661644,
+    "seen": 1798805342.0581493,
+    "ast_hash": "c0f9fb8cc7cae894744aff24b8a9a5ff",
+    "semantic_hash": "c0f9fb8cc7cae894744aff24b8a9a5ff"
+  },
+  "crates/lucis-rover/src/features/plugins/tests.rs": {
+    "mtime": 1796733765.3681343,
+    "seen": 1798805342.0581508,
+    "ast_hash": "338e64930b2bba24e1336b6c046e20be",
+    "semantic_hash": "338e64930b2bba24e1336b6c046e20be"
+  },
+  "crates/lucis-rover/src/features/plugins/view.rs": {
+    "mtime": 1798481368.701931,
+    "seen": 1798805342.0581522,
+    "ast_hash": "b4b83456bfe1c4d35ac5b3c20161812b",
+    "semantic_hash": "b4b83456bfe1c4d35ac5b3c20161812b"
+  },
+  "crates/lucis-rover/src/features/preview/controller.rs": {
+    "mtime": 1798364853.371569,
+    "seen": 1798805342.0581534,
+    "ast_hash": "aa8368649be34876bf7ef105618061bb",
+    "semantic_hash": "aa8368649be34876bf7ef105618061bb"
+  },
+  "crates/lucis-rover/src/features/preview/markdown/mod.rs": {
+    "mtime": 1797614307.5649672,
+    "seen": 1798805342.0581548,
+    "ast_hash": "2fe6dd9a8b8d8c0fb0746ad6390640ac",
+    "semantic_hash": "2fe6dd9a8b8d8c0fb0746ad6390640ac"
+  },
+  "crates/lucis-rover/src/features/preview/markdown/state.rs": {
+    "mtime": 1797614307.5659673,
+    "seen": 1798805342.058156,
+    "ast_hash": "c9badaba57c2b3a66dcd155d3c210646",
+    "semantic_hash": "c9badaba57c2b3a66dcd155d3c210646"
+  },
+  "crates/lucis-rover/src/features/preview/markdown/view.rs": {
+    "mtime": 1798481368.7034492,
+    "seen": 1798805342.0581572,
+    "ast_hash": "0850c9dd6e4a2f69ebe6edce56ebebaf",
+    "semantic_hash": "0850c9dd6e4a2f69ebe6edce56ebebaf"
+  },
+  "crates/lucis-rover/src/features/preview/mod.rs": {
+    "mtime": 1797621979.1823263,
+    "seen": 1798805342.0581589,
+    "ast_hash": "6b9b62a600331711a18aebf202a35aad",
+    "semantic_hash": "6b9b62a600331711a18aebf202a35aad"
+  },
+  "crates/lucis-rover/src/features/preview/state.rs": {
+    "mtime": 1797621979.1833303,
+    "seen": 1798805342.05816,
+    "ast_hash": "f774f6567d1fe43b931257af2364a429",
+    "semantic_hash": "f774f6567d1fe43b931257af2364a429"
+  },
+  "crates/lucis-rover/src/features/preview/table/mod.rs": {
+    "mtime": 1797621979.1853259,
+    "seen": 1798805342.0581615,
+    "ast_hash": "2fe6dd9a8b8d8c0fb0746ad6390640ac",
+    "semantic_hash": "2fe6dd9a8b8d8c0fb0746ad6390640ac"
+  },
+  "crates/lucis-rover/src/features/preview/table/state.rs": {
+    "mtime": 1798364853.372533,
+    "seen": 1798805342.0581627,
+    "ast_hash": "2938b9240507b4d7deafe1a909333512",
+    "semantic_hash": "2938b9240507b4d7deafe1a909333512"
+  },
+  "crates/lucis-rover/src/features/preview/table/view.rs": {
+    "mtime": 1798481368.7054596,
+    "seen": 1798805342.0581641,
+    "ast_hash": "53142f15cf1e8d2159f4beb4f3bb922a",
+    "semantic_hash": "53142f15cf1e8d2159f4beb4f3bb922a"
+  },
+  "crates/lucis-rover/src/features/preview/view.rs": {
+    "mtime": 1798481368.7074592,
+    "seen": 1798805342.0581656,
+    "ast_hash": "0970495cc94cf4605c8228b6f17a0de2",
+    "semantic_hash": "0970495cc94cf4605c8228b6f17a0de2"
+  },
+  "crates/lucis-rover/src/features/properties/controller.rs": {
+    "mtime": 1796806076.7717898,
+    "seen": 1798805342.0581667,
+    "ast_hash": "fadf3ae15f50d4c9a45aa44ed39c73a2",
+    "semantic_hash": "fadf3ae15f50d4c9a45aa44ed39c73a2"
+  },
+  "crates/lucis-rover/src/features/properties/edits.rs": {
+    "mtime": 1796956925.8543255,
+    "seen": 1798805342.0581682,
+    "ast_hash": "69b563f66fbff94834ec35bf448e1fc4",
+    "semantic_hash": "69b563f66fbff94834ec35bf448e1fc4"
+  },
+  "crates/lucis-rover/src/features/properties/mod.rs": {
+    "mtime": 1796705183.0460505,
+    "seen": 1798805342.0581696,
+    "ast_hash": "433a96ffc87f651e070536c3b735a17f",
+    "semantic_hash": "433a96ffc87f651e070536c3b735a17f"
+  },
+  "crates/lucis-rover/src/features/properties/state.rs": {
+    "mtime": 1798402244.4534287,
+    "seen": 1798805342.0581708,
+    "ast_hash": "562fae44591c523e6ec649ca9745fd3d",
+    "semantic_hash": "562fae44591c523e6ec649ca9745fd3d"
+  },
+  "crates/lucis-rover/src/features/properties/state/tests.rs": {
+    "mtime": 1798402244.4544308,
+    "seen": 1798805342.0581725,
+    "ast_hash": "9965a7020fc8e43fc409095b5cc2b52b",
+    "semantic_hash": "9965a7020fc8e43fc409095b5cc2b52b"
+  },
+  "crates/lucis-rover/src/features/properties/view.rs": {
+    "mtime": 1798481368.709465,
+    "seen": 1798805342.0581737,
+    "ast_hash": "ee2e472d62c26e3a1b312eaebd39d72f",
+    "semantic_hash": "ee2e472d62c26e3a1b312eaebd39d72f"
+  },
+  "crates/lucis-rover/src/features/rename/controller.rs": {
+    "mtime": 1796806076.7577498,
+    "seen": 1798805342.058175,
+    "ast_hash": "269ac455498eb869917abbffce596ffd",
+    "semantic_hash": "269ac455498eb869917abbffce596ffd"
+  },
+  "crates/lucis-rover/src/features/rename/mod.rs": {
+    "mtime": 1796805910.2643695,
+    "seen": 1798805342.0581765,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/rename/state.rs": {
+    "mtime": 1796603086.6691835,
+    "seen": 1798805342.0581777,
+    "ast_hash": "aacf1087c53c0e50fb0b4e5eb0ab3da6",
+    "semantic_hash": "aacf1087c53c0e50fb0b4e5eb0ab3da6"
+  },
+  "crates/lucis-rover/src/features/rename/view.rs": {
+    "mtime": 1798481368.7109783,
+    "seen": 1798805342.0581794,
+    "ast_hash": "38d9fba038e35909f593b7ac83562dee",
+    "semantic_hash": "38d9fba038e35909f593b7ac83562dee"
+  },
+  "crates/lucis-rover/src/features/search/controller.rs": {
+    "mtime": 1797355947.8004286,
+    "seen": 1798805342.0581806,
+    "ast_hash": "ad100bc9ac8926d2f3fc0af48c8ed070",
+    "semantic_hash": "ad100bc9ac8926d2f3fc0af48c8ed070"
+  },
+  "crates/lucis-rover/src/features/search/mod.rs": {
+    "mtime": 1796808942.858095,
+    "seen": 1798805342.0581822,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/search/state.rs": {
+    "mtime": 1798566032.9678504,
+    "seen": 1798805342.0581834,
+    "ast_hash": "b16c152a84d58ba1f0f8a5d72eb72de3",
+    "semantic_hash": "b16c152a84d58ba1f0f8a5d72eb72de3"
+  },
+  "crates/lucis-rover/src/features/search/state/tests.rs": {
+    "mtime": 1796909641.7809377,
+    "seen": 1798805342.0581846,
+    "ast_hash": "93c65a616eb19599e6284b058e0c856d",
+    "semantic_hash": "93c65a616eb19599e6284b058e0c856d"
+  },
+  "crates/lucis-rover/src/features/search/view.rs": {
+    "mtime": 1798481368.7119865,
+    "seen": 1798805342.058186,
+    "ast_hash": "3f0ee1786df7d1922c8cd8fc492e520d",
+    "semantic_hash": "3f0ee1786df7d1922c8cd8fc492e520d"
+  },
+  "crates/lucis-rover/src/features/search_folders/controller.rs": {
+    "mtime": 1796814281.644498,
+    "seen": 1798805342.0581875,
+    "ast_hash": "d207ac2e36a84d131286dbf562991ea2",
+    "semantic_hash": "d207ac2e36a84d131286dbf562991ea2"
+  },
+  "crates/lucis-rover/src/features/search_folders/mod.rs": {
+    "mtime": 1796807908.074516,
+    "seen": 1798805342.0581975,
+    "ast_hash": "6902d94862d20fa9bc204c44badd9cc6",
+    "semantic_hash": "6902d94862d20fa9bc204c44badd9cc6"
+  },
+  "crates/lucis-rover/src/features/search_folders/state.rs": {
+    "mtime": 1798566032.96885,
+    "seen": 1798805342.058199,
+    "ast_hash": "308483555e3223eddb123a91873ec95b",
+    "semantic_hash": "308483555e3223eddb123a91873ec95b"
+  },
+  "crates/lucis-rover/src/features/search_folders/view.rs": {
+    "mtime": 1798481368.7134924,
+    "seen": 1798805342.0582004,
+    "ast_hash": "a36e2850110a4efea811eea57f43f8c9",
+    "semantic_hash": "a36e2850110a4efea811eea57f43f8c9"
+  },
+  "crates/lucis-rover/src/features/settings/controller.rs": {
+    "mtime": 1798402244.4574285,
+    "seen": 1798805342.0582018,
+    "ast_hash": "c8ba19674fefc1cddb6d0cd097c3db43",
+    "semantic_hash": "c8ba19674fefc1cddb6d0cd097c3db43"
+  },
+  "crates/lucis-rover/src/features/settings/geometry.rs": {
+    "mtime": 1796609447.1650815,
+    "seen": 1798805342.0582032,
+    "ast_hash": "d8616a966b9b23ad11d2b325027b121d",
+    "semantic_hash": "d8616a966b9b23ad11d2b325027b121d"
+  },
+  "crates/lucis-rover/src/features/settings/mod.rs": {
+    "mtime": 1796609447.1660829,
+    "seen": 1798805342.0582044,
+    "ast_hash": "38f4fdde1418d67ba4dc6094c7ec659e",
+    "semantic_hash": "38f4fdde1418d67ba4dc6094c7ec659e"
+  },
+  "crates/lucis-rover/src/features/settings/navigation.rs": {
+    "mtime": 1797363777.572801,
+    "seen": 1798805342.0582058,
+    "ast_hash": "be71d80977c1d12a1f21afa39aacd4eb",
+    "semantic_hash": "be71d80977c1d12a1f21afa39aacd4eb"
+  },
+  "crates/lucis-rover/src/features/settings/pages/about.rs": {
+    "mtime": 1798481368.7155006,
+    "seen": 1798805342.0582073,
+    "ast_hash": "b691e93ce1093e0a5aeb849a23adb90b",
+    "semantic_hash": "b691e93ce1093e0a5aeb849a23adb90b"
+  },
+  "crates/lucis-rover/src/features/settings/pages/appearance.rs": {
+    "mtime": 1798481368.717008,
+    "seen": 1798805342.0582087,
+    "ast_hash": "583fed969fbb9e61bfe58c99f95aa2e8",
+    "semantic_hash": "583fed969fbb9e61bfe58c99f95aa2e8"
+  },
+  "crates/lucis-rover/src/features/settings/pages/behavior.rs": {
+    "mtime": 1798481368.7180164,
+    "seen": 1798805342.0582101,
+    "ast_hash": "7456a6cd12a3f085231989de0995fb2f",
+    "semantic_hash": "7456a6cd12a3f085231989de0995fb2f"
+  },
+  "crates/lucis-rover/src/features/settings/pages/components.rs": {
+    "mtime": 1798481368.7190163,
+    "seen": 1798805342.0582113,
+    "ast_hash": "62e9b4c884adee1e9b12adef4e9662dd",
+    "semantic_hash": "62e9b4c884adee1e9b12adef4e9662dd"
+  },
+  "crates/lucis-rover/src/features/settings/pages/files.rs": {
+    "mtime": 1797355642.868988,
+    "seen": 1798805342.0582125,
+    "ast_hash": "3849d540ed29d67929d9825bef4e345b",
+    "semantic_hash": "3849d540ed29d67929d9825bef4e345b"
+  },
+  "crates/lucis-rover/src/features/settings/pages/keyboard.rs": {
+    "mtime": 1798481368.7200158,
+    "seen": 1798805342.0582142,
+    "ast_hash": "b16b3b4823ce73b4aea92d979b1586f1",
+    "semantic_hash": "b16b3b4823ce73b4aea92d979b1586f1"
+  },
+  "crates/lucis-rover/src/features/settings/pages/mod.rs": {
+    "mtime": 1797361642.6472356,
+    "seen": 1798805342.0582154,
+    "ast_hash": "4711c4fa7eb14de90365516b9712988f",
+    "semantic_hash": "4711c4fa7eb14de90365516b9712988f"
+  },
+  "crates/lucis-rover/src/features/settings/pages/plugins.rs": {
+    "mtime": 1798392624.2250526,
+    "seen": 1798805342.0582168,
+    "ast_hash": "502a352dcfe49799d25e8275df2e78c8",
+    "semantic_hash": "502a352dcfe49799d25e8275df2e78c8"
+  },
+  "crates/lucis-rover/src/features/settings/pages/search.rs": {
+    "mtime": 1798566032.9708488,
+    "seen": 1798805342.058218,
+    "ast_hash": "135f297d8cc13fb9fc591d3f9e975c4b",
+    "semantic_hash": "135f297d8cc13fb9fc591d3f9e975c4b"
+  },
+  "crates/lucis-rover/src/features/settings/pages/startup.rs": {
+    "mtime": 1798487986.706158,
+    "seen": 1798805342.0582194,
+    "ast_hash": "b4b7d4e5ea999f69a1fb21ddcdfb9495",
+    "semantic_hash": "b4b7d4e5ea999f69a1fb21ddcdfb9495"
+  },
+  "crates/lucis-rover/src/features/settings/pages/updates.rs": {
+    "mtime": 1798481368.7250633,
+    "seen": 1798805342.0582209,
+    "ast_hash": "c2eab5ac70f1f0adeb5779867718a288",
+    "semantic_hash": "c2eab5ac70f1f0adeb5779867718a288"
+  },
+  "crates/lucis-rover/src/features/settings/pages/views.rs": {
+    "mtime": 1796609447.1990814,
+    "seen": 1798805342.058222,
+    "ast_hash": "0224b3961345b600a8c04d15d111c351",
+    "semantic_hash": "0224b3961345b600a8c04d15d111c351"
+  },
+  "crates/lucis-rover/src/features/settings/state.rs": {
+    "mtime": 1796865874.0531359,
+    "seen": 1798805342.0582232,
+    "ast_hash": "7dc489fb3c1486165afcd4f0d332dd38",
+    "semantic_hash": "7dc489fb3c1486165afcd4f0d332dd38"
+  },
+  "crates/lucis-rover/src/features/settings/view.rs": {
+    "mtime": 1798402244.4609492,
+    "seen": 1798805342.0582247,
+    "ast_hash": "0f331644c5c792e5a07eedc900f49297",
+    "semantic_hash": "0f331644c5c792e5a07eedc900f49297"
+  },
+  "crates/lucis-rover/src/features/settings/widgets.rs": {
+    "mtime": 1798481368.7260602,
+    "seen": 1798805342.058226,
+    "ast_hash": "c3368d68197aca947306f10c791260fc",
+    "semantic_hash": "c3368d68197aca947306f10c791260fc"
+  },
+  "crates/lucis-rover/src/features/storage/actions.rs": {
+    "mtime": 1798360256.3636088,
+    "seen": 1798805342.0582275,
+    "ast_hash": "3872e4d9ede6fec800440c12977cab79",
+    "semantic_hash": "3872e4d9ede6fec800440c12977cab79"
+  },
+  "crates/lucis-rover/src/features/storage/actions/tests.rs": {
+    "mtime": 1798539854.4416437,
+    "seen": 1798805342.0582287,
+    "ast_hash": "60c2b1daa20081c3adafb145d1992f1c",
+    "semantic_hash": "60c2b1daa20081c3adafb145d1992f1c"
+  },
+  "crates/lucis-rover/src/features/storage/controller.rs": {
+    "mtime": 1798360256.3652778,
+    "seen": 1798805342.05823,
+    "ast_hash": "6d95f8335d0295a9030872e4bcdded0a",
+    "semantic_hash": "6d95f8335d0295a9030872e4bcdded0a"
+  },
+  "crates/lucis-rover/src/features/storage/inventory.rs": {
+    "mtime": 1798360256.3662832,
+    "seen": 1798805342.0582316,
+    "ast_hash": "e079ef02ce86f8f8eb9c9c886e806f0b",
+    "semantic_hash": "e079ef02ce86f8f8eb9c9c886e806f0b"
+  },
+  "crates/lucis-rover/src/features/storage/inventory/tests.rs": {
+    "mtime": 1796927228.0158832,
+    "seen": 1798805342.0582328,
+    "ast_hash": "25042145b0a5b46207fbb3beb7fb46b4",
+    "semantic_hash": "25042145b0a5b46207fbb3beb7fb46b4"
+  },
+  "crates/lucis-rover/src/features/storage/mod.rs": {
+    "mtime": 1796716601.2176485,
+    "seen": 1798805342.0582342,
+    "ast_hash": "55597bd71651009395d036630b58aab1",
+    "semantic_hash": "55597bd71651009395d036630b58aab1"
+  },
+  "crates/lucis-rover/src/features/storage/state.rs": {
+    "mtime": 1798566032.9723537,
+    "seen": 1798805342.0582356,
+    "ast_hash": "8a5c3708647c59d3f78899eec8d3676a",
+    "semantic_hash": "8a5c3708647c59d3f78899eec8d3676a"
+  },
+  "crates/lucis-rover/src/features/storage/view.rs": {
+    "mtime": 1798481368.7280607,
+    "seen": 1798805342.0582368,
+    "ast_hash": "fab94f55d53724be90474cb35b770b25",
+    "semantic_hash": "fab94f55d53724be90474cb35b770b25"
+  },
+  "crates/lucis-rover/src/features/tags/controller.rs": {
+    "mtime": 1796807911.7669559,
+    "seen": 1798805342.0582383,
+    "ast_hash": "e6e8f31c7d57e953b94326b4247336b9",
+    "semantic_hash": "e6e8f31c7d57e953b94326b4247336b9"
+  },
+  "crates/lucis-rover/src/features/tags/mod.rs": {
+    "mtime": 1796807907.9921973,
+    "seen": 1798805342.0582397,
+    "ast_hash": "5b7fd36c8d21e22372d1a189ddd86d97",
+    "semantic_hash": "5b7fd36c8d21e22372d1a189ddd86d97"
+  },
+  "crates/lucis-rover/src/features/tags/state.rs": {
+    "mtime": 1796603536.9652488,
+    "seen": 1798805342.0582411,
+    "ast_hash": "98345cbc5d24b9500d0b2589f748847d",
+    "semantic_hash": "98345cbc5d24b9500d0b2589f748847d"
+  },
+  "crates/lucis-rover/src/features/tags/view.rs": {
+    "mtime": 1798481368.730061,
+    "seen": 1798805342.0582423,
+    "ast_hash": "fd07d8ca942f833e99d567857290a26b",
+    "semantic_hash": "fd07d8ca942f833e99d567857290a26b"
+  },
+  "crates/lucis-rover/src/features/workspaces/controller.rs": {
+    "mtime": 1797008868.0556164,
+    "seen": 1798805342.0582435,
+    "ast_hash": "b76f150300c97807277feff43b67802f",
+    "semantic_hash": "b76f150300c97807277feff43b67802f"
+  },
+  "crates/lucis-rover/src/features/workspaces/mod.rs": {
+    "mtime": 1796807908.3141901,
+    "seen": 1798805342.0582452,
+    "ast_hash": "74ee62418b18be9aac7c5876274228e3",
+    "semantic_hash": "74ee62418b18be9aac7c5876274228e3"
+  },
+  "crates/lucis-rover/src/features/workspaces/state.rs": {
+    "mtime": 1798566032.9733675,
+    "seen": 1798805342.0582464,
+    "ast_hash": "e7f47093a96509c7f1977ab2b46e75fb",
+    "semantic_hash": "e7f47093a96509c7f1977ab2b46e75fb"
+  },
+  "crates/lucis-rover/src/features/workspaces/view.rs": {
+    "mtime": 1798481368.7310605,
+    "seen": 1798805342.0582476,
+    "ast_hash": "147ba142cb2c5d9743cfefa2b1488e84",
+    "semantic_hash": "147ba142cb2c5d9743cfefa2b1488e84"
+  },
+  "crates/lucis-rover/src/keymap.rs": {
+    "mtime": 1796578819.993367,
+    "seen": 1798805342.0582492,
+    "ast_hash": "d2c701f44ae6e2fb22517b27c94e5fbd",
+    "semantic_hash": "d2c701f44ae6e2fb22517b27c94e5fbd"
+  },
+  "crates/lucis-rover/src/main.rs": {
+    "mtime": 1798539854.4426427,
+    "seen": 1798805342.0582504,
+    "ast_hash": "e67ff9867ed3012ebbb1fdbff8c23d3e",
+    "semantic_hash": "e67ff9867ed3012ebbb1fdbff8c23d3e"
+  },
+  "crates/lucis-rover/src/platform/dirs.rs": {
+    "mtime": 1798539854.443643,
+    "seen": 1798805342.0582519,
+    "ast_hash": "db45fe8cb105bf24e617d7a53ce7d313",
+    "semantic_hash": "db45fe8cb105bf24e617d7a53ce7d313"
+  },
+  "crates/lucis-rover/src/platform/everything.rs": {
+    "mtime": 1796841092.206156,
+    "seen": 1798805342.0582533,
+    "ast_hash": "10233b1ba71dedbfabfb55b06ec234e8",
+    "semantic_hash": "10233b1ba71dedbfabfb55b06ec234e8"
+  },
+  "crates/lucis-rover/src/platform/keyhook.rs": {
+    "mtime": 1798566032.9743605,
+    "seen": 1798805342.0582545,
+    "ast_hash": "200d6901251070b194fa492e40ff67d7",
+    "semantic_hash": "200d6901251070b194fa492e40ff67d7"
+  },
+  "crates/lucis-rover/src/platform/media.rs": {
+    "mtime": 1796855967.5197427,
+    "seen": 1798805342.058256,
+    "ast_hash": "20781137814a9a363155f2ba2b1ff8d1",
+    "semantic_hash": "20781137814a9a363155f2ba2b1ff8d1"
+  },
+  "crates/lucis-rover/src/platform/mod.rs": {
+    "mtime": 1797361558.0161502,
+    "seen": 1798805342.0582573,
+    "ast_hash": "ca5de8e434eb29208cfa8dcef0479473",
+    "semantic_hash": "ca5de8e434eb29208cfa8dcef0479473"
+  },
+  "crates/lucis-rover/src/platform/network.rs": {
+    "mtime": 1796718367.4899952,
+    "seen": 1798805342.0582588,
+    "ast_hash": "aa686d172069dc6d46cd86cd6bf7dbfa",
+    "semantic_hash": "aa686d172069dc6d46cd86cd6bf7dbfa"
+  },
+  "crates/lucis-rover/src/platform/process.rs": {
+    "mtime": 1796711869.7014768,
+    "seen": 1798805342.0582602,
+    "ast_hash": "aaece015f42c2638682127ef892b70e1",
+    "semantic_hash": "aaece015f42c2638682127ef892b70e1"
+  },
+  "crates/lucis-rover/src/platform/props.rs": {
+    "mtime": 1796912946.9635706,
+    "seen": 1798805342.0582614,
+    "ast_hash": "c9c34546a6649f99baf2035f90b2e096",
+    "semantic_hash": "c9c34546a6649f99baf2035f90b2e096"
+  },
+  "crates/lucis-rover/src/platform/recycle.rs": {
+    "mtime": 1796860244.9514296,
+    "seen": 1798805342.0582628,
+    "ast_hash": "76450720250c7455e9fa9db3094002c6",
+    "semantic_hash": "76450720250c7455e9fa9db3094002c6"
+  },
+  "crates/lucis-rover/src/platform/shellmenu.rs": {
+    "mtime": 1796964850.4045763,
+    "seen": 1798805342.0582643,
+    "ast_hash": "a8a790fb7a7b0e1662a05566a22b3808",
+    "semantic_hash": "a8a790fb7a7b0e1662a05566a22b3808"
+  },
+  "crates/lucis-rover/src/platform/system_info.rs": {
+    "mtime": 1797361558.009151,
+    "seen": 1798805342.0582657,
+    "ast_hash": "c6c8cb1991c2d836afb87936218e3ac1",
+    "semantic_hash": "c6c8cb1991c2d836afb87936218e3ac1"
+  },
+  "crates/lucis-rover/src/platform/win.rs": {
+    "mtime": 1798539854.443643,
+    "seen": 1798805342.0582669,
+    "ast_hash": "36c10f064bd4894385cca44aa0607868",
+    "semantic_hash": "36c10f064bd4894385cca44aa0607868"
+  },
+  "crates/lucis-rover/src/platform/winhelper.rs": {
+    "mtime": 1796717269.2237914,
+    "seen": 1798805342.058268,
+    "ast_hash": "c9b0fd9cf0d70676e170fdc279afe2ee",
+    "semantic_hash": "c9b0fd9cf0d70676e170fdc279afe2ee"
+  },
+  "crates/lucis-rover/src/platform/winhelper/tests.rs": {
+    "mtime": 1796928059.4410024,
+    "seen": 1798805342.0582697,
+    "ast_hash": "2110de43de48d714a1e4c34c5a509427",
+    "semantic_hash": "2110de43de48d714a1e4c34c5a509427"
+  },
+  "crates/lucis-rover/src/platform/winops.rs": {
+    "mtime": 1797361568.3591373,
+    "seen": 1798805342.058271,
+    "ast_hash": "6ecd9149189039435b3d6a9f5a1873fc",
+    "semantic_hash": "6ecd9149189039435b3d6a9f5a1873fc"
+  },
+  "crates/lucis-rover/src/platform/winsearch.rs": {
+    "mtime": 1797355932.2242112,
+    "seen": 1798805342.0582726,
+    "ast_hash": "087b3dd27aa60df5802a0151ca33756c",
+    "semantic_hash": "087b3dd27aa60df5802a0151ca33756c"
+  },
+  "crates/lucis-rover/src/platform/winsearch/tests.rs": {
+    "mtime": 1796841785.6631768,
+    "seen": 1798805342.0582738,
+    "ast_hash": "5c1f6699097f20ba52adc93ee8d55fbe",
+    "semantic_hash": "5c1f6699097f20ba52adc93ee8d55fbe"
+  },
+  "crates/lucis-rover/src/platform/winstorage.rs": {
+    "mtime": 1796928616.0649288,
+    "seen": 1798805342.0582752,
+    "ast_hash": "29aba9b873540a02b2c5bee298d4e7a5",
+    "semantic_hash": "29aba9b873540a02b2c5bee298d4e7a5"
+  },
+  "crates/lucis-rover/src/services/archive.rs": {
+    "mtime": 1797008523.7785847,
+    "seen": 1798805342.0582767,
+    "ast_hash": "227631e351d45df55e7ca2aec95a370e",
+    "semantic_hash": "227631e351d45df55e7ca2aec95a370e"
+  },
+  "crates/lucis-rover/src/services/archive/output.rs": {
+    "mtime": 1796671864.9334402,
+    "seen": 1798805342.0582778,
+    "ast_hash": "eda82fa9161737c8a3879735c97347b9",
+    "semantic_hash": "eda82fa9161737c8a3879735c97347b9"
+  },
+  "crates/lucis-rover/src/services/archive/provider.rs": {
+    "mtime": 1797009905.7456877,
+    "seen": 1798805342.0582793,
+    "ast_hash": "2d48bd32c9aa325e02e0a1fb388395e4",
+    "semantic_hash": "2d48bd32c9aa325e02e0a1fb388395e4"
+  },
+  "crates/lucis-rover/src/services/archive/stream.rs": {
+    "mtime": 1796672860.324462,
+    "seen": 1798805342.0582805,
+    "ast_hash": "dfb9a019ade3599a3afd645563bac0a1",
+    "semantic_hash": "dfb9a019ade3599a3afd645563bac0a1"
+  },
+  "crates/lucis-rover/src/services/archive/temporary.rs": {
+    "mtime": 1796672869.0357282,
+    "seen": 1798805342.058282,
+    "ast_hash": "9e858df3f666b9abe0d4b41983764ce1",
+    "semantic_hash": "9e858df3f666b9abe0d4b41983764ce1"
+  },
+  "crates/lucis-rover/src/services/archive/temporary/tests.rs": {
+    "mtime": 1796672860.3314626,
+    "seen": 1798805342.0582833,
+    "ast_hash": "800d035ca8feb1f711b5f7371e68be4e",
+    "semantic_hash": "800d035ca8feb1f711b5f7371e68be4e"
+  },
+  "crates/lucis-rover/src/services/change_log.rs": {
+    "mtime": 1796834215.8938985,
+    "seen": 1798805342.0582845,
+    "ast_hash": "39cf8a1e0710c7e70c9c0f07f0e32754",
+    "semantic_hash": "39cf8a1e0710c7e70c9c0f07f0e32754"
+  },
+  "crates/lucis-rover/src/services/change_log/tests.rs": {
+    "mtime": 1796833828.665727,
+    "seen": 1798805342.0582862,
+    "ast_hash": "630c8973b89fee9a0d66f97c92936d3c",
+    "semantic_hash": "630c8973b89fee9a0d66f97c92936d3c"
+  },
+  "crates/lucis-rover/src/services/checksum.rs": {
+    "mtime": 1796546877.9082363,
+    "seen": 1798805342.0582874,
+    "ast_hash": "891f32ff6b37f9c08e3d79cef637083a",
+    "semantic_hash": "891f32ff6b37f9c08e3d79cef637083a"
+  },
+  "crates/lucis-rover/src/services/cloud.rs": {
+    "mtime": 1798402244.465501,
+    "seen": 1798805342.0582886,
+    "ast_hash": "a049298fcc530e35dde333f5528c148a",
+    "semantic_hash": "a049298fcc530e35dde333f5528c148a"
+  },
+  "crates/lucis-rover/src/services/cloud/access.rs": {
+    "mtime": 1796768193.9081974,
+    "seen": 1798805342.0582902,
+    "ast_hash": "ab9081fe0f8b50c3912280491e9d8cb8",
+    "semantic_hash": "ab9081fe0f8b50c3912280491e9d8cb8"
+  },
+  "crates/lucis-rover/src/services/cloud/backend.rs": {
+    "mtime": 1798312582.489542,
+    "seen": 1798805342.0582914,
+    "ast_hash": "1a462d8ec01a896348ba0c76e20f6260",
+    "semantic_hash": "1a462d8ec01a896348ba0c76e20f6260"
+  },
+  "crates/lucis-rover/src/services/cloud/backend/tests.rs": {
+    "mtime": 1798368132.1600866,
+    "seen": 1798805342.0582926,
+    "ast_hash": "b1b839b121a7069fe583145af528c275",
+    "semantic_hash": "b1b839b121a7069fe583145af528c275"
+  },
+  "crates/lucis-rover/src/services/cloud/command.rs": {
+    "mtime": 1796757175.5876076,
+    "seen": 1798805342.0582943,
+    "ast_hash": "859fe7c355a27e3985ff06378e465bab",
+    "semantic_hash": "859fe7c355a27e3985ff06378e465bab"
+  },
+  "crates/lucis-rover/src/services/cloud/config.rs": {
+    "mtime": 1796911474.418972,
+    "seen": 1798805342.0582955,
+    "ast_hash": "3a8f7fe2d1731546d32dc05e0df3af5d",
+    "semantic_hash": "3a8f7fe2d1731546d32dc05e0df3af5d"
+  },
+  "crates/lucis-rover/src/services/cloud/config/tests.rs": {
+    "mtime": 1796911474.4149964,
+    "seen": 1798805342.058297,
+    "ast_hash": "252b049ea12039b5c49f9fe66812c8e9",
+    "semantic_hash": "252b049ea12039b5c49f9fe66812c8e9"
+  },
+  "crates/lucis-rover/src/services/cloud/discovery.rs": {
+    "mtime": 1798402244.4665084,
+    "seen": 1798805342.058298,
+    "ast_hash": "6d7e2f2c83c9bbabd4d73f066f0a4adb",
+    "semantic_hash": "6d7e2f2c83c9bbabd4d73f066f0a4adb"
+  },
+  "crates/lucis-rover/src/services/cloud/discovery/tests.rs": {
+    "mtime": 1798368132.1610875,
+    "seen": 1798805342.0582995,
+    "ast_hash": "30d01664ac9bc0c3bd7866c9763821b4",
+    "semantic_hash": "30d01664ac9bc0c3bd7866c9763821b4"
+  },
+  "crates/lucis-rover/src/services/cloud/metadata.rs": {
+    "mtime": 1798368132.1620865,
+    "seen": 1798805342.058301,
+    "ast_hash": "6c6e92b22dad4990ea1f87956874ad0e",
+    "semantic_hash": "6c6e92b22dad4990ea1f87956874ad0e"
+  },
+  "crates/lucis-rover/src/services/cloud/metadata/changes.rs": {
+    "mtime": 1796761791.0767627,
+    "seen": 1798805342.0583022,
+    "ast_hash": "5fd942a6f756aa5f7ef2476a5029a59a",
+    "semantic_hash": "5fd942a6f756aa5f7ef2476a5029a59a"
+  },
+  "crates/lucis-rover/src/services/cloud/metadata/recovery.rs": {
+    "mtime": 1796763649.7461333,
+    "seen": 1798805342.0583036,
+    "ast_hash": "24205087f5f66cda7df35f1fe6efe033",
+    "semantic_hash": "24205087f5f66cda7df35f1fe6efe033"
+  },
+  "crates/lucis-rover/src/services/cloud/metadata/tests.rs": {
+    "mtime": 1798368132.1640863,
+    "seen": 1798805342.058305,
+    "ast_hash": "2ff431b49b400c9fdafc22d4d00a379a",
+    "semantic_hash": "2ff431b49b400c9fdafc22d4d00a379a"
+  },
+  "crates/lucis-rover/src/services/cloud/metadata/tests/recovery.rs": {
+    "mtime": 1796762307.3859408,
+    "seen": 1798805342.0583062,
+    "ast_hash": "f3bda3704c66c5cb7c94f8e093641f26",
+    "semantic_hash": "f3bda3704c66c5cb7c94f8e093641f26"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts.rs": {
+    "mtime": 1798402244.4685075,
+    "seen": 1798805342.0583076,
+    "ast_hash": "771e2b16baf8888f8e20a91eb646fb79",
+    "semantic_hash": "771e2b16baf8888f8e20a91eb646fb79"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts/backend.rs": {
+    "mtime": 1798402244.4695082,
+    "seen": 1798805342.058309,
+    "ast_hash": "b5a51fd5d9004168db99aed6b700d39f",
+    "semantic_hash": "b5a51fd5d9004168db99aed6b700d39f"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts/backend/tests.rs": {
+    "mtime": 1798402244.471508,
+    "seen": 1798805342.0583105,
+    "ast_hash": "3426d5f3487c06b22261d86a74f1c70b",
+    "semantic_hash": "3426d5f3487c06b22261d86a74f1c70b"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts/control.rs": {
+    "mtime": 1798402244.4725084,
+    "seen": 1798805342.0583117,
+    "ast_hash": "9ba53a8d0991cad0c3c32b5ab40d15c6",
+    "semantic_hash": "9ba53a8d0991cad0c3c32b5ab40d15c6"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts/control/tests.rs": {
+    "mtime": 1798312582.4965029,
+    "seen": 1798805342.058313,
+    "ast_hash": "55885ccdeb66606be4ebcbde66f1c358",
+    "semantic_hash": "55885ccdeb66606be4ebcbde66f1c358"
+  },
+  "crates/lucis-rover/src/services/cloud/mounts/tests.rs": {
+    "mtime": 1798402244.4735076,
+    "seen": 1798805342.0583146,
+    "ast_hash": "b12105bf1dfb16fde917a01eb2f39c4b",
+    "semantic_hash": "b12105bf1dfb16fde917a01eb2f39c4b"
+  },
+  "crates/lucis-rover/src/services/cloud/protocol.rs": {
+    "mtime": 1798312582.4975028,
+    "seen": 1798805342.0583158,
+    "ast_hash": "36798779284ec4185dfaae47c58d388f",
+    "semantic_hash": "36798779284ec4185dfaae47c58d388f"
+  },
+  "crates/lucis-rover/src/services/column_facts.rs": {
+    "mtime": 1798364853.374537,
+    "seen": 1798805342.0583174,
+    "ast_hash": "2d1df683be92b99b578ac0e18ad1a541",
+    "semantic_hash": "2d1df683be92b99b578ac0e18ad1a541"
+  },
+  "crates/lucis-rover/src/services/column_listings.rs": {
+    "mtime": 1796665086.1781344,
+    "seen": 1798805342.0583186,
+    "ast_hash": "e78310de241e6b1a2dcd64895ce83930",
+    "semantic_hash": "e78310de241e6b1a2dcd64895ce83930"
+  },
+  "crates/lucis-rover/src/services/column_listings/tests.rs": {
+    "mtime": 1796662712.1991005,
+    "seen": 1798805342.05832,
+    "ast_hash": "d08b72a611ea457863169dd492ad6ee0",
+    "semantic_hash": "d08b72a611ea457863169dd492ad6ee0"
+  },
+  "crates/lucis-rover/src/services/content_candidates.rs": {
+    "mtime": 1796829699.094747,
+    "seen": 1798805342.0583215,
+    "ast_hash": "8b53366df3772b9807c4dba8a45f2a94",
+    "semantic_hash": "8b53366df3772b9807c4dba8a45f2a94"
+  },
+  "crates/lucis-rover/src/services/content_candidates/tests.rs": {
+    "mtime": 1796829699.0756052,
+    "seen": 1798805342.058323,
+    "ast_hash": "b7d8d5c39afdc5e05d553dd34a72ec84",
+    "semantic_hash": "b7d8d5c39afdc5e05d553dd34a72ec84"
+  },
+  "crates/lucis-rover/src/services/content_svc.rs": {
+    "mtime": 1798566032.9753604,
+    "seen": 1798805342.0583243,
+    "ast_hash": "ad3c7505f206a609bf9175139d2bd252",
+    "semantic_hash": "ad3c7505f206a609bf9175139d2bd252"
+  },
+  "crates/lucis-rover/src/services/content_svc/tests.rs": {
+    "mtime": 1798566032.977367,
+    "seen": 1798805342.0583255,
+    "ast_hash": "526b3bea7bce8e070505a3e1e2c0bc1d",
+    "semantic_hash": "526b3bea7bce8e070505a3e1e2c0bc1d"
+  },
+  "crates/lucis-rover/src/services/content_svc/worker.rs": {
+    "mtime": 1798566032.9783676,
+    "seen": 1798805342.058327,
+    "ast_hash": "53f26b30db8c047ad29381a7c2c2f8f7",
+    "semantic_hash": "53f26b30db8c047ad29381a7c2c2f8f7"
+  },
+  "crates/lucis-rover/src/services/details.rs": {
+    "mtime": 1796730539.7886584,
+    "seen": 1798805342.0583284,
+    "ast_hash": "24fe16c205b80004070a6cec06f91282",
+    "semantic_hash": "24fe16c205b80004070a6cec06f91282"
+  },
+  "crates/lucis-rover/src/services/details/tests.rs": {
+    "mtime": 1798481368.7361157,
+    "seen": 1798805342.0583298,
+    "ast_hash": "2c2b2a6ef6818ad540cdc102114dc2c2",
+    "semantic_hash": "2c2b2a6ef6818ad540cdc102114dc2c2"
+  },
+  "crates/lucis-rover/src/services/documents.rs": {
+    "mtime": 1796833933.9561963,
+    "seen": 1798805342.0583313,
+    "ast_hash": "94b0379f25f3773b2f8e31e53be4beb1",
+    "semantic_hash": "94b0379f25f3773b2f8e31e53be4beb1"
+  },
+  "crates/lucis-rover/src/services/external_launch.rs": {
+    "mtime": 1798481368.7381146,
+    "seen": 1798805342.0583324,
+    "ast_hash": "ed15c42845dab54ea686f03fd91483c8",
+    "semantic_hash": "ed15c42845dab54ea686f03fd91483c8"
+  },
+  "crates/lucis-rover/src/services/external_launch/tests.rs": {
+    "mtime": 1798481368.7391124,
+    "seen": 1798805342.058342,
+    "ast_hash": "120acd5253d992326c03851acd6680c2",
+    "semantic_hash": "120acd5253d992326c03851acd6680c2"
+  },
+  "crates/lucis-rover/src/services/file_edit.rs": {
+    "mtime": 1796625955.452149,
+    "seen": 1798805342.0583434,
+    "ast_hash": "4d73722cfcdee77cdf95a22e8a361fed",
+    "semantic_hash": "4d73722cfcdee77cdf95a22e8a361fed"
+  },
+  "crates/lucis-rover/src/services/folder_tips.rs": {
+    "mtime": 1796688144.1149423,
+    "seen": 1798805342.0583446,
+    "ast_hash": "f964898aa78cf827b2c2b0765ad49a89",
+    "semantic_hash": "f964898aa78cf827b2c2b0765ad49a89"
+  },
+  "crates/lucis-rover/src/services/folder_tips/scan.rs": {
+    "mtime": 1796687719.4367332,
+    "seen": 1798805342.058346,
+    "ast_hash": "f9f1434ca91c6807db205f06744f6c92",
+    "semantic_hash": "f9f1434ca91c6807db205f06744f6c92"
+  },
+  "crates/lucis-rover/src/services/folder_tips/tests.rs": {
+    "mtime": 1798481368.7401152,
+    "seen": 1798805342.0583475,
+    "ast_hash": "f9a43c57c8b8693c6381e106c2be86e4",
+    "semantic_hash": "f9a43c57c8b8693c6381e106c2be86e4"
+  },
+  "crates/lucis-rover/src/services/foldersize.rs": {
+    "mtime": 1796918537.0994346,
+    "seen": 1798805342.058349,
+    "ast_hash": "e077b67d7bed79058c4470fe1133a217",
+    "semantic_hash": "e077b67d7bed79058c4470fe1133a217"
+  },
+  "crates/lucis-rover/src/services/git.rs": {
+    "mtime": 1796917224.7121098,
+    "seen": 1798805342.05835,
+    "ast_hash": "0e210da41b45a37dd9f75b085f1bf008",
+    "semantic_hash": "0e210da41b45a37dd9f75b085f1bf008"
+  },
+  "crates/lucis-rover/src/services/highlight.rs": {
+    "mtime": 1796604386.8664365,
+    "seen": 1798805342.0583513,
+    "ast_hash": "6a64060779d7be03c50e972e654e6f3e",
+    "semantic_hash": "6a64060779d7be03c50e972e654e6f3e"
+  },
+  "crates/lucis-rover/src/services/icon_loader.rs": {
+    "mtime": 1796958261.0904732,
+    "seen": 1798805342.0583527,
+    "ast_hash": "013e05ef65f68efed50f53759f4e8660",
+    "semantic_hash": "013e05ef65f68efed50f53759f4e8660"
+  },
+  "crates/lucis-rover/src/services/icon_loader/tests.rs": {
+    "mtime": 1796666838.0761027,
+    "seen": 1798805342.0583541,
+    "ast_hash": "1da18c0ba4a7a64d68b2484c9073f28e",
+    "semantic_hash": "1da18c0ba4a7a64d68b2484c9073f28e"
+  },
+  "crates/lucis-rover/src/services/index_svc.rs": {
+    "mtime": 1796835793.1976771,
+    "seen": 1798805342.0583558,
+    "ast_hash": "fc3d98e9f026b188f3b35c493f2cd96d",
+    "semantic_hash": "fc3d98e9f026b188f3b35c493f2cd96d"
+  },
+  "crates/lucis-rover/src/services/index_svc/tests.rs": {
+    "mtime": 1796835675.353874,
+    "seen": 1798805342.058357,
+    "ast_hash": "9ce3858623ca5e3d07c6ec2caf089d40",
+    "semantic_hash": "9ce3858623ca5e3d07c6ec2caf089d40"
+  },
+  "crates/lucis-rover/src/services/index_svc/worker.rs": {
+    "mtime": 1796831480.2472167,
+    "seen": 1798805342.0583584,
+    "ast_hash": "5e9deb63af5e2dbb04af93607a4a8431",
+    "semantic_hash": "5e9deb63af5e2dbb04af93607a4a8431"
+  },
+  "crates/lucis-rover/src/services/instance.rs": {
+    "mtime": 1798539854.4446423,
+    "seen": 1798805342.0583599,
+    "ast_hash": "50feb465c87a8bc850130f3d89134837",
+    "semantic_hash": "50feb465c87a8bc850130f3d89134837"
+  },
+  "crates/lucis-rover/src/services/instance/tests.rs": {
+    "mtime": 1798481368.7446458,
+    "seen": 1798805342.058361,
+    "ast_hash": "01e32d96aa9a50a6d93800a1f98ad5f3",
+    "semantic_hash": "01e32d96aa9a50a6d93800a1f98ad5f3"
+  },
+  "crates/lucis-rover/src/services/listing_changes.rs": {
+    "mtime": 1796917224.8031046,
+    "seen": 1798805342.0583627,
+    "ast_hash": "03e3ce3d8b664d0df2b3d7bd03537510",
+    "semantic_hash": "03e3ce3d8b664d0df2b3d7bd03537510"
+  },
+  "crates/lucis-rover/src/services/lock_holders.rs": {
+    "mtime": 1796791468.1209605,
+    "seen": 1798805342.058364,
+    "ast_hash": "d9a5dd4ed2c4ee24468cc03b4fee3637",
+    "semantic_hash": "d9a5dd4ed2c4ee24468cc03b4fee3637"
+  },
+  "crates/lucis-rover/src/services/lock_holders/tests.rs": {
+    "mtime": 1796791468.11596,
+    "seen": 1798805342.0583653,
+    "ast_hash": "f208bfb93168f8f199d5d813ba282486",
+    "semantic_hash": "f208bfb93168f8f199d5d813ba282486"
+  },
+  "crates/lucis-rover/src/services/mod.rs": {
+    "mtime": 1798481368.746164,
+    "seen": 1798805342.0583668,
+    "ast_hash": "cbd85dc34c1a3b59ba13e941af473482",
+    "semantic_hash": "cbd85dc34c1a3b59ba13e941af473482"
+  },
+  "crates/lucis-rover/src/services/operation_changes.rs": {
+    "mtime": 1796917224.8886585,
+    "seen": 1798805342.058368,
+    "ast_hash": "d41f76ef38f54e618fbff1f1ca86cba1",
+    "semantic_hash": "d41f76ef38f54e618fbff1f1ca86cba1"
+  },
+  "crates/lucis-rover/src/services/path_completion.rs": {
+    "mtime": 1796686828.6802077,
+    "seen": 1798805342.0583696,
+    "ast_hash": "b407d97211ae30235cc56286442a6960",
+    "semantic_hash": "b407d97211ae30235cc56286442a6960"
+  },
+  "crates/lucis-rover/src/services/path_completion/scan.rs": {
+    "mtime": 1796686828.6742108,
+    "seen": 1798805342.0583708,
+    "ast_hash": "4670b2d3d86573574b11dc7c144f28ca",
+    "semantic_hash": "4670b2d3d86573574b11dc7c144f28ca"
+  },
+  "crates/lucis-rover/src/services/path_completion/tests.rs": {
+    "mtime": 1796687694.8992271,
+    "seen": 1798805342.058372,
+    "ast_hash": "c6219efec551e608669997cccdf688e7",
+    "semantic_hash": "c6219efec551e608669997cccdf688e7"
+  },
+  "crates/lucis-rover/src/services/places.rs": {
+    "mtime": 1796844026.206889,
+    "seen": 1798805342.0583735,
+    "ast_hash": "d5abd875db0c403afcd89104b62f0eb4",
+    "semantic_hash": "d5abd875db0c403afcd89104b62f0eb4"
+  },
+  "crates/lucis-rover/src/services/places/tests.rs": {
+    "mtime": 1796844053.1444445,
+    "seen": 1798805342.058375,
+    "ast_hash": "013d82ced4b9ba37f77f24acbbe8f565",
+    "semantic_hash": "013d82ced4b9ba37f77f24acbbe8f565"
+  },
+  "crates/lucis-rover/src/services/plugins.rs": {
+    "mtime": 1796733482.4943871,
+    "seen": 1798805342.058376,
+    "ast_hash": "c2ed65e1d32fae018b6fc27c84adedad",
+    "semantic_hash": "c2ed65e1d32fae018b6fc27c84adedad"
+  },
+  "crates/lucis-rover/src/services/plugins/columns.rs": {
+    "mtime": 1796724138.6859257,
+    "seen": 1798805342.0583775,
+    "ast_hash": "32afb3674171a03281c1b3c604216953",
+    "semantic_hash": "32afb3674171a03281c1b3c604216953"
+  },
+  "crates/lucis-rover/src/services/plugins/columns/tests.rs": {
+    "mtime": 1796729446.832554,
+    "seen": 1798805342.0583787,
+    "ast_hash": "c6bebd64a63c0e3a16aef9f36ab5033f",
+    "semantic_hash": "c6bebd64a63c0e3a16aef9f36ab5033f"
+  },
+  "crates/lucis-rover/src/services/plugins/samples.rs": {
+    "mtime": 1796733482.48839,
+    "seen": 1798805342.0583801,
+    "ast_hash": "2cab5e2633d1e2731fcaaa74f01951b2",
+    "semantic_hash": "2cab5e2633d1e2731fcaaa74f01951b2"
+  },
+  "crates/lucis-rover/src/services/preview.rs": {
+    "mtime": 1797621979.1903265,
+    "seen": 1798805342.0583816,
+    "ast_hash": "0213a84e0f56645184959ac7d2c66ad1",
+    "semantic_hash": "0213a84e0f56645184959ac7d2c66ad1"
+  },
+  "crates/lucis-rover/src/services/preview/markdown.rs": {
+    "mtime": 1797614307.577966,
+    "seen": 1798805342.0583827,
+    "ast_hash": "02efa92f54e1d3bafa22a9f64e1f5480",
+    "semantic_hash": "02efa92f54e1d3bafa22a9f64e1f5480"
+  },
+  "crates/lucis-rover/src/services/preview/markdown/images.rs": {
+    "mtime": 1797614307.580968,
+    "seen": 1798805342.0583844,
+    "ast_hash": "b7dce7acc9c48afdedea04bbcae8e48c",
+    "semantic_hash": "b7dce7acc9c48afdedea04bbcae8e48c"
+  },
+  "crates/lucis-rover/src/services/preview/table.rs": {
+    "mtime": 1797621979.1913273,
+    "seen": 1798805342.0583856,
+    "ast_hash": "07cb5147bbedd0098a6a6147c98dcad2",
+    "semantic_hash": "07cb5147bbedd0098a6a6147c98dcad2"
+  },
+  "crates/lucis-rover/src/services/scan_receipts.rs": {
+    "mtime": 1796860244.9584339,
+    "seen": 1798805342.058387,
+    "ast_hash": "e2b10646b64ce72769ad2fe10a4aea98",
+    "semantic_hash": "e2b10646b64ce72769ad2fe10a4aea98"
+  },
+  "crates/lucis-rover/src/services/search.rs": {
+    "mtime": 1796830295.224285,
+    "seen": 1798805342.0583882,
+    "ast_hash": "cce41783e849c5a3fd4651c88b7458d6",
+    "semantic_hash": "cce41783e849c5a3fd4651c88b7458d6"
+  },
+  "crates/lucis-rover/src/services/search_scopes.rs": {
+    "mtime": 1796797211.7293715,
+    "seen": 1798805342.0583894,
+    "ast_hash": "e05924700f79a23a4449a3fdf1567eff",
+    "semantic_hash": "e05924700f79a23a4449a3fdf1567eff"
+  },
+  "crates/lucis-rover/src/services/search_scopes/tests.rs": {
+    "mtime": 1796797211.735407,
+    "seen": 1798805342.058391,
+    "ast_hash": "a2a9d3e36f8160ce55dacf9489798097",
+    "semantic_hash": "a2a9d3e36f8160ce55dacf9489798097"
+  },
+  "crates/lucis-rover/src/services/shell_host.rs": {
+    "mtime": 1796854715.874555,
+    "seen": 1798805342.0583923,
+    "ast_hash": "baf7106037f3b8e9b0948dda64a62cde",
+    "semantic_hash": "baf7106037f3b8e9b0948dda64a62cde"
+  },
+  "crates/lucis-rover/src/services/shell_host/tests.rs": {
+    "mtime": 1796854715.8895595,
+    "seen": 1798805342.0583937,
+    "ast_hash": "cd0e1fe229ae44400e50f4fd89b46628",
+    "semantic_hash": "cd0e1fe229ae44400e50f4fd89b46628"
+  },
+  "crates/lucis-rover/src/services/snippets.rs": {
+    "mtime": 1796693523.3108754,
+    "seen": 1798805342.0583951,
+    "ast_hash": "c1731560f73ef708939b0a9cd1705e1e",
+    "semantic_hash": "c1731560f73ef708939b0a9cd1705e1e"
+  },
+  "crates/lucis-rover/src/services/snippets/scan.rs": {
+    "mtime": 1796820640.7658932,
+    "seen": 1798805342.0583963,
+    "ast_hash": "ff5fdfc1f02e64507071f4849be37d4b",
+    "semantic_hash": "ff5fdfc1f02e64507071f4849be37d4b"
+  },
+  "crates/lucis-rover/src/services/snippets/tests.rs": {
+    "mtime": 1798481368.748164,
+    "seen": 1798805342.0583978,
+    "ast_hash": "a25a4e3079832d8a67925ecb279a9e21",
+    "semantic_hash": "a25a4e3079832d8a67925ecb279a9e21"
+  },
+  "crates/lucis-rover/src/services/stores/bookmarks.rs": {
+    "mtime": 1798566032.979367,
+    "seen": 1798805342.0583992,
+    "ast_hash": "142a79100bb81a59f807f3fb820fde6d",
+    "semantic_hash": "142a79100bb81a59f807f3fb820fde6d"
+  },
+  "crates/lucis-rover/src/services/stores/config.rs": {
+    "mtime": 1798566032.979367,
+    "seen": 1798805342.0584006,
+    "ast_hash": "0856c3d299964c494ccd0fe33c577dc4",
+    "semantic_hash": "0856c3d299964c494ccd0fe33c577dc4"
+  },
+  "crates/lucis-rover/src/services/stores/config/tests.rs": {
+    "mtime": 1798566032.9818826,
+    "seen": 1798805342.058402,
+    "ast_hash": "64f502b1cefa347aeb388eb459e3a559",
+    "semantic_hash": "64f502b1cefa347aeb388eb459e3a559"
+  },
+  "crates/lucis-rover/src/services/stores/json.rs": {
+    "mtime": 1798566032.9828825,
+    "seen": 1798805342.0584033,
+    "ast_hash": "84289980f42a0189d755b3003f363abb",
+    "semantic_hash": "84289980f42a0189d755b3003f363abb"
+  },
+  "crates/lucis-rover/src/services/stores/mod.rs": {
+    "mtime": 1796812492.5076969,
+    "seen": 1798805342.0584047,
+    "ast_hash": "30a0b462c208ace14a3e2b6bed1bf5ee",
+    "semantic_hash": "30a0b462c208ace14a3e2b6bed1bf5ee"
+  },
+  "crates/lucis-rover/src/services/stores/session.rs": {
+    "mtime": 1798487986.707159,
+    "seen": 1798805342.0584059,
+    "ast_hash": "687a3169adf9942cfedf882d06d94fd2",
+    "semantic_hash": "687a3169adf9942cfedf882d06d94fd2"
+  },
+  "crates/lucis-rover/src/services/stores/settings.rs": {
+    "mtime": 1798481368.7551925,
+    "seen": 1798805342.0584073,
+    "ast_hash": "3fc62c18cc07d99950d76c2f0a0225c6",
+    "semantic_hash": "3fc62c18cc07d99950d76c2f0a0225c6"
+  },
+  "crates/lucis-rover/src/services/stores/tags.rs": {
+    "mtime": 1796953265.457872,
+    "seen": 1798805342.0584087,
+    "ast_hash": "cf69955e29cebba48046c64898868821",
+    "semantic_hash": "cf69955e29cebba48046c64898868821"
+  },
+  "crates/lucis-rover/src/services/stores/tests.rs": {
+    "mtime": 1797009283.985065,
+    "seen": 1798805342.05841,
+    "ast_hash": "17dd945e11a9d2aeb74744d031921e4d",
+    "semantic_hash": "17dd945e11a9d2aeb74744d031921e4d"
+  },
+  "crates/lucis-rover/src/services/terminal.rs": {
+    "mtime": 1798364853.3787582,
+    "seen": 1798805342.0584116,
+    "ast_hash": "c946c981ed2490a82ff53ac43aa85b5f",
+    "semantic_hash": "c946c981ed2490a82ff53ac43aa85b5f"
+  },
+  "crates/lucis-rover/src/services/terminal/backend.rs": {
+    "mtime": 1798207226.135971,
+    "seen": 1798805342.0584128,
+    "ast_hash": "6a25eb8a0c6ad67340bc11087b235e83",
+    "semantic_hash": "6a25eb8a0c6ad67340bc11087b235e83"
+  },
+  "crates/lucis-rover/src/services/terminal/tests.rs": {
+    "mtime": 1796787227.3403733,
+    "seen": 1798805342.058414,
+    "ast_hash": "d0202dfbcaf80cf44e54f5e3240ce08d",
+    "semantic_hash": "d0202dfbcaf80cf44e54f5e3240ce08d"
+  },
+  "crates/lucis-rover/src/services/tools.rs": {
+    "mtime": 1797355947.7773938,
+    "seen": 1798805342.0584154,
+    "ast_hash": "12c7d9e177ccbab2a90d659695b78559",
+    "semantic_hash": "12c7d9e177ccbab2a90d659695b78559"
+  },
+  "crates/lucis-rover/src/services/tools/everything.rs": {
+    "mtime": 1796827362.159996,
+    "seen": 1798805342.0584166,
+    "ast_hash": "76d93158fe6871a6b314dbbc7e72623d",
+    "semantic_hash": "76d93158fe6871a6b314dbbc7e72623d"
+  },
+  "crates/lucis-rover/src/services/tools/everything/tests.rs": {
+    "mtime": 1796799135.7448282,
+    "seen": 1798805342.0584183,
+    "ast_hash": "e4dd9e0da3fbc3a5919d7feb36875b87",
+    "semantic_hash": "e4dd9e0da3fbc3a5919d7feb36875b87"
+  },
+  "crates/lucis-rover/src/services/tools/install.rs": {
+    "mtime": 1798207226.137971,
+    "seen": 1798805342.0584195,
+    "ast_hash": "5f7e0c8c0c0690f3bf9065301c6d9a18",
+    "semantic_hash": "5f7e0c8c0c0690f3bf9065301c6d9a18"
+  },
+  "crates/lucis-rover/src/services/tools/management.rs": {
+    "mtime": 1798207226.1389723,
+    "seen": 1798805342.0584207,
+    "ast_hash": "94472a5616c64204ec28282f4c70dc06",
+    "semantic_hash": "94472a5616c64204ec28282f4c70dc06"
+  },
+  "crates/lucis-rover/src/services/tools/management/tests.rs": {
+    "mtime": 1796765716.6467779,
+    "seen": 1798805342.0584223,
+    "ast_hash": "114cd45f314219bca4af7d0391717e73",
+    "semantic_hash": "114cd45f314219bca4af7d0391717e73"
+  },
+  "crates/lucis-rover/src/services/tools/owner.rs": {
+    "mtime": 1797355984.3061259,
+    "seen": 1798805342.0584238,
+    "ast_hash": "b93ba7eda0ed8bfebeb7dce02eff9bb7",
+    "semantic_hash": "b93ba7eda0ed8bfebeb7dce02eff9bb7"
+  },
+  "crates/lucis-rover/src/services/tools/owner/tests.rs": {
+    "mtime": 1796799201.0054812,
+    "seen": 1798805342.0584252,
+    "ast_hash": "a60e972878599e8383123000b7db3361",
+    "semantic_hash": "a60e972878599e8383123000b7db3361"
+  },
+  "crates/lucis-rover/src/services/tools/queries.rs": {
+    "mtime": 1797355932.2352412,
+    "seen": 1798805342.0584266,
+    "ast_hash": "7d3dccc66dea0cb9bad39208bf8cce63",
+    "semantic_hash": "7d3dccc66dea0cb9bad39208bf8cce63"
+  },
+  "crates/lucis-rover/src/services/tools/rclone.rs": {
+    "mtime": 1797355397.713863,
+    "seen": 1798805342.0584278,
+    "ast_hash": "e34d59bbcb5c66b6841c4ce439b54c54",
+    "semantic_hash": "e34d59bbcb5c66b6841c4ce439b54c54"
+  },
+  "crates/lucis-rover/src/services/tools/reads.rs": {
+    "mtime": 1798207226.1399708,
+    "seen": 1798805342.0584292,
+    "ast_hash": "183fe72ee3b59befa0b67f90e9b1edf5",
+    "semantic_hash": "183fe72ee3b59befa0b67f90e9b1edf5"
+  },
+  "crates/lucis-rover/src/services/tools/updates.rs": {
+    "mtime": 1796735325.5245314,
+    "seen": 1798805342.0584307,
+    "ast_hash": "e524d828864dec7d17aba1da9d574e62",
+    "semantic_hash": "e524d828864dec7d17aba1da9d574e62"
+  },
+  "crates/lucis-rover/src/services/tree_children.rs": {
+    "mtime": 1796682253.6273932,
+    "seen": 1798805342.058432,
+    "ast_hash": "247ef682e0714b51b000bf3275b0acfd",
+    "semantic_hash": "247ef682e0714b51b000bf3275b0acfd"
+  },
+  "crates/lucis-rover/src/services/tree_children/tests.rs": {
+    "mtime": 1796682316.2533376,
+    "seen": 1798805342.0584335,
+    "ast_hash": "7422bbf81229682272a1401595623c1f",
+    "semantic_hash": "7422bbf81229682272a1401595623c1f"
+  },
+  "crates/lucis-rover/src/services/update.rs": {
+    "mtime": 1798531432.5403621,
+    "seen": 1798805342.058435,
+    "ast_hash": "8b9b3cd0f322d12788a17f1fe28c0863",
+    "semantic_hash": "8b9b3cd0f322d12788a17f1fe28c0863"
+  },
+  "crates/lucis-rover/src/services/update/delivery.rs": {
+    "mtime": 1798291439.26455,
+    "seen": 1798805342.0584364,
+    "ast_hash": "5099c579eef496169c2397631628e0ca",
+    "semantic_hash": "5099c579eef496169c2397631628e0ca"
+  },
+  "crates/lucis-rover/src/services/update/owner.rs": {
+    "mtime": 1798392624.2310529,
+    "seen": 1798805342.0584376,
+    "ast_hash": "2a882a3aa6466ed545bde9325a62c43f",
+    "semantic_hash": "2a882a3aa6466ed545bde9325a62c43f"
+  },
+  "crates/lucis-rover/src/services/update/owner/tests.rs": {
+    "mtime": 1796875677.3308115,
+    "seen": 1798805342.058439,
+    "ast_hash": "13c2ee7a0201415916f918ec324c5869",
+    "semantic_hash": "13c2ee7a0201415916f918ec324c5869"
+  },
+  "crates/lucis-rover/src/services/update/publication_tests.rs": {
+    "mtime": 1796873994.3237214,
+    "seen": 1798805342.0584404,
+    "ast_hash": "173fc5bdb1a708a8dc9dfc095e5f6dd9",
+    "semantic_hash": "173fc5bdb1a708a8dc9dfc095e5f6dd9"
+  },
+  "crates/lucis-rover/src/services/update/trust.rs": {
+    "mtime": 1796817892.6220927,
+    "seen": 1798805342.0584416,
+    "ast_hash": "ce49cfd6e3674c909b69fdc6a11c8893",
+    "semantic_hash": "ce49cfd6e3674c909b69fdc6a11c8893"
+  },
+  "crates/lucis-rover/src/services/wake.rs": {
+    "mtime": 1796616192.1017683,
+    "seen": 1798805342.058443,
+    "ast_hash": "294a88a431433efc34b3b13c7c667cf6",
+    "semantic_hash": "294a88a431433efc34b3b13c7c667cf6"
+  },
+  "crates/lucis-rover/src/services/watch.rs": {
+    "mtime": 1796952825.9737182,
+    "seen": 1798805342.0584443,
+    "ast_hash": "caa00733ee6f5c7c91ad0e4feafc1664",
+    "semantic_hash": "caa00733ee6f5c7c91ad0e4feafc1664"
+  },
+  "crates/lucis-rover/src/services/wsl.rs": {
+    "mtime": 1798315575.5763085,
+    "seen": 1798805342.058446,
+    "ast_hash": "7e5d22310f3ffdeb92da3f07c9e3b4ff",
+    "semantic_hash": "7e5d22310f3ffdeb92da3f07c9e3b4ff"
+  },
+  "crates/lucis-rover/src/services/wsl/mounts.rs": {
+    "mtime": 1798353059.1424901,
+    "seen": 1798805342.0584471,
+    "ast_hash": "1ec370432403123fc3feb7d87b5fe95b",
+    "semantic_hash": "1ec370432403123fc3feb7d87b5fe95b"
+  },
+  "crates/lucis-rover/src/services/wsl/mounts/tests.rs": {
+    "mtime": 1798291439.2665505,
+    "seen": 1798805342.0584483,
+    "ast_hash": "a96c08a233c556996c2e82109ffd6426",
+    "semantic_hash": "a96c08a233c556996c2e82109ffd6426"
+  },
+  "crates/lucis-rover/src/services/zipjob.rs": {
+    "mtime": 1796672793.5610633,
+    "seen": 1798805342.05845,
+    "ast_hash": "1eb90552e601fb2d4e668ae96b66412c",
+    "semantic_hash": "1eb90552e601fb2d4e668ae96b66412c"
+  },
+  "crates/lucis-rover/src/snapshot.rs": {
+    "mtime": 1798566032.983882,
+    "seen": 1798805342.0584512,
+    "ast_hash": "b78924df56e09b65622f9eddf8d8171b",
+    "semantic_hash": "b78924df56e09b65622f9eddf8d8171b"
+  },
+  "crates/lucis-rover/src/ui/accessibility.rs": {
+    "mtime": 1796581463.7272804,
+    "seen": 1798805342.0584524,
+    "ast_hash": "5113ea0828865d36796f67842acbf711",
+    "semantic_hash": "5113ea0828865d36796f67842acbf711"
+  },
+  "crates/lucis-rover/src/ui/app_icon.rs": {
+    "mtime": 1797525763.5624313,
+    "seen": 1798805342.058454,
+    "ast_hash": "1bd0f0deb460037c118bbfd2a436d293",
+    "semantic_hash": "1bd0f0deb460037c118bbfd2a436d293"
+  },
+  "crates/lucis-rover/src/ui/chrome.rs": {
+    "mtime": 1798291439.2680569,
+    "seen": 1798805342.0584552,
+    "ast_hash": "408605c511d3a1d9f5029eed9692fc82",
+    "semantic_hash": "408605c511d3a1d9f5029eed9692fc82"
+  },
+  "crates/lucis-rover/src/ui/design_rules.rs": {
+    "mtime": 1798481368.7591922,
+    "seen": 1798805342.058457,
+    "ast_hash": "8a292b6bea86410b785767ecb6de365c",
+    "semantic_hash": "8a292b6bea86410b785767ecb6de365c"
+  },
+  "crates/lucis-rover/src/ui/fonts.rs": {
+    "mtime": 1796409056.0407681,
+    "seen": 1798805342.058458,
+    "ast_hash": "8c0691fda5898ea172fae433b4d24ed2",
+    "semantic_hash": "8c0691fda5898ea172fae433b4d24ed2"
+  },
+  "crates/lucis-rover/src/ui/formatting.rs": {
+    "mtime": 1796598374.4889426,
+    "seen": 1798805342.0584598,
+    "ast_hash": "76046b66cb30c20bbdc967699d04a504",
+    "semantic_hash": "76046b66cb30c20bbdc967699d04a504"
+  },
+  "crates/lucis-rover/src/ui/highlight.rs": {
+    "mtime": 1796606659.784458,
+    "seen": 1798805342.058461,
+    "ast_hash": "57f3c9c681d01c5cda9c35e1034db4cc",
+    "semantic_hash": "57f3c9c681d01c5cda9c35e1034db4cc"
+  },
+  "crates/lucis-rover/src/ui/icons.rs": {
+    "mtime": 1796958261.0884671,
+    "seen": 1798805342.0584621,
+    "ast_hash": "1815e17dde35c08b076cf103970c1674",
+    "semantic_hash": "1815e17dde35c08b076cf103970c1674"
+  },
+  "crates/lucis-rover/src/ui/images.rs": {
+    "mtime": 1796665193.7994335,
+    "seen": 1798805342.0584636,
+    "ast_hash": "77d9cdc58b0db072f3d58afd49f17219",
+    "semantic_hash": "77d9cdc58b0db072f3d58afd49f17219"
+  },
+  "crates/lucis-rover/src/ui/message.rs": {
+    "mtime": 1797439411.0880284,
+    "seen": 1798805342.058465,
+    "ast_hash": "1593d62d342a8c6dc3fcec6539ab7f64",
+    "semantic_hash": "1593d62d342a8c6dc3fcec6539ab7f64"
+  },
+  "crates/lucis-rover/src/ui/mod.rs": {
+    "mtime": 1798566032.985882,
+    "seen": 1798805342.0584662,
+    "ast_hash": "d7526cd4b0db6cb33ef388f3e21e3492",
+    "semantic_hash": "d7526cd4b0db6cb33ef388f3e21e3492"
+  },
+  "crates/lucis-rover/src/ui/overlays.rs": {
+    "mtime": 1796678219.491591,
+    "seen": 1798805342.0584676,
+    "ast_hash": "fbf9916168e23db74662bfd0c4e61130",
+    "semantic_hash": "fbf9916168e23db74662bfd0c4e61130"
+  },
+  "crates/lucis-rover/src/ui/places.rs": {
+    "mtime": 1797438015.9586291,
+    "seen": 1798805342.058469,
+    "ast_hash": "4b6b3b4883500277339ddcf1ef0935bc",
+    "semantic_hash": "4b6b3b4883500277339ddcf1ef0935bc"
+  },
+  "crates/lucis-rover/src/ui/repaint.rs": {
+    "mtime": 1796600568.4183505,
+    "seen": 1798805342.0584705,
+    "ast_hash": "289dacbf0544433eeb5557f0a973c08b",
+    "semantic_hash": "289dacbf0544433eeb5557f0a973c08b"
+  },
+  "crates/lucis-rover/src/ui/routing.rs": {
+    "mtime": 1798566032.9868834,
+    "seen": 1798805342.0584717,
+    "ast_hash": "0d2889110355e880f2227779cf777513",
+    "semantic_hash": "0d2889110355e880f2227779cf777513"
+  },
+  "crates/lucis-rover/src/ui/theme/accent.rs": {
+    "mtime": 1796844835.8108833,
+    "seen": 1798805342.0584729,
+    "ast_hash": "9cb68750b2907ee6ca53bc4c72c1f87e",
+    "semantic_hash": "9cb68750b2907ee6ca53bc4c72c1f87e"
+  },
+  "crates/lucis-rover/src/ui/theme/colors.rs": {
+    "mtime": 1798364853.3807623,
+    "seen": 1798805342.0584743,
+    "ast_hash": "ca776e7f7325014e5719efcfcec5f9c4",
+    "semantic_hash": "ca776e7f7325014e5719efcfcec5f9c4"
+  },
+  "crates/lucis-rover/src/ui/theme/contrast.rs": {
+    "mtime": 1798392624.2310529,
+    "seen": 1798805342.0584757,
+    "ast_hash": "0ddc6737b3bec560fae517e7baa55594",
+    "semantic_hash": "0ddc6737b3bec560fae517e7baa55594"
+  },
+  "crates/lucis-rover/src/ui/theme/glass.rs": {
+    "mtime": 1796610445.9322307,
+    "seen": 1798805342.0584772,
+    "ast_hash": "87ede3e48f517c2a20cad957530c9240",
+    "semantic_hash": "87ede3e48f517c2a20cad957530c9240"
+  },
+  "crates/lucis-rover/src/ui/theme/glyphs.rs": {
+    "mtime": 1798481368.7621963,
+    "seen": 1798805342.0584784,
+    "ast_hash": "5cd7dd472cfb2fe4595c5a6b169c8cac",
+    "semantic_hash": "5cd7dd472cfb2fe4595c5a6b169c8cac"
+  },
+  "crates/lucis-rover/src/ui/theme/mod.rs": {
+    "mtime": 1798481368.7637043,
+    "seen": 1798805342.0584798,
+    "ast_hash": "3abaa19c7c51372620b62ca7a313336a",
+    "semantic_hash": "3abaa19c7c51372620b62ca7a313336a"
+  },
+  "crates/lucis-rover/src/ui/theme/paint.rs": {
+    "mtime": 1796610445.9383368,
+    "seen": 1798805342.0584812,
+    "ast_hash": "16a576a99bfc672a2dca8b8a3b85351d",
+    "semantic_hash": "16a576a99bfc672a2dca8b8a3b85351d"
+  },
+  "crates/lucis-rover/src/ui/theme/palette.rs": {
+    "mtime": 1798392624.2330518,
+    "seen": 1798805342.0584824,
+    "ast_hash": "84f4020dd10f353537aeaecaef7cfc37",
+    "semantic_hash": "84f4020dd10f353537aeaecaef7cfc37"
+  },
+  "crates/lucis-rover/src/ui/theme/segment.rs": {
+    "mtime": 1798481368.7647147,
+    "seen": 1798805342.0584836,
+    "ast_hash": "84b524395861a7d5d6a9d877128a1fd9",
+    "semantic_hash": "84b524395861a7d5d6a9d877128a1fd9"
+  },
+  "crates/lucis-rover/src/ui/theme/space.rs": {
+    "mtime": 1798481368.7667136,
+    "seen": 1798805342.0584853,
+    "ast_hash": "aee816921e13d9fa967152fa725da030",
+    "semantic_hash": "aee816921e13d9fa967152fa725da030"
+  },
+  "crates/lucis-rover/src/ui/theme/status.rs": {
+    "mtime": 1796604913.4959033,
+    "seen": 1798805342.0584865,
+    "ast_hash": "cc18fccad1f1460af519077ad917d005",
+    "semantic_hash": "cc18fccad1f1460af519077ad917d005"
+  },
+  "crates/lucis-rover/src/ui/theme/style.rs": {
+    "mtime": 1798481368.767715,
+    "seen": 1798805342.0584881,
+    "ast_hash": "6b7b476c57c9711cfdb29b54851df444",
+    "semantic_hash": "6b7b476c57c9711cfdb29b54851df444"
+  },
+  "crates/lucis-rover/src/ui/theme/tokens.rs": {
+    "mtime": 1798392624.2350583,
+    "seen": 1798805342.0584893,
+    "ast_hash": "0b686ea984fbf8ea3adf8efe303dfba2",
+    "semantic_hash": "0b686ea984fbf8ea3adf8efe303dfba2"
+  },
+  "crates/lucis-rover/src/ui/theme/wallpaper.rs": {
+    "mtime": 1798215183.0940342,
+    "seen": 1798805342.0584905,
+    "ast_hash": "da63ea021ca68b72e7b4fd13af3e6564",
+    "semantic_hash": "da63ea021ca68b72e7b4fd13af3e6564"
+  },
+  "crates/lucis-rover/src/ui/widgets/badges.rs": {
+    "mtime": 1796597299.8672752,
+    "seen": 1798805342.0584922,
+    "ast_hash": "a4c0b31222736a5d6663655da92adffb",
+    "semantic_hash": "a4c0b31222736a5d6663655da92adffb"
+  },
+  "crates/lucis-rover/src/ui/widgets/buttons.rs": {
+    "mtime": 1798481368.768713,
+    "seen": 1798805342.0584934,
+    "ast_hash": "32de2da6eb541a23b1f352af70846284",
+    "semantic_hash": "32de2da6eb541a23b1f352af70846284"
+  },
+  "crates/lucis-rover/src/ui/widgets/cards.rs": {
+    "mtime": 1796597127.396299,
+    "seen": 1798805342.0584948,
+    "ast_hash": "b11faaebaec37430207590731cdc0c57",
+    "semantic_hash": "b11faaebaec37430207590731cdc0c57"
+  },
+  "crates/lucis-rover/src/ui/widgets/chips.rs": {
+    "mtime": 1796597299.8712375,
+    "seen": 1798805342.058496,
+    "ast_hash": "46c3e051c04a2e0a65f095a6b891ffbe",
+    "semantic_hash": "46c3e051c04a2e0a65f095a6b891ffbe"
+  },
+  "crates/lucis-rover/src/ui/widgets/commands.rs": {
+    "mtime": 1798291439.2690642,
+    "seen": 1798805342.0584974,
+    "ast_hash": "ec2d86077ae51222bf10ee7f81af3cc3",
+    "semantic_hash": "ec2d86077ae51222bf10ee7f81af3cc3"
+  },
+  "crates/lucis-rover/src/ui/widgets/errors.rs": {
+    "mtime": 1798481368.7727368,
+    "seen": 1798805342.058499,
+    "ast_hash": "fcdbaa3bb3fef16b19f2c59d288d1162",
+    "semantic_hash": "fcdbaa3bb3fef16b19f2c59d288d1162"
+  },
+  "crates/lucis-rover/src/ui/widgets/fields.rs": {
+    "mtime": 1796597299.873243,
+    "seen": 1798805342.0585003,
+    "ast_hash": "b7eba84bd4b9f80b92c91f5ec54c5782",
+    "semantic_hash": "b7eba84bd4b9f80b92c91f5ec54c5782"
+  },
+  "crates/lucis-rover/src/ui/widgets/git.rs": {
+    "mtime": 1796917224.973661,
+    "seen": 1798805342.058502,
+    "ast_hash": "dca7f88ce2b25aa22324e0125218f60d",
+    "semantic_hash": "dca7f88ce2b25aa22324e0125218f60d"
+  },
+  "crates/lucis-rover/src/ui/widgets/mod.rs": {
+    "mtime": 1798487986.7101626,
+    "seen": 1798805342.0585032,
+    "ast_hash": "5657a9032a84a0bbe2df2ecec7ec973e",
+    "semantic_hash": "5657a9032a84a0bbe2df2ecec7ec973e"
+  },
+  "crates/lucis-rover/src/ui/widgets/progress.rs": {
+    "mtime": 1798392624.2375631,
+    "seen": 1798805342.0585043,
+    "ast_hash": "1ad361a7f18b101b3736a4756d2ed77a",
+    "semantic_hash": "1ad361a7f18b101b3736a4756d2ed77a"
+  },
+  "crates/lucis-rover/src/ui/widgets/rows.rs": {
+    "mtime": 1798481368.7767458,
+    "seen": 1798805342.0585058,
+    "ast_hash": "2cc3ac504aa0de98174c2c8e3838caa6",
+    "semantic_hash": "2cc3ac504aa0de98174c2c8e3838caa6"
+  },
+  "crates/lucis-rover/src/ui/widgets/sections.rs": {
+    "mtime": 1796597127.9940777,
+    "seen": 1798805342.0585072,
+    "ast_hash": "ed63d6ec78dbe8c0dd9f5b7aa0289aec",
+    "semantic_hash": "ed63d6ec78dbe8c0dd9f5b7aa0289aec"
+  },
+  "crates/lucis-rover/src/ui/widgets/sidebar.rs": {
+    "mtime": 1796610445.9601798,
+    "seen": 1798805342.0585086,
+    "ast_hash": "474533ebc89b82fd66f5219359fbbb53",
+    "semantic_hash": "474533ebc89b82fd66f5219359fbbb53"
+  },
+  "crates/lucis-rover/src/ui/widgets/sliders.rs": {
+    "mtime": 1798481368.7792518,
+    "seen": 1798805342.05851,
+    "ast_hash": "e24615dd93fc47df803bdd2f22f51006",
+    "semantic_hash": "e24615dd93fc47df803bdd2f22f51006"
+  },
+  "crates/lucis-rover/src/ui/widgets/surfaces.rs": {
+    "mtime": 1796597128.1330774,
+    "seen": 1798805342.0585113,
+    "ast_hash": "e618ee2b0c91c5563afc9a696b9d843e",
+    "semantic_hash": "e618ee2b0c91c5563afc9a696b9d843e"
+  },
+  "crates/lucis-rover/src/ui/widgets/swatches.rs": {
+    "mtime": 1796597299.8762684,
+    "seen": 1798805342.058513,
+    "ast_hash": "91052b4c1103f828b045f53e7b5faf2f",
+    "semantic_hash": "91052b4c1103f828b045f53e7b5faf2f"
+  },
+  "crates/lucis-rover/src/ui/widgets/switches.rs": {
+    "mtime": 1796597299.8772428,
+    "seen": 1798805342.058514,
+    "ast_hash": "36d7ab0b398dac0a1d3fc41648bcc5b0",
+    "semantic_hash": "36d7ab0b398dac0a1d3fc41648bcc5b0"
+  },
+  "crates/lucis-rover/src/ui/widgets/windows.rs": {
+    "mtime": 1798487986.7111588,
+    "seen": 1798805342.0585155,
+    "ast_hash": "63d15193b2fc87db1a99e37b7deb2020",
+    "semantic_hash": "63d15193b2fc87db1a99e37b7deb2020"
+  },
+  "crates/lucis-rover/src/views/columns.rs": {
+    "mtime": 1796803763.9606488,
+    "seen": 1798805342.058517,
+    "ast_hash": "dd6a9987549355ab913ae60fd480957b",
+    "semantic_hash": "dd6a9987549355ab913ae60fd480957b"
+  },
+  "crates/lucis-rover/src/views/details.rs": {
+    "mtime": 1798487986.7121615,
+    "seen": 1798805342.0585182,
+    "ast_hash": "b6af8f4c473542d87491a051b55ce7f6",
+    "semantic_hash": "b6af8f4c473542d87491a051b55ce7f6"
+  },
+  "crates/lucis-rover/src/views/dragdrop.rs": {
+    "mtime": 1798481368.783262,
+    "seen": 1798805342.0585198,
+    "ast_hash": "f9754174d41b1e7c93f6421e3165a5b2",
+    "semantic_hash": "f9754174d41b1e7c93f6421e3165a5b2"
+  },
+  "crates/lucis-rover/src/views/filelist/context.rs": {
+    "mtime": 1798364853.3817568,
+    "seen": 1798805342.058521,
+    "ast_hash": "d2a9a75019b7dcdf0f9478f6f63d6c35",
+    "semantic_hash": "d2a9a75019b7dcdf0f9478f6f63d6c35"
+  },
+  "crates/lucis-rover/src/views/filelist/controller.rs": {
+    "mtime": 1798364853.3817568,
+    "seen": 1798805342.0585225,
+    "ast_hash": "1ef8a64947cc86ec8012d7e7fca66ee8",
+    "semantic_hash": "1ef8a64947cc86ec8012d7e7fca66ee8"
+  },
+  "crates/lucis-rover/src/views/filelist/details.rs": {
+    "mtime": 1798364853.3832688,
+    "seen": 1798805342.0585237,
+    "ast_hash": "45332ab56735ec743bf50d25993d985e",
+    "semantic_hash": "45332ab56735ec743bf50d25993d985e"
+  },
+  "crates/lucis-rover/src/views/filelist/entry.rs": {
+    "mtime": 1796612577.873881,
+    "seen": 1798805342.058525,
+    "ast_hash": "a2b70e9517e56e4a6c5c1fbc618a1a2e",
+    "semantic_hash": "a2b70e9517e56e4a6c5c1fbc618a1a2e"
+  },
+  "crates/lucis-rover/src/views/filelist/geometry.rs": {
+    "mtime": 1798364853.3842757,
+    "seen": 1798805342.0585265,
+    "ast_hash": "c7393cd3192923e37721546ec63dd1cf",
+    "semantic_hash": "c7393cd3192923e37721546ec63dd1cf"
+  },
+  "crates/lucis-rover/src/views/filelist/grid.rs": {
+    "mtime": 1796917224.9866536,
+    "seen": 1798805342.058528,
+    "ast_hash": "273465df5ec591968fb2b918b8429fd6",
+    "semantic_hash": "273465df5ec591968fb2b918b8429fd6"
+  },
+  "crates/lucis-rover/src/views/filelist/header.rs": {
+    "mtime": 1798481368.7847674,
+    "seen": 1798805342.0585294,
+    "ast_hash": "b54334b8923561835c333301eb4c93e6",
+    "semantic_hash": "b54334b8923561835c333301eb4c93e6"
+  },
+  "crates/lucis-rover/src/views/filelist/hints.rs": {
+    "mtime": 1796692460.5978985,
+    "seen": 1798805342.0585308,
+    "ast_hash": "6b4ee62ffd802d5466e9dc6b03d34f82",
+    "semantic_hash": "6b4ee62ffd802d5466e9dc6b03d34f82"
+  },
+  "crates/lucis-rover/src/views/filelist/interaction.rs": {
+    "mtime": 1796729446.7925546,
+    "seen": 1798805342.058532,
+    "ast_hash": "591a04137fe27115ce3acba4c8bfac38",
+    "semantic_hash": "591a04137fe27115ce3acba4c8bfac38"
+  },
+  "crates/lucis-rover/src/views/filelist/layout.rs": {
+    "mtime": 1796612506.8629253,
+    "seen": 1798805342.0585334,
+    "ast_hash": "24d098a47297ea02dc47f09822436ec7",
+    "semantic_hash": "24d098a47297ea02dc47f09822436ec7"
+  },
+  "crates/lucis-rover/src/views/filelist/menus.rs": {
+    "mtime": 1798364853.3852756,
+    "seen": 1798805342.0585349,
+    "ast_hash": "59aee5b9ad0fda804e7e768089b31c42",
+    "semantic_hash": "59aee5b9ad0fda804e7e768089b31c42"
+  },
+  "crates/lucis-rover/src/views/filelist/mod.rs": {
+    "mtime": 1796612527.4013853,
+    "seen": 1798805342.0585363,
+    "ast_hash": "5c923fdd5ddda545dd0d210a2ab5335f",
+    "semantic_hash": "5c923fdd5ddda545dd0d210a2ab5335f"
+  },
+  "crates/lucis-rover/src/views/filelist/rows.rs": {
+    "mtime": 1796692460.6038947,
+    "seen": 1798805342.0585375,
+    "ast_hash": "00b3d7f57ac2be07e90a3927e099c662",
+    "semantic_hash": "00b3d7f57ac2be07e90a3927e099c662"
+  },
+  "crates/lucis-rover/src/views/filelist/view.rs": {
+    "mtime": 1798364853.3872807,
+    "seen": 1798805342.058539,
+    "ast_hash": "7cdc36bfe247379425e164e21368a259",
+    "semantic_hash": "7cdc36bfe247379425e164e21368a259"
+  },
+  "crates/lucis-rover/src/views/mod.rs": {
+    "mtime": 1798212512.311832,
+    "seen": 1798805342.0585403,
+    "ast_hash": "66ef40be79569c3ad3a9782b241f3b84",
+    "semantic_hash": "66ef40be79569c3ad3a9782b241f3b84"
+  },
+  "crates/lucis-rover/src/views/navtree.rs": {
+    "mtime": 1796884544.613501,
+    "seen": 1798805342.0585418,
+    "ast_hash": "f80afa2b3864bb7567c948952426a3b9",
+    "semantic_hash": "f80afa2b3864bb7567c948952426a3b9"
+  },
+  "crates/lucis-rover/src/views/palette.rs": {
+    "mtime": 1798481368.7872925,
+    "seen": 1798805342.0585434,
+    "ast_hash": "ad15176b4c5609f60bdf3b3bc0b0b544",
+    "semantic_hash": "ad15176b4c5609f60bdf3b3bc0b0b544"
+  },
+  "crates/lucis-rover/src/views/pane_view.rs": {
+    "mtime": 1798566032.9888837,
+    "seen": 1798805342.0585454,
+    "ast_hash": "d04b6704b0a4c553ddc3752ad4b49906",
+    "semantic_hash": "d04b6704b0a4c553ddc3752ad4b49906"
+  },
+  "crates/lucis-rover/src/views/sidebar.rs": {
+    "mtime": 1798481368.7908163,
+    "seen": 1798805342.0585468,
+    "ast_hash": "4e809a04438931bdb6422cf05c4619a0",
+    "semantic_hash": "4e809a04438931bdb6422cf05c4619a0"
+  },
+  "crates/lucis-rover/src/views/strip_fit.rs": {
+    "mtime": 1798217448.6472971,
+    "seen": 1798805342.0585482,
+    "ast_hash": "99fc45b3905c5750432f1772e864ed29",
+    "semantic_hash": "99fc45b3905c5750432f1772e864ed29"
+  },
+  "crates/lucis-rover/src/views/terminal.rs": {
+    "mtime": 1798364853.388291,
+    "seen": 1798805342.0585496,
+    "ast_hash": "04309257ef92bb1a44e6a781e4672110",
+    "semantic_hash": "04309257ef92bb1a44e6a781e4672110"
+  },
+  "crates/lucis-rover/src/views/thispc.rs": {
+    "mtime": 1798392624.2435718,
+    "seen": 1798805342.0585513,
+    "ast_hash": "101adfd2d65d92ea21eaf0cc12edd667",
+    "semantic_hash": "101adfd2d65d92ea21eaf0cc12edd667"
+  },
+  "crates/lucis-rover/src/views/tips.rs": {
+    "mtime": 1796803764.3877795,
+    "seen": 1798805342.0585525,
+    "ast_hash": "2093c145fa64a988f1ea0ff682139af8",
+    "semantic_hash": "2093c145fa64a988f1ea0ff682139af8"
+  },
+  "crates/lucis-rover/src/views/topbar.rs": {
+    "mtime": 1798392624.2445717,
+    "seen": 1798805342.0585542,
+    "ast_hash": "ed228c4fb89b9a909f26e4da70e6ea99",
+    "semantic_hash": "ed228c4fb89b9a909f26e4da70e6ea99"
+  }
+}

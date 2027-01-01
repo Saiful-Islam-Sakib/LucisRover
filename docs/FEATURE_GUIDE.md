@@ -1,6 +1,6 @@
 # Feature and business guide
 
-This is the product-facing reference for **what a person can do, how it behaves, and when it is available**. It describes the current code, not a promise that every external service, disk, graphics driver, installer, or live integration has been verified. See [Goal 05](plans/optional-integrations/05-verification.md) for the acceptance matrix and [REQUIREMENTS.md](REQUIREMENTS.md) for future scope.
+This is the product-facing reference for **what a person can do, how it behaves, and when it is available**. It describes the current code, not a promise that every external service, disk, graphics driver, installer, or live integration has been verified. See [LIVE_TESTS.md](LIVE_TESTS.md) for the pre-release checks and [REQUIREMENTS.md](REQUIREMENTS.md) for future scope.
 
 ## Product and audience
 
@@ -18,7 +18,7 @@ Lucis Rover is a standalone Windows file manager for people who work across many
 | Working with Linux/cloud/network files | Use WSL for supported separate Linux disks, Windows share access, or explicitly configured rclone/WinFsp drives. | Not a replacement filesystem driver, cloud sync product or universal remote protocol client. |
 | Maintaining an installation | Explicitly manage optional prerequisites, inspect offline notices and diagnostics, and install trusted app updates. | Third-party applications stay under their original publishers/installers. |
 
-The differentiators are **explicit operation ownership/recovery**, a typed boundary for virtual archive locations, Windows-native interop with opt-in dependencies, and read-only-first Linux mounting. No pricing, support SLA, telemetry program, release date, or claim of production readiness is established by this document. The current go/no-go for distribution is [Goal 05](plans/optional-integrations/05-verification.md), not a feature count.
+The differentiators are **explicit operation ownership/recovery**, a typed boundary for virtual archive locations, Windows-native interop with opt-in dependencies, and read-only-first Linux mounting. No pricing, support SLA, telemetry program, release date, or claim of production readiness is established by this document. The go/no-go for each release is the [live test checklist](LIVE_TESTS.md), not a feature count.
 
 ## Navigate and organize
 

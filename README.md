@@ -37,7 +37,7 @@
   Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
 </p>
 
-> **Project status:** Active development. The code and automated UI gates pass, but the [release/integration verification gate](docs/plans/optional-integrations/05-verification.md) is **not complete**. The Sandbox installer evidence is partial; do not treat it as a production-certified release.
+> **Project status:** Active development. Each release passes the automated checks and the manual [live test checklist](docs/LIVE_TESTS.md), including install, update and uninstall in a virtual machine. The setup is not code-signed; see [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## ✨ Explore, organize, and inspect
 
@@ -94,7 +94,7 @@ The UI never elevates itself for privileged work; that goes to the elevated help
 | [Architecture](docs/ARCHITECTURE.md) · [ADRs](docs/adr/README.md) | Contracts and design decisions |
 | [Design system](docs/DESIGN_SYSTEM.md) | Which colours, spacing, widgets and windows new UI uses |
 | [Build](docs/BUILDING.md) · [Plugins](docs/PLUGINS.md) · [Updates](docs/UPDATES.md) | Contributor and operator instructions |
-| [Progress](docs/PROGRESS.md) · [Goal 05](docs/plans/optional-integrations/05-verification.md) | Current evidence and remaining work |
+| [Progress](docs/PROGRESS.md) · [Live tests](docs/LIVE_TESTS.md) | Current evidence, remaining work and pre-release checks |
 
 ## 🧪 Validate and contribute
 
