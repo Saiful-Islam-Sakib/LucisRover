@@ -107,7 +107,9 @@ the interface does not yet abstract every provider's metadata/read/mutation oper
 The project follows git-flow. Nobody pushes to `master`, `dev` or `release/*` directly: every
 change arrives through a pull request whose **Checks** and **Regression** pass (plus the
 **Website** check for site changes). Repository rulesets enforce this; only the repository
-admin can bypass them, for emergencies.
+admin can bypass them, for emergencies. A pull request that changes only `docs/`, `graphify-out/`
+or Markdown files in the repository root skips the jobs, and GitHub counts them as passed;
+`THIRD-PARTY-NOTICES.md` is compiled into the app, so changing it runs everything.
 
 ```
 feature/*  --PR-->  dev  --Start release-->  release/x.y.z  --PR-->  master  --tag vX.Y.Z--> Release

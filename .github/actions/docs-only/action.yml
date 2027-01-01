@@ -1,0 +1,26 @@
+name: Detect docs-only pull request
+description: Sets docs-only to true when a pull request changes only documentation. Needs a checkout with fetch-depth 2.
+outputs:
+  docs-only:
+    description: "'true' only for a pull request whose every changed file is documentation."
+    value: ${{ steps.diff.outputs.docs-only }}
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        docs_only=false
+        if [ "$EVENT" = pull_request ]; then
+          # HEAD is the pull request's merge commit, so its first parent is the base branch.
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          echo "$files"
+          # THIRD-PARTY-NOTICES.md is compiled into the app (Settings > About), so it needs the checks.
+          if [ -n "$files" ] && ! grep -qvE '^(docs/|graphify-out/|[^/]+\.md$)' <<< "$files" &&
+            ! grep -qxF 'THIRD-PARTY-NOTICES.md' <<< "$files"; then
+            docs_only=true
+          fi
+        fi
+        echo "docs-only=$docs_only" | tee -a "$GITHUB_OUTPUT"
