@@ -34,8 +34,10 @@ pub(crate) struct RecycleBin {
     pub(crate) selected: HashSet<PathBuf>,
     anchor: Option<usize>,
     pub(crate) confirm: Option<Confirm>,
-    /// Whether operations were running last frame: the page lists again when they finish.
-    pub(crate) jobs_seen: bool,
+    /// An operation finished since the last listing (restore, delete, empty, recycle, undo).
+    pub(crate) stale: bool,
+    /// The pass the page was last drawn in, to list again each time it's opened.
+    shown_pass: Option<u64>,
 }
 
 impl RecycleBin {
@@ -47,6 +49,15 @@ impl RecycleBin {
             })
             .err()
             .map(|e| format!("Couldn't read the Recycle Bin: {e}"))
+    }
+
+    /// Called each time the page draws: whether to list again, because this is the first visit,
+    /// the page was opened again after not being shown, or an operation finished.
+    pub(crate) fn wants_listing(&mut self, pass: u64) -> bool {
+        let reopened = self.shown_pass.is_some_and(|shown| pass > shown + 1);
+        self.shown_pass = Some(pass);
+        let stale = std::mem::take(&mut self.stale);
+        reopened || stale || (!self.loaded && !self.is_loading())
     }
 
     pub(crate) fn is_loading(&self) -> bool {
@@ -211,6 +222,19 @@ mod tests {
         });
         assert_eq!(b.selected.len(), 1);
         assert!(b.warnings.is_empty() && b.loaded && b.error.is_none());
+    }
+
+    #[test]
+    fn lists_on_first_visit_reopen_and_after_operations() {
+        let mut bin = RecycleBin::default();
+        assert!(bin.wants_listing(10), "first visit");
+        bin.loaded = true;
+        assert!(!bin.wants_listing(11), "still shown");
+        assert!(!bin.wants_listing(11), "second pane in the same pass");
+        assert!(bin.wants_listing(20), "opened again after not being shown");
+        bin.stale = true;
+        assert!(bin.wants_listing(21), "an operation finished");
+        assert!(!bin.wants_listing(22));
     }
 
     #[test]

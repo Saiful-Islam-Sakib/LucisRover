@@ -1,8 +1,8 @@
 //! Settings pages/appearance.
 
 use super::super::widgets::{
-    cards, choice, color_choice, color_picker, optional_toggle, row, section, shown, slider_row,
-    toggle,
+    cards, choice, color_choice, color_picker, optional_toggle, row, row_below, section, shown,
+    slider_row, toggle,
 };
 use crate::settings::{
     AccentSource, Backdrop, Density, FileIcons, FolderTint, GlassLevel, IconSet, Palette,
@@ -99,7 +99,7 @@ pub(in crate::features::settings) fn liquid_glass(ui: &mut Ui, s: &mut Settings,
         &[(false, "Clear"), (true, "Tinted")],
     );
     if s.glass_tinted {
-        row(ui, t, "Tint color", "Pick a color or a preset", |ui| {
+        row_below(ui, t, "Tint color", "Pick a color or a preset", |ui| {
             color_picker(ui, t, &mut s.glass_tint);
         });
         slider_row(
@@ -354,7 +354,7 @@ pub(in crate::features::settings) fn appearance(
         ],
     );
     if s.accent == AccentSource::Custom {
-        row(ui, t, "Custom accent", "Pick a color or a preset", |ui| {
+        row_below(ui, t, "Custom accent", "Pick a color or a preset", |ui| {
             color_picker(ui, t, &mut s.accent_color);
         });
     }

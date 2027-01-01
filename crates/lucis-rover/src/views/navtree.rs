@@ -204,7 +204,8 @@ pub(crate) fn tree_row(
             t.muted
         };
         theme::paint_glyph(ui, rect.center(), g, 16.0, ic);
-        return (resp.on_hover_text(label), false);
+        crate::ui::widgets::rail_tip(&resp, label);
+        return (resp, false);
     }
     // Indent guides under each ancestor's chevron; rows are 1 px apart, so extend to touch.
     for k in 0..levels {

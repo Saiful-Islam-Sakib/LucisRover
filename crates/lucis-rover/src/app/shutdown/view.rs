@@ -43,6 +43,7 @@ impl App {
         let component_reads = work.component_reads;
         let app_update = work.app_update;
         let terminal = work.terminal;
+        let sessions = self.terminal_sessions();
         let persistence = work.persistence_pending();
         let closing = self.features.ops.quitting;
         let t = crate::theme::Theme::get(ctx);
@@ -56,13 +57,17 @@ impl App {
                 "Cloud drives: uploads finish, then they disconnect".to_owned()
             });
         }
-        if terminal {
-            running.push("Terminal session".to_owned());
-        }
+        // Every open terminal is a task, listed on one line.
+        let extra_sessions = if terminal {
+            running.push(terminal_sessions(sessions));
+            sessions.saturating_sub(1)
+        } else {
+            0
+        };
         let mut choice = None;
         let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            let count = running.len();
+            let count = running.len() + extra_sessions;
             let heading = if !closing && !unsaved && !persistence && count > 0 {
                 Some(if count == 1 {
                     "1 task is still running".to_owned()
@@ -83,8 +88,8 @@ impl App {
             else if plugin_action { "A plugin request is still running" }
             else if component_installation { "A component request is still running" }
             else if app_update { "An app update request is still running" }
-            else if terminal && closing { "Ending the terminal session" }
-            else if terminal { "The terminal is still active" }
+            else if terminal && closing { if sessions > 1 { "Ending the terminal sessions" } else { "Ending the terminal session" } }
+            else if terminal { if sessions > 1 { "Terminals are still active" } else { "The terminal is still active" } }
             else if cloud_configuration { "A cloud configuration request is still running" }
             else if cloud_mounts && closing { "Disconnecting cloud drives" }
             else if cloud_mounts { "Cloud drives are still active" }
@@ -191,7 +196,7 @@ impl App {
                 ui.label("Closing waits for accepted app checks, downloads, installation, version switching and cleanup to finish. Keep running retains the original request; a failure pauses closing.");
             }
             if terminal {
-                ui.label("Closing ends the owned shell and its console, which can interrupt running terminal commands. The app waits for the original process, output reader and input/console workers to exit. Native console calls may need time; Keep running retains any shutdown already started.");
+                ui.label("Closing ends every open shell and its console, which can interrupt running terminal commands. The app waits for each shell, its output reader and its input/console workers to exit. Native console calls may need time; Keep running retains any shutdown already started.");
             }
             if cloud_configuration {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
@@ -265,7 +270,7 @@ impl App {
                     else if component_installation { "Finish component request and close" }
                     else if cloud_configuration { "Finish cloud request and close" }
                     else if cloud_mounts { "Disconnect cloud drives and close" }
-                    else if terminal && !transfers { "End terminal and close" }
+                    else if terminal && !transfers { if sessions > 1 { "End terminals and close" } else { "End terminal and close" } }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }
@@ -318,5 +323,25 @@ impl App {
             None if r.should_close() => self.cancel_quit(),
             None => {}
         }
+    }
+}
+
+/// The quit dialog's line for the open terminals.
+fn terminal_sessions(n: usize) -> String {
+    if n > 1 {
+        format!("{n} terminal sessions")
+    } else {
+        "Terminal session".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::terminal_sessions;
+
+    #[test]
+    fn terminal_sessions_are_counted() {
+        assert_eq!(terminal_sessions(1), "Terminal session");
+        assert_eq!(terminal_sessions(12), "12 terminal sessions");
     }
 }
