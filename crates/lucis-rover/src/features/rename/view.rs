@@ -4,7 +4,8 @@
 use egui::{Button, Id, Key, Modal, RichText, TextEdit, Ui};
 use lucis_rover_ops::batch::{self, Case, Preview, Scope};
 
-use crate::theme::Theme;
+use crate::theme::{Theme, glyph, space};
+use crate::ui::widgets::{ghost_button, primary_button};
 
 pub(crate) use super::state::BatchRename;
 use super::state::*;
@@ -30,9 +31,9 @@ pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
             RichText::new("Changes show in the preview below. Ctrl+Z undoes the whole batch.")
                 .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(space::L);
         rules_grid(ui, b, &t);
-        ui.add_space(10.0);
+        ui.add_space(space::L);
         let (ok, problems, error) = match b.preview() {
             Ok(p) => (
                 p.iter().filter(|p| p.status == batch::Status::Ok).count(),
@@ -42,7 +43,7 @@ pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
             Err(e) => (0, 0, Some(e.clone())),
         };
         preview_table(ui, b, &t);
-        ui.add_space(10.0);
+        ui.add_space(space::XL);
         ui.horizontal(|ui| {
             if let Some(e) = &error {
                 ui.label(RichText::new(format!("Invalid pattern: {e}")).color(t.danger));
@@ -54,22 +55,14 @@ pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
                 ui.label(RichText::new(s).color(if problems > 0 { t.warn } else { t.muted }));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(crate::ui::widgets::icon_text(
-                        crate::theme::glyph::CLOSE,
-                        "Cancel",
-                    ))
-                    .clicked()
-                {
+                ui.spacing_mut().item_spacing.x = space::S;
+                if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
                 let label = format!("Rename {ok}");
                 if ui
-                    .add_enabled(
-                        ok > 0,
-                        crate::ui::widgets::icon_text(crate::theme::glyph::RENAME, &label)
-                            .fill(t.accent_soft),
-                    )
+                    .add_enabled_ui(ok > 0, |ui| primary_button(ui, &t, glyph::RENAME, &label))
+                    .inner
                     .clicked()
                 {
                     apply = true;

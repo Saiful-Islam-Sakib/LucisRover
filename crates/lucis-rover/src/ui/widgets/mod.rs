@@ -17,7 +17,7 @@ mod switches;
 mod windows;
 
 pub(crate) use badges::{badge_dot, label_badge, letter_badge, pointer_badge};
-pub(crate) use buttons::{ghost_button, icon_text, primary_button};
+pub(crate) use buttons::{danger_button, dialog_buttons, ghost_button, icon_text, primary_button};
 pub(crate) use cards::{card, empty_state};
 pub(crate) use chips::{chip, info_chip, pill, pill_at};
 pub(crate) use commands::{

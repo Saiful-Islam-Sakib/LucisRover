@@ -10,7 +10,7 @@ use crate::{
     app::App,
     commands::Cmd,
     navtree::{self, Expand},
-    theme::{self, Theme, glyph},
+    theme::{self, Theme, glyph, space},
     ui::{places::known_folder, repaint::wake},
     win::DriveKind,
 };
@@ -889,38 +889,30 @@ impl App {
         let Some(r) = &mut self.presentation.group_rename else {
             return;
         };
+        let t = Theme::get(ctx);
         let mut ok = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("group-rename")).show(ctx, |ui| {
             ui.set_width(340.0);
             ui.heading("Rename group");
-            ui.add_space(6.0);
+            ui.add_space(space::L);
+            ui.label(egui::RichText::new("Name").color(t.muted));
             let edit = ui.add(egui::TextEdit::singleline(&mut r.text).desired_width(f32::INFINITY));
             if std::mem::take(&mut r.focus) {
                 edit.request_focus();
             }
             if let Some(e) = &r.error {
+                ui.add_space(space::M);
                 crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(crate::ui::widgets::icon_text(
-                        crate::theme::glyph::RENAME,
-                        "Rename",
-                    ))
-                    .clicked()
-                {
-                    ok = true;
-                }
-                if ui
-                    .add(crate::ui::widgets::icon_text(
-                        crate::theme::glyph::CLOSE,
-                        "Cancel",
-                    ))
+            crate::ui::widgets::dialog_buttons(ui, |ui| {
+                if crate::ui::widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false)
                     .clicked()
                 {
                     close = true;
+                }
+                if crate::ui::widgets::primary_button(ui, &t, glyph::RENAME, "Rename").clicked() {
+                    ok = true;
                 }
             });
         });

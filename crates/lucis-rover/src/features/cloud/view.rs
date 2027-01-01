@@ -8,8 +8,10 @@ use eframe::egui::{
 use crate::{
     cloud::{self, Change, FieldKind, Kind, Status},
     fonts,
-    theme::{self, Theme, glyph},
-    ui::widgets::{field, ghost_button, primary_button, secret_field, switch},
+    theme::{self, Theme, glyph, space},
+    ui::widgets::{
+        danger_button, dialog_buttons, field, ghost_button, primary_button, secret_field, switch,
+    },
 };
 
 use super::state::*;
@@ -355,20 +357,17 @@ pub(super) fn remove_dialog(ctx: &egui::Context, name: &str) -> Option<RemoveAct
     let r = Modal::new(Id::unique("cloud-remove")).show(ctx, |ui| {
         ui.set_width(400.0);
         ui.heading(format!("Remove {name}?"));
-        ui.add_space(4.0);
         ui.label(
             RichText::new(
                 "Disconnect its drive first. Its saved sign-in is deleted only after backend readback confirms removal. Files on the server aren't touched.",
             )
             .color(t.muted),
         );
-        ui.add_space(16.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
+        dialog_buttons(ui, |ui| {
+            if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
                 no = true;
             }
-            ui.add_space(6.0);
-            if primary_button(ui, &t, glyph::DELETE, "Remove").clicked() {
+            if danger_button(ui, &t, glyph::DELETE, "Remove").clicked() {
                 yes = true;
             }
         });
@@ -434,7 +433,7 @@ pub(super) fn dialog(
             .color(t.muted),
         );
         if tools.checked && !tools.ready() {
-            ui.add_space(10.0);
+            ui.add_space(space::M);
             install = prereq_banner(
                 ui,
                 &t,
@@ -456,7 +455,7 @@ pub(super) fn dialog(
         if d.picking && let Some(error) = &d.error {
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         // Keeps the buttons on screen in small windows; the body scrolls instead.
         let max_body =
             (ctx.content_rect().height() - ui.min_rect().height() - 150.0).max(120.0);
@@ -477,9 +476,8 @@ pub(super) fn dialog(
                 d.focus = 3;
                 d.error = None;
             }
-            ui.add_space(14.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
+            dialog_buttons(ui, |ui| {
+                if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
             });
@@ -489,18 +487,9 @@ pub(super) fn dialog(
         body.show(ui, |ui| {
             ui.add_enabled_ui(!busy, |ui| form(ui, &t, d));
             if let Some(e) = &d.error {
-                ui.add_space(8.0);
-                let r = ui.horizontal(|ui| {
-                    theme::paint_glyph(
-                        ui,
-                        ui.cursor().min + Vec2::new(7.0, 9.0),
-                        glyph::WARNING,
-                        12.0,
-                        t.danger,
-                    );
-                    ui.add_space(20.0);
-                    // Stacked, so Details opens full width under the message, not in a column.
-                    ui.vertical(|ui| crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e));
+                ui.add_space(space::M);
+                let r = ui.scope(|ui| {
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e)
                 });
                 if scroll_to_error {
                     r.response.scroll_to_me(Some(egui::Align::Max));
@@ -508,7 +497,7 @@ pub(super) fn dialog(
             }
         });
         d.error_shown = d.error.is_some();
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         ui.horizontal(|ui| {
             if busy {
                 crate::ui::widgets::busy_ring(ui, 16.0);
@@ -521,8 +510,9 @@ pub(super) fn dialog(
                 d.error = None;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
                 if busy {
-                    if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel remaining steps", false)
+                    if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel remaining steps", false)
                         .on_hover_text("Started configuration writes must finish. Cancelling remaining reads does not delete saved configuration.")
                         .clicked()
                     {
@@ -530,10 +520,9 @@ pub(super) fn dialog(
                     }
                     return;
                 }
-                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
+                if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
                     close = true;
                 }
-                ui.add_space(6.0);
                 let label = if d.edit.is_some() {
                     "Save"
                 } else if d.kind.oauth() {

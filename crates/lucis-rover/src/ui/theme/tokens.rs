@@ -159,10 +159,13 @@ impl Theme {
 
     /// Text on an accent-filled background.
     pub fn on_accent(&self) -> Color32 {
+        self.on_fill(self.accent)
+    }
+
+    /// Text on a filled background (accent, danger): dark ink or white, whichever reads better.
+    pub fn on_fill(&self, fill: Color32) -> Color32 {
         let ink = hex(0x0f1520);
-        if super::colors::contrast(ink, self.accent)
-            > super::colors::contrast(Color32::WHITE, self.accent)
-        {
+        if super::colors::contrast(ink, fill) > super::colors::contrast(Color32::WHITE, fill) {
             ink
         } else {
             Color32::WHITE

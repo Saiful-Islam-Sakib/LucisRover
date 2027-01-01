@@ -1,5 +1,9 @@
 use super::App;
-use eframe::egui::{self, Button, Id, Modal};
+use crate::{
+    theme::{glyph, space},
+    ui::widgets,
+};
+use eframe::egui::{self, Id, Modal};
 
 impl App {
     pub(crate) fn quit_dialog(&mut self, ctx: &egui::Context) {
@@ -96,6 +100,7 @@ impl App {
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" }); }
+            ui.add_space(space::M);
             if count > 0 {
                 egui::Frame::new()
                     .stroke(egui::Stroke::new(1.0, t.stroke))
@@ -110,7 +115,7 @@ impl App {
                             ui.label(egui::RichText::new(item).color(t.text));
                         }
                     });
-                ui.add_space(4.0);
+                ui.add_space(space::M);
             }
             ui.scope(|ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
@@ -234,19 +239,22 @@ impl App {
                 }
             }
             });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && crate::ui::widgets::primary_button(ui, &t, crate::theme::glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
+            ui.add_space(space::L);
+            widgets::dialog_buttons(ui, |ui| {
+                if widgets::ghost_button(ui, &t, Some(glyph::PLAY), "Keep running", false).clicked() {
+                    choice = Some(Choice::Keep);
+                }
+                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && widgets::primary_button(ui, &t, glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
                     choice = Some(Choice::WhenDone);
                 }
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save changes and close")).clicked() {
+                    if ui.add_enabled_ui(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, |ui| widgets::primary_button(ui, &t, glyph::SAVE, "Save changes and close")).inner.clicked() {
                         choice = Some(Choice::Save);
                     }
-                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard changes and close")).clicked() {
+                    if widgets::ghost_button(ui, &t, Some(glyph::DELETE), "Discard changes and close", false).clicked() {
                         choice = Some(Choice::Discard);
                     }
-                } else if ui.add_enabled(!closing || persistence, Button::new(
+                } else if ui.add_enabled_ui(!closing || persistence, |ui| widgets::ghost_button(ui, &t, None,
                     if closing && !persistence { "Waiting for operations..." }
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
@@ -263,13 +271,13 @@ impl App {
                     else if shell && !transfers { "Finish Windows shell requests and close" }
                     else if administrator_health && !transfers { "Finish administrator health read and close" }
                     else if archive && !transfers { "Cancel archive opens and close" }
-                    else { "Cancel transfers and close" }
-                )).clicked() {
+                    else { "Cancel transfers and close" },
+                false)).inner.clicked() {
                     choice = Some(Choice::Finish);
                 }
                 if cloud_mounts
                     && self.features.cloud.disconnect_refused()
-                    && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect drives anyway and close")).on_hover_text(
+                    && widgets::ghost_button(ui, &t, Some(glyph::DISCONNECT), "Disconnect drives anyway and close", false).on_hover_text(
                         "Waits for uploads to finish, then stops writable cloud drives. Save and close files open on them first: a program still writing to one would lose those changes."
                     ).clicked()
                 {
@@ -277,15 +285,11 @@ impl App {
                 }
                 if cloud_mounts
                     && self.features.cloud.can_force_disconnect()
-                    && ui
-                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Force disconnect and close"))
+                    && widgets::danger_button(ui, &t, glyph::DISCONNECT, "Force disconnect and close")
                         .on_hover_text(crate::features::cloud::view::FORCE_HINT)
                         .clicked()
                 {
                     choice = Some(Choice::CloudForce);
-                }
-                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
-                    choice = Some(Choice::Keep);
                 }
             });
         });

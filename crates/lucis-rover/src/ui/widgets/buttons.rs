@@ -1,26 +1,50 @@
-use eframe::egui::{self, Color32, FontId, Pos2, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{
+    self, Align, Color32, FontId, Layout, Pos2, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 
 use crate::{
     fonts,
-    theme::{self, Theme, glyph},
+    theme::{self, Theme, glyph, space},
 };
 
 use super::field_fill;
 
 pub(crate) fn primary_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
+    filled_button(ui, t, t.accent, g, label)
+}
+
+/// The main action of a dialog when it destroys data (Delete permanently, Force disconnect).
+pub(crate) fn danger_button(ui: &mut Ui, t: &Theme, g: char, label: &str) -> Response {
+    filled_button(ui, t, t.danger, g, label)
+}
+
+/// A dialog's button row: `space::XL` above it, right-aligned. Add Cancel first so it lands at
+/// the far right, then the main action, then any others. A long row wraps.
+pub(crate) fn dialog_buttons<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(space::XL);
+    let row = Layout::right_to_left(Align::Center).with_main_wrap(true);
+    ui.with_layout(row, |ui| {
+        ui.spacing_mut().item_spacing.y = space::S;
+        ui.spacing_mut().item_spacing.x = space::S;
+        add(ui)
+    })
+    .inner
+}
+
+fn filled_button(ui: &mut Ui, t: &Theme, base: Color32, g: char, label: &str) -> Response {
     let font = FontId::new(t.label(), fonts::semibold());
-    let fg = t.on_accent();
+    let fg = t.on_fill(base);
     let lab = theme::galley(ui, label, font, fg, f32::INFINITY);
     let size = Vec2::new(lab.size().x + 52.0, 34.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     // Painted by hand, so name it for screen readers and UI Automation.
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let fill = if resp.is_pointer_button_down_on() {
-        theme::mix(t.accent, Color32::BLACK, 0.15)
+        theme::mix(base, Color32::BLACK, 0.15)
     } else if resp.hovered() {
-        theme::mix(t.accent, Color32::WHITE, 0.08)
+        theme::mix(base, Color32::WHITE, 0.08)
     } else {
-        t.accent
+        base
     };
     ui.painter().rect_filled(rect, 8, fill);
     theme::sheen(ui.painter(), rect, 8.0, t, 1.6, true);
