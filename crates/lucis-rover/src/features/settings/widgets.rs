@@ -101,7 +101,7 @@ fn optional_toggle_inner(
     control_rect
 }
 
-pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
+pub(in crate::features::settings) fn choice<T: Clone + PartialEq>(
     ui: &mut Ui,
     t: &Theme,
     title: &str,
@@ -120,7 +120,7 @@ pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
             .width(170.0)
             .show_ui(ui, |ui| {
                 for (v, l) in options {
-                    ui.selectable_value(value, *v, *l);
+                    ui.selectable_value(value, v.clone(), *l);
                 }
             });
     });

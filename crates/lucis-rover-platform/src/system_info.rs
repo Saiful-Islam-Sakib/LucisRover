@@ -16,6 +16,7 @@ use windows::{
 /// Windows resolves a bare program name from the application's folder before System32.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemTool {
+    Cmd,
     Control,
     Explorer,
     PowerShell,
@@ -27,6 +28,7 @@ impl SystemTool {
     /// The program's file name, for messages.
     pub fn file_name(self) -> &'static str {
         match self {
+            Self::Cmd => "cmd.exe",
             Self::Control => "control.exe",
             Self::Explorer => "explorer.exe",
             Self::PowerShell => "powershell.exe",
@@ -44,7 +46,7 @@ pub fn system_tool(tool: SystemTool) -> Result<PathBuf, String> {
         SystemTool::PowerShell => {
             system_directory()?.join(r"WindowsPowerShell\v1.0\powershell.exe")
         }
-        SystemTool::Control | SystemTool::Reg | SystemTool::Wsl => {
+        SystemTool::Cmd | SystemTool::Control | SystemTool::Reg | SystemTool::Wsl => {
             system_directory()?.join(tool.file_name())
         }
     })

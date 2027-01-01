@@ -1,5 +1,6 @@
 //! The embedded terminal panel: a real console (ConPTY via `portable-pty`) rendered from a
-//! `vt100` screen. It runs PowerShell 7 when installed (Windows PowerShell otherwise), follows
+//! `vt100` screen. It holds several sessions as tabs, each running a shell of the user's choice
+//! (PowerShell 7 when installed, else Windows PowerShell, by default). The active tab follows
 //! the folder you browse when it's sitting at a prompt, and supports selection, copy (Ctrl+C
 //! with a selection), paste (Ctrl+V or right-click) and scrollback.
 
@@ -12,7 +13,8 @@ use egui::{
 };
 
 use crate::app::App;
-use crate::services::terminal::{Parser, Session};
+use crate::services::tasks::{LatestQuery, Wake};
+use crate::services::terminal::{Parser, Probe, Session, Shell, location_command, wsl_shells};
 use crate::theme::{self, Theme, glyph};
 
 const FONT_SIZE: f32 = 13.0;
@@ -26,11 +28,27 @@ pub(crate) struct Term {
     synced: Option<PathBuf>,
     /// Text selection as (row, col) in screen cells: anchor and current end.
     sel: Option<((u16, u16), (u16, u16))>,
+    /// The shell asked for; `None` is the default shell.
+    requested: Option<Shell>,
+    /// Start this tab's shell again once the current one has stopped.
+    restart: bool,
 }
 
 impl Term {
-    pub fn spawn(cwd: &Path, rows: u16, cols: u16, ctx: &egui::Context) -> Result<Self, String> {
-        let session = Session::spawn(cwd, rows, cols, &crate::ui::repaint::wake(ctx))?;
+    pub fn spawn(
+        shell: Option<Shell>,
+        cwd: &Path,
+        rows: u16,
+        cols: u16,
+        ctx: &egui::Context,
+    ) -> Result<Self, String> {
+        let session = Session::spawn(
+            shell.clone(),
+            cwd,
+            rows,
+            cols,
+            &crate::ui::repaint::wake(ctx),
+        )?;
         let parser = session.parser.clone();
         Ok(Self {
             session,
@@ -38,7 +56,18 @@ impl Term {
             size: (rows, cols),
             synced: Some(cwd.to_path_buf()),
             sel: None,
+            requested: shell,
+            restart: false,
         })
+    }
+
+    /// The short shell name on the tab.
+    fn name(&self) -> &str {
+        self.session
+            .shell
+            .as_ref()
+            .or(self.requested.as_ref())
+            .map_or("Terminal", Shell::short)
     }
 
     pub fn exited(&self) -> bool {
@@ -85,11 +114,13 @@ impl Term {
     }
 
     /// Changes the shell's folder when it's idle at a prompt (nothing typed, no full-screen
-    /// app); otherwise waits for a later frame.
-    fn follow(&mut self, want: &Path) {
+    /// app); otherwise waits for a later frame. Returns a notice when the shell can't be sent
+    /// to this folder; it isn't tried again for the same folder.
+    fn follow(&mut self, want: &Path) -> Option<String> {
         if self.synced.as_deref() == Some(want) || self.exited() || self.session.stopping() {
-            return;
+            return None;
         }
+        let shell = self.session.shell.clone()?;
         let at_prompt = match self.parser.lock() {
             Ok(p) => {
                 let s = p.screen();
@@ -107,16 +138,24 @@ impl Term {
             Err(_) => {
                 self.session
                     .report("Terminal follow-folder screen lock is poisoned.");
-                return;
+                return None;
             }
         };
         if !at_prompt {
-            return;
+            return None;
         }
-        match location_command(want).and_then(|command| self.session.send(command.as_bytes())) {
+        let command = match location_command(&shell, want) {
+            Ok(command) => command,
+            Err(refused) => {
+                self.synced = Some(want.to_path_buf());
+                return Some(refused);
+            }
+        };
+        match self.session.send(command.as_bytes()) {
             Ok(()) => self.synced = Some(want.to_path_buf()),
             Err(error) => self.session.report(error),
         }
+        None
     }
 
     fn paste(&self, text: &str) {
@@ -159,19 +198,73 @@ impl Term {
     }
 }
 
-fn location_command(path: &Path) -> Result<String, String> {
-    let path = lucis_rover_core::path::os_path(path);
-    let path = path
-        .to_str()
-        .filter(|path| !path.contains(['\0', '\r', '\n']))
-        .ok_or_else(|| {
-            "This native folder name cannot be represented safely in a PowerShell command. Terminal follow was not sent."
-                .to_owned()
-        })?;
-    Ok(format!(
-        "Set-Location -LiteralPath '{}'\r",
-        path.replace('\'', "''")
-    ))
+/// The terminal panel's sessions, one per tab. Every session, shown or closing, stays owned
+/// here until its shell, console and workers have stopped.
+#[derive(Default)]
+pub(crate) struct Terms {
+    tabs: Vec<Term>,
+    active: usize,
+    /// Sessions whose tab was closed, kept until they have stopped.
+    closing: Vec<Term>,
+    /// A session to start at a tab position: `(index, shell)`.
+    pending: Option<(usize, Option<Shell>)>,
+    /// The installed shells, without WSL distributions, once detected.
+    detected: Option<Vec<Shell>>,
+    detect: LatestQuery<Vec<Shell>>,
+    detecting: bool,
+    /// The tab last scrolled into view in the tab strip.
+    revealed: Option<usize>,
+}
+
+impl Terms {
+    fn all(&self) -> impl Iterator<Item = &Term> {
+        self.tabs.iter().chain(&self.closing)
+    }
+
+    fn all_mut(&mut self) -> impl Iterator<Item = &mut Term> {
+        self.tabs.iter_mut().chain(&mut self.closing)
+    }
+
+    /// Closes tab `index`: the tab goes at once and its shell stops in the background.
+    fn close(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let mut term = self.tabs.remove(index);
+        term.restart = false;
+        term.session.request_close();
+        self.closing.push(term);
+        self.active = after_removal(self.active, index, self.tabs.len());
+    }
+
+    /// Starts shell detection once; it only checks files.
+    fn detect_shells(&mut self, wake: &Wake) -> Result<(), String> {
+        if self.detecting {
+            return Ok(());
+        }
+        self.detecting = true;
+        self.detect
+            .request("terminal-shells", wake, |_| {
+                Probe::from_env().detect(&|exe| exe.is_file())
+            })
+            .map_err(|error| format!("Couldn't look for installed shells: {error}"))
+    }
+
+    /// The installed shells with the WSL distributions from `wsl` (places), once detected.
+    pub(crate) fn shells(&self, wsl: &[PathBuf]) -> Option<Vec<Shell>> {
+        let mut shells = self.detected.clone()?;
+        shells.extend(wsl_shells(wsl));
+        Some(shells)
+    }
+}
+
+/// The active tab after tab `removed` went, leaving `len` tabs.
+fn after_removal(active: usize, removed: usize, len: usize) -> usize {
+    if removed < active || active >= len {
+        active.saturating_sub(1)
+    } else {
+        active
+    }
 }
 
 /// The bytes a key press sends, as a VT terminal would.
@@ -268,71 +361,132 @@ fn color(c: vt100::Color, default: Color32, bold: bool) -> Color32 {
 
 /// What the panel header asked for.
 enum HeaderAction {
+    Select(usize),
+    Close(usize),
+    /// Open a new tab with this shell; `None` is the default shell.
+    New(Option<Shell>),
     Restart,
     Hide,
-    Close,
+    CloseAll,
 }
 
 impl App {
     pub(crate) fn terminal_busy(&self) -> bool {
-        self.features
-            .term
-            .as_ref()
-            .is_some_and(|term| term.session.is_busy())
+        self.features.terms.all().any(|term| term.session.is_busy())
     }
 
     pub(crate) fn block_terminal(&mut self) {
-        if let Some(term) = &mut self.features.term {
+        for term in self.features.terms.all_mut() {
             term.session.begin_shutdown();
         }
     }
 
     pub(crate) fn stop_terminal(&mut self) {
-        self.features.term_restart = false;
-        if let Some(term) = &mut self.features.term {
+        self.features.terms.pending = None;
+        for term in self.features.terms.all_mut() {
+            term.restart = false;
             term.session.request_close();
         }
     }
 
     pub(crate) fn resume_terminal(&mut self) {
-        if let Some(term) = &mut self.features.term {
+        for term in self.features.terms.all_mut() {
             term.session.keep_running();
         }
     }
 
-    pub(crate) fn poll_terminal(&mut self) -> Vec<String> {
-        let Some(term) = &mut self.features.term else {
-            return Vec::new();
-        };
-        let update = term.session.poll();
-        if term.session.exit_code() == Some(0)
-            && !term.session.stopping()
-            && !self.features.term_restart
+    /// The installed shells, for the menu and Settings; starts detection the first time.
+    pub(crate) fn terminal_shells(&mut self) -> Option<Vec<Shell>> {
+        if let Err(error) = self
+            .features
+            .terms
+            .detect_shells(&crate::ui::repaint::wake(&self.ctx))
         {
-            // `exit` or a normal end closes the panel; a failure code keeps it open to read.
-            term.session.request_close();
+            self.notify(error);
+        }
+        let wsl = self
+            .services
+            .places
+            .snapshot()
+            .map_or(&[][..], |snapshot| snapshot.wsl.as_slice());
+        self.features.terms.shells(wsl)
+    }
+
+    pub(crate) fn poll_terminal(&mut self) -> Vec<String> {
+        let quitting = self.features.ops.quitting || self.features.ops.confirm_quit;
+        let terms = &mut self.features.terms;
+        let mut notices = Vec::new();
+        let detection = terms.detect.poll();
+        if let Some(error) = detection.retired_error {
+            notices.push(format!("A retired shell search failed: {error}"));
+        }
+        match detection.value {
+            Some(Ok(shells)) => terms.detected = Some(shells),
+            Some(Err(error)) => {
+                terms.detected = Some(Vec::new());
+                notices.push(format!("Couldn't look for installed shells: {error}"));
+            }
+            None => {}
+        }
+        let (mut failed, mut reopen, mut emptied, mut restarted) = (false, false, false, false);
+        let mut i = 0;
+        while i < terms.tabs.len() {
+            let term = &mut terms.tabs[i];
+            let update = term.session.poll();
+            notices.extend(update.notices);
+            if update.failed {
+                failed = true;
+                if term.session.stopping() {
+                    term.restart = false;
+                    reopen = true;
+                }
+            } else if term.session.exit_code() == Some(0)
+                && !term.session.stopping()
+                && !term.restart
+            {
+                // `exit` or a normal end closes the tab; a failure code keeps it open to read.
+                terms.close(i);
+                emptied = terms.tabs.is_empty();
+                continue;
+            } else if term.session.removable() {
+                let term = terms.tabs.remove(i);
+                if term.restart && !self.features.ops.quitting {
+                    terms.pending = Some((i, term.requested));
+                    restarted = true;
+                } else {
+                    terms.active = after_removal(terms.active, i, terms.tabs.len());
+                }
+                continue;
+            }
+            i += 1;
+        }
+        let mut i = 0;
+        while i < terms.closing.len() {
+            let update = terms.closing[i].session.poll();
+            notices.extend(update.notices);
+            if update.failed {
+                // A shell that didn't stop comes back as a tab, so its error can be read.
+                failed = true;
+                reopen = true;
+                terms.tabs.push(terms.closing.remove(i));
+                terms.active = terms.tabs.len() - 1;
+            } else if terms.closing[i].session.removable() {
+                terms.closing.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        if failed && quitting {
+            self.cancel_quit();
+        }
+        if reopen || restarted {
+            self.features.term_open = true;
+            self.features.term_focus_request |= restarted;
+        } else if emptied {
             self.features.term_open = false;
             self.features.term_focused = false;
         }
-        let stopping = term.session.stopping();
-        let remove = term.session.removable();
-        if update.failed {
-            if self.features.ops.quitting || self.features.ops.confirm_quit {
-                self.cancel_quit();
-            }
-            if stopping {
-                self.features.term_restart = false;
-                self.features.term_open = true;
-            }
-        } else if remove {
-            self.features.term = None;
-            if self.features.term_restart && !self.features.ops.quitting {
-                self.features.term_restart = false;
-                self.features.term_open = true;
-                self.features.term_focus_request = true;
-            }
-        }
-        update.notices
+        notices
     }
 
     pub(crate) fn toggle_terminal(&mut self) {
@@ -353,29 +507,9 @@ impl App {
             .filter(|p| !lucis_rover_core::path::is_page(p))
     }
 
-    pub(crate) fn terminal_panel(&mut self, ui: &mut Ui) {
-        let terminal_input = self.terminal_keyboard_allowed();
-        let t = Theme::get(ui.ctx());
-        let full = ui.max_rect();
-        ui.allocate_rect(full, Sense::hover());
-        let header = Rect::from_min_size(full.min, Vec2::new(full.width(), HEADER_H));
-        let body = Rect::from_min_max(
-            Pos2::new(full.left() + 10.0, header.bottom()),
-            Pos2::new(full.right() - 6.0, full.bottom() - 6.0),
-        );
-
-        // Header: title and buttons.
-        let title = match &self.features.term {
-            Some(term) => {
-                let t = term.title();
-                if t.is_empty() {
-                    term.session.shell.trim_end_matches(".exe").to_owned()
-                } else {
-                    t
-                }
-            }
-            None => "Terminal".to_owned(),
-        };
+    /// The tab strip: returns what was clicked.
+    fn terminal_header(&mut self, ui: &mut Ui, header: Rect, t: &Theme) -> Option<HeaderAction> {
+        let mut action = None;
         theme::paint_glyph(
             ui,
             Pos2::new(header.left() + 18.0, header.center().y),
@@ -383,24 +517,14 @@ impl App {
             13.0,
             t.muted,
         );
-        theme::paint_text(
-            ui,
-            Rect::from_x_y_ranges(
-                header.left() + 32.0..=header.right() - 110.0,
-                header.y_range(),
-            ),
-            &title,
-            FontId::proportional(t.small()),
-            t.muted,
-            false,
-        );
-        let mut action = None;
+        let font = FontId::proportional(t.small());
+        // Right: close all, hide, restart; then "+" and the shell menu after the tabs.
         let mut bx = header.right() - 18.0;
         for (g, tip, a) in [
             (
                 glyph::CLOSE,
-                "Close terminal (ends the shell)",
-                HeaderAction::Close,
+                "Close all terminals (ends every shell)",
+                HeaderAction::CloseAll,
             ),
             (
                 glyph::CHEVRON_DOWN,
@@ -413,39 +537,210 @@ impl App {
             let resp = ui
                 .interact(r, ui.scope_id().with(("term-btn", tip)), Sense::click())
                 .on_hover_text(tip);
-            theme::hover_fill(ui, r, &resp, &t, 4);
+            theme::hover_fill(ui, r, &resp, t, 4);
             theme::paint_glyph(ui, r.center(), g, 11.0, t.muted);
             if resp.clicked() {
                 action = Some(a);
             }
             bx -= 28.0;
         }
-        match action {
-            Some(HeaderAction::Restart)
-                if self.features.ops.quitting || self.features.ops.confirm_quit =>
-            {
-                self.notify("Choose Keep running before restarting the terminal.");
+        let tabs_right = bx - 2.0 * 28.0;
+        let left = header.left() + 32.0;
+        let names: Vec<(String, String)> = {
+            let tabs = &self.features.terms.tabs;
+            tabs.iter()
+                .enumerate()
+                .map(|(i, term)| {
+                    let name = term.name();
+                    let same = tabs.iter().filter(|other| other.name() == name).count();
+                    let nth = tabs[..i]
+                        .iter()
+                        .filter(|other| other.name() == name)
+                        .count();
+                    let label = if same > 1 {
+                        format!("{name} {}", nth + 1)
+                    } else {
+                        name.to_owned()
+                    };
+                    (label, term.title())
+                })
+                .collect()
+        };
+        // The tabs scroll sideways (mouse wheel) when they don't fit; + and the menu stay put.
+        let strip = Rect::from_x_y_ranges(left..=tabs_right.max(left), header.y_range());
+        let active_tab = self.features.terms.active;
+        let reveal = self.features.terms.revealed != Some(active_tab);
+        self.features.terms.revealed = Some(active_tab);
+        let mut strip_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(strip)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        strip_ui.style_mut().always_scroll_the_only_direction = true;
+        let scrolled = egui::ScrollArea::horizontal()
+            .id_salt("term-tabs")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(&mut strip_ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, (label, title)) in names.iter().enumerate() {
+                    let text_w = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), font.clone(), t.text)
+                        .size()
+                        .x;
+                    let (r, resp) = ui.allocate_exact_size(
+                        Vec2::new(text_w + 44.0, header.height() - 6.0),
+                        Sense::click(),
+                    );
+                    let active = i == active_tab;
+                    if active && reveal {
+                        resp.scroll_to_me(None);
+                    }
+                    crate::accessibility::set_node(
+                        ui,
+                        resp.id,
+                        egui::accesskit::Role::Tab,
+                        label,
+                        Some(active),
+                        None,
+                    );
+                    if active {
+                        ui.painter()
+                            .rect_filled(r, t.round(4.0, r.height()), t.selected);
+                    } else {
+                        theme::hover_fill(ui, r, &resp, t, 4);
+                    }
+                    let close = Rect::from_center_size(
+                        Pos2::new(r.right() - 12.0, r.center().y),
+                        Vec2::splat(18.0),
+                    );
+                    theme::paint_text(
+                        ui,
+                        Rect::from_x_y_ranges(r.left() + 10.0..=close.left() - 2.0, r.y_range()),
+                        label,
+                        font.clone(),
+                        if active { t.text } else { t.muted },
+                        false,
+                    );
+                    let tip = if title.is_empty() { label } else { title };
+                    let resp = resp.on_hover_text(tip);
+                    let close_resp = ui
+                        .interact(
+                            close,
+                            ui.scope_id().with(("term-tab-close", i)),
+                            Sense::click(),
+                        )
+                        .on_hover_text("Close terminal (ends its shell)");
+                    if active || resp.hovered() || close_resp.hovered() {
+                        theme::hover_fill(ui, close, &close_resp, t, 3);
+                        theme::paint_glyph(ui, close.center(), glyph::CLOSE, 9.0, t.muted);
+                    }
+                    if close_resp.clicked() || resp.middle_clicked() {
+                        action = Some(HeaderAction::Close(i));
+                    } else if resp.clicked() {
+                        action = Some(HeaderAction::Select(i));
+                    }
+                }
+            });
+        let x = left + scrolled.content_size.x.min(strip.width());
+        let add = Rect::from_center_size(Pos2::new(x + 14.0, header.center().y), Vec2::splat(24.0));
+        let resp = ui
+            .interact(add, ui.scope_id().with("term-new"), Sense::click())
+            .on_hover_text("New terminal (default shell)");
+        theme::hover_fill(ui, add, &resp, t, 4);
+        theme::paint_glyph(ui, add.center(), glyph::ADD, 11.0, t.muted);
+        if resp.clicked() {
+            action = Some(HeaderAction::New(
+                self.preferences.settings.default_shell.clone(),
+            ));
+        }
+        let pick = add.translate(Vec2::new(26.0, 0.0));
+        let resp = ui
+            .interact(pick, ui.scope_id().with("term-shells"), Sense::click())
+            .on_hover_text("New terminal with another shell");
+        theme::hover_fill(ui, pick, &resp, t, 4);
+        theme::paint_glyph(ui, pick.center(), glyph::CHEVRON_DOWN, 9.0, t.muted);
+        let shells = self.terminal_shells();
+        egui::Popup::menu(&resp)
+            .width(220.0)
+            .show(|ui| match &shells {
+                None => {
+                    ui.label(
+                        egui::RichText::new("Looking for shells…")
+                            .size(t.small())
+                            .color(t.muted),
+                    );
+                }
+                Some(shells) => {
+                    for shell in shells {
+                        if ui.button(shell.label()).clicked() {
+                            action = Some(HeaderAction::New(Some(shell.clone())));
+                        }
+                    }
+                }
+            });
+        action
+    }
+
+    pub(crate) fn terminal_panel(&mut self, ui: &mut Ui) {
+        let terminal_input = self.terminal_keyboard_allowed();
+        let t = Theme::get(ui.ctx());
+        let full = ui.max_rect();
+        ui.allocate_rect(full, Sense::hover());
+        let header = Rect::from_min_size(full.min, Vec2::new(full.width(), HEADER_H));
+        let body = Rect::from_min_max(
+            Pos2::new(full.left() + 10.0, header.bottom()),
+            Pos2::new(full.right() - 6.0, full.bottom() - 6.0),
+        );
+        let quitting = self.features.ops.quitting || self.features.ops.confirm_quit;
+        let terms = &mut self.features.terms;
+        if terms.tabs.is_empty() && terms.pending.is_none() {
+            terms.pending = Some((0, self.preferences.settings.default_shell.clone()));
+        }
+
+        match self.terminal_header(ui, header, &t) {
+            Some(HeaderAction::Restart | HeaderAction::New(_)) if quitting => {
+                self.notify("Choose Keep running before starting a terminal.");
                 return;
             }
             Some(HeaderAction::Restart) => {
-                if let Some(term) = &mut self.features.term {
-                    self.features.term_restart = true;
+                let terms = &mut self.features.terms;
+                if let Some(term) = terms.tabs.get_mut(terms.active) {
+                    term.restart = true;
                     term.session.request_close();
-                } else {
-                    self.features.term_restart = false;
-                    self.features.term_focus_request = true;
                 }
+                self.features.term_focus_request = true;
+            }
+            Some(HeaderAction::New(shell)) => {
+                let terms = &mut self.features.terms;
+                terms.pending = Some((terms.tabs.len(), shell));
+                self.features.term_focus_request = true;
+            }
+            Some(HeaderAction::Select(i)) => {
+                self.features.terms.active = i;
+                self.features.term_focus_request = true;
+            }
+            Some(HeaderAction::Close(i)) => {
+                self.features.terms.close(i);
+                if self.features.terms.tabs.is_empty() {
+                    self.features.terms.pending = None;
+                    self.features.term_open = false;
+                    self.features.term_focused = false;
+                    return;
+                }
+                self.features.term_focus_request = true;
             }
             Some(HeaderAction::Hide) => {
                 self.features.term_open = false;
                 self.features.term_focused = false;
                 return;
             }
-            Some(HeaderAction::Close) => {
-                self.features.term_restart = false;
-                if let Some(term) = &mut self.features.term {
-                    term.session.request_close();
+            Some(HeaderAction::CloseAll) => {
+                let terms = &mut self.features.terms;
+                while !terms.tabs.is_empty() {
+                    terms.close(terms.tabs.len() - 1);
                 }
+                terms.pending = None;
                 self.features.term_open = false;
                 self.features.term_focused = false;
                 return;
@@ -463,11 +758,8 @@ impl App {
         let rows = ((body.height() / ch).floor() as u16).max(2);
 
         let want = self.term_folder();
-        if self.features.term.is_none() {
-            if self.features.ops.quitting
-                || self.features.ops.confirm_quit
-                || ui.ctx().input(|input| input.viewport().close_requested())
-            {
+        if let Some((index, shell)) = self.features.terms.pending.clone() {
+            if quitting || ui.ctx().input(|input| input.viewport().close_requested()) {
                 theme::paint_text(
                     ui,
                     body,
@@ -482,8 +774,14 @@ impl App {
                 .clone()
                 .or_else(dirs::home_dir)
                 .unwrap_or_else(|| PathBuf::from("C:\\"));
-            match Term::spawn(&cwd, rows, cols, ui.ctx()) {
-                Ok(term) => self.features.term = Some(term),
+            match Term::spawn(shell, &cwd, rows, cols, ui.ctx()) {
+                Ok(term) => {
+                    let terms = &mut self.features.terms;
+                    let index = index.min(terms.tabs.len());
+                    terms.tabs.insert(index, term);
+                    terms.active = index;
+                    terms.pending = None;
+                }
                 Err(e) => {
                     theme::paint_text(
                         ui,
@@ -497,15 +795,24 @@ impl App {
                 }
             }
         }
-        let Some(term) = &mut self.features.term else {
+        let follow = self.preferences.settings.terminal_follow;
+        let terms = &mut self.features.terms;
+        terms.active = terms.active.min(terms.tabs.len().saturating_sub(1));
+        let Some(term) = terms.tabs.get_mut(terms.active) else {
             return;
         };
         term.resize(rows, cols);
-        if self.preferences.settings.terminal_follow
-            && let Some(w) = &want
-        {
-            term.follow(w);
+        // Only the active tab follows the folder you browse.
+        let refused = match (&want, follow) {
+            (Some(w), true) => term.follow(w),
+            _ => None,
+        };
+        if let Some(refused) = refused {
+            self.notify(refused);
         }
+        let Some(term) = self.features.terms.tabs.get_mut(self.features.terms.active) else {
+            return;
+        };
 
         // Input.
         let id = ui.scope_id().with("terminal-body");
@@ -613,7 +920,7 @@ impl App {
                         ..
                     } => {
                         if term.exited() && key == Key::Enter {
-                            self.features.term_restart = true;
+                            term.restart = true;
                         } else if let Some(b) = key_bytes(key, modifiers, app_cursor) {
                             term.send(&b);
                             typed = true;
@@ -758,7 +1065,7 @@ impl App {
             ui.interact(r, id.with("terminal-status"), Sense::hover())
                 .on_hover_text(status);
         }
-        if self.features.term_restart {
+        if term.restart {
             if !term.session.stopping() {
                 term.session.request_close();
             }
@@ -785,12 +1092,8 @@ mod tests {
     }
 
     #[test]
-    fn follow_preserves_quotes_and_rejects_unrepresentable_native_paths() {
+    fn follow_rejects_unrepresentable_native_paths() {
         use std::{ffi::OsString, os::windows::ffi::OsStringExt};
-        assert_eq!(
-            location_command(Path::new("C:\\O'Connor\\folder ")).unwrap(),
-            "Set-Location -LiteralPath '\\\\?\\C:\\O''Connor\\folder '\r"
-        );
         let raw = PathBuf::from(OsString::from_wide(&[
             b'C' as u16,
             b':' as u16,
@@ -798,9 +1101,23 @@ mod tests {
             0xd801,
             b'x' as u16,
         ]));
-        assert!(location_command(&raw).is_err());
-        assert!(location_command(Path::new("C:\\folder\0alias")).is_err());
-        assert!(location_command(Path::new("C:\\folder\r\nexit")).is_err());
+        for shell in [Shell::Pwsh, Shell::Cmd, Shell::GitBash] {
+            assert!(location_command(&shell, &raw).is_err());
+            assert!(location_command(&shell, Path::new("C:\\folder\0alias")).is_err());
+        }
+    }
+
+    #[test]
+    fn closing_a_tab_keeps_a_sensible_tab_active() {
+        assert_eq!(after_removal(2, 2, 2), 1, "closing the last active tab");
+        assert_eq!(after_removal(1, 0, 2), 0, "a tab to the left went");
+        assert_eq!(
+            after_removal(0, 0, 2),
+            0,
+            "the right neighbour takes its place"
+        );
+        assert_eq!(after_removal(0, 1, 2), 0, "a tab to the right went");
+        assert_eq!(after_removal(0, 0, 0), 0, "no tabs left");
     }
 
     #[test]

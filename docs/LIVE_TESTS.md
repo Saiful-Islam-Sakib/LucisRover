@@ -26,7 +26,8 @@ folders, not by bare name. Each step checks one launch still works.
 | # | Do this | Expect |
 |---|---|---|
 | 1.1 | Toggle the in-app terminal with Ctrl+\` in an ordinary folder. | A prompt opens in that folder. With PowerShell 7 on `PATH` it is `pwsh` (`$PSVersionTable.PSVersion` is 7.x); otherwise Windows PowerShell 5.1. |
-| 1.2 | If PowerShell 7 is installed, temporarily remove its folder from `PATH` in a new shell, start the app from that shell and repeat 1.1. | Windows PowerShell 5.1 opens. Restore `PATH` afterwards. |
+| 1.2 | If PowerShell 7 is installed, temporarily remove its folder from `PATH` in a new shell, start the app from that shell and repeat 1.1. | `pwsh` still opens when it is in `%ProgramFiles%\PowerShell\7`; otherwise Windows PowerShell 5.1. Restore `PATH` afterwards. |
+| 1.2a | In the terminal panel, open the arrow beside **+** and start each listed shell (Command Prompt, Git Bash, each WSL distribution). Switch tabs, then browse to another folder. | Each opens as its own tab in the current folder (WSL: the matching `/mnt/…` or Linux folder). Inactive tabs keep their output; only the active tab changes folder. Closing the last tab hides the panel. |
 | 1.3 | Toolbar **Terminal** (or More → **Open terminal here** in a narrow pane) in an ordinary folder. | Windows Terminal opens in that folder. If Windows Terminal is not installed, Windows PowerShell opens there instead. |
 | 1.4 | The same in a folder under `\\wsl.localhost\<distro>\home\…`. | A WSL shell opens in that Linux folder. |
 | 1.5 | Sidebar **Linux**. | Your WSL distributions are listed. |
