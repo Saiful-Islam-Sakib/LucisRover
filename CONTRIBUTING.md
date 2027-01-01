@@ -32,7 +32,8 @@ See `docs/BUILDING.md` before running any ignored native integration test.
 it in a browser, or read `GRAPH_REPORT.md`. It is a snapshot and can lag behind the code, and some
 links are inferred and can be wrong, so check them against the code. To rebuild it, install
 [Graphify](https://github.com/Graphify-Labs/graphify) and run `/graphify crates` in your AI
-assistant.
+assistant. Its parse cache lands in `crates/graphify-out/`, which is git-ignored and excluded from the
+Cargo workspace (`exclude` in the root `Cargo.toml`).
 
 ## Rules
 
