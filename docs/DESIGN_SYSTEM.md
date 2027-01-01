@@ -28,7 +28,7 @@ Get the theme with `Theme::get(ctx)`. The fields are in `ui/theme/tokens.rs`.
 | Dividers; edges of controls and cards | `line`; `stroke` |
 | Pointer over, pressed, selected | `hover`, `pressed`, `selected` |
 | Main action, selection, focus; its soft background | `accent`; `accent_soft` |
-| Text on an accent fill | `on_accent()`, never plain white |
+| Text on an accent fill; on another fill (danger) | `on_accent()`; `on_fill(colour)`. Never plain white |
 | Error or destructive, warning, success | `danger`, `warn`, `success` |
 
 - `contrast.rs` adjusts text, status, accent and edge colours until they can be read on the chosen
@@ -90,7 +90,9 @@ All are exported from `ui/widgets/mod.rs`.
 | Need | Widget |
 |---|---|
 | The one main action of a view or dialog | `primary_button` |
+| A main action that destroys data (Delete permanently, Force disconnect, End programs) | `danger_button` |
 | Any other button beside it | `ghost_button` |
+| A dialog's button row | `dialog_buttons`: `space::XL` above, right-aligned, wraps when long. Add Cancel first so it lands at the far right, then the main action |
 | Toolbar command, icon-only command | `command_button`, `icon_button` |
 | Divider between toolbar groups | `vsep`, or `group_break` with a `GlassSlot` |
 | Text input, password | `field`, `secret_field` |
@@ -106,9 +108,6 @@ All are exported from `ui/widgets/mod.rs`.
 | Progress, waiting, loading a list | `progress_row` or `progress_bar`, `busy_ring`, `placeholder_rows` |
 | Sidebar entry, its heading, drive usage | `side_item`, `side_heading`, `capacity_bar` |
 
-There is no shared button for destructive actions yet: the delete and force-disconnect dialogs
-each draw a red one. Whoever needs the third should move it to `ui/widgets/buttons.rs`.
-
 ## Windows, dialogs and panels
 
 | Kind | Use | How |
@@ -121,9 +120,9 @@ each draw a red one. Whoever needs the third should move it to `ui/widgets/butto
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
   the command palette, and the storage and disk management dialogs.
 - Dialog order: `ui.heading`, an explanation in `t.muted`, the controls, any message bar,
-  `space::XL`, then the buttons. Buttons are right-aligned with Cancel at the far right and the
-  main action to its left. Escape cancels. Some older dialogs left-align the buttons; the main
-  action still comes before Cancel there.
+  then the buttons in `widgets::dialog_buttons` (which adds the `space::XL`). Buttons are
+  right-aligned with Cancel at the far right and the main action to its left. Escape cancels.
+  A warning or error goes in a `message_bar`, not a label with a "⚠".
 - Register each window or dialog in `app/overlays.rs`, which also gives it the keyboard. A
   dialog registered with `Keyboard::Dialog` also stays in the window whose action opened it
   (`App::dialogs_open`); one without that key policy follows the window last used.

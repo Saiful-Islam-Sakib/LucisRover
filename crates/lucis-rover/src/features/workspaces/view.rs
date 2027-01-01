@@ -65,8 +65,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
             ui.add_space(space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(space::XL);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
             if crate::ui::widgets::ghost_button(
                 ui,
                 &t,
@@ -78,7 +77,6 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
             {
                 close = true;
             }
-            ui.add_space(space::S);
             if crate::ui::widgets::primary_button(
                 ui,
                 &t,

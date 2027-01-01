@@ -82,13 +82,13 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
             RichText::new("Opens like a folder that always shows the current results.")
                 .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(crate::theme::space::L);
         ui.label("Name");
         let name = ui.add(TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
         if std::mem::take(&mut d.focus) {
             name.request_focus();
         }
-        ui.add_space(6.0);
+        ui.add_space(crate::theme::space::S);
         ui.label("Search");
         ui.add(
             TextEdit::singleline(&mut d.query)
@@ -101,16 +101,15 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
                 .color(t.muted),
         );
         if let Some(e) = &d.error {
-            ui.add_space(4.0);
+            ui.add_space(crate::theme::space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
+            if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                close = true;
+            }
             if primary_button(ui, &t, glyph::CHECK, "Save").clicked() {
                 save = true;
-            }
-            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
-                close = true;
             }
         });
     });

@@ -147,10 +147,8 @@ pub(super) fn show(ctx: &egui::Context, plugins: &PluginState) -> Option<DialogA
     let r = Modal::new(egui::Id::unique("plugin-confirm")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.heading(&c.action.title);
-        ui.add_space(6.0);
         ui.label(RichText::new(&c.text).color(t.muted));
-        ui.add_space(16.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
             if crate::ui::widgets::ghost_button(
                 ui,
                 &t,
@@ -162,7 +160,6 @@ pub(super) fn show(ctx: &egui::Context, plugins: &PluginState) -> Option<DialogA
             {
                 close = true;
             }
-            ui.add_space(6.0);
             if crate::ui::widgets::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
                 go = true;
             }

@@ -123,7 +123,7 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
                 .color(t.muted),
             );
         }
-        ui.add_space(12.0);
+        ui.add_space(crate::theme::space::L);
         ui.label(RichText::new("Name").color(t.muted));
         let field = ui.add(
             TextEdit::singleline(&mut ed.name)
@@ -137,21 +137,21 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
         if field.changed() {
             ed.error = None;
         }
-        ui.add_space(12.0);
+        ui.add_space(crate::theme::space::L);
         ui.label(RichText::new("Colour").color(t.muted));
-        ui.add_space(4.0);
+        ui.add_space(crate::theme::space::XS);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = crate::theme::space::M;
             for (label, c) in PALETTE {
                 swatch(ui, &t, Some(c), label, &mut ed.color);
             }
             swatch(ui, &t, None, "No colour", &mut ed.color);
         });
         if let Some(e) = &ed.error {
-            ui.add_space(8.0);
+            ui.add_space(crate::theme::space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(16.0);
+        ui.add_space(crate::theme::space::XL);
         ui.horizontal(|ui| {
             if editing
                 && crate::ui::widgets::ghost_button(
@@ -177,7 +177,7 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
                 {
                     close = true;
                 }
-                ui.add_space(6.0);
+                ui.add_space(crate::theme::space::S);
                 if crate::ui::widgets::primary_button(
                     ui,
                     &t,

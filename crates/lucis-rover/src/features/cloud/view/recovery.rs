@@ -16,8 +16,8 @@ pub(in crate::features::cloud) fn show(
     let result = Modal::new(Id::unique("cloud-recovery")).show(ctx, |ui| {
         ui.set_width(520.0);
         ui.heading("Sort out cloud settings");
-        ui.label("Choose which cloud settings to keep. Nothing in rclone or in the cloud is changed, and copies of every version are kept.");
-        ui.add_space(8.0);
+        ui.label(RichText::new("Choose which cloud settings to keep. Nothing in rclone or in the cloud is changed, and copies of every version are kept.").color(theme.muted));
+        ui.add_space(crate::theme::space::L);
         ui.radio_value(
             &mut dialog.choice,
             SnapshotChoice::Current,
@@ -91,17 +91,16 @@ pub(in crate::features::cloud) fn show(
                 ).color(theme.warn)
             ).wrap());
         }
-        ui.add_space(8.0);
-        ui.label("Copies of every version are kept first. Cloud drives stay disconnected until you connect them.");
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
+        ui.add_space(crate::theme::space::M);
+        ui.label(RichText::new("Copies of every version are kept first. Cloud drives stay disconnected until you connect them.").color(theme.muted));
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
+            cancel = ghost_button(ui, &theme, Some(glyph::CLOSE), "Cancel", false).clicked();
             ui.add_enabled_ui(
                 dialog.unlink || !dialog.review.requires_unlink(dialog.choice),
                 |ui| {
                     apply = primary_button(ui, &theme, glyph::CHECK, "Keep this and continue").clicked();
                 },
             );
-            cancel = ghost_button(ui, &theme, None, "Cancel", false).clicked();
         });
     });
 
