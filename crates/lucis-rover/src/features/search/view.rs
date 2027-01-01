@@ -117,7 +117,7 @@ fn form_ui(
                     t,
                     "root",
                     f.root.text_mut(),
-                    "e.g. C:\\Projects",
+                    "Type a folder, or use the current one",
                     Some(glyph::FOLDER),
                     w,
                 );
@@ -125,8 +125,14 @@ fn form_ui(
                     f.root.apply_edit();
                 }
                 submit |= entered(ui, &r);
-                let here = theme::icon_button_sized(ui, glyph::HOME, true, 34.0, 14.0)
-                    .on_hover_text("Use the current folder");
+                let changed = f.root.value() != current.as_path();
+                let tip = if changed {
+                    format!("Use the current folder ({})", current.display())
+                } else {
+                    "This is the current folder".to_owned()
+                };
+                let here = theme::icon_button_sized(ui, glyph::SYNC, changed, 34.0, 15.0)
+                    .on_hover_text(tip);
                 if here.clicked() {
                     f.root = current.clone().into();
                 }
