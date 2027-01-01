@@ -162,6 +162,8 @@ Workflows (the branching model is in CONTRIBUTING.md, "Branches and releases"):
   every pull request and on pushes to master and dev.
 - `.github/workflows/regression.yml` (**Regression**): UI smoke and index performance gate on
   every pull request and on pushes to master and dev, in parallel with Checks.
+- Both skip their jobs on a pull request that changes only documentation
+  (`.github/actions/docs-only`); pushes and releases always run them.
 - `.github/workflows/release.yml` (**Release**): runs Checks and Regression first (in parallel)
   and publishes only if both pass; then builds, signs, makes the installer and publishes a
   GitHub release. A `vX.Y.Z` tag on a master commit publishes the latest release; Run workflow
