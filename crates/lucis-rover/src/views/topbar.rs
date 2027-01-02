@@ -11,10 +11,12 @@ use lucis_rover_core::{
     pane::LoadState,
     path::{breadcrumbs, display_path, resolve_input},
 };
+use std::path::Path;
 
 use crate::{
     app::App,
     commands::{Cmd, shortcut_text},
+    features::search_folders::Star,
     fonts,
     theme::{self, Theme, glyph},
 };
@@ -702,30 +704,56 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(index_note).small().weak());
             });
-        // Right edge while there is text: clear the query (Search inside files is on the toolbar).
-        let side_btn = Rect::from_center_size(
+        // Right edge while there is text: clear (×), then the save star, then a busy ring, each
+        // in a place kept free so nothing moves.
+        let clear_btn = Rect::from_center_size(
             Pos2::new(rect.right() - 18.0, rect.center().y),
             Vec2::splat(26.0),
         );
-        let cleared = has_text && {
-            let resp = ui.interact(
-                side_btn,
-                ui.scope_id().with(("search-side", s)),
-                Sense::click(),
-            );
+        let star_btn = clear_btn.translate(Vec2::new(-26.0, 0.0));
+        let trailing = |ui: &mut Ui, r: Rect, id: &str, g: char, size: f32, color| {
+            let resp = ui.interact(r, ui.scope_id().with((id, s)), Sense::click());
             if resp.hovered() {
-                theme::gloss_fill(ui.painter(), side_btn, t.round(4.0, 26.0), t.hover, t);
+                theme::gloss_fill(ui.painter(), r, t.round(4.0, 26.0), t.hover, t);
             }
-            theme::paint_glyph(ui, side_btn.center(), glyph::CLOSE, 10.0, t.muted);
-            resp.on_hover_text("Clear search (Esc)")
-                .button_role("Clear search")
-                .clicked()
+            theme::paint_glyph(ui, r.center(), g, size, color);
+            resp
         };
-
-        // A search in progress fades in a small ring before the clear button, in a space kept
-        // free so the text never moves.
+        let cleared = has_text
+            && trailing(ui, clear_btn, "search-clear", glyph::CLOSE, 10.0, t.muted)
+                .on_hover_text("Clear search (Esc)")
+                .button_role("Clear search")
+                .clicked();
+        let star = (has_text && tab.pane.is_results()).then(|| {
+            let folder = tab.pane.current().unwrap_or(Path::new(""));
+            self.features.search_folders.star(
+                folder,
+                tab.search.text.trim(),
+                tab.search.label.as_deref(),
+            )
+        });
+        let save = match star {
+            Some(Star::Save) => trailing(ui, star_btn, "search-star", glyph::STAR, 13.0, t.faint)
+                .on_hover_text("Save search to the sidebar")
+                .button_role("Save search")
+                .clicked(),
+            Some(Star::Saved(name)) => {
+                trailing(
+                    ui,
+                    star_btn,
+                    "search-star",
+                    glyph::STAR_FILLED,
+                    13.0,
+                    t.accent,
+                )
+                .on_hover_text(format!("Saved as \"{name}\""))
+                .button_role("Saved search");
+                false
+            }
+            None => false,
+        };
         let ring = Rect::from_center_size(
-            Pos2::new(side_btn.left() - 9.0, rect.center().y),
+            Pos2::new(star_btn.left() - 9.0, rect.center().y),
             Vec2::splat(14.0),
         );
         let shown = crate::ui::widgets::busy_fade(ui, ui.scope_id().with(("search-busy", s)), busy);
@@ -779,6 +807,9 @@ impl App {
             if tab.pane.cursor_pos().is_none() && !tab.pane.is_empty() {
                 tab.pane.cursor_to(0, false, false);
             }
+        }
+        if save {
+            self.save_search_dialog(s);
         }
     }
 
