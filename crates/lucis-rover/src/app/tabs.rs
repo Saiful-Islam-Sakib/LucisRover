@@ -113,7 +113,7 @@ impl App {
                 }
                 // Hidden tabs keep the change flag and refresh once they're shown again.
                 if shown && !tab.pane.is_listing() && tab.watch.take_due(&ctx) {
-                    tab.search.refresh(&mut tab.pane);
+                    tab.search.folder_changed(&mut tab.pane);
                     ctx.request_repaint();
                 }
                 let cur = tab

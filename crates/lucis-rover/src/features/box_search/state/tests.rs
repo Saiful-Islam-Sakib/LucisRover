@@ -1277,6 +1277,50 @@ fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
 }
 
 #[test]
+fn the_folder_watcher_leaves_index_results_to_the_index() {
+    let fixture = Fixture::new();
+    let entry = fixture.file("result.txt");
+    let key = Key {
+        text: "result".into(),
+        folder: fixture.0.clone(),
+        hidden: false,
+        protected: false,
+        epoch: 1,
+        changes: 1,
+        tags: 0,
+        content: (0, 0),
+    };
+    let status = |indexed| Status {
+        count: 1,
+        total: 1,
+        elapsed: Duration::ZERO,
+        indexed,
+        error: None,
+        note: None,
+    };
+    let mut pane = Pane::new(|| {});
+    pane.show_results(vec![entry], Duration::ZERO);
+    let mut search = BoxSearch {
+        text: "result".into(),
+        sent: Some(key.clone()),
+        status: Some(status(true)),
+        ..BoxSearch::default()
+    };
+    search.folder_changed(&mut pane);
+    assert!(
+        search.sent.is_some(),
+        "index results stay as the index left them"
+    );
+    search.status = Some(status(false));
+    search.folder_changed(&mut pane);
+    assert!(search.sent.is_none(), "scanned results search again");
+    search.sent = Some(key);
+    search.status = Some(status(true));
+    search.refresh(&mut pane);
+    assert!(search.sent.is_none(), "Refresh still searches again");
+}
+
+#[test]
 fn a_background_refresh_shows_its_busy_state_only_after_a_moment() {
     let fixture = Fixture::new();
     let entry = fixture.file("result.txt");
