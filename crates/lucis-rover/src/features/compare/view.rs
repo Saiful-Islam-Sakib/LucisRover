@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use egui::{Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::compare::{self, Action, Dir, Mode, State};
 
@@ -152,7 +152,7 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Compare) -> Outcome {
     let mut close = false;
     let mut open_file: Option<PathBuf> = None;
     let mut sync: Option<Vec<lucis_rover_ops::step::Step>> = None;
-    let r = Modal::new(Id::unique("compare-folders")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("compare-folders")).show(ctx, |ui| {
         ui.set_width(940.0);
         ui.horizontal(|ui| {
             ui.label(

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, FontId, Id, Key, Margin, Modal, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2,
+    self, FontId, Id, Key, Margin, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2,
 };
 use lucis_rover_core::path::{self as mpath, display_path};
 
@@ -556,7 +556,7 @@ pub(super) fn map_dialog(
     let t = Theme::get(ctx);
     let mut connect = false;
     let mut close = false;
-    let r = Modal::new(Id::unique("map-drive")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("map-drive")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading("Map network drive");
         ui.label(
@@ -654,7 +654,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
     let t = Theme::get(ctx);
     let mut save = false;
     let mut close = false;
-    let r = Modal::new(Id::unique("net-place")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("net-place")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.heading(if d.edit.is_some() {
             "Edit network location"
@@ -747,7 +747,7 @@ pub(super) fn disconnect_dialog(
     let t = Theme::get(ctx);
     let mut pick = None;
     let mut close = false;
-    let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("disconnect-drive")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading("Disconnect network drive");
         ui.label(RichText::new("Windows cannot lock a mapping during disconnect. Don't remap this drive in another program while disconnecting.").color(t.muted));
@@ -805,7 +805,7 @@ pub(super) fn force_dialog(
 ) -> Option<bool> {
     let t = Theme::get(ctx);
     let mut choice = None;
-    let r = Modal::new(Id::unique("force-disconnect")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("force-disconnect")).show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.heading(format!("Disconnect {letter}: anyway?"));
         let target = display_path(remote);

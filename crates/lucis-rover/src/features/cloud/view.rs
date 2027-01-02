@@ -1,9 +1,7 @@
 //! Cloud connections UI: the sidebar CLOUD section, the add/edit dialog (provider tiles, then a
 //! form), the rclone/WinFsp install banner and the remove confirmation.
 
-use eframe::egui::{
-    self, Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
-};
+use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::{
     cloud::{self, Change, FieldKind, Kind, Status},
@@ -354,7 +352,7 @@ pub(super) enum RemoveAction {
 pub(super) fn remove_dialog(ctx: &egui::Context, name: &str) -> Option<RemoveAction> {
     let t = Theme::get(ctx);
     let (mut yes, mut no) = (false, false);
-    let r = Modal::new(Id::unique("cloud-remove")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("cloud-remove")).show(ctx, |ui| {
         ui.set_width(400.0);
         ui.heading(format!("Remove {name}?"));
         ui.label(
@@ -419,7 +417,7 @@ pub(super) fn dialog(
         discovery_error,
     } = env;
     let (mut save, mut close, mut install, mut cancel_steps) = (false, false, false, false);
-    let r = Modal::new(Id::unique("cloud-dialog")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("cloud-dialog")).show(ctx, |ui| {
         ui.set_width(540.0);
         ui.heading(match (&d.edit, d.picking) {
             (Some(_), _) => format!("Edit {}", d.name),

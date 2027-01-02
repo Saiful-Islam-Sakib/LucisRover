@@ -1001,30 +1001,33 @@ impl App {
         let t = Theme::get(ctx);
         let mut ok = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("group-rename")).show(ctx, |ui| {
-            ui.set_width(340.0);
-            ui.heading("Rename group");
-            ui.add_space(space::L);
-            ui.label(egui::RichText::new("Name").color(t.muted));
-            let edit = ui.add(egui::TextEdit::singleline(&mut r.text).desired_width(f32::INFINITY));
-            if std::mem::take(&mut r.focus) {
-                edit.request_focus();
-            }
-            if let Some(e) = &r.error {
-                ui.add_space(space::M);
-                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
-            }
-            crate::ui::widgets::dialog_buttons(ui, |ui| {
-                if crate::ui::widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false)
-                    .clicked()
-                {
-                    close = true;
+        let modal =
+            crate::ui::widgets::modal(ctx, egui::Id::unique("group-rename")).show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.heading("Rename group");
+                ui.add_space(space::L);
+                ui.label(egui::RichText::new("Name").color(t.muted));
+                let edit =
+                    ui.add(egui::TextEdit::singleline(&mut r.text).desired_width(f32::INFINITY));
+                if std::mem::take(&mut r.focus) {
+                    edit.request_focus();
                 }
-                if crate::ui::widgets::primary_button(ui, &t, glyph::RENAME, "Rename").clicked() {
-                    ok = true;
+                if let Some(e) = &r.error {
+                    ui.add_space(space::M);
+                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
                 }
+                crate::ui::widgets::dialog_buttons(ui, |ui| {
+                    if crate::ui::widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                    if crate::ui::widgets::primary_button(ui, &t, glyph::RENAME, "Rename").clicked()
+                    {
+                        ok = true;
+                    }
+                });
             });
-        });
         if ok {
             match self.features.bookmarks.rename_group(&r.from, &r.text) {
                 Ok(()) => close = true,

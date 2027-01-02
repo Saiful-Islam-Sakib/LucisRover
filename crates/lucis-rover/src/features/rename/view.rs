@@ -1,7 +1,7 @@
 //! The batch rename dialog: rules on top, a live old → new preview below. Opens from F2 with
 //! several items selected, the context menu or the command palette.
 
-use egui::{Button, Id, Key, Modal, RichText, TextEdit, Ui};
+use egui::{Button, Id, Key, RichText, TextEdit, Ui};
 use lucis_rover_ops::batch::{self, Case, Preview, Scope};
 
 use crate::theme::{Theme, glyph, space};
@@ -21,7 +21,7 @@ pub(super) fn show(ctx: &egui::Context, b: &mut BatchRename) -> Option<Action> {
     let mut apply = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
     let mut close = false;
     let count = b.items.len();
-    let r = Modal::new(Id::unique("batch-rename")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("batch-rename")).show(ctx, |ui| {
         ui.set_width(720.0);
         ui.heading(format!(
             "Rename {count} item{}",

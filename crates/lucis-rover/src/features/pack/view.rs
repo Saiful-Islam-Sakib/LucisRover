@@ -1,7 +1,7 @@
 //! "Compress to…": pick the archive name, format (ZIP, 7z, tar, tar.gz, tar.xz, tar.bz2), level
 //! and, for 7z, a password. The work runs as a background job in `zipjob.rs`.
 
-use egui::{Id, Modal, RichText, TextEdit};
+use egui::{Id, RichText, TextEdit};
 
 use crate::theme::{Theme, glyph, space};
 use crate::ui::widgets::{ghost_button, primary_button};
@@ -18,7 +18,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
     let t = Theme::get(ctx);
     let mut go = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut close = false;
-    let r = Modal::new(Id::unique("pack-dialog")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("pack-dialog")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.heading("Compress");
         ui.label(

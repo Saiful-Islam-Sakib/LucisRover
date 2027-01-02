@@ -4,7 +4,7 @@
 //! Stored in `workspaces.json`.
 
 use crate::ui::widgets::ButtonRole;
-use egui::{FontId, Id, Modal, Pos2, Rect, RichText, Sense, TextEdit, Ui, Vec2};
+use egui::{FontId, Id, Pos2, Rect, RichText, Sense, TextEdit, Ui, Vec2};
 
 use crate::theme::{self, Theme, glyph, space};
 
@@ -20,7 +20,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut WsDialog) -> Option<DialogActi
     let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut close = false;
     let renaming = d.rename.is_some();
-    let r = Modal::new(Id::unique("ws-dialog")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("ws-dialog")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.heading(if renaming {
             "Rename workspace"
