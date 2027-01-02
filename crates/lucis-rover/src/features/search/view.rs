@@ -12,7 +12,7 @@ use crate::{
     search::{FileKind, SearchResult},
     theme::{self, Theme, glyph},
     ui::widgets::{
-        chip, field_error, field_flagged, ghost_button, heading, primary_button, switch,
+        chip, date_field, field_error, field_flagged, ghost_button, heading, primary_button, switch,
     },
 };
 
@@ -220,14 +220,13 @@ fn form_ui(
             });
             if f.date == DatePreset::Custom {
                 ui.add_space(6.0);
-                submit |= range_fields(
-                    ui,
-                    t,
-                    ("from", &mut f.date_from),
-                    ("to", &mut f.date_to),
-                    "YYYY-MM-DD",
-                    dates_error.is_some(),
-                );
+                let invalid = dates_error.is_some();
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 30.0) / 2.0;
+                    date_field(ui, t, "from", &mut f.date_from, "From", w, invalid);
+                    range_dash(ui, t);
+                    date_field(ui, t, "to", &mut f.date_to, "To", w, invalid);
+                });
             }
             if let Some(message) = &dates_error {
                 field_error(ui, message);
@@ -599,18 +598,23 @@ fn range_fields(
             w,
             invalid,
         );
-        let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 34.0), Sense::hover());
-        ui.painter().text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            "–",
-            FontId::proportional(t.font),
-            t.muted,
-        );
+        range_dash(ui, t);
         let b = field_flagged(ui, t, to.0, to.1, &format!("To  {hint}"), None, w, invalid);
         entered(ui, &a) || entered(ui, &b)
     })
     .inner
+}
+
+/// The dash between a range's two fields.
+fn range_dash(ui: &mut Ui, t: &Theme) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 34.0), Sense::hover());
+    ui.painter().text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        "–",
+        FontId::proportional(t.font),
+        t.muted,
+    );
 }
 
 /// Enter pressed in a single-line field (which drops focus on Enter).
