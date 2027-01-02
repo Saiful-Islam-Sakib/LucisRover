@@ -19,6 +19,9 @@ use windows::{
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 
+/// The row cap the tests read with.
+const MAX_NATIVE_ROWS: usize = 2_000;
+
 fn row(path: &[u16]) -> Row {
     let mut row = Row {
         attrs: 0x20,
@@ -348,7 +351,7 @@ impl IRowset_Impl for OwnedRows_Impl {
                 rows.write(std::ptr::dangling_mut());
             }
             if self.state.eof_at_budget
-                && self.state.released_rows.load(Ordering::SeqCst) + count == MAX_NATIVE_ROWS
+                && self.state.released_rows.load(Ordering::SeqCst) + count >= MAX_NATIVE_ROWS
             {
                 return Err(windows::core::Error::from_hresult(DB_S_ENDOFROWSET));
             }
@@ -418,7 +421,7 @@ fn collect_with(
     cancel: &AtomicBool,
     mut collected: Collected,
 ) -> Result<Collected, String> {
-    let report = query_rows(rows, &mut collected, cancel)?;
+    let report = query_rows(rows, MAX_NATIVE_ROWS, &mut collected, cancel)?;
     collected.truncated = report.truncated;
     collected.cancelled = report.cancelled;
     Ok(collected)
@@ -696,6 +699,27 @@ fn initialized_sources_close_on_setup_failure_and_report_failed_explicit_cleanup
     assert!(collected.errors[0].contains("uninitialize"));
     drop(source);
     assert_eq!(state.closed.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_zero_row_limit_reads_to_the_end_of_the_rowset() {
+    let state = Arc::new(State {
+        repeat: true,
+        eof_at_budget: true,
+        values: vec![Some(Hit::new(Path::new(r"C:\owned\file.txt")))],
+        ..Default::default()
+    });
+    let mut collected = Collected {
+        discard: true,
+        ..Default::default()
+    };
+    let report = query_rows(&rowset(&state), 0, &mut collected, &AtomicBool::new(false)).unwrap();
+    // The mock ends the rowset on the first whole batch past the usual cap.
+    let rows = MAX_NATIVE_ROWS.div_ceil(BATCH) * BATCH;
+    assert!(!report.truncated && !report.cancelled);
+    assert_eq!(state.data_reads.load(Ordering::SeqCst), rows);
+    assert_eq!(state.released_rows.load(Ordering::SeqCst), rows);
+    assert_eq!(collected.error_count, 0);
 }
 
 #[test]

@@ -1,15 +1,19 @@
 //! Feature state and non-rendering logic.
 
 use crate::{
-    search::{self, Engines, FileKind, SearchOptions, SearchReport, SearchRequest},
+    search::{self, Engines, FileKind, RequestError, SearchOptions, SearchReport, SearchRequest},
     services::tasks::{self, CancelToken, Task, Wake},
 };
-use lucis_rover_core::path_draft::PathDraft;
+use lucis_rover_core::{entry::Entry, path_draft::PathDraft};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
-    time::{Duration, SystemTime},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant, SystemTime},
 };
+
+/// How often a running search sends what it found to the file list.
+const BATCH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) enum DatePreset {
@@ -84,16 +88,114 @@ pub(crate) struct SearchState {
     request: Option<Running>,
     pub(super) report: Option<SearchReport>,
     pub(super) error: Option<String>,
+    /// A form problem, shown at its field while the form is unchanged.
+    pub(super) invalid: Option<Invalid>,
     pub(crate) saved: Vec<SavedSearch>,
-    pub(super) selected: Option<usize>,
+    /// Results waiting to be shown in the file list.
+    found: Option<Found>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
     scopes: crate::services::search_scopes::Queries,
 }
 
+/// The part of the form a validation error points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Field {
+    Root,
+    /// File name and containing text: at least one (or a filter) is needed.
+    Criteria,
+    Content,
+    Dates,
+    Sizes,
+}
+
+pub(super) struct Invalid {
+    pub(super) field: Field,
+    pub(super) message: String,
+    /// The form when the error was found; any edit hides the error.
+    pub(super) form: Form,
+}
+
+impl SearchState {
+    /// The error to show at `field`, if the form hasn't changed since it was found.
+    pub(super) fn invalid_at(&self, field: Field) -> Option<&str> {
+        self.invalid
+            .as_ref()
+            .filter(|i| i.field == field && i.form == self.form)
+            .map(|i| i.message.as_str())
+    }
+}
+
+/// The request for the form; an empty folder field means `current` (the current folder).
+pub(super) fn request(f: &Form, current: PathBuf) -> Result<SearchRequest, (Field, String)> {
+    let mut o = options(f)?;
+    if o.root.as_os_str().is_empty() {
+        o.root = current;
+    }
+    SearchRequest::new(o).map_err(|error| {
+        let field = match error {
+            RequestError::NoCriteria => Field::Criteria,
+            RequestError::NoRoot => Field::Root,
+            RequestError::DateRange => Field::Dates,
+            RequestError::SizeRange => Field::Sizes,
+            RequestError::Regex(_) => Field::Content,
+        };
+        (field, error.to_string())
+    })
+}
+
 struct Running {
     task: Task<SearchReport>,
+    /// Entries found since the last batch, in the order found.
+    batches: Receiver<Vec<Entry>>,
     cancel: CancelToken,
+    started: Instant,
+    target: Found,
+}
+
+/// Results for the file list: the tab that started the search shows them as a results page.
+#[derive(Clone)]
+pub(crate) struct Found {
+    /// The side and tab id that started the search.
+    pub(crate) side: usize,
+    pub(crate) tab: u64,
+    /// The folder searched; the tab goes there before showing the results.
+    pub(crate) root: PathBuf,
+    /// The page heading.
+    pub(crate) label: String,
+    /// Plain-text contents terms, for the list's matching-line hover.
+    pub(crate) content_terms: Vec<String>,
+    /// Open the results page with these; otherwise add them to the page on show.
+    pub(crate) first: bool,
+    /// Entries found since the last ones were taken.
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) elapsed: Duration,
+}
+
+impl Found {
+    /// What a search for `f` in `root`, started from `side`'s tab `tab`, will be shown as.
+    pub(super) fn target(f: &Form, root: PathBuf, side: usize, tab: u64) -> Self {
+        let text = [f.name_pattern.trim(), f.content_pattern.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| f.kind.label().to_owned());
+        let content = f.content_pattern.trim();
+        Found {
+            side,
+            tab,
+            root,
+            label: format!("Search in files: {text}"),
+            content_terms: if content.is_empty() || f.regex {
+                Vec::new()
+            } else {
+                vec![content.to_owned()]
+            },
+            first: true,
+            entries: Vec::new(),
+            elapsed: Duration::ZERO,
+        }
+    }
 }
 
 impl SearchState {
@@ -135,49 +237,102 @@ impl SearchState {
         &mut self,
         request: SearchRequest,
         mut engines: Engines,
+        target: Found,
         wake: &Wake,
     ) -> Result<(), String> {
         engines.scopes = Some(self.scopes.client(wake));
-        self.start_worker(wake, move |cancel| {
-            search::run_best(request, engines, cancel.flag())
+        self.start_worker(wake, target, move |cancel, on_hit| {
+            search::run_best_with(request, engines, cancel.flag(), on_hit)
         })
     }
 
+    /// Runs `work`, which reports each hit to its callback; hits reach the file list in batches.
     fn start_worker(
         &mut self,
         wake: &Wake,
-        work: impl FnOnce(&CancelToken) -> SearchReport + Send + 'static,
+        target: Found,
+        work: impl FnOnce(&CancelToken, &mut dyn FnMut(&Path)) -> SearchReport + Send + 'static,
     ) -> Result<(), String> {
         if self.running() {
             return Err("Wait for the current search to finish.".into());
         }
         self.error = None;
         self.report = None;
-        self.selected = None;
+        self.found = None;
         let cancel = CancelToken::default();
         let token = cancel.clone();
+        let worker_wake = wake.clone();
+        let (tx, batches) = mpsc::channel();
         let task = tasks::spawn("advanced-search", wake, cancel.clone(), move || {
-            work(&token)
+            let mut batch = Vec::new();
+            let mut sent = Instant::now();
+            let report = work(&token, &mut |path| {
+                // A hit that vanished since it was found has no entry and is left out.
+                if let Ok(entry) = Entry::from_path(path) {
+                    batch.push(entry);
+                }
+                if sent.elapsed() >= BATCH_EVERY && !batch.is_empty() {
+                    sent = Instant::now();
+                    // Fails only once the state is gone, when nobody wants the results.
+                    if tx.send(std::mem::take(&mut batch)).is_ok() {
+                        worker_wake.request();
+                    }
+                }
+            });
+            // The task's own completion wakes the UI for this last batch.
+            if !batch.is_empty() {
+                tx.send(batch).ok();
+            }
+            report
         })
         .map_err(|error| error.to_string())?;
-        self.request = Some(Running { task, cancel });
+        // The page opens at once and fills as results come in.
+        self.found = Some(target.clone());
+        self.request = Some(Running {
+            task,
+            batches,
+            cancel,
+            started: Instant::now(),
+            target,
+        });
         Ok(())
+    }
+
+    /// Adds `entries` to the results waiting for the file list.
+    fn add_found(&mut self, target: &Found, entries: Vec<Entry>, elapsed: Duration) {
+        let found = self.found.get_or_insert_with(|| Found {
+            first: false,
+            ..target.clone()
+        });
+        found.entries.extend(entries);
+        found.elapsed = elapsed;
+    }
+
+    /// Results for the file list since the last call.
+    pub(crate) fn take_found(&mut self) -> Option<Found> {
+        self.found.take()
     }
 
     pub(crate) fn poll(&mut self) -> Option<String> {
         let mut notices = self.scopes.poll();
-        if let Some(result) = self
-            .request
-            .as_mut()
-            .and_then(|request| request.task.try_take())
-        {
-            self.request = None;
-            self.selected = None;
-            match result {
-                Ok(report) => self.report = Some(report),
-                Err(error) => notices.push(error.to_string()),
-            }
+        let Some(mut running) = self.request.take() else {
+            return self.notify(notices);
+        };
+        // Taken before the batches, so every batch sent before the end is read below.
+        let result = running.task.try_take();
+        let entries: Vec<Entry> = running.batches.try_iter().flatten().collect();
+        if !entries.is_empty() || result.is_some() {
+            self.add_found(&running.target, entries, running.started.elapsed());
         }
+        match result {
+            None => self.request = Some(running),
+            Some(Ok(report)) => self.report = Some(report),
+            Some(Err(error)) => notices.push(error.to_string()),
+        }
+        self.notify(notices)
+    }
+
+    fn notify(&mut self, notices: Vec<String>) -> Option<String> {
         if notices.is_empty() {
             None
         } else {
@@ -200,7 +355,7 @@ pub(crate) struct SavedSearch {
 }
 
 /// Turns the form into search options, resolving date and size presets.
-pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
+pub(super) fn options(f: &Form) -> Result<SearchOptions, (Field, String)> {
     use chrono::{Datelike, Local, NaiveDate, TimeZone};
     let midnight = |d: NaiveDate| -> Option<SystemTime> {
         Local
@@ -220,14 +375,19 @@ pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
             None,
         ),
         DatePreset::Custom => {
-            let parse = |s: &str, what: &str| -> Result<Option<NaiveDate>, String> {
+            let parse = |s: &str, what: &str| -> Result<Option<NaiveDate>, (Field, String)> {
                 let s = s.trim();
                 if s.is_empty() {
                     return Ok(None);
                 }
                 NaiveDate::parse_from_str(s, "%Y-%m-%d")
                     .map(Some)
-                    .map_err(|_| format!("The {what} date should look like 2024-12-31."))
+                    .map_err(|_| {
+                        (
+                            Field::Dates,
+                            format!("The {what} date should look like 2024-12-31."),
+                        )
+                    })
             };
             let from = parse(&f.date_from, "\"from\"")?;
             let to = parse(&f.date_to, "\"to\"")?;
@@ -248,7 +408,10 @@ pub(super) fn options(f: &Form) -> Result<SearchOptions, String> {
         SizePreset::Medium => (Some(MB), Some(128 * MB)),
         SizePreset::Large => (Some(128 * MB), Some(GB)),
         SizePreset::Huge => (Some(GB), None),
-        SizePreset::Custom => (parse_size(&f.size_min)?, parse_size(&f.size_max)?),
+        SizePreset::Custom => {
+            let size = |s: &str| parse_size(s).map_err(|e| (Field::Sizes, e));
+            (size(&f.size_min)?, size(&f.size_max)?)
+        }
     };
     Ok(SearchOptions {
         root: f.root.value().into_owned(),

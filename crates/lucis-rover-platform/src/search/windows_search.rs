@@ -37,7 +37,6 @@ const COLUMNS: usize = 3;
 const BATCH: usize = 64;
 const MAX_PATH_UNITS: usize = 32_768;
 const MAX_QUERY_UNITS: usize = 65_536;
-pub const MAX_NATIVE_ROWS: usize = 2_000;
 
 #[derive(Debug)]
 pub struct Hit {
@@ -146,9 +145,11 @@ fn indexed(url: &str) -> windows::core::Result<bool> {
     Ok(unsafe { scope.IncludedInCrawlScope(&url)? }.as_bool())
 }
 
-/// Runs an owned read. The sink handles rows and diagnostics on the calling thread.
+/// Runs an owned read of at most `max_rows` rows (0 = to the end). The sink handles rows and
+/// diagnostics on the calling thread.
 pub fn query(
     sql: &str,
+    max_rows: usize,
     sink: &mut dyn QuerySink,
     cancel: &AtomicBool,
 ) -> Result<QueryReport, String> {
@@ -160,7 +161,8 @@ pub fn query(
     }
     let _apartment = crate::com::Apartment::mta()
         .map_err(|error| format!("Windows Search COM initialization failed: {error}"))?;
-    query_initialized(sql, sink, cancel).map_err(|error| format!("Windows Search: {error}"))
+    query_initialized(sql, max_rows, sink, cancel)
+        .map_err(|error| format!("Windows Search: {error}"))
 }
 
 #[repr(C)]
@@ -492,6 +494,7 @@ impl Drop for Rows<'_> {
 
 fn query_initialized(
     sql: &str,
+    max_rows: usize,
     sink: &mut dyn QuerySink,
     cancel: &AtomicBool,
 ) -> Result<QueryReport, String> {
@@ -514,13 +517,14 @@ fn query_initialized(
         source
             .rows(sql)
             .map_err(|error| format!("Index command: {error}"))
-            .and_then(|rows| query_rows(&rows, sink, cancel))
+            .and_then(|rows| query_rows(&rows, max_rows, sink, cancel))
     };
     finish_report(result, source.close(), sink)
 }
 
 fn query_rows(
     rowset: &IRowset,
+    max_rows: usize,
     sink: &mut dyn QuerySink,
     cancel: &AtomicBool,
 ) -> Result<QueryReport, String> {
@@ -531,13 +535,14 @@ fn query_rows(
         });
     }
     let mut accessor = Accessor::new(rowset)?;
-    let result = read_rows(rowset, &accessor, sink, cancel);
+    let result = read_rows(rowset, &accessor, max_rows, sink, cancel);
     finish_report(result, accessor.close(), sink)
 }
 
 fn read_rows(
     rowset: &IRowset,
     accessor: &Accessor,
+    max_rows: usize,
     sink: &mut dyn QuerySink,
     cancel: &AtomicBool,
 ) -> Result<QueryReport, String> {
@@ -549,7 +554,12 @@ fn read_rows(
             report.cancelled = true;
             break;
         }
-        let (mut batch, status) = match Rows::fetch(rowset, BATCH.min(MAX_NATIVE_ROWS - visited)) {
+        let want = if max_rows == 0 {
+            BATCH
+        } else {
+            BATCH.min(max_rows - visited)
+        };
+        let (mut batch, status) = match Rows::fetch(rowset, want) {
             Ok(batch) => batch,
             Err(error) if visited != 0 => {
                 sink.error(error);
@@ -620,7 +630,7 @@ fn read_rows(
             sink.error(warning);
         }
         // SQL TOP uses this same cap; EOF at the cap cannot prove scoped coverage.
-        if visited == MAX_NATIVE_ROWS {
+        if max_rows != 0 && visited == max_rows {
             report.truncated = true;
         }
         if eof || warned || cleanup_failed || report.truncated || report.cancelled {

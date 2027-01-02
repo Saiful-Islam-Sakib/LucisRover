@@ -1,9 +1,9 @@
 //! "Compress to…": pick the archive name, format (ZIP, 7z, tar, tar.gz, tar.xz, tar.bz2), level
 //! and, for 7z, a password. The work runs as a background job in `zipjob.rs`.
 
-use egui::{Id, Modal, RichText, TextEdit};
+use egui::{Id, RichText, TextEdit};
 
-use crate::theme::{Theme, glyph};
+use crate::theme::{Theme, glyph, space};
 use crate::ui::widgets::{ghost_button, primary_button};
 use crate::zipjob::{PackFormat, PackLevel};
 
@@ -18,7 +18,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
     let t = Theme::get(ctx);
     let mut go = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut close = false;
-    let r = Modal::new(Id::unique("pack-dialog")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("pack-dialog")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.heading("Compress");
         ui.label(
@@ -29,7 +29,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
             ))
             .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(space::L);
         ui.label("Archive name");
         ui.horizontal(|ui| {
             let name = ui.add(TextEdit::singleline(&mut d.name).desired_width(340.0));
@@ -38,7 +38,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
             }
             ui.label(RichText::new(d.pack.format.ext()).color(t.muted));
         });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.label("Format");
         egui::ComboBox::from_id_salt("pack-format")
             .width(340.0)
@@ -48,7 +48,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
                     ui.selectable_value(&mut d.pack.format, f, f.label());
                 }
             });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.horizontal(|ui| {
             ui.label("Compression");
             let enabled = d.pack.format != PackFormat::Tar;
@@ -59,7 +59,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
             });
         });
         if d.pack.format == PackFormat::SevenZ {
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             ui.label("Password (optional)");
             ui.horizontal(|ui| {
                 ui.add(
@@ -81,16 +81,15 @@ pub(super) fn show(ctx: &egui::Context, d: &mut PackDialog) -> Outcome {
             }
         }
         if let Some(e) = &d.error {
-            ui.add_space(4.0);
+            ui.add_space(space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
+            if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                close = true;
+            }
             if primary_button(ui, &t, glyph::CHECK, "Compress").clicked() {
                 go = true;
-            }
-            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
-                close = true;
             }
         });
     });

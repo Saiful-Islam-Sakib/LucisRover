@@ -1,5 +1,6 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    ffi::OsStr,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -390,16 +391,7 @@ impl Pane {
         let entries = &self.entries;
         let o = self.options;
         self.view = (0..entries.len())
-            .filter(|&i| {
-                let e = &entries[i];
-                let protected = e.hidden && e.system;
-                let visible = if protected {
-                    o.show_protected
-                } else {
-                    o.show_hidden || !e.hidden
-                };
-                visible && filter::matches(&e.sort_name, &filter)
-            })
+            .filter(|&i| shown(&entries[i], o, &filter))
             .collect();
         let (sort, by) = (self.sort, self.group_by);
         if by == GroupBy::None {
@@ -455,6 +447,21 @@ impl Pane {
     /// Shows `entries` in place of the folder listing, keeping the selection and cursor on items
     /// that are still found. Navigating or [`Pane::end_results`] returns to the listing.
     pub fn show_results(&mut self, entries: Vec<Entry>, elapsed: Duration) {
+        let mut paths = HashSet::with_capacity(entries.len());
+        if self.results
+            && self.filter.is_empty()
+            && !self.view_dirty
+            && self.group_by == GroupBy::None
+            && entries.iter().all(|e| paths.insert(e.path.as_os_str()))
+        {
+            self.replace_results(entries);
+            self.staged = None;
+            self.state = LoadState::Ready {
+                elapsed,
+                skipped: 0,
+            };
+            return;
+        }
         let selected: HashSet<PathBuf> = self.selected_entries().map(|e| e.path.clone()).collect();
         let cursor = self.cursor.map(|i| self.entries[i].path.clone());
         if !self.results {
@@ -480,6 +487,118 @@ impl Pane {
         self.rebuild_view();
     }
 
+    /// Adds `entries` to the results on show (a search still finding more), keeping the
+    /// selection and cursor. Does nothing once the results have ended.
+    pub fn append_results(&mut self, entries: Vec<Entry>, elapsed: Duration) {
+        if !self.results {
+            return;
+        }
+        let start = self.entries.len();
+        for e in entries {
+            self.selected.push(false);
+            self.entries.push(e);
+        }
+        self.state = LoadState::Ready {
+            elapsed,
+            skipped: 0,
+        };
+        if self.group_by != GroupBy::None || self.view_dirty {
+            self.rebuild_view();
+        } else {
+            self.merge_into_view(start);
+        }
+    }
+
+    /// Places `entries[start..]` into the sorted, ungrouped view: sorts only those rows and
+    /// binary-searches each one's place, so long result lists update cheaply.
+    fn merge_into_view(&mut self, start: usize) {
+        let (entries, o, spec) = (&self.entries, self.options, self.sort);
+        let filter = self.filter.to_lowercase();
+        let cmp = |a: usize, b: usize| compare_with(&entries[a], &entries[b], spec, o.sort);
+        let mut added: Vec<usize> = (start..entries.len())
+            .filter(|&i| shown(&entries[i], o, &filter))
+            .collect();
+        added.sort_unstable_by(|&a, &b| cmp(a, b));
+        let old = std::mem::take(&mut self.view);
+        let mut view = Vec::with_capacity(old.len() + added.len());
+        let mut from = 0;
+        for y in added {
+            let at = from + old[from..].partition_point(|&x| !cmp(y, x).is_lt());
+            view.extend_from_slice(&old[from..at]);
+            view.push(y);
+            from = at;
+        }
+        view.extend_from_slice(&old[from..]);
+        self.view_pos = vec![NONE; entries.len()];
+        for (pos, &i) in view.iter().enumerate() {
+            self.view_pos[i] = pos;
+        }
+        self.view = view;
+        // Rows that are not shown must not stay selected, as in `rebuild_view`.
+        for i in start..self.entries.len() {
+            if self.view_pos[i] == NONE {
+                self.selected[i] = false;
+            }
+        }
+        if self.cursor.is_some_and(|c| self.view_pos[c] == NONE) {
+            self.cursor = None;
+        }
+        if self.anchor.is_some_and(|a| self.view_pos[a] == NONE) {
+            self.anchor = None;
+        }
+        self.last_rebuild = Some(Instant::now());
+    }
+
+    /// Replaces the results on show with `fresh` (one entry per path), keeping unchanged rows
+    /// where they are and merging in only what changed, instead of re-sorting every row.
+    fn replace_results(&mut self, fresh: Vec<Entry>) {
+        let entries = std::mem::take(&mut self.entries);
+        let selected = std::mem::take(&mut self.selected);
+        let view = std::mem::take(&mut self.view);
+        let (cursor, anchor) = (self.cursor.take(), self.anchor.take());
+        // Keyed by the raw path text: hashing a `Path` walks its components and is much slower.
+        let shown: HashMap<&OsStr, usize> = view
+            .iter()
+            .map(|&i| (entries[i].path.as_os_str(), i))
+            .collect();
+        let mut kept: Vec<Option<Entry>> = std::iter::repeat_with(|| None)
+            .take(entries.len())
+            .collect();
+        let mut added = Vec::new(); // (entry, selected, had the cursor)
+        for e in fresh {
+            match shown.get(e.path.as_os_str()) {
+                Some(&i) if entries[i] == e => kept[i] = Some(e),
+                Some(&i) => added.push((e, selected[i], cursor == Some(i))),
+                None => added.push((e, false, false)),
+            }
+        }
+        drop(shown);
+        for &i in &view {
+            if let Some(e) = kept[i].take() {
+                let at = self.entries.len();
+                self.view.push(at);
+                self.selected.push(selected[i]);
+                if cursor == Some(i) {
+                    self.cursor = Some(at);
+                }
+                if anchor == Some(i) {
+                    self.anchor = Some(at);
+                }
+                self.entries.push(e);
+            }
+        }
+        let start = self.entries.len();
+        for (e, chosen, had_cursor) in added {
+            if had_cursor {
+                self.cursor = Some(self.entries.len());
+                self.anchor = self.cursor;
+            }
+            self.selected.push(chosen);
+            self.entries.push(e);
+        }
+        self.merge_into_view(start);
+    }
+
     /// Leaves search results and lists the folder again.
     pub fn end_results(&mut self) {
         if self.results {
@@ -490,6 +609,11 @@ impl Pane {
 
     pub fn is_results(&self) -> bool {
         self.results
+    }
+
+    /// Every entry, in listing order, ignoring the type filter (to rebuild a results page).
+    pub fn all_entries(&self) -> &[Entry] {
+        &self.entries
     }
 
     // ---- view settings ----------------------------------------------------
@@ -713,6 +837,16 @@ impl Pane {
     }
 }
 
+/// Whether `e` passes the hidden/protected options and the type-to-filter text (lowercase).
+fn shown(e: &Entry, o: ViewOptions, filter: &str) -> bool {
+    let visible = if e.hidden && e.system {
+        o.show_protected
+    } else {
+        o.show_hidden || !e.hidden
+    };
+    visible && filter::matches(&e.sort_name, filter)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,6 +1026,134 @@ mod tests {
         wait(&mut p);
         assert!(!p.is_results());
         assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+    }
+
+    #[test]
+    fn appended_results_keep_the_selection_and_stop_once_ended() {
+        let t = fixture("append");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let named = |name: &str| {
+            p.entries
+                .iter()
+                .find(|e| e.display_name == name)
+                .unwrap()
+                .clone()
+        };
+        let (b, a1, dir) = (named("b.rs"), named("a1.txt"), named("dir"));
+        p.show_results(vec![b.clone()], Duration::ZERO);
+        p.select_all();
+        p.append_results(vec![a1.clone()], Duration::from_millis(5));
+        assert_eq!(names(&p), ["a1.txt", "b.rs"]);
+        assert_eq!(sel(&p), ["b.rs"]);
+        p.end_results();
+        p.append_results(vec![dir], Duration::ZERO);
+        wait(&mut p);
+        assert!(!p.is_results());
+        assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+    }
+
+    #[test]
+    fn appended_batches_sort_like_one_full_result_set() {
+        let t = fixture("merge");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let pick = |name: &str| {
+            p.entries
+                .iter()
+                .find(|e| e.display_name == name)
+                .unwrap()
+                .clone()
+        };
+        let (file, dir) = (pick("b.rs"), pick("dir"));
+        assert!(dir.is_dir && !file.is_dir);
+        let make = |i: usize| {
+            let mut e = if i % 7 == 0 {
+                dir.clone()
+            } else {
+                file.clone()
+            };
+            let name = format!("n{}", (i * 37) % 101);
+            e.name = name.clone().into();
+            e.display_name = name.clone();
+            e.sort_name = name.clone();
+            e.path = t.0.join(&name);
+            e.hidden = i % 11 == 0;
+            e
+        };
+        let all: Vec<Entry> = (0..101).map(make).collect();
+        let mut whole = Pane::new(|| {});
+        whole.navigate(t.0.clone());
+        wait(&mut whole);
+        whole.show_results(all.clone(), Duration::ZERO);
+        p.show_results(all[..10].to_vec(), Duration::ZERO);
+        p.click(0, false, false);
+        for batch in all[10..].chunks(13) {
+            p.append_results(batch.to_vec(), Duration::ZERO);
+        }
+        assert_eq!(names(&p), names(&whole));
+        assert_eq!(p.len(), 101 - 10, "hidden entries stay out of the view");
+        assert_eq!(sel(&p).len(), 1, "the selection survives appends");
+        for pos in 0..p.len() {
+            assert_eq!(p.view_pos[p.view[pos]], pos);
+        }
+    }
+
+    #[test]
+    fn replaced_results_match_a_full_rebuild_and_keep_the_selection() {
+        let t = fixture("replace");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let file = p.entries.iter().find(|e| !e.is_dir).unwrap().clone();
+        let make = |n: usize, size: u64, hidden: bool| {
+            let mut e = file.clone();
+            let name = format!("r{n:03}");
+            e.name = name.clone().into();
+            e.display_name = name.clone();
+            e.sort_name = name.clone();
+            e.path = t.0.join(&name);
+            e.size = Some(size);
+            e.hidden = hidden;
+            e
+        };
+        p.set_sort(SortSpec {
+            key: SortKey::Size,
+            ascending: true,
+        });
+        let before: Vec<Entry> = (0..60)
+            .map(|n| make(n, (n * 7 % 13) as u64, n % 9 == 0))
+            .collect();
+        p.show_results(before, Duration::ZERO);
+        let at = |p: &Pane, name: &str| names(p).iter().position(|n| n == name).unwrap();
+        p.click(at(&p, "r010"), false, false); // kept unchanged
+        p.click(at(&p, "r020"), true, false); // changes size, so moves
+        p.click(at(&p, "r030"), true, false); // removed
+        p.click(at(&p, "r040"), true, false); // becomes hidden
+        p.cursor_to(at(&p, "r020"), false, true);
+        let after: Vec<Entry> = (0..75)
+            .filter(|&n| n != 30)
+            .map(|n| match n {
+                20 => make(n, 99, false),
+                40 => make(n, (n * 7 % 13) as u64, true),
+                _ => make(n, (n * 7 % 13) as u64, n % 9 == 0),
+            })
+            .collect();
+        p.show_results(after.clone(), Duration::from_millis(3));
+        let mut whole = Pane::new(|| {});
+        whole.set_sort(p.sort);
+        whole.navigate(t.0.clone());
+        wait(&mut whole);
+        whole.show_results(after, Duration::ZERO);
+        assert_eq!(names(&p), names(&whole));
+        assert_eq!(sel(&p), ["r010", "r020"]);
+        assert_eq!(p.cursor_entry().unwrap().display_name, "r020");
+        assert_eq!(names(&p).last().unwrap(), "r020", "the changed row moved");
+        for pos in 0..p.len() {
+            assert_eq!(p.view_pos[p.view[pos]], pos);
+        }
     }
 
     #[test]

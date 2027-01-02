@@ -91,6 +91,7 @@ commands! {
     ViewSmallIcons("View: Small icons", &[k(CTRL_SHIFT, Key::Num4)], true) => dispatch_view_small_icons, Always;
     ViewColumns("View: Columns", &[k(CTRL_SHIFT, Key::Num5)], true) => dispatch_view_columns, Always;
     ViewDetails("View: Details", &[k(CTRL_SHIFT, Key::Num6)], true) => dispatch_view_details, Always;
+    ToggleSidebar("Collapse or expand the sidebar", &[k(CTRL_SHIFT, Key::B)], true) => dispatch_toggle_sidebar, Always;
     ToggleDetailsPane("Show or hide the details pane", &[k(ALT.plus(SHIFT), Key::P)], true) => dispatch_toggle_details_pane, Always;
     Back("Back", &[k(ALT, Key::ArrowLeft), k(NONE, Key::BrowserBack)], true) => dispatch_back, Always;
     Forward("Forward", &[k(ALT, Key::ArrowRight), k(NONE, Key::BrowserForward)], true) => dispatch_forward, Always;
@@ -109,6 +110,7 @@ commands! {
     ToggleFavorite("Bookmark this location", &[k(CTRL, Key::D)], true) => dispatch_toggle_favorite, Always;
     GoTo("Go to folder…", &[k(CTRL, Key::P)], true) => dispatch_go_to, Always;
     OpenStorage("Open storage dashboard", &[], true) => dispatch_open_storage, Always;
+    OpenRecycleBin("Open Recycle Bin", &[], true) => dispatch_open_recycle_bin, Always;
     FindDuplicates("Find duplicate files…", &[], true) => dispatch_find_duplicates, Always;
     DiskUsage("Disk usage (treemap)…", &[], true) => dispatch_disk_usage, Always;
     CompareFolders("Compare folders…", &[], true) => dispatch_compare_folders, Always;

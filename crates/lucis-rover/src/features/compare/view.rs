@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use egui::{Color32, FontId, Id, Modal, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::compare::{self, Action, Dir, Mode, State};
 
-use crate::theme::{self, Theme, glyph};
+use crate::theme::{self, Theme, glyph, space};
 use crate::ui::repaint::wake;
 use crate::ui::theme::status::{amber, blue, green};
 use crate::ui::widgets::{ghost_button, pill_at as pill, primary_button};
@@ -152,7 +152,7 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Compare) -> Outcome {
     let mut close = false;
     let mut open_file: Option<PathBuf> = None;
     let mut sync: Option<Vec<lucis_rover_ops::step::Step>> = None;
-    let r = Modal::new(Id::unique("compare-folders")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("compare-folders")).show(ctx, |ui| {
         ui.set_width(940.0);
         ui.horizontal(|ui| {
             ui.label(
@@ -160,21 +160,21 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Compare) -> Outcome {
                     .font(theme::icon_font(18.0))
                     .color(t.accent),
             );
-            ui.add_space(4.0);
+            ui.add_space(space::XS);
             ui.heading(if c.preview.is_some() {
                 "Review sync"
             } else {
                 "Compare folders"
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         if c.preview.is_some() {
             preview(ui, c, &t, &mut sync);
         } else {
             paths_row(ui, c, &t);
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             options_row(ui, c, &t);
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             if let Some(scan) = &c.scan {
                 scanning(ui, scan, &t);
             } else if let Some(e) = &c.error {
@@ -197,7 +197,7 @@ pub(super) fn show(ctx: &egui::Context, c: &mut Compare) -> Outcome {
             } else {
                 tree(ui, c, &t, &mut open_file);
             }
-            ui.add_space(10.0);
+            ui.add_space(space::L);
             footer(ui, c, &t, &mut close);
         }
     });
@@ -669,14 +669,14 @@ fn preview(
             ui.label(RichText::new(parts.join(" · ")).color(t.muted));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ghost_button(ui, t, Some(glyph::BACK), "Back", false).clicked() {
+                back = true;
+            }
+            ui.add_space(space::S);
             let ok = copy_n + trash_n > 0;
             let go = ui.add_enabled_ui(ok, |ui| primary_button(ui, t, glyph::SYNC, "Sync now"));
             if ok && go.inner.clicked() {
                 *sync = Some(compare::steps(items, &p.planned, &p.enabled, &l, &r));
-            }
-            ui.add_space(6.0);
-            if ghost_button(ui, t, Some(glyph::BACK), "Back", false).clicked() {
-                back = true;
             }
         });
     });

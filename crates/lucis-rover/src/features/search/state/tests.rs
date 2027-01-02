@@ -86,8 +86,9 @@ fn reopening_an_active_drawer_preserves_its_root() {
     let mut state = SearchState::default();
     state.toggle(root.clone());
     state
-        .start_worker(&wake, move |cancel| {
-            let mut report = search::run_best(query, Engines::default(), cancel.flag());
+        .start_worker(&wake, target(), move |cancel, on_hit| {
+            let mut report =
+                search::run_best_with(query, Engines::default(), cancel.flag(), on_hit);
             started_tx.send(()).unwrap();
             let deadline = Instant::now() + TIMEOUT;
             while !cancel.is_cancelled() {
@@ -107,7 +108,7 @@ fn reopening_an_active_drawer_preserves_its_root() {
     assert!(state.poll().is_none() && state.report.is_none());
     assert!(
         state
-            .start_worker(&Wake::new(|_| {}), |_| {
+            .start_worker(&Wake::new(|_| {}), target(), |_, _| {
                 panic!("An overlapping advanced search was started")
             })
             .is_err()
@@ -120,14 +121,6 @@ fn reopening_an_active_drawer_preserves_its_root() {
     assert!(report.cancelled && !report.indexed);
     assert_eq!(report.results.len(), 1);
     assert_eq!(report.results[0].path, fixture.0.join("right.rs"));
-    assert_eq!(report.results[0].size, Some(13));
-    assert!(
-        report.results[0]
-            .snippet
-            .as_ref()
-            .unwrap()
-            .contains("hello friend")
-    );
 }
 
 #[test]
@@ -139,10 +132,10 @@ fn closing_before_a_read_cancels_the_real_backend_and_polls_while_hidden() {
     state.toggle(fixture.0.clone());
     let query = request(&fixture.0);
     state
-        .start_worker(&Wake::new(|_| {}), move |cancel| {
+        .start_worker(&Wake::new(|_| {}), target(), move |cancel, on_hit| {
             started_tx.send(cancel.clone()).unwrap();
             release_rx.recv_timeout(TIMEOUT).unwrap();
-            search::run_best(query, Engines::default(), cancel.flag())
+            search::run_best_with(query, Engines::default(), cancel.flag(), on_hit)
         })
         .unwrap();
     let cancel = started_rx.recv_timeout(TIMEOUT).unwrap();
@@ -169,11 +162,11 @@ fn work_and_late_wake_failures_remain_visible_while_closed_and_allow_retry() {
         });
         let query = request(&fixture.0);
         state
-            .start_worker(&wake, move |cancel| {
+            .start_worker(&wake, target(), move |cancel, on_hit| {
                 if !late {
                     panic!("advanced search work failure");
                 }
-                search::run_best(query, Engines::default(), cancel.flag())
+                search::run_best_with(query, Engines::default(), cancel.flag(), on_hit)
             })
             .unwrap();
         state.close();
@@ -185,13 +178,24 @@ fn work_and_late_wake_failures_remain_visible_while_closed_and_allow_retry() {
         assert!(state.poll().is_none() && state.error.is_some());
 
         state
-            .start(request(&fixture.0), Engines::default(), &Wake::new(|_| {}))
+            .start(
+                request(&fixture.0),
+                Engines::default(),
+                target(),
+                &Wake::new(|_| {}),
+            )
             .unwrap();
         assert!(state.error.is_none());
         assert!(finish(&mut state).is_empty());
         let report = state.report.as_ref().unwrap();
         assert_eq!(report.results.len(), 1);
         assert_eq!(report.results[0].path, fixture.0.join("right.rs"));
+        // The file list gets the same hit as a full entry, once.
+        let found = state.take_found().unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(found.entries[0].path, fixture.0.join("right.rs"));
+        assert_eq!(found.entries[0].size, Some(13));
+        assert!(state.take_found().is_none());
     }
 }
 
@@ -201,16 +205,17 @@ fn real_directory_failures_keep_the_report_diagnostics_after_repeated_queries() 
     let mut state = SearchState::default();
     let wake = Wake::new(|_| {});
     state
-        .start(request(&fixture.0), Engines::default(), &wake)
+        .start(request(&fixture.0), Engines::default(), target(), &wake)
         .unwrap();
     assert!(finish(&mut state).is_empty());
     assert_eq!(state.report.as_ref().unwrap().results.len(), 1);
-    state.selected = Some(0);
     let missing = fixture.0.join("missing");
     state
-        .start(request(&missing), Engines::default(), &wake)
+        .start(request(&missing), Engines::default(), target(), &wake)
         .unwrap();
-    assert!(state.report.is_none() && state.selected.is_none());
+    // The page opens at once, empty.
+    let opened = state.take_found().unwrap();
+    assert!(state.report.is_none() && opened.first && opened.entries.is_empty());
     assert!(finish(&mut state).is_empty());
     let report = state.report.as_ref().unwrap();
     assert!(report.results.is_empty() && !report.cancelled && !report.indexed);
@@ -218,6 +223,55 @@ fn real_directory_failures_keep_the_report_diagnostics_after_repeated_queries() 
     assert_eq!(report.errors.len(), 1);
     assert!(report.errors[0].contains(&missing.display().to_string()));
     assert!(state.error.is_none());
+}
+
+#[test]
+fn results_reach_the_list_in_batches_while_the_search_runs() {
+    let fixture = Fixture::new();
+    let (a, b, c) = (
+        fixture.0.join("left.rs"),
+        fixture.0.join("right.rs"),
+        fixture.0.join("ignored.txt"),
+    );
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut state = SearchState::default();
+    let hits = [a.clone(), b.clone()];
+    let last = c.clone();
+    state
+        .start_worker(&Wake::new(|_| {}), target(), move |_, on_hit| {
+            on_hit(&hits[0]);
+            thread::sleep(BATCH_EVERY + Duration::from_millis(20));
+            on_hit(&hits[1]);
+            release_rx.recv_timeout(TIMEOUT).unwrap();
+            on_hit(&last);
+            SearchReport::default()
+        })
+        .unwrap();
+    let opened = state.take_found().unwrap();
+    assert!(opened.first && opened.entries.is_empty());
+    let deadline = Instant::now() + TIMEOUT;
+    let batch = loop {
+        state.poll();
+        if let Some(found) = state.take_found() {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "No batch arrived");
+        thread::sleep(Duration::from_millis(1));
+    };
+    let paths = |found: &Found| {
+        found
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(!batch.first && state.running());
+    assert_eq!(paths(&batch), [a, b]);
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut state).is_empty());
+    let rest = state.take_found().unwrap();
+    assert!(!rest.first);
+    assert_eq!(paths(&rest), [c]);
 }
 
 #[test]
@@ -247,6 +301,7 @@ fn hidden_search_drives_owned_scope_reads_and_preserves_failed_source_walk_resul
                 windows_search: true,
                 ..Engines::default()
             },
+            target(),
             &Wake::new(|_| {}),
         )
         .unwrap();
@@ -338,6 +393,7 @@ fn saved_literal_search_root_does_not_read_its_trimmed_sibling() {
         .start(
             SearchRequest::new(options(&state.form).unwrap()).unwrap(),
             Engines::default(),
+            target(),
             &Wake::new(|_| {}),
         )
         .unwrap();
@@ -390,6 +446,7 @@ fn selected_native_search_root_survives_restart_until_explicitly_edited() {
             .start(
                 SearchRequest::new(options(&state.form).unwrap()).unwrap(),
                 Engines::default(),
+                target(),
                 &Wake::new(|_| {}),
             )
             .unwrap();
@@ -401,4 +458,108 @@ fn selected_native_search_root_survives_restart_until_explicitly_edited() {
     }
     assert_eq!(fs::read(&selected).unwrap(), b"selected friend\n");
     assert_eq!(fs::read(&foreign).unwrap(), b"foreign friend\n");
+}
+
+#[test]
+fn an_empty_folder_searches_the_current_folder() {
+    let current = PathBuf::from(r"C:\current");
+    let f = Form {
+        name_pattern: "*.rs".into(),
+        ..Form::default()
+    };
+    assert_eq!(
+        super::request(&f, current.clone()).ok().unwrap().root,
+        current
+    );
+    let typed = Form {
+        root: PathBuf::from(r"C:\typed").into(),
+        ..f
+    };
+    assert_eq!(
+        super::request(&typed, current).ok().unwrap().root,
+        PathBuf::from(r"C:\typed")
+    );
+}
+
+#[test]
+fn form_errors_name_their_field_and_hide_after_an_edit() {
+    let current = PathBuf::from(r"C:\current");
+    let field = |f: &Form| super::request(f, current.clone()).err().map(|e| e.0);
+    assert_eq!(field(&Form::default()), Some(Field::Criteria));
+    let regex = Form {
+        content_pattern: "(".into(),
+        regex: true,
+        ..Form::default()
+    };
+    assert_eq!(field(&regex), Some(Field::Content));
+    let dates = Form {
+        date: DatePreset::Custom,
+        date_from: "2024-02-01".into(),
+        date_to: "2024-01-01".into(),
+        ..Form::default()
+    };
+    assert_eq!(field(&dates), Some(Field::Dates));
+    let bad_date = Form {
+        date_from: "01/02/2024".into(),
+        ..dates
+    };
+    assert_eq!(field(&bad_date), Some(Field::Dates));
+    let sizes = Form {
+        size: SizePreset::Custom,
+        size_min: "10 MB".into(),
+        size_max: "1 MB".into(),
+        ..Form::default()
+    };
+    assert_eq!(field(&sizes), Some(Field::Sizes));
+    let bad_size = Form {
+        size_max: "lots".into(),
+        ..sizes
+    };
+    assert_eq!(field(&bad_size), Some(Field::Sizes));
+    assert_eq!(field(&Form::default()), Some(Field::Criteria));
+    let no_root = Form {
+        name_pattern: "x".into(),
+        ..Form::default()
+    };
+    assert_eq!(
+        super::request(&no_root, PathBuf::new()).err().map(|e| e.0),
+        Some(Field::Root)
+    );
+
+    let mut state = SearchState::default();
+    let (field, message) = super::request(&state.form, current.clone()).err().unwrap();
+    state.invalid = Some(Invalid {
+        field,
+        message,
+        form: state.form.clone(),
+    });
+    assert!(state.invalid_at(Field::Criteria).is_some());
+    assert!(state.invalid_at(Field::Root).is_none());
+    state.form.name_pattern.push('a');
+    assert!(state.invalid_at(Field::Criteria).is_none());
+}
+
+/// Where test searches would be shown: side 0, tab 0.
+fn target() -> Found {
+    Found::target(&Form::default(), PathBuf::new(), 0, 0)
+}
+
+#[test]
+fn the_results_page_is_named_after_the_search_and_hovers_plain_text_only() {
+    let mut f = Form {
+        content_pattern: " next steps ".into(),
+        ..Form::default()
+    };
+    let found = Found::target(&f, PathBuf::from(r"C:\owned"), 1, 7);
+    assert_eq!(found.label, "Search in files: next steps");
+    assert_eq!(found.content_terms, ["next steps"]);
+    assert_eq!((found.side, found.tab), (1, 7));
+    f.name_pattern = "report".into();
+    f.regex = true;
+    let found = Found::target(&f, PathBuf::new(), 0, 0);
+    assert_eq!(found.label, "Search in files: report");
+    assert!(
+        found.content_terms.is_empty(),
+        "a regex has no literal terms"
+    );
 }

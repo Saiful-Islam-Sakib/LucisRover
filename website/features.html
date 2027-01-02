@@ -76,7 +76,7 @@
               <li><b>Tabs</b> with reopen-closed-tab <kbd>Ctrl+Shift+T</kbd> and session restore</li>
               <li><b>Editable breadcrumbs</b> with path completion and <b>Go to folder</b> <kbd>Ctrl+P</kbd></li>
               <li><b>Details pane</b> <kbd>Alt+Shift+P</kbd> with text, code and image previews</li>
-              <li><b>Bookmarks, recent places</b> and a sidebar you can arrange</li>
+              <li><b>Bookmarks, recent places</b> and a sidebar you can arrange, clear or collapse to icons <kbd>Ctrl+Shift+B</kbd></li>
             </ul>
           </div>
           <figure class="shot"><a href="assets/screenshots/main.jpg"><img src="assets/screenshots/main.jpg" width="1800" height="1140" loading="lazy" alt="Main window in Details view with sidebar, breadcrumbs and a README preview in the details pane"></a><figcaption>Details view with the details pane previewing a Markdown file</figcaption></figure>
@@ -122,7 +122,7 @@
             <p>Every action is one search away, and a real terminal can sit under your files and follow the folder you are in.</p>
             <ul>
               <li><b>Command palette</b> <kbd>Ctrl+Shift+P</kbd> — run any of 80+ commands by name</li>
-              <li><b>Terminal panel</b> <kbd>Ctrl+`</kbd> running PowerShell in the current folder</li>
+              <li><b>Terminal panel</b> <kbd>Ctrl+`</kbd> with tabs for PowerShell, Command Prompt, Git Bash and each WSL distribution, opened in the current folder</li>
               <li>Open an external terminal here <kbd>Ctrl+Shift+`</kbd>, or a new window as administrator</li>
               <li>Every shortcut is <b>rebindable</b> in Settings</li>
             </ul>
@@ -157,7 +157,7 @@
           <div class="copy">
             <h3>Search by name, content, type, date and size</h3>
             <div class="badges"><span class="badge built">Built in</span><span class="badge opt">Everything / Windows Search optional</span></div>
-            <p>Start typing for an instant filter <kbd>Ctrl+F</kbd>, or open <b>Search in files</b> <kbd>Ctrl+Shift+F</kbd> for recursive and content search with filters.</p>
+            <p>Start typing for an instant filter <kbd>Ctrl+F</kbd>, or open <b>Search in files</b> <kbd>Ctrl+Shift+F</kbd> for recursive and content search with filters; the results fill the file list, where you can sort them and work on them like any folder.</p>
             <ul>
               <li><b>Name index</b> with a fast NTFS MFT reader for whole-drive search</li>
               <li><b>Content index</b> for text, code, Office documents and PDFs</li>
@@ -166,7 +166,7 @@
               <li>Uses <b>Everything</b> or <b>Windows Search</b> when available</li>
             </ul>
           </div>
-          <figure class="shot"><a href="assets/screenshots/search.jpg"><img src="assets/screenshots/search.jpg" width="1800" height="1140" loading="lazy" alt="Search in files drawer with folder, file name, containing text and filter fields and one result"></a><figcaption>Search in files with name, content and filter fields</figcaption></figure>
+          <figure class="shot"><a href="assets/screenshots/search.jpg"><img src="assets/screenshots/search.jpg" width="1800" height="1140" loading="lazy" alt="Search in files panel beside its results in the file list"></a><figcaption>Search in files with name, content and filter fields</figcaption></figure>
         </div>
 
         <div class="showcase flip">
@@ -264,6 +264,7 @@
             <p>Delete goes to the Recycle Bin with an <b>Undo</b> toast. Copies, moves, renames and new folders are recorded in a journal, so <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> keep working after you close the app.</p>
             <ul>
               <li>Permanent delete <kbd>Shift+Delete</kbd> always confirms</li>
+              <li>A <b>Recycle Bin</b> page in the sidebar to restore, delete or empty</li>
               <li>Undo refuses to touch files that changed since — no wrong-file surprises</li>
               <li>Shows which program holds a locked file, and can ask it to close</li>
             </ul>
@@ -422,7 +423,7 @@
             <ul>
               <li><b>System, Light and Dark</b> themes that follow Windows</li>
               <li>Default, Midnight, Graphite, Nord, Solarized, Mocha, Forest and <b>High contrast</b></li>
-              <li>Accent and folder colors, density, icon and font choices, zoom</li>
+              <li>16 accent presets or any custom color, folder colors, density, icon and font choices, zoom</li>
               <li>Readable in every scheme: secondary text and status colours reach 4.5:1 and control edges 3:1, with glass and any accent</li>
               <li>Searchable Settings with “find a setting”</li>
             </ul>
@@ -496,7 +497,7 @@
               <tr><td>Tabs</td><td class="yes">✓</td><td class="yes">✓</td></tr>
               <tr><td>Dual panes and Miller columns</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Command palette and rebindable shortcuts</td><td class="no">—</td><td class="yes">✓</td></tr>
-              <tr><td>Built-in terminal panel</td><td class="no">—</td><td class="yes">✓</td></tr>
+              <tr><td>Built-in terminal panel with several shells in tabs</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Conflict decisions before a copy starts</td><td class="part">During copy</td><td class="yes">✓</td></tr>
               <tr><td>Transfer queue with copy verification</td><td class="no">—</td><td class="yes">✓</td></tr>
               <tr><td>Undo after closing the window</td><td class="no">—</td><td class="yes">✓</td></tr>

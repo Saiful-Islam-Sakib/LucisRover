@@ -2,7 +2,7 @@
 //! or `tag:red`). They're listed in the sidebar and open as a tab whose contents are the live
 //! results, kept up to date from the file-name index, and come back with the tab after a restart.
 
-use egui::{Id, Modal, RichText, Sense, TextEdit, Ui};
+use egui::{Id, RichText, Sense, TextEdit, Ui};
 
 use crate::navtree::{self, Expand};
 use crate::theme::{self, Theme, glyph};
@@ -71,7 +71,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
     let t = Theme::get(ctx);
     let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut close = false;
-    let r = Modal::new(Id::unique("search-folder")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("search-folder")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading(if d.editing.is_some() {
             "Saved search"
@@ -82,13 +82,13 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
             RichText::new("Opens like a folder that always shows the current results.")
                 .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(crate::theme::space::L);
         ui.label("Name");
         let name = ui.add(TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
         if std::mem::take(&mut d.focus) {
             name.request_focus();
         }
-        ui.add_space(6.0);
+        ui.add_space(crate::theme::space::S);
         ui.label("Search");
         ui.add(
             TextEdit::singleline(&mut d.query)
@@ -101,16 +101,15 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
                 .color(t.muted),
         );
         if let Some(e) = &d.error {
-            ui.add_space(4.0);
+            ui.add_space(crate::theme::space::M);
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
         }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
+            if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                close = true;
+            }
             if primary_button(ui, &t, glyph::CHECK, "Save").clicked() {
                 save = true;
-            }
-            if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked() {
-                close = true;
             }
         });
     });

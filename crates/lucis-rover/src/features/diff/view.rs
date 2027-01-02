@@ -5,14 +5,14 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, FontId, Id, Key, Layout, Modal, Modifiers, Pos2, Rect, RichText, Sense, Stroke,
-    Ui, UiBuilder, Vec2,
+    Align, Color32, FontId, Id, Key, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
 };
 use lucis_rover_core::format::{format_size, format_time};
 use lucis_rover_ops::textdiff::{Kind, Options};
 
 use crate::services::highlight::Span;
-use crate::theme::{self, Theme, glyph};
+use crate::theme::{self, Theme, glyph, space};
 use crate::ui::repaint::wake;
 use crate::ui::theme::status::{amber, green, red};
 use crate::ui::widgets::{ghost_button, pill, primary_button};
@@ -96,17 +96,25 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
     if let Some(p) = d.confirm
         && !quit_modal
     {
-        let r = Modal::new(Id::unique("file-diff-confirm")).show(ctx, |ui| {
+        let r = crate::ui::widgets::modal(ctx, Id::unique("file-diff-confirm")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading("Save changes?");
-            ui.add_space(6.0);
-            ui.label("The files have changes that haven't been saved.");
+            ui.label(
+                RichText::new("The files have changes that haven't been saved.").color(t.muted),
+            );
             if mutations_busy {
-                ui.label("Wait for Properties and storage changes to finish before saving.");
+                ui.add_space(space::M);
+                crate::ui::widgets::message_bar(
+                    ui,
+                    crate::ui::widgets::Severity::Info,
+                    "Wait for Properties and storage changes to finish before saving.",
+                );
             }
-            ui.add_space(12.0);
             let mut choice = None;
-            ui.horizontal(|ui| {
+            crate::ui::widgets::dialog_buttons(ui, |ui| {
+                if ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                    d.confirm = None;
+                }
                 if ui
                     .add_enabled_ui(!mutations_busy, |ui| {
                         primary_button(ui, &t, glyph::CHECK, "Save")
@@ -116,20 +124,8 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
                 {
                     choice = Some(true);
                 }
-                if ghost_button(
-                    ui,
-                    &t,
-                    Some(crate::theme::glyph::DELETE),
-                    "Don't save",
-                    false,
-                )
-                .clicked()
-                {
+                if ghost_button(ui, &t, Some(glyph::DELETE), "Don't save", false).clicked() {
                     choice = Some(false);
-                }
-                if ghost_button(ui, &t, Some(crate::theme::glyph::CLOSE), "Cancel", false).clicked()
-                {
-                    d.confirm = None;
                 }
             });
             choice

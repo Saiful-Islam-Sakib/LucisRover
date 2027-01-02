@@ -54,6 +54,20 @@ pub(in crate::features::settings) fn row(
     crate::ui::widgets::setting_row(ui, t, title, desc, control);
 }
 
+/// [`row`] with the control on its own line under the text.
+pub(in crate::features::settings) fn row_below(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    if !shown(ui, t, &format!("{title} {desc}")) {
+        return;
+    }
+    crate::ui::widgets::setting_row_below(ui, t, title, desc, control);
+}
+
 pub(in crate::features::settings) fn toggle(
     ui: &mut Ui,
     t: &Theme,
@@ -101,7 +115,7 @@ fn optional_toggle_inner(
     control_rect
 }
 
-pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
+pub(in crate::features::settings) fn choice<T: Clone + PartialEq>(
     ui: &mut Ui,
     t: &Theme,
     title: &str,
@@ -120,7 +134,7 @@ pub(in crate::features::settings) fn choice<T: Copy + PartialEq>(
             .width(170.0)
             .show_ui(ui, |ui| {
                 for (v, l) in options {
-                    ui.selectable_value(value, *v, *l);
+                    ui.selectable_value(value, v.clone(), *l);
                 }
             });
     });
@@ -235,28 +249,36 @@ pub(in crate::features::settings) fn cards<T: Copy + PartialEq>(
     });
 }
 
-pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 8] = [
-    [0x3b, 0x82, 0xf6],
-    [0x8b, 0x5c, 0xf6],
-    [0xec, 0x48, 0x99],
+pub(in crate::features::settings) const ACCENT_PRESETS: [[u8; 3]; 16] = [
     [0xef, 0x44, 0x44],
+    [0xf9, 0x73, 0x16],
     [0xf5, 0x9e, 0x0b],
+    [0x84, 0xcc, 0x16],
     [0x22, 0xc5, 0x5e],
+    [0x10, 0xb9, 0x81],
     [0x14, 0xb8, 0xa6],
+    [0x06, 0xb6, 0xd4],
+    [0x0e, 0xa5, 0xe9],
+    [0x3b, 0x82, 0xf6],
+    [0x63, 0x66, 0xf1],
+    [0x8b, 0x5c, 0xf6],
+    [0xd9, 0x46, 0xef],
+    [0xec, 0x48, 0x99],
+    [0xf4, 0x3f, 0x5e],
     [0x64, 0x74, 0x8b],
 ];
 
 /// A color button plus preset dots (right-to-left row).
+/// The presets, then the colour button; drawn left to right under a [`row_below`] title.
 pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color: &mut [u8; 3]) {
-    ui.color_edit_button_srgb(color);
-    ui.add_space(6.0);
-    for c in ACCENT_PRESETS.iter().rev() {
-        let (r, resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+    ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
+    for c in ACCENT_PRESETS.iter() {
+        let (r, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
         let col = Color32::from_rgb(c[0], c[1], c[2]);
-        ui.painter().circle_filled(r.center(), 9.0, col);
+        ui.painter().circle_filled(r.center(), 7.0, col);
         if *color == *c {
             ui.painter()
-                .circle_stroke(r.center(), 9.5, Stroke::new(2.0, t.text));
+                .circle_stroke(r.center(), 7.5, Stroke::new(2.0, t.text));
         }
         if resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -265,9 +287,41 @@ pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color:
             *color = *c;
         }
     }
+    ui.add_space(crate::theme::space::S);
+    ui.color_edit_button_srgb(color);
 }
 
 /// A setting row with a slider; returns whether the value changed.
+/// A whole-number setting typed into a field. Only digits are kept; an empty field leaves the
+/// value as it was.
+pub(in crate::features::settings) fn number_row(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut usize,
+) {
+    row(ui, t, title, desc, |ui| {
+        // The typed text stays while the field has focus, so it can be emptied and retyped.
+        let id = ui.make_persistent_id(("number-row", title));
+        let mut text = ui
+            .data(|d| d.get_temp::<String>(id))
+            .unwrap_or_else(|| value.to_string());
+        let response = crate::ui::widgets::field(ui, t, title, &mut text, "0", None, 110.0);
+        if response.changed() {
+            text.retain(|c| c.is_ascii_digit());
+            if let Ok(n) = text.parse() {
+                *value = n;
+            }
+        }
+        if response.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    });
+}
+
 pub(in crate::features::settings) fn slider_row(
     ui: &mut Ui,
     t: &Theme,

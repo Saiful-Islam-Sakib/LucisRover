@@ -4,7 +4,7 @@ Lucis Rover is an open-source (Apache-2.0) file and storage manager for **Window
 written in Rust (edition 2024) with egui/eframe. The default renderer is glow. wgpu is used
 automatically in Windows Sandbox and RDP sessions, and in CI. Plugins are WebAssembly modules run
 by wasmi. It is a standalone app, not an Explorer shell replacement. The repository is public
-on GitHub. The latest release is **v0.1.2**. The app version lives only in
+on GitHub. The latest release is **v0.3.0**. The app version lives only in
 `crates/lucis-rover/Cargo.toml`, and every other crate stays at 0.1.0.
 
 Most of the project was built by GitHub Copilot CLI. Its transcript was lost: the org policy
@@ -192,8 +192,8 @@ view** (`box_search` has none). Larger features may split these into subfolders.
 - Release notes: the workflow's automatic commit-subject notes are fine. Write
   `docs/release-notes/vX.Y.Z.md` only when the owner asks.
 - The app updates from GitHub `/releases/latest`, which never returns an RC.
-- Local refs may be stale: local `master` and the tags can lag `origin`, because v0.1.2 hasn't
-  been fetched. Check against `origin` before reasoning about release state.
+- Local refs may be stale: local `master` and the tags can lag `origin`. Check against `origin`
+  before reasoning about release state.
 
 ## Documentation state
 

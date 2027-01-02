@@ -126,6 +126,22 @@ pub(crate) fn progress_row(ui: &mut Ui, label: &str, fraction: Option<f32>, deta
     });
 }
 
+/// 0 to 1: how far the busy indicator `id` has faded in. `after` is how long until it should
+/// show (`None` while nothing runs). It fades over 150 ms, or at once when Windows' "Animation
+/// effects" is off.
+pub(crate) fn busy_fade(ui: &Ui, id: egui::Id, after: Option<std::time::Duration>) -> f32 {
+    let on = match after {
+        Some(wait) if !wait.is_zero() => {
+            ui.ctx().request_repaint_after(wait);
+            false
+        }
+        Some(_) => true,
+        None => false,
+    };
+    let time = if motion() { 0.15 } else { 0.0 };
+    ui.ctx().animate_bool_with_time(id, on, time)
+}
+
 /// A small ring for buttons and tight status rows, sized `size` px.
 pub(crate) fn busy_ring(ui: &mut Ui, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());

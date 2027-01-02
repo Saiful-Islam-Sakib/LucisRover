@@ -1,8 +1,52 @@
 //! Reusable sidebar rows, headings and drive-capacity bars.
 
+use super::ButtonRole;
 use crate::fonts;
 use crate::theme::{Theme, galley, gloss_fill, glyph, hover_fill, paint_glyph, paint_text};
-use egui::{FontId, Id, Pos2, Rect, Response, Sense, Ui, Vec2};
+use egui::{FontId, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+
+/// Content width of the collapsed sidebar: one icon column, centred where expanded rows put a
+/// top-level icon (so dots painted beside a row's icon, such as tag colours, still line up).
+pub const RAIL_W: f32 = 56.0;
+
+fn rail_id() -> Id {
+    Id::unique("sidebar-rail")
+}
+
+fn rail_tip_id() -> Id {
+    Id::unique("sidebar-rail-tip")
+}
+
+/// Set while the collapsed sidebar draws: `side_item`, `side_heading` and `navtree::tree_row`
+/// then draw their icon-only rail form, with the label as tooltip and accessible name.
+/// Turning it off shows the hovered row's label, unless the caller gave the row its own tooltip.
+pub fn set_rail(ctx: &egui::Context, on: bool) {
+    let pending = ctx.data_mut(|d| {
+        let tip = d.get_temp::<(Response, String)>(rail_tip_id());
+        d.remove::<(Response, String)>(rail_tip_id());
+        tip
+    });
+    if !on
+        && let Some((resp, label)) = pending
+        && egui::Tooltip::next_tooltip_id(ctx, resp.id) == egui::Tooltip::tooltip_id(resp.id, 0)
+    {
+        resp.on_hover_text(label);
+    }
+    ctx.data_mut(|d| d.insert_temp(rail_id(), on));
+}
+
+/// A rail row's label tooltip waits until the sidebar is drawn, so one with its own tooltip
+/// shows a single one.
+pub(crate) fn rail_tip(resp: &Response, label: &str) {
+    if resp.hovered() {
+        resp.ctx
+            .data_mut(|d| d.insert_temp(rail_tip_id(), (resp.clone(), label.to_owned())));
+    }
+}
+
+pub fn rail(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(rail_id())).unwrap_or(false)
+}
 
 /// A sidebar row: icon, label, optional right-aligned badge; the active row gets the accent bar.
 pub fn side_item(ui: &mut Ui, g: char, label: &str, active: bool, badge: Option<&str>) -> Response {
@@ -29,6 +73,11 @@ pub fn side_item(ui: &mut Ui, g: char, label: &str, active: bool, badge: Option<
     } else {
         (t.text, t.muted)
     };
+    if rail(ui.ctx()) {
+        paint_glyph(ui, rect.center(), g, 16.0, ic);
+        rail_tip(&resp, label);
+        return resp.button_role(label);
+    }
     paint_glyph(
         ui,
         Pos2::new(rect.left() + 20.0, rect.center().y),
@@ -62,12 +111,46 @@ pub fn side_item(ui: &mut Ui, g: char, label: &str, active: bool, badge: Option<
 
 /// A collapsible sidebar section heading; returns whether the section is open.
 pub fn side_heading(ui: &mut Ui, label: &str) -> bool {
+    side_heading_with(ui, label, None).0
+}
+
+/// [`side_heading`] with an optional trailing action: an icon button (glyph, tooltip) shown
+/// beside the chevron while the heading is hovered or the button has keyboard focus.
+/// Returns (section open, action clicked).
+pub fn side_heading_with(ui: &mut Ui, label: &str, action: Option<(char, &str)>) -> (bool, bool) {
     let t = Theme::get(ui.ctx());
+    if rail(ui.ctx()) {
+        // Collapsed: a short divider instead of the heading; every section shows.
+        ui.add_space(6.0);
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().hline(
+            rect.left() + 12.0..=rect.right() - 12.0,
+            rect.center().y,
+            Stroke::new(1.0, t.line),
+        );
+        ui.add_space(6.0);
+        return (true, false);
+    }
     let id = Id::unique(("side-heading", label));
     let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
     ui.add_space(14.0);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+    let mut acted = false;
+    if let Some((g, tip)) = action {
+        let at = Rect::from_center_size(
+            Pos2::new(rect.right() - 38.0, rect.center().y),
+            Vec2::splat(20.0),
+        );
+        let b = ui.interact(at, id.with("action"), Sense::click());
+        if ui.rect_contains_pointer(rect) || b.has_focus() {
+            hover_fill(ui, at, &b, &t, 4);
+            let c = if b.hovered() { t.text } else { t.muted };
+            paint_glyph(ui, at.center(), g, 12.0, c);
+        }
+        acted = b.on_hover_text(tip).button_role(tip).clicked();
+    }
     let color = if resp.hovered() { t.text } else { t.muted };
     paint_text(
         ui,
@@ -93,7 +176,7 @@ pub fn side_heading(ui: &mut Ui, label: &str) -> bool {
         ui.data_mut(|d| d.insert_temp(id, open));
     }
     ui.add_space(2.0);
-    open
+    (open, acted)
 }
 
 /// A 3 px capacity bar like the mockup's drive rows.

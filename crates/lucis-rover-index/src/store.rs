@@ -401,29 +401,43 @@ impl Index {
             if i % 65_536 == 0 && cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            let r = &self.recs[i];
-            if r.flags & F_DELETED != 0 || r.parent == NONE {
-                continue;
-            }
-            let hidden = r.flags & F_HIDDEN != 0;
-            if hidden && !vis.hidden || hidden && r.flags & F_SYSTEM != 0 && !vis.protected {
-                continue;
-            }
-            cand.i = i as u32;
-            cand.path_ok = false;
-            if !q.matches(&mut cand) {
-                continue;
-            }
-            if let Some(s) = scope
-                && !self.is_within(i as u32, s)
-            {
-                continue;
-            }
-            if self.is_live(i as u32) {
+            if self.accepts(q, scope, vis, &mut cand, i as u32) {
                 out.push(i as u32);
             }
         }
         Some(out)
+    }
+
+    /// Whether [`Index::search`] would find item `i`.
+    pub fn matches(&self, q: &Query, scope: Option<u32>, vis: Visibility, i: u32) -> bool {
+        let mut cand = Cand {
+            ix: self,
+            i,
+            path: String::new(),
+            path_ok: false,
+        };
+        self.accepts(q, scope, vis, &mut cand, i)
+    }
+
+    fn accepts(
+        &self,
+        q: &Query,
+        scope: Option<u32>,
+        vis: Visibility,
+        cand: &mut Cand<'_>,
+        i: u32,
+    ) -> bool {
+        let r = &self.recs[i as usize];
+        if r.flags & F_DELETED != 0 || r.parent == NONE {
+            return false;
+        }
+        let hidden = r.flags & F_HIDDEN != 0;
+        if hidden && !vis.hidden || hidden && r.flags & F_SYSTEM != 0 && !vis.protected {
+            return false;
+        }
+        cand.i = i;
+        cand.path_ok = false;
+        q.matches(cand) && scope.is_none_or(|s| self.is_within(i, s)) && self.is_live(i)
     }
 
     /// True if `ancestor` is a (strict) ancestor of `i`.

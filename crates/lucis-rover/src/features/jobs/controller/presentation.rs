@@ -98,7 +98,7 @@ impl App {
         let Some(c) = &self.features.ops.confirm else {
             return;
         };
-        let choice = view::delete_dialog(ctx, c);
+        let choice = view::delete_dialog(ctx, c, &self.services.icons);
         match choice {
             Some(true) => self.delete_confirmed(),
             Some(false) => {

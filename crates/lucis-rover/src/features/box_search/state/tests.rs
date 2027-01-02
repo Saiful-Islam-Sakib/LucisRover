@@ -112,6 +112,7 @@ fn nested_excluded_content_changes_request_a_new_authoritative_search() {
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -224,6 +225,7 @@ fn unrelated_name_and_committed_content_changes_do_not_restart_a_folder_scan() {
             terms: vec!["needle".into()],
             query: None,
             vis: Visibility::default(),
+            limit: 20_000,
             everything: false,
             index: Some(sources.content.clone()),
         },
@@ -278,6 +280,7 @@ fn a_searched_hard_link_keeps_external_alias_events_refreshable_without_a_conten
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -332,6 +335,7 @@ fn relevant_versions_wait_for_actual_exit_without_being_lost_among_unrelated_edi
             terms: vec!["needle".into()],
             query: None,
             vis: Visibility::default(),
+            limit: 20_000,
             everything: false,
             index: Some(sources.content.clone()),
         },
@@ -722,6 +726,7 @@ fn indexed_job(
             hidden: false,
             protected: false,
         },
+        limit: 20_000,
         everything: false,
         index: Some(index),
     };
@@ -806,6 +811,7 @@ fn refreshing_content_keeps_selection_until_authoritative_results_replace_candid
         terms: job.terms.clone(),
         query: None,
         vis: job.vis,
+        limit: 20_000,
         everything: false,
         index: job.index.clone(),
     };
@@ -872,6 +878,7 @@ fn content_walk_preserves_readable_results_and_reports_corrupt_sources() {
             hidden: false,
             protected: false,
         },
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -903,6 +910,7 @@ fn walk_finds_matches_below_the_folder() {
         &root.0,
         &q,
         vis,
+        20_000,
         &AtomicBool::new(false),
         Instant::now(),
         |f| last = Some(f),
@@ -957,6 +965,7 @@ fn native_toolbar_name_walk_stays_in_the_selected_literal_tree() {
         &root,
         &Query::parse("*.txt").unwrap(),
         Visibility::default(),
+        20_000,
         &AtomicBool::new(false),
         Instant::now(),
         |found| last = Some(found),
@@ -986,6 +995,7 @@ fn native_toolbar_content_walk_keeps_distinct_native_results() {
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -1006,4 +1016,331 @@ fn native_toolbar_content_walk_keeps_distinct_native_results() {
     let cleanup = fixture.0.clone();
     drop(fixture);
     assert!(!cleanup.exists(), "native fixture cleanup failed");
+}
+
+#[test]
+fn search_in_files_results_stay_until_the_tab_leaves_them_or_the_box_is_used() {
+    let root = Fixture::new();
+    let hit = root.file("hit.txt");
+    let other = root.0.join("other");
+    fs::create_dir(&other).unwrap();
+    let show = |pane: &mut Pane, search: &mut BoxSearch| {
+        pane.navigate(root.0.clone());
+        pane.show_results(vec![hit.clone()], Duration::ZERO);
+        *search = BoxSearch {
+            label: Some("Search in files: hit".into()),
+            files: Some(root.0.clone()),
+            ..BoxSearch::default()
+        };
+    };
+    let mut pane = Pane::new(|| {});
+    let mut search = BoxSearch::default();
+    assert!(!search.hold_files(&mut pane), "no results to hold");
+
+    show(&mut pane, &mut search);
+    assert!(search.hold_files(&mut pane) && pane.is_results());
+    assert!(search.files.is_some() && search.label.is_some());
+
+    // Opening another folder ends them.
+    pane.navigate(other.clone());
+    assert!(search.hold_files(&mut pane));
+    assert!(!pane.is_results() && search.files.is_none() && search.label.is_none());
+
+    // Typing in the box hands the tab to the box's own search.
+    show(&mut pane, &mut search);
+    search.text = "notes".into();
+    assert!(!search.hold_files(&mut pane));
+    assert!(search.files.is_none() && search.label.is_none() && pane.is_results());
+}
+
+#[test]
+fn indexed_name_results_refresh_only_for_changes_inside_the_searched_folder() {
+    let fixture = Fixture::new();
+    let searched = fixture.0.join("searched");
+    let elsewhere = fixture.0.join("elsewhere");
+    fs::create_dir(&searched).unwrap();
+    fs::create_dir(&elsewhere).unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.0),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let names = index_svc::Shared::fixture(built.index);
+    let key = |names: &index_svc::Shared| {
+        let snapshot = names.read_changes(None).unwrap();
+        Key {
+            text: "*.txt".into(),
+            folder: searched.clone(),
+            hidden: false,
+            protected: false,
+            epoch: snapshot.revision.0,
+            changes: snapshot.revision.1,
+            tags: 0,
+            content: (0, 0),
+        }
+    };
+    let mut search = BoxSearch {
+        text: "*.txt".into(),
+        sent: Some(key(&names)),
+        status: Some(Status {
+            count: 0,
+            total: 0,
+            elapsed: Duration::ZERO,
+            indexed: true,
+            error: None,
+            note: None,
+        }),
+        ..BoxSearch::default()
+    };
+
+    // A file changing elsewhere on the drive leaves the results alone.
+    let other = elsewhere.join("other.txt");
+    fs::write(&other, b"x").unwrap();
+    names.refresh_fixture(&other).unwrap();
+    let next = key(&names);
+    assert!(!search.should_refresh(&next, Some(&names), None).unwrap());
+    assert!(
+        search.sent.as_ref() == Some(&next),
+        "the change is acknowledged"
+    );
+
+    // One inside the searched folder refreshes them.
+    let inside = searched.join("inside.txt");
+    fs::write(&inside, b"x").unwrap();
+    names.refresh_fixture(&inside).unwrap();
+    assert!(
+        search
+            .should_refresh(&key(&names), Some(&names), None)
+            .unwrap()
+    );
+}
+
+#[test]
+fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
+    let fixture = Fixture::new();
+    let searched = fixture.0.join("searched");
+    fs::create_dir(&searched).unwrap();
+    let a = searched.join("a.txt");
+    fs::write(&a, b"x").unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.0),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let names = index_svc::Shared::fixture(built.index);
+    let key = |names: &index_svc::Shared| {
+        let snapshot = names.read_changes(None).unwrap();
+        Key {
+            text: "*.txt".into(),
+            folder: searched.clone(),
+            hidden: false,
+            protected: false,
+            epoch: snapshot.revision.0,
+            changes: snapshot.revision.1,
+            tags: 0,
+            content: (0, 0),
+        }
+    };
+    let status = |count| Status {
+        count,
+        total: count,
+        elapsed: Duration::ZERO,
+        indexed: true,
+        error: None,
+        note: None,
+    };
+    let mut pane = Pane::new(|| {});
+    pane.show_results(vec![Entry::from_path(&a).unwrap()], Duration::ZERO);
+    let mut search = BoxSearch {
+        text: "*.txt".into(),
+        sent: Some(key(&names)),
+        status: Some(status(1)),
+        ..BoxSearch::default()
+    };
+    let shown = |pane: &Pane| {
+        let mut names: Vec<_> = pane
+            .all_entries()
+            .iter()
+            .map(|e| e.name.to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let change = |path: &Path, search: &mut BoxSearch, pane: &mut Pane| {
+        names.refresh_fixture(path).unwrap();
+        search.patch(&key(&names), &names, pane, 0).unwrap()
+    };
+
+    let b = searched.join("b.txt");
+    fs::write(&b, b"x").unwrap();
+    assert_eq!(
+        change(&b, &mut search, &mut pane),
+        Some(true),
+        "a new match"
+    );
+    assert_eq!(shown(&pane), ["a.txt", "b.txt"]);
+    assert_eq!(search.status.as_ref().unwrap().count, 2);
+
+    let other = searched.join("c.md");
+    fs::write(&other, b"x").unwrap();
+    assert_eq!(
+        change(&other, &mut search, &mut pane),
+        Some(true),
+        "no match"
+    );
+    assert_eq!(shown(&pane), ["a.txt", "b.txt"]);
+
+    fs::remove_file(&a).unwrap();
+    assert_eq!(
+        change(&a, &mut search, &mut pane),
+        Some(true),
+        "a deleted match"
+    );
+    assert_eq!(shown(&pane), ["b.txt"]);
+
+    let renamed = searched.join("b.md");
+    fs::rename(&b, &renamed).unwrap();
+    names.refresh_fixture(&b).unwrap();
+    assert_eq!(
+        change(&renamed, &mut search, &mut pane),
+        Some(true),
+        "no longer a match"
+    );
+    assert!(shown(&pane).is_empty());
+    assert!(
+        search.sent.as_ref() == Some(&key(&names)),
+        "the changes are acknowledged"
+    );
+
+    let sub = searched.join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("x.txt"), b"x").unwrap();
+    assert_eq!(
+        change(&sub, &mut search, &mut pane),
+        Some(true),
+        "a new folder brings its matches"
+    );
+    assert_eq!(shown(&pane), ["x.txt"]);
+
+    let y = sub.join("y.txt");
+    fs::write(&y, b"x").unwrap();
+    names.refresh_fixture(&y).unwrap();
+    assert_eq!(
+        change(&sub, &mut search, &mut pane),
+        Some(true),
+        "a new file and its folder, as Windows reports them"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"]);
+
+    let moved = searched.join("moved");
+    fs::rename(&sub, &moved).unwrap();
+    names.refresh_fixture(&sub).unwrap();
+    assert_eq!(
+        change(&moved, &mut search, &mut pane),
+        Some(true),
+        "a renamed folder"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"]);
+    assert!(
+        pane.all_entries()
+            .iter()
+            .all(|e| e.path.starts_with(&moved)),
+        "its results follow the new name"
+    );
+
+    let e = searched.join("e.txt");
+    fs::write(&e, b"x").unwrap();
+    names.refresh_fixture(&e).unwrap();
+    assert_eq!(
+        search.patch(&key(&names), &names, &mut pane, 2).unwrap(),
+        Some(false),
+        "more matches than the result limit"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"], "left for the new search");
+
+    search.sent = Some(key(&names));
+    search.status = Some(Status {
+        total: 5,
+        ..status(0)
+    });
+    let d = searched.join("d.txt");
+    fs::write(&d, b"x").unwrap();
+    assert_eq!(
+        change(&d, &mut search, &mut pane),
+        Some(false),
+        "cut-off results"
+    );
+}
+
+#[test]
+fn the_folder_watcher_leaves_index_results_to_the_index() {
+    let fixture = Fixture::new();
+    let entry = fixture.file("result.txt");
+    let key = Key {
+        text: "result".into(),
+        folder: fixture.0.clone(),
+        hidden: false,
+        protected: false,
+        epoch: 1,
+        changes: 1,
+        tags: 0,
+        content: (0, 0),
+    };
+    let status = |indexed| Status {
+        count: 1,
+        total: 1,
+        elapsed: Duration::ZERO,
+        indexed,
+        error: None,
+        note: None,
+    };
+    let mut pane = Pane::new(|| {});
+    pane.show_results(vec![entry], Duration::ZERO);
+    let mut search = BoxSearch {
+        text: "result".into(),
+        sent: Some(key.clone()),
+        status: Some(status(true)),
+        ..BoxSearch::default()
+    };
+    search.folder_changed(&mut pane);
+    assert!(
+        search.sent.is_some(),
+        "index results stay as the index left them"
+    );
+    search.status = Some(status(false));
+    search.folder_changed(&mut pane);
+    assert!(search.sent.is_none(), "scanned results search again");
+    search.sent = Some(key);
+    search.status = Some(status(true));
+    search.refresh(&mut pane);
+    assert!(search.sent.is_none(), "Refresh still searches again");
+}
+
+#[test]
+fn a_background_refresh_shows_its_busy_state_only_after_a_moment() {
+    let fixture = Fixture::new();
+    let entry = fixture.file("result.txt");
+    let mut search = BoxSearch::default();
+    assert_eq!(search.busy_after(), None);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    search.quiet = true;
+    search.start("box-search", &Wake::new(|_| {}), move |_, report| {
+        release_rx.recv_timeout(TIMEOUT).ok();
+        report(snapshot(entry, false));
+    });
+    let wait = search.busy_after().unwrap();
+    assert!(wait > Duration::ZERO && wait <= QUIET_DELAY);
+    search.quiet = false;
+    assert_eq!(
+        search.busy_after(),
+        Some(Duration::ZERO),
+        "a typed search shows at once"
+    );
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert_eq!(search.busy_after(), None);
 }

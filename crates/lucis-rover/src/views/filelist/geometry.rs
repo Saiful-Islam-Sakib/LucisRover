@@ -45,7 +45,12 @@ pub(super) fn fit_columns(columns: &[ColumnWidth], results: bool, width: f32) ->
     let budget = (width - 2.0 * ROW_PAD - MIN_NAME).max(0.0);
     let sum = |v: &[Shown]| v.iter().map(|c| c.width).sum::<f32>();
     while shown.len() > 1 && sum(&shown) > budget {
-        shown.remove(shown.len() - 2);
+        let mut drop = shown.len() - 2;
+        // In results the folder says where a hit is: it goes after the column before it.
+        if shown[drop].shows == DetailColumn::Folder && drop > 0 {
+            drop -= 1;
+        }
+        shown.remove(drop);
     }
     let total = sum(&shown);
     if total > budget {
@@ -114,6 +119,18 @@ mod tests {
             .sum();
             assert!(total <= (width - 2.0 * ROW_PAD - MIN_NAME).max(0.0) + 0.001);
         }
+    }
+
+    #[test]
+    fn narrow_results_keep_the_folder_before_the_date() {
+        let kinds = |results| -> Vec<_> {
+            fit_columns(&defaults(), results, 560.0)
+                .iter()
+                .map(|c| c.shows)
+                .collect()
+        };
+        assert_eq!(kinds(true), [DetailColumn::Folder, DetailColumn::Size]);
+        assert_eq!(kinds(false), [DetailColumn::Modified, DetailColumn::Size]);
     }
 
     #[test]

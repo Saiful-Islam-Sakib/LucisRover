@@ -358,6 +358,8 @@ pub struct Settings {
     pub git_status: bool,
     /// The terminal panel changes folder along with the active pane.
     pub terminal_follow: bool,
+    /// The shell a new terminal opens; `None` is PowerShell 7, else Windows PowerShell.
+    pub default_shell: Option<crate::services::terminal::Shell>,
     pub checkboxes: bool,
     pub drive_letter_first: bool,
     pub full_path_title: bool,
@@ -400,6 +402,8 @@ pub struct Settings {
     pub cloud_keep_connected: bool,
     pub side_workspaces: bool,
     pub side_linux: bool,
+    /// The sidebar is collapsed to a rail of icons.
+    pub sidebar_collapsed: bool,
     pub windows_search: bool,
     /// Keep an instant name index of all fixed drives (Everything-style search).
     pub index_enabled: bool,
@@ -411,6 +415,12 @@ pub struct Settings {
     pub content_exclude: Vec<String>,
     /// Ask a running Everything for results first (its official IPC).
     pub everything_ipc: bool,
+    /// Most results a search-box search shows; 0 means no limit.
+    pub box_search_limit: usize,
+    /// Most results Search in files finds; 0 means no limit.
+    pub files_search_limit: usize,
+    /// Search in files shows its results in a new tab (reused while it shows them).
+    pub files_search_new_tab: bool,
     // Plugins
     /// Ids of plugins the user turned on; new plugins start off.
     pub plugins_enabled: Vec<String>,
@@ -511,6 +521,7 @@ impl Default for Settings {
             folder_tips: true,
             git_status: true,
             terminal_follow: true,
+            default_shell: None,
             checkboxes: false,
             drive_letter_first: false,
             full_path_title: false,
@@ -543,6 +554,7 @@ impl Default for Settings {
             cloud_keep_connected: true,
             side_workspaces: true,
             side_linux: true,
+            sidebar_collapsed: false,
             windows_search: true,
             index_enabled: true,
             content_index: true,
@@ -551,6 +563,9 @@ impl Default for Settings {
                 .map(|s| (*s).to_owned())
                 .collect(),
             everything_ipc: true,
+            box_search_limit: 20_000,
+            files_search_limit: 1_000,
+            files_search_new_tab: false,
             plugins_enabled: Vec::new(),
             plugin_columns_hidden: Vec::new(),
             index_admin: false,

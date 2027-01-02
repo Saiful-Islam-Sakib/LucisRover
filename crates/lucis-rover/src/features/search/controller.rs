@@ -4,10 +4,7 @@ use super::{
     state::*,
     view::{self, Action},
 };
-use crate::{
-    app::App,
-    search::{FileKind, SearchRequest},
-};
+use crate::{app::App, search::FileKind};
 use egui::Ui;
 use std::path::PathBuf;
 
@@ -49,6 +46,71 @@ impl App {
         self.write_saved_searches();
     }
 
+    /// Shows Search in files results as a results page in the tab that started the search (the
+    /// active tab if that one was closed), in the folder that was searched. Later results are
+    /// added while the tab still shows the page.
+    pub(crate) fn show_search_results(&mut self) {
+        let Some(found) = self.features.search.take_found() else {
+            return;
+        };
+        let side = found.side.min(1);
+        if !found.first {
+            if let Some(tab) = self.navigation.sides[side]
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.id == found.tab)
+                && tab.search.files.as_deref() == Some(found.root.as_path())
+                && tab.pane.is_results()
+            {
+                tab.pane.append_results(found.entries, found.elapsed);
+            }
+            return;
+        }
+        let tabs = &mut self.navigation.sides[side].tabs;
+        let index = tabs
+            .iter()
+            .position(|tab| tab.id == found.tab)
+            .unwrap_or_else(|| tabs.active_index());
+        let active = index == tabs.active_index();
+        let here =
+            tabs.iter().nth(index).and_then(|tab| tab.pane.current()) == Some(found.root.as_path());
+        if !here {
+            if active {
+                self.navigate(side, found.root.clone());
+            } else if let Some(tab) = self.navigation.sides[side].tabs.iter_mut().nth(index) {
+                tab.archive = None;
+                tab.pane.navigate(found.root.clone());
+            }
+        }
+        let Some(tab) = self.navigation.sides[side].tabs.iter_mut().nth(index) else {
+            return;
+        };
+        // `navigate` may have opened the folder elsewhere (a drive outside the app).
+        if tab.pane.current() != Some(found.root.as_path()) {
+            return;
+        }
+        tab.search.clear();
+        tab.search.label = Some(found.label);
+        tab.search.content_terms = found.content_terms;
+        tab.search.files = Some(found.root);
+        tab.pane.show_results(found.entries, found.elapsed);
+    }
+
+    /// For "Open results in: New tab": the tab on `side` still showing Search in files results,
+    /// or else a new tab at `root`; either becomes the active tab.
+    fn search_results_tab(&mut self, side: usize, root: PathBuf) -> u64 {
+        let tabs = &mut self.navigation.sides[side].tabs;
+        let shown = tabs
+            .iter()
+            .position(|tab| tab.search.files.is_some() && tab.pane.is_results());
+        match shown {
+            Some(index) => tabs.activate(index),
+            None => self.open_tab(side, root, true),
+        }
+        // A folder opened outside the app leaves the active tab to show the results.
+        self.navigation.sides[side].tabs.active().id
+    }
+
     pub(crate) fn open_search(&mut self) {
         self.features.search.toggle(self.default_search_root());
     }
@@ -63,7 +125,17 @@ impl App {
     /// The drawer's contents, inside the right panel the app reserves while it's open.
     pub(crate) fn search_drawer(&mut self, ui: &mut Ui) {
         let current = self.default_search_root();
-        for action in view::show(ui, &mut self.features.search, current) {
+        let label = if self.current(self.navigation.active).is_some() {
+            "current folder"
+        } else {
+            "Home folder"
+        };
+        let shown = self.navigation.sides.iter().any(|side| {
+            side.tabs
+                .iter()
+                .any(|tab| tab.search.files.is_some() && tab.pane.is_results())
+        });
+        for action in view::show(ui, &mut self.features.search, current, label, shown) {
             self.search_action(action);
         }
     }
@@ -93,21 +165,6 @@ impl App {
                     self.write_saved_searches();
                 }
             }
-            Action::Open(path, is_dir) => {
-                if is_dir {
-                    self.navigate(self.navigation.active, path);
-                } else {
-                    self.open_files(vec![path]);
-                }
-            }
-            Action::Reveal(path) => {
-                if let Some(dir) = path.parent() {
-                    let s = self.navigation.active;
-                    self.navigation.sides[s].address = None;
-                    self.pane_mut(s).navigate_selecting(dir.to_path_buf(), path);
-                }
-            }
-            Action::CopyPath(path) => self.ctx.copy_text(path.display().to_string()),
         }
     }
 
@@ -116,10 +173,23 @@ impl App {
         if self.features.search.running() {
             return;
         }
-        let request = match options(&self.features.search.form).and_then(SearchRequest::new) {
-            Ok(request) => request,
-            Err(error) => {
-                self.features.search.error = Some(error);
+        let current = self.default_search_root();
+        let search = &mut self.features.search;
+        let mut request = match request(&search.form, current) {
+            Ok(request) => {
+                search.invalid = None;
+                request
+            }
+            Err((field, message)) => {
+                if matches!(field, Field::Dates | Field::Sizes) {
+                    search.filters_collapsed = false;
+                }
+                search.error = None;
+                search.invalid = Some(Invalid {
+                    field,
+                    message,
+                    form: search.form.clone(),
+                });
                 return;
             }
         };
@@ -140,11 +210,20 @@ impl App {
             content: self.services.content.shared().cloned(),
             ..crate::search::Engines::default()
         };
-        if let Err(error) =
-            self.features
-                .search
-                .start(request, engines, &crate::ui::repaint::wake(&self.ctx))
-        {
+        request.limit = self.preferences.settings.files_search_limit;
+        let side = self.navigation.active;
+        let tab = if self.preferences.settings.files_search_new_tab {
+            self.search_results_tab(side, request.root.clone())
+        } else {
+            self.navigation.sides[side].tabs.active().id
+        };
+        let target = Found::target(&self.features.search.form, request.root.clone(), side, tab);
+        if let Err(error) = self.features.search.start(
+            request,
+            engines,
+            target,
+            &crate::ui::repaint::wake(&self.ctx),
+        ) {
             self.features.search.error = Some(error);
         }
     }

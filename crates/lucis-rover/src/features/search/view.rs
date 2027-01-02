@@ -1,7 +1,7 @@
 //! "Search in files": a glass drawer on the right of the window with name, contents, type, date
-//! and size filters; renders the owned search state and its results under the form.
+//! and size filters, and a status line; the results show in the file list.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use eframe::egui::{
     self, Align, FontId, Key, Layout, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
@@ -9,17 +9,18 @@ use eframe::egui::{
 
 use crate::{
     fonts,
-    search::{FileKind, SearchResult},
+    search::FileKind,
     theme::{self, Theme, glyph},
-    ui::widgets::{chip, field, ghost_button, heading, primary_button, switch},
+    ui::widgets::{
+        chip, date_field, field_error, field_flagged, ghost_button, heading, heading_with_tip,
+        primary_button, switch,
+    },
 };
 
 pub(crate) use super::state::SearchState;
 use super::state::*;
 
 pub(crate) const DRAWER_W: f32 = 392.0;
-
-const ROW_H: f32 = 46.0;
 
 pub(super) enum Action {
     Start,
@@ -29,12 +30,16 @@ pub(super) enum Action {
     Save,
     Load(Form),
     Forget(usize),
-    Open(PathBuf, bool),
-    Reveal(PathBuf),
-    CopyPath(PathBuf),
 }
 
-pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> Vec<Action> {
+/// `current` is searched when the folder field is empty; `label` names it ("current folder").
+pub(super) fn show(
+    ui: &mut Ui,
+    search: &mut SearchState,
+    current: PathBuf,
+    label: &str,
+    shown: bool,
+) -> Vec<Action> {
     let t = Theme::get(ui.ctx());
     let mut actions = Vec::new();
     let full = ui.max_rect();
@@ -58,7 +63,7 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.add_space(2.0);
-            form_ui(ui, &t, search, current, &mut actions);
+            form_ui(ui, &t, search, current, label, &mut actions);
             ui.add_space(6.0);
         });
     ui.add_space(8.0);
@@ -67,20 +72,15 @@ pub(super) fn show(ui: &mut Ui, search: &mut SearchState, current: PathBuf) -> V
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(18.0);
-            theme::paint_glyph(
-                ui,
-                ui.cursor().min + Vec2::new(7.0, 9.0),
-                glyph::WARNING,
-                13.0,
-                t.danger,
-            );
-            ui.add_space(20.0);
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width() - 18.0);
+                crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            });
         });
     }
     if has_results {
         ui.add_space(10.0);
-        results_ui(ui, &t, search, &mut actions);
+        results_ui(ui, &t, search, shown);
     }
 
     actions
@@ -91,8 +91,16 @@ fn form_ui(
     t: &Theme,
     search: &mut SearchState,
     current: PathBuf,
+    label: &str,
     actions: &mut Vec<Action>,
 ) {
+    let error = |field| search.invalid_at(field).map(str::to_owned);
+    let (root_error, criteria_error, content_error) = (
+        error(Field::Root),
+        error(Field::Criteria),
+        error(Field::Content),
+    );
+    let (dates_error, sizes_error) = (error(Field::Dates), error(Field::Sizes));
     let enabled = !search.running();
     let f = &mut search.form;
     let collapsed = &mut search.filters_collapsed;
@@ -109,32 +117,44 @@ fn form_ui(
     };
     ui.add_enabled_ui(enabled, |ui| {
         inner(ui, &mut |ui| {
-            heading(ui, t, "Look in");
+            heading(ui, t, "Folder path");
             ui.horizontal(|ui| {
                 let w = ui.available_width() - 40.0;
-                let r = field(
+                let r = field_flagged(
                     ui,
                     t,
                     "root",
                     f.root.text_mut(),
-                    "Folder path",
+                    &format!("{}  ({label})", current.display()),
                     Some(glyph::FOLDER),
                     w,
+                    root_error.is_some(),
                 );
                 if r.changed() {
                     f.root.apply_edit();
                 }
                 submit |= entered(ui, &r);
-                let here = theme::icon_button_sized(ui, glyph::HOME, true, 34.0, 14.0)
-                    .on_hover_text("Use the current folder");
+                // An empty field already means the current folder.
+                let changed =
+                    !f.root.text().trim().is_empty() && f.root.value() != current.as_path();
+                let tip = if changed {
+                    format!("Use the {label} ({})", current.display())
+                } else {
+                    format!("Searching the {label}")
+                };
+                let here = theme::icon_button_sized(ui, glyph::SYNC, changed, 34.0, 15.0)
+                    .on_hover_text(tip);
                 if here.clicked() {
                     f.root = current.clone().into();
                 }
             });
+            if let Some(message) = &root_error {
+                field_error(ui, message);
+            }
 
             heading(ui, t, "File name");
             let w = ui.available_width();
-            let name = field(
+            let name = field_flagged(
                 ui,
                 t,
                 "name",
@@ -142,14 +162,15 @@ fn form_ui(
                 "e.g. report or *.pdf",
                 Some(glyph::DOCUMENT),
                 w,
+                criteria_error.is_some(),
             );
             submit |= entered(ui, &name);
             if std::mem::take(&mut search.focus) {
                 name.request_focus();
             }
 
-            heading(ui, t, "Containing text");
-            let r = field(
+            heading_with_tip(ui, t, "Find text", |ui| text_search_tip(ui, t));
+            let r = field_flagged(
                 ui,
                 t,
                 "content",
@@ -157,8 +178,12 @@ fn form_ui(
                 "Words or phrase inside files",
                 Some(glyph::SEARCH),
                 w,
+                criteria_error.is_some() || content_error.is_some(),
             );
             submit |= entered(ui, &r);
+            if let Some(message) = criteria_error.as_ref().or(content_error.as_ref()) {
+                field_error(ui, message);
+            }
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -192,13 +217,16 @@ fn form_ui(
             });
             if f.date == DatePreset::Custom {
                 ui.add_space(6.0);
-                submit |= range_fields(
-                    ui,
-                    t,
-                    ("from", &mut f.date_from),
-                    ("to", &mut f.date_to),
-                    "YYYY-MM-DD",
-                );
+                let invalid = dates_error.is_some();
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 30.0) / 2.0;
+                    date_field(ui, t, "from", &mut f.date_from, "From", w, invalid);
+                    range_dash(ui, t);
+                    date_field(ui, t, "to", &mut f.date_to, "To", w, invalid);
+                });
+            }
+            if let Some(message) = &dates_error {
+                field_error(ui, message);
             }
 
             heading(ui, t, "Size");
@@ -223,7 +251,11 @@ fn form_ui(
                     ("min", &mut f.size_min),
                     ("max", &mut f.size_max),
                     "e.g. 10 MB",
+                    sizes_error.is_some(),
                 );
+            }
+            if let Some(message) = &sizes_error {
+                field_error(ui, message);
             }
 
             ui.add_space(14.0);
@@ -289,7 +321,8 @@ fn footer(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Vec<Ac
     });
 }
 
-fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Vec<Action>) {
+/// `shown`: a tab still shows the results (Esc or opening a folder leaves them).
+fn results_ui(ui: &mut Ui, t: &Theme, search: &SearchState, shown: bool) {
     let r = ui.available_rect_before_wrap();
     ui.painter().hline(
         r.left() + 18.0..=r.right() - 18.0,
@@ -314,12 +347,14 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Ve
         let Some(report) = &search.report else {
             return;
         };
+        // The results themselves are in the file list.
         let n = report.results.len();
+        let place = if shown { " in the file list" } else { "" };
         ui.label(
             RichText::new(match n {
                 0 => "No results".to_owned(),
-                1 => "1 result".to_owned(),
-                n => format!("{n} results"),
+                1 => format!("1 result{place}"),
+                n => format!("{} results{place}", crate::boxsearch::thousands(n)),
             })
             .font(FontId::new(t.font, fonts::semibold()))
             .color(t.text),
@@ -346,6 +381,9 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Ve
         let mut notes = Vec::new();
         if let Some(n) = &report.note {
             notes.push(n.clone());
+        }
+        if report.truncated {
+            notes.push("Stopped at the result limit; change it in Settings › Search.".to_owned());
         }
         if report.skipped_large + report.skipped_binary > 0 {
             notes.push(format!(
@@ -384,69 +422,35 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Ve
             });
         }
     });
-    ui.add_space(4.0);
-    let Some(report) = &search.report else {
-        return;
-    };
-    if report.results.is_empty() {
-        ui.add_space(24.0);
-        ui.vertical_centered(|ui| {
-            theme::paint_glyph(
-                ui,
-                ui.cursor().min + Vec2::new(ui.available_width() / 2.0, 14.0),
-                glyph::SEARCH,
-                26.0,
-                t.faint,
-            );
-            ui.add_space(36.0);
-            ui.label(
-                RichText::new("Try a broader name or fewer filters.")
-                    .color(t.muted)
-                    .size(t.small() + 0.5),
-            );
-        });
-        return;
-    }
-    let mut selected = search.selected;
-    egui::ScrollArea::vertical()
-        .id_salt("search-results")
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW_H, report.results.len(), |ui, range| {
-            for i in range {
-                let res = &report.results[i];
-                let resp = result_row(ui, t, res, selected == Some(i));
-                if resp.clicked() {
-                    selected = Some(i);
-                }
-                if resp.double_clicked() {
-                    actions.push(Action::Open(res.path.clone(), res.is_dir));
-                }
-                resp.context_menu(|ui| {
-                    selected = Some(i);
-                    if ui.button(theme::mi("Open")).clicked() {
-                        actions.push(Action::Open(res.path.clone(), res.is_dir));
-                    }
-                    if ui.button(theme::mi("Open containing folder")).clicked() {
-                        actions.push(Action::Reveal(res.path.clone()));
-                    }
-                    ui.separator();
-                    if ui.button(theme::mi("Copy path")).clicked() {
-                        actions.push(Action::CopyPath(res.path.clone()));
-                    }
-                });
-            }
-        });
-    search.selected = selected;
-    if !ui.memory(|m| m.focused().is_some())
-        && let Some(i) = selected
-        && ui.input(|i| i.key_pressed(Key::Enter))
-        && let Some(res) = report.results.get(i)
-    {
-        actions.push(Action::Open(res.path.clone(), res.is_dir));
-    }
 }
 
 // ---- building blocks ------------------------------------------------------------------
+
+/// Which files "Find text" reads: `documents::read` and the content crate's `kind_of`.
+fn text_search_tip(ui: &mut Ui, t: &Theme) {
+    ui.label(RichText::new("Finds text inside").strong());
+    for line in [
+        "Word, Excel and PowerPoint (.docx, .xlsx, .pptx, with their macro and template forms)",
+        "OpenDocument (.odt, .ods, .odp)",
+        "PDF, RTF and HTML",
+        "Any other file that holds plain text, such as .txt, .csv, .json or code",
+    ] {
+        ui.label(format!("•  {line}"));
+    }
+    ui.add_space(4.0);
+    ui.label(
+        "Skipped: older .doc, .xls and .ppt files, images, archives and other binary files, \
+         text files over 8 MB, RTF and HTML over 16 MB, and other documents over 64 MB.",
+    );
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(
+            "Indexed folders are searched with Windows Search, which reads the types it \
+             supports. Match case and Regex always read files directly.",
+        )
+        .color(t.muted),
+    );
+}
 
 fn header(ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
@@ -476,20 +480,6 @@ fn header(ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
             {
                 actions.push(Action::Close);
             }
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-            theme::paint_glyph(ui, rect.center(), glyph::INFO, 13.0, t.muted);
-            resp.on_hover_ui(|ui| {
-                ui.set_max_width(320.0);
-                ui.label(
-                    "Indexed folders are searched with Windows Search (words, including Office \
-                     and PDF). Other folders are read directly: UTF-8 text files up to 8 MB.",
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Match case and Regex always read files directly.")
-                        .color(t.muted),
-                );
-            });
         });
     });
 }
@@ -549,22 +539,37 @@ fn range_fields(
     from: (&str, &mut String),
     to: (&str, &mut String),
     hint: &str,
+    invalid: bool,
 ) -> bool {
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 30.0) / 2.0;
-        let a = field(ui, t, from.0, from.1, &format!("From  {hint}"), None, w);
-        let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 34.0), Sense::hover());
-        ui.painter().text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            "–",
-            FontId::proportional(t.font),
-            t.muted,
+        let a = field_flagged(
+            ui,
+            t,
+            from.0,
+            from.1,
+            &format!("From  {hint}"),
+            None,
+            w,
+            invalid,
         );
-        let b = field(ui, t, to.0, to.1, &format!("To  {hint}"), None, w);
+        range_dash(ui, t);
+        let b = field_flagged(ui, t, to.0, to.1, &format!("To  {hint}"), None, w, invalid);
         entered(ui, &a) || entered(ui, &b)
     })
     .inner
+}
+
+/// The dash between a range's two fields.
+fn range_dash(ui: &mut Ui, t: &Theme) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 34.0), Sense::hover());
+    ui.painter().text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        "–",
+        FontId::proportional(t.font),
+        t.muted,
+    );
 }
 
 /// Enter pressed in a single-line field (which drops focus on Enter).
@@ -585,83 +590,4 @@ fn toggle_chip(ui: &mut Ui, t: &Theme, symbol: &str, label: &str, on: &mut bool)
     if chip(ui, t, &text, *on).clicked() {
         *on = !*on;
     }
-}
-
-fn result_row(ui: &mut Ui, t: &Theme, res: &SearchResult, selected: bool) -> Response {
-    let (full, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-    let rect = full.shrink2(Vec2::new(10.0, 2.0));
-    if selected {
-        theme::gloss_fill(ui.painter(), rect, 7.0, t.selected, t);
-    } else if resp.hovered() {
-        theme::gloss_fill(ui.painter(), rect, 7.0, t.hover, t);
-    }
-    let icon = Rect::from_center_size(
-        Pos2::new(rect.left() + 22.0, rect.center().y),
-        Vec2::splat(24.0),
-    );
-    let ext = res
-        .path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if res.is_dir {
-        theme::paint_folder(ui, icon, t);
-    } else {
-        theme::paint_file_badge(ui, icon, &ext, t);
-    }
-    let name = res
-        .path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| res.path.display().to_string());
-    let folder = res.path.parent().map(display_dir).unwrap_or_default();
-    let size = res
-        .size
-        .filter(|_| !res.is_dir)
-        .map(lucis_rover_core::format::format_size);
-    let mut right = rect.right() - 10.0;
-    if let Some(size) = &size {
-        let g = theme::galley(ui, size, FontId::proportional(t.small()), t.muted, 90.0);
-        right -= g.size().x;
-        ui.painter()
-            .galley(Pos2::new(right, rect.top() + 7.0), g, t.muted);
-        right -= 10.0;
-    }
-    let x = rect.left() + 44.0;
-    theme::paint_text(
-        ui,
-        Rect::from_x_y_ranges(x..=right, rect.top() + 3.0..=rect.center().y + 1.0),
-        &name,
-        FontId::proportional(t.font - 0.5),
-        if selected { t.accent } else { t.text },
-        false,
-    );
-    theme::paint_text(
-        ui,
-        Rect::from_x_y_ranges(
-            x..=rect.right() - 10.0,
-            rect.center().y + 1.0..=rect.bottom() - 4.0,
-        ),
-        res.snippet.as_deref().unwrap_or(&folder),
-        FontId::proportional(t.small()),
-        if res.snippet.is_some() {
-            t.text
-        } else {
-            t.muted
-        },
-        false,
-    );
-    resp.on_hover_text(match &res.snippet {
-        Some(s) => format!("{}\n\n{s}", res.path.display()),
-        None => res.path.display().to_string(),
-    })
-}
-
-fn display_dir(p: &Path) -> String {
-    let s = p.display().to_string();
-    s.strip_prefix(r"\\?\UNC\")
-        .map(|r| format!(r"\\{r}"))
-        .or_else(|| s.strip_prefix(r"\\?\").map(str::to_owned))
-        .unwrap_or(s)
 }

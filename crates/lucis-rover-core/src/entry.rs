@@ -1,7 +1,7 @@
 use std::{ffi::OsString, fs, io, path::PathBuf, time::SystemTime};
 
 /// One item in a directory listing. `name`/`path` are lossless; `display_name` is for rendering only.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub name: OsString,
     pub display_name: String,

@@ -32,7 +32,10 @@ impl App {
                     b.clear();
                     continue;
                 }
-                if let Some(found) = b.poll() {
+                // A refresh that found the same results leaves the list as it is.
+                if let Some(found) = b.poll()
+                    && !(tab.pane.is_results() && tab.pane.all_entries() == found.entries)
+                {
                     tab.pane.show_results(found.entries, found.elapsed);
                 }
             }
@@ -57,6 +60,9 @@ impl App {
             let tab = self.navigation.sides[s].tabs.active_mut();
             let folder = tab.pane.current().map(Path::to_path_buf);
             let b = &mut tab.search;
+            if b.hold_files(&mut tab.pane) {
+                continue;
+            }
             let text = b.text.trim();
             let Some(folder) = folder.filter(|f| !text.is_empty() && f.is_absolute()) else {
                 if b.sent.is_some() || tab.pane.is_results() {
@@ -99,13 +105,34 @@ impl App {
                     !b.defer_version_change(&key)
                 }
             };
-            if !refresh {
+            let patched = match self.services.index.shared() {
+                Some(names) if refresh => b.patch(
+                    &key,
+                    names,
+                    &mut tab.pane,
+                    self.preferences.settings.box_search_limit,
+                ),
+                _ => Ok(Some(false)),
+            };
+            let retry = match patched {
+                Ok(Some(true)) => continue,
+                Ok(Some(false)) => false,
+                Ok(None) => true,
+                Err(error) => {
+                    notices.push(format!(
+                        "Search change tracking: {error}; searching the folder again."
+                    ));
+                    false
+                }
+            };
+            if !refresh || retry {
                 if !b.busy && b.sent.as_ref() != Some(&key) {
                     self.ctx.request_repaint_after(Duration::from_millis(50));
                 }
                 continue;
             }
             b.stop();
+            b.quiet = !typed;
             b.sent = Some(key.clone());
             let wake = wake(&self.ctx);
             let (tag_terms, rest) = crate::tags::split_query(&key.text);
@@ -133,9 +160,10 @@ impl App {
                 };
                 let paths = self.features.tags.matching(&tag_terms);
                 let vis = Visibility { hidden, protected };
+                let limit = self.preferences.settings.box_search_limit;
                 b.start("tag-search", &wake, move |cancel, report| {
                     let start = Instant::now();
-                    report(tagged(&paths, query.as_ref(), vis, cancel, start));
+                    report(tagged(&paths, query.as_ref(), vis, limit, cancel, start));
                 });
                 continue;
             }
@@ -166,6 +194,7 @@ impl App {
                     terms: content_terms,
                     query,
                     vis: Visibility { hidden, protected },
+                    limit: self.preferences.settings.box_search_limit,
                     everything: self.preferences.settings.everything_ipc,
                     index: self.services.content.shared().cloned(),
                 };
@@ -189,6 +218,7 @@ impl App {
             };
             let shared = self.services.index.shared().cloned();
             let vis = Visibility { hidden, protected };
+            let limit = self.preferences.settings.box_search_limit;
             b.start_fallible("box-search", &wake, move |cancel, report| {
                 if cancel.load(Ordering::Relaxed) {
                     return Ok(());
@@ -201,9 +231,9 @@ impl App {
                             return Ok(());
                         };
                         let total = ids.len();
-                        if total > MAX_RESULTS {
+                        if total > cap(limit) {
                             ix.sort(&mut ids, SortBy::Name, true);
-                            ids.truncate(MAX_RESULTS);
+                            ids.truncate(cap(limit));
                         }
                         let mut entries = Vec::with_capacity(ids.len());
                         for &id in &ids {
@@ -225,7 +255,7 @@ impl App {
                         return Ok(());
                     }
                 }
-                walk(&key.folder, &query, vis, cancel, start, report);
+                walk(&key.folder, &query, vis, limit, cancel, start, report);
                 Ok(())
             });
         }

@@ -1,5 +1,9 @@
 use super::App;
-use eframe::egui::{self, Button, Id, Modal};
+use crate::{
+    theme::{glyph, space},
+    ui::widgets,
+};
+use eframe::egui::{self, Id};
 
 impl App {
     pub(crate) fn quit_dialog(&mut self, ctx: &egui::Context) {
@@ -39,6 +43,7 @@ impl App {
         let component_reads = work.component_reads;
         let app_update = work.app_update;
         let terminal = work.terminal;
+        let sessions = self.terminal_sessions();
         let persistence = work.persistence_pending();
         let closing = self.features.ops.quitting;
         let t = crate::theme::Theme::get(ctx);
@@ -52,13 +57,17 @@ impl App {
                 "Cloud drives: uploads finish, then they disconnect".to_owned()
             });
         }
-        if terminal {
-            running.push("Terminal session".to_owned());
-        }
+        // Every open terminal is a task, listed on one line.
+        let extra_sessions = if terminal {
+            running.push(terminal_sessions(sessions));
+            sessions.saturating_sub(1)
+        } else {
+            0
+        };
         let mut choice = None;
-        let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
+        let r = crate::ui::widgets::modal(ctx, Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            let count = running.len();
+            let count = running.len() + extra_sessions;
             let heading = if !closing && !unsaved && !persistence && count > 0 {
                 Some(if count == 1 {
                     "1 task is still running".to_owned()
@@ -79,8 +88,8 @@ impl App {
             else if plugin_action { "A plugin request is still running" }
             else if component_installation { "A component request is still running" }
             else if app_update { "An app update request is still running" }
-            else if terminal && closing { "Ending the terminal session" }
-            else if terminal { "The terminal is still active" }
+            else if terminal && closing { if sessions > 1 { "Ending the terminal sessions" } else { "Ending the terminal session" } }
+            else if terminal { if sessions > 1 { "Terminals are still active" } else { "The terminal is still active" } }
             else if cloud_configuration { "A cloud configuration request is still running" }
             else if cloud_mounts && closing { "Disconnecting cloud drives" }
             else if cloud_mounts { "Cloud drives are still active" }
@@ -96,6 +105,7 @@ impl App {
             else if closing { "Stopping file operations" }
             else if archive { "Archive files are still opening" }
             else { "Transfers are still running" }); }
+            ui.add_space(space::M);
             if count > 0 {
                 egui::Frame::new()
                     .stroke(egui::Stroke::new(1.0, t.stroke))
@@ -110,7 +120,7 @@ impl App {
                             ui.label(egui::RichText::new(item).color(t.text));
                         }
                     });
-                ui.add_space(4.0);
+                ui.add_space(space::M);
             }
             ui.scope(|ui| {
             ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
@@ -186,7 +196,7 @@ impl App {
                 ui.label("Closing waits for accepted app checks, downloads, installation, version switching and cleanup to finish. Keep running retains the original request; a failure pauses closing.");
             }
             if terminal {
-                ui.label("Closing ends the owned shell and its console, which can interrupt running terminal commands. The app waits for the original process, output reader and input/console workers to exit. Native console calls may need time; Keep running retains any shutdown already started.");
+                ui.label("Closing ends every open shell and its console, which can interrupt running terminal commands. The app waits for each shell, its output reader and its input/console workers to exit. Native console calls may need time; Keep running retains any shutdown already started.");
             }
             if cloud_configuration {
                 ui.label("Accepted cloud configuration writes and deletion readback must finish and record their outcomes before closing. Respond to browser sign-in if one is open. Keep running retains the original request; started configuration writes are not forcibly cancelled.");
@@ -234,19 +244,22 @@ impl App {
                 }
             }
             });
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && crate::ui::widgets::primary_button(ui, &t, crate::theme::glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
+            ui.add_space(space::L);
+            widgets::dialog_buttons(ui, |ui| {
+                if widgets::ghost_button(ui, &t, Some(glyph::PLAY), "Keep running", false).clicked() {
+                    choice = Some(Choice::Keep);
+                }
+                if !closing && !unsaved && !persistence && (transfers || !work.labels().is_empty()) && widgets::primary_button(ui, &t, glyph::CHECK, "Close when done").on_hover_text("Minimizes the window and closes the app once this work has finished.").clicked() {
                     choice = Some(Choice::WhenDone);
                 }
                 if unsaved && !saving {
-                    if ui.add_enabled(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save changes and close")).clicked() {
+                    if ui.add_enabled_ui(!properties && !work.storage_changes && !network_connection && !plugin_action && !component_installation, |ui| widgets::primary_button(ui, &t, glyph::SAVE, "Save changes and close")).inner.clicked() {
                         choice = Some(Choice::Save);
                     }
-                    if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Discard changes and close")).clicked() {
+                    if widgets::ghost_button(ui, &t, Some(glyph::DELETE), "Discard changes and close", false).clicked() {
                         choice = Some(Choice::Discard);
                     }
-                } else if ui.add_enabled(!closing || persistence, Button::new(
+                } else if ui.add_enabled_ui(!closing || persistence, |ui| widgets::ghost_button(ui, &t, None,
                     if closing && !persistence { "Waiting for operations..." }
                     else if saving { "Finish saves and close" }
                     else if persistence { "Retry saving and close" }
@@ -257,19 +270,19 @@ impl App {
                     else if component_installation { "Finish component request and close" }
                     else if cloud_configuration { "Finish cloud request and close" }
                     else if cloud_mounts { "Disconnect cloud drives and close" }
-                    else if terminal && !transfers { "End terminal and close" }
+                    else if terminal && !transfers { if sessions > 1 { "End terminals and close" } else { "End terminal and close" } }
                     else if properties { "Finish Properties changes and close" }
                     else if launches && !transfers { "Finish application launches and close" }
                     else if shell && !transfers { "Finish Windows shell requests and close" }
                     else if administrator_health && !transfers { "Finish administrator health read and close" }
                     else if archive && !transfers { "Cancel archive opens and close" }
-                    else { "Cancel transfers and close" }
-                )).clicked() {
+                    else { "Cancel transfers and close" },
+                false)).inner.clicked() {
                     choice = Some(Choice::Finish);
                 }
                 if cloud_mounts
                     && self.features.cloud.disconnect_refused()
-                    && ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Disconnect drives anyway and close")).on_hover_text(
+                    && widgets::ghost_button(ui, &t, Some(glyph::DISCONNECT), "Disconnect drives anyway and close", false).on_hover_text(
                         "Waits for uploads to finish, then stops writable cloud drives. Save and close files open on them first: a program still writing to one would lose those changes."
                     ).clicked()
                 {
@@ -277,15 +290,11 @@ impl App {
                 }
                 if cloud_mounts
                     && self.features.cloud.can_force_disconnect()
-                    && ui
-                        .add(crate::ui::widgets::icon_text(crate::theme::glyph::DISCONNECT, "Force disconnect and close"))
+                    && widgets::danger_button(ui, &t, glyph::DISCONNECT, "Force disconnect and close")
                         .on_hover_text(crate::features::cloud::view::FORCE_HINT)
                         .clicked()
                 {
                     choice = Some(Choice::CloudForce);
-                }
-                if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::PLAY, "Keep running")).clicked() {
-                    choice = Some(Choice::Keep);
                 }
             });
         });
@@ -314,5 +323,25 @@ impl App {
             None if r.should_close() => self.cancel_quit(),
             None => {}
         }
+    }
+}
+
+/// The quit dialog's line for the open terminals.
+fn terminal_sessions(n: usize) -> String {
+    if n > 1 {
+        format!("{n} terminal sessions")
+    } else {
+        "Terminal session".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::terminal_sessions;
+
+    #[test]
+    fn terminal_sessions_are_counted() {
+        assert_eq!(terminal_sessions(1), "Terminal session");
+        assert_eq!(terminal_sessions(12), "12 terminal sessions");
     }
 }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use egui::{Id, Modal, RichText, Sense, Ui};
+use egui::{Id, RichText, Sense, Ui};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::dups::Group;
 
@@ -40,7 +40,7 @@ pub(super) fn show(
     let mut close = false;
     let mut trash: Option<Vec<PathBuf>> = None;
     let mut reveal: Option<PathBuf> = None;
-    let r = Modal::new(Id::unique("find-duplicates")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("find-duplicates")).show(ctx, |ui| {
         ui.set_width(820.0);
         ui.heading("Find duplicate files");
         let roots = d
@@ -50,9 +50,9 @@ pub(super) fn show(
             .collect::<Vec<_>>()
             .join(", ");
         ui.label(RichText::new(format!("In {roots} and its subfolders")).color(t.muted));
-        ui.add_space(10.0);
+        ui.add_space(crate::theme::space::L);
         options_row(ui, d, &t);
-        ui.add_space(10.0);
+        ui.add_space(crate::theme::space::L);
         if let Some(error) = &d.error {
             crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
         } else if let Some(scan) = &d.scan {
@@ -63,7 +63,7 @@ pub(super) fn show(
         } else {
             results(ui, d, &t, &mut reveal);
         }
-        ui.add_space(10.0);
+        ui.add_space(crate::theme::space::L);
         footer(ui, d, &t, show_recycle_bin_controls, &mut close, &mut trash);
     });
 

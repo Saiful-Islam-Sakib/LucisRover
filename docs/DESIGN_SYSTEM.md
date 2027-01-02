@@ -28,7 +28,7 @@ Get the theme with `Theme::get(ctx)`. The fields are in `ui/theme/tokens.rs`.
 | Dividers; edges of controls and cards | `line`; `stroke` |
 | Pointer over, pressed, selected | `hover`, `pressed`, `selected` |
 | Main action, selection, focus; its soft background | `accent`; `accent_soft` |
-| Text on an accent fill | `on_accent()`, never plain white |
+| Text on an accent fill; on another fill (danger) | `on_accent()`; `on_fill(colour)`. Never plain white |
 | Error or destructive, warning, success | `danger`, `warn`, `success` |
 
 - `contrast.rs` adjusts text, status, accent and edge colours until they can be read on the chosen
@@ -90,11 +90,13 @@ All are exported from `ui/widgets/mod.rs`.
 | Need | Widget |
 |---|---|
 | The one main action of a view or dialog | `primary_button` |
+| A main action that destroys data (Delete permanently, Force disconnect, End programs) | `danger_button` |
 | Any other button beside it | `ghost_button` |
+| A dialog's button row | `dialog_buttons`: `space::XL` above, right-aligned, wraps when long. Add Cancel first so it lands at the far right, then the main action |
 | Toolbar command, icon-only command | `command_button`, `icon_button` |
 | Divider between toolbar groups | `vsep`, or `group_break` with a `GlassSlot` |
 | Text input, password | `field`, `secret_field` |
-| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`) |
+| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`). A control too wide to share the line (the colour picker's swatches) goes under the text with `setting_row_below` (settings `row_below`). A whole-number setting is settings `number_row`: a `field` that keeps only digits |
 | A number in a range | `slider`: thin accent track, round thumb, the value as text on the right; arrow keys, Page Up/Down, Home/End. Not egui's `Slider` |
 | One of a few colours (accent, folder colour) | settings `color_choice`: circles in the colour each option gives, a ring on the chosen one, its name on hover and after the description. Not a drop-down |
 | Filter or toggle, read-only label | `chip`, `info_chip` |
@@ -103,27 +105,38 @@ All are exported from `ui/widgets/mod.rs`.
 | Label and value in a grid | `grid_row` |
 | Message in a view | `message_bar`, or `message_bar_with` for one with actions |
 | Failed load the user can retry | `inline_error` (returns true when "Try again" is clicked) |
+| A form value that fails validation | `field_flagged(…, invalid)` for the danger border, then `field_error` under that field with the message. Point at the field rather than showing a bar under the buttons; hide both once the user edits the form (Search in files keeps the form the error was found for and compares). Prefer a sensible default over a required field: an empty folder in Search in files means the current folder |
+| A form heading whose field needs an explanation | `heading_with_tip`: the `heading` with a small info icon after it; the explanation shows on hover. Keep it to what the field accepts (Search in files lists the file types "Find text" reads) |
+| A date | `date_field`: a field-sized button with the calendar glyph that opens a month calendar (previous/next month, Today, today ringed, the chosen day in the accent). Nothing can be typed, so the value is always a valid `YYYY-MM-DD` or empty; an × clears it. Use it instead of a text field for dates |
 | Progress, waiting, loading a list | `progress_row` or `progress_bar`, `busy_ring`, `placeholder_rows` |
+| Busy state of work the app refreshes by itself (search results after a file change) | `busy_fade` with how long until it should show: keep the content and its controls in place, show the busy state at once only for work the user started and after a short delay for background work, fade it (held still when Windows' animations are off), and keep its space reserved so nothing moves. The search box keeps its magnifier and fades a small ring in before the clear button; the status bar keeps the last result, dimmed, with "Searching…" to its left |
+| Search box trailing icons | While the box has text, from the right: × clears it, a star saves the search (outline and `faint`; filled and `accent` once saved, with the saved name as tooltip, like the address bar's bookmark star), then the busy ring, each in a fixed slot so nothing moves. An empty box shows none; Search inside files lives only on the toolbar |
 | Sidebar entry, its heading, drive usage | `side_item`, `side_heading`, `capacity_bar` |
+| Collapsed sidebar (rail) | `set_rail(ctx, true)` while drawing it: `side_item`, `side_heading` and `navtree::tree_row` then draw icon-only rows centred in `RAIL_W`, with the label as tooltip and accessible name, and headings become short dividers. A row given its own tooltip shows only that one on the rail (`rail_tip` defers the label), so lead it with the name there. Don't add a second rail widget; new sidebar rows get the rail form by using these |
+| Sidebar heading with one action (RECENT's "Clear recent folders") | `side_heading_with(ui, label, Some((glyph, tooltip)))`: the icon shows beside the chevron while the heading is hovered or the button has keyboard focus; returns (open, clicked). Keep the same action in the items' right-click menu |
 
-There is no shared button for destructive actions yet: the delete and force-disconnect dialogs
-each draw a red one. Whoever needs the third should move it to `ui/widgets/buttons.rs`.
+`primary_button`, `danger_button` and `ghost_button` draw a 2-point accent ring outside the button while it has keyboard focus. Don't draw another focus mark on them.
 
 ## Windows, dialogs and panels
 
 | Kind | Use | How |
 |---|---|---|
 | Tool the user works in beside the file list | Checksums, Storage, Compare files | `widgets::tool_window` |
-| Question or short form that must be answered first | Rename workspace, Compress | `egui::Modal` |
+| Question or short form that must be answered first | Rename workspace, Compress | `widgets::modal` (an `egui::Modal` on the opaque `chrome` fill, a 20-point margin and a darker backdrop); never `egui::Modal::new` directly |
 | Quick look at status from a toolbar button | Activity (owner decision, 2026-12-28) | panel inside the app, under its button |
 | Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; a dialog, confirmation or Settings draws in the window whose action opened it and stays there until it closes; a finished-operation toast, a transfer's questions and its status-bar notices draw in the window that started the transfer, and an action's status-bar notice in the window where it was taken; anything else follows the window last used (`ui/routing.rs`) |
 
 - Don't add new `egui::Window`s. The existing ones are Settings, which draws its own glass sheet,
   the command palette, and the storage and disk management dialogs.
 - Dialog order: `ui.heading`, an explanation in `t.muted`, the controls, any message bar,
-  `space::XL`, then the buttons. Buttons are right-aligned with Cancel at the far right and the
-  main action to its left. Escape cancels. Some older dialogs left-align the buttons; the main
-  action still comes before Cancel there.
+  then the buttons in `widgets::dialog_buttons` (which adds the `space::XL`). Buttons are
+  right-aligned with Cancel at the far right and the main action to its left. Escape cancels.
+  A warning or error goes in a `message_bar`, not a label with a "⚠".
+- A confirmation that deletes shows what it acts on: an icon tile beside the heading (accent
+  for something undoable, danger for a permanent delete) and a card listing the items with
+  their icon, name, folder and size (the delete prompt in `features/jobs/view.rs`). A
+  permanent delete opens with Cancel focused and never confirms on Enter alone; an undoable
+  one may confirm on Enter while no button has the focus.
 - Register each window or dialog in `app/overlays.rs`, which also gives it the keyboard. A
   dialog registered with `Keyboard::Dialog` also stays in the window whose action opened it
   (`App::dialogs_open`); one without that key policy follows the window last used.

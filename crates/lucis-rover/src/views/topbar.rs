@@ -11,10 +11,12 @@ use lucis_rover_core::{
     pane::LoadState,
     path::{breadcrumbs, display_path, resolve_input},
 };
+use std::path::Path;
 
 use crate::{
     app::App,
     commands::{Cmd, shortcut_text},
+    features::search_folders::Star,
     fonts,
     theme::{self, Theme, glyph},
 };
@@ -564,6 +566,7 @@ impl App {
             match cur.as_deref() {
                 Some(p) if lucis_rover_core::path::is_this_pc(p) => glyph::PC,
                 Some(p) if lucis_rover_core::path::is_network(p) => glyph::NETWORK,
+                Some(p) if lucis_rover_core::path::is_recycle_bin(p) => glyph::DELETE,
                 Some(p) if lucis_rover_core::path::server_of(p).is_some() => glyph::SERVER,
                 Some(p) if p.parent().is_none() => glyph::DRIVE,
                 _ => glyph::FOLDER,
@@ -672,18 +675,19 @@ impl App {
         let focused = self.navigation.sides[s].filter_had_focus;
         field_frame(ui, rect, focused, t);
         let tab = self.navigation.sides[s].tabs.active();
-        let busy = tab.search.busy;
+        let busy = tab.search.busy_after();
         let has_text = !tab.search.text.is_empty();
-        let folder = tab.title();
+        // Typing here searches the folder, not the Search in files results on show.
+        let folder = if tab.search.files.is_some() {
+            tab.folder_title()
+        } else {
+            tab.title()
+        };
         let icon = Rect::from_center_size(
             Pos2::new(rect.left() + 18.0, rect.center().y),
             Vec2::splat(24.0),
         );
-        if busy {
-            crate::ui::widgets::paint_ring(ui, icon.shrink(5.0));
-        } else {
-            theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
-        }
+        theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
         let index_note = self.index_note();
         ui.interact(icon, ui.scope_id().with(("search-help", s)), Sense::hover())
             .on_hover_ui(|ui| {
@@ -700,48 +704,70 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(index_note).small().weak());
             });
-        // Right edge: clear the query, or search file contents when empty.
-        let side_btn = Rect::from_center_size(
+        // Right edge while there is text: clear (×), then the save star, then a busy ring, each
+        // in a place kept free so nothing moves.
+        let clear_btn = Rect::from_center_size(
             Pos2::new(rect.right() - 18.0, rect.center().y),
             Vec2::splat(26.0),
         );
-        let side_resp = ui.interact(
-            side_btn,
-            ui.scope_id().with(("search-side", s)),
-            Sense::click(),
-        );
-        if side_resp.hovered() {
-            theme::gloss_fill(ui.painter(), side_btn, t.round(4.0, 26.0), t.hover, t);
-        }
-        theme::paint_glyph(
-            ui,
-            side_btn.center(),
-            if has_text {
-                glyph::CLOSE
-            } else {
-                glyph::FILTER
-            },
-            if has_text { 10.0 } else { 13.0 },
-            t.muted,
-        );
-        let side_clicked = side_resp
-            .on_hover_text(if has_text {
-                "Clear search (Esc)".to_owned()
-            } else {
-                format!(
-                    "Search inside files ({})",
-                    shortcut_text(ui.ctx(), Cmd::Search)
+        let star_btn = clear_btn.translate(Vec2::new(-26.0, 0.0));
+        let trailing = |ui: &mut Ui, r: Rect, id: &str, g: char, size: f32, color| {
+            let resp = ui.interact(r, ui.scope_id().with((id, s)), Sense::click());
+            if resp.hovered() {
+                theme::gloss_fill(ui.painter(), r, t.round(4.0, 26.0), t.hover, t);
+            }
+            theme::paint_glyph(ui, r.center(), g, size, color);
+            resp
+        };
+        let cleared = has_text
+            && trailing(ui, clear_btn, "search-clear", glyph::CLOSE, 10.0, t.muted)
+                .on_hover_text("Clear search (Esc)")
+                .button_role("Clear search")
+                .clicked();
+        let star = (has_text && tab.pane.is_results()).then(|| {
+            let folder = tab.pane.current().unwrap_or(Path::new(""));
+            self.features.search_folders.star(
+                folder,
+                tab.search.text.trim(),
+                tab.search.label.as_deref(),
+            )
+        });
+        let save = match star {
+            Some(Star::Save) => trailing(ui, star_btn, "search-star", glyph::STAR, 13.0, t.faint)
+                .on_hover_text("Save search to the sidebar")
+                .button_role("Save search")
+                .clicked(),
+            Some(Star::Saved(name)) => {
+                trailing(
+                    ui,
+                    star_btn,
+                    "search-star",
+                    glyph::STAR_FILLED,
+                    13.0,
+                    t.accent,
                 )
-            })
-            .button_role(if has_text {
-                "Clear search"
-            } else {
-                "Search inside files"
-            })
-            .clicked();
-
-        let inner =
-            Rect::from_x_y_ranges(rect.left() + 34.0..=side_btn.left() - 4.0, rect.y_range());
+                .on_hover_text(format!("Saved as \"{name}\""))
+                .button_role("Saved search");
+                false
+            }
+            None => false,
+        };
+        let ring = Rect::from_center_size(
+            Pos2::new(star_btn.left() - 9.0, rect.center().y),
+            Vec2::splat(14.0),
+        );
+        let shown = crate::ui::widgets::busy_fade(ui, ui.scope_id().with(("search-busy", s)), busy);
+        if shown > 0.0 {
+            let mut faded = ui.new_child(UiBuilder::new().max_rect(ring));
+            faded.multiply_opacity(shown);
+            crate::ui::widgets::paint_ring(&faded, ring);
+        }
+        let right = if has_text {
+            ring.left() - 4.0
+        } else {
+            rect.right() - 10.0
+        };
+        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=right, rect.y_range());
         // Esc in the box clears it. Checked before the TextEdit, which consumes Esc,
         // using whether the box had focus last frame.
         let esc = focused && ui.input(|i| i.key_pressed(Key::Escape));
@@ -770,7 +796,7 @@ impl App {
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let tab = self.navigation.sides[s].tabs.active_mut();
         tab.search.text = text;
-        if esc || (side_clicked && has_text) {
+        if esc || cleared {
             tab.search.clear();
             resp.surrender_focus();
         } else if tab.search.text != before {
@@ -782,8 +808,8 @@ impl App {
                 tab.pane.cursor_to(0, false, false);
             }
         }
-        if side_clicked && !has_text {
-            self.run(Cmd::Search);
+        if save {
+            self.save_search_dialog(s);
         }
     }
 

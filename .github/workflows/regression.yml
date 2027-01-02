@@ -21,7 +21,23 @@ concurrency:
   cancel-in-progress: ${{ github.workflow == 'Regression' }}
 
 jobs:
+  # A docs-only pull request skips the jobs below. GitHub counts a skipped job as passed; a
+  # "paths" filter on the workflow would leave the required checks waiting forever instead.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      docs-only: ${{ steps.docs.outputs.docs-only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: docs
+        uses: ./.github/actions/docs-only
+
   ui-smoke:
+    needs: changes
+    # Without !cancelled(), a failed "changes" job would skip this one, which counts as passed.
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -45,6 +61,8 @@ jobs:
           path: ${{ runner.temp }}/ui-smoke
 
   perf:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

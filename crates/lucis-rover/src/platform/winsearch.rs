@@ -9,15 +9,14 @@ use std::{
 };
 
 use lucis_rover_core::{filter, tasks::CancelToken};
-use lucis_rover_platform::search::windows_search::{
-    self as native, Hit, MAX_NATIVE_ROWS, QueryReport, QuerySink,
-};
+use lucis_rover_platform::search::windows_search::{self as native, Hit, QueryReport, QuerySink};
 
 use crate::search::{SearchReport, SearchRequest, SearchResult};
 
 pub(crate) use native::Coverage;
 
-const MAX_RESULTS: usize = 1_000;
+/// Index rows read per result wanted: hidden or rechecked rows can be left out.
+const ROWS_PER_RESULT: usize = 2;
 const MAX_REPORTED_ERRORS: usize = 12;
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
@@ -34,8 +33,13 @@ pub(crate) fn service_running() -> Result<bool, String> {
     native::service_running()
 }
 
-/// Name matching is rechecked with the same wildcard rules as recursive search.
-pub(crate) fn run(request: &SearchRequest, cancel: &AtomicBool) -> Result<SearchReport, String> {
+/// Name matching is rechecked with the same wildcard rules as recursive search. `on_hit`
+/// hears about each result as it is found.
+pub(crate) fn run(
+    request: &SearchRequest,
+    cancel: &AtomicBool,
+    on_hit: &mut dyn FnMut(&Path),
+) -> Result<SearchReport, String> {
     if cancel.load(Ordering::Acquire) {
         return Ok(SearchReport {
             indexed: true,
@@ -43,29 +47,37 @@ pub(crate) fn run(request: &SearchRequest, cancel: &AtomicBool) -> Result<Search
             ..Default::default()
         });
     }
-    run_query(request, cancel, native::query)
+    run_query(request, cancel, on_hit, native::query)
 }
 
 fn run_query(
     request: &SearchRequest,
     cancel: &AtomicBool,
-    query: impl FnOnce(&str, &mut dyn QuerySink, &AtomicBool) -> Result<QueryReport, String>,
+    on_hit: &mut dyn FnMut(&Path),
+    query: impl FnOnce(&str, usize, &mut dyn QuerySink, &AtomicBool) -> Result<QueryReport, String>,
 ) -> Result<SearchReport, String> {
     let mut projection = Projection {
         request,
+        on_hit,
         report: SearchReport {
             indexed: true,
             ..Default::default()
         },
     };
-    let report = query(&build_sql(request), &mut projection, cancel)?;
+    let report = query(&build_sql(request), rows(request), &mut projection, cancel)?;
     projection.report.truncated = report.truncated;
     projection.report.cancelled = report.cancelled;
     Ok(projection.report)
 }
 
+/// The most index rows to read for `request` (0 = all of them).
+fn rows(request: &SearchRequest) -> usize {
+    request.limit.saturating_mul(ROWS_PER_RESULT)
+}
+
 struct Projection<'a> {
     request: &'a SearchRequest,
+    on_hit: &'a mut dyn FnMut(&Path),
     report: SearchReport,
 }
 
@@ -101,15 +113,11 @@ impl QuerySink for Projection<'_> {
         if !request.accepts(is_dir, ext, size, modified) {
             return ControlFlow::Continue(());
         }
-        if report.results.len() == MAX_RESULTS {
+        if request.limit != 0 && report.results.len() == request.limit {
             return ControlFlow::Break(());
         }
-        report.results.push(SearchResult {
-            path,
-            is_dir,
-            size: if is_dir { None } else { size },
-            snippet: None,
-        });
+        (self.on_hit)(&path);
+        report.results.push(SearchResult { path });
         ControlFlow::Continue(())
     }
 
@@ -167,10 +175,13 @@ fn like_pattern(pattern: &str) -> String {
 }
 
 pub(crate) fn build_sql(request: &SearchRequest) -> String {
+    let top = match rows(request) {
+        0 => String::new(),
+        n => format!("TOP {n} "),
+    };
     let mut sql = format!(
-        "SELECT TOP {} System.ItemPathDisplay, System.FileAttributes, System.Size \
+        "SELECT {top}System.ItemPathDisplay, System.FileAttributes, System.Size \
          FROM SystemIndex WHERE SCOPE='{}'",
-        MAX_NATIVE_ROWS,
         quote(&scope_url(&request.root))
     );
     if !request.name_pattern.is_empty() {

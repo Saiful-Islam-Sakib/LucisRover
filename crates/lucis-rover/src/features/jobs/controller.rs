@@ -737,6 +737,7 @@ impl App {
             ));
         }
         self.refresh_changed_panes(&job.changes, &report.results);
+        self.features.recycle_bin.stale = true;
         if let Some((side, path, parent)) = open_new_folder_for_rename
             && should_open_inline_rename(
                 self.current(side).as_deref(),
@@ -780,6 +781,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: recycle_fallback,
                     prompt: DeletePrompt::FailedRecycle,
+                    entries: Vec::new(),
                 });
         }
         self.finish_quit();
@@ -796,7 +798,26 @@ impl App {
             let active = side.tabs.active_index();
             for (tab_index, tab) in side.tabs.iter_mut().enumerate() {
                 if tab.pane.current().is_some_and(|path| changes.affects(path)) {
-                    if tab.pane.is_results() {
+                    if tab.pane.is_results() && tab.search.files.is_some() {
+                        // Search in files can't rerun cheaply: recheck only the changed hits.
+                        let elapsed = match tab.pane.state() {
+                            lucis_rover_core::pane::LoadState::Ready { elapsed, .. } => *elapsed,
+                            _ => std::time::Duration::ZERO,
+                        };
+                        let entries = tab
+                            .pane
+                            .all_entries()
+                            .iter()
+                            .filter_map(|e| {
+                                if changes.affects(&e.path) {
+                                    lucis_rover_core::entry::Entry::from_path(&e.path).ok()
+                                } else {
+                                    Some(e.clone())
+                                }
+                            })
+                            .collect();
+                        tab.pane.show_results(entries, elapsed);
+                    } else if tab.pane.is_results() {
                         tab.search.invalidate();
                     } else {
                         changes.refresh_pane(
@@ -814,7 +835,8 @@ impl App {
 
     /// Delete key: recycle what can be recycled, and ask before permanently deleting anything else.
     pub(crate) fn trash_selected(&mut self, s: usize, permanent: bool) {
-        let paths = self.selected_paths(s);
+        let entries: Vec<_> = self.pane(s).selected_entries().cloned().collect();
+        let paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
         if paths.is_empty() {
             self.notify("Select something to delete first.");
             return;
@@ -826,6 +848,7 @@ impl App {
                     .request_delete_confirmation(ConfirmDelete {
                         paths,
                         prompt: DeletePrompt::Permanent,
+                        entries,
                     });
             } else {
                 self.start_permanent_delete(paths);
@@ -842,6 +865,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: recyclable,
                     prompt: DeletePrompt::Recycle,
+                    entries: entries.clone(),
                 });
         } else if !recyclable.is_empty() {
             self.start_steps(
@@ -856,6 +880,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: no_bin,
                     prompt: DeletePrompt::NoBin,
+                    entries,
                 });
         }
     }

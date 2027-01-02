@@ -158,7 +158,7 @@ fn opened(hold: Option<(SyncSender<()>, Receiver<()>)>, fail_spawn: bool) -> (Op
                     Ok(Arc::new(FakeProcess(process)))
                 }
             }),
-            shell: "owned-shell",
+            shell: Shell::Cmd,
         },
         Probe {
             output,
@@ -415,7 +415,7 @@ fn native_console_uses_only_bounded_owned_cmd_without_profiles() {
 
 #[test]
 fn invalid_native_working_directory_fails_before_console_or_shell_startup() {
-    let error = backend::open(Path::new("C:\\folder\0alias"), 8, 80)
+    let error = backend::open(None, Path::new("C:\\folder\0alias"), 8, 80)
         .err()
         .expect("NUL must fail before opening a console");
     assert!(error.contains("Invalid terminal working directory"));
@@ -434,7 +434,7 @@ fn owned_native_console_probe() {
     command.args(["/d", "/q"]);
     command.cwd(&system);
     let mut session = Session::spawn_using(12, 100, &wake(), move || {
-        backend::open_command(command, "owned-cmd", 12, 100)
+        backend::open_command(command, Shell::Cmd, 12, 100)
     })
     .unwrap();
     until(&mut session, |session| session.start.is_none());

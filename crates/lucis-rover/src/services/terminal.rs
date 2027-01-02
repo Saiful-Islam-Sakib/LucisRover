@@ -15,6 +15,9 @@ use std::{
 use super::tasks::{self, CancelToken, Task, TaskOutcome, Wake};
 
 mod backend;
+mod shells;
+
+pub(crate) use shells::{Probe, Shell, location_command, wsl_shells};
 #[cfg(test)]
 mod tests;
 
@@ -77,7 +80,7 @@ struct Opened {
     reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     spawn: Box<dyn FnOnce() -> Result<Arc<dyn Process>, String> + Send>,
-    shell: &'static str,
+    shell: Shell,
 }
 
 enum Input {
@@ -86,7 +89,7 @@ enum Input {
 }
 
 enum Startup {
-    Shell(&'static str),
+    Shell(Shell),
     Stopped,
 }
 
@@ -170,7 +173,8 @@ pub(crate) struct Update {
 
 pub(crate) struct Session {
     pub parser: Arc<Mutex<Parser>>,
-    pub shell: &'static str,
+    /// The shell that started; `None` until it has.
+    pub shell: Option<Shell>,
     shared: Arc<Shared>,
     input: SyncSender<Input>,
     start: Option<Task<Result<Startup, String>>>,
@@ -183,9 +187,17 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub fn spawn(cwd: &Path, rows: u16, cols: u16, wake: &Wake) -> Result<Self, String> {
+    pub fn spawn(
+        shell: Option<Shell>,
+        cwd: &Path,
+        rows: u16,
+        cols: u16,
+        wake: &Wake,
+    ) -> Result<Self, String> {
         let cwd = cwd.to_path_buf();
-        Self::spawn_using(rows, cols, wake, move || backend::open(&cwd, rows, cols))
+        Self::spawn_using(rows, cols, wake, move || {
+            backend::open(shell.as_ref(), &cwd, rows, cols)
+        })
     }
 
     fn spawn_using(
@@ -214,7 +226,7 @@ impl Session {
         .map_err(|error| error.to_string())?;
         Ok(Self {
             parser,
-            shell: "Terminal",
+            shell: None,
             shared,
             input,
             start: Some(start),
@@ -344,7 +356,7 @@ impl Session {
         if let Some(outcome) = self.start.as_mut().and_then(Task::try_outcome) {
             self.start = None;
             match outcome.result {
-                Ok(Ok(Startup::Shell(shell))) => self.shell = shell,
+                Ok(Ok(Startup::Shell(shell))) => self.shell = Some(shell),
                 Ok(Ok(Startup::Stopped)) => {}
                 Ok(Err(error)) => self.shared.report(error),
                 Err(error) => self.shared.report(format!(

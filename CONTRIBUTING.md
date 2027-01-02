@@ -28,6 +28,13 @@ actually initialized. `-Reference <dir>` enables strict image comparisons, but f
 host diagnostics and DPI must also match (`scripts/screenshot-diff.ps1` does a single comparison).
 See `docs/BUILDING.md` before running any ignored native integration test.
 
+**Optional:** `graphify-out/` holds a generated graph of the code: download `graph.html` and open
+it in a browser, or read `GRAPH_REPORT.md`. It is a snapshot and can lag behind the code, and some
+links are inferred and can be wrong, so check them against the code. To rebuild it, install
+[Graphify](https://github.com/Graphify-Labs/graphify) and run `/graphify crates` in your AI
+assistant. Its parse cache lands in `crates/graphify-out/`, which is git-ignored and excluded from the
+Cargo workspace (`exclude` in the root `Cargo.toml`).
+
 ## Rules
 
 - **Dependencies point one way.** Inside the app: features/views → app-side `services/` →
@@ -101,7 +108,9 @@ the interface does not yet abstract every provider's metadata/read/mutation oper
 The project follows git-flow. Nobody pushes to `master`, `dev` or `release/*` directly: every
 change arrives through a pull request whose **Checks** and **Regression** pass (plus the
 **Website** check for site changes). Repository rulesets enforce this; only the repository
-admin can bypass them, for emergencies.
+admin can bypass them, for emergencies. A pull request that changes only `docs/`, `graphify-out/`
+or Markdown files in the repository root skips the jobs, and GitHub counts them as passed;
+`THIRD-PARTY-NOTICES.md` is compiled into the app, so changing it runs everything.
 
 ```
 feature/*  --PR-->  dev  --Start release-->  release/x.y.z  --PR-->  master  --tag vX.Y.Z--> Release

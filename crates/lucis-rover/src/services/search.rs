@@ -10,16 +10,14 @@ use std::{
 use lucis_rover_core::{entry::Entry, filter};
 use regex::Regex;
 
-const MAX_RESULTS: usize = 1_000;
+/// Search in files' result limit when the settings don't say otherwise.
+pub(crate) const DEFAULT_LIMIT: usize = 1_000;
 const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 /// Results get a matching line up to this many.
-const SNIPPETS: usize = 100;
-use crate::content_svc::SNIPPET_WIDTH;
 use crate::services::{
     content_candidates,
     documents::{self, Extracted, TextPolicy},
 };
-use lucis_rover_content::extract;
 const MAX_REPORTED_ERRORS: usize = 12;
 
 /// A group of file types for the File type filter.
@@ -129,6 +127,8 @@ pub(crate) struct SearchRequest {
     pub kind: FileKind,
     pub modified: (Option<SystemTime>, Option<SystemTime>),
     pub size: (Option<u64>, Option<u64>),
+    /// The most results to find; 0 means no limit.
+    pub limit: usize,
     /// The content test, when plain case-insensitive substring matching isn't enough.
     content_regex: Option<Regex>,
     /// The Windows Search index can answer this (it can't do regex or case-sensitive matches).
@@ -138,10 +138,6 @@ pub(crate) struct SearchRequest {
 #[derive(Debug, Clone)]
 pub(crate) struct SearchResult {
     pub path: PathBuf,
-    pub is_dir: bool,
-    pub size: Option<u64>,
-    /// The matching line, for contents searches.
-    pub snippet: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -159,20 +155,52 @@ pub(crate) struct SearchReport {
     pub note: Option<String>,
 }
 
+/// Why a search can't start; each names the part of the form to fix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestError {
+    NoCriteria,
+    NoRoot,
+    DateRange,
+    SizeRange,
+    Regex(String),
+}
+
+impl std::fmt::Display for RequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoCriteria => f.write_str("Enter a name, some text, or choose a filter."),
+            Self::NoRoot => f.write_str("Choose a folder to search."),
+            Self::DateRange | Self::SizeRange => {
+                f.write_str("The \"from\" value must be below the \"to\" value.")
+            }
+            Self::Regex(error) => write!(f, "Invalid regular expression: {error}"),
+        }
+    }
+}
+
+/// The regex crate's reason on one line: its syntax errors repeat the pattern with a caret
+/// over several lines and end with "error: <reason>".
+fn regex_reason(error: &regex::Error) -> String {
+    let text = error.to_string();
+    let last = text.lines().last().unwrap_or_default().trim();
+    last.strip_prefix("error: ").unwrap_or(last).to_owned()
+}
+
 impl SearchRequest {
-    pub fn new(o: SearchOptions) -> Result<Self, String> {
+    pub fn new(o: SearchOptions) -> Result<Self, RequestError> {
         let filtered =
             o.kind != FileKind::Any || o.modified != (None, None) || o.size != (None, None);
         if o.name_pattern.trim().is_empty() && o.content_pattern.trim().is_empty() && !filtered {
-            return Err("Enter a name, some text, or choose a filter.".into());
+            return Err(RequestError::NoCriteria);
         }
         if o.root.as_os_str().is_empty() {
-            return Err("Choose a folder to search.".into());
+            return Err(RequestError::NoRoot);
         }
-        if matches!(o.modified, (Some(a), Some(b)) if a >= b)
-            || matches!(o.size, (Some(a), Some(b)) if a >= b)
-        {
-            return Err("The \"from\" value must be below the \"to\" value.".into());
+        if matches!(o.modified, (Some(a), Some(b)) if a >= b) {
+            return Err(RequestError::DateRange);
+        }
+        if matches!(o.size, (Some(a), Some(b)) if a >= b) {
+            return Err(RequestError::SizeRange);
         }
         let content = o.content_pattern.trim();
         let content_regex = if !content.is_empty() && (o.regex || o.match_case || o.whole_word) {
@@ -191,7 +219,7 @@ impl SearchRequest {
                     .case_insensitive(!o.match_case)
                     .dot_matches_new_line(true)
                     .build()
-                    .map_err(|error| format!("Invalid regular expression: {error}"))?,
+                    .map_err(|error| RequestError::Regex(regex_reason(&error)))?,
             )
         } else {
             None
@@ -204,6 +232,7 @@ impl SearchRequest {
             kind: o.kind,
             modified: o.modified,
             size: o.size,
+            limit: DEFAULT_LIMIT,
             content_regex,
             index_ok: !o.regex && !o.match_case,
         })
@@ -250,26 +279,38 @@ pub(crate) struct Engines {
     pub scopes: Option<super::search_scopes::Client>,
 }
 
+#[cfg(test)]
 pub(crate) fn run_best(
     request: SearchRequest,
     engines: Engines,
     cancel: &AtomicBool,
 ) -> SearchReport {
+    run_best_with(request, engines, cancel, &mut |_| {})
+}
+
+/// [`run_best`], telling `on_hit` about each result as it is found.
+pub(crate) fn run_best_with(
+    request: SearchRequest,
+    engines: Engines,
+    cancel: &AtomicBool,
+    on_hit: &mut dyn FnMut(&Path),
+) -> SearchReport {
     if !request.content_pattern.is_empty() {
         let (preferred, notes) = preferred_content_folders(&request, &engines, cancel);
-        let mut report = run_with_priorities(request, cancel, &preferred);
+        let mut report = run_with_priorities(request, cancel, &preferred, on_hit);
         report.note = notes
             .message()
             .map(|note| format!("{note}\nSearched the requested folder directly."));
         return report;
     }
+    let none = std::collections::HashSet::new();
     if !engines.windows_search || !request.index_ok {
-        return run(request, cancel);
+        return run_with_priorities(request, cancel, &none, on_hit);
     }
-    match windows_index(&request, &engines, cancel) {
+    match windows_index(&request, &engines, cancel, on_hit) {
         Ok(report) => report,
         Err(note) => {
-            let mut report = run(request, cancel);
+            let mut report = run_with_priorities(request, cancel, &none, on_hit);
             report.note = Some(format!("{note}; searched the folder directly."));
             report
         }
@@ -280,6 +321,7 @@ fn windows_index(
     request: &SearchRequest,
     engines: &Engines,
     cancel: &AtomicBool,
+    on_hit: &mut dyn FnMut(&Path),
 ) -> Result<SearchReport, String> {
     let coverage = engines
         .scopes
@@ -300,7 +342,7 @@ fn windows_index(
     if let Some(note) = note {
         return Err(note);
     }
-    crate::winsearch::run(request, cancel)
+    crate::winsearch::run(request, cancel, on_hit)
 }
 
 /// Hints change traversal order, not membership, matching, or proof of completeness.
@@ -332,7 +374,8 @@ fn preferred_content_folders(
         && !preferred.full
         && !cancel.load(Ordering::Acquire)
     {
-        match windows_index(request, engines, cancel) {
+        // Folder hints only: these rows aren't results.
+        match windows_index(request, engines, cancel, &mut |_| {}) {
             Ok(report) => {
                 if report.error_count != 0 {
                     notes.record(
@@ -399,32 +442,21 @@ impl PreferredFolders {
     }
 }
 
-/// The line around byte `at` of `text`, trimmed to a snippet's width.
-fn line_at(text: &str, at: usize) -> String {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-    let line = text[start..end].trim();
-    if line.chars().count() <= SNIPPET_WIDTH {
-        return line.to_owned();
-    }
-    let lead = text[start..at].trim_start().chars().count();
-    let skip = lead.saturating_sub(SNIPPET_WIDTH / 3);
-    let mut s: String = line.chars().skip(skip).take(SNIPPET_WIDTH).collect();
-    if skip > 0 {
-        s.insert(0, '…');
-    }
-    s.push('…');
-    s
-}
-
+#[cfg(test)]
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
-    run_with_priorities(request, cancel, &std::collections::HashSet::new())
+    run_with_priorities(
+        request,
+        cancel,
+        &std::collections::HashSet::new(),
+        &mut |_| {},
+    )
 }
 
 fn run_with_priorities(
     request: SearchRequest,
     cancel: &AtomicBool,
     preferred: &std::collections::HashSet<PathBuf>,
+    on_hit: &mut dyn FnMut(&Path),
 ) -> SearchReport {
     let mut report = SearchReport::default();
     let content_lower = request.content_pattern.to_lowercase();
@@ -475,10 +507,11 @@ fn run_with_priorities(
             else {
                 continue;
             };
-            if report.results.len() == MAX_RESULTS {
+            if request.limit != 0 && report.results.len() == request.limit {
                 report.truncated = true;
                 break;
             }
+            on_hit(&result.path);
             report.results.push(result);
         }
         if report.truncated || report.cancelled {
@@ -505,8 +538,6 @@ fn inspect_entry(
     if !accepts_entry(request, &item) {
         return None;
     }
-    let mut snippet = None;
-    let mut size = item.size;
     if !request.content_pattern.is_empty() {
         if item.is_dir || item.is_link {
             return None;
@@ -523,7 +554,7 @@ fn inspect_entry(
                     return None;
                 }
             };
-        size = Some(document.metadata.len());
+        let size = Some(document.metadata.len());
         let modified = match document.metadata.modified() {
             Ok(modified) => Some(modified),
             Err(error) => {
@@ -545,28 +576,15 @@ fn inspect_entry(
                 return None;
             }
         };
-        let at = request.content_regex.as_ref().map_or_else(
-            || text.to_lowercase().find(content_lower),
-            |regex| regex.find(&text).map(|matched| matched.start()),
-        )?;
-        if report.results.len() < SNIPPETS {
-            snippet = if request.content_regex.is_none() {
-                extract::snippet(
-                    &text,
-                    std::slice::from_ref(&request.content_pattern),
-                    SNIPPET_WIDTH,
-                )
-            } else {
-                Some(line_at(&text, at))
-            };
+        let found = request.content_regex.as_ref().map_or_else(
+            || text.to_lowercase().contains(content_lower),
+            |regex| regex.is_match(&text),
+        );
+        if !found {
+            return None;
         }
     }
-    Some(SearchResult {
-        path: item.path,
-        is_dir: item.is_dir,
-        size,
-        snippet,
-    })
+    Some(SearchResult { path: item.path })
 }
 
 fn record_error(report: &mut SearchReport, path: &Path, error: std::io::Error) {
@@ -598,12 +616,49 @@ mod tests {
         }
     }
 
+    #[test]
+    #[allow(clippy::invalid_regex)] // the error is the point
+    fn a_regex_error_is_one_line() {
+        let error = regex::Regex::new("(").unwrap_err();
+        assert_eq!(regex_reason(&error), "unclosed group");
+    }
+
     impl Drop for TempDir {
         fn drop(&mut self) {
             if let Err(error) = lucis_rover_ops::platform::remove_all(&self.0) {
                 eprintln!("Couldn't clean owned search fixture: {error}");
             }
         }
+    }
+
+    #[test]
+    fn the_walk_stops_at_the_limit_streams_each_hit_and_zero_means_all() {
+        let temp = TempDir::new();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(temp.0.join(name), b"x").unwrap();
+        }
+        let search = |limit| {
+            let mut request = SearchRequest::new(SearchOptions {
+                root: temp.0.clone(),
+                name_pattern: "*.txt".into(),
+                ..Default::default()
+            })
+            .unwrap();
+            request.limit = limit;
+            let mut streamed = Vec::new();
+            let report = run_best_with(
+                request,
+                Engines::default(),
+                &AtomicBool::new(false),
+                &mut |path| streamed.push(path.to_owned()),
+            );
+            let found: Vec<_> = report.results.iter().map(|r| r.path.clone()).collect();
+            assert_eq!(streamed, found);
+            (found.len(), report.truncated)
+        };
+        assert_eq!(search(2), (2, true));
+        assert_eq!(search(0), (3, false));
+        assert_eq!(search(3), (3, false));
     }
 
     #[cfg(windows)]
@@ -624,10 +679,6 @@ mod tests {
         assert_eq!(report.error_count, 0, "{report:?}");
         assert_eq!(report.results.len(), 1, "{report:?}");
         assert_eq!(report.results[0].path, literal);
-        assert_eq!(
-            report.results[0].snippet.as_deref(),
-            Some("needle in literal file")
-        );
         assert_eq!(fs::read(alias).unwrap(), b"unrelated alias");
     }
 

@@ -37,20 +37,20 @@
   Its name and interface are original; it is not affiliated with File Pilot or Microsoft.
 </p>
 
-> **Project status:** Active development. The code and automated UI gates pass, but the [release/integration verification gate](docs/plans/optional-integrations/05-verification.md) is **not complete**. The Sandbox installer evidence is partial; do not treat it as a production-certified release.
+> **Project status:** Active development. Each release passes the automated checks and the manual [live test checklist](docs/LIVE_TESTS.md), including install, update and uninstall in a virtual machine. The setup is not code-signed; see [CODE_SIGNING.md](CODE_SIGNING.md).
 
 ## ✨ Explore, organize, and inspect
 
 | Area | What you can do |
 |---|---|
-| 📂 **Navigate** | Several windows (like Explorer), tabs, two panes, breadcrumbs, address completion, folder history, bookmarks, recent locations, workspaces, terminal, and keyboard command palette. |
+| 📂 **Navigate** | Several windows (like Explorer), tabs, two panes, breadcrumbs, address completion, folder history, a sidebar that collapses to icons, bookmarks, recent locations you can clear, workspaces, a terminal with tabs for PowerShell, Command Prompt, Git Bash and WSL, and a keyboard command palette. |
 | 🔎 **Find** | Folder filter, recursive and content search, saved searches, optional Everything/Windows Search, duplicates, and disk usage. |
-| 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
+| 🧰 **Work safely** | Preview transfers and conflicts, queue copy/move/delete, use Recycle Bin where supported and restore or empty it from its own page, undo eligible work, compare files/folders, rename in bulk, calculate checksums, and collect files in a basket. |
 | 🗜️ **Open archives** | Browse supported archive formats in a window or read-only tab; extract or create archives separately. Archive members are not editable in place. |
 | 🖼️ **Inspect** | Quick Look (including rendered Markdown and paged CSV/TSV tables for files of any size), details/properties, metadata and previews, folder sizes, Git status when available. |
 | 💽 **Manage storage** | Inventory disks/volumes, mount supported images/volumes, safe eject, inspect health, explicitly mount supported Linux partitions through WSL 2, and (once enabled) format, partition or initialize non-system disks. |
 | 🌐 **Connect** | Network computer discovery (the Network page finds computers and lists their shared folders); Windows network shares and mapped drives; optional rclone + WinFsp cloud-drive mounts; WSL distribution browsing when configured. |
-| 🎛️ **Personalize** | Appearance, renderer, files and folders, views, behavior, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
+| 🎛️ **Personalize** | Appearance (16 accent presets or a custom colour), renderer, files and folders, views, behavior, search, startup, shortcuts, component enablement, plugins, updates, and About/notices. |
 
 Read the [feature and business guide](docs/FEATURE_GUIDE.md) for user workflows, prerequisites, limitations, and the distinction between implemented code and verified hardware behavior.
 
@@ -94,7 +94,7 @@ The UI never elevates itself for privileged work; that goes to the elevated help
 | [Architecture](docs/ARCHITECTURE.md) · [ADRs](docs/adr/README.md) | Contracts and design decisions |
 | [Design system](docs/DESIGN_SYSTEM.md) | Which colours, spacing, widgets and windows new UI uses |
 | [Build](docs/BUILDING.md) · [Plugins](docs/PLUGINS.md) · [Updates](docs/UPDATES.md) | Contributor and operator instructions |
-| [Progress](docs/PROGRESS.md) · [Goal 05](docs/plans/optional-integrations/05-verification.md) | Current evidence and remaining work |
+| [Progress](docs/PROGRESS.md) · [Live tests](docs/LIVE_TESTS.md) | Current evidence, remaining work and pre-release checks |
 
 ## 🧪 Validate and contribute
 

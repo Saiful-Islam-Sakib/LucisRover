@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use lucis_rover_platform::process::OwnedProcess;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use super::{Completion, Console, Opened, Process};
+use super::{Completion, Console, Opened, Process, Shell, shells::Probe};
 
 struct NativeConsole {
     master: Option<Box<dyn MasterPty + Send>>,
@@ -74,35 +74,24 @@ impl Process for NativeProcess {
     }
 }
 
-pub(super) fn open(cwd: &Path, rows: u16, cols: u16) -> Result<Opened, String> {
+pub(super) fn open(
+    shell: Option<&Shell>,
+    cwd: &Path,
+    rows: u16,
+    cols: u16,
+) -> Result<Opened, String> {
     let cwd = lucis_rover_platform::wstr::wide_path_checked(cwd)
         .map_err(|error| format!("Invalid terminal working directory: {error}"))?;
     let cwd = lucis_rover_platform::wstr::from_wide_os(&cwd);
-    // PowerShell 7 where it is installed on `PATH`, otherwise Windows PowerShell. Both are
-    // started by full path, so a copy next to the app is never run.
-    let pwsh = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join("pwsh.exe"))
-            .find(|exe| exe.is_absolute() && exe.is_file())
-    });
-    let (shell, program) = match pwsh {
-        Some(pwsh) => ("pwsh.exe", pwsh),
-        None => (
-            "powershell.exe",
-            crate::platform::system_info::system_tool(
-                crate::platform::system_info::SystemTool::PowerShell,
-            )?,
-        ),
-    };
-    let mut command = CommandBuilder::new(program);
-    command.arg("-NoLogo");
-    command.cwd(&cwd);
+    // Every shell starts by full path, so a copy next to the app is never run.
+    let (shell, program) = Probe::from_env().program(shell, &|exe| exe.is_file())?;
+    let command = super::shells::command(&shell, &program, &cwd);
     open_command(command, shell, rows, cols)
 }
 
 pub(super) fn open_command(
     command: CommandBuilder,
-    shell: &'static str,
+    shell: Shell,
     rows: u16,
     cols: u16,
 ) -> Result<Opened, String> {
@@ -122,6 +111,7 @@ pub(super) fn open_command(
         .master
         .take_writer()
         .map_err(|error| format!("Couldn't create a terminal writer: {error}"))?;
+    let name = shell.label();
     Ok(Opened {
         console: Box::new(NativeConsole {
             master: Some(pair.master),
@@ -132,7 +122,7 @@ pub(super) fn open_command(
             let original = pair
                 .slave
                 .spawn_command(command)
-                .map_err(|error| format!("Couldn't start {shell}: {error}"))?;
+                .map_err(|error| format!("Couldn't start {name}: {error}"))?;
             let process = capture(original.as_ref());
             Ok(Arc::new(NativeProcess { original, process }))
         }),

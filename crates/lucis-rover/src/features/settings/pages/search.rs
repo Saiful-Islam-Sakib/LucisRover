@@ -1,7 +1,7 @@
 //! Settings pages/search.
 
 use super::super::state::filtering;
-use super::super::widgets::{optional_toggle, row, section, shown, toggle};
+use super::super::widgets::{choice, number_row, optional_toggle, row, section, shown, toggle};
 use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::{self, RichText, Ui};
@@ -122,30 +122,30 @@ pub(in crate::features::settings) fn search(
             "One per line: a name skips it anywhere; a path (?: = any drive) skips that folder",
             |_| {},
         );
-        if filtering() && !shown(ui, t, "skip these folders exclude") {
-            return outcome;
-        }
-        let mut text = s.content_exclude.join("\n");
-        let edit = ui.add(
-            egui::TextEdit::multiline(&mut text)
-                .desired_rows(6)
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace),
-        );
-        if edit.changed() {
-            s.content_exclude = text.split('\n').map(str::to_owned).collect();
-        }
-        if ui
-            .add(
-                crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Reset to defaults")
-                    .small(),
-            )
-            .clicked()
-        {
-            s.content_exclude = crate::content_svc::DEFAULT_EXCLUDES
-                .iter()
-                .map(|x| (*x).to_owned())
-                .collect();
+        // While filtering, the editor shows only when it matches; later sections still do.
+        if !filtering() || shown(ui, t, "skip these folders exclude") {
+            let mut text = s.content_exclude.join("\n");
+            let edit = ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .desired_rows(6)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if edit.changed() {
+                s.content_exclude = text.split('\n').map(str::to_owned).collect();
+            }
+            if ui
+                .add(
+                    crate::ui::widgets::icon_text(crate::theme::glyph::UNDO, "Reset to defaults")
+                        .small(),
+                )
+                .clicked()
+            {
+                s.content_exclude = crate::content_svc::DEFAULT_EXCLUDES
+                    .iter()
+                    .map(|x| (*x).to_owned())
+                    .collect();
+            }
         }
     }
     section(ui, "Everything", t);
@@ -179,6 +179,37 @@ pub(in crate::features::settings) fn search(
         available,
         "Install or recheck Everything in Settings › Components.",
     );
+    section(ui, "Search in files", t);
+    choice(
+        ui,
+        t,
+        "Open results in",
+        "Where Search in files shows what it finds",
+        &mut s.files_search_new_tab,
+        &[(false, "Current tab"), (true, "New tab")],
+    );
+    section(ui, "Result limits", t);
+    number_row(
+        ui,
+        t,
+        "Search box",
+        "Most results a search from the search box shows",
+        &mut s.box_search_limit,
+    );
+    number_row(
+        ui,
+        t,
+        "Search in files",
+        "Most results Search in files finds",
+        &mut s.files_search_limit,
+    );
+    if !filtering() {
+        ui.label(
+            RichText::new("0 means no limit. Large searches use more memory.")
+                .size(t.small())
+                .color(t.muted),
+        );
+    }
     outcome
 }
 
@@ -206,6 +237,26 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn filtering_reaches_the_sections_after_the_content_index_folders() {
+        use super::super::super::state::{filter_begin, filter_end, filter_page};
+        let ctx = egui::Context::default();
+        let mut settings = Settings {
+            content_index: true,
+            ..Default::default()
+        };
+        let status = crate::tools::EverythingStatus::default();
+        let components = crate::tools::State::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let theme = Theme::get(ui.ctx());
+            filter_begin("result limits");
+            filter_page("Search");
+            search(ui, &mut settings, &theme, None, &status, &components);
+        });
+        output.textures_delta.clear();
+        assert_eq!(filter_end(), 2, "both Result limits rows");
+    }
 
     #[test]
     fn rendering_requests_cached_status_without_starting_native_work() {

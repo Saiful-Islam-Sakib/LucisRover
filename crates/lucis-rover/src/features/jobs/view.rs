@@ -2,7 +2,7 @@
 //! dialogs, the result toast with Undo, the drop overlay, and the inline rename field.
 
 use eframe::egui::{
-    self, Align, Align2, Area, Button, Color32, Id, Key, Layout, Modal, RichText, TextEdit, Ui,
+    self, Align, Align2, Area, Id, Key, Layout, RichText, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 use lucis_rover_core::{format::format_size, path::display_path};
@@ -14,10 +14,16 @@ use lucis_rover_ops::{
 
 use crate::{
     jobs::{Phase, Rename, TOAST_TIME, What, items},
-    ui::{formatting::format_time, widgets::ButtonRole},
+    theme::{Theme, glyph, space},
+    ui::{
+        formatting::format_time,
+        widgets::{self, ButtonRole, Severity},
+    },
 };
 
 const MAX_LISTED: usize = 6;
+/// Rows a delete prompt's item card shows before "and N more".
+const CARD_ROWS: usize = 5;
 
 fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -346,76 +352,196 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
     }
 }
 
-pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bool> {
+pub(super) fn delete_dialog(
+    ctx: &egui::Context,
+    c: &ConfirmDelete,
+    icons: &crate::icons::Icons,
+) -> Option<bool> {
+    let t = Theme::get(ctx);
     let mut choice = None;
-    let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-    let r = Modal::new(Id::unique("delete-dialog")).show(ctx, |ui| {
-        ui.set_max_width(460.0);
-        match c.prompt {
-            DeletePrompt::Recycle => {
-                ui.heading(format!("Move {} to the Recycle Bin?", items(&c.paths)));
-                ui.label("You can restore them from the Recycle Bin or with Ctrl+Z.");
-            }
-            DeletePrompt::Permanent => {
-                ui.heading(format!("Permanently delete {}?", items(&c.paths)));
-                ui.label("This action can't be undone.");
-            }
-            DeletePrompt::NoBin => {
-                ui.heading(format!(
-                    "These items can't be moved to the Recycle Bin. Permanently delete {}?",
-                    items(&c.paths)
-                ));
-                ui.label("This action can't be undone.");
-            }
-            DeletePrompt::FailedRecycle => {
-                ui.heading(format!(
-                    "Couldn't recycle every selected item. Permanently delete {}?",
-                    items(&c.paths)
-                ));
-                ui.label(
-                    "Only paths with a known, uncompleted recycle outcome are listed. Uncertain items are excluded.",
-                );
-            }
-        }
-        list_paths(ui, &c.paths);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let del = if c.prompt == DeletePrompt::Recycle {
-                ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::DELETE, "Move to Recycle Bin"))
+    let one = c.paths.len() == 1;
+    let (title, note) = match c.prompt {
+        DeletePrompt::Recycle => (
+            if one {
+                "Move to the Recycle Bin?".to_owned()
             } else {
-                ui.add(
-                    Button::new(RichText::new("Delete permanently").color(Color32::WHITE))
-                        .fill(Color32::from_rgb(170, 40, 40)),
-                )
-            };
-            if del.clicked() || enter {
-                choice = Some(true);
-            }
+                format!("Move {} items to the Recycle Bin?", c.paths.len())
+            },
+            if one {
+                "You can restore it from the Recycle Bin or with Ctrl+Z."
+            } else {
+                "You can restore them from the Recycle Bin or with Ctrl+Z."
+            },
+        ),
+        DeletePrompt::Permanent => (
+            permanent_title(c.paths.len()),
+            if one {
+                "This can't be undone. The item won't go to the Recycle Bin."
+            } else {
+                "This can't be undone. The items won't go to the Recycle Bin."
+            },
+        ),
+        DeletePrompt::NoBin => (
+            permanent_title(c.paths.len()),
+            if one {
+                "This item can't be moved to the Recycle Bin, so this can't be undone."
+            } else {
+                "These items can't be moved to the Recycle Bin, so this can't be undone."
+            },
+        ),
+        DeletePrompt::FailedRecycle => (
+            permanent_title(c.paths.len()),
+            "Couldn't recycle every selected item. Only paths with a known, uncompleted recycle outcome are listed. Uncertain items are excluded. This can't be undone.",
+        ),
+    };
+    let recycle = c.prompt == DeletePrompt::Recycle;
+    let id = Id::unique("delete-dialog");
+    let r = widgets::modal(ctx, id).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.horizontal_top(|ui| {
+            let tint = if recycle { t.accent } else { t.danger };
+            let (tile, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(tile, t.round(10.0, 40.0), tint.gamma_multiply(0.18));
+            crate::theme::paint_glyph(ui, tile.center(), glyph::DELETE, 18.0, tint);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.heading(title);
+                ui.label(RichText::new(note).color(t.muted));
+            });
+        });
+        ui.add_space(space::L);
+        item_card(ui, &t, c, icons);
+        widgets::dialog_buttons(ui, |ui| {
             let cancel_label = if c.prompt == DeletePrompt::FailedRecycle {
                 "Keep remaining items"
             } else {
                 "Cancel"
             };
-            if ui.button(cancel_label).clicked() {
+            let cancel = widgets::ghost_button(ui, &t, Some(glyph::CLOSE), cancel_label, false);
+            // A permanent delete starts on Cancel, so Enter alone never deletes.
+            let focused_once = id.with("focused");
+            if !recycle && !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
+                cancel.request_focus();
+                ui.data_mut(|d| d.insert_temp(focused_once, true));
+            }
+            if cancel.clicked() {
                 choice = Some(false);
+            }
+            let del = if recycle {
+                widgets::primary_button(ui, &t, glyph::DELETE, "Move to Recycle Bin")
+            } else {
+                widgets::danger_button(ui, &t, glyph::DELETE, "Delete permanently")
+            };
+            // Recycling can be undone, so Enter confirms it unless a button has the focus.
+            let enter = recycle
+                && ui.input(|i| i.key_pressed(Key::Enter))
+                && ui.memory(|m| m.focused().is_none());
+            if del.clicked() || enter {
+                choice = Some(true);
             }
         });
     });
-
+    if choice.is_some() || r.should_close() {
+        ctx.data_mut(|d| d.remove::<bool>(id.with("focused")));
+    }
     choice.or_else(|| r.should_close().then_some(false))
+}
+
+fn permanent_title(n: usize) -> String {
+    if n == 1 {
+        "Delete permanently?".to_owned()
+    } else {
+        format!("Permanently delete {n} items?")
+    }
+}
+
+/// The items a delete prompt acts on: icon, name, folder and size, then how many more and
+/// their total size when every size is known.
+fn item_card(ui: &mut Ui, t: &Theme, c: &ConfirmDelete, icons: &crate::icons::Icons) {
+    let entry = |p: &std::path::Path| c.entries.iter().find(|e| e.path == p);
+    let sizes: Option<u64> = c.paths.iter().map(|p| entry(p).and_then(|e| e.size)).sum();
+    egui::Frame::new()
+        .fill(t.card_fill())
+        .stroke(egui::Stroke::new(1.0, t.line))
+        .corner_radius(t.round(8.0, 40.0))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, p) in c.paths.iter().take(CARD_ROWS).enumerate() {
+                if i > 0 {
+                    ui.add(egui::Separator::default().spacing(8.0));
+                }
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::hover());
+                    match entry(p) {
+                        Some(e) => crate::views::filelist::paint_icon(ui, rect, e, t, icons),
+                        None => crate::theme::paint_file_badge(ui, rect, &extension(p), t),
+                    }
+                    ui.add_space(4.0);
+                    let size = entry(p).and_then(|e| e.size).map(format_size);
+                    let size_w = if size.is_some() { 72.0 } else { 0.0 };
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.set_width(ui.available_width() - size_w);
+                        ui.add(egui::Label::new(display_name(p)).truncate());
+                        let folder = p.parent().map(display_path).unwrap_or_default();
+                        ui.add(
+                            egui::Label::new(RichText::new(folder).small().color(t.muted))
+                                .truncate(),
+                        );
+                    });
+                    if let Some(size) = size {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(size).small().color(t.muted));
+                        });
+                    }
+                });
+            }
+            let more = c.paths.len().saturating_sub(CARD_ROWS);
+            if more > 0 || (c.paths.len() > 1 && sizes.is_some()) {
+                ui.add(egui::Separator::default().spacing(8.0));
+                ui.horizontal(|ui| {
+                    if more > 0 {
+                        ui.label(
+                            RichText::new(format!("and {more} more"))
+                                .small()
+                                .color(t.muted),
+                        );
+                    }
+                    if let Some(total) = sizes.filter(|_| c.paths.len() > 1) {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{} in total", format_size(total)))
+                                    .small()
+                                    .color(t.muted),
+                            );
+                        });
+                    }
+                });
+            }
+        });
+}
+
+fn extension(p: &std::path::Path) -> String {
+    p.extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> {
     let Some(plan) = &job.plan else { return None };
+    let t = Theme::get(ctx);
     let id = job.id;
     let title = job.title();
     let mut choice = None;
     let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-    let r = Modal::new(Id::unique(("review", id))).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique(("review", id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading(title);
         if plan.is_empty() {
-            ui.label("Nothing to do.");
+            ui.label(RichText::new("Nothing to do.").color(t.muted));
         } else {
             let mut what = Vec::new();
             if plan.files > 0 {
@@ -424,29 +550,41 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
             if plan.dirs > 0 {
                 what.push(count(plan.dirs, "folder", "folders"));
             }
-            ui.label(format!("{}, {}", what.join(", "), format_size(plan.bytes)));
+            ui.label(
+                RichText::new(format!("{}, {}", what.join(", "), format_size(plan.bytes)))
+                    .color(t.muted),
+            );
         }
         if let Some(short) = plan.space_short() {
-            ui.label(
-                RichText::new(format!(
+            ui.add_space(space::M);
+            widgets::message_bar(
+                ui,
+                Severity::Error,
+                format!(
                     "Not enough space: {} more is needed at the destination ({} free).",
                     format_size(short),
                     format_size(plan.free_space.unwrap_or(0))
-                ))
-                .color(ui.visuals().error_fg_color),
+                ),
             );
         }
-        for p in plan.problems.iter().take(MAX_LISTED) {
-            ui.label(RichText::new(format!("⚠ {}", p.message())).color(ui.visuals().warn_fg_color));
-        }
-        if plan.problems.len() > MAX_LISTED {
-            ui.label(format!(
-                "…and {} more problems",
-                plan.problems.len() - MAX_LISTED
-            ));
+        if !plan.problems.is_empty() {
+            ui.add_space(space::M);
+            let mut text: Vec<String> = plan
+                .problems
+                .iter()
+                .take(MAX_LISTED)
+                .map(|p| p.message())
+                .collect();
+            if plan.problems.len() > MAX_LISTED {
+                text.push(format!(
+                    "…and {} more problems",
+                    plan.problems.len() - MAX_LISTED
+                ));
+            }
+            widgets::message_bar(ui, Severity::Warning, text.join("\n"));
         }
         if !plan.conflicts.is_empty() {
-            ui.add_space(6.0);
+            ui.add_space(space::L);
             let names: Vec<_> = plan.conflicts.iter().map(|c| c.1.clone()).collect();
             ui.label(format!(
                 "{} already {} in \"{}\":",
@@ -455,7 +593,7 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
                 display_name(&plan.dest)
             ));
             list_paths(ui, &names);
-            ui.add_space(4.0);
+            ui.add_space(space::L);
             ui.label("When a name is already taken:");
             let o = &mut job.options;
             ui.radio_value(&mut o.policy, Policy::Ask, "Ask me for each item");
@@ -482,43 +620,29 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
             );
         }
         if !plan.is_empty() && plan.write_bytes > 0 {
-            ui.add_space(4.0);
+            ui.add_space(space::L);
             ui.checkbox(
                 &mut job.options.verify,
                 "Verify copies afterwards (reads everything back; slower)",
             );
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        widgets::dialog_buttons(ui, |ui| {
             if plan.is_empty() {
-                if ui
-                    .add(crate::ui::widgets::icon_text(
-                        crate::theme::glyph::CLOSE,
-                        "Close",
-                    ))
-                    .clicked()
-                    || enter
-                {
+                if widgets::primary_button(ui, &t, glyph::CLOSE, "Close").clicked() || enter {
                     choice = Some(false);
                 }
                 return;
+            }
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                choice = Some(false);
             }
             let start = if plan.space_short().is_some() {
                 "Start anyway"
             } else {
                 "Start"
             };
-            if ui.button(start).clicked() || enter {
+            if widgets::primary_button(ui, &t, glyph::PLAY, start).clicked() || enter {
                 choice = Some(true);
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::CLOSE,
-                    "Cancel",
-                ))
-                .clicked()
-            {
-                choice = Some(false);
             }
         });
     });
@@ -536,6 +660,7 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
     let Some((c, _)) = &job.conflict else {
         return ConflictOutcome::default();
     };
+    let t = Theme::get(ctx);
     let mut choice = None;
     let mut cancel = false;
     let mixed = c.src_is_dir || c.dst_is_dir;
@@ -545,24 +670,27 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
         } => "moving",
         _ => "copying",
     };
-    Modal::new(Id::unique(("conflict", job.id))).show(ctx, |ui| {
+    crate::ui::widgets::modal(ctx, Id::unique(("conflict", job.id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading("Replace or skip?");
-        ui.label(format!(
-            "\"{}\" already exists in \"{}\".",
-            display_name(&c.dst),
-            c.dst.parent().map(display_name).unwrap_or_default()
-        ));
-        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "\"{}\" already exists in \"{}\".",
+                display_name(&c.dst),
+                c.dst.parent().map(display_name).unwrap_or_default()
+            ))
+            .color(t.muted),
+        );
+        ui.add_space(space::L);
         egui::Grid::new("conflict-grid")
             .num_columns(3)
-            .spacing([16.0, 4.0])
+            .spacing([space::XL, space::XS])
             .show(ui, |ui| {
                 ui.label("");
                 ui.label(RichText::new(format!("The one you're {verb}")).strong());
                 ui.label(RichText::new("The one already there").strong());
                 ui.end_row();
-                ui.label("Size");
+                ui.label(RichText::new("Size").color(t.muted));
                 ui.label(if c.src_is_dir {
                     "folder".into()
                 } else {
@@ -574,61 +702,44 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
                     format_size(c.dst_size)
                 });
                 ui.end_row();
-                ui.label("Modified");
+                ui.label(RichText::new("Modified").color(t.muted));
                 let newer = match (c.src_modified, c.dst_modified) {
                     (Some(a), Some(b)) if a > b => 1,
                     (Some(a), Some(b)) if b > a => 2,
                     _ => 0,
                 };
-                let t = |m: Option<std::time::SystemTime>, is_newer: bool| {
+                let time = |m: Option<std::time::SystemTime>, is_newer: bool| {
                     let s = m.map(format_time).unwrap_or_default();
                     if is_newer { format!("{s} (newer)") } else { s }
                 };
-                ui.label(t(c.src_modified, newer == 1));
-                ui.label(t(c.dst_modified, newer == 2));
+                ui.label(time(c.src_modified, newer == 1));
+                ui.label(time(c.dst_modified, newer == 2));
                 ui.end_row();
             });
-        ui.add_space(6.0);
+        ui.add_space(space::L);
         ui.checkbox(&mut job.apply_all, "Do this for all remaining clashes");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let replace = ui
-                .add_enabled(
-                    !mixed,
-                    crate::ui::widgets::icon_text(crate::theme::glyph::SWAP, "Replace"),
-                )
-                .on_hover_text("The old one goes to the Recycle Bin when the drive has one")
-                .on_disabled_hover_text("A folder and a file can't replace each other");
-            if replace.clicked() {
-                choice = Some(Resolution::Overwrite);
+        widgets::dialog_buttons(ui, |ui| {
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                cancel = true;
             }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::NEXT,
-                    "Skip",
-                ))
-                .clicked()
-            {
-                choice = Some(Resolution::Skip);
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::COPY,
-                    "Keep both",
-                ))
+            if widgets::ghost_button(ui, &t, Some(glyph::COPY), "Keep both", false)
                 .on_hover_text("The new one gets a numbered name")
                 .clicked()
             {
                 choice = Some(Resolution::KeepBoth);
             }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::CLOSE,
-                    "Cancel",
-                ))
-                .clicked()
-            {
-                cancel = true;
+            if widgets::ghost_button(ui, &t, Some(glyph::NEXT), "Skip", false).clicked() {
+                choice = Some(Resolution::Skip);
+            }
+            let replace = ui
+                .add_enabled_ui(!mixed, |ui| {
+                    widgets::ghost_button(ui, &t, Some(glyph::SWAP), "Replace", false)
+                })
+                .inner
+                .on_hover_text("The old one goes to the Recycle Bin when the drive has one")
+                .on_disabled_hover_text("A folder and a file can't replace each other");
+            if replace.clicked() {
+                choice = Some(Resolution::Overwrite);
             }
         });
     });
@@ -648,9 +759,10 @@ pub(super) fn programs_dialog(
     request: Option<&crate::services::lock_holders::Request>,
     guard: Option<&str>,
 ) -> Option<ProgramsAction> {
+    let t = Theme::get(ctx);
     let mut choice = None;
-    let modal = Modal::new(Id::unique("program-close")).show(ctx, |ui| {
-            ui.set_max_width(520.0);
+    let modal = crate::ui::widgets::modal(ctx, Id::unique("program-close")).show(ctx, |ui| {
+        ui.set_max_width(520.0);
         ui.heading(if programs.is_reading() {
             "Reviewing current programs"
         } else if programs.is_closing() {
@@ -661,10 +773,22 @@ pub(super) fn programs_dialog(
             "Close reviewed programs?"
         });
         if let Some(request) = request {
-            ui.add(egui::Label::new(display_path(&request.path)).truncate().show_tooltip_when_elided(false))
-                .on_hover_text(display_path(&request.path));
+            ui.add(
+                egui::Label::new(RichText::new(display_path(&request.path)).monospace())
+                    .truncate()
+                    .show_tooltip_when_elided(false),
+            )
+            .on_hover_text(display_path(&request.path));
         }
-        ui.label("Close programs asks the reviewed applications to close. End programs can lose unsaved work. Closing a console program may also affect other programs sharing its console.");
+        ui.label(
+            RichText::new(
+                "Close programs asks the reviewed applications to close. End programs can lose \
+                 unsaved work. Closing a console program may also affect other programs sharing \
+                 its console.",
+            )
+            .color(t.muted),
+        );
+        ui.add_space(space::L);
         if programs.is_busy() {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -677,49 +801,84 @@ pub(super) fn programs_dialog(
         }
         if !programs.labels().is_empty() {
             let height = ui.text_style_height(&egui::TextStyle::Body);
-            egui::ScrollArea::vertical().id_salt("reviewed-programs")
+            egui::ScrollArea::vertical()
+                .id_salt("reviewed-programs")
                 .max_height(180.0)
                 .show_rows(ui, height, programs.labels().len(), |ui, rows| {
                     for row in rows {
-                        ui.add(egui::Label::new(&programs.labels()[row]).truncate().show_tooltip_when_elided(false))
-                            .on_hover_text(&programs.labels()[row]);
+                        ui.add(
+                            egui::Label::new(&programs.labels()[row])
+                                .truncate()
+                                .show_tooltip_when_elided(false),
+                        )
+                        .on_hover_text(&programs.labels()[row]);
                     }
                 });
         } else if programs.can_confirm() {
             ui.label("No other eligible programs currently hold this file. Check again before retrying the original operation.");
         }
         if let Some(report) = programs.report() {
-            ui.label(format!("{} reviewed programs confirmed exited during this request.", report.stopped));
+            ui.label(format!(
+                "{} reviewed programs confirmed exited during this request.",
+                report.stopped
+            ));
         }
         if let Some(error) = programs.error() {
-            egui::ScrollArea::vertical().id_salt("program-close-error")
-                .max_height(160.0).show(ui, |ui| {
-                    crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            ui.add_space(space::M);
+            egui::ScrollArea::vertical()
+                .id_salt("program-close-error")
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    widgets::message_bar(ui, Severity::Error, error);
                 });
         }
         if let Some(error) = guard {
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, error);
+            ui.add_space(space::M);
+            widgets::message_bar(ui, Severity::Error, error);
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        widgets::dialog_buttons(ui, |ui| {
             let enabled = programs.can_confirm() && guard.is_none();
-            if ui.add_enabled(enabled, Button::new(if programs.labels().is_empty() {
+            if ui
+                .add_enabled_ui(!programs.is_closing(), |ui| {
+                    widgets::ghost_button(ui, &t, Some(glyph::BACK), "Back", false)
+                })
+                .inner
+                .clicked()
+            {
+                choice = Some(ProgramsAction::Back);
+            }
+            let close = if programs.labels().is_empty() {
                 "Check and retry"
             } else {
                 "Close programs"
-            })).clicked() {
+            };
+            if ui
+                .add_enabled_ui(enabled, |ui| {
+                    widgets::primary_button(ui, &t, glyph::CLOSE, close)
+                })
+                .inner
+                .clicked()
+            {
                 choice = Some(ProgramsAction::Close(false));
             }
-            if ui.add_enabled(enabled && !programs.labels().is_empty(), Button::new(
-                RichText::new("End programs").color(ui.visuals().error_fg_color)
-            )).on_hover_text("Stops reviewed programs without asking them to save").clicked() {
+            if ui
+                .add_enabled_ui(enabled && !programs.labels().is_empty(), |ui| {
+                    widgets::danger_button(ui, &t, glyph::STOP, "End programs")
+                })
+                .inner
+                .on_hover_text("Stops reviewed programs without asking them to save")
+                .clicked()
+            {
                 choice = Some(ProgramsAction::Close(true));
             }
-            if ui.add_enabled(!programs.is_busy(), crate::ui::widgets::icon_text(crate::theme::glyph::REFRESH, "Review again")).clicked() {
+            if ui
+                .add_enabled_ui(!programs.is_busy(), |ui| {
+                    widgets::ghost_button(ui, &t, Some(glyph::REFRESH), "Review again", false)
+                })
+                .inner
+                .clicked()
+            {
                 choice = Some(ProgramsAction::Review);
-            }
-            if ui.add_enabled(!programs.is_closing(), crate::ui::widgets::icon_text(crate::theme::glyph::BACK, "Back")).clicked() {
-                choice = Some(ProgramsAction::Back);
             }
         });
     });
@@ -740,35 +899,38 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
     let Some((e, _)) = &job.error else {
         return ErrorOutcome::default();
     };
+    let t = Theme::get(ctx);
     let mut choice = None;
     let mut review = None;
-    Modal::new(Id::unique(("error", job.id))).show(ctx, |ui| {
+    crate::ui::widgets::modal(ctx, Id::unique(("error", job.id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading("Something went wrong");
-        ui.label(e.message());
+        ui.label(RichText::new(e.message()).color(t.muted));
         if !e.holders.is_empty() {
-            ui.label("Close it there, then choose Try again.");
+            ui.label(RichText::new("Close it there, then choose Try again.").color(t.muted));
         }
         if !e.detail.is_empty() {
-            ui.label(RichText::new(&e.detail).weak().small());
+            ui.add_space(space::M);
+            ui.label(RichText::new(&e.detail).small().color(t.faint));
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::REFRESH,
-                    "Try again",
-                ))
-                .clicked()
-            {
+        widgets::dialog_buttons(ui, |ui| {
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                choice = Some(ErrorChoice::Cancel);
+            }
+            if widgets::primary_button(ui, &t, glyph::REFRESH, "Try again").clicked() {
                 choice = Some(ErrorChoice::Retry);
             }
+            if widgets::ghost_button(ui, &t, Some(glyph::NEXT), "Skip", false).clicked() {
+                choice = Some(ErrorChoice::Skip);
+            }
+            if widgets::ghost_button(ui, &t, Some(glyph::NEXT), "Skip all", false)
+                .on_hover_text("Skip this and any later errors in this operation")
+                .clicked()
+            {
+                choice = Some(ErrorChoice::SkipAll);
+            }
             if !e.holders.is_empty()
-                && ui
-                    .add(crate::ui::widgets::icon_text(
-                        crate::theme::glyph::CLOSE,
-                        "Close programs…",
-                    ))
+                && widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Close programs…", false)
                     .on_hover_text("Close the programs that have it open, then try again")
                     .clicked()
             {
@@ -776,34 +938,6 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
                     job: job.id,
                     path: e.path.clone(),
                 });
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::NEXT,
-                    "Skip",
-                ))
-                .clicked()
-            {
-                choice = Some(ErrorChoice::Skip);
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::NEXT,
-                    "Skip all",
-                ))
-                .on_hover_text("Skip this and any later errors in this operation")
-                .clicked()
-            {
-                choice = Some(ErrorChoice::SkipAll);
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::CLOSE,
-                    "Cancel",
-                ))
-                .clicked()
-            {
-                choice = Some(ErrorChoice::Cancel);
             }
         });
     });
@@ -922,4 +1056,49 @@ pub(crate) fn rename_field(ui: &mut Ui, r: &mut Rename, id: Id) -> Option<Rename
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shows the prompt for two frames, pressing Enter in the second; returns its choice.
+    fn enter_on(prompt: DeletePrompt) -> Option<bool> {
+        let ctx = egui::Context::default();
+        let icons = crate::icons::Icons::default();
+        let c = ConfirmDelete {
+            paths: vec![std::path::PathBuf::from(r"C:\owned\notes.txt")],
+            prompt,
+            entries: Vec::new(),
+        };
+        let mut choice = None;
+        for enter in [false, true] {
+            let mut input = egui::RawInput::default();
+            if enter {
+                input.events.push(egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| choice = delete_dialog(ui.ctx(), &c, &icons));
+            output.textures_delta.clear();
+        }
+        choice
+    }
+
+    #[test]
+    fn enter_never_deletes_permanently_but_confirms_a_recycle() {
+        for prompt in [
+            DeletePrompt::Permanent,
+            DeletePrompt::NoBin,
+            DeletePrompt::FailedRecycle,
+        ] {
+            // Cancel starts with the focus, so Enter picks it.
+            assert_eq!(enter_on(prompt), Some(false), "{prompt:?}");
+        }
+        assert_eq!(enter_on(DeletePrompt::Recycle), Some(true));
+    }
 }

@@ -235,7 +235,9 @@ impl App {
 impl App {
     /// Count and unit for the title row and status bar of an app page.
     pub(crate) fn page_count(&self, p: &Path) -> (usize, &'static str) {
-        if mpath::is_network(p) {
+        if mpath::is_recycle_bin(p) {
+            (self.features.recycle_bin.items.len(), "item")
+        } else if mpath::is_network(p) {
             let n = self.features.network.computers.as_ref().map_or(0, Vec::len);
             (n, "computer")
         } else if let Some(server) = mpath::server_of(p) {
@@ -254,7 +256,9 @@ impl App {
 
     /// F5 on an app page.
     pub(crate) fn refresh_page(&mut self, p: &Path) {
-        if mpath::is_network(p) {
+        if mpath::is_recycle_bin(p) {
+            self.refresh_recycle_bin();
+        } else if mpath::is_network(p) {
             self.features.network.scans = 0;
             self.scan_network();
             self.load_places();

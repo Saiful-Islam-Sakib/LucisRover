@@ -5,8 +5,8 @@ started by the app, the elevated helper, WSL and disk changes. Run it before a r
 **debug or release build of the commit being released**. Record the date, build and result of
 each step in `docs/PROGRESS.md`; a step that was skipped is recorded as skipped, not passed.
 
-Release packaging, installation and updates are Goal 05 and have their own scenarios in
-[plans/optional-integrations/05-verification.md](plans/optional-integrations/05-verification.md).
+Installation and updates are section 5; they need the release candidate's setup, not a local
+build.
 Automated native tests behind permission switches are listed in
 [BUILDING.md](BUILDING.md#opt-in-native-integration-tests).
 
@@ -26,7 +26,8 @@ folders, not by bare name. Each step checks one launch still works.
 | # | Do this | Expect |
 |---|---|---|
 | 1.1 | Toggle the in-app terminal with Ctrl+\` in an ordinary folder. | A prompt opens in that folder. With PowerShell 7 on `PATH` it is `pwsh` (`$PSVersionTable.PSVersion` is 7.x); otherwise Windows PowerShell 5.1. |
-| 1.2 | If PowerShell 7 is installed, temporarily remove its folder from `PATH` in a new shell, start the app from that shell and repeat 1.1. | Windows PowerShell 5.1 opens. Restore `PATH` afterwards. |
+| 1.2 | If PowerShell 7 is installed, temporarily remove its folder from `PATH` in a new shell, start the app from that shell and repeat 1.1. | `pwsh` still opens when it is in `%ProgramFiles%\PowerShell\7`; otherwise Windows PowerShell 5.1. Restore `PATH` afterwards. |
+| 1.2a | In the terminal panel, open the arrow beside **+** and start each listed shell (Command Prompt, Git Bash, each WSL distribution). Switch tabs, then browse to another folder. | Each opens as its own tab in the current folder (WSL: the matching `/mnt/…` or Linux folder). Inactive tabs keep their output; only the active tab changes folder. Closing the last tab hides the panel. |
 | 1.3 | Toolbar **Terminal** (or More → **Open terminal here** in a narrow pane) in an ordinary folder. | Windows Terminal opens in that folder. If Windows Terminal is not installed, Windows PowerShell opens there instead. |
 | 1.4 | The same in a folder under `\\wsl.localhost\<distro>\home\…`. | A WSL shell opens in that Linux folder. |
 | 1.5 | Sidebar **Linux**. | Your WSL distributions are listed. |
@@ -87,3 +88,20 @@ this only on a virtual disk you create for the purpose.
    diskpart /s "$env:TEMP\lucis-vhd.txt"
    Remove-Item $vhd, "$env:TEMP\lucis-vhd.txt"
    ```
+
+## 5. Install, update and uninstall (release candidate, in a VM)
+
+These first passed on 2026-12-26 and 2026-12-27 in the Hyper-V VM `LucisTest` (see
+`docs/PROGRESS.md`). Use the release candidate's setup from GitHub Releases, in a VM with a
+checkpoint taken before you start. Host UAC elevates silently, so prompts need the VM.
+
+| # | Do this | Expect |
+|---|---|---|
+| 5.1 | Clean install on a machine without Git, Everything or WinFsp; accept the optional installs. | Setup finishes, the app starts and the accepted components are installed. |
+| 5.2 | Install with no network. | Setup finishes; optional components are skipped and can be added later. |
+| 5.3 | Install on a machine that already has the optional components. | Setup offers nothing it would reinstall. |
+| 5.4 | From the previous release, let the app update itself. | The signed update installs and the app restarts on the new version. |
+| 5.5 | Run setup again and choose repair. | The app still starts with its settings. |
+| 5.6 | Settings → About; delete a file to the Recycle Bin. | About shows the new version and links; the file is in the Recycle Bin. |
+| 5.7 | Cloud: connect a OneDrive account and mount it. | The drive opens and lists files. |
+| 5.8 | Uninstall. | It asks about the bundled `tools\rclone.exe` and the WinGet packages setup installed, and removes only what you choose. |

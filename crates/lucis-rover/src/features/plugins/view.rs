@@ -1,7 +1,7 @@
 //! Plugins in the app: the enabled set, running script actions, the WebAssembly column cache,
 //! preview hand-off and the sample installer. The core lives in `lucis-rover-plugins`.
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modal, Modifiers, RichText};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 use lucis_rover_plugins as mp;
 
 use crate::theme::{Theme, glyph};
@@ -144,13 +144,11 @@ pub(super) fn show(ctx: &egui::Context, plugins: &PluginState) -> Option<DialogA
     let t = Theme::get(ctx);
     let mut go = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
     let mut close = false;
-    let r = Modal::new(egui::Id::unique("plugin-confirm")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, egui::Id::unique("plugin-confirm")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.heading(&c.action.title);
-        ui.add_space(6.0);
         ui.label(RichText::new(&c.text).color(t.muted));
-        ui.add_space(16.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::ui::widgets::dialog_buttons(ui, |ui| {
             if crate::ui::widgets::ghost_button(
                 ui,
                 &t,
@@ -162,7 +160,6 @@ pub(super) fn show(ctx: &egui::Context, plugins: &PluginState) -> Option<DialogA
             {
                 close = true;
             }
-            ui.add_space(6.0);
             if crate::ui::widgets::primary_button(ui, &t, glyph::CHECK, "Continue").clicked() {
                 go = true;
             }

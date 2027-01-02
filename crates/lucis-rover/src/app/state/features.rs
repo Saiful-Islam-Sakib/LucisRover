@@ -6,12 +6,11 @@ use std::path::PathBuf;
 pub(crate) struct Features {
     pub(crate) bookmarks: crate::bookmarks::Bookmarks,
     pub(crate) tags: crate::tags::Tags,
-    pub(crate) term: Option<crate::terminal::Term>,
+    pub(crate) terms: crate::terminal::Terms,
     pub(crate) term_open: bool,
     /// The terminal had keyboard focus last frame (so app shortcuts stand aside).
     pub(crate) term_focused: bool,
     pub(crate) term_focus_request: bool,
-    pub(crate) term_restart: bool,
     pub(crate) workspaces: crate::workspaces::Workspaces,
     pub(crate) batch: Option<crate::rename_ui::BatchRename>,
     pub(crate) dups: Option<crate::dups_ui::DupFinder>,
@@ -19,6 +18,7 @@ pub(crate) struct Features {
     pub(crate) compare: Option<crate::compare_ui::Compare>,
     pub(crate) file_diff: Option<crate::diff_ui::FileDiff>,
     pub(crate) checksums: Option<crate::checksum_ui::Checksums>,
+    pub(crate) recycle_bin: crate::features::recycle_bin::state::RecycleBin,
     pub(crate) activity: crate::features::activity::state::Activity,
     pub(crate) pack: Option<crate::pack_ui::PackDialog>,
     pub(crate) basket: Vec<PathBuf>,

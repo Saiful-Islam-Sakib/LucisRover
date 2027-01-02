@@ -17,7 +17,6 @@ use lucis_rover_content::{extract, store::Searcher};
 use lucis_rover_index::store::F_DIR;
 
 use super::change_log::{self, ChangedPaths, History, PendingPaths, Revision};
-pub(crate) use super::snippets::SNIPPET_WIDTH;
 use super::tasks::{self, CancelToken, Task, Wake};
 use crate::index_svc;
 

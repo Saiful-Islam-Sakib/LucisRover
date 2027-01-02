@@ -528,6 +528,8 @@ impl App {
         if rect.width() > 560.0 && !page {
             let hint = if tagged {
                 "On every drive — Esc in the search box returns".to_owned()
+            } else if pane.is_results() && tab.search.files.is_some() {
+                "This folder and all subfolders — Esc returns to the folder".to_owned()
             } else if pane.is_results() {
                 "This folder and all subfolders — Esc in the search box returns".to_owned()
             } else if !pane.filter().is_empty() {
@@ -613,11 +615,6 @@ impl App {
                     format!("{sel} selected")
                 }));
             }
-            if search.busy {
-                dot(ui);
-                crate::ui::widgets::busy_ring(ui, 12.0);
-                ui.label(text("Searching…".to_owned()));
-            }
             if let Some(note) = st.and_then(|status| status.note.as_deref()) {
                 dot(ui);
                 ui.label(
@@ -626,17 +623,6 @@ impl App {
                         .color(t.warn),
                 )
                 .on_hover_text(note);
-            }
-            let mut save = false;
-            if search.label.is_none()
-                && st.is_some_and(|s| s.error.is_none())
-                && !search.text.trim().is_empty()
-            {
-                dot(ui);
-                save = ui
-                    .link(RichText::new("Save search").size(t.small()))
-                    .on_hover_text("Keep this search in the sidebar; it opens like a folder with the latest results")
-                    .clicked();
             }
             if !search.content_terms.is_empty()
                 && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
@@ -664,22 +650,42 @@ impl App {
                     Snippet::NoMatch => {}
                 }
             }
-            if let Some(st) = st.filter(|s| s.error.is_none() && !search.busy) {
-                let how = if st.indexed {
-                    "from the index"
-                } else {
-                    "by scanning"
-                };
+            // While a search runs, the last result stays, dimmed, and "Searching…" fades in to
+            // its left, so nothing jumps.
+            let searching = crate::ui::widgets::busy_fade(
+                ui,
+                ui.scope_id().with("search-busy"),
+                search.busy_after(),
+            );
+            let st = st.filter(|s| s.error.is_none());
+            if st.is_some() || searching > 0.0 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("Found in {} ms {how}", st.elapsed.as_millis()))
-                            .size(t.small())
-                            .color(t.faint),
-                    );
+                    if let Some(st) = st {
+                        let how = if st.indexed {
+                            "from the index"
+                        } else {
+                            "by scanning"
+                        };
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(1.0 - 0.5 * searching);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Found in {} ms {how}",
+                                    st.elapsed.as_millis()
+                                ))
+                                .size(t.small())
+                                .color(t.faint),
+                            );
+                        });
+                    }
+                    if searching > 0.0 {
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(searching);
+                            ui.label(text("Searching…".to_owned()));
+                            crate::ui::widgets::busy_ring(ui, 12.0);
+                        });
+                    }
                 });
-            }
-            if save {
-                self.save_search_dialog(s);
             }
             return;
         }
@@ -797,6 +803,8 @@ impl App {
         {
             if lucis_rover_core::path::is_network(&p) {
                 self.network_page(ui, s, t);
+            } else if lucis_rover_core::path::is_recycle_bin(&p) {
+                self.recycle_bin_page(ui, s, t);
             } else if let Some(server) = lucis_rover_core::path::server_of(&p) {
                 self.server_page(ui, s, t, server);
             } else {

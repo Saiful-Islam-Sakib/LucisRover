@@ -5,8 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Button, Color32, FontId, Id, Key, Margin, Modal, RichText, ScrollArea, Sense, TextEdit,
-    Ui, Vec2,
+    self, FontId, Id, Key, Margin, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2,
 };
 use lucis_rover_core::path::{self as mpath, display_path};
 
@@ -15,8 +14,9 @@ use crate::{
     fonts,
     network::{Computer, Share},
     session::NetPlace,
-    theme::{self, Theme, glyph},
+    theme::{self, Theme, glyph, space},
     thispc::{self, Card},
+    ui::widgets,
 };
 
 use crate::ui::widgets::section_with as section;
@@ -556,17 +556,17 @@ pub(super) fn map_dialog(
     let t = Theme::get(ctx);
     let mut connect = false;
     let mut close = false;
-    let r = Modal::new(Id::unique("map-drive")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("map-drive")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading("Map network drive");
         ui.label(
             RichText::new("Give a shared folder its own drive letter so every program can use it.")
                 .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(space::L);
         egui::Grid::new("map-grid")
             .num_columns(2)
-            .spacing([12.0, 10.0])
+            .spacing([space::L, space::M])
             .show(ui, |ui| {
                 if busy.is_some() {
                     ui.disable();
@@ -598,7 +598,7 @@ pub(super) fn map_dialog(
                 }
                 ui.end_row();
             });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.add_enabled(
             busy.is_none(),
             egui::Checkbox::new(&mut d.reconnect, "Reconnect at sign-in"),
@@ -611,34 +611,32 @@ pub(super) fn map_dialog(
             ),
         );
         if let Some(e) = d.error.as_deref().or(connection_error.as_deref()) {
-            ui.add_space(6.0);
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
+            ui.add_space(space::M);
+            widgets::message_bar(ui, widgets::Severity::Error, e);
         }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            let ok = d.remote().is_some() && busy.is_none();
+        widgets::dialog_buttons(ui, |ui| {
             if ui
-                .add_enabled(
-                    ok,
-                    crate::ui::widgets::icon_text(crate::theme::glyph::CONNECT, "Connect")
-                        .fill(t.accent_soft),
-                )
-                .clicked()
-            {
-                connect = true;
-            }
-            if ui
-                .add_enabled(
-                    busy.is_none(),
-                    crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel"),
-                )
+                .add_enabled_ui(busy.is_none(), |ui| {
+                    widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false)
+                })
+                .inner
                 .clicked()
             {
                 close = true;
             }
+            let ok = d.remote().is_some() && busy.is_none();
+            if ui
+                .add_enabled_ui(ok, |ui| {
+                    widgets::primary_button(ui, &t, glyph::CONNECT, "Connect")
+                })
+                .inner
+                .clicked()
+            {
+                connect = true;
+            }
             if let Some(b) = &busy {
-                crate::ui::widgets::busy_ring(ui, 14.0);
                 ui.label(RichText::new(b).color(t.muted));
+                widgets::busy_ring(ui, 14.0);
             }
         });
     });
@@ -656,7 +654,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
     let t = Theme::get(ctx);
     let mut save = false;
     let mut close = false;
-    let r = Modal::new(Id::unique("net-place")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("net-place")).show(ctx, |ui| {
         ui.set_width(460.0);
         ui.heading(if d.edit.is_some() {
             "Edit network location"
@@ -667,10 +665,10 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
             RichText::new("Saved locations appear on the Network page and in the sidebar.")
                 .color(t.muted),
         );
-        ui.add_space(10.0);
+        ui.add_space(space::L);
         egui::Grid::new("place-grid")
             .num_columns(2)
-            .spacing([12.0, 10.0])
+            .spacing([space::L, space::M])
             .show(ui, |ui| {
                 ui.label("Address");
                 let edit = ui.add(
@@ -698,7 +696,7 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
                 }
                 ui.end_row();
             });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         ui.label(
             RichText::new(
                 "https:// addresses open as WebDAV folders. FTP sites open in Windows Explorer.",
@@ -707,29 +705,21 @@ pub(super) fn place_dialog(ctx: &egui::Context, d: &mut PlaceDialog) -> Option<E
             .color(t.faint),
         );
         if let Some(e) = &d.error {
-            ui.add_space(6.0);
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Error, e);
+            ui.add_space(space::M);
+            widgets::message_bar(ui, widgets::Severity::Error, e);
         }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
+        widgets::dialog_buttons(ui, |ui| {
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
+                close = true;
+            }
             if ui
-                .add_enabled(
-                    !d.address.text().trim().is_empty(),
-                    crate::ui::widgets::icon_text(crate::theme::glyph::SAVE, "Save")
-                        .fill(t.accent_soft),
-                )
+                .add_enabled_ui(!d.address.text().trim().is_empty(), |ui| {
+                    widgets::primary_button(ui, &t, glyph::SAVE, "Save")
+                })
+                .inner
                 .clicked()
             {
                 save = true;
-            }
-            if ui
-                .add(crate::ui::widgets::icon_text(
-                    crate::theme::glyph::CLOSE,
-                    "Cancel",
-                ))
-                .clicked()
-            {
-                close = true;
             }
         });
     });
@@ -757,17 +747,18 @@ pub(super) fn disconnect_dialog(
     let t = Theme::get(ctx);
     let mut pick = None;
     let mut close = false;
-    let r = Modal::new(Id::unique("disconnect-drive")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("disconnect-drive")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.heading("Disconnect network drive");
-        ui.small("Windows cannot lock a mapping during disconnect. Don't remap this drive in another program while disconnecting.");
+        ui.label(RichText::new("Windows cannot lock a mapping during disconnect. Don't remap this drive in another program while disconnecting.").color(t.muted));
         if let Some(label) = &busy {
             ui.label(RichText::new(label).color(t.muted));
         }
         if let Some(error) = connection_error {
-            crate::ui::widgets::message_bar(ui, crate::ui::widgets::Severity::Warning, error);
+            ui.add_space(space::M);
+            widgets::message_bar(ui, widgets::Severity::Warning, error);
         }
-        ui.add_space(8.0);
+        ui.add_space(space::L);
         if mapped.is_empty() {
             ui.label(RichText::new("No network drives are mapped.").color(t.muted));
         }
@@ -793,10 +784,11 @@ pub(super) fn disconnect_dialog(
                 });
             });
         }
-        ui.add_space(10.0);
-        if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Close")).clicked() {
-            close = true;
-        }
+        widgets::dialog_buttons(ui, |ui| {
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Close", false).clicked() {
+                close = true;
+            }
+        });
     });
 
     DisconnectOutcome {
@@ -811,29 +803,39 @@ pub(super) fn force_dialog(
     remote: &Path,
     msg: String,
 ) -> Option<bool> {
+    let t = Theme::get(ctx);
     let mut choice = None;
-    let r = Modal::new(Id::unique("force-disconnect")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("force-disconnect")).show(ctx, |ui| {
         ui.set_max_width(420.0);
         ui.heading(format!("Disconnect {letter}: anyway?"));
         let target = display_path(remote);
-        ui.add(egui::Label::new(format!("Original target: {target}")).truncate().show_tooltip_when_elided(false))
-            .on_hover_text(target);
-        ui.label(msg);
-        ui.label("Disconnecting now closes those files; unsaved changes in them may be lost.");
-        ui.small("Windows cannot lock this mapping. Don't remap this drive in another program while disconnecting.");
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui
-                .add(
-                    Button::new(RichText::new("Disconnect anyway").color(Color32::WHITE))
-                        .fill(Color32::from_rgb(170, 40, 40)),
-                )
-                .clicked()
-            {
-                choice = Some(true);
-            }
-            if ui.add(crate::ui::widgets::icon_text(crate::theme::glyph::CLOSE, "Cancel")).clicked() {
+        ui.add(
+            egui::Label::new(RichText::new(format!("Original target: {target}")).color(t.muted))
+                .truncate()
+                .show_tooltip_when_elided(false),
+        )
+        .on_hover_text(target);
+        ui.label(RichText::new(msg).color(t.muted));
+        ui.add_space(space::M);
+        widgets::message_bar(
+            ui,
+            widgets::Severity::Warning,
+            "Disconnecting now closes those files; unsaved changes in them may be lost.",
+        );
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new(
+                "Windows cannot lock this mapping. Don't remap this drive in another program while disconnecting.",
+            )
+            .small()
+            .color(t.faint),
+        );
+        widgets::dialog_buttons(ui, |ui| {
+            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false).clicked() {
                 choice = Some(false);
+            }
+            if widgets::danger_button(ui, &t, glyph::DISCONNECT, "Disconnect anyway").clicked() {
+                choice = Some(true);
             }
         });
     });
