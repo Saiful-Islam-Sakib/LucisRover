@@ -38,6 +38,24 @@ impl SearchFolders {
             .find(|f| f.folder == folder && f.query == query)
             .map(|f| f.name.clone())
     }
+
+    /// What the search box's star offers for `query` in `folder`: saving it, or the name it is
+    /// saved under (`label` when the tab was opened from a saved search).
+    pub(crate) fn star(&self, folder: &Path, query: &str, label: Option<&str>) -> Star {
+        match label
+            .map(str::to_owned)
+            .or_else(|| self.name_of(folder, query))
+        {
+            Some(name) => Star::Saved(name),
+            None => Star::Save,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Star {
+    Save,
+    Saved(String),
 }
 
 pub(crate) enum SfAction {
@@ -78,5 +96,30 @@ mod tests {
             Some("PDFs")
         );
         assert_eq!(sf.name_of(Path::new(r"C:\Other"), "ext:pdf"), None);
+    }
+
+    #[test]
+    fn the_star_offers_to_save_until_the_search_is_saved() {
+        let sf = SearchFolders {
+            list: vec![SearchFolder {
+                name: "PDFs".into(),
+                folder: PathBuf::from(r"C:\Docs"),
+                query: "ext:pdf".into(),
+            }],
+            dialog: None,
+        };
+        let docs = Path::new(r"C:\Docs");
+        assert_eq!(sf.star(docs, "ext:pdf", None), Star::Saved("PDFs".into()));
+        assert_eq!(sf.star(docs, "ext:doc", None), Star::Save);
+        assert_eq!(
+            sf.star(Path::new(r"C:\Other"), "ext:pdf", None),
+            Star::Save,
+            "the same words in another folder are another search"
+        );
+        assert_eq!(
+            sf.star(docs, "ext:doc", Some("Opened")),
+            Star::Saved("Opened".into()),
+            "a tab opened from a saved search"
+        );
     }
 }

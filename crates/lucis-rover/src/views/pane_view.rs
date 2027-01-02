@@ -624,17 +624,6 @@ impl App {
                 )
                 .on_hover_text(note);
             }
-            let mut save = false;
-            if search.label.is_none()
-                && st.is_some_and(|s| s.error.is_none())
-                && !search.text.trim().is_empty()
-            {
-                dot(ui);
-                save = ui
-                    .link(RichText::new("Save search").size(t.small()))
-                    .on_hover_text("Keep this search in the sidebar; it opens like a folder with the latest results")
-                    .clicked();
-            }
             if !search.content_terms.is_empty()
                 && let Some(e) = pane.cursor_entry().filter(|e| !e.is_dir)
                 && let Some(snippet) = self
@@ -697,9 +686,6 @@ impl App {
                         });
                     }
                 });
-            }
-            if save {
-                self.save_search_dialog(s);
             }
             return;
         }

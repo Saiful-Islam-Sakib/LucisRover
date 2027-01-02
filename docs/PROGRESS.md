@@ -12,6 +12,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Search box star (2027-01-02, same branch):** the owner checked the flicker fix live in the VM (it works) and asked for a better Save search control and one Search inside files button.
+- The search box no longer has its own Search inside files icon (the toolbar button and Ctrl+Shift+F remain; in a narrow window, where the toolbar hides, the shortcut and the palette reach it). The × shows only with text.
+- Save search moved from the status bar link to a star in the search box (owner's choice, option C): outline while the results can be saved, filled in the accent colour with "Saved as …" once saved (`SearchFolders::star`, also for a tab opened from a saved search). Clicking the outline star opens the existing name dialog.
+- **Verified**: clippy, unit test for the star's states, new smoke scene `search-star`; the app's own snapshots of the empty box, a typed search, the hover, the dialog and the saved star.
+
 **Search refresh flicker (2027-01-02, `fix/search-refresh-flicker`):** the owner saw the search box and status bar flicker every few seconds with a search left open.
 - Cause: top-bar results from the file-name index searched again whenever the index's change counter moved, that is after any file change on any indexed drive, and each re-run swapped the magnifier for a spinner and the status for "Searching…". `should_refresh_using` now sends name searches through `relevant_changes`, as content searches already did, so only changes inside the searched folder count.
 - In place: `BoxSearch::patch` takes the changed paths since the shown results and adds, updates or removes those rows (`Index::matches` decides as `Index::search` does; `Pane::all_entries`). It searches again, quietly, when a folder changed, the folder itself or one above it changed, the results were cut off at the limit, the search has tags or `content:` words, the history says too much changed, or the results came from a scan. A re-run that finds the same results leaves the list alone (`Entry` is now `PartialEq`).
