@@ -31,6 +31,19 @@ pub(crate) fn dialog_buttons<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> 
     .inner
 }
 
+/// The keyboard focus ring: accent, 2 points wide, 2 points outside the button, so it shows
+/// beside any fill (egui gives buttons focus only from the keyboard or code, not a click).
+fn focus_ring(ui: &Ui, rect: egui::Rect, resp: &Response, t: &Theme) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            10,
+            Stroke::new(2.0, t.accent),
+            StrokeKind::Outside,
+        );
+    }
+}
+
 fn filled_button(ui: &mut Ui, t: &Theme, base: Color32, g: char, label: &str) -> Response {
     let font = FontId::new(t.label(), fonts::semibold());
     let fg = t.on_fill(base);
@@ -48,6 +61,7 @@ fn filled_button(ui: &mut Ui, t: &Theme, base: Color32, g: char, label: &str) ->
     };
     ui.painter().rect_filled(rect, 8, fill);
     theme::sheen(ui.painter(), rect, 8.0, t, 1.6, true);
+    focus_ring(ui, rect, &resp, t);
     theme::paint_glyph(
         ui,
         Pos2::new(rect.left() + 20.0, rect.center().y),
@@ -90,6 +104,7 @@ pub(crate) fn ghost_button(
     theme::gloss_fill(ui.painter(), rect, 8.0, fill, t);
     ui.painter()
         .rect_stroke(rect, 8, Stroke::new(1.0, t.line), StrokeKind::Inside);
+    focus_ring(ui, rect, &resp, t);
     let mut x = rect.left() + 12.0;
     if let Some(g) = g {
         theme::paint_glyph(ui, Pos2::new(x + 7.0, rect.center().y), g, 13.0, t.muted);
@@ -118,4 +133,50 @@ pub(crate) fn icon_text<'a>(g: char, label: &str) -> egui::Button<'a> {
     });
     // A button reads as one action: keep its label on one line.
     egui::Button::new((icon, label.to_owned())).wrap_mode(egui::TextWrapMode::Extend)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draws a ghost and a primary button twice, focusing one of them (or neither) in the first
+    /// frame; counts the focus rings in the second.
+    fn rings(focus: Option<usize>) -> usize {
+        let ctx = egui::Context::default();
+        let mut rings = 0;
+        for frame in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let t = Theme::get(ui.ctx());
+                let buttons = [
+                    ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false),
+                    primary_button(ui, &t, glyph::DELETE, "Delete"),
+                ];
+                if frame == 0
+                    && let Some(i) = focus
+                {
+                    buttons[i].request_focus();
+                }
+            });
+            output.textures_delta.clear();
+            if frame == 1 {
+                let accent = Theme::get(&ctx).accent;
+                rings = output
+                    .shapes
+                    .iter()
+                    .filter(|s| {
+                        matches!(&s.shape, egui::Shape::Rect(r)
+                            if r.stroke.width == 2.0 && r.stroke.color == accent)
+                    })
+                    .count();
+            }
+        }
+        rings
+    }
+
+    #[test]
+    fn only_the_focused_button_has_a_ring() {
+        assert_eq!(rings(None), 0);
+        assert_eq!(rings(Some(0)), 1);
+        assert_eq!(rings(Some(1)), 1);
+    }
 }
