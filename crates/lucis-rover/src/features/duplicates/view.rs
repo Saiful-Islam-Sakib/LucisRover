@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use egui::{Id, Modal, RichText, Sense, Ui};
+use egui::{Id, RichText, Sense, Ui};
 use lucis_rover_core::format::format_size;
 use lucis_rover_ops::dups::Group;
 
@@ -40,7 +40,7 @@ pub(super) fn show(
     let mut close = false;
     let mut trash: Option<Vec<PathBuf>> = None;
     let mut reveal: Option<PathBuf> = None;
-    let r = Modal::new(Id::unique("find-duplicates")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("find-duplicates")).show(ctx, |ui| {
         ui.set_width(820.0);
         ui.heading("Find duplicate files");
         let roots = d

@@ -3,7 +3,7 @@ use crate::{
     theme::{glyph, space},
     ui::widgets,
 };
-use eframe::egui::{self, Id, Modal};
+use eframe::egui::{self, Id};
 
 impl App {
     pub(crate) fn quit_dialog(&mut self, ctx: &egui::Context) {
@@ -65,7 +65,7 @@ impl App {
             0
         };
         let mut choice = None;
-        let r = Modal::new(Id::unique("quit-dialog")).show(ctx, |ui| {
+        let r = crate::ui::widgets::modal(ctx, Id::unique("quit-dialog")).show(ctx, |ui| {
             ui.set_max_width(460.0);
             let count = running.len() + extra_sessions;
             let heading = if !closing && !unsaved && !persistence && count > 0 {

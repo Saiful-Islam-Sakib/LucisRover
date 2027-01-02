@@ -2,7 +2,7 @@
 //! or `tag:red`). They're listed in the sidebar and open as a tab whose contents are the live
 //! results, kept up to date from the file-name index, and come back with the tab after a restart.
 
-use egui::{Id, Modal, RichText, Sense, TextEdit, Ui};
+use egui::{Id, RichText, Sense, TextEdit, Ui};
 
 use crate::navtree::{self, Expand};
 use crate::theme::{self, Theme, glyph};
@@ -71,7 +71,7 @@ pub(super) fn dialog(ctx: &egui::Context, d: &mut Dialog) -> Outcome {
     let t = Theme::get(ctx);
     let mut save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let mut close = false;
-    let r = Modal::new(Id::unique("search-folder")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("search-folder")).show(ctx, |ui| {
         ui.set_width(440.0);
         ui.heading(if d.editing.is_some() {
             "Saved search"

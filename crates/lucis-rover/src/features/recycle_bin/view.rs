@@ -9,8 +9,7 @@ use crate::{
     },
 };
 use eframe::egui::{
-    self, Align, FontId, Id, Key, Layout, Margin, Modal, Pos2, Rect, RichText, ScrollArea, Sense,
-    Ui, Vec2,
+    self, Align, FontId, Id, Key, Layout, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Ui, Vec2,
 };
 use lucis_rover_core::{
     format::{format_size, format_time},
@@ -366,7 +365,7 @@ pub(super) fn confirm_dialog(
         ),
     };
     let mut choice = None;
-    let modal = Modal::new(Id::unique("recycle-bin-confirm")).show(ctx, |ui| {
+    let modal = crate::ui::widgets::modal(ctx, Id::unique("recycle-bin-confirm")).show(ctx, |ui| {
         ui.set_max_width(440.0);
         ui.heading(title);
         ui.add_space(theme::space::L);

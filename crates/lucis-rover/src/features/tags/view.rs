@@ -1,7 +1,7 @@
 //! Tag UI: the dots drawn next to names, the "Tags" submenu, the new/edit tag dialog and the
 //! sidebar section.
 
-use egui::{Color32, FontId, Id, Modal, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
+use egui::{Color32, FontId, Id, Pos2, RichText, Sense, Stroke, TextEdit, Ui, Vec2};
 
 use crate::tags::{self, PALETTE, TagDef};
 use crate::theme::{self, Theme, glyph};
@@ -110,7 +110,7 @@ pub(super) fn editor(ctx: &egui::Context, ed: &mut TagEditor) -> Option<EditorAc
     let mut close = false;
     let mut delete = false;
     let editing = ed.original.is_some();
-    let r = Modal::new(Id::unique("tag-editor")).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique("tag-editor")).show(ctx, |ui| {
         ui.set_width(380.0);
         ui.heading(if editing { "Edit tag" } else { "New tag" });
         if !editing && !ed.apply_to.is_empty() {

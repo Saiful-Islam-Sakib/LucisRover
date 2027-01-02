@@ -13,7 +13,7 @@ pub(in crate::features::cloud) fn show(
     let theme = Theme::get(ctx);
     let mut apply = false;
     let mut cancel = false;
-    let result = Modal::new(Id::unique("cloud-recovery")).show(ctx, |ui| {
+    let result = crate::ui::widgets::modal(ctx, Id::unique("cloud-recovery")).show(ctx, |ui| {
         ui.set_width(520.0);
         ui.heading("Sort out cloud settings");
         ui.label(RichText::new("Choose which cloud settings to keep. Nothing in rclone or in the cloud is changed, and copies of every version are kept.").color(theme.muted));

@@ -5,8 +5,8 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align, Color32, FontId, Id, Key, Layout, Modal, Modifiers, Pos2, Rect, RichText, Sense, Stroke,
-    Ui, UiBuilder, Vec2,
+    Align, Color32, FontId, Id, Key, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
 };
 use lucis_rover_core::format::{format_size, format_time};
 use lucis_rover_ops::textdiff::{Kind, Options};
@@ -96,7 +96,7 @@ pub(super) fn show(ctx: &egui::Context, d: &mut FileDiff, env: Env) -> Option<Ac
     if let Some(p) = d.confirm
         && !quit_modal
     {
-        let r = Modal::new(Id::unique("file-diff-confirm")).show(ctx, |ui| {
+        let r = crate::ui::widgets::modal(ctx, Id::unique("file-diff-confirm")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading("Save changes?");
             ui.label(

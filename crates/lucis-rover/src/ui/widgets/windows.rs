@@ -5,6 +5,22 @@ use std::collections::BTreeMap;
 use crate::theme::{self, Theme};
 use eframe::egui::{self, Context, Pos2, Rect, Ui, Vec2, ViewportBuilder, ViewportClass};
 
+/// A dialog: centred over a darkened window, on an opaque `chrome` fill (the glass window fill
+/// matches the panels behind it) with room around its content.
+pub(crate) fn modal(ctx: &Context, id: egui::Id) -> egui::Modal {
+    let t = Theme::get(ctx);
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .fill(t.chrome)
+        .inner_margin(egui::Margin::same(20));
+    egui::Modal::new(id)
+        .frame(frame)
+        .backdrop_color(egui::Color32::from_black_alpha(if t.dark {
+            150
+        } else {
+            90
+        }))
+}
+
 /// Height of a tool window's title bar.
 const TITLE_H: f32 = 36.0;
 
