@@ -419,6 +419,8 @@ pub struct Settings {
     pub box_search_limit: usize,
     /// Most results Search in files finds; 0 means no limit.
     pub files_search_limit: usize,
+    /// Search in files shows its results in a new tab (reused while it shows them).
+    pub files_search_new_tab: bool,
     // Plugins
     /// Ids of plugins the user turned on; new plugins start off.
     pub plugins_enabled: Vec<String>,
@@ -563,6 +565,7 @@ impl Default for Settings {
             everything_ipc: true,
             box_search_limit: 20_000,
             files_search_limit: 1_000,
+            files_search_new_tab: false,
             plugins_enabled: Vec::new(),
             plugin_columns_hidden: Vec::new(),
             index_admin: false,
