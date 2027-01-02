@@ -1,7 +1,7 @@
 //! Settings pages/search.
 
 use super::super::state::filtering;
-use super::super::widgets::{number_row, optional_toggle, row, section, shown, toggle};
+use super::super::widgets::{choice, number_row, optional_toggle, row, section, shown, toggle};
 use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::{self, RichText, Ui};
@@ -178,6 +178,15 @@ pub(in crate::features::settings) fn search(
         &mut s.everything_ipc,
         available,
         "Install or recheck Everything in Settings › Components.",
+    );
+    section(ui, "Search in files", t);
+    choice(
+        ui,
+        t,
+        "Open results in",
+        "Where Search in files shows what it finds",
+        &mut s.files_search_new_tab,
+        &[(false, "Current tab"), (true, "New tab")],
     );
     section(ui, "Result limits", t);
     number_row(

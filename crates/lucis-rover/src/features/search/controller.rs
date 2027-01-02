@@ -96,6 +96,21 @@ impl App {
         tab.pane.show_results(found.entries, found.elapsed);
     }
 
+    /// For "Open results in: New tab": the tab on `side` still showing Search in files results,
+    /// or else a new tab at `root`; either becomes the active tab.
+    fn search_results_tab(&mut self, side: usize, root: PathBuf) -> u64 {
+        let tabs = &mut self.navigation.sides[side].tabs;
+        let shown = tabs
+            .iter()
+            .position(|tab| tab.search.files.is_some() && tab.pane.is_results());
+        match shown {
+            Some(index) => tabs.activate(index),
+            None => self.open_tab(side, root, true),
+        }
+        // A folder opened outside the app leaves the active tab to show the results.
+        self.navigation.sides[side].tabs.active().id
+    }
+
     pub(crate) fn open_search(&mut self) {
         self.features.search.toggle(self.default_search_root());
     }
@@ -197,7 +212,11 @@ impl App {
         };
         request.limit = self.preferences.settings.files_search_limit;
         let side = self.navigation.active;
-        let tab = self.navigation.sides[side].tabs.active().id;
+        let tab = if self.preferences.settings.files_search_new_tab {
+            self.search_results_tab(side, request.root.clone())
+        } else {
+            self.navigation.sides[side].tabs.active().id
+        };
         let target = Found::target(&self.features.search.form, request.root.clone(), side, tab);
         if let Err(error) = self.features.search.start(
             request,
