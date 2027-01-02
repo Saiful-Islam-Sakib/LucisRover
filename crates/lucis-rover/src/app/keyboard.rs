@@ -140,6 +140,7 @@ impl App {
         let mut activate = false;
         let mut enter: Option<PathBuf> = None;
         let mut text = String::new();
+        let mut leave_results = false;
         let p = &mut self.navigation.sides[s].tabs.active_mut().pane;
         ctx.input_mut(|i| {
             let m = i.modifiers;
@@ -177,10 +178,12 @@ impl App {
             } else if i.key_pressed(Key::Backspace) {
                 p.back(1);
             } else if i.key_pressed(Key::Escape) {
-                if p.filter().is_empty() {
-                    p.clear_selection();
-                } else {
+                if !p.filter().is_empty() {
                     p.set_filter(String::new());
+                } else if p.is_results() && p.selected_entries().next().is_none() {
+                    leave_results = true;
+                } else {
+                    p.clear_selection();
                 }
             }
             if !m.command && !m.alt {
@@ -191,6 +194,13 @@ impl App {
                 }
             }
         });
+        // Esc with nothing selected leaves Search in files results (the search box's own
+        // results end from the box).
+        let tab = self.navigation.sides[s].tabs.active_mut();
+        if leave_results && tab.search.files.is_some() {
+            tab.search.clear();
+            tab.pane.end_results();
+        }
         if activate {
             self.activate(s);
         }

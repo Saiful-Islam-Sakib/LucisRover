@@ -1007,3 +1007,38 @@ fn native_toolbar_content_walk_keeps_distinct_native_results() {
     drop(fixture);
     assert!(!cleanup.exists(), "native fixture cleanup failed");
 }
+
+#[test]
+fn search_in_files_results_stay_until_the_tab_leaves_them_or_the_box_is_used() {
+    let root = Fixture::new();
+    let hit = root.file("hit.txt");
+    let other = root.0.join("other");
+    fs::create_dir(&other).unwrap();
+    let show = |pane: &mut Pane, search: &mut BoxSearch| {
+        pane.navigate(root.0.clone());
+        pane.show_results(vec![hit.clone()], Duration::ZERO);
+        *search = BoxSearch {
+            label: Some("Search in files: hit".into()),
+            files: Some(root.0.clone()),
+            ..BoxSearch::default()
+        };
+    };
+    let mut pane = Pane::new(|| {});
+    let mut search = BoxSearch::default();
+    assert!(!search.hold_files(&mut pane), "no results to hold");
+
+    show(&mut pane, &mut search);
+    assert!(search.hold_files(&mut pane) && pane.is_results());
+    assert!(search.files.is_some() && search.label.is_some());
+
+    // Opening another folder ends them.
+    pane.navigate(other.clone());
+    assert!(search.hold_files(&mut pane));
+    assert!(!pane.is_results() && search.files.is_none() && search.label.is_none());
+
+    // Typing in the box hands the tab to the box's own search.
+    show(&mut pane, &mut search);
+    search.text = "notes".into();
+    assert!(!search.hold_files(&mut pane));
+    assert!(search.files.is_none() && search.label.is_none() && pane.is_results());
+}

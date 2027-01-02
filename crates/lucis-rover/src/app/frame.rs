@@ -199,6 +199,7 @@ impl eframe::App for App {
         }
         let mut notices = self.poll_plugin_work();
         notices.extend(self.features.search.poll());
+        self.show_search_results();
         notices.extend(self.poll_properties());
         notices.extend(self.poll_external_launches());
         notices.extend(self.poll_shell());

@@ -17,7 +17,7 @@ const KNOWN: &[(&str, usize, usize)] = &[
     ("features/health/view.rs", 2, 0),
     ("features/network/view.rs", 0, 1),
     ("features/preview/table/view.rs", 1, 0),
-    ("features/search/view.rs", 0, 2),
+    ("features/search/view.rs", 0, 1),
     ("features/settings/pages/updates.rs", 0, 1),
     ("features/settings/view.rs", 2, 2),
     ("features/settings/widgets.rs", 1, 0),

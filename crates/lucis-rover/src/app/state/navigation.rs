@@ -82,6 +82,11 @@ impl Tab {
         if let Some(label) = &self.search.label {
             return label.clone();
         }
+        self.folder_title()
+    }
+
+    /// The folder's name, ignoring any search label.
+    pub fn folder_title(&self) -> String {
         match self.path() {
             Some(p) if lucis_rover_core::path::is_this_pc(p) => "This PC".into(),
             Some(p) if lucis_rover_core::path::is_network(p) => "Network".into(),

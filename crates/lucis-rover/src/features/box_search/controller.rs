@@ -57,6 +57,9 @@ impl App {
             let tab = self.navigation.sides[s].tabs.active_mut();
             let folder = tab.pane.current().map(Path::to_path_buf);
             let b = &mut tab.search;
+            if b.hold_files(&mut tab.pane) {
+                continue;
+            }
             let text = b.text.trim();
             let Some(folder) = folder.filter(|f| !text.is_empty() && f.is_absolute()) else {
                 if b.sent.is_some() || tab.pane.is_results() {
