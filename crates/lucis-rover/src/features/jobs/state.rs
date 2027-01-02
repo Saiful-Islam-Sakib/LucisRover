@@ -649,6 +649,9 @@ pub(crate) enum DeletePrompt {
 pub(crate) struct ConfirmDelete {
     pub paths: Vec<PathBuf>,
     pub prompt: DeletePrompt,
+    /// The listing entries of the selection, when known: the dialog's icons and sizes, so it
+    /// never reads the disk. Paths without one show a plain icon and no size.
+    pub entries: Vec<lucis_rover_core::entry::Entry>,
 }
 
 #[derive(Default)]
@@ -1220,10 +1223,12 @@ mod tests {
         let first = ConfirmDelete {
             paths: vec![PathBuf::from("first")],
             prompt: DeletePrompt::Recycle,
+            entries: Vec::new(),
         };
         let second = ConfirmDelete {
             paths: vec![PathBuf::from("second")],
             prompt: DeletePrompt::NoBin,
+            entries: Vec::new(),
         };
         ops.request_delete_confirmation(first);
         ops.request_delete_confirmation(second);

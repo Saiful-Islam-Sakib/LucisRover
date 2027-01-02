@@ -117,7 +117,7 @@ All are exported from `ui/widgets/mod.rs`.
 | Kind | Use | How |
 |---|---|---|
 | Tool the user works in beside the file list | Checksums, Storage, Compare files | `widgets::tool_window` |
-| Question or short form that must be answered first | Rename workspace, Compress | `egui::Modal` |
+| Question or short form that must be answered first | Rename workspace, Compress | `widgets::modal` (an `egui::Modal` on the opaque `chrome` fill, a 20-point margin and a darker backdrop); never `egui::Modal::new` directly |
 | Quick look at status from a toolbar button | Activity (owner decision, 2026-12-28) | panel inside the app, under its button |
 | Another file-manager window | New window (Ctrl+N), Opening Lucis Rover again | `app/windows.rs`: same chrome and backdrop as the main window; a dialog, confirmation or Settings draws in the window whose action opened it and stays there until it closes; a finished-operation toast, a transfer's questions and its status-bar notices draw in the window that started the transfer, and an action's status-bar notice in the window where it was taken; anything else follows the window last used (`ui/routing.rs`) |
 
@@ -127,6 +127,11 @@ All are exported from `ui/widgets/mod.rs`.
   then the buttons in `widgets::dialog_buttons` (which adds the `space::XL`). Buttons are
   right-aligned with Cancel at the far right and the main action to its left. Escape cancels.
   A warning or error goes in a `message_bar`, not a label with a "⚠".
+- A confirmation that deletes shows what it acts on: an icon tile beside the heading (accent
+  for something undoable, danger for a permanent delete) and a card listing the items with
+  their icon, name, folder and size (the delete prompt in `features/jobs/view.rs`). A
+  permanent delete opens with Cancel focused and never confirms on Enter alone; an undoable
+  one may confirm on Enter while no button has the focus.
 - Register each window or dialog in `app/overlays.rs`, which also gives it the keyboard. A
   dialog registered with `Keyboard::Dialog` also stays in the window whose action opened it
   (`App::dialogs_open`); one without that key policy follows the window last used.

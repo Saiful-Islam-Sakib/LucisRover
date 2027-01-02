@@ -2,7 +2,7 @@
 //! dialogs, the result toast with Undo, the drop overlay, and the inline rename field.
 
 use eframe::egui::{
-    self, Align, Align2, Area, Id, Key, Layout, Modal, RichText, TextEdit, Ui,
+    self, Align, Align2, Area, Id, Key, Layout, RichText, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 use lucis_rover_core::{format::format_size, path::display_path};
@@ -22,6 +22,8 @@ use crate::{
 };
 
 const MAX_LISTED: usize = 6;
+/// Rows a delete prompt's item card shows before "and N more".
+const CARD_ROWS: usize = 5;
 
 fn count(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -350,65 +352,182 @@ pub(super) fn saved_transfers(ui: &mut Ui, ops: &Ops) -> Option<SavedAction> {
     }
 }
 
-pub(super) fn delete_dialog(ctx: &egui::Context, c: &ConfirmDelete) -> Option<bool> {
+pub(super) fn delete_dialog(
+    ctx: &egui::Context,
+    c: &ConfirmDelete,
+    icons: &crate::icons::Icons,
+) -> Option<bool> {
     let t = Theme::get(ctx);
     let mut choice = None;
-    let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-    let r = Modal::new(Id::unique("delete-dialog")).show(ctx, |ui| {
-        ui.set_max_width(460.0);
-        let (title, note) = match c.prompt {
-            DeletePrompt::Recycle => (
-                format!("Move {} to the Recycle Bin?", items(&c.paths)),
-                if c.paths.len() == 1 {
-                    "You can restore it from the Recycle Bin or with Ctrl+Z."
-                } else {
-                    "You can restore them from the Recycle Bin or with Ctrl+Z."
-                },
-            ),
-            DeletePrompt::Permanent => (
-                format!("Permanently delete {}?", items(&c.paths)),
-                "This action can't be undone.",
-            ),
-            DeletePrompt::NoBin => (
-                format!(
-                    "These items can't be moved to the Recycle Bin. Permanently delete {}?",
-                    items(&c.paths)
-                ),
-                "This action can't be undone.",
-            ),
-            DeletePrompt::FailedRecycle => (
-                format!(
-                    "Couldn't recycle every selected item. Permanently delete {}?",
-                    items(&c.paths)
-                ),
-                "Only paths with a known, uncompleted recycle outcome are listed. Uncertain items are excluded.",
-            ),
-        };
-        ui.heading(title);
-        ui.label(RichText::new(note).color(t.muted));
+    let one = c.paths.len() == 1;
+    let (title, note) = match c.prompt {
+        DeletePrompt::Recycle => (
+            if one {
+                "Move to the Recycle Bin?".to_owned()
+            } else {
+                format!("Move {} items to the Recycle Bin?", c.paths.len())
+            },
+            if one {
+                "You can restore it from the Recycle Bin or with Ctrl+Z."
+            } else {
+                "You can restore them from the Recycle Bin or with Ctrl+Z."
+            },
+        ),
+        DeletePrompt::Permanent => (
+            permanent_title(c.paths.len()),
+            if one {
+                "This can't be undone. The item won't go to the Recycle Bin."
+            } else {
+                "This can't be undone. The items won't go to the Recycle Bin."
+            },
+        ),
+        DeletePrompt::NoBin => (
+            permanent_title(c.paths.len()),
+            if one {
+                "This item can't be moved to the Recycle Bin, so this can't be undone."
+            } else {
+                "These items can't be moved to the Recycle Bin, so this can't be undone."
+            },
+        ),
+        DeletePrompt::FailedRecycle => (
+            permanent_title(c.paths.len()),
+            "Couldn't recycle every selected item. Only paths with a known, uncompleted recycle outcome are listed. Uncertain items are excluded. This can't be undone.",
+        ),
+    };
+    let recycle = c.prompt == DeletePrompt::Recycle;
+    let id = Id::unique("delete-dialog");
+    let r = widgets::modal(ctx, id).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.horizontal_top(|ui| {
+            let tint = if recycle { t.accent } else { t.danger };
+            let (tile, _) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(tile, t.round(10.0, 40.0), tint.gamma_multiply(0.18));
+            crate::theme::paint_glyph(ui, tile.center(), glyph::DELETE, 18.0, tint);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.heading(title);
+                ui.label(RichText::new(note).color(t.muted));
+            });
+        });
         ui.add_space(space::L);
-        list_paths(ui, &c.paths);
+        item_card(ui, &t, c, icons);
         widgets::dialog_buttons(ui, |ui| {
             let cancel_label = if c.prompt == DeletePrompt::FailedRecycle {
                 "Keep remaining items"
             } else {
                 "Cancel"
             };
-            if widgets::ghost_button(ui, &t, Some(glyph::CLOSE), cancel_label, false).clicked() {
+            let cancel = widgets::ghost_button(ui, &t, Some(glyph::CLOSE), cancel_label, false);
+            // A permanent delete starts on Cancel, so Enter alone never deletes.
+            let focused_once = id.with("focused");
+            if !recycle && !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
+                cancel.request_focus();
+                ui.data_mut(|d| d.insert_temp(focused_once, true));
+            }
+            if cancel.clicked() {
                 choice = Some(false);
             }
-            let del = if c.prompt == DeletePrompt::Recycle {
+            let del = if recycle {
                 widgets::primary_button(ui, &t, glyph::DELETE, "Move to Recycle Bin")
             } else {
                 widgets::danger_button(ui, &t, glyph::DELETE, "Delete permanently")
             };
+            // Recycling can be undone, so Enter confirms it unless a button has the focus.
+            let enter = recycle
+                && ui.input(|i| i.key_pressed(Key::Enter))
+                && ui.memory(|m| m.focused().is_none());
             if del.clicked() || enter {
                 choice = Some(true);
             }
         });
     });
-
+    if choice.is_some() || r.should_close() {
+        ctx.data_mut(|d| d.remove::<bool>(id.with("focused")));
+    }
     choice.or_else(|| r.should_close().then_some(false))
+}
+
+fn permanent_title(n: usize) -> String {
+    if n == 1 {
+        "Delete permanently?".to_owned()
+    } else {
+        format!("Permanently delete {n} items?")
+    }
+}
+
+/// The items a delete prompt acts on: icon, name, folder and size, then how many more and
+/// their total size when every size is known.
+fn item_card(ui: &mut Ui, t: &Theme, c: &ConfirmDelete, icons: &crate::icons::Icons) {
+    let entry = |p: &std::path::Path| c.entries.iter().find(|e| e.path == p);
+    let sizes: Option<u64> = c.paths.iter().map(|p| entry(p).and_then(|e| e.size)).sum();
+    egui::Frame::new()
+        .fill(t.card_fill())
+        .stroke(egui::Stroke::new(1.0, t.line))
+        .corner_radius(t.round(8.0, 40.0))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, p) in c.paths.iter().take(CARD_ROWS).enumerate() {
+                if i > 0 {
+                    ui.add(egui::Separator::default().spacing(8.0));
+                }
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::hover());
+                    match entry(p) {
+                        Some(e) => crate::views::filelist::paint_icon(ui, rect, e, t, icons),
+                        None => crate::theme::paint_file_badge(ui, rect, &extension(p), t),
+                    }
+                    ui.add_space(4.0);
+                    let size = entry(p).and_then(|e| e.size).map(format_size);
+                    let size_w = if size.is_some() { 72.0 } else { 0.0 };
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.set_width(ui.available_width() - size_w);
+                        ui.add(egui::Label::new(display_name(p)).truncate());
+                        let folder = p.parent().map(display_path).unwrap_or_default();
+                        ui.add(
+                            egui::Label::new(RichText::new(folder).small().color(t.muted))
+                                .truncate(),
+                        );
+                    });
+                    if let Some(size) = size {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(size).small().color(t.muted));
+                        });
+                    }
+                });
+            }
+            let more = c.paths.len().saturating_sub(CARD_ROWS);
+            if more > 0 || (c.paths.len() > 1 && sizes.is_some()) {
+                ui.add(egui::Separator::default().spacing(8.0));
+                ui.horizontal(|ui| {
+                    if more > 0 {
+                        ui.label(
+                            RichText::new(format!("and {more} more"))
+                                .small()
+                                .color(t.muted),
+                        );
+                    }
+                    if let Some(total) = sizes.filter(|_| c.paths.len() > 1) {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{} in total", format_size(total)))
+                                    .small()
+                                    .color(t.muted),
+                            );
+                        });
+                    }
+                });
+            }
+        });
+}
+
+fn extension(p: &std::path::Path) -> String {
+    p.extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> {
@@ -418,7 +537,7 @@ pub(super) fn review_dialog(ctx: &egui::Context, job: &mut Job) -> Option<bool> 
     let title = job.title();
     let mut choice = None;
     let enter = ctx.input(|i| i.key_pressed(Key::Enter));
-    let r = Modal::new(Id::unique(("review", id))).show(ctx, |ui| {
+    let r = crate::ui::widgets::modal(ctx, Id::unique(("review", id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading(title);
         if plan.is_empty() {
@@ -551,7 +670,7 @@ pub(super) fn conflict_dialog(ctx: &egui::Context, job: &mut Job) -> ConflictOut
         } => "moving",
         _ => "copying",
     };
-    Modal::new(Id::unique(("conflict", job.id))).show(ctx, |ui| {
+    crate::ui::widgets::modal(ctx, Id::unique(("conflict", job.id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading("Replace or skip?");
         ui.label(
@@ -642,7 +761,7 @@ pub(super) fn programs_dialog(
 ) -> Option<ProgramsAction> {
     let t = Theme::get(ctx);
     let mut choice = None;
-    let modal = Modal::new(Id::unique("program-close")).show(ctx, |ui| {
+    let modal = crate::ui::widgets::modal(ctx, Id::unique("program-close")).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading(if programs.is_reading() {
             "Reviewing current programs"
@@ -783,7 +902,7 @@ pub(super) fn error_dialog(ctx: &egui::Context, job: &Job) -> ErrorOutcome {
     let t = Theme::get(ctx);
     let mut choice = None;
     let mut review = None;
-    Modal::new(Id::unique(("error", job.id))).show(ctx, |ui| {
+    crate::ui::widgets::modal(ctx, Id::unique(("error", job.id))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading("Something went wrong");
         ui.label(RichText::new(e.message()).color(t.muted));
@@ -937,4 +1056,49 @@ pub(crate) fn rename_field(ui: &mut Ui, r: &mut Rename, id: Id) -> Option<Rename
         });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shows the prompt for two frames, pressing Enter in the second; returns its choice.
+    fn enter_on(prompt: DeletePrompt) -> Option<bool> {
+        let ctx = egui::Context::default();
+        let icons = crate::icons::Icons::default();
+        let c = ConfirmDelete {
+            paths: vec![std::path::PathBuf::from(r"C:\owned\notes.txt")],
+            prompt,
+            entries: Vec::new(),
+        };
+        let mut choice = None;
+        for enter in [false, true] {
+            let mut input = egui::RawInput::default();
+            if enter {
+                input.events.push(egui::Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| choice = delete_dialog(ui.ctx(), &c, &icons));
+            output.textures_delta.clear();
+        }
+        choice
+    }
+
+    #[test]
+    fn enter_never_deletes_permanently_but_confirms_a_recycle() {
+        for prompt in [
+            DeletePrompt::Permanent,
+            DeletePrompt::NoBin,
+            DeletePrompt::FailedRecycle,
+        ] {
+            // Cancel starts with the focus, so Enter picks it.
+            assert_eq!(enter_on(prompt), Some(false), "{prompt:?}");
+        }
+        assert_eq!(enter_on(DeletePrompt::Recycle), Some(true));
+    }
 }
