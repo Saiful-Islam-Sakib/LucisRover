@@ -12,6 +12,11 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**One branch for review (2027-01-02, `feature/search-and-dialog-polish`):** the owner asked for one pull request instead of three. The branch starts from `feature/search-results-in-list` (which already holds `fix/dialog-wording-and-bar-spacing`, issue #59) and replays the four `fix/search-refresh-flicker` commits on top.
+- Overlaps resolved: both sides added a box search test at the end of the file and a smoke scene (all kept: `search-files`, `restore-defaults`, `search-star`); the feature guide's search row keeps both descriptions. `Pane::all_entries` was added identically on both sides. The in-place update already respects the new result-limit setting, since it needs the shown count to equal the total.
+- **Verified**: fmt, clippy `-D warnings`, `cargo test --workspace` 1,534 passed, ui-smoke 31/31 on wgpu and glow, perf gate. In the VM `LucisTest` (release build of this branch): Search in files opens its results page with no star and no in-box search icon, and the search box's star saves a search and fills. `website/assets/screenshots/search.jpg` retaken there.
+- **Not verified**: a Windows Search query with no limit on a real index, very large result counts, the New tab option in the second pane, the fade during a background refresh frame by frame.
+
 **Search box star (2027-01-02, same branch):** the owner checked the flicker fix live in the VM (it works) and asked for a better Save search control and one Search inside files button.
 - The search box no longer has its own Search inside files icon (the toolbar button and Ctrl+Shift+F remain; in a narrow window, where the toolbar hides, the shortcut and the palette reach it). The × shows only with text.
 - Save search moved from the status bar link to a star in the search box (owner's choice, option C): outline while the results can be saved, filled in the accent colour with "Saved as …" once saved (`SearchFolders::star`, also for a tab opened from a saved search). Clicking the outline star opens the existing name dialog.
