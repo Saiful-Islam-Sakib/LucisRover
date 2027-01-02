@@ -359,6 +359,7 @@ impl BoxSearch {
         key: &Key,
         names: &index_svc::Shared,
         pane: &mut Pane,
+        limit: usize,
     ) -> Result<Option<bool>, String> {
         let Some(sent) = &self.sent else {
             return Ok(Some(false));
@@ -427,6 +428,9 @@ impl BoxSearch {
             }
         }
         drop(ix);
+        if entries.len() > cap(limit) {
+            return Ok(Some(false)); // A new search cuts the list at the limit and says so.
+        }
         if let Some(status) = &mut self.status {
             status.count = entries.len();
             status.total = entries.len();

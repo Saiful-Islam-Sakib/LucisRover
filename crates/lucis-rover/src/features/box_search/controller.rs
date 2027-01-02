@@ -106,7 +106,12 @@ impl App {
                 }
             };
             let patched = match self.services.index.shared() {
-                Some(names) if refresh => b.patch(&key, names, &mut tab.pane),
+                Some(names) if refresh => b.patch(
+                    &key,
+                    names,
+                    &mut tab.pane,
+                    self.preferences.settings.box_search_limit,
+                ),
                 _ => Ok(Some(false)),
             };
             let retry = match patched {
