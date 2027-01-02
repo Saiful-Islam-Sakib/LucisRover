@@ -1221,8 +1221,35 @@ fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
     fs::write(sub.join("x.txt"), b"x").unwrap();
     assert_eq!(
         change(&sub, &mut search, &mut pane),
-        Some(false),
-        "a folder"
+        Some(true),
+        "a new folder brings its matches"
+    );
+    assert_eq!(shown(&pane), ["x.txt"]);
+
+    let y = sub.join("y.txt");
+    fs::write(&y, b"x").unwrap();
+    names.refresh_fixture(&y).unwrap();
+    assert_eq!(
+        change(&sub, &mut search, &mut pane),
+        Some(true),
+        "a new file and its folder, as Windows reports them"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"]);
+
+    let moved = searched.join("moved");
+    fs::rename(&sub, &moved).unwrap();
+    names.refresh_fixture(&sub).unwrap();
+    assert_eq!(
+        change(&moved, &mut search, &mut pane),
+        Some(true),
+        "a renamed folder"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"]);
+    assert!(
+        pane.all_entries()
+            .iter()
+            .all(|e| e.path.starts_with(&moved)),
+        "its results follow the new name"
     );
 
     search.sent = Some(key(&names));
