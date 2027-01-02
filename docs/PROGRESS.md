@@ -17,6 +17,8 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 - **The in-place update ignored the result limit.** It now gets the search box limit and searches again when the list would go past it (the new test fails without the check).
 - **Verified on the host**: fmt, clippy, 1,536 tests, ui-smoke 31/31 on wgpu and glow, perf gate; an app snapshot with a scoped index showed a file created in a subfolder during an open search appear with no notice.
 - **Not verified**: the snapshot cannot tell an in-place update from a quiet full search (unit tests cover it); the replace is still about 23 ms at 20,000 results on a quiet host, above one frame; the VM recording of the fade with animation effects on and off is still to do.
+- **The folder watcher searched again over index results.** The tab's folder watcher no longer searches again over results from the index (`BoxSearch::folder_changed`). A change in the searched folder, or one level below it, made it throw the search away and run it again, with the busy state shown at once, right after the in-place update. Checked in the VM on a release build with 20,000 results, animations off and on: after a subfolder rename and a file rename, the search box, status bar and list stayed unchanged. The renamed rows were below the visible part of the list; the in-place update itself was confirmed with temporary logging in the VM.
+- Correction: the first VM recording for #65 ran with animation effects off (the remote session reports them on, the desktop session off). The "one-frame hold" put down to the re-sort was most likely just the missing animation.
 
 
 **Checks of the unverified items and two fixes (2027-01-02, same branch, PR #65):**
