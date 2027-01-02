@@ -5,7 +5,7 @@ use crate::fonts;
 use crate::settings::Settings;
 use crate::theme::{self, Theme, glyph};
 use eframe::egui::{
-    self, Align, Button, Color32, FontId, Layout, RichText, ScrollArea, Sense, Stroke, Vec2,
+    self, Align, Color32, FontId, Layout, RichText, ScrollArea, Sense, Stroke, Vec2,
 };
 
 use super::state::*;
@@ -236,19 +236,26 @@ pub(super) fn show(
             footer_ui.add_space(6.0);
             {
                 let ui = &mut footer_ui;
-                if ui
-                    .add(
-                        Button::new(RichText::new("Restore defaults").size(t.small() + 1.0))
-                            .frame(false),
-                    )
-                    .on_hover_text("Reset every setting on all pages")
-                    .clicked()
+                let asking = egui::Id::unique("restore-defaults");
+                if crate::ui::widgets::ghost_button(
+                    ui,
+                    &t,
+                    Some(glyph::UNDO),
+                    "Restore defaults",
+                    false,
+                )
+                .on_hover_text("Reset every setting on all pages")
+                .clicked()
                 {
-                    let columns = settings.columns;
-                    *settings = Settings {
-                        columns,
-                        ..Settings::default()
-                    };
+                    ui.data_mut(|d| d.insert_temp(asking, true));
+                }
+                if ui.data(|d| d.get_temp::<bool>(asking).unwrap_or(false))
+                    && let Some(restore) = restore_dialog(ctx)
+                {
+                    ui.data_mut(|d| d.remove::<bool>(asking));
+                    if restore {
+                        *settings = restored(settings);
+                    }
                 }
             }
 
@@ -401,9 +408,103 @@ pub(super) fn show(
     }
 }
 
+/// Every setting at its default, except the column widths, which are kept.
+fn restored(settings: &Settings) -> Settings {
+    Settings {
+        columns: settings.columns,
+        ..Settings::default()
+    }
+}
+
+/// Asks before Restore defaults resets every page; Cancel has the focus, so Enter keeps the
+/// settings. `Some(true)` restores, `Some(false)` cancels.
+fn restore_dialog(ctx: &egui::Context) -> Option<bool> {
+    use crate::ui::widgets;
+    let t = Theme::get(ctx);
+    let id = egui::Id::unique("restore-defaults-dialog");
+    let mut choice = None;
+    let r = widgets::modal(ctx, id).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.horizontal_top(|ui| {
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+            ui.painter()
+                .rect_filled(tile, t.round(10.0, 40.0), t.danger.gamma_multiply(0.18));
+            theme::paint_glyph(ui, tile.center(), glyph::UNDO, 18.0, t.danger);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.heading("Restore all settings to their defaults?");
+                ui.label(
+                    RichText::new(
+                        "This resets every page, including keyboard shortcuts, themes and \
+                         search limits. Bookmarks, tags, workspaces and saved searches are kept.",
+                    )
+                    .color(t.muted),
+                );
+            });
+        });
+        widgets::dialog_buttons(ui, |ui| {
+            let cancel = widgets::ghost_button(ui, &t, Some(glyph::CLOSE), "Cancel", false);
+            let focused_once = id.with("focused");
+            if !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
+                cancel.request_focus();
+                ui.data_mut(|d| d.insert_temp(focused_once, true));
+            }
+            if cancel.clicked() {
+                choice = Some(false);
+            }
+            if widgets::danger_button(ui, &t, glyph::UNDO, "Restore defaults").clicked() {
+                choice = Some(true);
+            }
+        });
+    });
+    let choice = choice.or_else(|| r.should_close().then_some(false));
+    if choice.is_some() {
+        ctx.data_mut(|d| d.remove::<bool>(id.with("focused")));
+    }
+    choice
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_defaults_resets_every_setting_but_the_column_widths() {
+        // Change every field: flip each bool and bump each number in the saved form.
+        fn change(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Bool(b) => *b = !*b,
+                // Integers move by one within their range; other numbers grow.
+                serde_json::Value::Number(n) => {
+                    *v = match n.as_u64() {
+                        Some(0) => serde_json::json!(1),
+                        Some(n) => serde_json::json!(n - 1),
+                        None => serde_json::json!(n.as_f64().unwrap_or(0.0) + 1.0),
+                    }
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(change),
+                serde_json::Value::Object(o) => o.values_mut().for_each(change),
+                _ => {}
+            }
+        }
+        let mut saved = serde_json::to_value(Settings::default()).unwrap();
+        change(&mut saved);
+        let mut changed: Settings = serde_json::from_value(saved).unwrap();
+        changed
+            .shortcuts
+            .insert("Refresh".into(), vec!["Ctrl+R".into()]);
+        changed.files_search_limit = 0;
+        assert_ne!(changed, Settings::default());
+        let back = restored(&changed);
+        assert_eq!(back.columns, changed.columns);
+        assert_eq!(
+            back,
+            Settings {
+                columns: changed.columns,
+                ..Settings::default()
+            }
+        );
+    }
 
     #[test]
     fn narrow_settings_keeps_reset_visible_and_close_uses_a_button_cursor() {
