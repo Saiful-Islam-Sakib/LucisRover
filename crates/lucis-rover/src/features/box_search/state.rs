@@ -16,7 +16,7 @@ use lucis_rover_index::{
     query::{Item, Query},
     store::{F_DIR, F_HIDDEN, F_REPARSE, F_SYSTEM, Index, UNKNOWN_SIZE, Visibility},
 };
-use lucis_rover_ops::names::{is_within, same_path};
+use lucis_rover_ops::names::is_within;
 use std::{
     ffi::OsString,
     fs,
@@ -37,6 +37,8 @@ pub(crate) fn cap(limit: usize) -> usize {
 const QUEUED_SNAPSHOTS: usize = 2;
 /// How long a background refresh runs before the view shows it, so quick ones show nothing.
 const QUIET_DELAY: Duration = Duration::from_millis(300);
+/// Most index items an in-place update lists under one changed folder before searching again.
+const PATCH_SUBTREE: usize = 20_000;
 
 /// Wait this long after the last keystroke before searching.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(120);
@@ -401,22 +403,27 @@ impl BoxSearch {
             if !is_within(path, &key.folder) {
                 continue;
             }
-            // A folder can carry results in or out with it.
-            if entries
-                .iter()
-                .any(|e| is_within(&e.path, path) && !same_path(&e.path, path))
-            {
-                return Ok(Some(false));
-            }
-            let id = ix
+            // Whatever was at or under the path goes; what the index has there now comes back.
+            // Windows reports a folder whose contents changed, so folders take this path often.
+            entries.retain(|e| !is_within(&e.path, path));
+            let Some(id) = ix
                 .lookup(&index_svc::index_path(path))
-                .filter(|&id| ix.is_live(id));
-            if id.is_some_and(|id| ix.is_dir(id)) {
-                return Ok(Some(false));
-            }
-            entries.retain(|e| !same_path(&e.path, path));
-            if let Some(id) = id.filter(|&id| ix.matches(&query, Some(scope), vis, id)) {
-                entries.push(entry_of(&ix, id));
+                .filter(|&id| ix.is_live(id))
+            else {
+                continue;
+            };
+            let (mut stack, mut seen) = (vec![id], 0);
+            while let Some(i) = stack.pop() {
+                seen += 1;
+                if seen > PATCH_SUBTREE {
+                    return Ok(Some(false)); // Too large to list on this thread; search again.
+                }
+                if ix.matches(&query, Some(scope), vis, i) {
+                    entries.push(entry_of(&ix, i));
+                }
+                if ix.is_dir(i) {
+                    stack.extend(ix.children(i));
+                }
             }
         }
         drop(ix);
