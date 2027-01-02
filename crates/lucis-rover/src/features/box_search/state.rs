@@ -1,7 +1,7 @@
 //! Feature state and non-rendering logic.
 
 use crate::services::{
-    change_log::Revision,
+    change_log::{ChangedPaths, Revision},
     content_candidates::{self, Warmup},
     content_svc,
     documents::{self, TextPolicy},
@@ -16,6 +16,7 @@ use lucis_rover_index::{
     query::{Item, Query},
     store::{F_DIR, F_HIDDEN, F_REPARSE, F_SYSTEM, Index, UNKNOWN_SIZE, Visibility},
 };
+use lucis_rover_ops::names::{is_within, same_path};
 use std::{
     ffi::OsString,
     fs,
@@ -34,6 +35,8 @@ pub(crate) fn cap(limit: usize) -> usize {
 }
 
 const QUEUED_SNAPSHOTS: usize = 2;
+/// How long a background refresh runs before the view shows it, so quick ones show nothing.
+const QUIET_DELAY: Duration = Duration::from_millis(300);
 
 /// Wait this long after the last keystroke before searching.
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(120);
@@ -105,6 +108,9 @@ pub(crate) struct BoxSearch {
     global_changes: bool,
     listing_generation: u64,
     pub busy: bool,
+    /// The running search is a background refresh, not one the user started.
+    pub(super) quiet: bool,
+    started: Option<Instant>,
     pub status: Option<Status>,
     /// The `content:` terms of the shown results (for matching-line snippets).
     pub content_terms: Vec<String>,
@@ -169,6 +175,20 @@ impl BoxSearch {
         } else {
             pane.refresh();
         }
+    }
+
+    /// How long until the view shows that a search is running: at once for one the user
+    /// started, after [`QUIET_DELAY`] for a background refresh. `None` while nothing runs.
+    pub fn busy_after(&self) -> Option<Duration> {
+        if !self.busy {
+            return None;
+        }
+        let waited = self.started.map_or(QUIET_DELAY, |at| at.elapsed());
+        Some(if self.quiet {
+            QUIET_DELAY.saturating_sub(waited)
+        } else {
+            Duration::ZERO
+        })
     }
 
     pub fn listing_generation(&self) -> u64 {
@@ -329,6 +349,87 @@ impl BoxSearch {
         Ok(Some(false))
     }
 
+    /// Applies name-index changes to shown indexed name results in place, so a file changing in
+    /// the folder updates its row instead of running the whole search again. `Some(false)` when
+    /// an in-place update can't be trusted and the search must run again; `None` to retry later.
+    pub(super) fn patch(
+        &mut self,
+        key: &Key,
+        names: &index_svc::Shared,
+        pane: &mut Pane,
+    ) -> Result<Option<bool>, String> {
+        let Some(sent) = &self.sent else {
+            return Ok(Some(false));
+        };
+        let complete = self.status.as_ref().is_some_and(|status| {
+            status.indexed && status.error.is_none() && status.count == status.total
+        });
+        if self.busy
+            || !complete
+            || self.global_changes
+            || !self.content_terms.is_empty()
+            || !pane.is_results()
+            || !sent.same_inputs(key)
+            || sent.content != key.content
+            || !crate::tags::split_query(&key.text).0.is_empty()
+        {
+            return Ok(Some(false));
+        }
+        let Ok(query) = Query::parse(&key.text) else {
+            return Ok(Some(false));
+        };
+        let Some(ChangedPaths::Paths(changed)) =
+            names.try_changes_since((sent.epoch, sent.changes), &key.folder)?
+        else {
+            return Ok(Some(false));
+        };
+        let Some(ix) = names.try_read()? else {
+            return Ok(None);
+        };
+        let Some(scope) = ix.lookup(&index_svc::index_path(&key.folder)) else {
+            return Ok(Some(false));
+        };
+        let vis = Visibility {
+            hidden: key.hidden,
+            protected: key.protected,
+        };
+        let mut entries = pane.all_entries().to_vec();
+        for path in &changed {
+            if is_within(&key.folder, path) {
+                return Ok(Some(false)); // The folder itself or one above it changed.
+            }
+            if !is_within(path, &key.folder) {
+                continue;
+            }
+            // A folder can carry results in or out with it.
+            if entries
+                .iter()
+                .any(|e| is_within(&e.path, path) && !same_path(&e.path, path))
+            {
+                return Ok(Some(false));
+            }
+            let id = ix
+                .lookup(&index_svc::index_path(path))
+                .filter(|&id| ix.is_live(id));
+            if id.is_some_and(|id| ix.is_dir(id)) {
+                return Ok(Some(false));
+            }
+            entries.retain(|e| !same_path(&e.path, path));
+            if let Some(id) = id.filter(|&id| ix.matches(&query, Some(scope), vis, id)) {
+                entries.push(entry_of(&ix, id));
+            }
+        }
+        drop(ix);
+        if let Some(status) = &mut self.status {
+            status.count = entries.len();
+            status.total = entries.len();
+            pane.show_results(entries, status.elapsed);
+        }
+        self.sent = Some(key.clone());
+        self.shown = Some(key.clone());
+        Ok(Some(true))
+    }
+
     pub(super) fn start(
         &mut self,
         name: &'static str,
@@ -348,6 +449,7 @@ impl BoxSearch {
         work: impl FnOnce(&AtomicBool, &dyn Fn(Found)) -> Result<(), String> + Send + 'static,
     ) {
         self.stop();
+        self.started = Some(Instant::now());
         let cancel = CancelToken::default();
         let worker_cancel = cancel.clone();
         let worker_wake = wake.clone();

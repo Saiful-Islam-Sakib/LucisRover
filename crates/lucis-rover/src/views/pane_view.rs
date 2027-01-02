@@ -615,11 +615,6 @@ impl App {
                     format!("{sel} selected")
                 }));
             }
-            if search.busy {
-                dot(ui);
-                crate::ui::widgets::busy_ring(ui, 12.0);
-                ui.label(text("Searching…".to_owned()));
-            }
             if let Some(note) = st.and_then(|status| status.note.as_deref()) {
                 dot(ui);
                 ui.label(
@@ -666,18 +661,41 @@ impl App {
                     Snippet::NoMatch => {}
                 }
             }
-            if let Some(st) = st.filter(|s| s.error.is_none() && !search.busy) {
-                let how = if st.indexed {
-                    "from the index"
-                } else {
-                    "by scanning"
-                };
+            // While a search runs, the last result stays, dimmed, and "Searching…" fades in to
+            // its left, so nothing jumps.
+            let searching = crate::ui::widgets::busy_fade(
+                ui,
+                ui.scope_id().with("search-busy"),
+                search.busy_after(),
+            );
+            let st = st.filter(|s| s.error.is_none());
+            if st.is_some() || searching > 0.0 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("Found in {} ms {how}", st.elapsed.as_millis()))
-                            .size(t.small())
-                            .color(t.faint),
-                    );
+                    if let Some(st) = st {
+                        let how = if st.indexed {
+                            "from the index"
+                        } else {
+                            "by scanning"
+                        };
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(1.0 - 0.5 * searching);
+                            ui.label(
+                                RichText::new(format!(
+                                    "Found in {} ms {how}",
+                                    st.elapsed.as_millis()
+                                ))
+                                .size(t.small())
+                                .color(t.faint),
+                            );
+                        });
+                    }
+                    if searching > 0.0 {
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(searching);
+                            ui.label(text("Searching…".to_owned()));
+                            crate::ui::widgets::busy_ring(ui, 12.0);
+                        });
+                    }
                 });
             }
             if save {

@@ -32,7 +32,10 @@ impl App {
                     b.clear();
                     continue;
                 }
-                if let Some(found) = b.poll() {
+                // A refresh that found the same results leaves the list as it is.
+                if let Some(found) = b.poll()
+                    && !(tab.pane.is_results() && tab.pane.all_entries() == found.entries)
+                {
                     tab.pane.show_results(found.entries, found.elapsed);
                 }
             }
@@ -102,13 +105,29 @@ impl App {
                     !b.defer_version_change(&key)
                 }
             };
-            if !refresh {
+            let patched = match self.services.index.shared() {
+                Some(names) if refresh => b.patch(&key, names, &mut tab.pane),
+                _ => Ok(Some(false)),
+            };
+            let retry = match patched {
+                Ok(Some(true)) => continue,
+                Ok(Some(false)) => false,
+                Ok(None) => true,
+                Err(error) => {
+                    notices.push(format!(
+                        "Search change tracking: {error}; searching the folder again."
+                    ));
+                    false
+                }
+            };
+            if !refresh || retry {
                 if !b.busy && b.sent.as_ref() != Some(&key) {
                     self.ctx.request_repaint_after(Duration::from_millis(50));
                 }
                 continue;
             }
             b.stop();
+            b.quiet = !typed;
             b.sent = Some(key.clone());
             let wake = wake(&self.ctx);
             let (tag_terms, rest) = crate::tags::split_query(&key.text);

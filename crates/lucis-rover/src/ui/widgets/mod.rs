@@ -31,7 +31,9 @@ pub(crate) use errors::{
 };
 pub(crate) use fields::{field, field_flagged, secret_field};
 pub(crate) use git::git_badge;
-pub(crate) use progress::{busy_ring, paint_ring, placeholder_rows, progress_bar, progress_row};
+pub(crate) use progress::{
+    busy_fade, busy_ring, paint_ring, placeholder_rows, progress_bar, progress_row,
+};
 pub(crate) use rows::{grid_row, setting_row, setting_row_below, trimmed};
 pub(crate) use sections::{heading, heading_with_tip, section, section_with};
 pub(crate) use sidebar::{
