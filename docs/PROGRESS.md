@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Search refresh follow-ups (2027-01-02, `fix/search-refresh-followups`):**
+- **Refreshed results re-sorted every row.** `Pane::show_results` on a results page already shown (ungrouped, no filter text, one entry per path) now keeps unchanged rows in place and merges only new and changed ones, keeping the selection and cursor. Release timing with 3 of the rows changed, best of 5 on a busy host: 20,000 results 208 ms full rebuild vs 54 ms; 50,000 results 562 ms vs 150 ms. A test checks it always matches a full rebuild.
+- **The in-place update ignored the result limit.** It now gets the search box limit and searches again when the list would go past it (the new test fails without the check).
+- **Verified on the host**: fmt, clippy, 1,536 tests, ui-smoke 31/31 on wgpu and glow, perf gate; an app snapshot with a scoped index showed a file created in a subfolder during an open search appear with no notice.
+- **Not verified**: the snapshot cannot tell an in-place update from a quiet full search (unit tests cover it); the replace is still about 23 ms at 20,000 results on a quiet host, above one frame; the VM recording of the fade with animation effects on and off is still to do.
+
+
 **Checks of the unverified items and two fixes (2027-01-02, same branch, PR #65):**
 - **Verified**: Search in files with Open results in: New tab, started from the right pane, opens and then reuses a tab on that side (host snapshots). Windows Search with no limit returned all 3,000 indexed test files and with a limit of 1,000 exactly 1,000 plus "limit reached" (VM `LucisTest`, release build).
 - **Fix: streamed results froze the window on long lists.** Each Search in files batch re-sorted the whole list: at 50,000 results a 1,000-item batch took 227 ms (200,000 results: 860 ms). `Pane::append_results` now sorts only the new batch and binary-searches each row's place (grouped views still rebuild): 8 ms at 50,000, 51 ms worst at 200,000 with 5,000-item batches (release, timed with a throwaway test).
