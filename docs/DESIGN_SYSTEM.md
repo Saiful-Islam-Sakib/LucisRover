@@ -106,6 +106,7 @@ All are exported from `ui/widgets/mod.rs`.
 | Message in a view | `message_bar`, or `message_bar_with` for one with actions |
 | Failed load the user can retry | `inline_error` (returns true when "Try again" is clicked) |
 | A form value that fails validation | `field_flagged(…, invalid)` for the danger border, then `field_error` under that field with the message. Point at the field rather than showing a bar under the buttons; hide both once the user edits the form (Search in files keeps the form the error was found for and compares). Prefer a sensible default over a required field: an empty folder in Search in files means the current folder |
+| A form heading whose field needs an explanation | `heading_with_tip`: the `heading` with a small info icon after it; the explanation shows on hover. Keep it to what the field accepts (Search in files lists the file types "Find text" reads) |
 | A date | `date_field`: a field-sized button with the calendar glyph that opens a month calendar (previous/next month, Today, today ringed, the chosen day in the accent). Nothing can be typed, so the value is always a valid `YYYY-MM-DD` or empty; an × clears it. Use it instead of a text field for dates |
 | Progress, waiting, loading a list | `progress_row` or `progress_bar`, `busy_ring`, `placeholder_rows` |
 | Sidebar entry, its heading, drive usage | `side_item`, `side_heading`, `capacity_bar` |
