@@ -781,6 +781,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: recycle_fallback,
                     prompt: DeletePrompt::FailedRecycle,
+                    entries: Vec::new(),
                 });
         }
         self.finish_quit();
@@ -815,7 +816,8 @@ impl App {
 
     /// Delete key: recycle what can be recycled, and ask before permanently deleting anything else.
     pub(crate) fn trash_selected(&mut self, s: usize, permanent: bool) {
-        let paths = self.selected_paths(s);
+        let entries: Vec<_> = self.pane(s).selected_entries().cloned().collect();
+        let paths: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
         if paths.is_empty() {
             self.notify("Select something to delete first.");
             return;
@@ -827,6 +829,7 @@ impl App {
                     .request_delete_confirmation(ConfirmDelete {
                         paths,
                         prompt: DeletePrompt::Permanent,
+                        entries,
                     });
             } else {
                 self.start_permanent_delete(paths);
@@ -843,6 +846,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: recyclable,
                     prompt: DeletePrompt::Recycle,
+                    entries: entries.clone(),
                 });
         } else if !recyclable.is_empty() {
             self.start_steps(
@@ -857,6 +861,7 @@ impl App {
                 .request_delete_confirmation(ConfirmDelete {
                     paths: no_bin,
                     prompt: DeletePrompt::NoBin,
+                    entries,
                 });
         }
     }
