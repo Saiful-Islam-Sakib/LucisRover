@@ -3,6 +3,7 @@ mod buttons;
 mod cards;
 mod chips;
 mod commands;
+mod dates;
 mod errors;
 mod fields;
 mod git;
@@ -24,6 +25,7 @@ pub(crate) use commands::{
     ButtonRole, GlassSlot, command_button, command_button_width, group_break, group_break_width,
     icon_button, icon_button_sized, vsep,
 };
+pub(crate) use dates::date_field;
 pub(crate) use errors::{
     Severity, error_details, field_error, inline_error, message_bar, message_bar_with,
 };

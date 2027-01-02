@@ -27,6 +27,7 @@ pub mod glyph {
     pub const SAVE: char = '\u{E74E}';
     pub const STOP: char = '\u{E71A}';
     pub const CLEAR: char = '\u{E894}';
+    pub const CALENDAR: char = '\u{E787}';
     pub const PREVIOUS: char = '\u{E892}';
     pub const NEXT: char = '\u{E893}';
     pub const ZOOM_IN: char = '\u{E8A3}';
