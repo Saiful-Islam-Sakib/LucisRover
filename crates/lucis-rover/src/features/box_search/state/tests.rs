@@ -1172,7 +1172,7 @@ fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
     };
     let change = |path: &Path, search: &mut BoxSearch, pane: &mut Pane| {
         names.refresh_fixture(path).unwrap();
-        search.patch(&key(&names), &names, pane).unwrap()
+        search.patch(&key(&names), &names, pane, 0).unwrap()
     };
 
     let b = searched.join("b.txt");
@@ -1251,6 +1251,16 @@ fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
             .all(|e| e.path.starts_with(&moved)),
         "its results follow the new name"
     );
+
+    let e = searched.join("e.txt");
+    fs::write(&e, b"x").unwrap();
+    names.refresh_fixture(&e).unwrap();
+    assert_eq!(
+        search.patch(&key(&names), &names, &mut pane, 2).unwrap(),
+        Some(false),
+        "more matches than the result limit"
+    );
+    assert_eq!(shown(&pane), ["x.txt", "y.txt"], "left for the new search");
 
     search.sent = Some(key(&names));
     search.status = Some(Status {
