@@ -292,6 +292,36 @@ pub(in crate::features::settings) fn color_picker(ui: &mut Ui, t: &Theme, color:
 }
 
 /// A setting row with a slider; returns whether the value changed.
+/// A whole-number setting typed into a field. Only digits are kept; an empty field leaves the
+/// value as it was.
+pub(in crate::features::settings) fn number_row(
+    ui: &mut Ui,
+    t: &Theme,
+    title: &str,
+    desc: &str,
+    value: &mut usize,
+) {
+    row(ui, t, title, desc, |ui| {
+        // The typed text stays while the field has focus, so it can be emptied and retyped.
+        let id = ui.make_persistent_id(("number-row", title));
+        let mut text = ui
+            .data(|d| d.get_temp::<String>(id))
+            .unwrap_or_else(|| value.to_string());
+        let response = crate::ui::widgets::field(ui, t, title, &mut text, "0", None, 110.0);
+        if response.changed() {
+            text.retain(|c| c.is_ascii_digit());
+            if let Ok(n) = text.parse() {
+                *value = n;
+            }
+        }
+        if response.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text));
+        } else {
+            ui.data_mut(|d| d.remove::<String>(id));
+        }
+    });
+}
+
 pub(in crate::features::settings) fn slider_row(
     ui: &mut Ui,
     t: &Theme,

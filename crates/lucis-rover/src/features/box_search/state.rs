@@ -28,8 +28,10 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-/// More results than this are cut off (the list stays fast; refine the query to narrow down).
-pub(crate) const MAX_RESULTS: usize = 20_000;
+/// The most results to keep for a result limit setting, where 0 means no limit.
+pub(crate) fn cap(limit: usize) -> usize {
+    if limit == 0 { usize::MAX } else { limit }
+}
 
 const QUEUED_SNAPSHOTS: usize = 2;
 
@@ -437,6 +439,7 @@ pub(super) fn tagged(
     paths: &[PathBuf],
     query: Option<&Query>,
     vis: Visibility,
+    limit: usize,
     cancel: &AtomicBool,
     start: Instant,
 ) -> Found {
@@ -458,7 +461,7 @@ pub(super) fn tagged(
         }
     }
     let total = found.len();
-    found.truncate(MAX_RESULTS);
+    found.truncate(cap(limit));
     Found {
         entries: found,
         total,
@@ -475,6 +478,7 @@ pub(super) fn walk(
     root: &Path,
     query: &Query,
     vis: Visibility,
+    limit: usize,
     cancel: &AtomicBool,
     start: Instant,
     mut report: impl FnMut(Found),
@@ -510,7 +514,7 @@ pub(super) fn walk(
             }
             if query.matches(&mut EntryItem::new(&e)) {
                 total += 1;
-                if found.len() < MAX_RESULTS {
+                if found.len() < cap(limit) {
                     found.push(e);
                 }
             }
@@ -547,6 +551,8 @@ pub(super) struct ContentJob {
     /// The rest of the query (names, sizes, dates…), applied to every hit.
     pub(super) query: Option<Query>,
     pub(super) vis: Visibility,
+    /// The result limit setting (0 = none).
+    pub(super) limit: usize,
     pub(super) everything: bool,
     pub(super) index: Option<Arc<crate::content_svc::Shared>>,
 }
@@ -643,7 +649,7 @@ impl ContentJob {
         let mut add = |entry: Entry, found: &mut Vec<Entry>, total: &mut usize| {
             if seen.insert(entry.path.clone()) {
                 *total += 1;
-                if found.len() < MAX_RESULTS {
+                if found.len() < cap(self.limit) {
                     found.push(entry);
                 }
             }

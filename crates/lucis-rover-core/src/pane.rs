@@ -480,6 +480,23 @@ impl Pane {
         self.rebuild_view();
     }
 
+    /// Adds `entries` to the results on show (a search still finding more), keeping the
+    /// selection and cursor. Does nothing once the results have ended.
+    pub fn append_results(&mut self, entries: Vec<Entry>, elapsed: Duration) {
+        if !self.results {
+            return;
+        }
+        for e in entries {
+            self.selected.push(false);
+            self.entries.push(e);
+        }
+        self.state = LoadState::Ready {
+            elapsed,
+            skipped: 0,
+        };
+        self.rebuild_view();
+    }
+
     /// Leaves search results and lists the folder again.
     pub fn end_results(&mut self) {
         if self.results {
@@ -894,6 +911,32 @@ mod tests {
         p.refresh();
         assert_eq!(names(&p), [hit.display_name.as_str()]);
         p.end_results();
+        wait(&mut p);
+        assert!(!p.is_results());
+        assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+    }
+
+    #[test]
+    fn appended_results_keep_the_selection_and_stop_once_ended() {
+        let t = fixture("append");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let named = |name: &str| {
+            p.entries
+                .iter()
+                .find(|e| e.display_name == name)
+                .unwrap()
+                .clone()
+        };
+        let (b, a1, dir) = (named("b.rs"), named("a1.txt"), named("dir"));
+        p.show_results(vec![b.clone()], Duration::ZERO);
+        p.select_all();
+        p.append_results(vec![a1.clone()], Duration::from_millis(5));
+        assert_eq!(names(&p), ["a1.txt", "b.rs"]);
+        assert_eq!(sel(&p), ["b.rs"]);
+        p.end_results();
+        p.append_results(vec![dir], Duration::ZERO);
         wait(&mut p);
         assert!(!p.is_results());
         assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);

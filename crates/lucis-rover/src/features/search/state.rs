@@ -7,9 +7,13 @@ use crate::{
 use lucis_rover_core::{entry::Entry, path_draft::PathDraft};
 use serde::{Deserialize, Serialize};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
     time::{Duration, Instant, SystemTime},
 };
+
+/// How often a running search sends what it found to the file list.
+const BATCH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) enum DatePreset {
@@ -87,7 +91,7 @@ pub(crate) struct SearchState {
     /// A form problem, shown at its field while the form is unchanged.
     pub(super) invalid: Option<Invalid>,
     pub(crate) saved: Vec<SavedSearch>,
-    /// Finished results waiting to be shown in the file list.
+    /// Results waiting to be shown in the file list.
     found: Option<Found>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
@@ -141,13 +145,16 @@ pub(super) fn request(f: &Form, current: PathBuf) -> Result<SearchRequest, (Fiel
 }
 
 struct Running {
-    task: Task<(SearchReport, Vec<Entry>)>,
+    task: Task<SearchReport>,
+    /// Entries found since the last batch, in the order found.
+    batches: Receiver<Vec<Entry>>,
     cancel: CancelToken,
     started: Instant,
     target: Found,
 }
 
 /// Results for the file list: the tab that started the search shows them as a results page.
+#[derive(Clone)]
 pub(crate) struct Found {
     /// The side and tab id that started the search.
     pub(crate) side: usize,
@@ -158,6 +165,9 @@ pub(crate) struct Found {
     pub(crate) label: String,
     /// Plain-text contents terms, for the list's matching-line hover.
     pub(crate) content_terms: Vec<String>,
+    /// Open the results page with these; otherwise add them to the page on show.
+    pub(crate) first: bool,
+    /// Entries found since the last ones were taken.
     pub(crate) entries: Vec<Entry>,
     pub(crate) elapsed: Duration,
 }
@@ -181,6 +191,7 @@ impl Found {
             } else {
                 vec![content.to_owned()]
             },
+            first: true,
             entries: Vec::new(),
             elapsed: Duration::ZERO,
         }
@@ -230,16 +241,17 @@ impl SearchState {
         wake: &Wake,
     ) -> Result<(), String> {
         engines.scopes = Some(self.scopes.client(wake));
-        self.start_worker(wake, target, move |cancel| {
-            search::run_best(request, engines, cancel.flag())
+        self.start_worker(wake, target, move |cancel, on_hit| {
+            search::run_best_with(request, engines, cancel.flag(), on_hit)
         })
     }
 
+    /// Runs `work`, which reports each hit to its callback; hits reach the file list in batches.
     fn start_worker(
         &mut self,
         wake: &Wake,
         target: Found,
-        work: impl FnOnce(&CancelToken) -> SearchReport + Send + 'static,
+        work: impl FnOnce(&CancelToken, &mut dyn FnMut(&Path)) -> SearchReport + Send + 'static,
     ) -> Result<(), String> {
         if self.running() {
             return Err("Wait for the current search to finish.".into());
@@ -249,19 +261,36 @@ impl SearchState {
         self.found = None;
         let cancel = CancelToken::default();
         let token = cancel.clone();
+        let worker_wake = wake.clone();
+        let (tx, batches) = mpsc::channel();
         let task = tasks::spawn("advanced-search", wake, cancel.clone(), move || {
-            let report = work(&token);
-            // A hit that vanished since it was found has no entry and is left out.
-            let entries = report
-                .results
-                .iter()
-                .filter_map(|r| Entry::from_path(&r.path).ok())
-                .collect();
-            (report, entries)
+            let mut batch = Vec::new();
+            let mut sent = Instant::now();
+            let report = work(&token, &mut |path| {
+                // A hit that vanished since it was found has no entry and is left out.
+                if let Ok(entry) = Entry::from_path(path) {
+                    batch.push(entry);
+                }
+                if sent.elapsed() >= BATCH_EVERY && !batch.is_empty() {
+                    sent = Instant::now();
+                    // Fails only once the state is gone, when nobody wants the results.
+                    if tx.send(std::mem::take(&mut batch)).is_ok() {
+                        worker_wake.request();
+                    }
+                }
+            });
+            // The task's own completion wakes the UI for this last batch.
+            if !batch.is_empty() {
+                tx.send(batch).ok();
+            }
+            report
         })
         .map_err(|error| error.to_string())?;
+        // The page opens at once and fills as results come in.
+        self.found = Some(target.clone());
         self.request = Some(Running {
             task,
+            batches,
             cancel,
             started: Instant::now(),
             target,
@@ -269,31 +298,41 @@ impl SearchState {
         Ok(())
     }
 
-    /// Finished results for the file list, once.
+    /// Adds `entries` to the results waiting for the file list.
+    fn add_found(&mut self, target: &Found, entries: Vec<Entry>, elapsed: Duration) {
+        let found = self.found.get_or_insert_with(|| Found {
+            first: false,
+            ..target.clone()
+        });
+        found.entries.extend(entries);
+        found.elapsed = elapsed;
+    }
+
+    /// Results for the file list since the last call.
     pub(crate) fn take_found(&mut self) -> Option<Found> {
         self.found.take()
     }
 
     pub(crate) fn poll(&mut self) -> Option<String> {
         let mut notices = self.scopes.poll();
-        if let Some(result) = self
-            .request
-            .as_mut()
-            .and_then(|request| request.task.try_take())
-            && let Some(running) = self.request.take()
-        {
-            match result {
-                Ok((report, entries)) => {
-                    self.report = Some(report);
-                    self.found = Some(Found {
-                        entries,
-                        elapsed: running.started.elapsed(),
-                        ..running.target
-                    });
-                }
-                Err(error) => notices.push(error.to_string()),
-            }
+        let Some(mut running) = self.request.take() else {
+            return self.notify(notices);
+        };
+        // Taken before the batches, so every batch sent before the end is read below.
+        let result = running.task.try_take();
+        let entries: Vec<Entry> = running.batches.try_iter().flatten().collect();
+        if !entries.is_empty() || result.is_some() {
+            self.add_found(&running.target, entries, running.started.elapsed());
         }
+        match result {
+            None => self.request = Some(running),
+            Some(Ok(report)) => self.report = Some(report),
+            Some(Err(error)) => notices.push(error.to_string()),
+        }
+        self.notify(notices)
+    }
+
+    fn notify(&mut self, notices: Vec<String>) -> Option<String> {
         if notices.is_empty() {
             None
         } else {
