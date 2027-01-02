@@ -1116,3 +1116,150 @@ fn indexed_name_results_refresh_only_for_changes_inside_the_searched_folder() {
             .unwrap()
     );
 }
+
+#[test]
+fn indexed_name_results_update_in_place_and_fall_back_when_unsure() {
+    let fixture = Fixture::new();
+    let searched = fixture.0.join("searched");
+    fs::create_dir(&searched).unwrap();
+    let a = searched.join("a.txt");
+    fs::write(&a, b"x").unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.0),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let names = index_svc::Shared::fixture(built.index);
+    let key = |names: &index_svc::Shared| {
+        let snapshot = names.read_changes(None).unwrap();
+        Key {
+            text: "*.txt".into(),
+            folder: searched.clone(),
+            hidden: false,
+            protected: false,
+            epoch: snapshot.revision.0,
+            changes: snapshot.revision.1,
+            tags: 0,
+            content: (0, 0),
+        }
+    };
+    let status = |count| Status {
+        count,
+        total: count,
+        elapsed: Duration::ZERO,
+        indexed: true,
+        error: None,
+        note: None,
+    };
+    let mut pane = Pane::new(|| {});
+    pane.show_results(vec![Entry::from_path(&a).unwrap()], Duration::ZERO);
+    let mut search = BoxSearch {
+        text: "*.txt".into(),
+        sent: Some(key(&names)),
+        status: Some(status(1)),
+        ..BoxSearch::default()
+    };
+    let shown = |pane: &Pane| {
+        let mut names: Vec<_> = pane
+            .all_entries()
+            .iter()
+            .map(|e| e.name.to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let change = |path: &Path, search: &mut BoxSearch, pane: &mut Pane| {
+        names.refresh_fixture(path).unwrap();
+        search.patch(&key(&names), &names, pane).unwrap()
+    };
+
+    let b = searched.join("b.txt");
+    fs::write(&b, b"x").unwrap();
+    assert_eq!(
+        change(&b, &mut search, &mut pane),
+        Some(true),
+        "a new match"
+    );
+    assert_eq!(shown(&pane), ["a.txt", "b.txt"]);
+    assert_eq!(search.status.as_ref().unwrap().count, 2);
+
+    let other = searched.join("c.md");
+    fs::write(&other, b"x").unwrap();
+    assert_eq!(
+        change(&other, &mut search, &mut pane),
+        Some(true),
+        "no match"
+    );
+    assert_eq!(shown(&pane), ["a.txt", "b.txt"]);
+
+    fs::remove_file(&a).unwrap();
+    assert_eq!(
+        change(&a, &mut search, &mut pane),
+        Some(true),
+        "a deleted match"
+    );
+    assert_eq!(shown(&pane), ["b.txt"]);
+
+    let renamed = searched.join("b.md");
+    fs::rename(&b, &renamed).unwrap();
+    names.refresh_fixture(&b).unwrap();
+    assert_eq!(
+        change(&renamed, &mut search, &mut pane),
+        Some(true),
+        "no longer a match"
+    );
+    assert!(shown(&pane).is_empty());
+    assert!(
+        search.sent.as_ref() == Some(&key(&names)),
+        "the changes are acknowledged"
+    );
+
+    let sub = searched.join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("x.txt"), b"x").unwrap();
+    assert_eq!(
+        change(&sub, &mut search, &mut pane),
+        Some(false),
+        "a folder"
+    );
+
+    search.sent = Some(key(&names));
+    search.status = Some(Status {
+        total: 5,
+        ..status(0)
+    });
+    let d = searched.join("d.txt");
+    fs::write(&d, b"x").unwrap();
+    assert_eq!(
+        change(&d, &mut search, &mut pane),
+        Some(false),
+        "cut-off results"
+    );
+}
+
+#[test]
+fn a_background_refresh_shows_its_busy_state_only_after_a_moment() {
+    let fixture = Fixture::new();
+    let entry = fixture.file("result.txt");
+    let mut search = BoxSearch::default();
+    assert_eq!(search.busy_after(), None);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    search.quiet = true;
+    search.start("box-search", &Wake::new(|_| {}), move |_, report| {
+        release_rx.recv_timeout(TIMEOUT).ok();
+        report(snapshot(entry, false));
+    });
+    let wait = search.busy_after().unwrap();
+    assert!(wait > Duration::ZERO && wait <= QUIET_DELAY);
+    search.quiet = false;
+    assert_eq!(
+        search.busy_after(),
+        Some(Duration::ZERO),
+        "a typed search shows at once"
+    );
+    release_tx.send(()).unwrap();
+    finish(&mut search);
+    assert_eq!(search.busy_after(), None);
+}

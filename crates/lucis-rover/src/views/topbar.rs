@@ -673,7 +673,7 @@ impl App {
         let focused = self.navigation.sides[s].filter_had_focus;
         field_frame(ui, rect, focused, t);
         let tab = self.navigation.sides[s].tabs.active();
-        let busy = tab.search.busy;
+        let busy = tab.search.busy_after();
         let has_text = !tab.search.text.is_empty();
         // Typing here searches the folder, not the Search in files results on show.
         let folder = if tab.search.files.is_some() {
@@ -685,11 +685,7 @@ impl App {
             Pos2::new(rect.left() + 18.0, rect.center().y),
             Vec2::splat(24.0),
         );
-        if busy {
-            crate::ui::widgets::paint_ring(ui, icon.shrink(5.0));
-        } else {
-            theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
-        }
+        theme::paint_glyph(ui, icon.center(), glyph::SEARCH, 13.0, t.muted);
         let index_note = self.index_note();
         ui.interact(icon, ui.scope_id().with(("search-help", s)), Sense::hover())
             .on_hover_ui(|ui| {
@@ -746,8 +742,19 @@ impl App {
             })
             .clicked();
 
-        let inner =
-            Rect::from_x_y_ranges(rect.left() + 34.0..=side_btn.left() - 4.0, rect.y_range());
+        // A search in progress fades in a small ring before the clear button, in a space kept
+        // free so the text never moves.
+        let ring = Rect::from_center_size(
+            Pos2::new(side_btn.left() - 9.0, rect.center().y),
+            Vec2::splat(14.0),
+        );
+        let shown = crate::ui::widgets::busy_fade(ui, ui.scope_id().with(("search-busy", s)), busy);
+        if shown > 0.0 {
+            let mut faded = ui.new_child(UiBuilder::new().max_rect(ring));
+            faded.multiply_opacity(shown);
+            crate::ui::widgets::paint_ring(&faded, ring);
+        }
+        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=ring.left() - 4.0, rect.y_range());
         // Esc in the box clears it. Checked before the TextEdit, which consumes Esc,
         // using whether the box had focus last frame.
         let esc = focused && ui.input(|i| i.key_pressed(Key::Escape));
