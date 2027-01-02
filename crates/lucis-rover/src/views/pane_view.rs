@@ -528,6 +528,8 @@ impl App {
         if rect.width() > 560.0 && !page {
             let hint = if tagged {
                 "On every drive — Esc in the search box returns".to_owned()
+            } else if pane.is_results() && tab.search.files.is_some() {
+                "This folder and all subfolders — Esc returns to the folder".to_owned()
             } else if pane.is_results() {
                 "This folder and all subfolders — Esc in the search box returns".to_owned()
             } else if !pane.filter().is_empty() {

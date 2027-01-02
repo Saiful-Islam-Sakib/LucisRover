@@ -4,11 +4,11 @@ use crate::{
     search::{self, Engines, FileKind, RequestError, SearchOptions, SearchReport, SearchRequest},
     services::tasks::{self, CancelToken, Task, Wake},
 };
-use lucis_rover_core::path_draft::PathDraft;
+use lucis_rover_core::{entry::Entry, path_draft::PathDraft};
 use serde::{Deserialize, Serialize};
 use std::{
     path::PathBuf,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -87,7 +87,8 @@ pub(crate) struct SearchState {
     /// A form problem, shown at its field while the form is unchanged.
     pub(super) invalid: Option<Invalid>,
     pub(crate) saved: Vec<SavedSearch>,
-    pub(super) selected: Option<usize>,
+    /// Finished results waiting to be shown in the file list.
+    found: Option<Found>,
     pub(super) focus: bool,
     pub(super) filters_collapsed: bool,
     scopes: crate::services::search_scopes::Queries,
@@ -140,8 +141,50 @@ pub(super) fn request(f: &Form, current: PathBuf) -> Result<SearchRequest, (Fiel
 }
 
 struct Running {
-    task: Task<SearchReport>,
+    task: Task<(SearchReport, Vec<Entry>)>,
     cancel: CancelToken,
+    started: Instant,
+    target: Found,
+}
+
+/// Results for the file list: the tab that started the search shows them as a results page.
+pub(crate) struct Found {
+    /// The side and tab id that started the search.
+    pub(crate) side: usize,
+    pub(crate) tab: u64,
+    /// The folder searched; the tab goes there before showing the results.
+    pub(crate) root: PathBuf,
+    /// The page heading.
+    pub(crate) label: String,
+    /// Plain-text contents terms, for the list's matching-line hover.
+    pub(crate) content_terms: Vec<String>,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) elapsed: Duration,
+}
+
+impl Found {
+    /// What a search for `f` in `root`, started from `side`'s tab `tab`, will be shown as.
+    pub(super) fn target(f: &Form, root: PathBuf, side: usize, tab: u64) -> Self {
+        let text = [f.name_pattern.trim(), f.content_pattern.trim()]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| f.kind.label().to_owned());
+        let content = f.content_pattern.trim();
+        Found {
+            side,
+            tab,
+            root,
+            label: format!("Search in files: {text}"),
+            content_terms: if content.is_empty() || f.regex {
+                Vec::new()
+            } else {
+                vec![content.to_owned()]
+            },
+            entries: Vec::new(),
+            elapsed: Duration::ZERO,
+        }
+    }
 }
 
 impl SearchState {
@@ -183,10 +226,11 @@ impl SearchState {
         &mut self,
         request: SearchRequest,
         mut engines: Engines,
+        target: Found,
         wake: &Wake,
     ) -> Result<(), String> {
         engines.scopes = Some(self.scopes.client(wake));
-        self.start_worker(wake, move |cancel| {
+        self.start_worker(wake, target, move |cancel| {
             search::run_best(request, engines, cancel.flag())
         })
     }
@@ -194,6 +238,7 @@ impl SearchState {
     fn start_worker(
         &mut self,
         wake: &Wake,
+        target: Found,
         work: impl FnOnce(&CancelToken) -> SearchReport + Send + 'static,
     ) -> Result<(), String> {
         if self.running() {
@@ -201,15 +246,32 @@ impl SearchState {
         }
         self.error = None;
         self.report = None;
-        self.selected = None;
+        self.found = None;
         let cancel = CancelToken::default();
         let token = cancel.clone();
         let task = tasks::spawn("advanced-search", wake, cancel.clone(), move || {
-            work(&token)
+            let report = work(&token);
+            // A hit that vanished since it was found has no entry and is left out.
+            let entries = report
+                .results
+                .iter()
+                .filter_map(|r| Entry::from_path(&r.path).ok())
+                .collect();
+            (report, entries)
         })
         .map_err(|error| error.to_string())?;
-        self.request = Some(Running { task, cancel });
+        self.request = Some(Running {
+            task,
+            cancel,
+            started: Instant::now(),
+            target,
+        });
         Ok(())
+    }
+
+    /// Finished results for the file list, once.
+    pub(crate) fn take_found(&mut self) -> Option<Found> {
+        self.found.take()
     }
 
     pub(crate) fn poll(&mut self) -> Option<String> {
@@ -218,11 +280,17 @@ impl SearchState {
             .request
             .as_mut()
             .and_then(|request| request.task.try_take())
+            && let Some(running) = self.request.take()
         {
-            self.request = None;
-            self.selected = None;
             match result {
-                Ok(report) => self.report = Some(report),
+                Ok((report, entries)) => {
+                    self.report = Some(report);
+                    self.found = Some(Found {
+                        entries,
+                        elapsed: running.started.elapsed(),
+                        ..running.target
+                    });
+                }
                 Err(error) => notices.push(error.to_string()),
             }
         }

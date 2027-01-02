@@ -13,13 +13,10 @@ use regex::Regex;
 const MAX_RESULTS: usize = 1_000;
 const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 /// Results get a matching line up to this many.
-const SNIPPETS: usize = 100;
-use crate::content_svc::SNIPPET_WIDTH;
 use crate::services::{
     content_candidates,
     documents::{self, Extracted, TextPolicy},
 };
-use lucis_rover_content::extract;
 const MAX_REPORTED_ERRORS: usize = 12;
 
 /// A group of file types for the File type filter.
@@ -138,10 +135,6 @@ pub(crate) struct SearchRequest {
 #[derive(Debug, Clone)]
 pub(crate) struct SearchResult {
     pub path: PathBuf,
-    pub is_dir: bool,
-    pub size: Option<u64>,
-    /// The matching line, for contents searches.
-    pub snippet: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -431,24 +424,6 @@ impl PreferredFolders {
     }
 }
 
-/// The line around byte `at` of `text`, trimmed to a snippet's width.
-fn line_at(text: &str, at: usize) -> String {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-    let line = text[start..end].trim();
-    if line.chars().count() <= SNIPPET_WIDTH {
-        return line.to_owned();
-    }
-    let lead = text[start..at].trim_start().chars().count();
-    let skip = lead.saturating_sub(SNIPPET_WIDTH / 3);
-    let mut s: String = line.chars().skip(skip).take(SNIPPET_WIDTH).collect();
-    if skip > 0 {
-        s.insert(0, '…');
-    }
-    s.push('…');
-    s
-}
-
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
     run_with_priorities(request, cancel, &std::collections::HashSet::new())
 }
@@ -537,8 +512,6 @@ fn inspect_entry(
     if !accepts_entry(request, &item) {
         return None;
     }
-    let mut snippet = None;
-    let mut size = item.size;
     if !request.content_pattern.is_empty() {
         if item.is_dir || item.is_link {
             return None;
@@ -555,7 +528,7 @@ fn inspect_entry(
                     return None;
                 }
             };
-        size = Some(document.metadata.len());
+        let size = Some(document.metadata.len());
         let modified = match document.metadata.modified() {
             Ok(modified) => Some(modified),
             Err(error) => {
@@ -577,28 +550,15 @@ fn inspect_entry(
                 return None;
             }
         };
-        let at = request.content_regex.as_ref().map_or_else(
-            || text.to_lowercase().find(content_lower),
-            |regex| regex.find(&text).map(|matched| matched.start()),
-        )?;
-        if report.results.len() < SNIPPETS {
-            snippet = if request.content_regex.is_none() {
-                extract::snippet(
-                    &text,
-                    std::slice::from_ref(&request.content_pattern),
-                    SNIPPET_WIDTH,
-                )
-            } else {
-                Some(line_at(&text, at))
-            };
+        let found = request.content_regex.as_ref().map_or_else(
+            || text.to_lowercase().contains(content_lower),
+            |regex| regex.is_match(&text),
+        );
+        if !found {
+            return None;
         }
     }
-    Some(SearchResult {
-        path: item.path,
-        is_dir: item.is_dir,
-        size,
-        snippet,
-    })
+    Some(SearchResult { path: item.path })
 }
 
 fn record_error(report: &mut SearchReport, path: &Path, error: std::io::Error) {
@@ -663,10 +623,6 @@ mod tests {
         assert_eq!(report.error_count, 0, "{report:?}");
         assert_eq!(report.results.len(), 1, "{report:?}");
         assert_eq!(report.results[0].path, literal);
-        assert_eq!(
-            report.results[0].snippet.as_deref(),
-            Some("needle in literal file")
-        );
         assert_eq!(fs::read(alias).unwrap(), b"unrelated alias");
     }
 

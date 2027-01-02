@@ -88,7 +88,6 @@ fn projection_keeps_filters_diagnostic_order_and_native_flags() {
     assert!(report.indexed && report.cancelled && report.truncated);
     assert_eq!(report.results.len(), 1);
     assert_eq!(report.results[0].path, Path::new(r"C:\owned\right.txt"));
-    assert_eq!(report.results[0].size, Some(42));
     assert_eq!(report.error_count, MAX_REPORTED_ERRORS + 1);
     assert_eq!(report.errors.len(), MAX_REPORTED_ERRORS);
     assert_eq!(report.errors[0], "before rows");

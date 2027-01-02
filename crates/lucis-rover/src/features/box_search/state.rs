@@ -108,6 +108,9 @@ pub(crate) struct BoxSearch {
     pub content_terms: Vec<String>,
     /// Name of the saved search (virtual folder) this tab shows.
     pub label: Option<String>,
+    /// The folder of the Search in files results this tab shows. They stay while the box is
+    /// empty and the tab is in that folder; typing in the box replaces them.
+    pub files: Option<std::path::PathBuf>,
 }
 
 /// What the status bar says about the shown results.
@@ -240,6 +243,26 @@ impl BoxSearch {
         Ok(!self.busy)
     }
 
+    /// Search in files results stay while the box is empty and `pane` still shows them in their
+    /// folder; otherwise they end. Typing in the box forgets them so its own search takes over.
+    /// True when this frame needs nothing else from the box.
+    pub fn hold_files(&mut self, pane: &mut Pane) -> bool {
+        let Some(files) = &self.files else {
+            return false;
+        };
+        if !self.text.trim().is_empty() {
+            self.files = None;
+            self.label = None;
+            self.content_terms.clear();
+            return false;
+        }
+        if !(pane.is_results() && pane.current() == Some(files.as_path())) {
+            self.clear();
+            pane.end_results();
+        }
+        true
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.stop();
@@ -249,6 +272,7 @@ impl BoxSearch {
         self.content_terms.clear();
         self.global_changes = false;
         self.label = None;
+        self.files = None;
     }
 
     pub(super) fn stop(&mut self) {

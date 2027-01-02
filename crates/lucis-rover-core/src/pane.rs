@@ -492,6 +492,11 @@ impl Pane {
         self.results
     }
 
+    /// Every entry, in listing order, ignoring the type filter (to rebuild a results page).
+    pub fn all_entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
     // ---- view settings ----------------------------------------------------
     pub fn sort(&self) -> SortSpec {
         self.sort

@@ -104,12 +104,7 @@ impl QuerySink for Projection<'_> {
         if report.results.len() == MAX_RESULTS {
             return ControlFlow::Break(());
         }
-        report.results.push(SearchResult {
-            path,
-            is_dir,
-            size: if is_dir { None } else { size },
-            snippet: None,
-        });
+        report.results.push(SearchResult { path });
         ControlFlow::Continue(())
     }
 

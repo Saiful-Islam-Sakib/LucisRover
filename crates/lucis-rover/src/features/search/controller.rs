@@ -46,6 +46,43 @@ impl App {
         self.write_saved_searches();
     }
 
+    /// Shows finished Search in files results as a results page in the tab that started the
+    /// search (the active tab if that one was closed), in the folder that was searched.
+    pub(crate) fn show_search_results(&mut self) {
+        let Some(found) = self.features.search.take_found() else {
+            return;
+        };
+        let side = found.side.min(1);
+        let tabs = &mut self.navigation.sides[side].tabs;
+        let index = tabs
+            .iter()
+            .position(|tab| tab.id == found.tab)
+            .unwrap_or_else(|| tabs.active_index());
+        let active = index == tabs.active_index();
+        let here =
+            tabs.iter().nth(index).and_then(|tab| tab.pane.current()) == Some(found.root.as_path());
+        if !here {
+            if active {
+                self.navigate(side, found.root.clone());
+            } else if let Some(tab) = self.navigation.sides[side].tabs.iter_mut().nth(index) {
+                tab.archive = None;
+                tab.pane.navigate(found.root.clone());
+            }
+        }
+        let Some(tab) = self.navigation.sides[side].tabs.iter_mut().nth(index) else {
+            return;
+        };
+        // `navigate` may have opened the folder elsewhere (a drive outside the app).
+        if tab.pane.current() != Some(found.root.as_path()) {
+            return;
+        }
+        tab.search.clear();
+        tab.search.label = Some(found.label);
+        tab.search.content_terms = found.content_terms;
+        tab.search.files = Some(found.root);
+        tab.pane.show_results(found.entries, found.elapsed);
+    }
+
     pub(crate) fn open_search(&mut self) {
         self.features.search.toggle(self.default_search_root());
     }
@@ -65,7 +102,12 @@ impl App {
         } else {
             "Home folder"
         };
-        for action in view::show(ui, &mut self.features.search, current, label) {
+        let shown = self.navigation.sides.iter().any(|side| {
+            side.tabs
+                .iter()
+                .any(|tab| tab.search.files.is_some() && tab.pane.is_results())
+        });
+        for action in view::show(ui, &mut self.features.search, current, label, shown) {
             self.search_action(action);
         }
     }
@@ -95,21 +137,6 @@ impl App {
                     self.write_saved_searches();
                 }
             }
-            Action::Open(path, is_dir) => {
-                if is_dir {
-                    self.navigate(self.navigation.active, path);
-                } else {
-                    self.open_files(vec![path]);
-                }
-            }
-            Action::Reveal(path) => {
-                if let Some(dir) = path.parent() {
-                    let s = self.navigation.active;
-                    self.navigation.sides[s].address = None;
-                    self.pane_mut(s).navigate_selecting(dir.to_path_buf(), path);
-                }
-            }
-            Action::CopyPath(path) => self.ctx.copy_text(path.display().to_string()),
         }
     }
 
@@ -155,11 +182,15 @@ impl App {
             content: self.services.content.shared().cloned(),
             ..crate::search::Engines::default()
         };
-        if let Err(error) =
-            self.features
-                .search
-                .start(request, engines, &crate::ui::repaint::wake(&self.ctx))
-        {
+        let side = self.navigation.active;
+        let tab = self.navigation.sides[side].tabs.active().id;
+        let target = Found::target(&self.features.search.form, request.root.clone(), side, tab);
+        if let Err(error) = self.features.search.start(
+            request,
+            engines,
+            target,
+            &crate::ui::repaint::wake(&self.ctx),
+        ) {
             self.features.search.error = Some(error);
         }
     }

@@ -675,7 +675,12 @@ impl App {
         let tab = self.navigation.sides[s].tabs.active();
         let busy = tab.search.busy;
         let has_text = !tab.search.text.is_empty();
-        let folder = tab.title();
+        // Typing here searches the folder, not the Search in files results on show.
+        let folder = if tab.search.files.is_some() {
+            tab.folder_title()
+        } else {
+            tab.title()
+        };
         let icon = Rect::from_center_size(
             Pos2::new(rect.left() + 18.0, rect.center().y),
             Vec2::splat(24.0),

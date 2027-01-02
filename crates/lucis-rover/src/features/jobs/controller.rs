@@ -798,7 +798,26 @@ impl App {
             let active = side.tabs.active_index();
             for (tab_index, tab) in side.tabs.iter_mut().enumerate() {
                 if tab.pane.current().is_some_and(|path| changes.affects(path)) {
-                    if tab.pane.is_results() {
+                    if tab.pane.is_results() && tab.search.files.is_some() {
+                        // Search in files can't rerun cheaply: recheck only the changed hits.
+                        let elapsed = match tab.pane.state() {
+                            lucis_rover_core::pane::LoadState::Ready { elapsed, .. } => *elapsed,
+                            _ => std::time::Duration::ZERO,
+                        };
+                        let entries = tab
+                            .pane
+                            .all_entries()
+                            .iter()
+                            .filter_map(|e| {
+                                if changes.affects(&e.path) {
+                                    lucis_rover_core::entry::Entry::from_path(&e.path).ok()
+                                } else {
+                                    Some(e.clone())
+                                }
+                            })
+                            .collect();
+                        tab.pane.show_results(entries, elapsed);
+                    } else if tab.pane.is_results() {
                         tab.search.invalidate();
                     } else {
                         changes.refresh_pane(
