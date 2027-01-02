@@ -179,6 +179,19 @@ impl BoxSearch {
         }
     }
 
+    /// The tab's folder watcher saw a change. Results from the file-name index are left alone:
+    /// its change tracking already updates them, in place where it can and quietly otherwise.
+    pub fn folder_changed(&mut self, pane: &mut Pane) {
+        let indexed = self.files.is_none()
+            && self
+                .status
+                .as_ref()
+                .is_some_and(|status| status.indexed && status.error.is_none());
+        if !(indexed && pane.is_results()) {
+            self.refresh(pane);
+        }
+    }
+
     /// How long until the view shows that a search is running: at once for one the user
     /// started, after [`QUIET_DELAY`] for a background refresh. `None` while nothing runs.
     pub fn busy_after(&self) -> Option<Duration> {
