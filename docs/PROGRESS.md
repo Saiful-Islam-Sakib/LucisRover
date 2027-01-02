@@ -12,6 +12,13 @@ Read this first when resuming. Specs: [REQUIREMENTS.md](REQUIREMENTS.md), design
 
 ## Status
 
+**Checks of the unverified items and two fixes (2027-01-02, same branch, PR #65):**
+- **Verified**: Search in files with Open results in: New tab, started from the right pane, opens and then reuses a tab on that side (host snapshots). Windows Search with no limit returned all 3,000 indexed test files and with a limit of 1,000 exactly 1,000 plus "limit reached" (VM `LucisTest`, release build).
+- **Fix: streamed results froze the window on long lists.** Each Search in files batch re-sorted the whole list: at 50,000 results a 1,000-item batch took 227 ms (200,000 results: 860 ms). `Pane::append_results` now sorts only the new batch and binary-searches each row's place (grouped views still rebuild): 8 ms at 50,000, 51 ms worst at 200,000 with 5,000-item batches (release, timed with a throwaway test).
+- **Fix: the in-place update fell back for most real changes.** Recorded in the VM: renaming a file inside a subfolder ran the whole search again, because Windows also reports the folder whose contents changed. A changed folder inside the search now drops the results under it and lists its matches again from the index, up to 20,000 items (more searches again in the background).
+- **Seen in the VM, not fixed**: after a subfolder rename, the busy state appeared about 500 ms later and the window held one frame for about 150 ms, most likely the 20,000-result search box list re-sorting on the window's thread (not confirmed with an instrumented build). Not run: the recording with Windows animation effects off, and a VM re-recording after the fixes.
+
+
 **One branch for review (2027-01-02, `feature/search-and-dialog-polish`):** the owner asked for one pull request instead of three. The branch starts from `feature/search-results-in-list` (which already holds `fix/dialog-wording-and-bar-spacing`, issue #59) and replays the four `fix/search-refresh-flicker` commits on top.
 - Overlaps resolved: both sides added a box search test at the end of the file and a smoke scene (all kept: `search-files`, `restore-defaults`, `search-star`); the feature guide's search row keeps both descriptions. `Pane::all_entries` was added identically on both sides. The in-place update already respects the new result-limit setting, since it needs the shown count to equal the total.
 - **Verified**: fmt, clippy `-D warnings`, `cargo test --workspace` 1,534 passed, ui-smoke 31/31 on wgpu and glow, perf gate. In the VM `LucisTest` (release build of this branch): Search in files opens its results page with no star and no in-box search icon, and the search box's star saves a search and fills. `website/assets/screenshots/search.jpg` retaken there.
