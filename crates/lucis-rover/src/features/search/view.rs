@@ -12,7 +12,8 @@ use crate::{
     search::{FileKind, SearchResult},
     theme::{self, Theme, glyph},
     ui::widgets::{
-        chip, date_field, field_error, field_flagged, ghost_button, heading, primary_button, switch,
+        chip, date_field, field_error, field_flagged, ghost_button, heading, heading_with_tip,
+        primary_button, switch,
     },
 };
 
@@ -172,7 +173,7 @@ fn form_ui(
                 name.request_focus();
             }
 
-            heading(ui, t, "Containing text");
+            heading_with_tip(ui, t, "Find text", |ui| text_search_tip(ui, t));
             let r = field_flagged(
                 ui,
                 t,
@@ -483,6 +484,32 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &mut SearchState, actions: &mut Ve
 
 // ---- building blocks ------------------------------------------------------------------
 
+/// Which files "Find text" reads: `documents::read` and the content crate's `kind_of`.
+fn text_search_tip(ui: &mut Ui, t: &Theme) {
+    ui.label(RichText::new("Finds text inside").strong());
+    for line in [
+        "Word, Excel and PowerPoint (.docx, .xlsx, .pptx, with their macro and template forms)",
+        "OpenDocument (.odt, .ods, .odp)",
+        "PDF, RTF and HTML",
+        "Any other file that holds plain text, such as .txt, .csv, .json or code",
+    ] {
+        ui.label(format!("•  {line}"));
+    }
+    ui.add_space(4.0);
+    ui.label(
+        "Skipped: older .doc, .xls and .ppt files, images, archives and other binary files, \
+         text files over 8 MB, and documents over 64 MB.",
+    );
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(
+            "Indexed folders are searched with Windows Search, which reads the types it \
+             supports. Match case and Regex always read files directly.",
+        )
+        .color(t.muted),
+    );
+}
+
 fn header(ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         ui.add_space(18.0);
@@ -511,20 +538,6 @@ fn header(ui: &mut Ui, t: &Theme, actions: &mut Vec<Action>) {
             {
                 actions.push(Action::Close);
             }
-            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-            theme::paint_glyph(ui, rect.center(), glyph::INFO, 13.0, t.muted);
-            resp.on_hover_ui(|ui| {
-                ui.set_max_width(320.0);
-                ui.label(
-                    "Indexed folders are searched with Windows Search (words, including Office \
-                     and PDF). Other folders are read directly: UTF-8 text files up to 8 MB.",
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Match case and Regex always read files directly.")
-                        .color(t.muted),
-                );
-            });
         });
     });
 }

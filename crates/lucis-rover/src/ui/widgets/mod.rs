@@ -33,7 +33,7 @@ pub(crate) use fields::{field, field_flagged, secret_field};
 pub(crate) use git::git_badge;
 pub(crate) use progress::{busy_ring, paint_ring, placeholder_rows, progress_bar, progress_row};
 pub(crate) use rows::{grid_row, setting_row, setting_row_below, trimmed};
-pub(crate) use sections::{heading, section, section_with};
+pub(crate) use sections::{heading, heading_with_tip, section, section_with};
 pub(crate) use sidebar::{
     RAIL_W, capacity_bar, rail, rail_tip, set_rail, side_heading, side_heading_with, side_item,
 };
