@@ -390,16 +390,7 @@ impl Pane {
         let entries = &self.entries;
         let o = self.options;
         self.view = (0..entries.len())
-            .filter(|&i| {
-                let e = &entries[i];
-                let protected = e.hidden && e.system;
-                let visible = if protected {
-                    o.show_protected
-                } else {
-                    o.show_hidden || !e.hidden
-                };
-                visible && filter::matches(&e.sort_name, &filter)
-            })
+            .filter(|&i| shown(&entries[i], o, &filter))
             .collect();
         let (sort, by) = (self.sort, self.group_by);
         if by == GroupBy::None {
@@ -486,6 +477,7 @@ impl Pane {
         if !self.results {
             return;
         }
+        let start = self.entries.len();
         for e in entries {
             self.selected.push(false);
             self.entries.push(e);
@@ -494,7 +486,34 @@ impl Pane {
             elapsed,
             skipped: 0,
         };
-        self.rebuild_view();
+        if self.group_by != GroupBy::None || self.view_dirty {
+            self.rebuild_view();
+            return;
+        }
+        // Sorts only the new batch and binary-searches each row's place, so long lists stream cheaply.
+        let (entries, o, spec) = (&self.entries, self.options, self.sort);
+        let filter = self.filter.to_lowercase();
+        let cmp = |a: usize, b: usize| compare_with(&entries[a], &entries[b], spec, o.sort);
+        let mut added: Vec<usize> = (start..entries.len())
+            .filter(|&i| shown(&entries[i], o, &filter))
+            .collect();
+        added.sort_unstable_by(|&a, &b| cmp(a, b));
+        let old = std::mem::take(&mut self.view);
+        let mut view = Vec::with_capacity(old.len() + added.len());
+        let mut from = 0;
+        for y in added {
+            let at = from + old[from..].partition_point(|&x| !cmp(y, x).is_lt());
+            view.extend_from_slice(&old[from..at]);
+            view.push(y);
+            from = at;
+        }
+        view.extend_from_slice(&old[from..]);
+        self.view_pos.resize(entries.len(), NONE);
+        for (pos, &i) in view.iter().enumerate() {
+            self.view_pos[i] = pos;
+        }
+        self.view = view;
+        self.last_rebuild = Some(Instant::now());
     }
 
     /// Leaves search results and lists the folder again.
@@ -735,6 +754,16 @@ impl Pane {
     }
 }
 
+/// Whether `e` passes the hidden/protected options and the type-to-filter text (lowercase).
+fn shown(e: &Entry, o: ViewOptions, filter: &str) -> bool {
+    let visible = if e.hidden && e.system {
+        o.show_protected
+    } else {
+        o.show_hidden || !e.hidden
+    };
+    visible && filter::matches(&e.sort_name, filter)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,6 +969,53 @@ mod tests {
         wait(&mut p);
         assert!(!p.is_results());
         assert_eq!(names(&p), ["dir", "a1.txt", "a2.txt", "a10.txt", "b.rs"]);
+    }
+
+    #[test]
+    fn appended_batches_sort_like_one_full_result_set() {
+        let t = fixture("merge");
+        let mut p = Pane::new(|| {});
+        p.navigate(t.0.clone());
+        wait(&mut p);
+        let pick = |name: &str| {
+            p.entries
+                .iter()
+                .find(|e| e.display_name == name)
+                .unwrap()
+                .clone()
+        };
+        let (file, dir) = (pick("b.rs"), pick("dir"));
+        assert!(dir.is_dir && !file.is_dir);
+        let make = |i: usize| {
+            let mut e = if i % 7 == 0 {
+                dir.clone()
+            } else {
+                file.clone()
+            };
+            let name = format!("n{}", (i * 37) % 101);
+            e.name = name.clone().into();
+            e.display_name = name.clone();
+            e.sort_name = name.clone();
+            e.path = t.0.join(&name);
+            e.hidden = i % 11 == 0;
+            e
+        };
+        let all: Vec<Entry> = (0..101).map(make).collect();
+        let mut whole = Pane::new(|| {});
+        whole.navigate(t.0.clone());
+        wait(&mut whole);
+        whole.show_results(all.clone(), Duration::ZERO);
+        p.show_results(all[..10].to_vec(), Duration::ZERO);
+        p.click(0, false, false);
+        for batch in all[10..].chunks(13) {
+            p.append_results(batch.to_vec(), Duration::ZERO);
+        }
+        assert_eq!(names(&p), names(&whole));
+        assert_eq!(p.len(), 101 - 10, "hidden entries stay out of the view");
+        assert_eq!(sel(&p).len(), 1, "the selection survives appends");
+        for pos in 0..p.len() {
+            assert_eq!(p.view_pos[p.view[pos]], pos);
+        }
     }
 
     #[test]
