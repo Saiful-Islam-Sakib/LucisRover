@@ -498,7 +498,7 @@ fn text_search_tip(ui: &mut Ui, t: &Theme) {
     ui.add_space(4.0);
     ui.label(
         "Skipped: older .doc, .xls and .ppt files, images, archives and other binary files, \
-         text files over 8 MB, and documents over 64 MB.",
+         text files over 8 MB, RTF and HTML over 16 MB, and other documents over 64 MB.",
     );
     ui.add_space(4.0);
     ui.label(
