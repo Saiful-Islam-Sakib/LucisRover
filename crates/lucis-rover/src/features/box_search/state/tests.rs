@@ -1052,3 +1052,67 @@ fn search_in_files_results_stay_until_the_tab_leaves_them_or_the_box_is_used() {
     assert!(!search.hold_files(&mut pane));
     assert!(search.files.is_none() && search.label.is_none() && pane.is_results());
 }
+
+#[test]
+fn indexed_name_results_refresh_only_for_changes_inside_the_searched_folder() {
+    let fixture = Fixture::new();
+    let searched = fixture.0.join("searched");
+    let elsewhere = fixture.0.join("elsewhere");
+    fs::create_dir(&searched).unwrap();
+    fs::create_dir(&elsewhere).unwrap();
+    let built = lucis_rover_index::walk::build(
+        std::slice::from_ref(&fixture.0),
+        &AtomicUsize::new(0),
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let names = index_svc::Shared::fixture(built.index);
+    let key = |names: &index_svc::Shared| {
+        let snapshot = names.read_changes(None).unwrap();
+        Key {
+            text: "*.txt".into(),
+            folder: searched.clone(),
+            hidden: false,
+            protected: false,
+            epoch: snapshot.revision.0,
+            changes: snapshot.revision.1,
+            tags: 0,
+            content: (0, 0),
+        }
+    };
+    let mut search = BoxSearch {
+        text: "*.txt".into(),
+        sent: Some(key(&names)),
+        status: Some(Status {
+            count: 0,
+            total: 0,
+            elapsed: Duration::ZERO,
+            indexed: true,
+            error: None,
+            note: None,
+        }),
+        ..BoxSearch::default()
+    };
+
+    // A file changing elsewhere on the drive leaves the results alone.
+    let other = elsewhere.join("other.txt");
+    fs::write(&other, b"x").unwrap();
+    names.refresh_fixture(&other).unwrap();
+    let next = key(&names);
+    assert!(!search.should_refresh(&next, Some(&names), None).unwrap());
+    assert!(
+        search.sent.as_ref() == Some(&next),
+        "the change is acknowledged"
+    );
+
+    // One inside the searched folder refreshes them.
+    let inside = searched.join("inside.txt");
+    fs::write(&inside, b"x").unwrap();
+    names.refresh_fixture(&inside).unwrap();
+    assert!(
+        search
+            .should_refresh(&key(&names), Some(&names), None)
+            .unwrap()
+    );
+}
