@@ -214,7 +214,20 @@ impl BoxSearch {
                 self.sent = Some(key.clone());
                 return Ok(false);
             }
-            return Ok(true);
+            // Only name changes inside the searched folder matter to these results.
+            let previous = Key {
+                content: key.content,
+                ..sent.clone()
+            };
+            return match resolve(&previous, key) {
+                Ok(Some(false)) => {
+                    self.sent = Some(key.clone());
+                    Ok(false)
+                }
+                Ok(Some(true)) => Ok(true),
+                Ok(None) => Ok(false),
+                Err(error) => Err(error),
+            };
         }
         if !self.busy && self.global_changes {
             return Ok(true);
