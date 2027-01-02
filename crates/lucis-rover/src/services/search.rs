@@ -10,7 +10,8 @@ use std::{
 use lucis_rover_core::{entry::Entry, filter};
 use regex::Regex;
 
-const MAX_RESULTS: usize = 1_000;
+/// Search in files' result limit when the settings don't say otherwise.
+pub(crate) const DEFAULT_LIMIT: usize = 1_000;
 const MAX_CONTENT_BYTES: u64 = 8 * 1024 * 1024;
 /// Results get a matching line up to this many.
 use crate::services::{
@@ -126,6 +127,8 @@ pub(crate) struct SearchRequest {
     pub kind: FileKind,
     pub modified: (Option<SystemTime>, Option<SystemTime>),
     pub size: (Option<u64>, Option<u64>),
+    /// The most results to find; 0 means no limit.
+    pub limit: usize,
     /// The content test, when plain case-insensitive substring matching isn't enough.
     content_regex: Option<Regex>,
     /// The Windows Search index can answer this (it can't do regex or case-sensitive matches).
@@ -229,6 +232,7 @@ impl SearchRequest {
             kind: o.kind,
             modified: o.modified,
             size: o.size,
+            limit: DEFAULT_LIMIT,
             content_regex,
             index_ok: !o.regex && !o.match_case,
         })
@@ -275,26 +279,38 @@ pub(crate) struct Engines {
     pub scopes: Option<super::search_scopes::Client>,
 }
 
+#[cfg(test)]
 pub(crate) fn run_best(
     request: SearchRequest,
     engines: Engines,
     cancel: &AtomicBool,
 ) -> SearchReport {
+    run_best_with(request, engines, cancel, &mut |_| {})
+}
+
+/// [`run_best`], telling `on_hit` about each result as it is found.
+pub(crate) fn run_best_with(
+    request: SearchRequest,
+    engines: Engines,
+    cancel: &AtomicBool,
+    on_hit: &mut dyn FnMut(&Path),
+) -> SearchReport {
     if !request.content_pattern.is_empty() {
         let (preferred, notes) = preferred_content_folders(&request, &engines, cancel);
-        let mut report = run_with_priorities(request, cancel, &preferred);
+        let mut report = run_with_priorities(request, cancel, &preferred, on_hit);
         report.note = notes
             .message()
             .map(|note| format!("{note}\nSearched the requested folder directly."));
         return report;
     }
+    let none = std::collections::HashSet::new();
     if !engines.windows_search || !request.index_ok {
-        return run(request, cancel);
+        return run_with_priorities(request, cancel, &none, on_hit);
     }
-    match windows_index(&request, &engines, cancel) {
+    match windows_index(&request, &engines, cancel, on_hit) {
         Ok(report) => report,
         Err(note) => {
-            let mut report = run(request, cancel);
+            let mut report = run_with_priorities(request, cancel, &none, on_hit);
             report.note = Some(format!("{note}; searched the folder directly."));
             report
         }
@@ -305,6 +321,7 @@ fn windows_index(
     request: &SearchRequest,
     engines: &Engines,
     cancel: &AtomicBool,
+    on_hit: &mut dyn FnMut(&Path),
 ) -> Result<SearchReport, String> {
     let coverage = engines
         .scopes
@@ -325,7 +342,7 @@ fn windows_index(
     if let Some(note) = note {
         return Err(note);
     }
-    crate::winsearch::run(request, cancel)
+    crate::winsearch::run(request, cancel, on_hit)
 }
 
 /// Hints change traversal order, not membership, matching, or proof of completeness.
@@ -357,7 +374,8 @@ fn preferred_content_folders(
         && !preferred.full
         && !cancel.load(Ordering::Acquire)
     {
-        match windows_index(request, engines, cancel) {
+        // Folder hints only: these rows aren't results.
+        match windows_index(request, engines, cancel, &mut |_| {}) {
             Ok(report) => {
                 if report.error_count != 0 {
                     notes.record(
@@ -424,14 +442,21 @@ impl PreferredFolders {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn run(request: SearchRequest, cancel: &AtomicBool) -> SearchReport {
-    run_with_priorities(request, cancel, &std::collections::HashSet::new())
+    run_with_priorities(
+        request,
+        cancel,
+        &std::collections::HashSet::new(),
+        &mut |_| {},
+    )
 }
 
 fn run_with_priorities(
     request: SearchRequest,
     cancel: &AtomicBool,
     preferred: &std::collections::HashSet<PathBuf>,
+    on_hit: &mut dyn FnMut(&Path),
 ) -> SearchReport {
     let mut report = SearchReport::default();
     let content_lower = request.content_pattern.to_lowercase();
@@ -482,10 +507,11 @@ fn run_with_priorities(
             else {
                 continue;
             };
-            if report.results.len() == MAX_RESULTS {
+            if request.limit != 0 && report.results.len() == request.limit {
                 report.truncated = true;
                 break;
             }
+            on_hit(&result.path);
             report.results.push(result);
         }
         if report.truncated || report.cancelled {
@@ -603,6 +629,36 @@ mod tests {
                 eprintln!("Couldn't clean owned search fixture: {error}");
             }
         }
+    }
+
+    #[test]
+    fn the_walk_stops_at_the_limit_streams_each_hit_and_zero_means_all() {
+        let temp = TempDir::new();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(temp.0.join(name), b"x").unwrap();
+        }
+        let search = |limit| {
+            let mut request = SearchRequest::new(SearchOptions {
+                root: temp.0.clone(),
+                name_pattern: "*.txt".into(),
+                ..Default::default()
+            })
+            .unwrap();
+            request.limit = limit;
+            let mut streamed = Vec::new();
+            let report = run_best_with(
+                request,
+                Engines::default(),
+                &AtomicBool::new(false),
+                &mut |path| streamed.push(path.to_owned()),
+            );
+            let found: Vec<_> = report.results.iter().map(|r| r.path.clone()).collect();
+            assert_eq!(streamed, found);
+            (found.len(), report.truncated)
+        };
+        assert_eq!(search(2), (2, true));
+        assert_eq!(search(0), (3, false));
+        assert_eq!(search(3), (3, false));
     }
 
     #[cfg(windows)]

@@ -382,6 +382,9 @@ fn results_ui(ui: &mut Ui, t: &Theme, search: &SearchState, shown: bool) {
         if let Some(n) = &report.note {
             notes.push(n.clone());
         }
+        if report.truncated {
+            notes.push("Stopped at the result limit; change it in Settings › Search.".to_owned());
+        }
         if report.skipped_large + report.skipped_binary > 0 {
             notes.push(format!(
                 "Skipped {} large and {} binary file(s) when matching text.",

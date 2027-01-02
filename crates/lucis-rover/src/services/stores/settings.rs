@@ -415,6 +415,10 @@ pub struct Settings {
     pub content_exclude: Vec<String>,
     /// Ask a running Everything for results first (its official IPC).
     pub everything_ipc: bool,
+    /// Most results a search-box search shows; 0 means no limit.
+    pub box_search_limit: usize,
+    /// Most results Search in files finds; 0 means no limit.
+    pub files_search_limit: usize,
     // Plugins
     /// Ids of plugins the user turned on; new plugins start off.
     pub plugins_enabled: Vec<String>,
@@ -557,6 +561,8 @@ impl Default for Settings {
                 .map(|s| (*s).to_owned())
                 .collect(),
             everything_ipc: true,
+            box_search_limit: 20_000,
+            files_search_limit: 1_000,
             plugins_enabled: Vec::new(),
             plugin_columns_hidden: Vec::new(),
             index_admin: false,

@@ -112,6 +112,7 @@ fn nested_excluded_content_changes_request_a_new_authoritative_search() {
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -224,6 +225,7 @@ fn unrelated_name_and_committed_content_changes_do_not_restart_a_folder_scan() {
             terms: vec!["needle".into()],
             query: None,
             vis: Visibility::default(),
+            limit: 20_000,
             everything: false,
             index: Some(sources.content.clone()),
         },
@@ -278,6 +280,7 @@ fn a_searched_hard_link_keeps_external_alias_events_refreshable_without_a_conten
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -332,6 +335,7 @@ fn relevant_versions_wait_for_actual_exit_without_being_lost_among_unrelated_edi
             terms: vec!["needle".into()],
             query: None,
             vis: Visibility::default(),
+            limit: 20_000,
             everything: false,
             index: Some(sources.content.clone()),
         },
@@ -722,6 +726,7 @@ fn indexed_job(
             hidden: false,
             protected: false,
         },
+        limit: 20_000,
         everything: false,
         index: Some(index),
     };
@@ -806,6 +811,7 @@ fn refreshing_content_keeps_selection_until_authoritative_results_replace_candid
         terms: job.terms.clone(),
         query: None,
         vis: job.vis,
+        limit: 20_000,
         everything: false,
         index: job.index.clone(),
     };
@@ -872,6 +878,7 @@ fn content_walk_preserves_readable_results_and_reports_corrupt_sources() {
             hidden: false,
             protected: false,
         },
+        limit: 20_000,
         everything: false,
         index: None,
     };
@@ -903,6 +910,7 @@ fn walk_finds_matches_below_the_folder() {
         &root.0,
         &q,
         vis,
+        20_000,
         &AtomicBool::new(false),
         Instant::now(),
         |f| last = Some(f),
@@ -957,6 +965,7 @@ fn native_toolbar_name_walk_stays_in_the_selected_literal_tree() {
         &root,
         &Query::parse("*.txt").unwrap(),
         Visibility::default(),
+        20_000,
         &AtomicBool::new(false),
         Instant::now(),
         |found| last = Some(found),
@@ -986,6 +995,7 @@ fn native_toolbar_content_walk_keeps_distinct_native_results() {
         terms: vec!["needle".into()],
         query: None,
         vis: Visibility::default(),
+        limit: 20_000,
         everything: false,
         index: None,
     };

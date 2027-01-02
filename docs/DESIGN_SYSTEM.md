@@ -96,7 +96,7 @@ All are exported from `ui/widgets/mod.rs`.
 | Toolbar command, icon-only command | `command_button`, `icon_button` |
 | Divider between toolbar groups | `vsep`, or `group_break` with a `GlassSlot` |
 | Text input, password | `field`, `secret_field` |
-| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`). A control too wide to share the line (the colour picker's swatches) goes under the text with `setting_row_below` (settings `row_below`) |
+| On/off setting | `switch`; a full settings line is `setting_row`: the title in one line and the description in two at most, stopping before the control (measured, whatever its width); longer text ends in "…" and shows whole on hover (`trimmed`). A control too wide to share the line (the colour picker's swatches) goes under the text with `setting_row_below` (settings `row_below`). A whole-number setting is settings `number_row`: a `field` that keeps only digits |
 | A number in a range | `slider`: thin accent track, round thumb, the value as text on the right; arrow keys, Page Up/Down, Home/End. Not egui's `Slider` |
 | One of a few colours (accent, folder colour) | settings `color_choice`: circles in the colour each option gives, a ring on the chosen one, its name on hover and after the description. Not a drop-down |
 | Filter or toggle, read-only label | `chip`, `info_chip` |

@@ -136,9 +136,10 @@ impl App {
                 };
                 let paths = self.features.tags.matching(&tag_terms);
                 let vis = Visibility { hidden, protected };
+                let limit = self.preferences.settings.box_search_limit;
                 b.start("tag-search", &wake, move |cancel, report| {
                     let start = Instant::now();
-                    report(tagged(&paths, query.as_ref(), vis, cancel, start));
+                    report(tagged(&paths, query.as_ref(), vis, limit, cancel, start));
                 });
                 continue;
             }
@@ -169,6 +170,7 @@ impl App {
                     terms: content_terms,
                     query,
                     vis: Visibility { hidden, protected },
+                    limit: self.preferences.settings.box_search_limit,
                     everything: self.preferences.settings.everything_ipc,
                     index: self.services.content.shared().cloned(),
                 };
@@ -192,6 +194,7 @@ impl App {
             };
             let shared = self.services.index.shared().cloned();
             let vis = Visibility { hidden, protected };
+            let limit = self.preferences.settings.box_search_limit;
             b.start_fallible("box-search", &wake, move |cancel, report| {
                 if cancel.load(Ordering::Relaxed) {
                     return Ok(());
@@ -204,9 +207,9 @@ impl App {
                             return Ok(());
                         };
                         let total = ids.len();
-                        if total > MAX_RESULTS {
+                        if total > cap(limit) {
                             ix.sort(&mut ids, SortBy::Name, true);
-                            ids.truncate(MAX_RESULTS);
+                            ids.truncate(cap(limit));
                         }
                         let mut entries = Vec::with_capacity(ids.len());
                         for &id in &ids {
@@ -228,7 +231,7 @@ impl App {
                         return Ok(());
                     }
                 }
-                walk(&key.folder, &query, vis, cancel, start, report);
+                walk(&key.folder, &query, vis, limit, cancel, start, report);
                 Ok(())
             });
         }

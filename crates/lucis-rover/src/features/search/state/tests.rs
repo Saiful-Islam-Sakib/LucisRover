@@ -86,8 +86,9 @@ fn reopening_an_active_drawer_preserves_its_root() {
     let mut state = SearchState::default();
     state.toggle(root.clone());
     state
-        .start_worker(&wake, target(), move |cancel| {
-            let mut report = search::run_best(query, Engines::default(), cancel.flag());
+        .start_worker(&wake, target(), move |cancel, on_hit| {
+            let mut report =
+                search::run_best_with(query, Engines::default(), cancel.flag(), on_hit);
             started_tx.send(()).unwrap();
             let deadline = Instant::now() + TIMEOUT;
             while !cancel.is_cancelled() {
@@ -107,7 +108,7 @@ fn reopening_an_active_drawer_preserves_its_root() {
     assert!(state.poll().is_none() && state.report.is_none());
     assert!(
         state
-            .start_worker(&Wake::new(|_| {}), target(), |_| {
+            .start_worker(&Wake::new(|_| {}), target(), |_, _| {
                 panic!("An overlapping advanced search was started")
             })
             .is_err()
@@ -131,10 +132,10 @@ fn closing_before_a_read_cancels_the_real_backend_and_polls_while_hidden() {
     state.toggle(fixture.0.clone());
     let query = request(&fixture.0);
     state
-        .start_worker(&Wake::new(|_| {}), target(), move |cancel| {
+        .start_worker(&Wake::new(|_| {}), target(), move |cancel, on_hit| {
             started_tx.send(cancel.clone()).unwrap();
             release_rx.recv_timeout(TIMEOUT).unwrap();
-            search::run_best(query, Engines::default(), cancel.flag())
+            search::run_best_with(query, Engines::default(), cancel.flag(), on_hit)
         })
         .unwrap();
     let cancel = started_rx.recv_timeout(TIMEOUT).unwrap();
@@ -161,11 +162,11 @@ fn work_and_late_wake_failures_remain_visible_while_closed_and_allow_retry() {
         });
         let query = request(&fixture.0);
         state
-            .start_worker(&wake, target(), move |cancel| {
+            .start_worker(&wake, target(), move |cancel, on_hit| {
                 if !late {
                     panic!("advanced search work failure");
                 }
-                search::run_best(query, Engines::default(), cancel.flag())
+                search::run_best_with(query, Engines::default(), cancel.flag(), on_hit)
             })
             .unwrap();
         state.close();
@@ -212,7 +213,9 @@ fn real_directory_failures_keep_the_report_diagnostics_after_repeated_queries() 
     state
         .start(request(&missing), Engines::default(), target(), &wake)
         .unwrap();
-    assert!(state.report.is_none() && state.take_found().is_none());
+    // The page opens at once, empty.
+    let opened = state.take_found().unwrap();
+    assert!(state.report.is_none() && opened.first && opened.entries.is_empty());
     assert!(finish(&mut state).is_empty());
     let report = state.report.as_ref().unwrap();
     assert!(report.results.is_empty() && !report.cancelled && !report.indexed);
@@ -220,6 +223,55 @@ fn real_directory_failures_keep_the_report_diagnostics_after_repeated_queries() 
     assert_eq!(report.errors.len(), 1);
     assert!(report.errors[0].contains(&missing.display().to_string()));
     assert!(state.error.is_none());
+}
+
+#[test]
+fn results_reach_the_list_in_batches_while_the_search_runs() {
+    let fixture = Fixture::new();
+    let (a, b, c) = (
+        fixture.0.join("left.rs"),
+        fixture.0.join("right.rs"),
+        fixture.0.join("ignored.txt"),
+    );
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut state = SearchState::default();
+    let hits = [a.clone(), b.clone()];
+    let last = c.clone();
+    state
+        .start_worker(&Wake::new(|_| {}), target(), move |_, on_hit| {
+            on_hit(&hits[0]);
+            thread::sleep(BATCH_EVERY + Duration::from_millis(20));
+            on_hit(&hits[1]);
+            release_rx.recv_timeout(TIMEOUT).unwrap();
+            on_hit(&last);
+            SearchReport::default()
+        })
+        .unwrap();
+    let opened = state.take_found().unwrap();
+    assert!(opened.first && opened.entries.is_empty());
+    let deadline = Instant::now() + TIMEOUT;
+    let batch = loop {
+        state.poll();
+        if let Some(found) = state.take_found() {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "No batch arrived");
+        thread::sleep(Duration::from_millis(1));
+    };
+    let paths = |found: &Found| {
+        found
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(!batch.first && state.running());
+    assert_eq!(paths(&batch), [a, b]);
+    release_tx.send(()).unwrap();
+    assert!(finish(&mut state).is_empty());
+    let rest = state.take_found().unwrap();
+    assert!(!rest.first);
+    assert_eq!(paths(&rest), [c]);
 }
 
 #[test]

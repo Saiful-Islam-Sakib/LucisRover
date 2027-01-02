@@ -1,7 +1,7 @@
 //! Settings pages/search.
 
 use super::super::state::filtering;
-use super::super::widgets::{optional_toggle, row, section, shown, toggle};
+use super::super::widgets::{number_row, optional_toggle, row, section, shown, toggle};
 use crate::settings::Settings;
 use crate::theme::Theme;
 use eframe::egui::{self, RichText, Ui};
@@ -179,6 +179,28 @@ pub(in crate::features::settings) fn search(
         available,
         "Install or recheck Everything in Settings › Components.",
     );
+    section(ui, "Result limits", t);
+    number_row(
+        ui,
+        t,
+        "Search box",
+        "Most results a search from the search box shows",
+        &mut s.box_search_limit,
+    );
+    number_row(
+        ui,
+        t,
+        "Search in files",
+        "Most results Search in files finds",
+        &mut s.files_search_limit,
+    );
+    if !filtering() {
+        ui.label(
+            RichText::new("0 means no limit. Large searches use more memory.")
+                .size(t.small())
+                .color(t.muted),
+        );
+    }
     outcome
 }
 

@@ -46,13 +46,26 @@ impl App {
         self.write_saved_searches();
     }
 
-    /// Shows finished Search in files results as a results page in the tab that started the
-    /// search (the active tab if that one was closed), in the folder that was searched.
+    /// Shows Search in files results as a results page in the tab that started the search (the
+    /// active tab if that one was closed), in the folder that was searched. Later results are
+    /// added while the tab still shows the page.
     pub(crate) fn show_search_results(&mut self) {
         let Some(found) = self.features.search.take_found() else {
             return;
         };
         let side = found.side.min(1);
+        if !found.first {
+            if let Some(tab) = self.navigation.sides[side]
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.id == found.tab)
+                && tab.search.files.as_deref() == Some(found.root.as_path())
+                && tab.pane.is_results()
+            {
+                tab.pane.append_results(found.entries, found.elapsed);
+            }
+            return;
+        }
         let tabs = &mut self.navigation.sides[side].tabs;
         let index = tabs
             .iter()
@@ -147,7 +160,7 @@ impl App {
         }
         let current = self.default_search_root();
         let search = &mut self.features.search;
-        let request = match request(&search.form, current) {
+        let mut request = match request(&search.form, current) {
             Ok(request) => {
                 search.invalid = None;
                 request
@@ -182,6 +195,7 @@ impl App {
             content: self.services.content.shared().cloned(),
             ..crate::search::Engines::default()
         };
+        request.limit = self.preferences.settings.files_search_limit;
         let side = self.navigation.active;
         let tab = self.navigation.sides[side].tabs.active().id;
         let target = Found::target(&self.features.search.form, request.root.clone(), side, tab);
