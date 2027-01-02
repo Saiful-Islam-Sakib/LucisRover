@@ -702,45 +702,25 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(index_note).small().weak());
             });
-        // Right edge: clear the query, or search file contents when empty.
+        // Right edge while there is text: clear the query (Search inside files is on the toolbar).
         let side_btn = Rect::from_center_size(
             Pos2::new(rect.right() - 18.0, rect.center().y),
             Vec2::splat(26.0),
         );
-        let side_resp = ui.interact(
-            side_btn,
-            ui.scope_id().with(("search-side", s)),
-            Sense::click(),
-        );
-        if side_resp.hovered() {
-            theme::gloss_fill(ui.painter(), side_btn, t.round(4.0, 26.0), t.hover, t);
-        }
-        theme::paint_glyph(
-            ui,
-            side_btn.center(),
-            if has_text {
-                glyph::CLOSE
-            } else {
-                glyph::FILTER
-            },
-            if has_text { 10.0 } else { 13.0 },
-            t.muted,
-        );
-        let side_clicked = side_resp
-            .on_hover_text(if has_text {
-                "Clear search (Esc)".to_owned()
-            } else {
-                format!(
-                    "Search inside files ({})",
-                    shortcut_text(ui.ctx(), Cmd::Search)
-                )
-            })
-            .button_role(if has_text {
-                "Clear search"
-            } else {
-                "Search inside files"
-            })
-            .clicked();
+        let cleared = has_text && {
+            let resp = ui.interact(
+                side_btn,
+                ui.scope_id().with(("search-side", s)),
+                Sense::click(),
+            );
+            if resp.hovered() {
+                theme::gloss_fill(ui.painter(), side_btn, t.round(4.0, 26.0), t.hover, t);
+            }
+            theme::paint_glyph(ui, side_btn.center(), glyph::CLOSE, 10.0, t.muted);
+            resp.on_hover_text("Clear search (Esc)")
+                .button_role("Clear search")
+                .clicked()
+        };
 
         // A search in progress fades in a small ring before the clear button, in a space kept
         // free so the text never moves.
@@ -754,7 +734,12 @@ impl App {
             faded.multiply_opacity(shown);
             crate::ui::widgets::paint_ring(&faded, ring);
         }
-        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=ring.left() - 4.0, rect.y_range());
+        let right = if has_text {
+            ring.left() - 4.0
+        } else {
+            rect.right() - 10.0
+        };
+        let inner = Rect::from_x_y_ranges(rect.left() + 34.0..=right, rect.y_range());
         // Esc in the box clears it. Checked before the TextEdit, which consumes Esc,
         // using whether the box had focus last frame.
         let esc = focused && ui.input(|i| i.key_pressed(Key::Escape));
@@ -783,7 +768,7 @@ impl App {
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let tab = self.navigation.sides[s].tabs.active_mut();
         tab.search.text = text;
-        if esc || (side_clicked && has_text) {
+        if esc || cleared {
             tab.search.clear();
             resp.surrender_focus();
         } else if tab.search.text != before {
@@ -794,9 +779,6 @@ impl App {
             if tab.pane.cursor_pos().is_none() && !tab.pane.is_empty() {
                 tab.pane.cursor_to(0, false, false);
             }
-        }
-        if side_clicked && !has_text {
-            self.run(Cmd::Search);
         }
     }
 
