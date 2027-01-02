@@ -182,6 +182,14 @@ impl std::fmt::Display for RequestError {
     }
 }
 
+/// The regex crate's reason on one line: its syntax errors repeat the pattern with a caret
+/// over several lines and end with "error: <reason>".
+fn regex_reason(error: &regex::Error) -> String {
+    let text = error.to_string();
+    let last = text.lines().last().unwrap_or_default().trim();
+    last.strip_prefix("error: ").unwrap_or(last).to_owned()
+}
+
 impl SearchRequest {
     pub fn new(o: SearchOptions) -> Result<Self, RequestError> {
         let filtered =
@@ -215,7 +223,7 @@ impl SearchRequest {
                     .case_insensitive(!o.match_case)
                     .dot_matches_new_line(true)
                     .build()
-                    .map_err(|error| RequestError::Regex(error.to_string()))?,
+                    .map_err(|error| RequestError::Regex(regex_reason(&error)))?,
             )
         } else {
             None
@@ -620,6 +628,13 @@ mod tests {
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }
+    }
+
+    #[test]
+    #[allow(clippy::invalid_regex)] // the error is the point
+    fn a_regex_error_is_one_line() {
+        let error = regex::Regex::new("(").unwrap_err();
+        assert_eq!(regex_reason(&error), "unclosed group");
     }
 
     impl Drop for TempDir {
